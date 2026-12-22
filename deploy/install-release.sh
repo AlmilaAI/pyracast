@@ -109,17 +109,13 @@ edge_answers() {
     python3 "$release/deploy/edge_gate.py" "$site_address" "${release##*/}"
   fi
 }
-# Probes the release in $1 through its gateway; one with the loopback entrypoint is probed there,
-# where the edge's client certificate is never required.
+# Probes the gateway's loopback entrypoint, which never requires the edge's client certificate.
 ready() {
-  local response port=443 url=https://$site_address/health/ready/
-  if grep -qs '^      TRAEFIK_ENTRYPOINTS_LOCAL_ADDRESS: :8444$' "$1/deploy/compose.yaml"; then
-    port=8443
-    url=https://$site_address:8443/health/ready/
-  fi
+  local response
   response=$(curl --fail --silent --show-error --noproxy '*' \
     --connect-timeout 5 --max-time 10 --retry 18 --retry-delay 5 --retry-max-time 180 \
-    --retry-all-errors --resolve "$site_address:$port:127.0.0.1" "$url") || return $?
+    --retry-all-errors --resolve "$site_address:8443:127.0.0.1" \
+    "https://$site_address:8443/health/ready/") || return $?
   [[ $response == ok ]]
 }
 # Sets the runtime role's password to the release's staged runtime secret, the version host.json
@@ -132,23 +128,14 @@ switch_runtime() {
 resume_previous() {
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving \
     && python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json \
-    && "${old[@]}" up -d --wait --wait-timeout 180 && ready /opt/pyracast/current \
+    && "${old[@]}" up -d --wait --wait-timeout 180 && ready \
     && rm -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast
-}
-# The printed recovery commands run the helper of the release in /opt/pyracast/current; one that
-# counts the gateway as an application service (main before the notice) refuses restore beside it.
-helper_keeps_notice() {
-  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from deploy.reset_database import APPLICATION_SERVICES; sys.exit("gateway" in APPLICATION_SERVICES)' /opt/pyracast/current 2>/dev/null
 }
 stop_application() {
   "${compose[@]}" stop -t 660 dispatcher || stopped=0
   "${compose[@]}" stop -t 660 worker notifications || stopped=0
-  if (( notice == 1 )); then
-    "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway || noticed=0
-    "${compose[@]}" stop -t 100 api web || stopped=0
-  else
-    "${compose[@]}" stop -t 100 gateway maintenance api web || stopped=0
-  fi
+  "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway || noticed=0
+  "${compose[@]}" stop -t 100 api web || stopped=0
 }
 
 # The host's recovery starts the unit if this start fails after the marker is gone.
@@ -184,9 +171,7 @@ cleanup() {
       blocked=1
       stopped=1
       noticed=1
-      notice=0
       resume=0
-      if [[ -z $previous ]] || helper_keeps_notice; then notice=1; fi
       begin_maintenance || blocked=0
       stop_application
       if [[ -n $previous ]] && (( switched == 0 && stopped == 1 )) && switch_runtime; then switched=1; fi
@@ -206,9 +191,7 @@ cleanup() {
         else
           echo "Release failed during maintenance. A stop command failed; the application may still run. Check with: ${compose[*]} ps" >&2
         fi
-        if (( notice == 0 )); then
-          echo 'The gateway is stopped too: the recovery helper of the release in /opt/pyracast/current refuses to run beside it, so the site is unreachable until recovery.' >&2
-        elif (( noticed == 1 )); then
+        if (( noticed == 1 )); then
           echo 'The gateway shows the maintenance notice.' >&2
         else
           echo "The maintenance notice did not start. Check with: ${compose[*]} ps gateway maintenance" >&2
@@ -243,7 +226,7 @@ if [[ $previous == "$release" ]]; then
       failed='the unit install'
     elif ! { systemctl reset-failed pyracast.service && systemctl start pyracast.service; }; then
       failed='the service start'
-    elif ! ready "$release"; then
+    elif ! ready; then
       failed='the readiness probe'
     fi
     if [[ -n $failed ]]; then
@@ -325,7 +308,7 @@ if [[ -L /opt/pyracast/current ]]; then
   # Only the dispatcher publishes work, so the site keeps serving while it and the workers drain.
   "${old[@]}" stop -t 660 dispatcher
   "${old[@]}" stop -t 660 worker notifications
-  # The previous gateway may depend on api and web; this one answers with the notice once they stop.
+  # This release's gateway answers with the notice once api and web stop.
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway
   if (( resumable == 1 )); then
     edge_answers
@@ -364,7 +347,7 @@ if (( recorded == 1 )); then
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
 fi
 "${compose[@]}" up -d --wait --wait-timeout 180
-ready "$release"
+ready
 if (( gated == 0 )); then edge_answers; fi
 # A mail failure must not undo a healthy release; the warning reaches the release log.
 if ! "${compose[@]}" exec -T api pyracast check_mail; then

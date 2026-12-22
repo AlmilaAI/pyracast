@@ -19,8 +19,6 @@ PACKAGES = {
     "RABBITMQ_IMAGE": "rabbitmq",
 }
 IMAGES = {key: f"{REPOSITORY}/{package}@sha256:{'1' * 64}" for key, package in PACKAGES.items()}
-# A release installed before the release built the broker image ran the public broker.
-FOUR_IMAGES = {key: value for key, value in IMAGES.items() if key != "RABBITMQ_IMAGE"}
 # The base of the broker every live release has built since 19 November.
 LIVE_RELEASE_BROKER = (
     "rabbitmq:4.4.1@sha256:183272aa2ff82718cabeef343de8d9a900931ea65fda4e563fed2a6d9efde578"
@@ -114,6 +112,7 @@ def test_the_built_broker_starts_on_the_data_of_the_live_releases_broker_and_bac
         {**IMAGES, "POSTGRES_IMAGE": IMAGES["BACKEND_IMAGE"]},
         {**IMAGES, "RABBITMQ_IMAGE": PUBLIC_BROKER},
         {key: value for key, value in IMAGES.items() if key != "POSTGRES_IMAGE"},
+        {key: value for key, value in IMAGES.items() if key != "RABBITMQ_IMAGE"},
     ],
 )
 def test_release_images_reject_unexpected_or_mutable_identities(values: object) -> None:
@@ -121,21 +120,20 @@ def test_release_images_reject_unexpected_or_mutable_identities(values: object) 
         pin_release_images.validate_images(json.dumps(values), REPOSITORY)
 
 
-@pytest.mark.parametrize("images", [IMAGES, FOUR_IMAGES])
 def test_current_release_reads_only_image_values_without_executing_environment(
-    tmp_path: Path, images: dict[str, str]
+    tmp_path: Path,
 ) -> None:
     current = tmp_path / "current"
     deploy = current / "deploy"
     deploy.mkdir(parents=True)
-    source = "\n".join(f"{key}={value}" for key, value in images.items())
+    source = "\n".join(f"{key}={value}" for key, value in IMAGES.items())
     (deploy / "release.env").write_text(source + "\nIGNORED=$(exit 99)\n")
     script = pin_release_images.CURRENT_IMAGES_SCRIPT.replace(
         "Path('/opt/pyracast/current')",
         f"Path({str(current)!r})",
     )
     result = subprocess.check_output([sys.executable, "-c", script], text=True)  # noqa: S603
-    assert pin_release_images.parse_current_images(result, REPOSITORY) == images
+    assert pin_release_images.parse_current_images(result, REPOSITORY) == IMAGES
 
 
 @pytest.mark.parametrize(
@@ -143,6 +141,7 @@ def test_current_release_reads_only_image_values_without_executing_environment(
     [
         "SITE_ADDRESS=example.com\n",
         "".join(f"{key}={value}\n" for key, value in IMAGES.items() if key != "POSTGRES_IMAGE"),
+        "".join(f"{key}={value}\n" for key, value in IMAGES.items() if key != "RABBITMQ_IMAGE"),
     ],
 )
 def test_missing_current_release_is_distinct_from_a_broken_existing_release(
@@ -263,24 +262,20 @@ def workflow_environment(monkeypatch: pytest.MonkeyPatch, images: dict[str, str]
         monkeypatch.setenv(key, value)
 
 
-@pytest.mark.parametrize(
-    ("release", "images"),
-    [("current", IMAGES), ("current", FOUR_IMAGES), ("published", IMAGES)],
-)
+@pytest.mark.parametrize("release", ["current", "published"])
 def test_main_pins_the_live_or_the_published_release_from_the_workflow_environment(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     release: str,
-    images: dict[str, str],
 ) -> None:
     pinned: list[tuple[dict[str, str], str]] = []
     reads: list[tuple[str, ...]] = []
 
     def current(*arguments: str) -> dict[str, str]:
         reads.append(arguments)
-        return images
+        return IMAGES
 
-    workflow_environment(monkeypatch, images if release == "published" else {})
+    workflow_environment(monkeypatch, IMAGES if release == "published" else {})
     monkeypatch.setattr(pin_release_images, "current_images", current)
     monkeypatch.setattr(
         pin_release_images, "pin_images", lambda images, project: pinned.append((images, project))
@@ -289,18 +284,20 @@ def test_main_pins_the_live_or_the_published_release_from_the_workflow_environme
 
     pin_release_images.main()
 
-    assert pinned == [(images, "pyracast")]
+    assert pinned == [(IMAGES, "pyracast")]
     assert reads == (
         [("pyracast", "us-central1-a", "pyracast-vm", REPOSITORY)] if release == "current" else []
     )
-    assert capsys.readouterr().out == f"Verified {len(images)} production image retention tags.\n"
+    assert capsys.readouterr().out == f"Verified {len(IMAGES)} production image retention tags.\n"
 
 
 def test_the_published_release_must_name_the_broker_image_it_built(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     pinned: list[dict[str, str]] = []
-    workflow_environment(monkeypatch, FOUR_IMAGES)
+    workflow_environment(
+        monkeypatch, {key: value for key, value in IMAGES.items() if key != "RABBITMQ_IMAGE"}
+    )
     monkeypatch.setattr(pin_release_images, "pin_images", lambda images, _: pinned.append(images))
     monkeypatch.setattr(sys, "argv", ["pin_release_images.py", "published"])
 
