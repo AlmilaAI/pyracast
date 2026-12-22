@@ -1176,8 +1176,6 @@ test("changed production on the plant's screen reads the plant once five minutes
             json: {
                 configuration_id: 31,
                 timezone: region.timezone,
-                available_start_date: null,
-                available_end_date: null,
                 start_date: "2026-11-09",
                 end_date: "2026-11-09",
                 days: [],

@@ -4204,9 +4204,6 @@ test("viewer stages four quarter removals over a provider hour after batch previ
                 days: [
                     {
                         date,
-                        available_count: 4,
-                        recorded_count: 4,
-                        missing_count: 0,
                         complete: true,
                         total_mwh: 1.0,
                         daylight_windows: [
@@ -4452,9 +4449,6 @@ test("viewer grouped removal handles three quarters with a gap and server-refuse
                 days: [
                     {
                         date,
-                        available_count: 8,
-                        recorded_count: 6,
-                        missing_count: 2,
                         complete: false,
                         total_mwh: null,
                         daylight_windows: [
@@ -4963,9 +4957,6 @@ test("staged quarter hours act as one unit with a single Take out of request con
                     days: [
                         {
                             date,
-                            available_count: 4,
-                            recorded_count: 4,
-                            missing_count: 0,
                             complete: true,
                             total_mwh: 0.182,
                             daylight_windows: [
@@ -5195,9 +5186,6 @@ test("coverage refusal in the change request panel offers to add the other quart
                     days: [
                         {
                             date,
-                            available_count: 4,
-                            recorded_count: fourthArrived ? 4 : 3,
-                            missing_count: fourthArrived ? 0 : 1,
                             complete: fourthArrived,
                             total_mwh: fourthArrived ? 0.18 : null,
                             daylight_windows: [

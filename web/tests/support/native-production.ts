@@ -23,29 +23,17 @@ export function nativeProductionHistory(
         pending_request_id: null,
         ...row,
     }));
-    const recorded = intervals.filter((row) => row.observation).length;
     return {
         plant_id: 21,
         configuration_id: 31,
         timezone,
         start_date: date,
         end_date: date,
-        available_start_date: date,
-        available_end_date: date,
         resolution_minutes: 60,
         native_intervals: true,
-        slot_scope: "full_day",
-        daylight_policy: "reference_irradiance",
         days: [
             {
                 date,
-                available_count: intervals.length,
-                recorded_count: recorded,
-                missing_count: intervals.filter((row) => row.effective === null)
-                    .length,
-                sunrise: `${date}T06:00:00Z`,
-                sunset: `${date}T16:00:00Z`,
-                daylight_status: "normal",
                 daylight_windows: [
                     {
                         starts_at: `${date}T06:00:00Z`,
