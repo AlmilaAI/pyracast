@@ -304,7 +304,7 @@ def test_customer_status_stays_reference_unverified_across_rescan_layout_rename_
         monkeypatch,
         approved_at=approved_at,
         first_day=date(2026, 6, 1),
-        mounting_type=MountingType.FIXED,
+        mounting_type=MountingType.TRACKING,
         label="cap-fix",
     )
     seed_satellite_matched_production(
@@ -313,11 +313,13 @@ def test_customer_status_stays_reference_unverified_across_rescan_layout_rename_
     PlantConfiguration.objects.filter(pk=unsupported.configuration.pk).update(
         measurement_basis="ac_generation"
     )
-    fixed_arrays = (assumed_array_for_mounting(MountingType.FIXED),)
+    tracker_arrays = (assumed_array_for_mounting(MountingType.TRACKING),)
     record_capacity(
         unsupported.plant,
         rows=(
-            Row(1, date(2026, 6, 1), 100.0, 100.0, inverter_capacity_mw=None, arrays=fixed_arrays),
+            Row(
+                1, date(2026, 6, 1), 100.0, 100.0, inverter_capacity_mw=None, arrays=tracker_arrays
+            ),
         ),
         origin=CapacityOrigin.WORKSPACE,
         revision=current_capacity(unsupported.plant.pk).revision + 1,
@@ -333,7 +335,9 @@ def test_customer_status_stays_reference_unverified_across_rescan_layout_rename_
     record_capacity(
         unsupported.plant,
         rows=(
-            Row(1, date(2026, 6, 1), 100.0, 100.0, inverter_capacity_mw=100.0, arrays=fixed_arrays),
+            Row(
+                1, date(2026, 6, 1), 100.0, 100.0, inverter_capacity_mw=100.0, arrays=tracker_arrays
+            ),
         ),
         origin=CapacityOrigin.WORKSPACE,
         revision=current_capacity(unsupported.plant.pk).revision + 1,
@@ -346,6 +350,8 @@ def test_customer_status_stays_reference_unverified_across_rescan_layout_rename_
     assert _candidates_response(unsupported.client, unsupported.candidates_url)["data_status"] == (
         DetectionDataStatus.REFERENCE_UNVERIFIED
     )
+    corrected_scan = OutageDetectionScan.objects.get(plant=unsupported.plant)
+    assert corrected_scan.reference_work["input_fingerprint"]
 
 
 def test_bound_plant_automatic_paired_decision_and_solcast_precheck(
