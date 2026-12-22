@@ -2120,8 +2120,9 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
             start: datetime,
             end: datetime,
             cutoff: datetime,
+            **options: Any,
         ) -> ProductionMeasurements:
-            raw = select_production_measurements(p, cfg, start, end, cutoff)
+            raw = select_production_measurements(p, cfg, start, end, cutoff, **options)
             heads = [wrap_obs(row) for row in raw.heads]
             eligible = tuple(wrap_obs(row) for row in raw.eligible_manual)
             providers = [
@@ -3990,3 +3991,44 @@ def test_three_entered_quarters_with_gap_over_provider_hour_can_be_previewed_and
     assert h08_rows[0]["ends_at"] == h08 + timedelta(hours=1)
     assert h08_rows[0]["effective"]["source_kind"] == "settlement_injection"
     assert h08_rows[0]["effective"]["energy_mwh"] == 2.0
+
+
+def test_only_hours_a_plant_stood_still_or_may_have_are_shown_as_an_outage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    config = _current_cfg(plant)
+    acquisition((config, provider(system, plant)), values=["1"] * 24)
+    start, end = local_day_bounds(DAY, system.binding.timezone)
+    hour = timedelta(hours=1)
+    corrected, stopped, unknown = (start + n * hour for n in (8, 11, 14))
+    correction = write(system, plant, [edit(corrected, 2)])["ids"][0]
+    incident(system, plant, start, end, effect="reduced_capacity", available_dc_mw=1)
+    incident(system, plant, stopped, stopped + hour)
+    incident(system, plant, unknown, unknown + hour, effect="unknown")
+
+    history = production_history(plant, start_date=DAY, end_date=DAY)
+    shown = [
+        row["starts_at"] for row in history["intervals"] if row["effective"]["quality"] == "outage"
+    ]
+    assert shown == [stopped, unknown]
+
+    # Every other reader still sees the partial loss.
+    read, _ = select_measurements(config, start, end, NOW)
+    selected = select_production_measurements(plant, config, start, end, NOW).selection.effective
+    for rows in (read, selected):
+        assert [row.quality for row in rows] == ["outage"] * 24
+
+    # The outcome shown for a removal is the one its save is checked against.
+    write(
+        system,
+        plant,
+        [
+            edit(
+                corrected,
+                revision_id=correction,
+                action="revert",
+                expected_revert_token=revert_token(plant, corrected),
+            )
+        ],
+    )
