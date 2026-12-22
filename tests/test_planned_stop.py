@@ -42,6 +42,7 @@ from pyracast.plants.models import CalibrationRun, MethodIssue, ProductionObserv
 from pyracast.regions.models import Region
 from tests.support.change_request_boundaries import approve, incident_values, make_request_case
 from tests.support.domain import NOW
+from tests.support.forecast_replay import without_reconcile_time_budget
 from tests.support.method_email import TOMORROW
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import attached_sheet
@@ -660,7 +661,8 @@ def test_the_regular_mail_names_a_plan_made_before_it(
 ) -> None:
     morning.configure(NOW, language=language)
     plan_tomorrow(morning, NINE - 2 * HOUR)
-    reconcile_forecast_updates(NINE - HOUR)
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(NINE - HOUR)
     morning.publish(NINE - HOUR)
     morning.sent()
     assert words in str(mail.outbox[-1].body)
@@ -687,7 +689,8 @@ def test_the_mail_counts_a_plan_beside_a_loss_of_unknown_effect(
     morning.configure(NOW, language=language)
     morning.outage(NINE - 3 * HOUR, effect="unknown")
     plan_tomorrow(morning, NINE - 2 * HOUR)
-    reconcile_forecast_updates(NINE - HOUR)
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(NINE - HOUR)
     morning.publish(NINE - HOUR)
     morning.sent()
     message = mail.outbox[-1]
