@@ -110,6 +110,41 @@ def test_a_day_that_mixes_steps_is_named() -> None:
     assert refused.value.mixed_days == [date(2026, 5, 2)]
 
 
+@pytest.mark.parametrize("hours", [(10, 10.25, 11, 12), (10, 10.25), (10, 10.5)])
+def test_a_stray_time_on_a_short_hourly_day_is_refused_alone(hours: tuple[float, ...]) -> None:
+    few = [MAY + DAY + timedelta(hours=hour) for hour in hours]
+    result = analyse(power_file([*day(MAY, 60), *few]), timestamp_edge="start")
+    assert result.review["refused_by_reason"] == {"off_grid_timestamp": 1}
+    assert lengths(result)[date(2026, 5, 2)] == Counter({60: len(few) - 1})
+
+
+def test_a_short_day_that_repeats_a_finer_step_is_read_at_it() -> None:
+    few = day(MAY + DAY, 15, 10, 11)
+    result = analyse(power_file([*day(MAY, 60), *few]), timestamp_edge="start")
+    assert (result.refused, lengths(result)[date(2026, 5, 2)]) == ([], Counter({15: 4}))
+
+
+@pytest.mark.parametrize(
+    "mixed",
+    [
+        [*day(MAY, 15, 8, 8.5), *day(MAY, 30, 8.5, 9), *day(MAY, 60, 9, 12)],
+        [*day(MAY, 15, 0, 1), *day(MAY, 60, 1, 6)],
+        [*day(MAY, 60, 0, 5), *day(MAY, 15, 5, 6.25)],
+    ],
+)
+def test_a_day_with_as_many_quarters_as_hours_is_named(mixed: list[datetime]) -> None:
+    with pytest.raises(FileRefused, match="unsupported_interval") as refused:
+        analyse(power_file(mixed))
+    assert refused.value.mixed_days == [date(2026, 5, 1)]
+
+
+def test_the_day_a_plant_changes_from_hours_to_quarters_is_named() -> None:
+    changed = [*day(MAY + DAY, 60, 0, 12), *day(MAY + DAY, 15, 12)]
+    with pytest.raises(FileRefused, match="unsupported_interval") as refused:
+        analyse(power_file([*day(MAY, 60), *changed, *day(MAY + 2 * DAY, 15)]))
+    assert refused.value.mixed_days == [date(2026, 5, 2)]
+
+
 def written_file(*rows: tuple[str, str, float]) -> str:
     return "\n".join(["Start,End,Actual (MWh)", *(f"{s},{e},{v}" for s, e, v in rows)])
 
@@ -152,6 +187,20 @@ def test_an_hour_written_over_its_own_quarters_is_named() -> None:
     assert refused.value.mixed_days == [date(2026, 5, 2)]
 
 
+@pytest.mark.parametrize("hour", [10, 14])
+def test_an_off_grid_row_neither_mixes_a_day_nor_names_a_length(hour: int) -> None:
+    result = analyse(
+        written_file(
+            ("2026-05-01 10:00", "2026-05-01 11:00", 4),
+            (f"2026-05-01 {hour}:05", f"2026-05-01 {hour}:20", 1),
+            ("2026-05-01 11:00", "2026-05-01 12:00", 5),
+        )
+    )
+    assert result.review["refused_by_reason"] == {"off_grid_timestamp": 1}
+    assert result.review["interval_minutes"] == 60
+    assert "interval_lengths" not in result.review
+
+
 def test_the_unit_follows_the_power_of_each_step() -> None:
     rows = ["time,production"]
     for start, minutes in ((MAY, 60), (MAY + DAY, 15)):
@@ -187,20 +236,6 @@ def test_an_empty_column_asks_nothing_and_refuses_nothing(empty: str) -> None:
     result = analyse("\n".join(rows), timestamp_edge="start")
     assert result.review["questions"] == []
     assert (len(result.rows), result.refused) == (24, [])
-@pytest.mark.parametrize("hour", [10, 14])
-def test_an_off_grid_row_neither_mixes_a_day_nor_names_a_length(hour: int) -> None:
-    result = analyse(
-        written_file(
-            ("2026-05-01 10:00", "2026-05-01 11:00", 4),
-            (f"2026-05-01 {hour}:05", f"2026-05-01 {hour}:20", 1),
-            ("2026-05-01 11:00", "2026-05-01 12:00", 5),
-        )
-    )
-    assert result.review["refused_by_reason"] == {"off_grid_timestamp": 1}
-    assert result.review["interval_minutes"] == 60
-    assert "interval_lengths" not in result.review
-
-
 
 
 def test_a_sheet_that_starts_in_its_second_column_is_read() -> None:

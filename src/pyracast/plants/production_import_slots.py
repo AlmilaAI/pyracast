@@ -2,7 +2,7 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from itertools import pairwise
+from itertools import groupby, pairwise
 from zoneinfo import ZoneInfo
 
 from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, aligned
@@ -102,7 +102,7 @@ def _steps_by_day(days: dict[date, list[datetime]]) -> dict[date, int]:
     sure = {
         day: step
         for day, found in deltas.items()
-        if (step := _usual_step(found)) and found[step] >= SURE_STEPS
+        if (step := _usual_step(found)) and found.count(step) >= SURE_STEPS
     }
     nearby = next(iter(sure.values()), None) or _usual_step(
         _deltas([stamp for stamps in days.values() for stamp in stamps])
@@ -113,18 +113,35 @@ def _steps_by_day(days: dict[date, list[datetime]]) -> dict[date, int]:
     mixed = []
     for day, found in deltas.items():
         nearby = sure.get(day, nearby)
-        steps[day] = step = min(_usual_step(found) or nearby, nearby)
-        if any(delta % step and count > 1 for delta, count in found.items()):
+        steps[day] = step = _step_beside(found, nearby)
+        if _mixes_steps(found, step, coarser={s for s in sure.values() if s > step}):
             mixed.append(day)
     if mixed:
         raise FileRefused("unsupported_interval", mixed)
     return steps
 
 
-def _deltas(stamps: Sequence[datetime]) -> Counter[int]:
+def _step_beside(deltas: list[int], nearby: int) -> int:
+    """The step of the days around, unless this day repeats a finer one and never uses theirs."""
+    usual = _usual_step(deltas)
+    if usual and usual < nearby and deltas.count(usual) > 1 and nearby not in deltas:
+        return usual
+    return nearby
+
+
+def _mixes_steps(deltas: list[int], step: int, coarser: set[int]) -> bool:
+    """Whether a day repeats a delta off its step, or runs for a while at another day's step."""
+    if any(delta % step and count > 1 for delta, count in Counter(deltas).items()):
+        return True
+    return any(delta in coarser and len(list(run)) >= SURE_STEPS for delta, run in groupby(deltas))
+
+
+def _deltas(stamps: Sequence[datetime]) -> list[int]:
     on_grid = [s for s in stamps if not (s.second or s.microsecond) and s.minute % 15 == 0]
-    return Counter((b - a) // MINUTE for a, b in pairwise(on_grid))
+    return [(b - a) // MINUTE for a, b in pairwise(on_grid)]
 
 
-def _usual_step(deltas: Counter[int]) -> int | None:
-    return next((d for d, _ in deltas.most_common() if d in SUPPORTED_INTERVAL_MINUTES), None)
+def _usual_step(deltas: list[int]) -> int | None:
+    """The most frequent step; the longer of two equals, which exposes the finer rows as mixed."""
+    found = Counter(d for d in deltas if d in SUPPORTED_INTERVAL_MINUTES)
+    return max(found, key=lambda step: (found[step], step), default=None)
