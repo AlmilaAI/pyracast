@@ -230,7 +230,7 @@ def regions_missing_shadow_issue(now: datetime) -> tuple[int, ...]:
         missing |= Q(Exists(enrolled), ~Exists(settled), region__approved_at__lte=slot)
     filters = layout_filters()
     return tuple(
-        with_latest_capacity_id(Plant.objects.active(), now)
+        with_latest_capacity_id(Plant.objects.active(), now, days_ahead=0)
         .filter(
             approved_at_current_revision("region__"),
             Exists(ever_issued),
