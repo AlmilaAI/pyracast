@@ -76,13 +76,15 @@ def skippable(
         base |= {"same_tree"}
     if not releasable(event, ref):
         base |= {SHIPPED_JOB}
-    if event not in {"push", "merge_group"}:
+    if event not in {"push", "merge_group", "pull_request"}:
         return base | {PROOF_JOB}
     return base | reused_jobs(event) if proven(needs) else base
 
 
 def reused_jobs(event: str) -> frozenset[str]:
-    return PROVEN_JOBS if event == "push" else PROVEN_JOBS - QUEUE_JOBS
+    if event == "merge_group":
+        return PROVEN_JOBS - QUEUE_JOBS
+    return PROVEN_JOBS if event == "push" else PROVEN_JOBS - {SHIPPED_JOB}
 
 
 def failures(
