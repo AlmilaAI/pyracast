@@ -25,6 +25,8 @@ PROVEN_JOBS = frozenset(
         "browser_scenarios",
     }
 )
+# What a merge queue group adds to its pull request run, so it runs these on every tree.
+QUEUE_JOBS = frozenset({"image_build", "image_checks", "images", SHIPPED_JOB})
 JOB_NAMES = {
     "audit": "Dependency audit",
     "browser_scenarios": "Browser scenarios",
@@ -74,9 +76,13 @@ def skippable(
         base |= {"same_tree"}
     if not releasable(event, ref):
         base |= {SHIPPED_JOB}
-    if event != "push":
+    if event not in {"push", "merge_group"}:
         return base | {PROOF_JOB}
-    return base | PROVEN_JOBS if proven(needs) else base
+    return base | reused_jobs(event) if proven(needs) else base
+
+
+def reused_jobs(event: str) -> frozenset[str]:
+    return PROVEN_JOBS if event == "push" else PROVEN_JOBS - QUEUE_JOBS
 
 
 def failures(
@@ -147,9 +153,10 @@ def report_result(
     if failed := failures(needs, event, ref, sonar_enabled=sonar_enabled):
         report_failed_jobs(needs, failed, applicable, environ)
         return 1
-    proved = skipped & PROVEN_JOBS if event == "push" and proven(needs) else frozenset()
+    proved = skipped & reused_jobs(event) if proven(needs) else frozenset()
+    source = "merge queue run" if event == "push" else "pull request run"
     counts = (
-        f"Jobs verified by the merge queue run: {len(proved)}. "
+        f"Jobs verified by the {source}: {len(proved)}. "
         f"Other jobs skipped: {len(skipped - proved)}."
         if proved
         else f"Jobs skipped: {len(skipped)}."
