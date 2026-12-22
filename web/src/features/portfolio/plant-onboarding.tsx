@@ -41,7 +41,7 @@ import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
 import { useForgetDeletion } from "@/features/trash/recent-deletion";
 import { ChoiceCards } from "./choice-cards";
 import { CoordinateField } from "./coordinate-field";
-import { checkEic, normalizeEic } from "./eic";
+import { normalizeEic } from "./eic";
 import {
     ambiguousPower,
     decimalPowerText,
@@ -82,12 +82,12 @@ import {
     coordinateValue,
     sameLocation,
 } from "./site-location";
+import { stepErrors, type StepError } from "./step-errors";
 
 type Schemas = components["schemas"];
 type Trashed = Schemas["TrashedRegionOutput"];
 type PreviewBody = Schemas["SitePreviewInput"];
 type PlantBody = Schemas["PlantRegistrationInput"];
-type FieldErrorMap = Record<string, string>;
 
 type Status =
     | { kind: "idle" | "checking" | "saved" }
@@ -188,6 +188,19 @@ const EQUIPMENT_OPTIONS: readonly SiteEquipmentValue[] = [
     "other_generation",
     "both",
 ];
+
+function typedLocation({
+    latitude,
+    longitude,
+}: Pick<DraftAnswers, "latitude" | "longitude">) {
+    const lat = coordinateValue("latitude", latitude);
+    const lon = coordinateValue("longitude", longitude);
+    if (Number.isNaN(lat) || Number.isNaN(lon)) return null;
+    return {
+        latitude: canonicalCoordinate(lat),
+        longitude: canonicalCoordinate(lon),
+    };
+}
 
 type WizardProps = {
     tenant: number;
@@ -386,6 +399,7 @@ export function PlantOnboarding({
     const savesDetails = !!existing && existing.status !== "pending";
     const timezone = existing?.timezone ?? "Europe/Istanbul";
     const today = useMemo(() => plantDay(timezone), [timezone]);
+    const answerContext = { existing: !!existing, powerUnit, locale, today };
 
     // Persist browser draft whenever the user has entered data and policy permits.
     useEffect(() => {
@@ -491,13 +505,10 @@ export function PlantOnboarding({
                 longitude: existing.longitude,
             };
         }
-        const lat = coordinateValue("latitude", answers.latitude);
-        const lon = coordinateValue("longitude", answers.longitude);
-        if (Number.isNaN(lat) || Number.isNaN(lon)) return null;
-        return {
-            latitude: canonicalCoordinate(lat),
-            longitude: canonicalCoordinate(lon),
-        };
+        return typedLocation({
+            latitude: answers.latitude,
+            longitude: answers.longitude,
+        });
     }, [existing, answers.latitude, answers.longitude]);
 
     const previewBody = useMemo<PreviewBody | null>(() => {
@@ -707,41 +718,12 @@ export function PlantOnboarding({
     }
 
     async function checkWhere(declineRestore = false) {
-        const errors: FieldErrorMap = {};
-        const lat = coordinateValue("latitude", answers.latitude);
-        const lon = coordinateValue("longitude", answers.longitude);
-        if (Number.isNaN(lat)) errors.latitude = coord("latitude");
-        if (Number.isNaN(lon)) errors.longitude = coord("longitude");
-        if (!answers.name.trim()) errors.name = t("enterPlantName");
-        if (Object.keys(errors).length > 0) {
-            setLocalErrors(errors);
-            const firstField = (
-                ["latitude", "longitude", "name"] as const
-            ).find((field) => field in errors);
-            if (firstField) focusFormField(firstField);
-            return;
-        }
-        const place = {
-            latitude: canonicalCoordinate(lat),
-            longitude: canonicalCoordinate(lon),
-        };
+        if (!acceptStep()) return;
+        const place = typedLocation(answers);
+        if (!place) return;
         const stillSameCoords = () => {
-            const curLat = coordinateValue(
-                "latitude",
-                answersRef.current.latitude,
-            );
-            const curLon = coordinateValue(
-                "longitude",
-                answersRef.current.longitude,
-            );
-            if (Number.isNaN(curLat) || Number.isNaN(curLon)) return false;
-            return sameLocation(
-                {
-                    latitude: canonicalCoordinate(curLat),
-                    longitude: canonicalCoordinate(curLon),
-                },
-                place,
-            );
+            const current = typedLocation(answersRef.current);
+            return current !== null && sameLocation(current, place);
         };
         if (running.current) return;
         running.current = true;
@@ -791,84 +773,6 @@ export function PlantOnboarding({
         }
     }
 
-    function validateMount(): boolean {
-        const errors: FieldErrorMap = {};
-        if (existing && !answers.name.trim()) {
-            errors.name = t("enterPlantName");
-        }
-        if (!answers.mount_card) {
-            errors.mount_card = t("chooseOne");
-        } else if (
-            (answers.mount_card === "roof" ||
-                answers.mount_card === "ground_fixed") &&
-            !answers.direction
-        ) {
-            errors.direction = t("chooseOne");
-        } else if (
-            answers.mount_card === "other" &&
-            !answers.mount_other.trim()
-        ) {
-            errors.mount_other = t("writeOneSentence");
-        }
-        if (Object.keys(errors).length > 0) {
-            setLocalErrors(errors);
-            const firstField = (
-                ["name", "mount_card", "direction", "mount_other"] as const
-            ).find((field) => field in errors);
-            if (firstField) focusFormField(firstField);
-            return false;
-        }
-        return true;
-    }
-
-    function validateLicence(): boolean {
-        const errors: FieldErrorMap = {};
-        if (!answers.licence_choice) {
-            errors.licence_choice = t("chooseOne");
-        } else if (answers.licence_choice === "licensed") {
-            if (!answers.seller) {
-                errors.seller = t("chooseOne");
-            } else if (
-                answers.seller === "other" &&
-                !answers.seller_other.trim()
-            ) {
-                errors.seller_other = t("writeOneSentence");
-            }
-            const trimmedEic = normalizeEic(answers.eic);
-            if (trimmedEic) {
-                const checked = checkEic(answers.eic);
-                if (checked.kind === "refused") {
-                    errors.eic =
-                        checked.reason === "characters"
-                            ? config("eicCharacters")
-                            : checked.reason === "length"
-                              ? config("eicLength")
-                              : config("eicMistyped", {
-                                    contact: contactEmail,
-                                });
-                }
-            }
-        }
-        if (Object.keys(errors).length > 0) {
-            setLocalErrors(errors);
-            const firstField = (
-                ["licence_choice", "seller", "seller_other", "eic"] as const
-            ).find((field) => field in errors);
-            if (firstField) focusFormField(firstField);
-            return false;
-        }
-        return true;
-    }
-
-    function powerFieldError(text: string, unit: string): string | undefined {
-        const ambiguity = ambiguousPower(text, powerUnit, locale);
-        if (ambiguity) return thousandsDotText(ambiguity, unit, format, config);
-        const mw = powerToMw(text, powerUnit, locale);
-        return mw === undefined || Number.isNaN(mw)
-            ? t("positiveNumberRequired")
-            : undefined;
-    }
-
     function powerReadings(
         field: "dc_capacity_mw" | "permitted_power_mw",
         answer: "dc_capacity_text" | "permitted_power_text",
@@ -892,70 +796,44 @@ export function PlantOnboarding({
         );
     }
 
-    function validateSize(): boolean {
-        const errors: FieldErrorMap = {};
-        const dcError = powerFieldError(answers.dc_capacity_text, dcUnit);
-        if (dcError) errors.dc_capacity_mw = dcError;
-        if (!answers.permitted_power_mode) {
-            errors.permitted_power_mw = t("chooseOne");
-        } else if (answers.permitted_power_mode === "enter") {
-            const permittedError = powerFieldError(
-                answers.permitted_power_text,
-                powerUnit,
+    function errorText(field: string, error: StepError): string {
+        if (error === "coordinate")
+            return coord(field === "latitude" ? "latitude" : "longitude");
+        if (typeof error === "string") return t(error);
+        if (error.kind !== "eic")
+            return thousandsDotText(
+                error,
+                field === "dc_capacity_mw" ? dcUnit : powerUnit,
+                format,
+                config,
             );
-            if (permittedError) errors.permitted_power_mw = permittedError;
-        }
-        if (
-            answers.licence_choice === "unlicensed_own_site" &&
-            !answers.surplus_to_grid
-        ) {
-            errors.surplus_to_grid = t("chooseOne");
-        }
-        if (!answers.production_start) {
-            errors.production_start = t("chooseProductionStart");
-        } else if (answers.production_start > today) {
-            errors.production_start = t("productionStartNotFuture");
-        }
-        if (Object.keys(errors).length > 0) {
-            setLocalErrors(errors);
-            const firstField = (
-                [
-                    "dc_capacity_mw",
-                    "permitted_power_mw",
-                    "surplus_to_grid",
-                    "production_start",
-                    "site_equipment",
-                ] as const
-            ).find((field) => field in errors);
-            if (firstField) focusFormField(firstField);
-            return false;
-        }
-        return true;
+        if (error.reason === "characters") return config("eicCharacters");
+        if (error.reason === "length") return config("eicLength");
+        return config("eicMistyped", { contact: contactEmail });
+    }
+
+    function acceptStep(): boolean {
+        const errors = stepErrors(currentStep, answers, answerContext);
+        const target = refusalTarget(Object.keys(errors), !!existing);
+        if (!target) return true;
+        setLocalErrors(
+            Object.fromEntries(
+                Object.entries(errors).map(([field, error]) => [
+                    field,
+                    errorText(field, error),
+                ]),
+            ),
+        );
+        focusFormField(target.field);
+        return false;
     }
 
     function allAnswersComplete(): boolean {
-        if (!plantBody) return false;
-        if (answers.mount_card === "other" && !answers.mount_other.trim())
-            return false;
-        if (
-            (answers.mount_card === "roof" ||
-                answers.mount_card === "ground_fixed") &&
-            !answers.direction
-        )
-            return false;
-        if (answers.licence_choice === "licensed") {
-            if (!answers.seller) return false;
-            if (answers.seller === "other" && !answers.seller_other.trim())
-                return false;
-        }
-        if (
-            answers.licence_choice === "unlicensed_own_site" &&
-            !answers.surplus_to_grid
-        )
-            return false;
-        if (!answers.production_start || answers.production_start > today)
-            return false;
-        return true;
+        return steps.every(
+            (name) =>
+                Object.keys(stepErrors(name, answers, answerContext)).length ===
+                0,
+        );
     }
 
     function advanceFromStep() {
@@ -974,17 +852,7 @@ export function PlantOnboarding({
             await checkWhere();
             return;
         }
-        if (currentStep === "mount") {
-            if (validateMount()) advanceFromStep();
-            return;
-        }
-        if (currentStep === "licence") {
-            if (validateLicence()) advanceFromStep();
-            return;
-        }
-        if (currentStep === "size") {
-            if (validateSize()) advanceFromStep();
-        }
+        if (acceptStep()) advanceFromStep();
     }
 
     async function handleSend() {
