@@ -4,8 +4,8 @@ One Compute Engine VM runs every service under Docker Compose behind Cloudflare;
 gateway's certificates live on a persistent data disk. Hourly and pre-release dumps go to a private bucket
 that deletes each generation seven days after creation, as the public legal text promises; there is no
 point-in-time recovery and no failover. A release keeps the site in maintenance while it migrates and may run
-at any time. On the VM, `compose` is `docker compose --env-file deploy/release.env -f deploy/compose.yaml` run
-as root from `/opt/pyracast/current`; `pyracast` commands run in `api` (`compose exec api pyracast`;
+at any time. On the VM, `compose` stands for `docker compose --env-file deploy/release.env -f deploy/compose.yaml`,
+typed in full as root in `/opt/pyracast/current`; `pyracast` commands run in `api` (`compose exec api pyracast`;
 `bash deploy/one-off.sh pyracast replay_forecast_method` runs a one-off the watchdog ignores and releases
 wait for).
 
@@ -84,8 +84,8 @@ In GitHub, create the environment `production` limited to `main`, protect `main`
 [landing rule](flows/developer-quality-gate.md#landing-a-pull-request), add the values of
 `terraform -chdir=infra/terraform output -json github_environment_variables` as environment variables, and
 `GCP_DEPLOY_ENABLED=true` as a **repository** variable (the authorization job runs outside the environment).
-Run **Actions → Release → Run workflow → main** once CI is green; later CI runs on `main` release by
-themselves. The installer runs in the transient unit `pyracast-release-<sha>-<run>-<attempt>-<try>.service`, so a
+Run **Actions → CI → Run workflow → main**: its Release installs, as after every later CI run on
+`main`. The installer runs in the transient unit `pyracast-release-<sha>-<run>-<attempt>-<try>.service`, so a
 cancelled job does not stop it: follow it with `journalctl -u`. Verify mail first: the first sign-in mails a code. Run
 `pyracast bootstrap_admin --email ADDRESS`, sign in and add a passkey on the console's Passkeys page
 ([platform-admin-access](flows/platform-admin-access.md)). If it is lost,
@@ -108,10 +108,9 @@ and release the file as a runtime change.
   stop of `pyracast.service` share `/var/lib/pyracast/release.lock`.
 - The application containers are `dispatcher`, `worker`, `notifications`, `api` and `web`; stop them by hand
   in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
-- To redeploy `main`, run **Actions → CI → Run workflow → main**; if its Release reports "Nothing to release",
-  run **Actions → Release → Run workflow → main**. On exit 3, follow "A release that fails during
-  maintenance"; dispatch only as its branch says. A Release refused without an unexpired image artifact
-  needs CI on `main` first.
+- To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images; if its Release
+  reports "Superseded" or "Nothing to release", run **Actions → Release → Run workflow → main**. On exit 3,
+  follow "A release that fails during maintenance"; dispatch only as its branch says.
 - Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
   schema.
@@ -166,11 +165,11 @@ initialize a new data directory.
 | `pyracast_runtime_unhealthy` | `heal` names why `services` stay unhealthy: `failed`, `cap_reached` (three heals an hour), `not_restarted` (`reason`; `mail_transmitting`: mail in flight too long); or `pyracast.service` is down outside a release or stop | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service`; stuck actor: `docker inspect --format '{{json .State.Health.Log}}' CONTAINER`; mail: `pyracast transmitting_mail` | Fix the cause; `systemctl restart pyracast`. `mail_transmitting`: wait while relay logs progress; if stalled or `uncertain` is acceptable, `[ ! -e /var/lib/pyracast/release-blocked ] && systemctl is-active pyracast && flock -n /var/lib/pyracast/release.lock compose restart notifications` |
 | `pyracast_runtime_restarted` | `services` recovered from `states` after a heal; three such runs within an hour alert, a test line never counts | `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`; a preceding release | Fix what the exit names; revert a release causing it |
 | `pyracast_delivery_unhealthy` | Checks failed for 20 minutes, named in `checks`; `alarms`, `dispatch_phases`, `broker_unreachable`, `missing_queues` and `unconsumed_queues` say where, `outcome: unreadable` that no report named a cause | The console's operations page, `pyracast check_delivery_health` | Follow the console's advice beside each alarm |
-| `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Follow each link: fix `paired_reference_unavailable` on the plant page or `satellite_access_unavailable` in Settings ([outage-detection](flows/outage-detection.md)) |
+| `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Follow each plant's link; for an outage reference see [outage-detection](flows/outage-detection.md) |
 | `pyracast_release_blocked` | The maintenance marker has stood for `hours`, rounded to a tenth (at 0, check the marker exists); `recovery` names the state | `journalctl -u pyracast-release-recovery.service`, the release log or the reset tool's output | The state's line under "Host recovery states" |
 | `pyracast_release_recovered` | The host finished an interrupted release's maintenance; `recovery` is `database_unchanged`, `promoted` or `unit_start_unfinished` | `journalctl -u pyracast-release-recovery.service` | Redeploy `main`, unless `promoted` |
 | `pyracast_certificate_expiring` | Origin certificate renewal is failing | Gateway logs, port 80 reachability | Fix the ACME challenge; the gateway renews itself |
-| `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy; check `origin_pull_ca` |
+| `pyracast_origin_pull_unenforced` | Origin pulls are required, but port 443 did not refuse a handshake without the edge certificate; `observation` says what it saw | Gateway logs, `python3 /opt/pyracast/current/deploy/probe_origin_pull.py DOMAIN` | Redeploy `main`; check `origin_pull_ca` |
 | `pyracast_backup_succeeded` | A dump was uploaded | None | None |
 | `pyracast_backup_skipped` | The release lock stayed held or the maintenance marker exists (`reason`) | Whether a release or the reset tool runs | None; the first hour after it ends backs up |
 | `pyracast_backup_failed` | A dump failed, or none verified within 90 minutes of the last or a maintenance's end | `journalctl -u pyracast-backup.service`, the bucket | Fix the cause; `systemctl start pyracast-backup.service` |
@@ -202,8 +201,8 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
 4. Unless the helper knows that nothing served since the archive was dumped, the restore holds mail and
    scheduled work, ending every session ([what waits](flows/host-supervision-and-alerting.md#backups)).
    At once, bring members, recipients and invitations to the access intended now. Run
-   `pyracast lift_restore_hold --username ADMIN --dry-run` in `api` (prefix: step 5 below), then again with the
-   `--recovery` and `--suppress-through` it proposes.
+   `pyracast lift_restore_hold --username ADMIN --dry-run` (`ADMIN`: the username `bootstrap_admin`
+   printed), then replace `--dry-run` with `--recovery ID --suppress-through CUTOFF` as it prints them.
 
 ## Database reset and restore
 
@@ -219,7 +218,7 @@ broker image may have opened the broker data. `reset` and `restore` purge every 
 2. Copy both objects out of the bucket and check each SHA-256; the archive's provider keys decrypt only with
    the printed runtime secret version.
 3. `reset --confirm OBJECT` with the step 1 archive (it refuses any other and an interrupted `restore`), then
-   redeploy `main` (above), which migrates the empty database and retries once.
+   redeploy `main` (above), running Release also after exit 3.
 4. If that release fails, follow "A release that fails during maintenance".
 5. Create the administrator. Approve the Solcast binding again, on the next UTC day if its key was used today
    (the request ledger is empty); once its history is imported ([solcast-archive](flows/solcast-archive.md)),
@@ -272,7 +271,8 @@ states", then:
    - Otherwise, the default, a forward release that applies its migrations (the job retried it once):
      after a reboot first run
      `python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json`; then run
-     **Actions → Release → Run workflow → main** or re-run a held Release of `main`'s head.
+     **Actions → Release → Run workflow → main** or re-run a held Release of `main`'s head, after
+     CI on `main` if its images expired.
    - When no branch applies or a condition cannot be met, change nothing more and leave the marker: production
      stays down and intact until the evidence is read.
 4. **The exception**: `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json abort`

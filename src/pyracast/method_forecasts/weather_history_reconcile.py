@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from functools import partial
 
 from django.db import OperationalError, transaction
 from django.db.models import Exists, F, OuterRef, Q, QuerySet
@@ -45,7 +46,7 @@ from pyracast.plants.models import Plant
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import QUALIFIED_ZONES, morning_of
 
-from .background_admission import CycleAdmission, quiet_for_planning
+from .background_admission import CycleAdmission, QuietCheck, quiet_for_planning
 from .gate import gate_run
 from .weather_extension_discovery import discover_weather_extensions
 from .weather_extension_planning import refresh_extension_progress
@@ -175,12 +176,12 @@ def _pending(now: datetime) -> QuerySet[WeatherFeed]:
 
 
 @transaction.atomic
-def _open(plant_id: int, now: datetime) -> None:
+def _open(plant_id: int, now: datetime, is_quiet: QuietCheck = quiet_for_planning) -> None:
     scope = Plant.objects.filter(pk=plant_id).values_list("region__tenant_id", "region_id").first()
     if scope is None:
         return
     plant = lock_history_plant(*scope, plant_id, nowait=True)
-    if plant and qualifying_feed_site(plant, now) and quiet_for_planning(max(now, timezone.now())):
+    if plant and qualifying_feed_site(plant, now) and is_quiet(max(now, timezone.now())):
         region = plant.region
         ensure_weather_feed(
             region.latitude,
@@ -250,6 +251,7 @@ class _Rotation:
         rows: QuerySet[WeatherFeed] | QuerySet[Plant],
         step: Callable[[int, datetime], None],
         now: datetime,
+        is_quiet: QuietCheck,
     ) -> None:
         ids = (
             rows.exclude(pk__in=self.failures.active(now))
@@ -267,7 +269,7 @@ class _Rotation:
         def visit_one(pk: int) -> None:
             nonlocal visited
             sampled = max(now, timezone.now())
-            if not quiet_for_planning(sampled):
+            if not is_quiet(sampled):
                 return
             visited = pk
             if served is not None and pk not in served:
@@ -295,6 +297,8 @@ class _Rotation:
 _rollovers = _Rotation("weather_rollovers")
 _admissions = _Rotation()
 _progress_checks = _Rotation("weather_progress")
+EARLIER_DAYS_SEARCH = 0
+_earlier_days_searches = Deferrals(timedelta(minutes=10))
 
 
 def reconcile_weather_feeds(
@@ -304,29 +308,27 @@ def reconcile_weather_feeds(
 ) -> None:
     sampled = max(now, timezone.now())
     WeatherService.objects.filter(rate_limited_until__lte=sampled).update(rate_limited_until=None)
-    is_quiet = (
-        admission.quiet_for_planning(sampled)
-        if admission is not None
-        else quiet_for_planning(sampled)
-    )
-    if not is_quiet:
+    is_quiet = quiet_for_planning if admission is None else admission.quiet_for_planning
+    if not is_quiet(sampled):
         return
     failures = 0
-    try:
-        discover_weather_extensions(now)
-    except ItemsFailedError as error:
-        failures += error.count
+    if not _earlier_days_searches.active(now):
+        _earlier_days_searches.defer(EARLIER_DAYS_SEARCH, now)
+        try:
+            discover_weather_extensions(now, is_quiet=is_quiet)
+        except ItemsFailedError as error:
+            failures += error.count
     for rotation, rows, step in (
         (
             _rollovers,
             current_point_feeds().exclude(contract_sha256=feed_contract_sha256(Mode.PAID)),
             _rollover,
         ),
-        (_admissions, _eligible_plants(), _open),
+        (_admissions, _eligible_plants(), partial(_open, is_quiet=is_quiet)),
         (_progress_checks, _pending(now), _progress),
     ):
         try:
-            rotation.visit(rows, step, now)
+            rotation.visit(rows, step, now, is_quiet)
         except ItemsFailedError as error:
             failures += error.count
     if failures:

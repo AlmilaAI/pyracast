@@ -8,7 +8,7 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.forecast_method.method import OPEN_BLEND_V2_MOUNT, OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.plants.capacity import (
     ARRAY_SHARES_SUM,
     EARLIER_DAY,
@@ -19,11 +19,13 @@ from pyracast.plants.capacity import (
     OtherGenerationSpec,
     Row,
     StorageSpec,
+    assumed_array_for_mounting,
 )
 from pyracast.plants.models import (
     ArrayPlacement,
     LicenceKind,
     MeasurementBasis,
+    MountingType,
     MountKind,
     SellerKind,
     ThermalClass,
@@ -301,29 +303,7 @@ def prefill_ground_fixed(direction: str, latitude: float) -> tuple[CapacityArray
 
 def prefill_tracker(latitude: float) -> tuple[CapacityArray, ...]:
     del latitude
-    mount = OPEN_BLEND_V2_MOUNT
-    return (
-        CapacityArray(
-            dc_share=SHARE_ONE,
-            placement=ArrayPlacement.GROUND,
-            mount=MountKind.SINGLE_AXIS,
-            axis_azimuth=mount.axis_azimuth,
-            gcr=mount.gcr,
-            max_angle=mount.max_angle,
-            backtrack=mount.backtrack,
-            gamma_pdc=DEFAULT_GAMMA_PDC,
-            thermal_class=ThermalClass.FREESTANDING,
-            provenance={
-                "placement": "assumed",
-                "axis_azimuth": "assumed",
-                "gcr": "assumed",
-                "max_angle": "assumed",
-                "backtrack": "assumed",
-                "gamma_pdc": "assumed",
-                "thermal_class": "assumed",
-            },
-        ),
-    )
+    return (assumed_array_for_mounting(MountingType.TRACKING),)
 
 
 def prefill_other(description: str) -> tuple[CapacityArray, ...]:
