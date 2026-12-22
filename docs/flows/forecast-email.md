@@ -21,7 +21,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - It waits up to 15 minutes for the morning forecast job. When that ends without a forecast, the email
   carries the saved forecast with a note; without any figures it is a plain notice.
 - A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, the regular email
-  is skipped as `provisional_forecast`.
+  is skipped as `provisional_forecast`, after the wait for a correction under way.
 - A refused attempt is tried again for about 90 minutes. Once transmission starts, an [uncertain send](../ARCHITECTURE.md#background-work) is
   never repeated.
 - An email that arrives late says when it was due. Slots from before a database restore

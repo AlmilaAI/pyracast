@@ -6,6 +6,7 @@ from django.db.models import Q
 from pyracast.forecasts.timing import update_start
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import morning_day_over
+from pyracast.method_forecasts.issued_days import forward_identity
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.slots import WAITING, plant_morning_to_open
 from pyracast.notifications.models import (
@@ -59,7 +60,7 @@ def slot_days(delivery: NotificationDelivery) -> tuple[date, date]:
     return today, today + timedelta(days=1)
 
 
-def _days_on_page(
+def days_on_page(
     delivery: NotificationDelivery, plant_id: int, moment: datetime
 ) -> dict[date, Chosen]:
     today, tomorrow = slot_days(delivery)
@@ -78,12 +79,12 @@ def published_days(
 ) -> dict[date, Chosen]:
     """What an email composed at `moment` selects: nothing issued or labelled after it, and no
     provisional day, which only the page shows."""
-    days = _days_on_page(delivery, plant_id, moment)
+    days = days_on_page(delivery, plant_id, moment)
     return {day: chosen for day, chosen in days.items() if not _provisional(chosen)}
 
 
 def tomorrow_provisional(delivery: NotificationDelivery, plant_id: int, moment: datetime) -> bool:
-    chosen = _days_on_page(delivery, plant_id, moment).get(slot_days(delivery)[1])
+    chosen = days_on_page(delivery, plant_id, moment).get(slot_days(delivery)[1])
     return chosen is not None and _provisional(chosen)
 
 
@@ -94,7 +95,7 @@ def upcoming_slot_issues(
     return {
         target: issued
         for target, issued in days.items()
-        if provisional_record_days(issued.issue) is None
+        if forward_identity(plant_id, target, now) is not None
     }
 
 
@@ -116,7 +117,7 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
         return True
     if job.status not in WAITING:
         return False
-    published = _days_on_page(delivery, plant_id, now).get(slot_days(delivery)[1])
+    published = days_on_page(delivery, plant_id, now).get(slot_days(delivery)[1])
     if (
         published is not None
         and published.issue is not None
