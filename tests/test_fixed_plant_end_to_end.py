@@ -153,7 +153,7 @@ def _seed_year_observations(
             if 6.0 < local_hour < 18.0:
                 curve = math.sin(math.pi * (local_hour - 6.0) / 12.0)
                 day_factor = 0.72 + 0.28 * ((hour.date().toordinal() % 7) / 6.0)
-                energy = round(min(14.0, 11.2 * curve * day_factor), 3)
+                energy = round(min(14.0, 9.0 * curve * day_factor), 3)
             else:
                 energy = 0.0
             rows.append(
@@ -292,10 +292,10 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     slot_a1 = day_a1.replace(second=0)
     rows_a1 = list(MethodIssue.objects.filter(plant=plant, slot_at=slot_a1).order_by("target_date"))
     assert len(rows_a1) == 3
-    assert all(row.version == "open-blend-v4" for row in rows_a1)
+    assert all(row.version == "open-blend-v5" for row in rows_a1)
     assert all(row.status == MethodIssueStatus.SHORT_METER_HISTORY for row in rows_a1)
 
-    # (a2) Enough matched days for level warm-up (>=7 + 2-day lag), still <400 analog hours.
+    # (a2) Seven matched days before the 2-day lag: the version for short records issues.
     recent_cutoff = datetime(2026, 11, 20, 0, 0, tzinfo=UTC)
     pending_a2 = [
         item
@@ -311,9 +311,11 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
     slot_a2 = day_a2.replace(second=0)
     rows_a2 = list(MethodIssue.objects.filter(plant=plant, slot_at=slot_a2).order_by("target_date"))
     assert len(rows_a2) == 3
-    assert all(row.version == "open-blend-v4" for row in rows_a2)
-    assert all(row.status == MethodIssueStatus.SHORT_ANALOG_HISTORY for row in rows_a2)
+    assert all(row.version == "open-blend-v5" for row in rows_a2)
+    assert {row.status for row in rows_a2} == {"issued"}
+    assert all(7 <= row.diagnostics["method"]["record_days"] < 180 for row in rows_a2)
 
+    # (b) The whole year of weather is held -> the usual version.
     weather.clock.now = day_b - timedelta(hours=1)
     remaining = list(feed_plan(load, weather.clock.now).deliverable(load, weather.clock.now))
     assert len(remaining) > 5

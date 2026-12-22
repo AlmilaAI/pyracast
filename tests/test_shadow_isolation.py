@@ -25,9 +25,8 @@ from pyracast.db import violated_constraint
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts import issue, retrospective_runtime
+from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.as_issued_reads import as_issued_report
-from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import (
     MethodSlotJob,
@@ -80,6 +79,7 @@ from pyracast.regions.models import Region
 from tests.support.domain import NOW
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
+    accept_any_record,
     capacity_of,
     enroll,
     fake_version,
@@ -581,7 +581,7 @@ def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
     settings.MAILERS = LOCAL_MAIL
     now = MORNING_REF
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     fake_version(monkeypatch)
     for member in Member:
         for offset in (1, 2, 3):
@@ -744,7 +744,7 @@ def test_weather_withdrawal_preview_digest_is_unchanged_by_shadow_issues(
     recorded_access(monkeypatch, settings)
     now = MORNING_REF
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     fake_version(monkeypatch)
     for member in Member:
         for offset in (1, 2, 3):

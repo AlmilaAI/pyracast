@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
-from deploy import release_scope
+from deploy import isolated_git, release_scope
 from tests.support.isolated_git import git
 from tests.support.workflows import WORKFLOWS, workflow_files
 
@@ -129,14 +129,14 @@ def test_git_failure_releases(
     elif failure == "no-git-executable":
         monkeypatch.setattr(shutil, "which", lambda _name: None)
     else:
-        real_git = release_scope._git
+        real_git = isolated_git.git
 
-        def failing_log(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
+        def failing_log(root: Path, *arguments: str) -> str:
             if arguments[0] == "log":
-                return subprocess.CompletedProcess(list(arguments), 1, b"docs/a.md\0", b"")
+                raise subprocess.CalledProcessError(1, list(arguments), b"docs/a.md\0")
             return real_git(root, *arguments)
 
-        monkeypatch.setattr(release_scope, "_git", failing_log)
+        monkeypatch.setattr(release_scope, "git", failing_log)
 
     decision = release_scope.decide(RUN, deployed, head, root)
 
@@ -273,6 +273,18 @@ def test_an_ambient_git_environment_does_not_redirect_the_comparison(
 
     assert decision.release is False
     assert git(decoy, "rev-list", "--all") == ""
+
+
+def test_the_configuration_of_the_user_does_not_change_the_comparison(
+    repository: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path_factory.mktemp("home")
+    (home / ".gitconfig").write_text("[diff]\n\torderFile = /missing\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    deployed = _commit(repository, "src/app.py")
+    head = _commit(repository, "docs/a.md")
+
+    assert release_scope.decide(RUN, deployed, head, repository).release is False
 
 
 IgnoreRules = list[tuple[bool, re.Pattern[str]]]
@@ -472,6 +484,7 @@ WORKFLOW_FILES = frozenset(
         "image-rescan.yml",
         "release.yml",
         "sonar-main.yml",
+        "time-of-day.yml",
     }
 )
 JOBS_THAT_NEED_EVERY_PATH = frozenset(
@@ -491,6 +504,7 @@ JOBS_THAT_NEED_EVERY_PATH = frozenset(
         "codeql.yml analyze",
         "dependency-audit.yml audit",
         "sonar-main.yml sonar",
+        "time-of-day.yml python_tests",
     }
 )
 

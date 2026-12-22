@@ -583,7 +583,7 @@ subprocess.run = lambda command, *args, **kwargs: (
     subprocess.CompletedProcess(command, 0) if command[0] == 'systemctl'
     else run(command, *args, **kwargs))
 if importlib.util.find_spec('fcntl') is None:
-    reset_database.release_lock = lambda _host: contextlib.nullcontext()
+    reset_database.exclusive_lock = lambda _path, _busy: contextlib.nullcontext()
 reset_database.load_host = lambda config: reset_database.Host(
     config=config, release=temporary, bucket='smoke-backups', runtime_version='smoke',
     marker=temporary / 'release-blocked', lock=temporary / 'release.lock',

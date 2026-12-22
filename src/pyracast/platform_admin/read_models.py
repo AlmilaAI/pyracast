@@ -12,7 +12,7 @@ from django.db.models import Count, Exists, Max, OuterRef, Q, QuerySet, Subquery
 from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.formats import date_format
+from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, gettext_noop
 
@@ -306,19 +306,6 @@ def _history_text(progress: HistoryProgress) -> str:
                 "of %(required_meter_hours)s hours, as of %(date)s."
             )
         )
-    elif progress.daylight_hours is not None:
-        template = (
-            _(
-                "Gathering history (preliminary check, as of %(date)s): up to %(hours)s "
-                "of %(required_hours)s daylight hours (%(days)s of %(required_days)s "
-                "days)."
-            )
-            if preliminary
-            else _(
-                "Gathering history: %(days)s of %(required_days)s days, %(hours)s of "
-                "%(required_hours)s daylight hours, as of %(date)s."
-            )
-        )
     else:
         template = (
             _(
@@ -334,8 +321,6 @@ def _history_text(progress: HistoryProgress) -> str:
         "required_days": progress.required_meter_days,
         "meter_hours": progress.meter_hours,
         "required_meter_hours": progress.required_meter_hours,
-        "hours": min(progress.daylight_hours or 0, progress.required_daylight_hours),
-        "required_hours": progress.required_daylight_hours,
     }
 
 
@@ -416,6 +401,14 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
         )
     if reason.progress is not None:
         return (_history_text(reason.progress),)
+    if reason.mean_level is not None:
+        return (
+            _(
+                "Production is above what the declared power gives: level %(level)s. Check the "
+                "power, direction, unit and meter point."
+            )
+            % {"level": number_format(reason.mean_level, 2)},
+        )
     return (
         {
             ForecastWaitCode.IN_REVIEW: _("Waiting for approval."),

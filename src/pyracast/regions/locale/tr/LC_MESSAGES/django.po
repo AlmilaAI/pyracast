@@ -2005,6 +2005,9 @@ msgstr "Kayıtlı tahmin olmadan hazırlanan tahmin e-postaları"
 msgid "Forecast issues"
 msgstr "Tahmin kayıtları"
 
+msgid "Forecast still provisional"
+msgstr "Tahmin henüz geçici"
+
 msgid "Forecast superseded"
 msgstr "Tahminin yerini yenisi aldı"
 
@@ -2081,23 +2084,6 @@ msgid ""
 msgstr ""
 "Geçmiş veriler toplanıyor (ön kontrol, %(date)s itibarıyla): en fazla "
 "%(days)s / %(required_days)s gün."
-
-#, python-format
-msgid ""
-"Gathering history (preliminary check, as of %(date)s): up to %(hours)s of "
-"%(required_hours)s daylight hours (%(days)s of %(required_days)s days)."
-msgstr ""
-"Geçmiş veriler toplanıyor (ön kontrol, %(date)s itibarıyla): en fazla "
-"%(hours)s / %(required_hours)s gündüz saati (%(days)s / %(required_days)s "
-"gün)."
-
-#, python-format
-msgid ""
-"Gathering history: %(days)s of %(required_days)s days, %(hours)s of "
-"%(required_hours)s daylight hours, as of %(date)s."
-msgstr ""
-"Geçmiş veriler toplanıyor (%(date)s itibarıyla): %(days)s / "
-"%(required_days)s gün, %(hours)s / %(required_hours)s gündüz saati."
 
 #, python-format
 msgid ""
@@ -2823,6 +2809,9 @@ msgstr "Nokta başına aylık onarım çağrı sınırı"
 
 msgid "Monthly repair limit reached"
 msgstr "Aylık onarım sınırına ulaşıldı"
+
+msgid "Months still missing"
+msgstr "Hâlâ gelmeyen aylar"
 
 msgid "Morning weather data late"
 msgstr "Sabah hava verisi geç geliyor"
@@ -3849,6 +3838,14 @@ msgstr "Üretim içe aktarıldı"
 
 msgid "Production imports"
 msgstr "Üretim içe aktarmaları"
+
+#, python-format
+msgid ""
+"Production is above what the declared power gives: level %(level)s. Check "
+"the power, direction, unit and meter point."
+msgstr ""
+"Üretim, girilen gücün vereceğinden yüksek: seviye %(level)s. Gücü, yönü, "
+"birimi ve sayaç noktasını kontrol edin."
 
 msgid "Production jobs running"
 msgstr "Çalışan üretim işleri"

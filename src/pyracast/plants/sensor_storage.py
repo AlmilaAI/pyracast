@@ -28,8 +28,8 @@ def replace_readings(
     job: ProductionImportJob, series: SensorSeries, readings: Sequence[SensorReading]
 ) -> None:
     """Save readings of a file and drop the stored ones they overlap; the caller locks the plant."""
-    quantity, minutes = series.column.quantity, series.interval_minutes
-    covered = {q for r in readings for q in _quarters(r.starts_at, minutes)}
+    quantity = series.column.quantity
+    covered = {q for r in readings for q in _quarters(r.starts_at, r.minutes)}
     stored = PlantSensorReading.objects.filter(
         plant_id=job.plant_id,
         quantity=quantity,
@@ -46,7 +46,7 @@ def replace_readings(
             quantity=quantity,
             plane=series.column.plane,
             starts_at=reading.starts_at,
-            interval_minutes=minutes,
+            interval_minutes=reading.minutes,
             value=reading.value,
             mark=reading.mark,
         )

@@ -186,6 +186,43 @@ def test_quarter_energies_match_reference_on_synthetic_day(
         ), (hour_index, row, reference)
 
 
+def _capped_synthetic_day(hourly_cap_mw: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The quarters of the synthetic day under the plant's limit alone and under the caps."""
+    from pyracast.forecast_method.quarters import quarter_energies
+    from pyracast.plants.quarter_forecast import capped_quarter_energies
+
+    facts = DatedFacts(SYNTHETIC_DAY, SYNTHETIC_DC_MW, SYNTHETIC_CAP_MW)
+    starts = _local_day_starts(SYNTHETIC_DAY, "Europe/Istanbul")
+    hourly = np.array(SYNTHETIC_HOURLY_MWH, dtype=np.float64)
+    day = (SYNTHETIC_SITE, facts, SYNTHETIC_ROOF, starts, hourly)
+    return quarter_energies(*day), capped_quarter_energies(*day, hourly_cap_mw)
+
+
+@pytest.mark.parametrize("cap_mw", [SYNTHETIC_CAP_MW, 11.0])
+def test_a_day_without_a_lower_cap_keeps_its_quarters_to_the_byte(cap_mw: float) -> None:
+    plain, capped = _capped_synthetic_day(np.full(24, cap_mw))
+
+    assert capped.tobytes() == plain.tobytes()
+
+
+def test_no_quarter_of_a_capped_hour_passes_its_cap() -> None:
+    caps = np.full(24, SYNTHETIC_CAP_MW)
+    caps[6:8] = 2.5, 9.0
+    plain, capped = _capped_synthetic_day(caps)
+
+    assert np.all((4.0 * plain[6:8]).max(axis=1) > caps[6:8])
+    assert np.all(4.0 * capped[6:8] <= caps[6:8, None])
+    np.testing.assert_allclose(np.delete(capped, [6, 7], 0), np.delete(plain, [6, 7], 0), 1e-12)
+
+
+def test_a_capped_hour_keeps_its_energy_even_a_hair_above_its_cap() -> None:
+    caps = np.full(24, SYNTHETIC_CAP_MW)
+    caps[6:9] = 2.5, 9.0, math.nextafter(SYNTHETIC_HOURLY_MWH[8], 0.0)
+    _, capped = _capped_synthetic_day(caps)
+
+    assert [math.fsum(quarters) for quarters in capped] == list(SYNTHETIC_HOURLY_MWH)
+
+
 def test_quarter_energies_redistribute_capped_excess_and_apply_fallbacks() -> None:
     from pyracast.forecast_method.quarters import _allocate_hour, _normalize_weights
 

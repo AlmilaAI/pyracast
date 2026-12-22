@@ -278,6 +278,9 @@ export function DailyComparison({
                                         date={day.date}
                                         includeYear={includeYear}
                                         provisional={provisional}
+                                        provisionalForecast={
+                                            day.provisional_record_days != null
+                                        }
                                         sameAsForecast={
                                             day.plan_matches_forecast != null
                                         }

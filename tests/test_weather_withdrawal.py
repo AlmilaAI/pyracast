@@ -25,13 +25,20 @@ from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
 from pyracast.method_forecasts.status import export_inputs
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.access import Mode
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantMethodFacts
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueVersion,
+    Plant,
+    PlantMethodFacts,
+)
 from pyracast.regions.operations import correct_location
 from pyracast.trash import restore_region, trash_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import System
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.invariants import stored_again
 from tests.support.method_issues import (
     HISTORY_FROM,
     capacity_of,
@@ -390,6 +397,46 @@ def test_withdrawal_preview_and_audit_record_live_issues_and_mail_state(
     assert morning.plant.withdrawal_impacts.get(recorded_issue_id=issue.pk).mail_status == expected
     assert list(NotificationDelivery.objects.values()) == before
     assert morning.rows().get(pk=issue.pk).inputs == issue.inputs
+
+
+@pytest.mark.parametrize(("corrected_days", "expected"), [(13, "none"), (14, "pending")])
+def test_an_upcoming_email_carries_a_day_by_its_latest_record_days(
+    morning: Morning, corrected_days: int, expected: str
+) -> None:
+    from pyracast.orchestration.weather_withdrawal import preview_run_withdrawal
+
+    morning_version(morning)
+    morning.cycle(REFERENCE)
+    issue = stored_again(
+        morning.rows().get(target_date=TOMORROW),
+        version="open-blend-v5",
+        diagnostics={"method": {"record_days": 13}},
+    )
+    now = REFERENCE + timedelta(minutes=21)
+    MethodIssueVersion.objects.create(
+        issue=issue,
+        plant=morning.plant,
+        capacity=issue.capacity,
+        version_number=1,
+        call_fingerprint="a" * 64,
+        day_fingerprint="b" * 64,
+        incident_revision_ids=[],
+        reason="outage_record",
+        calculated_at=now,
+        committed_at=now,
+        inputs=issue.inputs,
+        diagnostics={"method": {"record_days": corrected_days}},
+        payloads=issue.payloads,
+        steps=issue.steps,
+        stages=issue.stages,
+    )
+    run_id = next(iter(issue.inputs["target_runs"].values()))["id"]
+
+    preview = preview_run_withdrawal(Platform(morning.system.admin), run_id, now=now)
+
+    assert (issue.pk, expected) in [
+        (row.recorded_issue_id, row.mail_status) for row in preview.impacts
+    ]
 
 
 @pytest.mark.parametrize(("answered", "expected"), [(False, "pending"), (True, "none")])

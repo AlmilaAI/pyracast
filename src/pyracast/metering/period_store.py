@@ -13,7 +13,6 @@ from pyracast.metering.collection_models import (
 )
 from pyracast.metering.models import (
     EpiasSourceKind,
-    MeterEdition,
     MeterPublication,
     MeterReceipt,
     MeterReceiptOutcome,
@@ -80,8 +79,13 @@ def _receipt_for(requirement: MeterRequirement) -> MeterReceipt | None:
     )
 
 
-def _edition_day(receipt: MeterReceipt, edition: MeterEdition, plant: EpiasPlant) -> EpiasDay:
+def period_data(receipt: MeterReceipt, plant: EpiasPlant) -> EpiasDay:
     request = receipt.request
+    edition = receipt.edition
+    rows = edition.readings if edition else receipt.candidate_readings
+    if rows is None:
+        raise ValueError("Receipt has no period data")
+    items = edition.raw_items if edition else receipt.candidate_raw_items
     readings = tuple(
         EpiasReading(
             datetime.fromisoformat(row["period_start"]).astimezone(TIMEZONE),
@@ -92,14 +96,14 @@ def _edition_day(receipt: MeterReceipt, edition: MeterEdition, plant: EpiasPlant
             row["sun_present"],
             row["echoed_identifier"],
         )
-        for row in edition.readings
+        for row in rows
     )
     return EpiasDay(
         plant,
         request.wire_start_day,
         readings,
         receipt.acquired_at,
-        json.dumps({"items": edition.raw_items}),
+        json.dumps({"items": items}),
         request.endpoint,
         cast(SourceKind, request.product),
         request.wire_end_day if request.product == EpiasSourceKind.SETTLEMENT_INJECTION else None,
@@ -114,16 +118,12 @@ def receipt_from_record(receipt: MeterReceipt, feed: MeterCollection) -> Receipt
         or (receipt.request.eic and receipt.request.eic != feed.eic)
     ):
         return None
-    publication = (
-        MeterPublication.objects.select_related("edition")
-        .filter(edition_id=receipt.edition_id)
-        .first()
-    )
+    publication = MeterPublication.objects.filter(edition_id=receipt.edition_id).first()
     if publication is None:
         return None
     plant = EpiasPlant(feed.provider_plant_id, feed.eic, "", "")
     return Receipt(
-        _edition_day(receipt, publication.edition, plant),
+        period_data(receipt, plant),
         receipt.recorded_at,
         publication=publication,
         record=receipt,

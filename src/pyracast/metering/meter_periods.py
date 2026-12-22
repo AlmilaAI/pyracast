@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
+from django.db.models.fields.json import KT
 
 from pyracast.metering.models import (
     EpiasConnection,
@@ -12,7 +13,10 @@ from pyracast.metering.models import (
     EpiasMeterEvidence,
     SettlementEvidenceOutcome,
 )
+from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import PlantEvent, PlantEventAction
+
+HOLD_CAUSES = (DisconnectCause.OPERATOR, DisconnectCause.BIN)
 
 
 def meter_period_start(connection: EpiasConnection) -> int:
@@ -117,6 +121,7 @@ def meter_identity_at(
     effective_at: datetime,
     known_at: datetime,
     evidence_id_cutoff: int | None = None,
+    through_hold: bool = False,
 ) -> MeterIdentity | None:
     events = PlantEvent.objects.filter(
         plant_id=plant_id,
@@ -140,13 +145,11 @@ def meter_identity_at(
     if evidence_id_cutoff is not None:
         facts = facts.filter(pk__lte=evidence_id_cutoff)
         activations = activations.filter(Exists(facts.filter(entry_kind="opening")))
+    last_event = events.filter(created_at__lte=effective_at).order_by("-created_at", "-pk")
     latest = (
         activations.annotate(
-            last_event=Subquery(
-                events.filter(created_at__lte=effective_at)
-                .order_by("-created_at", "-pk")
-                .values("action")[:1]
-            ),
+            last_event=Subquery(last_event.values("action")[:1]),
+            last_cause=Subquery(last_event.values(cause=KT("details__cause"))[:1]),
             later_disconnect=Exists(
                 events.filter(
                     action=PlantEventAction.EPIAS_DISCONNECTED, created_at__gt=effective_at
@@ -162,23 +165,29 @@ def meter_identity_at(
             "eic",
             "provider_plant_id",
             "enabled",
+            "reconnect_required",
             "number",
             "period",
             "code",
             "realtime",
             "last_event",
+            "last_cause",
             "later_disconnect",
             "outcome",
             "settlement",
         )
         .first()
     )
-    if latest is None or latest["last_event"] == PlantEventAction.EPIAS_DISCONNECTED:
+    if latest is None:
+        return None
+    disconnected = latest["last_event"] == PlantEventAction.EPIAS_DISCONNECTED
+    if disconnected and not (through_hold and latest["last_cause"] in HOLD_CAUSES):
         return None
     if latest["number"] == latest["revision"]:
         if (latest["eic"], latest["provider_plant_id"]) != (latest["code"], latest["realtime"]):
             return None
-        if not latest["enabled"] and not latest["later_disconnect"]:
+        held = disconnected and latest["reconnect_required"]
+        if not latest["enabled"] and not latest["later_disconnect"] and not held:
             return None
     return MeterIdentity(
         latest["pk"],

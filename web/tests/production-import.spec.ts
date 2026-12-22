@@ -1078,6 +1078,22 @@ test("upload validation, conflict reporting and terminal import statuses render 
                 },
             },
         },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 41,
+                status: "refused",
+                review: {
+                    refusal_code: "unsupported_interval",
+                    mixed_days: {
+                        count: 4,
+                        days: 4,
+                        first_days: ["2026-05-01", "2026-05-02", "2026-05-03"],
+                    },
+                },
+            },
+        },
     ];
     let step = 0;
     let latestJob: Record<string, unknown> | null = null;
@@ -1137,6 +1153,7 @@ test("upload validation, conflict reporting and terminal import statuses render 
         "Upload expired after 5 values.",
         "Upload cancelled.",
         "the file has no light or panel temperature readings.",
+        "3 May 2026 and 1 more day. Put the whole day on one interval",
     ];
     const statusLine = panel.locator("#import-status");
     for (const expected of expectedTexts) {

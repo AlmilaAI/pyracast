@@ -2,7 +2,20 @@ from typing import TYPE_CHECKING, Any, cast
 
 from django.contrib import messages
 from django.contrib.auth.models import User
-from django.db.models import Case, Count, Exists, Max, Min, OuterRef, Q, Subquery, Value, When
+from django.db.models import (
+    Case,
+    Count,
+    Exists,
+    Max,
+    Min,
+    OuterRef,
+    Prefetch,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import redirect
 from django.utils import timezone
@@ -10,15 +23,19 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_POST, require_safe
 
 from pyracast.accounts.support import has_live_support_visit
+from pyracast.epias import TIMEZONE
 from pyracast.errors import DomainError
 from pyracast.metering.collection_controls import recheck_incident, set_collection_active
 from pyracast.metering.collection_models import (
     OPEN,
+    Coverage,
+    EpiasSourceKind,
     MeterCollection,
     MeterIncident,
     MeterPeriod,
     MeterRequirement,
 )
+from pyracast.metering.market_calendar import completed_months
 from pyracast.metering.market_controls import CONTROL_REASON_MAX_LENGTH, RECHECK_WAIT
 from pyracast.metering.models import MarketAccount
 from pyracast.metering.requirements import open_meter_incidents
@@ -29,6 +46,26 @@ if TYPE_CHECKING:
 
 def _operator(request: HttpRequest) -> int:
     return cast(User, request.user).pk
+
+
+def _overdue_months() -> QuerySet[MeterPeriod]:
+    last_month_start, _end = completed_months(timezone.localdate(timezone=TIMEZONE), 1)[0]
+    earlier = MeterPeriod.objects.filter(
+        collection=OuterRef("collection"),
+        period_start__lt=OuterRef("period_start"),
+        coverage_state=Coverage.COMPLETE,
+    )
+    return (
+        MeterPeriod.objects.filter(
+            Exists(earlier),
+            collection__source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+            collection__metersubscription__active=True,
+            coverage_state__in=(Coverage.UNKNOWN, Coverage.EMPTY, Coverage.PARTIAL),
+            period_end__lt=last_month_start,
+        )
+        .distinct()
+        .order_by("period_start")
+    )
 
 
 def _context(operator_id: int) -> dict[str, Any]:
@@ -106,7 +143,9 @@ def _context(operator_id: int) -> dict[str, Any]:
         .order_by("opened_at", "pk")
     )
     return {
-        "feeds": feeds,
+        "feeds": feeds.prefetch_related(
+            Prefetch("meterperiod_set", queryset=_overdue_months(), to_attr="overdue_months")
+        ),
         "incidents": incidents,
         "reason_limit": CONTROL_REASON_MAX_LENGTH,
         "can_change": not has_live_support_visit(operator_id),

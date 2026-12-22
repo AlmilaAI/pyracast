@@ -447,7 +447,8 @@
             "mail_sender_forbidden": "Pyracast e-postayı gönderemedi. Pyracast'e yazın: {contact}",
             "mail_preparation_failed": "Pyracast e-postayı gönderemedi.",
             "mail_outcome_uncertain": "Ulaşıp ulaşmadığını bir alıcıya sorun.",
-            "restored": "Kurtarma sonrasında e-postanın ulaşıp ulaşmadığı doğrulanamadı"
+            "restored": "Kurtarma sonrasında e-postanın ulaşıp ulaşmadığı doğrulanamadı",
+            "provisional_forecast": "Tahmin henüz geçici olduğu için gönderilmedi."
         },
         "PreparedMessageKind": {
             "current": "Tahmin",

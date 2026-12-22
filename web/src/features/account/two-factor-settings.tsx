@@ -9,9 +9,9 @@ import {
     useState,
 } from "react";
 import { ApiError, displayMessage, UnconfirmedError } from "@/lib/api/errors";
-import { authRequest, type AuthResult } from "@/lib/auth-api";
+import { authRequest } from "@/lib/auth-api";
 import { refreshExpiredSession } from "./security-reauthentication";
-import { StepUpPrompt, stepUpMode, useStepUp } from "./step-up";
+import { StepUpPrompt, useStepUp } from "./step-up";
 import { AuthenticatorSetup } from "./authenticator-setup";
 import { RecoveryCodes } from "./recovery-codes";
 import { ConfirmStep } from "./two-factor/confirm-step";
@@ -64,7 +64,6 @@ export function TwoFactorSettings({
     const titleRef = useRef<HTMLHeadingElement>(null);
     const errorRef = useRef<HTMLDivElement>(null);
     const inFlight = useRef(false);
-    const blobUrls = useRef<Set<{ url: string; timer: number }>>(new Set());
 
     const show = useCallback((next: TwoFactorView) => {
         setView(next);
@@ -97,7 +96,6 @@ export function TwoFactorSettings({
 
     useEffect(() => {
         let active = true;
-        const urls = blobUrls.current;
         loadFacts()
             .then(({ totpEnabled, facts }) => {
                 if (active)
@@ -116,11 +114,6 @@ export function TwoFactorSettings({
             });
         return () => {
             active = false;
-            for (const entry of urls) {
-                window.clearTimeout(entry.timer);
-                URL.revokeObjectURL(entry.url);
-            }
-            urls.clear();
         };
     }, [loadCount]);
 
@@ -130,17 +123,6 @@ export function TwoFactorSettings({
             ({ facts }) => facts,
             (): Facts => ({}),
         );
-
-    async function confirmedFirst(
-        result: AuthResult<unknown>,
-        resume: () => Promise<void>,
-    ) {
-        if (result.status !== 401) return false;
-        const mode = stepUpMode(result);
-        if (!mode) await refreshExpiredSession(t("sessionExpired"));
-        else stepUp.ask(mode, resume);
-        return true;
-    }
 
     // A change whose answer was lost may have committed: the list says what the account holds.
     async function reconcile(action: Action) {
@@ -183,7 +165,7 @@ export function TwoFactorSettings({
                 "account/authenticators/totp",
                 "GET",
             );
-            if (await confirmedFirst(result, startSetup)) return;
+            if (!(await stepUp.confirmed(result, startSetup))) return;
             const { secret, totp_url: totpUrl } = result.meta ?? {};
             if (result.status === 200 || !secret || !totpUrl) {
                 setLoadCount((count) => count + 1);
@@ -211,7 +193,7 @@ export function TwoFactorSettings({
                 show(enrolling);
                 return Promise.resolve();
             };
-            if (await confirmedFirst(result, fresh)) return;
+            if (!(await stepUp.confirmed(result, fresh))) return;
             onTotpChange();
             setSetupCode("");
             const facts = await currentFacts();
@@ -231,7 +213,7 @@ export function TwoFactorSettings({
                 "POST",
                 {},
             );
-            if (await confirmedFirst(result, replaceCodes)) return;
+            if (!(await stepUp.confirmed(result, replaceCodes))) return;
             const facts = await currentFacts();
             setNotice("codesReplaced");
             show({
@@ -247,7 +229,7 @@ export function TwoFactorSettings({
                 "account/authenticators/totp",
                 "DELETE",
             );
-            if (await confirmedFirst(result, remove)) return;
+            if (!(await stepUp.confirmed(result, remove))) return;
             onTotpChange();
             setSetupCode("");
             setNotice("authenticatorRemoved");
@@ -263,29 +245,6 @@ export function TwoFactorSettings({
         } catch {
             fail(t("copyFailed"));
         }
-    }
-
-    function download(codes: string[]) {
-        setError(undefined);
-        const blob = new Blob([`${codes.join("\n")}\n`], {
-            type: "text/plain;charset=utf-8",
-        });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "pyracast-recovery-codes.txt";
-        document.body.append(link);
-        link.click();
-        link.remove();
-        const entry = {
-            url,
-            timer: window.setTimeout(() => {
-                URL.revokeObjectURL(url);
-                blobUrls.current.delete(entry);
-            }, 1000),
-        };
-        blobUrls.current.add(entry);
-        setNotice(undefined);
     }
 
     const facts: Facts = "facts" in view ? view.facts : {};
@@ -408,7 +367,10 @@ export function TwoFactorSettings({
                     onCopy={() =>
                         void copy(view.codes.join("\n"), "codesCopied")
                     }
-                    onDownload={() => download(view.codes)}
+                    onDownload={() => {
+                        setError(undefined);
+                        setNotice(undefined);
+                    }}
                     onAcknowledge={() => {
                         setError(undefined);
                         setNotice(undefined);

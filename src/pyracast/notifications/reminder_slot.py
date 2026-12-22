@@ -6,6 +6,7 @@ from django.db.models import Q
 from pyracast.forecasts.timing import update_start
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import morning_day_over
+from pyracast.method_forecasts.issued_days import forward_identity
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.slots import WAITING, plant_morning_to_open
 from pyracast.notifications.models import (
@@ -17,6 +18,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.send_window import may_wait, wait_cutoff
 from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
+from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.update_clock import morning_of
 
 _ENDED_UNSENT = Q(
@@ -58,18 +60,43 @@ def slot_days(delivery: NotificationDelivery) -> tuple[date, date]:
     return today, today + timedelta(days=1)
 
 
+def days_on_page(
+    delivery: NotificationDelivery, plant_id: int, moment: datetime
+) -> dict[date, Chosen]:
+    today, tomorrow = slot_days(delivery)
+    return current_forward_days(plant_id, today, tomorrow, known_by=moment, slot_until=moment)
+
+
+def _provisional(chosen: Chosen) -> bool:
+    return (
+        chosen.issue is not None
+        and provisional_record_days(chosen.issue, chosen.version) is not None
+    )
+
+
 def published_days(
     delivery: NotificationDelivery, plant_id: int, moment: datetime
 ) -> dict[date, Chosen]:
-    """What an email composed at `moment` selects: nothing issued or labelled after it."""
-    today, tomorrow = slot_days(delivery)
-    return current_forward_days(plant_id, today, tomorrow, known_by=moment, slot_until=moment)
+    """What an email composed at `moment` selects: nothing issued or labelled after it, and no
+    provisional day, which only the page shows."""
+    days = days_on_page(delivery, plant_id, moment)
+    return {day: chosen for day, chosen in days.items() if not _provisional(chosen)}
+
+
+def tomorrow_provisional(delivery: NotificationDelivery, plant_id: int, moment: datetime) -> bool:
+    chosen = days_on_page(delivery, plant_id, moment).get(slot_days(delivery)[1])
+    return chosen is not None and _provisional(chosen)
 
 
 def upcoming_slot_issues(
     plant_id: int, day: date, slot: datetime, now: datetime
 ) -> dict[date, Issued]:
-    return issued_days(plant_id, day, day + timedelta(days=1), known_by=now, slot_until=slot)
+    days = issued_days(plant_id, day, day + timedelta(days=1), known_by=now, slot_until=slot)
+    return {
+        target: issued
+        for target, issued in days.items()
+        if forward_identity(plant_id, target, now) is not None
+    }
 
 
 def update_slot(delivery: NotificationDelivery, moment: datetime) -> datetime | None:
@@ -90,7 +117,7 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
         return True
     if job.status not in WAITING:
         return False
-    published = published_days(delivery, plant_id, now).get(slot_days(delivery)[1])
+    published = days_on_page(delivery, plant_id, now).get(slot_days(delivery)[1])
     if (
         published is not None
         and published.issue is not None

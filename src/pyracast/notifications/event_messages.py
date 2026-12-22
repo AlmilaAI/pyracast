@@ -246,7 +246,7 @@ def _purge_warning(mail: OutboundMail) -> EventMessage | None:
 def _zero_price_hours(mail: OutboundMail) -> EventMessage | None:
     now = timezone.now()
     plant = asked_plants().filter(pk=int(mail.context["subject_id"])).first()
-    question = zero_price_hours(plant, now) if plant else None
+    question = zero_price_hours(plant, now, by_mail=True) if plant else None
     if plant is None or question is None:
         return None
     region = plant.region

@@ -14,7 +14,7 @@ FROM source AS build
 RUN --mount=type=cache,target=/go/pkg/mod go mod download && go mod verify
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     version="$(go list -mod=readonly -m -f '{{.Version}}' github.com/traefik/traefik/v3)" \
-    && CGO_ENABLED=0 go build -p 2 -mod=readonly -buildvcs=false -trimpath \
+    && CGO_ENABLED=0 go build -mod=readonly -buildvcs=false -trimpath \
     -ldflags="-s -w -X github.com/traefik/traefik/v3/pkg/version.Version=${version#v}" \
     -o /out/traefik github.com/traefik/traefik/v3/cmd/traefik \
     && cp "$(go env GOMODCACHE)/github.com/traefik/traefik/v3@$version/LICENSE.md" /out/LICENSE.md

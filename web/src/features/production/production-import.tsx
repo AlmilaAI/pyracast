@@ -105,6 +105,8 @@ type Review = {
     offset_minutes?: number;
     file_basis?: Job["measurement_basis"];
     refusal_code?: string;
+    interval_lengths?: number[];
+    mixed_days?: Finding;
 };
 type Action =
     | { kind: "idle" | "uploading" | "posting" | "downloading" }
@@ -126,6 +128,17 @@ function useReasons() {
             })
             .filter(Boolean)
             .join(", ");
+}
+
+function namedDays(
+    { first_days, days }: Finding,
+    t: ReturnType<typeof useTranslations<"ProductionImport">>,
+    format: ReturnType<typeof useFormat>,
+) {
+    return t("findings.days", {
+        days: first_days.map((day) => format.longDay(day)).join(", "),
+        more: days - first_days.length,
+    });
 }
 
 function ImportStatus({
@@ -185,9 +198,14 @@ function ImportStatus({
                 case "no_valid_rows":
                 case "no_unit_fits":
                 case "zero_power_ceiling":
-                case "unsupported_interval":
                 case "file_limits":
                     return t(code);
+                case "unsupported_interval":
+                    return review.mixed_days
+                        ? t("mixed_days", {
+                              days: namedDays(review.mixed_days, t, format),
+                          })
+                        : t(code);
                 case "sun_offset_exceeded":
                     return t(code, {
                         minutes: Math.abs(review.offset_minutes ?? 0),
@@ -289,6 +307,8 @@ function ReviewImport({
     );
     const example = column?.example_producing_row;
     const units = job.display_units;
+    const minutes =
+        review.interval_lengths?.join(" / ") ?? job.interval_minutes;
     const unit = job.file_unit || column?.inferred_unit;
     const locked = disabled || !write;
     const asking = questions.length > 0;
@@ -313,10 +333,7 @@ function ReviewImport({
             )}
             <dl className="import-facts">
                 {[
-                    job.interval_minutes && [
-                        t("facts.interval"),
-                        t("minutes", { minutes: job.interval_minutes }),
-                    ],
+                    minutes && [t("facts.interval"), t("minutes", { minutes })],
                     [
                         t("facts.basis"),
                         label("MeasurementBasis", job.measurement_basis),
@@ -377,14 +394,7 @@ function ReviewImport({
                             <dt>
                                 {t(`findings.${kind}`)}
                                 <div className="fine">
-                                    {t("findings.days", {
-                                        days: finding.first_days
-                                            .map((day) => format.longDay(day))
-                                            .join(", "),
-                                        more:
-                                            finding.days -
-                                            finding.first_days.length,
-                                    })}
+                                    {namedDays(finding, t, format)}
                                 </div>
                             </dt>
                             <dd>{finding.count.toLocaleString(locale)}</dd>

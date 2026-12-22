@@ -19,10 +19,10 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - A local day gets one regular email. One that could not leave at 09:30 leaves as soon as it can the same
   day; after local midnight it is recorded as missed.
 - It waits up to 15 minutes for the morning forecast job. When that ends without a forecast, the email
-  carries the saved forecast with a note; without any figures it is a plain notice. Waiting spends no
-  attempt and never requests weather.
-- A refused attempt is tried again for about 90 minutes. A worker that stops before transmission gives
-  the email back. Once transmission starts, an [uncertain send](../ARCHITECTURE.md#background-work) is
+  carries the saved forecast with a note; without any figures it is a plain notice.
+- A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, the regular email
+  is skipped as `provisional_forecast`, after the wait for a correction under way.
+- A refused attempt is tried again for about 90 minutes. Once transmission starts, an [uncertain send](../ARCHITECTURE.md#background-work) is
   never repeated.
 - An email that arrives late says when it was due. Slots from before a database restore
   ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.
@@ -38,12 +38,11 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   forecast never counts as a change.
 - An update waits 15 minutes after the last change, but never past the last minute before its cutoff. If
   the figures return to what was sent, nothing goes out. A change after the cutoff waits for the next one.
-- An update waits while another email of the plant is being handed over. After an uncertain send no
-  replacement goes out.
+- After an uncertain send no replacement goes out.
 - It goes only to recipients of the email it replaces who may still receive it, names that email, repeats
-  the whole forecast and is never a plain notice. The workbook name carries its clock.
+  the whole forecast and is never a plain notice.
 - Plants suspended when a cutoff came due get none for it. Customer history leaves out updates that were
-  not needed; only a genuine miss raises an alarm. Operators see each decision, without a resend control.
+  not needed; only a genuine miss raises an alarm. Operators see each decision.
 
 ## Contents
 - Use Forecast's live issued figures at the current location and basis, committed versions and

@@ -3317,6 +3317,8 @@ def test_a_restoring_plant_keeps_local_intent_while_others_connect(
     meter = EpiasConnection.objects.get(pk=meter.pk)
     assert not meter.reconnect_required
     assert meter.disconnect_cause == "code_removed"
+    cut = PlantEvent.objects.filter(plant=a.plant, action="epias_disconnected").order_by("pk")
+    assert [event.details["cause"] for event in cut] == ["bin", "code_removed"]
     assert (b.state(), c.state()) == live
     assert reconcile_production() == []
 

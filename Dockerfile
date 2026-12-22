@@ -10,7 +10,9 @@ WORKDIR /app
 FROM base AS build
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_PYTHON_DOWNLOADS=never UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1
-RUN apt-get update && apt-get install --no-install-recommends -y build-essential gettext \
+# Debian's mirror can fail mid-sync; its archive keeps every day but is slow, so the archive is the fallback.
+RUN install() { apt-get update --error-on=any && apt-get install --no-install-recommends -y build-essential gettext; } \
+    && { install || { sed -i "s|//deb.debian.org/\([a-z-]*\)|//snapshot.debian.org/archive/\1/$(date -u +%Y%m%dT%H%M%SZ)|" /etc/apt/sources.list.d/debian.sources && install; }; } \
     && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -23,7 +25,8 @@ RUN PYRACAST_SECRET_KEY=build-only-not-a-runtime-secret \
     PYRACAST_PUBLIC_ORIGIN=https://build.invalid pyracast collectstatic --noinput
 
 FROM base AS runtime-python
-RUN apt-get update && apt-get upgrade --no-install-recommends -y \
+RUN upgrade() { apt-get update --error-on=any && apt-get upgrade --no-install-recommends -y; } \
+    && { upgrade || { sed -i "s|//deb.debian.org/\([a-z-]*\)|//snapshot.debian.org/archive/\1/$(date -u +%Y%m%dT%H%M%SZ)|" /etc/apt/sources.list.d/debian.sources && upgrade; }; } \
     && mkdir -p /runtime/usr/local/bin /runtime/usr/local/lib /runtime/usr/lib/x86_64-linux-gnu /runtime/var/lib/dpkg/status.d \
     && cp -a /usr/local/bin/python3.15 /runtime/usr/local/bin/ \
     && ln -s python3.15 /runtime/usr/local/bin/python3 \
@@ -40,6 +43,7 @@ RUN apt-get update && apt-get upgrade --no-install-recommends -y \
       /runtime/usr/local/lib/python3.15/lib-dynload/_dbm*.so \
       /runtime/usr/local/lib/python3.15/lib-dynload/_gdbm*.so \
       /runtime/usr/local/lib/python3.15/lib-dynload/_uuid*.so \
+    && python -m compileall -q -j 0 -s /runtime --invalidation-mode unchecked-hash /runtime/usr/local/lib/python3.15 \
     && cp -L /usr/lib/x86_64-linux-gnu/libbz2.so.1.0 /usr/lib/x86_64-linux-gnu/liblzma.so.5 \
       /usr/lib/x86_64-linux-gnu/libffi.so.8 /usr/lib/x86_64-linux-gnu/libmpdec.so.4 /runtime/usr/lib/x86_64-linux-gnu/ \
     && for package in libbz2-1.0 liblzma5 libffi8 libmpdec4; do \

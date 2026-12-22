@@ -103,6 +103,41 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     assert len(inputs) == 2
 
 
+def test_a_change_of_settings_during_the_morning_issue_keeps_every_day_and_wakes_the_updates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.plants.models import MethodIssue, Plant
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    weather_transport(monkeypatch)
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    at_slot = plant.current_configuration
+    assert at_slot is not None
+
+    def change_settings() -> None:
+        changed = PlantConfiguration.objects.get(pk=at_slot.pk)
+        if Plant.objects.get(pk=plant.pk).current_configuration_id != changed.pk:
+            return
+        changed.pk = None
+        changed.revision += 1
+        changed.save()
+        Plant.objects.filter(pk=plant.pk).update(
+            current_configuration=changed, forecast_updates_dirty_since=None
+        )
+
+    fake_version(monkeypatch, before_return=change_settings)
+
+    deliver_method_issue(pending_slot(plant).pk)
+
+    issued = MethodIssue.objects.filter(plant=plant, status="issued")
+    assert list(issued.values_list("configuration_id", flat=True)) == [at_slot.pk] * 3
+    plant.refresh_from_db()
+    assert plant.current_configuration_id != at_slot.pk
+    assert plant.forecast_updates_dirty_since == SLOT
+
+
 def test_method_issuance_writes_60_and_15_minute_payloads_and_scenarios(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

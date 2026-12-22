@@ -519,7 +519,6 @@ def test_steps_waiting_page_through_their_own_policy_at_most_every_four_hours(
 RELEASE_RECOVERY_STATES = {
     "unrecognized_marker",
     "unreadable",
-    "postgres_upgrade",
     "migration_may_have_started",
     "support_changed",
     "attempts_spent",
@@ -591,7 +590,9 @@ def test_the_release_blocked_alert_extracts_the_state_and_shows_it() -> None:
 
 def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:
     section = re.search(
-        r"^#### Host recovery states\n(.*?)(?=^#)", RUNBOOK.read_text(encoding="utf-8"), re.S | re.M
+        r"^#### Host recovery states\n(.*?)(?=^#|\Z)",
+        RUNBOOK.read_text(encoding="utf-8"),
+        re.S | re.M,
     )
     ((_, means, _, _),) = [
         row for row in runbook_rows() if row[0] == "`pyracast_release_recovered`"

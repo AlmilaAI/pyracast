@@ -28,7 +28,13 @@ from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.zones import ISTANBUL_ZONE
 from tests.support.forecast_replay import fixed_history
 from tests.support.hosted_weather import recorded_history
-from tests.support.method_issues import VERSION, fake_version, recorded_access, weather_transport
+from tests.support.method_issues import (
+    VERSION,
+    accept_any_record,
+    fake_version,
+    recorded_access,
+    weather_transport,
+)
 from tests.support.plant_capacity import (
     MORNING,
     TODAY,
@@ -195,6 +201,7 @@ def released_morning(
         calls.append(inputs)
         return method.forecast(version, inputs)
 
+    accept_any_record(monkeypatch)
     monkeypatch.setattr(issue, "forecast", released)
     issues = deliver(site, slot)
     assert {row.status for row in issues} == {"issued"}

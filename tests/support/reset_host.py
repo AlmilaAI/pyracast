@@ -2,6 +2,7 @@ import dataclasses
 import gzip
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -23,7 +24,6 @@ EDGE = {"gateway", "maintenance"}
 APPLICATION = {"api", "web", "dispatcher", "worker", "notifications"}
 CURRENT_BROKER = "registry.example/rabbitmq@sha256:" + "6" * 64
 CANDIDATE_BROKER = "registry.example/rabbitmq@sha256:" + "7" * 64
-POSTGRES_MOUNT = "/var/lib/postgresql"
 # What the restored database's hold command prints for the operator.
 HOLD_RECOVERY = "Recovery id: 5b0c4f7e-2f61-4c37-9a51-3d6c0e7b9a10"
 SERVICE_LABELS = {"com.docker.compose.service": "rabbitmq", "com.docker.compose.oneoff": "False"}
@@ -145,6 +145,9 @@ class FakeCommands:
         # A command that never answers: it ends only at the timeout its caller gives.
         self.hung: str | None = None
         self.lock_held = False
+        self.one_off_running = False
+        # What `docker ps` lists for api one-offs: the name and the rehearsal label's value.
+        self.listed_one_offs = ""
         self.locks = SimpleNamespace(LOCK_EX=2, LOCK_NB=4, flock=self.flock)
         self.lock_handle: IO[str] | None = None
         self.locked: list[bool] = []
@@ -153,11 +156,11 @@ class FakeCommands:
         # Compose prints the configuration as JSON, whatever the release's file names.
         self.broker_image: object = CURRENT_BROKER
         self.broker_containers: list[BrokerContainer] = [BrokerContainer(CURRENT_BROKER)]
-        self.postgres_data = environment.parent / "postgres"
         self.unit_active = False
 
     def flock(self, handle: IO[str], _operation: int) -> None:
-        if self.lock_held:
+        path = os.readlink(f"/proc/self/fd/{handle.fileno()}")
+        if self.lock_held or (self.one_off_running and path.endswith("/one-off.lock")):
             raise BlockingIOError
         self.lock_handle = handle
 
@@ -186,6 +189,8 @@ class FakeCommands:
             return subprocess.CompletedProcess(
                 command, 0 if self.ready else 22, "ok\n" if self.ready else "", ""
             )
+        if command[:2] == ["docker", "ps"]:
+            return subprocess.CompletedProcess(command, 0, self.listed_one_offs, "")
         if command[:2] == ["docker", "inspect"]:
             return subprocess.CompletedProcess(command, 0, self.inspected(command), "")
         if command[:3] == ["docker", "image", "inspect"]:
@@ -193,8 +198,11 @@ class FakeCommands:
         if command[:2] == ["systemctl", "is-active"]:
             return subprocess.CompletedProcess(command, 0 if self.unit_active else 3, "", "")
         if "migrate" in command and "--check" in command:
-            applied = bool(self.live.get("django_migrations")) and not self.unservable
-            return subprocess.CompletedProcess(command, 0 if applied else 1, "", "")
+            read = self.throwaway if "PGUSER=postgres" in command else self.live
+            applied = bool(read.get("django_migrations")) and not self.unservable
+            return subprocess.CompletedProcess(
+                command, 0 if applied else 1, "", "" if applied else "the ledger is not served\n"
+            )
         stdout = ""
         if "hold_after_restore" in command:
             stdout = HOLD_RECOVERY + "\n"
@@ -257,10 +265,9 @@ class FakeCommands:
         )
 
     def configuration(self) -> dict[str, Any]:
-        data = {"type": "bind", "source": str(self.postgres_data), "target": POSTGRES_MOUNT}
         return {
             "services": {
-                "postgres": {"image": "postgres@sha256:fixture", "volumes": [data]},
+                "postgres": {"image": "postgres@sha256:fixture"},
                 "rabbitmq": {"image": self.broker_image},
             }
         }
