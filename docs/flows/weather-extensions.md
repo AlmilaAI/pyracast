@@ -41,18 +41,8 @@
    `inventory_earlier_weather --username USER`. The read-only inventory lists internal plants
    with inactive demand, counts potential daylight pairs and deduplicates point costs. Save
    its output and pass it back with `--compare-before FILE` to measure changes after acquisition.
-2. Run `evaluate_earlier_weather --username USER --plant-id ID` offline. Compare day-ahead
-   issues from 4 April through 13 December 2026 against archived fixed history on simulated
-   turns. Require 60 paired days spanning spring, summer and autumn, including 20 with changed
-   training. Check full and changed samples for no higher daylight hourly or daily absolute
-   error, no lower coverage and no more misses, refusals or fallbacks. Absolute bias may not
-   exceed the larger of baseline bias and 0.5 percent of capacity. A hold exits with code 2.
-   Keep purchases disabled pending a release decision. Use `--prospective-slot TIMESTAMP`
-   to compare additional inputs, paired hours, figures, refusals and both mail translations.
-   The report shows raw message equality and repeats the comparison with the workbook creation,
-   modification and ZIP timestamps set to the slot in both arms.
-3. Named coverage starts on 2 April 2026. Fixed coverage starts unverified. Only after release
-   clearance and verification of continuous coverage for each product, record
+2. Named coverage starts on 2 April 2026. Fixed coverage starts unverified. After verification
+   of continuous coverage for each product, record
    `record_weather_archive_floor --username USER --model MODEL --kind fixed_24h --floor-utc YYYY-MM-DD --evidence-kind archive_audit --evidence-reference REFERENCE --expected-revision N`.
    A provider specification can also establish coverage. The revision protects concurrent
    updates. The audit entry preserves the reference.

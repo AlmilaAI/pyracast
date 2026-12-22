@@ -661,6 +661,21 @@ function CapacityEditor({
         }
     }
 
+    const show = (
+        version: CapacityRow,
+        field:
+            | "first_day"
+            | "export_limit_mw"
+            | "dc_capacity_mw"
+            | "inverter_station_count",
+    ) => {
+        if (field === "first_day") return format.longDay(version.first_day);
+        if (field === "inverter_station_count")
+            return format.recorded(version.inverter_station_count);
+        if (field === "export_limit_mw" && version.export_limit_mw === null)
+            return t("notKnown");
+        return format.recordedScaled(version[field], liveUnits.scale);
+    };
     const changes =
         typeof conflict === "object"
             ? (
@@ -685,38 +700,8 @@ function CapacityEditor({
                             {
                                 field,
                                 label,
-                                before:
-                                    field === "first_day"
-                                        ? format.longDay(
-                                              conflict.previous[field],
-                                          )
-                                        : field === "export_limit_mw" &&
-                                            conflict.previous[field] === null
-                                          ? t("notKnown")
-                                          : field === "inverter_station_count"
-                                            ? format.recorded(
-                                                  conflict.previous[field],
-                                              )
-                                            : format.recordedScaled(
-                                                  conflict.previous[field],
-                                                  liveUnits.scale,
-                                              ),
-                                after:
-                                    field === "first_day"
-                                        ? format.longDay(
-                                              conflict.current[field],
-                                          )
-                                        : field === "export_limit_mw" &&
-                                            conflict.current[field] === null
-                                          ? t("notKnown")
-                                          : field === "inverter_station_count"
-                                            ? format.recorded(
-                                                  conflict.current[field],
-                                              )
-                                            : format.recordedScaled(
-                                                  conflict.current[field],
-                                                  liveUnits.scale,
-                                              ),
+                                before: show(conflict.previous, field),
+                                after: show(conflict.current, field),
                             },
                         ],
               )
@@ -842,16 +827,12 @@ function CapacityEditor({
                             }
                         />
                         <CapacityValueFields
-                            exportFirst
                             values={values}
                             units={inputUnits}
                             initialValues={initialValues}
                             confirmedDecimals={confirmedDecimals}
                             dotIssues={dotIssues}
                             exportLimitReadOnly={exportLimitReadOnly}
-                            requirePositiveExportLimit={
-                                !lockedZeroExportLimit && !unknownExportLimit
-                            }
                             exportLimitUnknown={unknownExportLimit}
                             onChange={(field, value) => {
                                 setDotIssues((prev) => ({

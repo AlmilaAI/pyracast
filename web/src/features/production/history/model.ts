@@ -65,6 +65,13 @@ export function isThousandsDotIssue(
     );
 }
 
+// A mistake in what was typed, as opposed to the answer of a read or a write.
+export function isTypedValueIssue(
+    issue: EditorIssue,
+): issue is Exclude<EditorIssue, WriteIssue> {
+    return typeof issue === "string" || isThousandsDotIssue(issue);
+}
+
 // Why an editor can no longer act: its interval went away, holds the member's own request, or its day is not shown.
 type OrphanCause = "unavailable" | "held" | "day_left";
 

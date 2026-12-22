@@ -907,7 +907,7 @@ def test_a_delete_carrying_values_is_refused(
     assert not PlantEvent.objects.filter(plant=capacity_site.plant, action="capacity_changed")
 
 
-def test_the_platform_administrator_corrects_only_an_unapproved_earliest_row(
+def test_the_platform_administrator_cannot_correct_a_capacity_row(
     capacity_site: CapacitySite,
 ) -> None:
     site = capacity_site

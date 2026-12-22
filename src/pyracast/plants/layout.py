@@ -45,14 +45,10 @@ __all__ = [
     "method_cap_mw",
     "method_serves_plant",
     "method_serves_rows",
-    "plant_layout_refusal",
     "plant_version",
     "served_plant_ids",
     "simple_assumed_mounting",
     "single_axis_for_reference",
-    "unserved_plant_ids",
-    "unserved_plants",
-    "unserved_region_ids",
     "with_latest_capacity_id",
 ]
 
@@ -347,18 +343,6 @@ def method_serves_plant(plant: Plant) -> bool:
     return method_serves_rows(rows, configuration.measurement_basis)
 
 
-def plant_layout_refusal(plant: Plant) -> MethodIssueStatus | None:
-    configuration = plant.current_configuration
-    if configuration is None:
-        return None
-    try:
-        _, rows = plant_capacity(plant)
-    except PlantCapacity.DoesNotExist:
-        return None
-    refused = layout_refusal(rows, configuration.measurement_basis)
-    return refused if refused in LAYOUT_REFUSALS else None
-
-
 def single_axis_for_reference(rows: Sequence[Row]) -> bool:
     return bool(rows) and all(
         len(row.arrays) == 1 and row.arrays[0].mount == MountKind.SINGLE_AXIS for row in rows
@@ -401,20 +385,3 @@ def served_plant_ids(plants: QuerySet[Plant]) -> list[int]:
         for plant in with_latest_capacity(plants.select_related("current_configuration"))
         if method_serves_plant(plant)
     ]
-
-
-def unserved_plants(plants: QuerySet[Plant]) -> QuerySet[Plant]:
-    refused_ids = [
-        plant.pk
-        for plant in with_latest_capacity(plants.select_related("current_configuration"))
-        if plant_layout_refusal(plant) is not None
-    ]
-    return plants.filter(pk__in=refused_ids)
-
-
-def unserved_plant_ids(plants: QuerySet[Plant]) -> list[int]:
-    return list(unserved_plants(plants).values_list("pk", flat=True))
-
-
-def unserved_region_ids(plants: QuerySet[Plant]) -> list[int]:
-    return list(unserved_plants(plants).values_list("region_id", flat=True))

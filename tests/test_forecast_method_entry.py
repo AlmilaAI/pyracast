@@ -206,6 +206,24 @@ def test_forecast_is_independent_of_the_order_of_runs_and_meter(
     assert run_forecast(VERSION, reordered) == run_forecast(VERSION, full_inputs)
 
 
+def test_earlier_weather_without_production_changes_no_figure(
+    run_forecast: Forecast, full_inputs: MethodInput
+) -> None:
+    first_day = min(run.day for run in full_inputs.history)
+    unpaired = tuple(run for run in full_inputs.history if run.day == first_day)
+    hours = {hour.start for run in unpaired for hour in run.hours}
+    with_unpaired = replace(
+        full_inputs, meter=tuple(hour for hour in full_inputs.meter if hour.start not in hours)
+    )
+    without_unpaired = replace(
+        with_unpaired, history=tuple(run for run in full_inputs.history if run.day != first_day)
+    )
+    days = run_forecast(VERSION, with_unpaired).days
+
+    assert {day.status for day in days} == {"issued"}
+    assert days == run_forecast(VERSION, without_unpaired).days
+
+
 def test_an_issued_day_keeps_zero_night_hours_without_weather(
     run_forecast: Forecast, full_inputs: MethodInput
 ) -> None:

@@ -428,7 +428,6 @@ export function Outages({
                 }
                 onConfirmLarge={() => void confirmLarge()}
                 onDismissConfirm={dismissConfirm}
-                onFormEdit={dismissConfirm}
                 onOpen={(kind) => open({ kind, outage })}
                 onClose={closeWorkflow}
                 onDiscard={() => {
@@ -517,7 +516,6 @@ export function Outages({
                     largeConfirm={pendingConfirm?.impact ?? null}
                     onConfirmLarge={() => void confirmLarge()}
                     onDismissConfirm={dismissConfirm}
-                    onFormEdit={dismissConfirm}
                     onSubmit={submit}
                     attempt={attempt}
                     onClose={closeWorkflow}
