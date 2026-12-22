@@ -9,11 +9,13 @@ import {
     serveOutages,
     signIn,
 } from "./support/plant-screens";
+import { readsApplied, trackReads } from "./support/session";
 import { answer, paged, plant, region } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 
 type Schemas = components["schemas"];
 type Candidate = Schemas["OutageCandidate"];
+const candidatesPath = "/api/tenants/1/regions/11/plants/21/outage-candidates/";
 const weatherName = /solcast|open[ _-]?meteo|(?<![a-z])(?:dwd|mtg)(?![a-z])/i;
 
 const recovered: Candidate = {
@@ -1189,6 +1191,7 @@ for (const language of ["en", "tr"] as const) {
                 page,
             }) => {
                 await page.setViewportSize({ width, height: 800 });
+                await trackReads(page, candidatesPath);
                 await signIn(page, { language });
                 await serveOutages(page, [activeOutage]);
                 let reads = 0;
@@ -1225,11 +1228,8 @@ for (const language of ["en", "tr"] as const) {
                 await expect(panel).toHaveCount(0);
                 const before = await endOutage.boundingBox();
                 expect(before).not.toBeNull();
-                const firstResponse = page.waitForResponse(
-                    "**/plants/21/outage-candidates/",
-                );
                 allowAnswer();
-                await firstResponse;
+                await readsApplied(page, candidatesPath);
                 await page.clock.runFor(125_000);
                 await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
                 await expect(panel).toHaveCount(0);
@@ -1308,6 +1308,7 @@ for (const language of ["en", "tr"] as const) {
             page,
         }) => {
             await page.setViewportSize({ width, height: 800 });
+            await trackReads(page, candidatesPath);
             await signIn(page, { language });
             await serveOutages(page, [activeOutage]);
             let reads = 0;
@@ -1323,8 +1324,10 @@ for (const language of ["en", "tr"] as const) {
             const panel = page.getByRole("region", { name: copy.panel });
             await expect(page.getByText(activeOutage.title)).toBeVisible();
             await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
+            await readsApplied(page, candidatesPath);
             await page.clock.runFor(125_000);
             await expect.poll(() => reads).toBeGreaterThanOrEqual(2);
+            await readsApplied(page, candidatesPath);
             await page.clock.runFor(125_000);
             await expect.poll(() => reads).toBeGreaterThanOrEqual(3);
             await expect(panel).toHaveCount(0);

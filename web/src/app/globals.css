@@ -1335,6 +1335,9 @@ button.capacity-row:hover {
     border: 1px solid var(--line);
     border-radius: var(--radius);
 }
+.comparison-error-summary {
+    font-variant-numeric: tabular-nums;
+}
 .comparison-lower-error {
     background: var(--teal-65);
     font-weight: 700;
@@ -1405,6 +1408,14 @@ button.capacity-row:hover {
     .comparison-results[data-range][data-day-open] .comparison-range-overview,
     .comparison-results[data-range][data-day-open] .comparison-list {
         display: none;
+    }
+    .comparison-list-table
+        tr:has(.comparison-date-button)
+        td:last-child::after {
+        content: "›" / "";
+        margin-left: var(--space-1-5);
+        color: var(--muted);
+        font-weight: 400;
     }
 }
 @media (width >= 1200px) {
@@ -3411,7 +3422,8 @@ details details {
 .incident-proposal-values dd {
     margin: var(--space-1) 0 0;
 }
-.inbox-detail > .button {
+.inbox-detail > .button,
+.inbox-close {
     margin-top: var(--space-4);
 }
 .inbox-decisions {

@@ -1,9 +1,9 @@
 import { useTranslations } from "next-intl";
-import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import type { ComparisonDayData } from "./comparison-figures";
+import { MissingCell } from "./comparison-scores";
 
 export function HourlyComparison({
     day,
@@ -17,13 +17,20 @@ export function HourlyComparison({
     headingLevel: "h3" | "h4";
 }) {
     const t = useTranslations("ForecastPerformance");
-    const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
     const units = usePlantUnits();
     const Heading = headingLevel;
     const rows = day.hours;
     const showPlanColumns =
         day.plan_state === "paired" || day.plan_state === "missing";
+    const planMatch = day.plan_matches_forecast;
+    const planMatchText =
+        planMatch?.kind === "compared"
+            ? t("plan_same_as_pyracast")
+            : planMatch?.forecast_time &&
+              t("plan_same_as_other_forecast", {
+                  time: planMatch.forecast_time,
+              });
     const hasSmallDifferences =
         showPlanColumns &&
         rows.some(
@@ -40,16 +47,8 @@ export function HourlyComparison({
         rows.map(({ start, end }) => [start, end]),
     );
 
-    function energy(value: number | null) {
-        return value == null ? (
-            <>
-                <span aria-hidden="true">{MISSING}</span>
-                <span className="sr-only">{interval("data_unavailable")}</span>
-            </>
-        ) : (
-            format.hourly(value, units)
-        );
-    }
+    const energy = (value: number | null) =>
+        value == null ? <MissingCell /> : format.hourly(value, units);
 
     function differenceText(value: number, marked: boolean) {
         const formatted = format.signedHourly(value, units);
@@ -66,6 +65,9 @@ export function HourlyComparison({
     return (
         <section className="comparison-hours-section">
             <Heading>{label}</Heading>
+            {planMatchText && (
+                <p className="comparison-plan-match">{planMatchText}</p>
+            )}
             {hasSmallDifferences && (
                 <p className="fine">{t("small_numbers_note")}</p>
             )}

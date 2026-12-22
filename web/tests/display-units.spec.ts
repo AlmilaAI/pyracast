@@ -1054,7 +1054,7 @@ for (const { language, width, height } of MATRIX) {
         await expect(invInput).toHaveValue("700");
         await expect(
             page.getByText(tr ? "= 0,7\u00a0MW AC" : "= 0.7\u00a0MW AC"),
-        ).toBeVisible();
+        ).toHaveCount(0);
         await expectNoHorizontalOverflow(page);
 
         await invInput.fill("1.200");

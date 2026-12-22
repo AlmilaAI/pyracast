@@ -110,9 +110,11 @@ export function missingPerformanceDay(
         compared_intervals: 0,
         forecast_error_total_mwh: null,
         forecast_error_average_mwh: null,
+        forecast_error_share: null,
         plan_error_total_mwh: null,
         plan_error_average_mwh: null,
         lower_error: null,
+        plan_matches_forecast: null,
         hours: [],
     };
 }
