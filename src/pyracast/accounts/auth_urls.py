@@ -1,4 +1,3 @@
-from allauth.headless.account import views as account_views
 from allauth.headless.base.views import ConfigView
 from allauth.headless.constants import Client
 from allauth.headless.mfa import views as mfa_views
@@ -24,7 +23,7 @@ from pyracast.accounts.social_views import (
 # Only the allauth views the web client calls are routed; a library upgrade adds none.
 urlpatterns = [
     path("config", ConfigView.as_api_view(client=Client.BROWSER)),
-    path("auth/session", account_views.SessionView.as_api_view(client=Client.BROWSER)),
+    path("auth/session", headless.SessionView.as_api_view(client=Client.BROWSER)),
     path(
         "auth/sessions",
         require_http_methods(["GET", "DELETE"])(SessionsView.as_api_view(client=Client.BROWSER)),
