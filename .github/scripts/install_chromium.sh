@@ -5,6 +5,18 @@ set -euo pipefail
 
 node=$(command -v node)
 
+# The dpkg of a stopped attempt can outlive it and keep the package database locked: status 2.
+# Status 1 means packages that are only partly unpacked, which the next attempt completes.
+repair_packages() {
+  local status
+  for _ in {1..60}; do
+    status=0
+    sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || status=$?
+    [[ $status -eq 2 ]] || return 0
+    sleep 1
+  done
+}
+
 playwright() {
   local run_with=$1 limit status
   shift
@@ -17,8 +29,7 @@ playwright() {
     fi
     echo "::warning::playwright $* was stopped after $limit seconds"
     if [[ $1 == install-deps ]]; then
-      # Fails while packages are only partly unpacked, which must not prevent the next attempt.
-      sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
+      repair_packages
     fi
   done
 }

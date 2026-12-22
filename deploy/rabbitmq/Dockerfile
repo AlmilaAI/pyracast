@@ -1,4 +1,4 @@
-FROM rabbitmq:4.4.1@sha256:081a2fa04e33290157429b45fd6ec58ac4ed4007d7851fdc33d9d18f626699d7
+FROM rabbitmq:4.4.1@sha256:101603b0ffd8ab0ccd537394aeb96521c5f35bc1ac794114658c430cbcde3fc1
 # The base ships a service manager the broker never runs; the image scan counts every binary in the image.
 RUN rm /usr/bin/pebble
 # Takes Ubuntu's glibc fix (CVE-2026-136270) and shadow fix (CVE-2026-150246); drop each once the pinned base image
