@@ -1076,6 +1076,12 @@ def test_simulated_turns_wait_for_the_clock_and_do_not_offer_an_impossible_finis
         AS_OF, 1, monthly=10000, committed=0, points=1, rotation=2, earliest=until - SECOND
     )
     assert arrivals[0] > until
+    window = midnight(TODAY + DAY) + timedelta(hours=5, minutes=30)
+    reopened = window + timedelta(minutes=40)
+    arrivals = simulated_arrivals(
+        AS_OF, 1, monthly=10000, committed=0, points=1, rotation=2, earliest=window - SECOND
+    )
+    assert timedelta() < arrivals[0] - reopened < timedelta(minutes=2)
     assert not initial_requests([], AS_OF)
     verify_extension_preview("", None)
     pending = weather.plant(approved=False)
