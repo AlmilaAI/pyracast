@@ -429,9 +429,14 @@ def _newest_images(
     ]
     attempt = max((built_in for built_in, _ in built if built_in <= run_attempt), default=0)
     newest = [artifact for built_in, artifact in built if built_in == attempt]
-    if len(newest) != 1 or newest[0]["expired"] or newest[0]["head_sha"] != sha:
+    if len(newest) != 1 or not _retained(newest[0]) or newest[0]["head_sha"] != sha:
         raise RefusedError("Run CI again to produce an unexpired image artifact")
     return attempt, newest[0]
+
+
+def _retained(artifact: Mapping[str, Any]) -> bool:
+    identifier = artifact["id"]
+    return artifact["expired"] is False and type(identifier) is int and identifier > 0
 
 
 def cleanup_order(artifacts: Sequence[Mapping[str, Any]], sha: str, run_attempt: int) -> list[int]:
@@ -558,8 +563,7 @@ def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> None:
     _append(output, "proven=true")
     _append(
         summary,
-        f"Merge queue run {proof.run} passed every job on this commit; "
-        f"{', '.join(sorted(PROVEN_JOBS))} are not run again. "
+        f"Merge queue run {proof.run} passed every job on this commit; none of them runs again. "
         f"Release deploys image artifact {images.artifact} of that run.",
     )
 

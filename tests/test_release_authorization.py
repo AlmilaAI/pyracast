@@ -343,6 +343,10 @@ def test_the_cleanup_keeps_later_attempts_and_other_commits_and_removes_the_sele
     [
         [],
         [images(2, expired=True)],
+        [images(2, expired=None)],
+        [images(2, 0)],
+        [images(2, id=True)],
+        [images(2, id="91")],
         [images(1, 90), images(2, expired=True)],
         [images(2, head_sha=OLDER)],
         [images(1, 90), images(2, head_sha=OLDER)],
@@ -1537,10 +1541,8 @@ def test_the_first_job_of_a_push_proves_a_commit_its_merge_queue_run_passed(
 
     assert (status, outputs) == (0, {"proven": "true"})
     assert summary == (
-        "Merge queue run 6001 passed every job on this commit; Browser scenarios, "
-        "Dependency audit, Deployment checks, Production images, Python coverage, "
-        "Scientific libraries, Static checks, Web coverage, Web production build "
-        "are not run again. Release deploys image artifact 61 of that run.\n"
+        "Merge queue run 6001 passed every job on this commit; none of them runs again. "
+        "Release deploys image artifact 61 of that run.\n"
     )
 
 
@@ -1548,9 +1550,11 @@ def test_the_first_job_of_a_push_proves_a_commit_its_merge_queue_run_passed(
     ("change", "reason"),
     [
         ({"expired": True}, "Run CI again to produce an unexpired image artifact"),
+        ({"expired": None}, "Run CI again to produce an unexpired image artifact"),
+        ({"id": 0}, "Run CI again to produce an unexpired image artifact"),
         ({"created_at": "2026-11-21T04:51:00Z"}, UNBOUND_IMAGES),
     ],
-    ids=["expired", "uploaded outside the image job"],
+    ids=["expired", "unknown expiry", "no usable id", "uploaded outside the image job"],
 )
 def test_the_first_job_of_a_push_runs_every_job_when_no_image_can_be_reused(
     tmp_path: Path, repository: Path, change: dict[str, Any], reason: str
