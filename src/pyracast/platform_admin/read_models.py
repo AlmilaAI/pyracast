@@ -487,7 +487,7 @@ def _plan_page(region_id: int, fragment: str) -> str:
 
 STEP_ACTIONS: Mapping[WaitingStep, tuple[StrPromise, Callable[[int], str]]] = {
     WaitingStep.PLANT_REVIEW: (
-        gettext_lazy("Review the new plant"),
+        gettext_lazy("Review the plant"),
         lambda region_id: reverse("admin:workspace_plant", args=(region_id,)),
     ),
     WaitingStep.LOCATION_CHANGE_REVIEW: (

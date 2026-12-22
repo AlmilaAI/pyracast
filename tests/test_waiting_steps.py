@@ -279,7 +279,7 @@ def location_change_review(system: System, plant: Plant) -> Callable[[], None]:
 
 
 SCENARIOS: dict[str, tuple[Scenario, str, Callable[[int], str]]] = {
-    "plant_review": (plant_review, "Review the new plant", plant_page),
+    "plant_review": (plant_review, "Review the plant", plant_page),
     "location_change_review": (
         location_change_review,
         "Review the location change",

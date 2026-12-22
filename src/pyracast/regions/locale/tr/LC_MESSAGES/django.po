@@ -4510,14 +4510,14 @@ msgstr "Formu kontrol edin"
 msgid "Review the location change"
 msgstr "Konum değişikliğini inceleyin"
 
-msgid "Review the new plant"
-msgstr "Yeni santrali inceleyin"
-
 msgid ""
 "Review the outcome; uncertain transmission must not be resent automatically."
 msgstr ""
 "Sonucu inceleyin; iletimi belirsiz mesajlar otomatik yeniden "
 "gönderilmemelidir."
+
+msgid "Review the plant"
+msgstr "Santrali inceleyin"
 
 msgid "Review the plant and units"
 msgstr "Santrali ve üniteleri gözden geçirin"
