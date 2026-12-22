@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from hashlib import sha256
@@ -18,18 +19,26 @@ from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.subscriptions import expected_meter_delivery_days
 from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
 from pyracast.plants.layout import method_serves_rows
+from pyracast.plants.measurements import (
+    meter_configuration_snapshot,
+    select_configuration_meter,
+)
 from pyracast.plants.models import (
+    CONFIRMED_IMPORT_STATUSES,
     METHOD_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
     Plant,
     PlantCapacity,
+    PlantConfiguration,
     PlantMethodFacts,
+    ProductionImportJob,
     WithdrawalIssueImpact,
     active_plant,
 )
@@ -53,12 +62,7 @@ from .retrospective_freshness import Slot as Slot
 from .retrospective_freshness import SlotAssessment, SlotState, classify_slots
 from .runtime import lock_plant_for_forecast
 from .weather_authority import lock_weather_operator
-from .weather_history_eligibility import (
-    HistorySite,
-    history_site,
-    memoized_manual_days,
-    meter_evidence,
-)
+from .weather_history_eligibility import method_served_at_approved_location
 from .weather_history_state import active_feeds
 
 if TYPE_CHECKING:
@@ -526,9 +530,19 @@ class PlannedWork:
     assessments: tuple[SlotAssessment, ...]
 
 
+def configuration_at(
+    configurations: Sequence[PlantConfiguration], slot_at: datetime
+) -> PlantConfiguration:
+    """The settings in force at the slot; the first ones stand in for the days before them."""
+    in_force = [row for row in configurations if row.created_at <= slot_at]
+    return in_force[-1] if in_force else configurations[0]
+
+
 def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
     """The past days automatic work may add now, newest first."""
-    if plant.region.tenant.is_internal:
+    if plant.region.tenant.is_internal or not method_served_at_approved_location(
+        plant, plant.region
+    ):
         return None
     selection = read_selection(plant, now)
     if selection is None or selection.period is None:
@@ -539,12 +553,13 @@ def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
     if latest_inputs(plant, now, automatic=True) != (facts, capacity):
         return None
     missing = _missing_days(selection, selection.period)
-    if not missing or not _weather_is_in(plant.region):
+    if (
+        not missing
+        or not _weather_is_in(plant.region)
+        or _production_is_arriving(selection, missing[0].slot.target_date)
+    ):
         return None
-    first = _first_day_with_production(plant, missing[0].slot.target_date, now)
-    if first is None:
-        return None
-    work = tuple(item for item in missing if item.slot.target_date >= first)[:MAX_UNITS]
+    work = _with_enough_production(selection, missing)[:MAX_UNITS]
     return PlannedWork(facts, capacity, work) if work else None
 
 
@@ -570,27 +585,68 @@ def _weather_is_in(region: Region) -> bool:
     )
 
 
-def _first_day_with_production(plant: Plant, newest: date, now: datetime) -> date | None:
-    site = history_site(plant, now)
-    if site is None:
-        return None
-    owed = _owed_market_days(plant, site, now)
-    if any(day <= newest - METER_LAG_DAYS * DAY for day in owed):
-        return None
-    evidence = meter_evidence(plant, site, now)
-    held = memoized_manual_days(plant, site, evidence, now, remember=True) | evidence.expected
-    days = sorted(held - owed)
-    if len(days) < PRODUCTION_DAYS_NEEDED:
-        return None
-    return days[PRODUCTION_DAYS_NEEDED - 1] + DAY
-
-
-def _owed_market_days(plant: Plant, site: HistorySite, now: datetime) -> frozenset[date]:
+def _production_is_arriving(selection: Selection, newest: date) -> bool:
+    """An estimate reads the production known at its request; later readings do not renew it."""
+    plant = selection.plant
+    if ProductionImportJob.objects.filter(
+        plant=plant, status__in=CONFIRMED_IMPORT_STATUSES
+    ).exists():
+        return True
     configuration = plant.current_configuration
     connection = EpiasConnection.objects.filter(plant=plant, enabled=True).first()
     if configuration is None or connection is None:
-        return frozenset()
-    return expected_meter_delivery_days(connection, configuration, site.first, site.today, now)
+        return False
+    first = history_start(selection.facts.history_from, selection.capacity)
+    last = newest - METER_LAG_DAYS * DAY
+    return bool(
+        expected_meter_delivery_days(connection, configuration, first, last, selection.as_of)
+    )
+
+
+def _with_enough_production(
+    selection: Selection, missing: list[SlotAssessment]
+) -> tuple[SlotAssessment, ...]:
+    configurations = list(
+        PlantConfiguration.objects.filter(
+            plant=selection.plant, created_at__lte=selection.as_of
+        ).order_by("revision")
+    )
+    by_basis: defaultdict[str, list[SlotAssessment]] = defaultdict(list)
+    for item in missing:
+        configuration = configuration_at(configurations, item.slot.slot_at)
+        by_basis[configuration.measurement_basis].append(item)
+    work: list[SlotAssessment] = []
+    for basis, items in by_basis.items():
+        first = _first_day_with_production(selection, basis, items[0].slot.target_date)
+        if first is not None:
+            work += [item for item in items if item.slot.target_date >= first]
+    return tuple(sorted(work, key=lambda item: item.slot.target_date, reverse=True))
+
+
+def _first_day_with_production(selection: Selection, basis: str, newest: date) -> date | None:
+    """Counts the hours a calculation would read, oldest first, and stops at the last day needed."""
+    zone = selection.plant.region.timezone
+    now = selection.as_of
+    configurations, evidence_id = meter_configuration_snapshot(selection.plant, now)
+    first = history_start(selection.facts.history_from, selection.capacity)
+    span = PRODUCTION_DAYS_NEEDED
+    days: set[date] = set()
+    while first < newest:
+        end = min(first + span * DAY, newest)
+        rows, _ = select_configuration_meter(
+            configurations,
+            local_day_bounds(first, zone)[0],
+            local_day_bounds(end, zone)[0],
+            now,
+            measurement_basis=basis,
+            evidence_id_cutoff=evidence_id,
+            capacity=selection.capacity,
+        )
+        days.update(row.starts_at.astimezone(ZoneInfo(zone)).date() for row in rows)
+        if len(days) >= PRODUCTION_DAYS_NEEDED:
+            return sorted(days)[PRODUCTION_DAYS_NEEDED - 1] + DAY
+        first, span = end, span * 2
+    return None
 
 
 @dataclass(frozen=True)

@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from threading import Barrier
+from uuid import uuid4
 
 import pytest
 from django.conf import LazySettings
@@ -13,6 +14,7 @@ from pyracast.accounts.authorization import Member as Operator
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError
 from pyracast.forecast_method.contract import Member
+from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -20,6 +22,7 @@ from pyracast.hosted_weather.models import (
     WeatherFeed,
     WithdrawalReplacementState,
 )
+from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, MeterCollection, MeterRequirement
 from pyracast.metering.requirements import seed_collection
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
@@ -31,8 +34,10 @@ from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
+    Plant,
     PlantConfiguration,
     PlantMethodFacts,
+    ProductionImportJob,
 )
 from pyracast.plants.performance import plant_production_comparison
 from pyracast.regions.models import Region
@@ -200,6 +205,61 @@ def test_a_short_file_plans_nothing_until_older_production_arrives(site: Morning
     assert planned_days(site) == QUALIFYING[2:]
 
 
+@pytest.mark.parametrize("status", ["queued", "writing"])
+def test_days_wait_until_a_confirmed_upload_is_saved(site: Morning, status: str) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    lease = (
+        {"lease_token": uuid4(), "lease_expires_at": site.now + HOUR} if status == "writing" else {}
+    )
+    upload = ProductionImportJob.objects.create(
+        plant=site.plant,
+        configuration=configuration,
+        actor=site.system.member,
+        measurement_basis=configuration.measurement_basis,
+        code_run=configuration.code_run,
+        capacity_revision=capacity_of(site.plant).revision,
+        file_name="meter.csv",
+        file_sha256="f" * 64,
+        file_size=10,
+        file_format="csv",
+        status=status,
+        cutoff_at=site.now,
+        available_at=site.now + HOUR,
+        expires_at=site.now + STEP,
+        **lease,
+    )
+    plans_nothing(site)
+    ProductionImportJob.objects.filter(pk=upload.pk).update(
+        status="succeeded", finished_at=site.now, lease_token=None, lease_expires_at=None
+    )
+    assert planned_days(site) == QUALIFYING
+
+
+def test_production_of_another_measurement_than_the_calculation_reads_plans_nothing(
+    site: Morning,
+) -> None:
+    weather_arrives(site)
+    first = site.plant.current_configuration
+    assert first is not None
+    corrected = PlantConfiguration.objects.get(pk=first.pk)
+    corrected.pk = None
+    corrected.revision = first.revision + 1
+    corrected.measurement_basis = "ac_generation"
+    corrected.created_at = site.now
+    corrected.save(force_insert=True)
+    Plant.objects.filter(pk=site.plant.pk).update(current_configuration=corrected)
+    site.plant.refresh_from_db()
+    production_arrives(site)
+    plans_nothing(site)
+    Plant.objects.filter(pk=site.plant.pk).update(current_configuration=first)
+    site.plant.refresh_from_db()
+    production_arrives(site)
+    assert planned_days(site) == QUALIFYING
+
+
 def test_a_market_plant_waits_for_its_readings_and_counts_them(site: Morning) -> None:
     weather_arrives(site)
     assert PROVIDER_PLANT.eic is not None
@@ -219,8 +279,11 @@ def test_a_market_plant_waits_for_its_readings_and_counts_them(site: Morning) ->
     plans_nothing(site)
     assert run_admitted_epias_job(jobs[0], now=site.now)
     site.now += HOUR
-    # The delivered days run from 3 September; sixty of them lie before 2 November.
-    assert planned_days(site) == [LAST - offset * STEP for offset in range(30)]
+    stopped = date(2026, 9, 10)
+    incident(site.system, site.plant, *local_day_bounds(stopped, site.system.region.timezone))
+    # The delivered days run from 3 September and one of them stood still, so sixty days with
+    # readings lie before 3 November.
+    assert planned_days(site) == [LAST - offset * STEP for offset in range(29)]
 
 
 def test_a_market_reading_that_never_comes_stops_holding_the_days_back(site: Morning) -> None:
@@ -237,6 +300,24 @@ def test_a_market_reading_that_never_comes_stops_holding_the_days_back(site: Mor
         expect_next=None,
     )
     assert planned_days(site) == QUALIFYING
+
+
+def test_a_file_reading_counts_while_the_market_still_owes_the_same_day(site: Morning) -> None:
+    weather_arrives(site)
+    production_arrives(site, first=LAST - 60 * STEP)
+    connect(site.plant, site.system.admin, Meter())
+    fail_meter_requirements(
+        MeterRequirement.objects.filter(
+            status="pending", period__period_start__lt=LAST - METER_LAG_DAYS * STEP + STEP
+        ),
+        now=site.now,
+        mode="sent_failure",
+        extra_live_due=lambda *_: False,
+        competing=(),
+        expect_next=None,
+    )
+    assert MeterRequirement.objects.filter(status="pending").exists()
+    assert planned_days(site) == [LAST]
 
 
 def test_internal_workspaces_are_left_to_the_administrator(site: Morning) -> None:
