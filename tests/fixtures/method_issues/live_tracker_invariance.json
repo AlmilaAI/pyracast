@@ -4539,40 +4539,6 @@
       "version": "open-blend-v4"
     }
   ],
-  "outage_shadow": {
-    "days": [
-      {
-        "baseline_hourly_mae_mwh": 39.63636363636363,
-        "date": "2026-12-04",
-        "daylight_hours": 11,
-        "delta_hourly_mae_mwh": 0.0,
-        "detail": null,
-        "excluded_training_hours": 2,
-        "issue_id": 1,
-        "missing_paired_hours": 0,
-        "paired_hours": 11,
-        "provisional_paired_hours": 0,
-        "reference_at": "2026-12-03T05:40:00+00:00",
-        "shadow_hourly_mae_mwh": 39.63636363636363,
-        "status": "paired"
-      }
-    ],
-    "evaluated_at": "2026-12-07T05:40:00+00:00",
-    "plant_id": 1,
-    "summary": {
-      "baseline_hourly_mae_mwh": 39.63636363636363,
-      "daylight_hours": 11,
-      "delta_hourly_mae_mwh": 0.0,
-      "excluded_training_hours": 2,
-      "missing_paired_hours": 0,
-      "paired_days": 1,
-      "paired_hours": 11,
-      "provisional_paired_hours": 0,
-      "requested_days": 1,
-      "shadow_hourly_mae_mwh": 39.63636363636363,
-      "status": "paired"
-    }
-  },
   "reference_payload": {
     "complete": true,
     "configuration": {

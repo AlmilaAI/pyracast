@@ -4,6 +4,7 @@ import threading
 import time
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock
@@ -51,7 +52,6 @@ def test_the_shared_worker_consumes_live_and_past_day_forecast_jobs() -> None:
     assert "outages" in WORKER_QUEUES
     assert actors["judge_stops"].queue_name == "outages"
     assert actors["detect_outages"].queue_name == "outages"
-    assert actors["evaluate_outage_shadow"].queue_name == "outages"
 
 
 def test_the_worker_arms_each_actor_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,6 +79,36 @@ def test_the_worker_arms_each_actor_time_limit(monkeypatch: pytest.MonkeyPatch) 
     call_command("worker", threads=1)
 
     assert interrupted.is_set()
+
+
+def test_a_message_of_a_removed_job_is_dropped_and_the_next_one_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    broker = StubBroker()
+    ran = threading.Event()
+
+    def register(target: Broker) -> None:
+        detector = dramatiq.actor(
+            broker=target, actor_name="detect_outages", queue_name="outages", max_retries=0
+        )(lambda _scan_id: ran.set())
+        broker.enqueue(detector.message(1).copy(actor_name="evaluate_outage_shadow"))
+        detector.send(1)
+
+    monkeypatch.setattr(command, "make_broker", lambda: broker)
+    stub_actors(monkeypatch, detect_outages=register)
+
+    def drained(_self: ShutdownRequest, _timeout: float | None = None) -> bool:
+        broker.join("outages", timeout=3000)
+        return True
+
+    monkeypatch.setattr(ShutdownRequest, "wait", drained)
+
+    call_command("worker", threads=1, liveness_dir=tmp_path)
+
+    assert ran.is_set()
+    assert broker.dead_letters == []
+    assert [entry for entry in caplog.records if entry.levelno >= logging.ERROR] == []
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_worker_drains_for_ten_minutes(monkeypatch: pytest.MonkeyPatch) -> None:

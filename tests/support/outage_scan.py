@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.test import Client
 from django.utils import timezone
 
@@ -25,13 +26,16 @@ from pyracast.method_forecasts.outage_reference_benchmark import (
     WeeklyErrors,
     scope_digest,
 )
+from pyracast.method_forecasts.outage_reference_runtime import (
+    OutageBenchmark,
+    reconcile_candidates,
+)
 from pyracast.method_forecasts.outage_runtime import (
     _claim,
     _historical_limit,
     _meter_identity,
     _publish,
     evaluate_claim,
-    record_outage_reference,
     request_outage_rescan,
 )
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
@@ -152,6 +156,15 @@ def configuration_of(site: CapacitySite) -> PlantConfiguration:
     return configuration
 
 
+def recorded_support(candidate: OutageCandidate) -> tuple[tuple[datetime, datetime], ...]:
+    """The hours the candidate's newest evidence rests on."""
+    newest = OutageCandidateEvidence.objects.filter(candidate=candidate).latest("revision")
+    return tuple(
+        (datetime.fromisoformat(start), datetime.fromisoformat(end))
+        for start, end in newest.support
+    )
+
+
 def new_scan(site: CapacitySite, *, now: datetime = MORNING) -> OutageDetectionScan:
     configuration = configuration_of(site)
     identity = _meter_identity(configuration).identity
@@ -234,6 +247,27 @@ def fresh_scan(site: CapacitySite, *batch_ends: date, now: datetime = MORNING) -
     for last in batch_ends:
         scan_through(scan, last, now=now)
     return outcome(site)
+
+
+@transaction.atomic
+def record_outage_reference(
+    plant_id: int,
+    *,
+    configuration_id: int,
+    meter_identity_id: int | None,
+    benchmark: OutageBenchmark,
+    now: datetime,
+) -> OutageReferenceDecision:
+    """Record the benchmark's decision as an accepted evaluation does, without gathering light."""
+    configuration, decision, rows = outage_runtime._record_decision(
+        plant_id,
+        configuration_id=configuration_id,
+        meter_identity_id=meter_identity_id,
+        benchmark=benchmark,
+        now=now,
+    )
+    reconcile_candidates(configuration, decision, rows, timezone.now())
+    return decision
 
 
 def restart(

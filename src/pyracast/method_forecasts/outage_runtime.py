@@ -97,7 +97,6 @@ from pyracast.plants.capacity import (
     capacity_rows,
     covering,
     current_capacity,
-    in_force,
     latest_capacity,
 )
 from pyracast.plants.events import record_plant_event
@@ -204,26 +203,6 @@ def _named_models(models: Mapping[str, str]) -> str:
         if source in models
     ]
     return ", ".join(named) or "none"
-
-
-@transaction.atomic
-def record_outage_reference(
-    plant_id: int,
-    *,
-    configuration_id: int,
-    meter_identity_id: int | None,
-    benchmark: OutageBenchmark,
-    now: datetime,
-) -> OutageReferenceDecision:
-    configuration, decision, rows = _record_decision(
-        plant_id,
-        configuration_id=configuration_id,
-        meter_identity_id=meter_identity_id,
-        benchmark=benchmark,
-        now=now,
-    )
-    _reconcile_candidates(configuration, decision, rows, timezone.now())
-    return decision
 
 
 def _apply_recorded_decision(
@@ -757,9 +736,9 @@ def _open_short_stops(claim: ScanClaim, scope: CandidateScope) -> list[OutageSig
 
 def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
     configuration = claim.configuration
-    current = in_force(claim.capacity_rows, claim.today)
-    cap = power_limit(configuration, current) if current is not None else None
-    if cap is None or cap <= 0 or current is None:
+    if not cap_supported(
+        configuration, claim.capacity_rows, claim.today, claim.start_day, claim.end_day
+    ):
         return ScanResult(
             [],
             claim.end_day,
@@ -768,19 +747,8 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
             DetectionDataStatus.UNSUPPORTED_CONFIGURATION,
             None,
         )
-    if claim.start_day <= claim.end_day:
-        for day in _day_iterator(claim.start_day, claim.end_day):
-            day_row = in_force(claim.capacity_rows, day)
-            day_cap = power_limit(configuration, day_row) if day_row is not None else None
-            if day_cap is None or day_cap <= 0:
-                return ScanResult(
-                    [],
-                    claim.end_day,
-                    claim.last_usable_at,
-                    claim.state,
-                    DetectionDataStatus.UNSUPPORTED_CONFIGURATION,
-                    None,
-                )
+    current = covering(claim.capacity_rows, claim.today)
+    cap = cast(float, power_limit(configuration, current))
     source = claim.reference_source
     if source is None:
         return ScanResult(
