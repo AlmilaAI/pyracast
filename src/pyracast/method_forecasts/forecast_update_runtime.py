@@ -569,10 +569,9 @@ def _require_same_history(rep: MethodIssue, capacity: PlantCapacity) -> None:
 
 
 def _require_computable(plant: Plant, due: DueCall) -> None:
-    if plant.current_configuration is None:
-        return
+    configuration = cast(PlantConfiguration, plant.current_configuration)
     rows = begun_by(capacity_rows(due.capacity), max(due.target_days))
-    refused = layout_refusal(rows, plant.current_configuration.measurement_basis)
+    refused = layout_refusal(rows, configuration.measurement_basis)
     if refused is not None:
         raise _PermanentRefusalError(ForecastUpdateRefusalReason.LAYOUT_INCOMPATIBLE, refused.value)
 
