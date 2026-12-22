@@ -149,13 +149,13 @@ def prepare_incident_change(
 
 def validate_request(
     actor: User, request: ChangeRequest, plant: Plant, *, lock: bool = True
-) -> None:
+) -> PlantIncident | None:
     if request.kind == ChangeRequestKind.PRODUCTION:
         configuration = lock_production_configuration(
             plant.region.tenant_id, plant.region_id, plant.pk, request.configuration_id, lock=lock
         )
         prepare_production_changes(configuration, "MWh", production_changes(request))
-        return
+        return None
     change = request.incident_change
     if change.action in INCIDENT_EDITS:
         target = (
@@ -175,7 +175,7 @@ def validate_request(
                     "sent, so it cannot be approved."
                 )
             )
-    prepare_incident_change(
+    return prepare_incident_change(
         actor,
         plant,
         action=change.action,
