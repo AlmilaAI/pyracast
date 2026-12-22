@@ -29,7 +29,7 @@ from pyracast.update_clock import QUALIFIED_ZONES
 
 from . import retrospective
 from .assemble import horizons
-from .background_admission import CycleAdmission, quiet_for_planning
+from .background_admission import CycleAdmission, QuietCheck, quiet_for_planning
 from .inputs import automatic_retrospective_facts_queryset, site_epoch_facts_queryset
 from .models import (
     RequestOrigin,
@@ -191,7 +191,7 @@ def _replacement_work(
     ]
 
 
-def _plan(plant: Plant, now: datetime) -> None:
+def _plan(plant: Plant, now: datetime, is_quiet: QuietCheck) -> None:
     if (
         update_start(plant.region) is None
         or RetrospectiveRequest.objects.filter(plant=plant, status=RequestStatus.OPEN).exists()
@@ -209,7 +209,7 @@ def _plan(plant: Plant, now: datetime) -> None:
             break
     else:
         return
-    if not quiet_for_planning(max(now, timezone.now())):
+    if not is_quiet(max(now, timezone.now())):
         return
     zone = ZoneInfo(plant.region.timezone)
     request = RetrospectiveRequest(
@@ -271,17 +271,19 @@ class _Planner:
             self.last_plant_id = plant[0]
             yield _Candidate(*plant)
 
-    def reconcile(self, row: _Candidate, now: datetime) -> None:
+    def reconcile(
+        self, row: _Candidate, now: datetime, is_quiet: QuietCheck = quiet_for_planning
+    ) -> None:
         try:
             with transaction.atomic():
                 plant = lock_plant_for_forecast(
                     row.tenant_id, row.region_id, row.plant_id, nowait=True
                 )
                 now = max(now, timezone.now())
-                if plant is None or not quiet_for_planning(now):
+                if plant is None or not is_quiet(now):
                     return
                 if row.request_id is None:
-                    _plan(plant, now)
+                    _plan(plant, now, is_quiet)
                     return
                 still_open = _sweep(plant, row.request_id, now)
             if still_open:
@@ -303,13 +305,11 @@ def reconcile_retrospective(
     admission: CycleAdmission | None = None,
 ) -> None:
     now = max(now, timezone.now())
-    is_quiet = (
-        admission.quiet_for_planning(now) if admission is not None else quiet_for_planning(now)
-    )
-    if is_quiet:
+    is_quiet = quiet_for_planning if admission is None else admission.quiet_for_planning
+    if is_quiet(now):
         isolate(
             _planner.candidates(now),
-            lambda row: _planner.reconcile(row, now),
+            lambda row: _planner.reconcile(row, now, is_quiet),
             logger=logger,
             event="retrospective_plan_failed",
             name=lambda row: str(row.plant_id),

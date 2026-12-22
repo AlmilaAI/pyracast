@@ -83,6 +83,7 @@ from pyracast.method_forecasts.retrospective_throttle import (
     live_work_open,
 )
 from pyracast.method_forecasts.scheduler import unreadable_weather
+from pyracast.method_forecasts.weather_extension_discovery import discover_weather_extensions
 from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 from pyracast.notifications import update_schedule
 from pyracast.notifications.jobs import process_notification
@@ -651,6 +652,15 @@ def test_pending_epias_ids_returns_first_limit_foreground_without_asking_backgro
         bg_job.pk,
     ]
 
+    # The cycle classifies a waiting projection once and answers later questions from that.
+    jobs = [fg_first, bg_job]
+    admission = background_admission.CycleAdmission(at)
+    classified = admission.projection_priorities(jobs, at)
+    assert [classified[job.pk].foreground for job in jobs] == [True, False]
+    with captured_statements() as repeated:
+        assert admission.projection_priorities(jobs, at) == classified
+    assert repeated == []
+
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 def test_quiet_cycle_evaluates_live_work_once_and_flips_on_update_window_boundary(
@@ -717,6 +727,53 @@ def test_quiet_cycle_evaluates_live_work_once_and_flips_on_update_window_boundar
         assert admission.live_priority(datetime(2026, 11, 10, 5, 29, 59, tzinfo=UTC)) is False
         assert admission.live_priority(datetime(2026, 11, 10, 5, 30, 0, tzinfo=UTC)) is True
     assert boundary_stmts == []
+
+
+@override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_a_cycle_asks_about_live_work_once_however_many_weather_points_it_visits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    at = QUIET_AT
+    _seed_idle_plant(at, monkeypatch)
+    WeatherHistorySettings.objects.get_or_create(pk=1)
+    with transaction.atomic():
+        for latitude in (37.0, 38.0, 39.0):
+            ensure_weather_feed(latitude, 33.0, "Europe/Istanbul", at)
+    asked: list[datetime] = []
+    visited: list[int] = []
+    searches: list[datetime] = []
+    real_live, real_close = retrospective_throttle.live_work_open, weather_history_reconcile._close
+    real_search = discover_weather_extensions
+
+    def live(now: datetime, **shared: Any) -> bool:
+        asked.append(now)
+        return real_live(now, **shared)
+
+    def close(pk: int, now: datetime) -> int | None:
+        visited.append(pk)
+        return real_close(pk, now)
+
+    def search(now: datetime, **shared: Any) -> None:
+        searches.append(now)
+        real_search(now, **shared)
+
+    monkeypatch.setattr(retrospective_throttle, "live_work_open", live)
+    monkeypatch.setattr(weather_history_reconcile, "_close", close)
+    monkeypatch.setattr(weather_history_reconcile, "discover_weather_extensions", search)
+    broker = StubBroker()
+    actors = register_actors(broker)
+    for elapsed in (timedelta(), 10 * MINUTE - timedelta(seconds=1), 10 * MINUTE):
+        asked.clear()
+        visited.clear()
+        monkeypatch.setattr(timezone, "now", lambda now=at + elapsed: now)
+        for name, operation in phases(actors, at + elapsed):
+            if name in ("metering", "reconcile", "background"):
+                assert not operation().error
+        assert len(visited) == 3
+        assert len(asked) == 1
+    broker.close()
+    assert searches == [at, at + 10 * MINUTE]
 
 
 @override_settings(PYRACAST_OPENMETEO_API_KEY=provider_key("WEATHER"))
@@ -1580,16 +1637,24 @@ def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
     _seed_idle_plant(QUIET_AT, monkeypatch)
     broker = StubBroker()
     actors = register_actors(broker)
-    per_phase: dict[str, int] = {}
-    with captured_statements() as total:
-        for name, operation in phases(actors, QUIET_AT):
-            with captured_statements() as phase_statements:
-                assert not operation().error
-            per_phase[name] = len(phase_statements)
+
+    def measure() -> tuple[int, dict[str, int]]:
+        per_phase: dict[str, int] = {}
+        with captured_statements() as total:
+            for name, operation in phases(actors, QUIET_AT):
+                with captured_statements() as phase_statements:
+                    assert not operation().error
+                per_phase[name] = len(phase_statements)
+        return len(total), per_phase
+
+    first, first_phases = measure()
+    ordinary, ordinary_phases = measure()
     broker.close()
-    assert len(total) <= 143, (len(total), per_phase)
-    assert per_phase["reconcile"] <= 21, per_phase
-    assert per_phase["metering"] <= 52, per_phase
+    assert first <= 143, (first, first_phases)
+    assert first_phases["reconcile"] <= 20, first_phases
+    assert first_phases["metering"] <= 52, first_phases
+    assert ordinary <= 141, (ordinary, ordinary_phases)
+    assert ordinary_phases["reconcile"] <= 18, ordinary_phases
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])

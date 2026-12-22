@@ -493,8 +493,6 @@ def reassess_system_facts(
 
 
 def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantMethodFacts | None:
-    if not quiet_for_planning(max(now, timezone.now())):
-        return None
     try:
         with transaction.atomic():
             try:
@@ -561,15 +559,16 @@ def reconcile_method_facts(
     admission: CycleAdmission | None = None,
 ) -> list[PlantMethodFacts]:
     now = max(now, timezone.now())
-    is_quiet = (
-        admission.quiet_for_planning(now) if admission is not None else quiet_for_planning(now)
-    )
-    if not is_quiet:
+    is_quiet = quiet_for_planning if admission is None else admission.quiet_for_planning
+    if not is_quiet(now):
         return []
     written: list[PlantMethodFacts] = []
 
     def record(candidate: _FactsCandidate) -> None:
-        if (created := _record_candidate_facts(candidate, now)) is not None:
+        if (
+            is_quiet(max(now, timezone.now()))
+            and (created := _record_candidate_facts(candidate, now)) is not None
+        ):
             written.append(created)
 
     isolate(
