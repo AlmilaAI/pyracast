@@ -192,6 +192,33 @@ def test_a_recorded_open_stop_no_longer_holds_the_older_zeros_back(site: Standin
     ]
 
 
+def test_the_night_between_two_recorded_days_does_not_hold_the_older_zeros_back(
+    site: StandingPlant,
+) -> None:
+    site.measure(MONDAY, (9, 10, 14, 15, 16))
+    site.judge()
+    next_day(site, TUESDAY, LIT)
+    assert left_out(site, MONDAY, TUESDAY) == []
+    site.record(site.at(MONDAY, 14), site.at(MONDAY, 17))
+    site.record(site.at(TUESDAY, 8), site.at(TUESDAY, 17))
+    assert set(hours(MONDAY, 9, 10)) <= set(left_out(site, MONDAY))
+
+
+def test_a_doubted_clock_beside_a_record_proves_nothing(site: StandingPlant) -> None:
+    site.record(site.at(MONDAY, 10), site.at(MONDAY, 11))
+    site.measure(MONDAY, range(10, 13))
+    night = [site.at(MONDAY, hour) for hour in (1, 2)]
+    held = dict(
+        site.plant.productionobservation_set.filter(starts_at__in=night).values_list(
+            "starts_at", "pk"
+        )
+    )
+    write(site.system, site.plant, [edit(at, 30, revision_id=held[at]) for at in night])
+    site.judge()
+    assert site.verdicts() == ["recorded"]
+    assert left_out(site, MONDAY) == hours(MONDAY, 10)
+
+
 @pytest.mark.parametrize("cause", ["price", "refused"])
 def test_the_cause_of_a_stop_does_not_matter(site: StandingPlant, cause: str) -> None:
     if cause == "price":
@@ -213,6 +240,31 @@ def test_a_corrected_reading_brings_the_hours_back(site: StandingPlant) -> None:
     site.judge()
     assert left_out(site, MONDAY) == []
     assert prepare(known, known.slot, {}).inputs.meter == before.inputs.meter
+
+
+@pytest.mark.parametrize(
+    ("standing", "kept_out"), [((), ()), ((10, 11, 14), (10, 11, 14)), ((13, 14), (13, 14))]
+)
+def test_a_corrected_reading_is_learnt_although_its_question_was_refused(
+    site: StandingPlant, standing: tuple[int, ...], kept_out: tuple[int, ...]
+) -> None:
+    site.measure(MONDAY, range(10, 15))
+    site.judge()
+    site.review(site.questions()[0], RejectCandidate("wrong readings"))
+    site.measure(MONDAY, standing)
+    site.judge()
+    assert left_out(site, MONDAY) == hours(MONDAY, *kept_out)
+
+
+def test_an_open_stop_judged_again_after_the_cutoff_still_holds_the_older_zeros(
+    site: StandingPlant,
+) -> None:
+    site.measure(MONDAY, (9, 10, 14, 15, 16))
+    site.judge()
+    known = forecast_site(site)
+    next_day(site, TUESDAY, range(8, 11))
+    assert prepare(known, known.slot, {}).manifest["stood_hours"] == []
+    assert set(hours(MONDAY, 9, 10, 14, 15, 16)) <= set(left_out(site, MONDAY))
 
 
 def test_a_judgement_after_the_cutoff_is_not_known_yet(site: StandingPlant) -> None:
@@ -285,6 +337,35 @@ def test_a_battery_keeps_the_hours_beside_a_record_in_the_history(site: Standing
     site.judge()
     assert site.verdicts() == ["recorded"]
     assert left_out(site, MONDAY) == hours(MONDAY, 10, 11)
+
+
+def test_a_battery_on_one_day_of_a_longer_stop_keeps_its_hours_in_the_history(
+    site: StandingPlant,
+) -> None:
+    panels = site.installed()
+    battery = StorageSpec(present=True)
+    enrol_capacity(
+        site.plant,
+        site.system.admin,
+        timezone.now(),
+        (
+            panels,
+            replace(panels, entry=2, first_day=TUESDAY, storage=battery),
+            replace(panels, entry=3, first_day=WEDNESDAY),
+        ),
+    )
+
+    def bright_on_tuesday_alone(model: str, start: datetime) -> float | None:
+        bright = site.clear_sky(model, start)
+        return bright if site.at(TUESDAY, 0) <= start < site.at(WEDNESDAY, 0) else bright and 150.0
+
+    site.sky(bright_on_tuesday_alone)
+    site.record(site.at(TUESDAY, 8), site.at(TUESDAY, 17))
+    site.measure(MONDAY, [16])
+    next_day(site, TUESDAY, LIT)
+    next_day(site, WEDNESDAY, [8])
+    assert site.verdicts() == ["recorded"]
+    assert left_out(site, MONDAY, WEDNESDAY) == []
 
 
 def test_two_plants_on_one_weather_point_leave_out_their_own_hours(site: StandingPlant) -> None:
