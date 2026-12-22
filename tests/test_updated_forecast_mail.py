@@ -53,6 +53,7 @@ from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueVersion,
+    Plant,
     PlantConfiguration,
 )
 from pyracast.plants.operations import set_plant_forecast_interval
@@ -75,6 +76,7 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT
 from tests.support.notification_transmission import BACKEND, OpeningBackend
 from tests.support.notifications import SLOT, attached_sheet
+from tests.support.production_changes import edit, write
 from tests.support.updated_forecast_mail import (
     ALICE,
     BOB,
@@ -1099,3 +1101,35 @@ def test_a_parked_update_never_changes_the_only_regular_edition(morning: Morning
     m.update(DUE)
     assert row.predecessor
     assert edition(row.predecessor) is None
+
+
+def test_a_stop_that_production_ended_sends_one_update_with_the_full_forecast(
+    morning: Morning,
+) -> None:
+    m = morning
+    stop = m.outage(NOW + HOUR, since=YESTERDAY)
+    reconcile_forecast_updates(SLOT - HOUR)
+    m.publish(SLOT - HOUR)
+    m.sent()
+    asked = "Has production resumed?"
+    assert asked in str(mail.outbox[-1].body)
+    assert "Includes the recorded full outage." in str(mail.outbox[-1].body)
+    m.at(CHANGE)
+    eight = local_day_bounds(TODAY, "Europe/Istanbul")[0] + 8 * HOUR
+    plant = Plant.objects.get(pk=m.facts.plant_id)
+    write(m.system, plant, [edit(eight - HOUR, 0), edit(eight, 30), edit(eight + HOUR, 40)])
+    stop.refresh_from_db()
+    assert stop.ends_at == eight
+    row = m.update(CHANGE)
+    assert row.scheduled_for == DUE
+    # The replay that the new readings ask for never runs here, so the email waits to its deadline.
+    m.at(row.preparation_deadline)
+    assert process_notification(row.pk, row.preparation_deadline)
+    body = str(mail.outbox[-1].body)
+    assert "100.00 MWh" in body
+    assert asked not in body
+    assert "outage" not in body
+    for moment in (SALE + MINUTE, PLAN - HOUR):
+        m.at(moment)
+        enqueue_due(moment)
+    assert len(mail.outbox) == 2

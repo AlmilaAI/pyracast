@@ -1030,22 +1030,34 @@ def test_a_temporary_refusal_then_an_acceptance_sends_one_late_email() -> None:
     assert due_line() in plain_text(accepted[0].data)
 
 
-@pytest.mark.parametrize(("status", "emails"), [("sent", 0), ("uncertain", 0), ("cancelled", 1)])
-@pytest.mark.parametrize("released", [SLOT - 10 * MINUTE, SLOT + 40 * MINUTE])
-def test_the_release_day_ends_with_one_email(status: str, emails: int, released: datetime) -> None:
+@pytest.mark.parametrize(
+    ("earlier", "emails", "rows"),
+    [
+        (None, 1, 1),
+        ("sent", 0, 1),
+        ("uncertain", 0, 1),
+        ("pending", 1, 1),
+        ("cancelled", 1, 2),
+    ],
+)
+@pytest.mark.parametrize("released", ["09:10", "09:35", "14:00"])
+def test_the_release_day_ends_with_one_email(
+    earlier: str | None, emails: int, rows: int, released: str
+) -> None:
     system, schedule = configured()
     saved(system)
-    earlier = delivery_at(schedule, SLOT - 30 * MINUTE)
-    NotificationDelivery.objects.filter(pk=earlier.pk).update(status=status)
+    if earlier:
+        row = delivery_at(schedule, SLOT - 30 * MINUTE)
+        NotificationDelivery.objects.filter(pk=row.pk).update(status=earlier)
     for minute in range(0, 180, 5):
-        now = released + minute * MINUTE
+        now = local(released) + minute * MINUTE
         enqueue_due(now)
         for pk in NotificationDelivery.objects.filter(status="pending").values_list(
             "pk", flat=True
         ):
             process_notification(pk, now)
     assert len(mail.outbox) == emails
-    assert NotificationDelivery.objects.count() == 1 + emails
+    assert NotificationDelivery.objects.count() == rows
 
 
 def test_a_slot_the_earlier_release_left_to_a_restore_is_not_sent_again() -> None:

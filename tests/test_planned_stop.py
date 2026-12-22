@@ -700,16 +700,34 @@ def test_the_mail_counts_a_plan_beside_a_loss_of_unknown_effect(
     assert sum(str(cell).endswith(note) for cell in cells) == 1
 
 
-def test_a_plan_after_the_mail_sends_one_update_and_its_start_sends_none(morning: Morning) -> None:
+PLANNED = "Includes the planned full outage. Without it: 100.00 MWh."
+
+
+def test_a_plan_a_minute_before_the_mail_is_in_it_and_sends_no_update(morning: Morning) -> None:
+    morning.publish(SLOT - HOUR)
+    plan_tomorrow(morning, SLOT - MINUTE)
+    morning.sent()
+    assert PLANNED in str(mail.outbox[-1].body)
+    for moment in (DUE, SALE + 5 * MINUTE, PLAN - HOUR):
+        morning.at(moment)
+        enqueue_due(moment)
+    assert NotificationDelivery.objects.count() == len(mail.outbox) == 1
+
+
+def test_a_plan_a_minute_after_the_mail_sends_one_update_and_its_start_sends_none(
+    morning: Morning,
+) -> None:
     morning.publish(SLOT - HOUR)
     morning.sent()
-    plan_tomorrow(morning, DUE - 15 * MINUTE)
-    row = morning.update(DUE - 15 * MINUTE)
-    morning.at(DUE)
-    assert process_notification(row.pk, DUE)
+    assert PLANNED not in str(mail.outbox[-1].body)
+    plan_tomorrow(morning, SLOT + MINUTE)
+    row = morning.update(SLOT + MINUTE)
+    assert row.scheduled_for == SLOT + 16 * MINUTE
+    morning.at(row.scheduled_for)
+    assert process_notification(row.pk, row.scheduled_for)
     body = str(mail.outbox[-1].body)
     assert "50.00 MWh" in body
-    assert "Includes the planned full outage. Without it: 100.00 MWh." in body
+    assert PLANNED in body
     for moment in (SALE + 5 * MINUTE, PLAN - HOUR):
         morning.at(moment)
         enqueue_due(moment)

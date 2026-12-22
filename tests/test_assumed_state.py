@@ -277,6 +277,40 @@ def test_the_mail_asks_whether_an_open_full_stop_still_stands(
             assert body.count(prompt) == 1
 
 
+@pytest.mark.parametrize("panels", [None, 80])
+def test_the_mail_asks_about_a_loss_only_from_the_day_after_it_was_stated(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, panels: float | None
+) -> None:
+    system, plant = series_reads.system, series_reads.plant
+    at = REFERENCE.replace(year=2027, month=1, day=4)
+    monkeypatch.setattr(timezone, "now", lambda: at - MINUTE)
+    record = loss(system, plant, date(2027, 1, 3), panels=panels)
+    delivery = scheduled(system, at)
+
+    def asked(moment: datetime) -> int:
+        return len(cast(list[object], compose(delivery, moment).context["open_losses"]))
+
+    assert (asked(at), asked(at + DAY)) == (0, 1)
+    monkeypatch.setattr(timezone, "now", lambda: at + DAY)
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=record.pk,
+        expected_revision=1,
+        kind=record.kind,
+        title=record.title,
+        notes=record.notes,
+        starts_at=record.starts_at - DAY,
+        ends_at=None,
+        effect=record.effect,
+        stations_out=[],
+        available_dc_mw=panels,
+    )
+    assert (asked(at + DAY + MINUTE), asked(at + 2 * DAY)) == (0, 1)
+
+
 def test_one_open_station_loss_dates_the_forecast_and_both_mails(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
