@@ -1,3 +1,4 @@
+from contextlib import AbstractContextManager
 from typing import Any, cast
 
 from django.db.models import Case, QuerySet, Value, When
@@ -16,6 +17,7 @@ from pyracast.incidents.candidates import (
     StaleCandidateError,
     available_candidates,
     review_candidate,
+    take_back_refusal,
 )
 from pyracast.incidents.detection_state import DetectionDataStatus, detection_status
 from pyracast.incidents.models import OutageCandidate, OutagePriority, OutageReviewStatus
@@ -123,6 +125,12 @@ def _review_order(plant: Plant) -> QuerySet[OutageCandidate]:
     )
 
 
+def _current_candidate_on_conflict() -> AbstractContextManager[None]:
+    return current_on_conflict(
+        StaleCandidateError, lambda stale: OutageCandidateOutput(stale.current).data
+    )
+
+
 class CandidateReviewView(ScopedView[OutageCandidate]):
     serializer_class = OutageCandidateOutput
 
@@ -132,9 +140,7 @@ class CandidateReviewView(ScopedView[OutageCandidate]):
         expected_revision: int,
         decision: ConfirmCandidate | LinkCandidate | RejectCandidate,
     ) -> Response:
-        with current_on_conflict(
-            StaleCandidateError, lambda stale: OutageCandidateOutput(stale.current).data
-        ):
+        with _current_candidate_on_conflict():
             row = review_candidate(
                 *self.scope(),
                 candidate_id=candidate_id,
@@ -190,3 +196,22 @@ class OutageCandidateRejectView(CandidateReviewView):
             data.validated_data["expected_revision"],
             RejectCandidate(data.validated_data["reason"]),
         )
+
+
+class OutageCandidateTakeBackView(ScopedView[OutageCandidate]):
+    serializer_class = OutageCandidateOutput
+
+    @extend_schema(
+        request=RevisionInput,
+        responses={200: OutageCandidateOutput, 409: OutageCandidateConflict},
+    )
+    def post(self, request: Request, **kwargs: Any) -> Response:
+        data = RevisionInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        with _current_candidate_on_conflict():
+            row = take_back_refusal(
+                *self.scope(),
+                candidate_id=kwargs["candidate_id"],
+                expected_revision=data.validated_data["expected_revision"],
+            )
+        return Response(OutageCandidateOutput(row).data)

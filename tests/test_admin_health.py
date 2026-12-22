@@ -175,6 +175,8 @@ def test_dispatcher_reason_names_affected_phases_and_links_to_their_status() -> 
     [
         (("failed_metering", "partial_forecasts"), "review", "Outcomes need review"),
         (("failed_metering", "provider_cooldowns"), "delay", "Provider delay"),
+        (("overdue_market_acquisitions",), "delay", "Work is late"),
+        (("provider_cooldowns", "overdue_market_acquisitions"), "delay", "Work is late"),
         (
             ("provider_cooldowns", "overdue_notifications", "partial_forecasts"),
             "attention",

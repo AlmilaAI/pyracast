@@ -36,7 +36,6 @@ from pyracast.metering.official_publication_runtime import run_official_publicat
 from pyracast.metering.official_schedule_runtime import (
     _finish,
     claim_official_schedule,
-    reserve_official_schedule_jobs,
     run_official_schedule_job,
 )
 from pyracast.metering.official_schedule_scheduler import (
@@ -54,6 +53,7 @@ from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
 from tests.support.job_states import await_official_schedule_publication
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule_dispatch import reserve_official_schedule_jobs
 from tests.support.official_schedule_jobs import TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
 

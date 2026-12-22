@@ -31,10 +31,12 @@ export function AcceptInvitation({
     const accept = async () => {
         if (!claim()) return;
         setAccepting(true);
+        let joined: number;
         try {
-            await api.post("/api/invitations/accept/", {
+            const answer = await api.post("/api/invitations/accept/", {
                 body: { token: invitationToken },
             });
+            joined = answer.tenant_id;
         } catch (error) {
             claimed.current = false;
             setAccepting(false);
@@ -42,7 +44,7 @@ export function AcceptInvitation({
         }
         if (sessionState().signOut.status !== "idle") return;
         clearWorkspaceInvitation();
-        window.location.replace(routes.workspaces());
+        window.location.replace(routes.portfolio(joined));
     };
     const switchAccount = () => {
         if (claim()) void signOut({ keepInvitation: true }).catch(() => {});

@@ -38,9 +38,19 @@ def read_slots(
     table: Table, zone: ZoneInfo, first: int, last: int | None, edge: str
 ) -> list[Slot | str]:
     """The interval of each row, or the reason its time cannot be read."""
+    if not any(_names_time(record.text(first), zone) for record in table.rows):
+        raise FileRefused("no_times")
     if last is None:
         return _inferred_slots(table, zone, first, edge)
     return _written_slots(table, zone, first, last)
+
+
+def _names_time(text: str, zone: ZoneInfo) -> bool:
+    try:
+        timestamp(text, zone)
+    except RowRefusedError as exc:
+        return str(exc) != "unreadable_timestamp"
+    return True
 
 
 def _written_slots(table: Table, zone: ZoneInfo, first: int, last: int) -> list[Slot | str]:

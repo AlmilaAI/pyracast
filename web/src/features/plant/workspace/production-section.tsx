@@ -26,6 +26,7 @@ export function ProductionSection({
     configurationId,
     forecastInterval,
     basis,
+    marketReadings,
     view,
     address,
     baseDay,
@@ -41,6 +42,7 @@ export function ProductionSection({
     configurationId: number | undefined;
     forecastInterval: number;
     basis: Vocabulary["MeasurementBasis"] | undefined;
+    marketReadings: boolean;
     view: PlantView<"production">;
     address: PlantAddress;
     baseDay: string | undefined;
@@ -102,6 +104,7 @@ export function ProductionSection({
                         scope={scope}
                         configuration={configurationId}
                         basis={basis}
+                        marketReadings={marketReadings}
                         timezone={timezone}
                         day={day}
                         baseDay={baseDay}

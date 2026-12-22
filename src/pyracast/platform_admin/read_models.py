@@ -478,6 +478,10 @@ def _plan_page(region_id: int, fragment: str) -> str:
     return f"{reverse('admin:workspace_official_schedules', args=(region_id,))}{fragment}"
 
 
+def production_review_url(region_id: int) -> str:
+    return reverse("admin:workspace_plant", args=(region_id,), fragment="production-data-title")
+
+
 STEP_ACTIONS: Mapping[WaitingStep, tuple[StrPromise, Callable[[int], str]]] = {
     WaitingStep.PLANT_REVIEW: (
         gettext_lazy("Review the plant"),
@@ -503,7 +507,11 @@ STEP_ACTIONS: Mapping[WaitingStep, tuple[StrPromise, Callable[[int], str]]] = {
     ),
     WaitingStep.PLANT_CODE_UNRESOLVED: (
         gettext_lazy("Check the plant code"),
-        lambda region_id: production_review_url(region_id),
+        production_review_url,
+    ),
+    WaitingStep.READINGS_MISSING: (
+        gettext_lazy("Find the missing production readings"),
+        production_review_url,
     ),
 }
 
@@ -743,10 +751,6 @@ class MarketProductionOverview:
         return bool(
             self.counts or self.paused_until or self.last_call or self.request or self.attention
         )
-
-
-def production_review_url(region_id: int) -> str:
-    return reverse("admin:workspace_plant", args=(region_id,), fragment="production-data-title")
 
 
 def _market_request(account: MarketAccount | None, now: datetime) -> tuple[str, str]:

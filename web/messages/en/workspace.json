@@ -505,6 +505,8 @@
         "belowExpected": "Production {percent}% below expected.",
         "endAtLeast": "At least until",
         "stopQuestion": "No production was measured in daylight. Was this an outage?",
+        "runningEffect": "The forecast ignores these zero readings until production is measured again.",
+        "takeBack": "Take back the answer",
         "stillStanding": "Leave the end empty if the plant is still down.",
         "forecastNotice": "The plant produced nothing from {start}. Was this an outage?",
         "forecastNoticeEnded": "The plant produced nothing from {start} to {end}. Was this an outage?",
@@ -518,17 +520,20 @@
         "actions": {
             "confirm": "Record as outage",
             "link": "Already recorded",
-            "reject": "Not an outage"
+            "reject": "Not an outage",
+            "running": "The plant was running"
         },
         "submit": {
             "confirm": "Record outage",
             "link": "Add to recorded outage",
-            "reject": "Mark as not an outage"
+            "reject": "Mark as not an outage",
+            "running": "Save answer"
         },
         "decisions": {
             "confirmed": "Outage recorded.",
             "linked": "Added to the recorded outage.",
-            "rejected": "Marked as not an outage."
+            "rejected": "Marked as not an outage.",
+            "running": "Answer: the plant was running."
         },
         "updatedEvidence": "The evidence changed while you were reviewing. Check the updated evidence before submitting. Your entries are kept.",
         "acceptEvidence": "Use updated evidence",
@@ -636,9 +641,7 @@
         "submitted": "Sent for approval.",
         "submittedClosed": "This change request is already closed. Status: {status}. No second change request was created.",
         "formerMember": "Former member",
-        "reason": "Reason for correction",
         "optionalReason": "Reason (optional)",
-        "reasonRequired": "Enter a reason for this correction.",
         "send": "Send for approval",
         "proposeOutage": "Report outage",
         "proposeUpdate": "Edit outage",
@@ -681,17 +684,17 @@
         "manual": "Entered",
         "provider": "Meter reading",
         "unread": "Unread",
-        "intervals": "{count, plural, one {# interval} other {# intervals}}",
+        "intervals": "{count, plural, one {# value} other {# values}}",
         "addToRequest": "Add to change request",
         "updateInRequest": "Update in change request",
-        "staged": "Added {interval} to the change request.",
-        "stagedUpdated": "Updated {interval} in the change request.",
-        "stagedRemoved": "Removed {interval} from the change request.",
+        "staged": "{interval} added to the request.",
+        "stagedUpdated": "{interval} updated in the request.",
+        "stagedRemoved": "{interval} removed from the request.",
         "stagedPending": "A change request of yours for this interval already waits for approval. Remove it here, or withdraw that change request first.",
         "draftHeld": "Intervals in a change request of yours that waits for approval cannot be sent again. Remove them to send this change request.",
         "draftOtherDay": "This change request is for {day}. Return to that day to send it, or discard it.",
         "returnToDraftDay": "Return to {day}",
-        "draftTitle": "Change request",
+        "draftTitle": "Correction not sent yet",
         "draftDayLocked": "Send or discard this change request before you choose another day.",
         "editStaged": "Edit",
         "editStagedInterval": "Edit the correction for {interval}",

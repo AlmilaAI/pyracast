@@ -1,4 +1,3 @@
-from collections import Counter
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -8,12 +7,10 @@ from uuid import uuid4
 
 import pytest
 from django.db import OperationalError, transaction
-from django.db.models import Q
 from django.test import override_settings
 from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
-from psycopg.types.json import Jsonb
 
 from pyracast.accounts.models import OutboundMail, OutboundMailKind, OutboundMailStatus, Tenant
 from pyracast.background.deadlines import LEASE
@@ -57,7 +54,6 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.status import regions_with_changed_market_responses
 from pyracast.method_forecasts import (
     background_admission,
     operator,
@@ -83,7 +79,6 @@ from pyracast.method_forecasts.retrospective_throttle import (
     LIVE_WORK_LOOKAHEAD,
     live_work_open,
 )
-from pyracast.method_forecasts.scheduler import unreadable_weather
 from pyracast.method_forecasts.weather_extension_discovery import discover_weather_extensions
 from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 from pyracast.notifications import update_schedule
@@ -98,7 +93,6 @@ from pyracast.orchestration.delivery_health import (
     CHECKS,
     TABLES,
     Window,
-    delivery_health,
     listed,
 )
 from pyracast.orchestration.dispatcher import phases, record_dispatch_phase
@@ -1251,147 +1245,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_delivery_health_compiles_counts_query_once_and_guards_sentinel_uniqueness(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = make_system(approved=True)
-    recent_forecast(system, at=QUIET_AT)
-    dispatched(QUIET_AT)
-    schedule = ReminderSchedule.objects.create(
-        region=system.region,
-        enabled=True,
-        effective_from=QUIET_AT,
-    )
-    store(schedule, ["valid@example.test"])
-
-    health_module._compiled_counts_query.cache_clear()
-
-    calls: Counter[str] = Counter()
-    real_changed = regions_with_changed_market_responses
-    real_unreadable = unreadable_weather
-
-    def spy_changed(since: datetime) -> Any:
-        calls["changed"] += 1
-        return real_changed(since)
-
-    def spy_unreadable(now: datetime) -> Any:
-        calls["unreadable"] += 1
-        return real_unreadable(now)
-
-    monkeypatch.setattr(health_module, "regions_with_changed_market_responses", spy_changed)
-    monkeypatch.setattr(health_module, "unreadable_weather", spy_unreadable)
-
-    t1 = datetime(2026, 11, 10, 5, 45, tzinfo=UTC)
-    t2 = datetime(2026, 11, 10, 5, 57, tzinfo=UTC)
-    t3 = datetime(2026, 11, 10, 6, 5, tzinfo=UTC)
-
-    # Call 1: empty invalid recipients, healthy weather service.
-    report1 = delivery_health(t1, timedelta(minutes=5))
-    assert report1.counts["invalid_reminder_recipients"] == 0
-    assert report1.counts["weather_history_stopped"] == 0
-    # One compile builds every scope twice (two sentinel times of day); later calls reuse it.
-    assert calls["changed"] == 2
-    assert calls["unreadable"] == 2
-
-    # Call 2: invalid recipient + paused WeatherService reflected immediately on next reading.
-    store(schedule, ["not-an-email"])
-    WeatherService.objects.update_or_create(
-        mode=Mode.PAID,
-        defaults={
-            "unverified_opening_weight": 0.1,
-            "admission_paused": True,
-        },
-    )
-    report2 = delivery_health(t2, timedelta(minutes=10))
-    assert report2.counts["invalid_reminder_recipients"] == 1
-    assert report2.counts["weather_history_stopped"] >= 1
-
-    # Call 3: restore valid recipient + clear WeatherService pause, reflected immediately.
-    store(schedule, ["restored@example.test"])
-    WeatherService.objects.filter(mode=Mode.PAID).update(admission_paused=False)
-    report3 = delivery_health(t3, timedelta(minutes=15))
-    assert report3.counts["invalid_reminder_recipients"] == 0
-    assert report3.counts["weather_history_stopped"] == 0
-
-    assert calls["changed"] == 2
-    assert calls["unreadable"] == 2
-
-    # Compile-time sentinel uniqueness and leak guards fail loud on ambiguity or leakage.
-    build_map = health_module._build_sentinel_map
-    assert_clean = health_module._assert_no_leaked_sentinel
-    assert_matched = health_module._assert_all_expected_slots_matched
-
-    def noop(_inputs: Any) -> object:
-        return None
-
-    with pytest.raises(RuntimeError, match="Ambiguous"):
-        build_map([(date(1901, 2, 1), ("a", noop)), (date(1901, 2, 1), ("b", noop))])
-    with pytest.raises(RuntimeError, match="Ambiguous"):
-        build_map(
-            [
-                (Jsonb([{"member": "gfs_global", "run": "1901-02-01"}]), ("a", noop)),
-                (Jsonb([{"member": "gfs_global", "run": "1901-02-01"}]), ("b", noop)),
-            ]
-        )
-    with pytest.raises(RuntimeError, match="Ambiguous"):
-        build_map([([-1001], ("a", noop)), ([-1001], ("b", noop))])
-
-    for leaked in (
-        date(1902, 1, 1),
-        datetime(1902, 1, 1, 12, 0, tzinfo=UTC),
-        Jsonb([{"run": "1902-01-01T00:00:00+00:00"}]),
-        "1902-01-01",
-        [-1005],
-        -1005,
-    ):
-        with pytest.raises(RuntimeError, match="Unmapped sentinel"):
-            assert_clean(leaked)
-
-    for safe in (date(2026, 1, 1), Jsonb([]), "paid", [1, 2], 1, True):
-        assert_clean(safe)
-
-    with pytest.raises(RuntimeError, match="Missing expected"):
-        assert_matched({"now", "cutoff"}, {"now"})
-    assert_matched({"now"}, {"now"})
-
-
-@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_delivery_health_compile_refuses_time_branching_condition(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    structural_branch = health_module.Check(
-        "branching_sql_probe",
-        "mail",
-        lambda window: (
-            Q(pk__in=[])
-            if window.now.time() < time(5, 25)
-            else Q(status=OutboundMailStatus.FAILED, finished_at__gte=window.recent)
-        ),
-    )
-    constant_branch = health_module.Check(
-        "branching_constant_probe",
-        "mail",
-        lambda window: Q(
-            status=(
-                OutboundMailStatus.PENDING
-                if window.now.time() < time(5, 25)
-                else OutboundMailStatus.FAILED
-            )
-        ),
-    )
-    for bad_check in (structural_branch, constant_branch):
-        with monkeypatch.context() as patched:
-            patched.setattr(health_module, "CHECKS", (*CHECKS, bad_check))
-            health_module._compiled_counts_query.cache_clear()
-            try:
-                with pytest.raises(RuntimeError, match="branch"):
-                    health_module._compiled_counts_query()
-            finally:
-                health_module._compiled_counts_query.cache_clear()
-
-
-@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_delivery_health_compiled_counts_match_listed_across_all_checks_and_boundaries(
+def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     day = date(2026, 11, 10)

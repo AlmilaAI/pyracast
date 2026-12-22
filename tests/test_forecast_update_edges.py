@@ -30,6 +30,7 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, WeatherFeed
+from pyracast.incidents.candidates import review_candidate
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.incidents.operations import save_incident
@@ -144,6 +145,7 @@ from tests.support.method_issues import (
 )
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.stop_questions import RUNNING, asked_stop
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 ZONE = "Europe/Istanbul"
@@ -1005,6 +1007,22 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
     with patch.object(bg_mod, "live_work_open", side_effect=[False, True]):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
+    # Live work that started after the cycle first asked keeps the update unreserved.
+    admission_before = CycleAdmission(now)
+    assert admission_before.live_work_open(now) is False
+    CollectionJob.objects.update(
+        status=CollectionJobStatus.RUNNING,
+        lease_token=uuid4(),
+        lease_expires_at=now + timedelta(minutes=5),
+    )
+    assert (
+        bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now, admission=admission_before)
+        == 0
+    )
+    assert not ForecastUpdateState.objects.filter(dispatched_at__isnull=False).exists()
+    CollectionJob.objects.update(
+        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
+    )
     with patch.object(
         bg_mod,
         "ready_forward_forecast_updates",
@@ -1538,6 +1556,35 @@ def test_morning_issue_publishing_behind_capacity_revision_wakes_reconciliation(
     )
     rp.plant.refresh_from_db()
     assert rp.plant.forecast_updates_dirty_since is None
+
+
+def test_morning_issue_published_behind_an_answer_about_a_stop_wakes_reconciliation(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    rp = _seed_plant(monkeypatch, settings, label="morning_answer_wake")
+    slot = LIVE_SLOT
+    rp.at(slot)
+    day_start, _ = local_day_bounds(FIRST - timedelta(days=3), ZONE)
+    card = asked_stop(rp.plant, day_start + timedelta(hours=9), day_start + timedelta(hours=16))
+    job = pending_slot(rp.plant, slot)
+    rp.at(slot + timedelta(seconds=10))
+    review_candidate(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        candidate_id=card.pk,
+        expected_revision=card.revision,
+        decision=RUNNING,
+    )
+    # A reconciliation before the issue is stored finds nothing behind and clears the mark.
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=None)
+    rp.at(slot + timedelta(minutes=5))
+    deliver_method_issue(job.pk)
+
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since is not None
 
 
 def test_change_introducing_time_ignores_incident_revisions_after_version_commit_or_cutoff(

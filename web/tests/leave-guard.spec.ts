@@ -1480,7 +1480,7 @@ for (const staged of [true, false])
         if (staged) await stageEight(page);
         await changeConfiguration();
         await expect(
-            page.getByRole("region", { name: "Change request" }),
+            page.getByRole("region", { name: "Correction not sent yet" }),
         ).toHaveCount(0);
         await expect(suggest).toBeEnabled();
         await expect(page.getByText(discardedNotice)).toHaveCount(

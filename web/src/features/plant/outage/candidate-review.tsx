@@ -36,6 +36,13 @@ import {
 
 type Candidate = components["schemas"]["OutageCandidate"];
 export type CandidateDecision = "confirm" | "link" | "reject";
+// A full stop is refused by saying that the plant was running.
+export function decisionText(
+    kind: Candidate["kind"],
+    decision: CandidateDecision,
+) {
+    return kind === "full_stop" && decision === "reject" ? "running" : decision;
+}
 type Change =
     | {
           decision: "confirm";
@@ -277,10 +284,14 @@ export function CandidateReview({
     return (
         <section aria-labelledby={headingId}>
             <h5 id={headingId} ref={heading} tabIndex={-1}>
-                {t(`actions.${decision}`)}
+                {t(`actions.${decisionText(kind, decision)}`)}
             </h5>
             {settled ? (
-                <Notice>{t(`decisions.${candidate.review_status}`)}</Notice>
+                <Notice>
+                    {t(
+                        `decisions.${stopped && candidate.review_status === "rejected" ? "running" : candidate.review_status}`,
+                    )}
+                </Notice>
             ) : !permitted ? (
                 <Notice>{t("permissionChanged")}</Notice>
             ) : changed ? (
@@ -325,7 +336,7 @@ export function CandidateReview({
                 <ActionForm
                     permitted={formPermitted}
                     success={null}
-                    submit={t(`submit.${decision}`)}
+                    submit={t(`submit.${decisionText(kind, decision)}`)}
                     variant={
                         decision === "reject" || largeUpdate
                             ? "secondary"
@@ -406,6 +417,8 @@ export function CandidateReview({
                                 ))}
                             </Select>
                         )
+                    ) : stopped ? (
+                        <p>{t("runningEffect")}</p>
                     ) : (
                         <TextAreaField
                             label={t("reasonOptional")}

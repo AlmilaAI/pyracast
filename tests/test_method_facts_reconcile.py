@@ -1554,8 +1554,9 @@ def test_altitude_lookup_stays_fast_when_the_planner_believes_the_weather_is_emp
 
     midnight = QUIET_NOW.replace(hour=0)
     days = [_weather_day(midnight - offset * DAY, QUIET_NOW) for offset in range(1, 1501)]
-    for empty in days[:-1]:
-        empty.ghi = [None] * 24
+    for never_complete in days[:-1]:
+        never_complete.ghi = [100.0] * 12 + [None] * 12
+        never_complete.dni = [None] * 12 + [100.0] * 12
     seed_hosted_runs(days)
     with transaction.atomic(), connection.cursor() as cursor:
         for table in ("hostedrun", "hostedrunevidence", "hostedrunavailability"):

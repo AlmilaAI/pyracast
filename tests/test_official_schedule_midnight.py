@@ -17,7 +17,6 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_runtime import (
     claim_official_schedule,
-    reserve_official_schedule_jobs,
     run_official_schedule_job,
 )
 from pyracast.metering.official_schedule_scheduler import (
@@ -28,6 +27,7 @@ from pyracast.metering.official_schedule_scheduler import (
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule_dispatch import reserve_official_schedule_jobs
 from tests.support.official_schedule_jobs import (
     EVENING,
     MIDNIGHT,

@@ -4,9 +4,9 @@ from dataclasses import astuple, dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Subquery, Sum
 
-from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateKind
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -41,6 +41,8 @@ class Observation:
     slot_at: datetime | None
     version: int | None
     refusal: int | None
+    # Grows with every answer about a stop and with every answer taken back.
+    stop_answers: int | None
 
     @property
     def identity(self) -> str:
@@ -65,6 +67,9 @@ def observe(plant: Plant, now: datetime) -> Observation:
     ).order_by("-pk")
     version = MethodIssueVersion.objects.filter(plant=plant).order_by("-pk")
     refusal = MethodIssueRefusal.objects.filter(plant=plant).order_by("-pk")
+    stops = OutageCandidate.objects.filter(
+        plant=OuterRef("pk"), kind=OutageCandidateKind.FULL_STOP
+    ).order_by()
     sources = (
         Plant.objects.filter(pk=plant.pk)
         .values_list(
@@ -78,6 +83,7 @@ def observe(plant: Plant, now: datetime) -> Observation:
             Subquery(issue.values("slot_at")[:1]),
             Subquery(version.values("pk")[:1]),
             Subquery(refusal.values("pk")[:1]),
+            Subquery(stops.values("plant").annotate(total=Sum("revision")).values("total")),
         )
         .get()
     )

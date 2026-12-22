@@ -19,8 +19,10 @@ from pyracast.incidents.candidates import (
     RejectCandidate,
     available_candidates,
 )
+from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, StopDecision
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
+from pyracast.incidents.stop_decisions import plants_with_readings_missing
 from pyracast.method_forecasts import stop_judgement_runtime, stop_light
 from pyracast.method_forecasts.stop_judgement_runtime import (
     deliver_stop_judgement,
@@ -43,6 +45,7 @@ from pyracast.retention import RETENTION
 from tests.support.domain import make_system
 from tests.support.method_issues import enrol_capacity
 from tests.support.stop_questions import DAY, HOUR, ISTANBUL, LIT, StandingPlant
+from tests.support.workspace_screens import client_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -367,6 +370,96 @@ def test_a_capacity_saved_during_a_judgement_is_not_overlooked(
     assert site.verdicts() == []
     site.judge()
     assert site.verdicts() == ["shared_meter"]
+
+
+def test_a_refusal_holds_over_dim_and_silent_days(site: StandingPlant) -> None:
+    dim, silent, bright = TUESDAY, WEDNESDAY, WEDNESDAY + DAY
+    site.sky(
+        lambda model, start: (
+            20.0 if site.at(dim, 8) <= start < site.at(dim, 17) else site.clear_sky(model, start)
+        )
+    )
+    site.measure(MONDAY, range(11, 17))
+    site.judge()
+    [card] = site.questions()
+    site.review(card, RejectCandidate(""))
+    for day in (dim, silent, bright):
+        site.clock(site.at(day + DAY, 3))
+        if day != silent:
+            site.measure(day, LIT)
+        site.judge()
+    assert [row.pk for row in site.questions()] == [card.pk]
+    assert list(plants_with_readings_missing()) == [site.plant.pk]
+
+    site.clock(site.at(bright + 2 * DAY, 3))
+    site.measure(bright + DAY)
+    site.judge()
+    assert list(plants_with_readings_missing()) == []
+
+
+def test_production_before_the_refused_stop_does_not_end_the_answer(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(9, 11))
+    site.judge()
+    site.clock(site.at(WEDNESDAY, 3))
+    site.measure(TUESDAY, LIT)
+    site.judge()
+    site.review(site.questions()[1], RejectCandidate(""))
+    site.measure(MONDAY, range(9, 12))
+    site.measure(TUESDAY, LIT, impossible=LIT)
+    site.judge()
+    assert list(plants_with_readings_missing()) == [site.plant.pk]
+
+
+def test_a_stop_recorded_later_outweighs_the_answer(site: StandingPlant) -> None:
+    site.measure(MONDAY, LIT)
+    site.judge()
+    site.review(site.questions()[0], RejectCandidate(""))
+    assert list(plants_with_readings_missing()) == [site.plant.pk]
+    record = site.record(site.at(MONDAY, 8), None)
+    assert list(plants_with_readings_missing()) == []
+    [now_known] = select_incidents(
+        site.plant.pk, site.at(TUESDAY, 0), site.at(WEDNESDAY, 0), timezone.now()
+    )
+    assert (now_known.incident_id, now_known.ends_at) == (record.pk, None)
+
+
+def test_a_short_outage_does_not_hide_readings_that_are_still_missing(site: StandingPlant) -> None:
+    site.measure(MONDAY, LIT)
+    site.judge()
+    site.review(site.questions()[0], RejectCandidate(""))
+    site.record(site.at(MONDAY, 9), site.at(MONDAY, 11))
+    assert list(plants_with_readings_missing()) == [site.plant.pk]
+    site.record(site.at(MONDAY, 11), site.at(MONDAY, 17))
+    assert list(plants_with_readings_missing()) == []
+
+
+def test_only_the_current_answer_about_a_stop_is_taken_back(site: StandingPlant) -> None:
+    site.detect(site.at(MONDAY, 8), site.at(MONDAY, 9))
+    [partial_loss] = OutageCandidate.objects.all()
+    site.review(partial_loss, RejectCandidate("no"))
+    site.measure(MONDAY, range(12, 15))
+    site.judge()
+    [card] = site.questions()
+    client = client_for(site.system.member)
+
+    def take_back(candidate: OutageCandidate, revision: int) -> tuple[int, Any]:
+        answer = client.post(
+            f"/api/tenants/{site.system.tenant.pk}/regions/{site.system.region.pk}/plants/"
+            f"{site.plant.pk}/outage-candidates/{candidate.pk}/take-back/",
+            {"expected_revision": revision},
+            content_type="application/json",
+        )
+        return answer.status_code, answer.json()
+
+    assert take_back(card, card.revision)[0] == 409
+    site.review(card, RejectCandidate("the meter was silent"))
+    status, refusal = take_back(card, card.revision)
+    assert (status, refusal["current"]["revision"]) == (409, card.revision + 1)
+    partial_loss.refresh_from_db()
+    assert take_back(partial_loss, partial_loss.revision)[0] == 404
+    status, body = take_back(card, card.revision + 1)
+    assert (status, body["review_status"], body["decision_reason"]) == (200, "pending", "")
+    assert body["reviewed_at"] is None
 
 
 def test_a_refusal_holds_until_production_returns(site: StandingPlant) -> None:

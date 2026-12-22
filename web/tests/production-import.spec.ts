@@ -145,8 +145,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     tr
-                        ? "CSV veya Excel (.xlsx), en fazla 7 MB."
-                        : "CSV or Excel (.xlsx), up to 7 MB.",
+                        ? "Tarih, saat ve üretim içeren CSV veya Excel (.xlsx), en fazla 7 MB."
+                        : "CSV or Excel (.xlsx) with date, time and production, up to 7 MB.",
                     { exact: true },
                 ),
             ).toBeVisible();
@@ -275,8 +275,8 @@ for (const language of ["en", "tr"] as const) {
             ).toBeVisible();
             await expect(review).toContainText(width === 390 ? "kWh" : "MWh");
             const reasons = tr
-                ? "Santral kapasitesinin üstünde (2), Okunamayan değer (3)"
-                : "Above plant capacity (2), Unreadable value (3)";
+                ? "Santralin kurulu gücünün üstünde (2), Okunamayan değer (3)"
+                : "Above the plant's capacity (2), Unreadable value (3)";
             await expect(review).toContainText(reasons);
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth),
@@ -293,7 +293,15 @@ for (const language of ["en", "tr"] as const) {
                     : "Changing a value in the file's period stops the upload.",
                 { exact: true },
             );
-            await expect(warning).toBeVisible();
+            await expect(warning).toHaveCount(0);
+            await expect(page.getByRole("table")).toHaveCount(0);
+            await expect(
+                review.getByRole("heading", {
+                    name: tr
+                        ? "Örnekler: dosyadaki → kaydedilecek"
+                        : "Examples: in the file → to be saved",
+                }),
+            ).toBeVisible();
             await confirm.click();
             await expect(
                 page.getByText(tr ? /Geçmiş yükleniyor/ : /Uploading history/),
@@ -307,8 +315,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     tr
-                        ? /santral kapasitesinin üstünde/i
-                        : /above plant capacity/i,
+                        ? /santralin kurulu gücünün üstünde/i
+                        : /above the plant's capacity/i,
                 ),
             ).toBeVisible();
             await expect(warning).toHaveCount(0);
@@ -518,8 +526,8 @@ for (const language of ["en", "tr"] as const) {
             await update.click();
             await expect(panel).toContainText(
                 tr
-                    ? "Işık ve panel sıcaklığı ölçümü de bulundu: 1 Mart 2026 – 30 Kasım 2026, doluluk %97."
-                    : "Light and panel temperature readings were found too: 1 March 2026 to 30 November 2026, 97% complete.",
+                    ? "Işık ve panel sıcaklığı ölçümü de bulundu: 1 Mart 2026 – 30 Kasım 2026, dolu değerler: %97."
+                    : "Light and panel temperature readings were found too: 1 March 2026 to 30 November 2026, 97% of values present.",
             );
             expect(
                 await page.evaluate(() => document.documentElement.scrollWidth),
@@ -593,8 +601,8 @@ for (const language of ["en", "tr"] as const) {
             });
             await expect(review).toContainText(
                 tr
-                    ? "Işık ölçümü de bulundu: 1 Mart 2026 – 30 Kasım 2026, doluluk %97."
-                    : "Light readings were found too: 1 March 2026 to 30 November 2026, 97% complete.",
+                    ? "Işık ölçümü de bulundu: 1 Mart 2026 – 30 Kasım 2026, dolu değerler: %97."
+                    : "Light readings were found too: 1 March 2026 to 30 November 2026, 97% of values present.",
             );
             await expect(review).toContainText(
                 tr
@@ -1094,6 +1102,15 @@ test("upload validation, conflict reporting and terminal import statuses render 
                 },
             },
         },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 43,
+                status: "refused",
+                review: { refusal_code: "no_times" },
+            },
+        },
     ];
     let step = 0;
     let latestJob: Record<string, unknown> | null = null;
@@ -1154,6 +1171,7 @@ test("upload validation, conflict reporting and terminal import statuses render 
         "Upload cancelled.",
         "the file has no light or panel temperature readings.",
         "3 May 2026 and 1 more day. Put the whole day on one interval",
+        "No date and time could be read in this file.",
     ];
     const statusLine = panel.locator("#import-status");
     for (const expected of expectedTexts) {
