@@ -52,16 +52,13 @@
             <th scope="col">{% translate "Plant" %}</th>
             <th scope="col" class="cell-fit">{% translate "Review" context "review status" %}</th>
             <th scope="col" class="cell-fit">{% translate "Panel capacity (MWp)" %}</th>
-            <th scope="col" class="cell-fit">{% translate "Connection" %}</th>
+            {% if shows_connection %}<th scope="col" class="cell-fit">{% translate "Connection" %}</th>{% endif %}
           </tr></thead>
           <tbody>{% for plant in plants %}{% with summary=plant.summary %}<tr>
-            <th scope="row" data-label="{% translate "Plant" %}"><span class="cell">
-              <a class="row-title" href="{{ summary.review_url }}">{{ summary.plant_name }}</a>
-              <span class="row-meta">{{ summary.latitude }}°, {{ summary.longitude }}° · {{ summary.timezone }}</span>
-            </span></th>
+            <th scope="row" data-label="{% translate "Plant" %}"><a class="row-title" href="{{ summary.review_url }}">{{ summary.plant_name }}</a></th>
             <td data-label="{% translate "Review" context "review status" %}"><span class="badge badge--{{ summary.status|slugify }}">{{ summary.status_label }}</span></td>
             <td data-label="{% translate "Panel capacity (MWp)" %}">{% if plant.capacity_mw is not None %}{{ plant.capacity_mw|capacity_number }}{% else %}<span class="muted">{% translate "Not set" %}</span>{% endif %}</td>
-            {% if summary.connection %}<td data-label="{% translate "Connection" %}"><span class="badge badge--{{ summary.connection|slugify }}">{% translate summary.connection %}</span></td>{% else %}<td class="cell-empty"></td>{% endif %}
+            {% if summary.connection %}<td data-label="{% translate "Connection" %}"><span class="badge badge--{{ summary.connection|slugify }}">{% translate summary.connection %}</span></td>{% elif shows_connection %}<td class="cell-empty"></td>{% endif %}
           </tr>{% endwith %}{% endfor %}</tbody>
         </table>
       </div>
@@ -88,10 +85,10 @@
               {% if not member.user.is_active %}<span class="row-meta">{% translate "Account deactivated" %}</span>{% endif %}
             </span></th>
             <td data-label="{% translate "Role" %}"><span class="badge">{% if member.role == "admin" %}{% translate "Workspace administrator" %}{% else %}{% translate "Member" %}{% endif %}</span></td>
-            <td data-label="{% translate "Last sign-in" %}">{% if member.user.last_login %}<time datetime="{{ member.user.last_login|date:'c' }}"><span class="nowrap">{{ member.user.last_login|date:"j M Y," }}</span> <span class="nowrap">{{ member.user.last_login|date:"H:i T" }}</span></time>{% else %}<span class="muted">{% translate "Never" context "last sign-in" %}</span>{% endif %}</td>
+            <td data-label="{% translate "Last sign-in" %}">{% if member.user.last_login %}<time datetime="{{ member.user.last_login|date:'c' }}"><span class="nowrap">{{ member.user.last_login|date:"j M Y," }}</span> <span class="nowrap">{{ member.user.last_login|date:"H:i" }}</span></time>{% else %}<span class="muted">{% translate "Never" context "last sign-in" %}</span>{% endif %}</td>
             <td class="cell-action">{% if member.role != "admin" %}<div class="cell-actions">
-              {% if member.user.is_active %}<a class="btn btn--quiet" href="{% url 'admin:workspace_tenant_administrator' tenant.pk %}?member={{ member.user.pk }}">{% translate "Make workspace administrator" %}<span class="visually-hidden"> {{ member.label }}</span></a>{% endif %}
-              <a class="btn btn--quiet" href="{% url 'admin:workspace_member_removal' tenant.pk member.user.pk %}">{% translate "Remove from workspace" %}<span class="visually-hidden"> {{ member.label }}</span></a>
+              {% if member.user.is_active %}<a class="btn btn--quiet" href="{% url 'admin:workspace_tenant_administrator' tenant.pk %}?member={{ member.user.pk }}">{% translate "Make administrator" %}<span class="visually-hidden"> {{ member.label }}</span></a>{% endif %}
+              <a class="btn btn--quiet" href="{% url 'admin:workspace_member_removal' tenant.pk member.user.pk %}">{% translate "Remove" context "workspace member" %}<span class="visually-hidden"> {{ member.label }}</span></a>
             </div>{% endif %}</td>
           </tr>{% endfor %}</tbody>
         </table>
@@ -116,7 +113,7 @@
             <th scope="row" data-label="{% translate "Email address" %}"><span class="row-title-plain">{{ invitation.email }}</span></th>
             <td data-label="{% translate "Role" %}"><span class="badge">{% if invitation.role == "admin" %}{% translate "Workspace administrator" %}{% else %}{% translate "Member" %}{% endif %}</span></td>
             <td data-label="{% translate "Delivery" %}"><span class="badge badge--{{ invitation.delivery_status }}">{{ row.delivery }}</span></td>
-            <td data-label="{% translate "Expires" %}"><time datetime="{{ invitation.expires_at|date:'c' }}"><span class="nowrap">{{ invitation.expires_at|date:"j M Y," }}</span> <span class="nowrap">{{ invitation.expires_at|date:"H:i T" }}</span></time></td>
+            <td data-label="{% translate "Expires" %}"><time datetime="{{ invitation.expires_at|date:'c' }}"><span class="nowrap">{{ invitation.expires_at|date:"j M Y," }}</span> <span class="nowrap">{{ invitation.expires_at|date:"H:i" }}</span></time></td>
             <td class="cell-action"><div class="cell-actions">
               <form method="post" action="{% url 'admin:workspace_invitation_reissue' tenant.pk invitation.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Resend" %}<span class="visually-hidden"> {{ invitation.email }}</span></button></form>
               <form method="post" action="{% url 'admin:workspace_invitation_revocation' tenant.pk invitation.pk %}">{% csrf_token %}<button type="submit" class="btn btn--quiet">{% translate "Withdraw" %}<span class="visually-hidden"> {{ invitation.email }}</span></button></form>

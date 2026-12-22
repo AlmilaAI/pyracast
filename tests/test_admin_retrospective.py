@@ -765,7 +765,7 @@ def test_a_finished_calculation_stays_above_the_form_and_earlier_calculations(
     html = client.get(url).content.decode()
     assert 'data-state="finished"' in html
     assert (
-        html.index("Finished 1 Dec 2026 10:00 UTC · took 1 minute")
+        html.index("Finished 1 Dec 2026 13:00 · took 1 minute")
         < html.index(">New calculation</h2>")
         < html.index("Start calculation")
         < html.index("Other calculations")
@@ -779,8 +779,8 @@ def test_a_finished_calculation_stays_above_the_form_and_earlier_calculations(
 @pytest.mark.parametrize(
     ("language", "finished", "duration"),
     [
-        ("en", "Finished 1 Dec 2026 10:00 UTC", "took 1 minute"),
-        ("tr", "Bitti: 1 Ara 2026 10:00 UTC", "1 dakika sürdü"),
+        ("en", "Finished 1 Dec 2026 13:00", "took 1 minute"),
+        ("tr", "Bitti: 1 Ara 2026 13:00", "1 dakika sürdü"),
     ],
 )
 @pytest.mark.parametrize("saved", [True, False])
@@ -1254,7 +1254,7 @@ def test_other_calculations_take_ten_after_excluding_the_shown_request(
     links = [f'href="?request={request.pk}"' for request in reversed(requests[:-1])]
     assert [history.index(link) for link in links] == sorted(history.index(link) for link in links)
     assert f'<a class="text-link" {links[0]}>17 Nov 2026 · 08:40</a>' in history
-    assert f"Started by {system.admin.username} · 29 Nov 2026 10:00 UTC" in history
+    assert f"Started by {system.admin.username} · 29 Nov 2026 13:00" in history
 
 
 def test_full_results_limit_the_read_to_fifty_rows(monkeypatch: pytest.MonkeyPatch) -> None:

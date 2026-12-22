@@ -2,6 +2,7 @@ import json
 from datetime import timedelta
 from typing import Any, cast
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
@@ -283,7 +284,7 @@ def test_the_overview_names_market_pause_and_production_checks_needing_attention
         .decode()
     )
     assert "Market data is temporarily unavailable until" in panel
-    assert pause_until.isoformat() in panel
+    assert timezone.localtime(pause_until, ZoneInfo("Europe/Istanbul")).isoformat() in panel
     assert "Needs attention" in panel
     assert f'href="{plant_url(system.region)}#production-data-title">{plant.name}</a>' in panel
     assert "· EIC not found" in strip_tags(panel)
