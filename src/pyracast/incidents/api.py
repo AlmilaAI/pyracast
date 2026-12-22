@@ -1,5 +1,6 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
+from datetime import datetime
 from typing import Any, cast
 
 from django.utils import timezone
@@ -28,6 +29,8 @@ from pyracast.incidents.open_losses import (
 )
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
+    ForecastUpdateImpact,
+    created_incidents_impact,
     incident_impact_for_write,
 )
 from pyracast.plants.api import ScopedView
@@ -43,11 +46,14 @@ class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
     last_date = serializers.DateField()
 
 
-def _impact_checker(
-    *, confirm_large_update: bool, holder: list[dict[str, object] | None]
-) -> Callable[[Plant, PlantIncident], None]:
-    def check(plant: Plant, row: PlantIncident) -> None:
-        impact = incident_impact_for_write(plant, row, timezone.now())
+def _impact_checker[T: (PlantIncident, Sequence[PlantIncident])](
+    impact_of: Callable[[Plant, T, datetime], ForecastUpdateImpact],
+    *,
+    confirm_large_update: bool,
+    holder: list[dict[str, object] | None],
+) -> Callable[[Plant, T], None]:
+    def check(plant: Plant, change: T) -> None:
+        impact = impact_of(plant, change, timezone.now())
         if not confirm_large_update and impact.changed_days > LARGE_UPDATE_CONFIRMATION_THRESHOLD:
             raise ConflictError(
                 ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED,
@@ -326,7 +332,9 @@ class IncidentsView(ScopedView[PlantIncident]):
         row, *_further = operations.create_incidents(
             *scope,
             periods=periods,
-            check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
+            check_impact=_impact_checker(
+                created_incidents_impact, confirm_large_update=confirm, holder=receipts
+            ),
             **values,
         )
         return Response(
@@ -352,7 +360,9 @@ class IncidentView(ScopedView[PlantIncident]):
             row = operations.save_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],
-                check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
+                check_impact=_impact_checker(
+                    incident_impact_for_write, confirm_large_update=confirm, holder=receipts
+                ),
                 **values,
             )
         return Response(
@@ -375,7 +385,9 @@ class ResolveView(ScopedView[PlantIncident]):
             row = operations.finish_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],
-                check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
+                check_impact=_impact_checker(
+                    incident_impact_for_write, confirm_large_update=confirm, holder=receipts
+                ),
                 **values,
             )
         return Response(
@@ -399,7 +411,9 @@ class CancelView(ScopedView[PlantIncident]):
                 *scope,
                 incident_id=kwargs["incident_id"],
                 cancel=True,
-                check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
+                check_impact=_impact_checker(
+                    incident_impact_for_write, confirm_large_update=confirm, holder=receipts
+                ),
                 **values,
             )
         return Response(

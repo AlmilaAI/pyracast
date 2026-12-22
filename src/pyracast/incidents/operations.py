@@ -504,15 +504,12 @@ def _create(
     plant: Plant,
     key: UUID | None,
     values: dict[str, Any],
-    check_impact: ImpactCheck | None,
 ) -> PlantIncident:
     previous = _replay(actor, plant, key, values)
     if previous is not None:
         return previous
     row = prepare_incident(actor, plant, values=values)
     row.idempotency_key = key
-    if check_impact is not None:
-        check_impact(plant, row)
     return _write(plant, row, actor)
 
 
@@ -523,13 +520,12 @@ def create_incident(
     plant_id: int,
     *,
     idempotency_key: UUID | None = None,
-    check_impact: ImpactCheck | None = None,
     **values: Any,
 ) -> PlantIncident:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
-        return _create(actor, plant, idempotency_key, values, check_impact)
+        return _create(actor, plant, idempotency_key, values)
 
 
 def create_incidents(
@@ -540,10 +536,11 @@ def create_incidents(
     *,
     periods: Sequence[tuple[datetime, datetime | None]],
     idempotency_key: UUID | None = None,
-    check_impact: ImpactCheck | None = None,
+    check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None,
     **values: Any,
 ) -> list[PlantIncident]:
-    """One record per period, all or none; a repeated key answers with the same records."""
+    """One record per period, all or none; a repeated key answers with the same records. The check
+    sees all new records together and undoes them when it refuses."""
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
@@ -553,16 +550,13 @@ def create_incidents(
         ).count()
         if recorded not in (0, len(periods)):
             raise ConflictError(ErrorCode.IDEMPOTENCY_KEY_REUSED)
-        return [
-            _create(
-                actor,
-                plant,
-                key,
-                {**values, "starts_at": starts_at, "ends_at": ends_at},
-                check_impact,
-            )
+        rows = [
+            _create(actor, plant, key, {**values, "starts_at": starts_at, "ends_at": ends_at})
             for key, (starts_at, ends_at) in zip(keys, periods, strict=False)
         ]
+        if check_impact is not None and not recorded:
+            check_impact(plant, rows)
+        return rows
 
 
 def _period_key(key: UUID | None, index: int) -> UUID | None:
