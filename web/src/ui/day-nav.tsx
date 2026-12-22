@@ -45,6 +45,10 @@ function typesDay({ key, altKey }: KeyboardEvent) {
     );
 }
 
+function opensCalendar({ key, altKey }: KeyboardEvent) {
+    return key === " " || key === "F4" || (altKey && key === "ArrowDown");
+}
+
 /** Every typed digit can already make a date, so a typed day is chosen on Enter or on leaving the field. */
 function DayField({
     date,
@@ -82,6 +86,7 @@ function DayField({
                 onKeyDown={(event) => {
                     if (event.key === "Enter") choose(draft);
                     else if (typesDay(event)) typing.current = true;
+                    else if (opensCalendar(event)) typing.current = false;
                 }}
                 onChange={(event) => {
                     const day = event.target.value;

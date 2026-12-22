@@ -40,3 +40,20 @@ for (const section of ["Forecast", "Production"])
             await expect(page).toHaveURL(/[?&]date=2026-10-15(&|$)/);
             await expect(day).toHaveValue("2026-10-15");
         });
+
+test("a day picked in the calendar after typing opens at once", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(now);
+    await signIn(page);
+    await serveProduction(page, []);
+    await openPlant(page, "Production");
+    const day = page.getByLabel("Day", { exact: true });
+    await expect(day).toBeEnabled();
+    await day.focus();
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("Alt+ArrowDown");
+    // The browser's own calendar is out of the test's reach; it changes the field without a key.
+    await day.fill("2026-10-15");
+    await expect(page).toHaveURL(/[?&]date=2026-10-15(&|$)/);
+});
