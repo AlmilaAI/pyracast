@@ -1410,7 +1410,7 @@ button.capacity-row:hover {
 }
 .archive-date-nav {
     display: flex;
-    align-items: end;
+    align-items: stretch;
     gap: var(--space-2);
     flex: 0 1 360px;
     min-width: 0;
@@ -1442,6 +1442,7 @@ button.capacity-row:hover {
     display: flex;
     flex-direction: column;
     margin: 0;
+    color: var(--ink);
 }
 .day-total > span:not(.sr-only) {
     color: var(--muted);
@@ -1490,7 +1491,7 @@ button.capacity-row:hover {
 }
 .chart-values > span {
     flex: 1;
-    transform: translateY(-50%);
+    transform: translateY(-0.5em);
 }
 .chart {
     display: flex;
