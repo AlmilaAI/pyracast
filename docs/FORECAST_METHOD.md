@@ -7,7 +7,7 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 ## Conventions
 - The method is a pure calculation: it imports no other part of Pyracast, reads no clock and gives the same
   result for the same inputs. A change to a released method registers a new version in
-  `pyracast.forecast_method.method.VERSIONS`; past issues keep the version they were issued with. A version
+  `pyracast.forecast_method.method.VERSIONS`; past issues keep theirs. A version
   under evaluation goes in `pyracast.forecast_method.candidates.CANDIDATES`: the replay can run it and the
   morning never imports it.
 - It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
@@ -21,9 +21,8 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   ([forecast-issuance.md](flows/forecast-issuance.md)).
 - Days are plant-local, so daylight-saving days have 23 or 25 hours, and the plant facts in force apply per
   day.
-- Four intervals stay independent: each stored measurement row carries its own interval (`15`, `30` or `60`
-  minutes), the method calculates hourly, delivery follows the plant's interval, and market periods follow the
-  published contract.
+- Four intervals stay independent: each measurement row carries its own (`15`, `30` or `60` minutes), the
+  method calculates hourly, delivery follows the plant's, and market periods follow the contract.
 - The DC per day is the capacity in service: the capacity rows scaled by the recorded partial outages of that
   day (`pyracast.incidents.capacity_in_service`). Meter
   hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
@@ -31,26 +30,23 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (using `export_limit_mw` when inverter
   capacity is unknown) and `inverter_capacity_mw` on `ac_generation` — and stays unchanged during partial
   outages, so near the cap the forecast assumes the stations still in service can reach it.
-- Meter hours of a [proven stop](flows/full-stops.md) that nobody recorded are left out as well, unless
-  a battery or another source feeds the meter
-  (`src/pyracast/method_forecasts/standing_hours.py`), dim hours beside the proof included, once a later
-  reading shows production. Zeros of a plant that a person says was running are left out at once, and only
-  that answer recomputes. An hour that a correction shows producing is learnt. The issue records these spans
-  for its replay.
+- Meter hours of an unrecorded [proven stop](flows/full-stops.md), dim hours beside the proof included, are
+  left out once a later reading shows production, unless a battery or another source feeds the meter
+  (`src/pyracast/method_forecasts/standing_hours.py`). Zeros of a plant that a person says was running are
+  left out at once, and only that answer recomputes. An hour corrected to production is learnt. The issue
+  records these spans for its replay.
 - `measurement_basis` is not dated with capacity rows, so changing the meter point re-caps the whole history.
 - An array's share is of the DC in service, so a partial outage counted in stations derates every array
   alike unless the caller passes a layout of the arrays still in service for the days one is out.
-- All arrays share the plant's one power cap; per-inverter clipping on a multi-face plant (around 1% on
+- All arrays share one power cap; per-inverter clipping on a multi-face plant (around 1% on
   clear days) is not modelled.
 - Night hours are 0 MW. A daylight hour without an estimate is missing, never zero.
 - A day that lacks members or history returns no hours and a status naming why
   (`src/pyracast/forecast_method/open_blend.py`). No forecast is issued from the physical chain alone: the
   meter history must reach the level thresholds (`pyracast.forecast_method.levels.MIN_METER_DAYS`,
   `MIN_METER_HOURS`, with the `METER_LAG_DAYS` lag). Under `open-blend-v4`, the analog and
-  low-sun boundary for each target local day is `pyracast.forecast_method.analog.MIN_REFERENCE_SHARE`
-  of that target day's effective cap (`pyracast.plants.layout.method_cap_mw`),
-  applied across that day and its history while each historical day retains its own cap for fitting,
-  clipping, censoring and inversion.
+  low-sun boundary is `pyracast.forecast_method.analog.MIN_REFERENCE_SHARE` of the target day's cap, for that
+  day and its history; each historical day keeps its own cap for fitting, clipping, censoring and inversion.
 
 ## Levels and blend
 - Each weather model gets its own level fitted against meter energy, and the levelled models are averaged with
