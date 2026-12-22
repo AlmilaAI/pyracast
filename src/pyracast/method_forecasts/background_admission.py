@@ -1,3 +1,4 @@
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -9,8 +10,13 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import claimable, holding
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus
 from pyracast.metering.collection_models import MeterRequirement, RequirementState
-from pyracast.metering.jobs import WithdrawalProjectionContext, withdrawal_projection_context
+from pyracast.metering.jobs import (
+    ProjectionPriority,
+    WithdrawalProjectionContext,
+    withdrawal_projection_context,
+)
 from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
+from pyracast.metering.models import EpiasCollectionJob
 from pyracast.plants.models import (
     ForecastUpdateLane,
     ForecastUpdateState,
@@ -30,6 +36,7 @@ from . import retrospective_throttle
 from .forecast_update_scope import FORECAST_UPDATE_MAX_ATTEMPTS
 from .models import RetrospectiveUnit, UnitStatus
 from .morning_schedule import morning_opportunity_open
+from .projection_priority import projection_priorities
 from .retrospective import due_units
 from .retrospective_throttle import live_priority
 from .weather_feeds import active_feeds
@@ -44,26 +51,49 @@ class BackgroundKind(StrEnum):
     PAST_DAY = "past_day"
 
 
-class CycleAdmission:
-    """Lazy per-cycle admission and withdrawal context shared across one dispatcher cycle."""
+type QuietCheck = Callable[[datetime], bool]
 
-    __slots__ = ("_live_work_open", "_ready_forward_updates", "_withdrawal_context", "now")
+
+class CycleAdmission:
+    """Answers one dispatcher cycle asks once and shares.
+
+    Other processes may change them meanwhile; workers ask afresh before they start a job. The
+    morning windows are read at the moment given, never from an earlier answer.
+    """
+
+    __slots__ = (
+        "_live_work_open",
+        "_projection_priorities",
+        "_ready_forward_updates",
+        "_withdrawal_context",
+        "now",
+    )
 
     def __init__(self, now: datetime) -> None:
         self.now = now
         self._live_work_open: bool | None = None
         self._ready_forward_updates: bool | None = None
         self._withdrawal_context: WithdrawalProjectionContext | None = None
+        self._projection_priorities: dict[int, ProjectionPriority] = {}
 
     def withdrawal_context(self) -> WithdrawalProjectionContext:
         if self._withdrawal_context is None:
             self._withdrawal_context = withdrawal_projection_context(self.now)
         return self._withdrawal_context
 
+    def projection_priorities(
+        self, jobs: Sequence[EpiasCollectionJob], at: datetime
+    ) -> dict[int, ProjectionPriority]:
+        known = self._projection_priorities
+        known.update(projection_priorities([job for job in jobs if job.pk not in known], at))
+        return {job.pk: known[job.pk] for job in jobs}
+
     def live_work_open(self, at: datetime) -> bool:
         if self._live_work_open is None:
             self._live_work_open = retrospective_throttle.live_work_open(
-                at, withdrawal_context=self._withdrawal_context
+                at,
+                withdrawal_context=self._withdrawal_context,
+                classify=self.projection_priorities,
             )
         return self._live_work_open
 
@@ -93,6 +123,7 @@ class CycleAdmission:
         self._live_work_open = None
         self._ready_forward_updates = None
         self._withdrawal_context = None
+        self._projection_priorities = {}
 
 
 def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None = None) -> bool:
@@ -134,8 +165,9 @@ def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None 
     return probes[0].union(*probes[1:], all=True).exists()
 
 
-def quiet(now: datetime) -> bool:
-    return not unit_in_flight(now) and not live_priority(now)
+def quiet(now: datetime, *, admission: CycleAdmission | None = None) -> bool:
+    live = live_priority if admission is None else admission.live_priority
+    return not unit_in_flight(now) and not live(now)
 
 
 def quiet_for_planning(now: datetime) -> bool:

@@ -26,6 +26,7 @@ from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherPointS
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
 from pyracast.metering.plant_codes import propose_code
+from pyracast.method_forecasts import weather_history_reconcile
 from pyracast.method_forecasts.weather_feeds import active_feeds, ensure_weather_feed, point_fields
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import open_client
@@ -348,6 +349,8 @@ class WeatherScenario:
         assert not operations[phase]().error
 
     def reconcile(self) -> None:
+        """A planning cycle in which the search for earlier weather days is due."""
+        self.monkeypatch.setattr(weather_history_reconcile._earlier_days_searches, "_until", {})
         self.phase("reconcile")
 
     def messages(self, queue: str = "retrospective") -> list[Message[None]]:

@@ -141,29 +141,3 @@ def issued_hourly_forecast(
     except CALCULATION_FAULTS as error:
         log_fault("plant", issue.plant_id, issue.target_date, context, error)
         return {}
-
-
-def in_force_hourly_forecast(
-    issue: MethodIssue,
-    *,
-    context: str,
-    version: MethodIssueVersion | None = None,
-    plant: Plant | None = None,
-    now: datetime | None = None,
-    overlays: tuple[IncidentEvidence, ...] = (),
-) -> dict[tuple[datetime, datetime], float]:
-    try:
-        return usable_hourly_figure(
-            comparison_figure(
-                issue,
-                context=context,
-                resolution_minutes=60,
-                version=version,
-                plant=plant,
-                now=now,
-                overlays=overlays,
-            ).intervals
-        )
-    except CALCULATION_FAULTS as error:
-        log_fault("plant", issue.plant_id, issue.target_date, context, error)
-        return {}

@@ -1,7 +1,9 @@
 "use client";
+import { recovery } from "@/lib/on-demand";
 import { RouteError } from "@/ui/route-error";
 
 export default function AppError({
+    error,
     retry,
 }: {
     error: unknown;
@@ -9,7 +11,7 @@ export default function AppError({
 }) {
     return (
         <main className="auth-page">
-            <RouteError retry={retry} startLink />
+            <RouteError retry={recovery(error, retry)} startLink />
         </main>
     );
 }

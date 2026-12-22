@@ -6,6 +6,7 @@ import { useParams, useSearchParams } from "next/navigation";
 import {
     Suspense,
     useCallback,
+    useEffect,
     useSyncExternalStore,
     type ReactNode,
 } from "react";
@@ -14,7 +15,7 @@ import { cadence, useApiList, useOwner, useRefresh } from "@/lib/api/query";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
 import { isPlantSection, plantAddress, routes } from "@/lib/routes";
-import { PlantWorkspace } from "./plant-workspace";
+import { PlantWorkspace, prepareSection } from "./plant-workspace";
 import { ReviewNotice } from "./review-notice";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
@@ -45,6 +46,7 @@ export function PlantSite({
     const section = isPlantSection(params.section)
         ? params.section
         : "forecast";
+    useEffect(() => prepareSection(section), [section]);
     const address = plantAddress(section, useSearchParams());
     const client = useQueryClient();
     const owner = useOwner();

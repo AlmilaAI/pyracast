@@ -2711,6 +2711,7 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     patch.setattr("django.middleware.csrf._get_new_csrf_string", lambda: "a" * 32)
     for name in WEATHER_ROTATIONS:
         patch.setattr(weather_history_reconcile, name, weather_history_reconcile._Rotation())
+    patch.setattr(weather_history_reconcile._earlier_days_searches, "_until", {})
     identifier = _DeterministicUUID()
 
     patch.setattr("uuid.uuid4", identifier)
@@ -3316,6 +3317,11 @@ def copied_history(
                         rotation,
                         deepcopy(getattr(weather_history_reconcile, rotation)),
                     )
+                patch.setattr(
+                    weather_history_reconcile,
+                    "_earlier_days_searches",
+                    deepcopy(weather_history_reconcile._earlier_days_searches),
+                )
                 patch.setattr(
                     weather_extension_discovery,
                     "_failures",

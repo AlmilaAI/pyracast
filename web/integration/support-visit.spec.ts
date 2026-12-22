@@ -7,6 +7,7 @@ async function addPasskey(page: Page) {
     await page.goto("/admin/passkeys/");
     await page.getByRole("link", { name: "Add a passkey" }).first().click();
     await page.getByLabel("Name (optional)").fill("Console key");
+    await page.waitForLoadState();
     await page.getByRole("button", { name: "Create passkey" }).click();
     await page.getByRole("button", { name: "Use passkey" }).click();
     await expect(

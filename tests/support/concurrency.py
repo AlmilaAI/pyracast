@@ -1,6 +1,10 @@
+import gc
+import sys
+import threading
 import time
+import traceback
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event, Lock
 from typing import Literal
@@ -9,12 +13,94 @@ import pytest
 from django.db import connection, connections, transaction
 from django.db.models import Model
 
+WAIT_SECONDS = 10
+
 
 def _waits_for(holder_pid: int, waiter_pid: int) -> bool:
     with connection.cursor() as cursor:
         cursor.execute("SELECT %s = ANY(pg_blocking_pids(%s))", [holder_pid, waiter_pid])
         row = cursor.fetchone()
     return bool(row and row[0])
+
+
+def _backend_pid() -> int:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_backend_pid()")
+        row = cursor.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+class _Watch:
+    """Waits until the waiter blocks on the holder; a wait that runs out says what stood still."""
+
+    def __init__(self, pids: dict[str, int]) -> None:
+        self._pids = pids
+        self._restart()
+
+    def _restart(self) -> None:
+        self._began = time.monotonic()
+        self._collected = gc.get_stats()[2]
+        self._looks = 0
+        self._longest_look = 0.0
+
+    def waiter_blocks[T](self, waiting: Future[T]) -> bool:
+        # False once the waiter has finished without being seen behind the holder.
+        self._restart()
+        while not waiting.done():
+            if "waiter" in self._pids and self._look():
+                return True
+            assert time.monotonic() - self._began < WAIT_SECONDS, self.report()
+            time.sleep(0.02)
+        return False
+
+    def _look(self) -> bool:
+        began = time.monotonic()
+        blocked = _waits_for(self._pids["holder"], self._pids["waiter"])
+        self._looks += 1
+        self._longest_look = max(self._longest_look, time.monotonic() - began)
+        return blocked
+
+    def report(self) -> str:
+        waited = time.monotonic() - self._began
+        collected = gc.get_stats()[2]
+        collections = collected["collections"] - self._collected["collections"]
+        collecting = collected["duration"] - self._collected["duration"]
+        # The stacks come first: the threads go on while the database answers.
+        stacks = _thread_stacks()
+        return "\n".join(
+            [
+                f"Waited {waited:.2f} s of {WAIT_SECONDS} s; {self._looks} looks at the lock, "
+                f"the longest {self._longest_look:.2f} s; "
+                f"{collections} full garbage collections, {collecting:.2f} s.",
+                *_database_sessions({pid: role for role, pid in self._pids.items()}),
+                *stacks,
+            ]
+        )
+
+
+def _database_sessions(roles: dict[int, str]) -> list[str]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid), "
+            "clock_timestamp() - state_change, left(query, 200) "
+            "FROM pg_stat_activity WHERE datname = current_database() ORDER BY pid"
+        )
+        rows = cursor.fetchall()
+    return [
+        f"Session {pid} ({roles.get(pid, 'other')}): {state} for {since}, "
+        f"waits for {kind}/{event}, blocked by {blockers}: {query}"
+        for pid, state, kind, event, blockers, since, query in rows
+    ]
+
+
+def _thread_stacks() -> list[str]:
+    frames = sys._current_frames()
+    return [
+        f"Thread {thread.name}:\n{''.join(traceback.format_stack(frames[thread.ident]))}"
+        for thread in threading.enumerate()
+        if thread is not threading.current_thread() and thread.ident in frames
+    ]
 
 
 def behind_open_transaction[T, U](
@@ -27,17 +113,13 @@ def behind_open_transaction[T, U](
     # whatever the waiter reads before it blocks comes from the state before the holder's change.
     # `expect_waiter` asserts which of the two happened while the holder was still open.
     held, release = Event(), Event()
-    holder_pid: list[int] = []
-    waiter_pid: list[int] = []
-    waiter_ready = Event()
+    pids: dict[str, int] = {}
 
     def hold() -> T:
         try:
             with transaction.atomic():
                 result = holder()
-                with connection.cursor() as cursor:
-                    cursor.execute("SELECT pg_backend_pid()")
-                    holder_pid.extend(cursor.fetchone() or ())
+                pids["holder"] = _backend_pid()
                 held.set()
                 assert release.wait(timeout=10)
             return result
@@ -46,10 +128,7 @@ def behind_open_transaction[T, U](
 
     def wait() -> U:
         try:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_backend_pid()")
-                waiter_pid.extend(cursor.fetchone() or ())
-            waiter_ready.set()
+            pids["waiter"] = _backend_pid()
             return waiter()
         finally:
             connections.close_all()
@@ -59,16 +138,9 @@ def behind_open_transaction[T, U](
         try:
             assert held.wait(timeout=10), holding.exception(timeout=0)
             waiting = pool.submit(wait)
-            assert waiter_ready.wait(timeout=10)
-            deadline = time.monotonic() + 10
-            blocked = False
-            while not waiting.done():
-                if blocked := _waits_for(holder_pid[0], waiter_pid[0]):
-                    break
-                assert time.monotonic() < deadline
-                time.sleep(0.02)
+            blocked = _Watch(pids).waiter_blocks(waiting)
             if expect_waiter is not None:
-                assert holder_pid[0] != waiter_pid[0]
+                assert pids["holder"] != pids["waiter"]
                 expected = "block on" if expect_waiter == "blocks" else "return before"
                 assert blocked == (expect_waiter == "blocks"), (
                     f"Expected the waiter to {expected} the open holder."
@@ -76,14 +148,6 @@ def behind_open_transaction[T, U](
         finally:
             release.set()
         return holding.result(timeout=20), waiting.result(timeout=20)
-
-
-def _backend_pid() -> int:
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_backend_pid()")
-        row = cursor.fetchone()
-    assert row is not None
-    return int(row[0])
 
 
 def behind_held_statement[T, U](
@@ -116,17 +180,13 @@ def behind_held_statement[T, U](
     with ThreadPoolExecutor(2) as pool:
         holding = pool.submit(run, "holder", holder)
         try:
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + WAIT_SECONDS
             while not held.is_set():
                 assert not holding.done(), holding.exception(timeout=0)
                 assert time.monotonic() < deadline
                 time.sleep(0.02)
             waiting = pool.submit(run, "waiter", waiter)
-            while "waiter" not in pids or not _waits_for(pids["holder"], pids["waiter"]):
-                if waiting.done():
-                    break
-                assert time.monotonic() < deadline
-                time.sleep(0.02)
+            _Watch(pids).waiter_blocks(waiting)
         finally:
             release.set()
         return holding.result(timeout=20), waiting.result(timeout=20)
@@ -147,6 +207,7 @@ def paused_in[T, U](
     original = getattr(owner, step)
     paused, resume = Event(), Event()
     pids: dict[str, int] = {}
+    watch = _Watch(pids)
 
     def pause(*args: object, **kwargs: object) -> object:
         result = original(*args, **kwargs) if after else None
@@ -165,15 +226,10 @@ def paused_in[T, U](
     with ThreadPoolExecutor(2) as pool:
         holding = pool.submit(run, "holder", holder)
         try:
-            assert paused.wait(timeout=10)
-            reaching = pool.submit(run, "other", other)
-            deadline = time.monotonic() + 10
-            while "other" not in pids or not _waits_for(pids["holder"], pids["other"]):
-                if reaching.done():
-                    assert not require_blocking, "The second transaction never blocked."
-                    break
-                assert time.monotonic() < deadline
-                time.sleep(0.02)
+            assert paused.wait(timeout=WAIT_SECONDS), watch.report()
+            reaching = pool.submit(run, "waiter", other)
+            blocked = watch.waiter_blocks(reaching)
+            assert blocked or not require_blocking, "The second transaction never blocked."
         finally:
             resume.set()
         return holding.result(timeout=20), reaching.result(timeout=20)

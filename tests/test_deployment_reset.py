@@ -144,6 +144,28 @@ def test_prepare_refuses_while_a_release_is_blocked(
     assert uploads == {}
 
 
+def test_a_reset_sends_the_operator_to_ci_on_main_before_release(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = prepared(host, uploads)
+    capsys.readouterr()
+
+    reset_database.reset(host, name)
+
+    output = capsys.readouterr().out
+    assert "Next: redeploy main." in output
+    assert 0 < output.index("run CI on main") < output.index("run Release on main")
+    assert "The marker holds back its automatic Release; once that ends, run Release" in output
+    assert (
+        output.index("run Release on main")
+        < output.index("Only if its advice names this command")
+        < output.index(f"restore --confirm {name}")
+    )
+
+
 def test_prepare_refused_after_a_reset_names_the_restore_of_its_archive(
     host: Host, commands: FakeCommands, uploads: dict[str, bytes]
 ) -> None:

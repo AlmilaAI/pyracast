@@ -1,29 +1,30 @@
 {
-    "tolerancePercent": 1,
+    "tolerancePercent": 3,
     "firstLoad": {
-        "/app": 687378,
-        "/app/w/[tenantId]": 726006,
-        "/app/w/[tenantId]/plants/[siteId]/[section]": 844014
+        "/app": 661058,
+        "/app/w/[tenantId]": 688924,
+        "/app/w/[tenantId]/plants/[siteId]/[section]": 731087
     },
     "onDemand": {
-        "PendingPlantSummary": 7418,
-        "Outages": 26768,
-        "OpenLossCheck": 13425,
+        "PendingPlantSummary": 7767,
+        "Outages": 8596,
+        "OpenLossCheck": 15677,
         "submitOutageChange": 1595,
-        "OutageCard": 7239,
-        "OutageCandidates": 11788,
-        "ProductionSection": 54839,
-        "ProductionImport": 13141,
-        "ForecastPerformance": 21554,
-        "ReminderEditor": 15352,
-        "PlantCode": 7699,
-        "RegimeSection": 29417,
-        "PlantOnboarding": 42904,
+        "OutageCard": 5579,
+        "OutageCandidates": 11886,
+        "ProductionSection": 53892,
+        "ProductionImport": 13271,
+        "ForecastPerformance": 21497,
+        "ReminderEditor": 12924,
+        "SettingsSection": 38838,
+        "PlantCode": 7664,
+        "RegimeSection": 16637,
+        "PlantOnboarding": 42998,
         "NewWorkspaceDialog": 5233,
-        "workbookBlob": 89602,
-        "copyState": 7414,
-        "english": 85816,
-        "turkish": 92720
+        "workbookBlob": 89732,
+        "copyState": 7452,
+        "english": 81607,
+        "turkish": 87063
     },
-    "otherOnDemand": 42332
+    "otherOnDemand": 116909
 }

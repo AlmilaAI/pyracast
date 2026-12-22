@@ -96,7 +96,7 @@ from pyracast.orchestration.kinds import (
     register_actors,
 )
 from pyracast.plants.capacity import Correct, Row, capacity_rows, latest_capacity
-from pyracast.plants.comparison_figure import comparison_figure, in_force_hourly_forecast
+from pyracast.plants.comparison_figure import comparison_figure, issued_hourly_forecast
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.issue_choice import (
     chosen_days,
@@ -1116,7 +1116,7 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
         is True
     )
 
-    # 2. comparison_figure negative energy & in_force_hourly_forecast error path.
+    # 2. comparison_figure negative energy & issued_hourly_forecast error path.
     neg_payload = deepcopy(issue1.payloads)
     neg_payload["60"]["energy_mwh"] = -5.0
     neg_payload["60"]["daylight"]["energy_mwh"] = -5.0
@@ -1180,7 +1180,7 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
     with patch(
         "pyracast.plants.comparison_figure.usable_hourly_figure", side_effect=ValueError("bad")
     ):
-        assert in_force_hourly_forecast(issue1, context="performance") == {}
+        assert issued_hourly_forecast(issue1, context="performance") == {}
 
     # 3. Multi-candidate past outage day scoring in chosen_days, comparison & issue_choice.
     stop_inc = save_incident(
