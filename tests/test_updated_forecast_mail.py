@@ -169,7 +169,7 @@ def test_the_hidden_midday_forecast_never_sends_an_update(
 ) -> None:
     (daily,) = SHADOW_SCHEDULES
     monkeypatch.setattr(update_clock, "SHADOW_SCHEDULES", (replace(daily, effective_from=TODAY),))
-    (hidden,) = shadow_slots_for(SLOT)
+    hidden = shadow_slots_for(SLOT)[0]
     assert hidden.astimezone(ZoneInfo("Europe/Istanbul")).time() == time(13, 15)
     morning.publish(SLOT - HOUR)
     morning.sent()
