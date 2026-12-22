@@ -108,6 +108,21 @@ def test_review_answers_must_match_the_columns_and_version(monkeypatch: pytest.M
     assert not ProductionObservation.objects.exists()
 
 
+def test_a_day_that_mixes_steps_is_named_to_the_customer(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, root = open_files(monkeypatch)
+    clocks = ("08:00", "09:00", "10:00", "11:00", "11:15", "11:30")
+    rows = "\n".join(f"2026-11-01 {clock},10" for clock in clocks)
+    deliver(send(client, root, f"Time,MW\n{rows}\n".encode())["id"])
+    latest = client.get(root).json()["latest"]
+    assert (latest["status"], latest["review"]) == (
+        "refused",
+        {
+            "refusal_code": "unsupported_interval",
+            "mixed_days": {"count": 1, "days": 1, "first_days": ["2026-11-01"]},
+        },
+    )
+
+
 def test_all_refused_rows_still_have_a_download(monkeypatch: pytest.MonkeyPatch) -> None:
     client, root = open_files(monkeypatch)
     job = send(client, root, HISTORY.replace(b",10\n", b",=1+1\n"))

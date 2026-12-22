@@ -2780,7 +2780,12 @@ def encode_baseline(value: Any) -> Any:
             },
         }
     if isinstance(value, IssueAction):
-        return {"__type__": "issue_action", "label": str(value.label), "url": value.url}
+        return {
+            "__type__": "issue_action",
+            "label": str(value.label),
+            "url": value.url,
+            "since": encode_baseline(value.since),
+        }
     if isinstance(value, tuple):
         return {"__type__": "tuple", "items": [encode_baseline(item) for item in value]}
     if isinstance(value, list):
@@ -2818,7 +2823,7 @@ def decode_baseline(value: Any) -> Any:
         if tag == "attempt":
             return Attempt(**decode_baseline(value["fields"]))
         if tag == "issue_action":
-            return IssueAction(label=value["label"], url=value["url"])
+            return IssueAction(value["label"], value["url"], decode_baseline(value["since"]))
         if tag == "tuple":
             return tuple(decode_baseline(item) for item in value["items"])
         if tag == "dict":
@@ -4492,6 +4497,7 @@ def exercise_plan_decisions(
         listed,
     )
     from pyracast.orchestration.onboarding import reconcile_production
+    from pyracast.platform_admin.read_models import PLANT_SCOPES
     from tests.support.plan_link import OTHER_UNIT, UNIT
 
     catalogue = MarketServer(catalogue={})
@@ -4557,7 +4563,7 @@ def exercise_plan_decisions(
         "alarms": tuple(
             item.key
             for item in CHECKS
-            if item.scope == "plants"
+            if item.scope in PLANT_SCOPES
             and item.key in health.alarms
             and listed(item, Window(clock.now, DISPATCH_LAG)).filter(pk=a.plant.region_id).exists()
         ),

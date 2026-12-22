@@ -27,6 +27,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   workspace administrators).
 
 ## Review
+- A plant or location change in review is a step waiting for the platform administrator, listed with the
+  time it was sent; the steps' alert is the only notice of a submission.
 - Only the console decides; the customer can only resubmit a rejected plant, which returns it to review.
 - A changed Solcast site or a moved location returns an approved plant to review; changed technical details
   take effect at once ([plant-details](plant-details.md)). Settings lets the administrator confirm, correct or

@@ -1181,7 +1181,7 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
     alarms = tuple(
         item.key
         for item in CHECKS
-        if item.scope == "plants"
+        if item.scope in read_models.PLANT_SCOPES
         and item.key in health.alarms
         and listed(item, Window(now, DISPATCH_LAG)).filter(pk=region).exists()
     )

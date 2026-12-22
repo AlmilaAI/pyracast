@@ -9,12 +9,11 @@ from itertools import groupby
 from statistics import median
 from zoneinfo import ZoneInfo
 
-from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, aligned
+from pyracast.plants.intervals import runs
 from pyracast.plants.models import LightPlane, SensorMark, SensorQuantity
 from pyracast.plants.production_import_reader import RowRefusedError, Table, number
+from pyracast.plants.production_import_slots import MINUTE, Slot
 from pyracast.solar import Daylight, daylight_window, noon_sun_sine
-
-MINUTE = timedelta(minutes=1)
 
 _LIGHT = re.compile(
     r"(?<![a-z])k?w\s*(?:/\s*m(?![a-z])|m\s*\^?\s*-?\s*2)"
@@ -87,15 +86,24 @@ class SensorColumn:
 @dataclass(slots=True)
 class SensorReading:
     starts_at: datetime
+    minutes: int
     value: float
     mark: str = ""
+
+    @property
+    def ends_at(self) -> datetime:
+        return self.starts_at + self.minutes * MINUTE
 
 
 @dataclass(frozen=True, slots=True)
 class SensorSeries:
     column: SensorColumn
-    interval_minutes: int
     readings: list[SensorReading]
+
+    @property
+    def interval_minutes(self) -> int | None:
+        lengths = {r.minutes for r in self.readings}
+        return lengths.pop() if len(lengths) == 1 else None
 
 
 def _plain(heading: str) -> str:
@@ -173,44 +181,39 @@ def fullest_temperature(columns: Iterable[SensorColumn]) -> SensorColumn | None:
 
 def read_series(
     column: SensorColumn,
-    samples: Iterable[tuple[datetime | str, float]],
-    minutes: int,
-    shift: timedelta,
+    samples: Iterable[tuple[Slot | str, float]],
     site: Site,
     cutoff: datetime,
 ) -> SensorSeries | None:
     zone = ZoneInfo(site.timezone)
-    by_start: dict[datetime, set[float]] = defaultdict(set)
-    for stamp, value in samples:
-        if isinstance(stamp, str):
+    by_start: dict[datetime, set[tuple[int, float]]] = defaultdict(set)
+    for slot, value in samples:
+        if isinstance(slot, str):
             continue
-        start = stamp - shift
-        finish = start + minutes * MINUTE
-        if finish <= cutoff and aligned(start, finish, zone, SUPPORTED_INTERVAL_MINUTES):
-            by_start[start].add(value)
+        start, finish = slot.starts_at, slot.ends_at
+        if finish <= cutoff and slot.on_grid(zone):
+            by_start[start].add((slot.minutes, value))
     readings = [
-        SensorReading(start, values.pop())
-        for start, values in sorted(by_start.items())
-        if len(values) == 1
+        SensorReading(start, *found.pop())
+        for start, found in sorted(by_start.items())
+        if len(found) == 1
     ]
     if not readings:
         return None
-    series = SensorSeries(column, minutes, readings)
+    series = SensorSeries(column, readings)
     _mark_impossible_and_night(series, site)
     _mark_frozen(series, site)
     return series
 
 
-def _lit(reading: SensorReading, minutes: int, site: Site) -> bool:
-    finish = reading.starts_at + minutes * MINUTE
+def _lit(reading: SensorReading, site: Site) -> bool:
     windows = site.daylight(site.day(reading.starts_at)).windows
-    return any(begin <= reading.starts_at and finish <= end for begin, end in windows)
+    return any(begin <= reading.starts_at and reading.ends_at <= end for begin, end in windows)
 
 
-def _dark(reading: SensorReading, minutes: int, site: Site) -> bool:
-    finish = reading.starts_at + minutes * MINUTE
+def _dark(reading: SensorReading, site: Site) -> bool:
     windows = site.daylight(site.day(reading.starts_at)).windows
-    return not any(reading.starts_at < end and finish > begin for begin, end in windows)
+    return not any(reading.starts_at < end and reading.ends_at > begin for begin, end in windows)
 
 
 def _mark_impossible_and_night(series: SensorSeries, site: Site) -> None:
@@ -222,21 +225,20 @@ def _mark_impossible_and_night(series: SensorSeries, site: Site) -> None:
         elif (
             quantity == SensorQuantity.LIGHT
             and abs(reading.value) > _NIGHT_LIGHT_W_M2
-            and _dark(reading, series.interval_minutes, site)
+            and _dark(reading, site)
         ):
             reading.mark = SensorMark.NIGHT_OFFSET
 
 
 def _mark_frozen(series: SensorSeries, site: Site) -> None:
-    step = series.interval_minutes * MINUTE
-    for _, run in groupby(
-        enumerate(series.readings),
-        key=lambda pair: (pair[1].value, pair[1].starts_at - pair[0] * step),
+    longest = _LONGEST_CHANCE_REPEAT[series.column.quantity]
+    for run in runs(
+        series.readings, lambda before, r: (r.value, r.starts_at) == (before.value, before.ends_at)
     ):
-        lit = (r for _, r in run if _lit(r, series.interval_minutes, site))
+        lit = (r for r in run if _lit(r, site))
         for _, same_day in groupby(lit, key=lambda r: site.day(r.starts_at)):
             held = list(same_day)
-            if len(held) * step > _LONGEST_CHANCE_REPEAT[series.column.quantity]:
+            if sum(r.minutes for r in held) * MINUTE > longest:
                 for reading in held:
                     reading.mark = reading.mark or SensorMark.FROZEN
 
@@ -286,8 +288,7 @@ def summary(series: SensorSeries, site: Site) -> dict[str, object]:
     )
     # Days without a reading count as long as the days that have one.
     expected = daylight * ((last - first).days + 1) / len(days)
-    lit = sum(not _dark(r, series.interval_minutes, site) for r in series.readings)
-    covered = lit * series.interval_minutes * MINUTE
+    covered = sum(r.minutes for r in series.readings if not _dark(r, site)) * MINUTE
     return {
         "quantity": series.column.quantity.value,
         "plane": str(series.column.plane),

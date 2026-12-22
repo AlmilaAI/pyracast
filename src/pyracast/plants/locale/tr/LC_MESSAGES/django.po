@@ -626,8 +626,8 @@ msgstr "Kesinti geçmişi yeniden kontrol edildi"
 msgid "Panel direction applies only to roof or fixed ground arrays."
 msgstr "Panel yönü yalnızca çatı veya arazide sabit diziler için geçerlidir."
 
-msgid "Panel power is over 1,000 MWp."
-msgstr "Panel gücü 1.000 MWp'nin üzerinde."
+msgid "Panel power is very high for this licence."
+msgstr "Panel gücü bu lisans türü için çok yüksek."
 
 msgid "Plan link checked again"
 msgstr "Plan bağlantısı yeniden doğrulandı"

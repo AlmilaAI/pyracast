@@ -287,7 +287,7 @@ def test_a_light_level_that_jumps_is_marked_until_it_has_lasted() -> None:
     (found,) = analyse(day_file("Isinim", cell, days=214, start=start)).sensors
     cut = next(i for i, r in enumerate(found.readings) if SITE.day(r.starts_at).month == 6)
     before = found.readings[:cut]
-    series = SensorSeries(found.column, 15, found.readings[cut:])
+    series = SensorSeries(found.column, found.readings[cut:])
     mark_light_jumps(series, [], SITE)
     assert "jump" not in marked(series)
     mark_light_jumps(series, before, SITE)

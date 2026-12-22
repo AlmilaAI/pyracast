@@ -101,7 +101,7 @@
         "productionStartNotFuture": "Choose today or an earlier day.",
         "invalidTilt": "Enter a tilt angle from 0 to 90.",
         "invalidShare": "Enter a percentage between 1 and 99.",
-        "warningDcHigh": "Panel power is over 1,000 MWp. Check the unit and value.",
+        "warningDcHigh": "Very high for {kind, select, licensed {a licensed} other {an unlicensed}} plant: did you mix up kW and MW?",
         "warningPermittedAbovePanels": "{kind, select, licensed {The power in the licence} other {The power in the connection agreement}} is above the panel power. Check both values.",
         "loadingReview": "Preparing summary…",
         "updatingReview": "Updating…",

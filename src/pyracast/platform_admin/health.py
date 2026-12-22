@@ -465,7 +465,7 @@ def action_url(key: str) -> str:
         return reverse("admin:workspace_weather_grid")
     if scope == "weather":
         return f"{reverse('admin:workspace_settings')}?issue={key}#weather-history"
-    if scope == "plants":
+    if scope in ("plants", "sites"):
         return f"{reverse('admin:workspace_plants')}?issue={key}"
     if key == "uncertain_outbound_mail":
         return f"{reverse('admin:notifications_outboundmail_changelist')}?status__exact=uncertain"

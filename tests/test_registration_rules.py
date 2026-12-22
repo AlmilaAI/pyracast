@@ -316,6 +316,21 @@ def test_pure_registration_rules_and_edge_validations() -> None:
     built = build_registration(base_answers, latitude=38.0, today=TODAY)
     assert RegistrationWarning.DC_CAPACITY_HIGH in built.warnings
     assert RegistrationWarning.EXPORT_LIMIT_ABOVE_PANELS in built.warnings
+    for licence, dc_mw, warned in (
+        (RegistrationLicenceChoice.LICENSED, 1000.0, False),
+        (RegistrationLicenceChoice.LICENSED, 900.0, False),
+        (RegistrationLicenceChoice.UNLICENSED_ALL_GRID, 900.0, True),
+        (RegistrationLicenceChoice.UNLICENSED_ALL_GRID, 25.0, False),
+    ):
+        sized = replace(
+            base_answers,
+            licence_choice=licence,
+            seller="self" if licence == RegistrationLicenceChoice.LICENSED else None,
+            dc_capacity_mw=dc_mw,
+            permitted_power_mw=None,
+        )
+        warnings = build_registration(sized, latitude=38.0, today=TODAY).warnings
+        assert (RegistrationWarning.DC_CAPACITY_HIGH in warnings) is warned
     from pyracast.method_forecasts.readiness import (
         PlantReadinessInput,
         forecast_reasons_for_state,

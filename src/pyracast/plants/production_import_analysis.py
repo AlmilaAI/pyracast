@@ -1,11 +1,11 @@
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from itertools import pairwise
 from math import isfinite
-from statistics import median
+from statistics import median, median_low
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -17,7 +17,6 @@ from pyracast.energy import (
 )
 from pyracast.plants.capacity import Row, in_force
 from pyracast.plants.forecasting import power_ceiling_mw
-from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, aligned
 from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
 from pyracast.plants.production_import_reader import (
     HEADERS,
@@ -27,12 +26,11 @@ from pyracast.plants.production_import_reader import (
     RowRefusedError,
     Table,
     number,
-    timestamp,
     unguarded,
 )
+from pyracast.plants.production_import_slots import MINUTE, Slot, read_slots
 from pyracast.plants.reading_checks import (
     HOUR,
-    MINUTE,
     DayConditions,
     day_conditions,
     held_by_logger,
@@ -53,7 +51,9 @@ from pyracast.plants.sensor_readings import (
 from pyracast.plants.standing import within_standing_power
 
 UNITS = ("kW", "MW", "kWh", "MWh")
+ENERGY_UNITS = ("kWh", "MWh")
 NAMED_DAYS = 3
+DAY = timedelta(days=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +81,10 @@ class Reading:
     quality: str
     source: str
 
+    @property
+    def length(self) -> timedelta:
+        return self.ends_at - self.starts_at
+
     def refusal(self, reason: str) -> Refusal:
         return Refusal(self.record, self.stamp, self.value, reason)
 
@@ -96,56 +100,15 @@ class Analysis:
     def count_refusals(self) -> None:
         if self.hours:
             refused = {r.record for r in self.refused}
-            valid = Counter(
-                row.starts_at.replace(minute=0)
-                for row in self.rows
-                if row.quality == "valid" and row.record not in refused
-            )
+            covered: dict[datetime, timedelta] = defaultdict(timedelta)
+            for row in self.rows:
+                if row.quality == "valid" and row.record not in refused:
+                    covered[row.starts_at.replace(minute=0)] += row.length
             self.review["incomplete_hours"] = self.hours - sum(
-                n * self.review["interval_minutes"] == 60 for n in valid.values()
+                length == HOUR for length in covered.values()
             )
         self.review["refused_by_reason"] = dict(Counter(r.reason for r in self.refused))
         self.review["refused"] = len(self.refused)
-
-
-def _stamps(
-    table: Table, zone: ZoneInfo, first: int, last: int | None
-) -> tuple[list[datetime | str], int]:
-    times: list[datetime | str] = []
-    spans = set()
-    for record in table.rows:
-        try:
-            stamp = timestamp(record.text(first), zone)
-            if last is not None:
-                finish = timestamp(record.text(last), zone)
-                duration = finish - stamp
-                if duration not in {n * MINUTE for n in SUPPORTED_INTERVAL_MINUTES}:
-                    raise FileRefused("unsupported_interval")
-                spans.add(duration // MINUTE)
-            times.append(stamp)
-        except RowRefusedError as exc:
-            times.append(str(exc))
-    if last is None:
-        ordered = sorted(
-            {
-                s
-                for s in times
-                if isinstance(s, datetime)
-                and not (s.second or s.microsecond)
-                and s.minute % 15 == 0
-            }
-        )
-        deltas = Counter((b - a) // MINUTE for a, b in pairwise(ordered))
-        cadence = [
-            delta for delta, _ in deltas.most_common() if delta in SUPPORTED_INTERVAL_MINUTES
-        ]
-        if cadence:
-            spans.add(cadence[0])
-            if any(delta % cadence[0] and n > 1 for delta, n in deltas.items()):
-                raise FileRefused("unsupported_interval")
-    if len(spans) != 1:
-        raise FileRefused("unsupported_interval")
-    return times, spans.pop()
 
 
 def _unit(header: str) -> str:
@@ -164,23 +127,29 @@ def _percentile(values: list[float], q: float) -> float:
     )
 
 
+def _usual_peak(daily: dict[date, list[float]]) -> float:
+    peaks = [max(day) for day in daily.values() if min(day) != max(day)]
+    if not peaks:
+        peaks = [max(day) for day in daily.values()]
+    return _percentile(peaks, 0.95) if peaks else 0
+
+
 def _option(
     table: Table,
     index: int,
-    times: list[datetime | str],
+    slots: list[Slot | str],
     zone: ZoneInfo,
-    minutes: int,
-    shift: timedelta,
     ceilings: dict[date, float],
     explicit: bool,
 ) -> dict[str, Any] | None:
     label = table.columns[index]
     header = _unit(label)
-    daily: dict[date, list[float]] = defaultdict(list)
+    as_power: dict[date, list[float]] = defaultdict(list)
+    as_energy: dict[date, list[float]] = defaultdict(list)
     best = None
     samples: list[str] = []
     count = 0
-    for record, stamp in zip(table.rows, times, strict=True):
+    for record, slot in zip(table.rows, slots, strict=True):
         try:
             value = float(number(record.cells[index], table.decimal_comma))
         except RowRefusedError:
@@ -189,23 +158,24 @@ def _option(
         count += 1
         if len(samples) < 3:
             samples.append(raw)
-        if isinstance(stamp, datetime):
-            day = (stamp - shift).astimezone(zone).date()
+        if isinstance(slot, Slot):
+            day = slot.starts_at.astimezone(zone).date()
             if ceilings.get(day, 0) > 0:
-                daily[day].append(value / ceilings[day])
+                share = value / ceilings[day]
+                as_power[day].append(share)
+                as_energy[day].append(share * 60 / slot.minutes)
             if best is None or value > best[0]:
-                best = value, stamp, raw
+                best = value, slot, raw
     if not count and not header:
         return None
     example = {}
     if best:
-        _, stamp, raw = best
-        local = stamp.astimezone(zone)
-        example = {"raw": f"{local:%H:%M}", "value": raw}
-        for edge, start in (("start", stamp), ("end", stamp - minutes * MINUTE)):
+        _, slot, raw = best
+        length = slot.minutes * MINUTE
+        example = {"raw": f"{slot.stamp.astimezone(zone):%H:%M}", "value": raw}
+        for edge, start in (("start", slot.stamp), ("end", slot.stamp - length)):
             example[edge] = (
-                f"{start.astimezone(zone):%H:%M}\u2013"
-                f"{(start + minutes * MINUTE).astimezone(zone):%H:%M}"
+                f"{start.astimezone(zone):%H:%M}\u2013{(start + length).astimezone(zone):%H:%M}"
             )
     result: dict[str, Any] = {
         "column": label,
@@ -215,18 +185,19 @@ def _option(
         "inferred_unit": "",
         "unit_choices": [],
     }
-    peaks = [max(day) for day in daily.values() if min(day) != max(day)]
-    if not peaks:
-        peaks = [max(day) for day in daily.values()]
-    peak = _percentile(peaks, 0.95) if peaks else 0
+    power, energy = _usual_peak(as_power), _usual_peak(as_energy)
     ratios = (
         {
-            u: float(interval_energy_to_mwh(Decimal(str(peak)), cast(EnergyInputUnit, u), minutes))
-            * 60
-            / minutes
+            u: float(
+                interval_energy_to_mwh(
+                    Decimal(str(energy if u in ENERGY_UNITS else power)),
+                    cast(EnergyInputUnit, u),
+                    60,
+                )
+            )
             for u in UNITS
         }
-        if isfinite(peak)
+        if isfinite(power) and isfinite(energy)
         else {}
     )
     possible = [u for u, v in ratios.items() if v <= PLAUSIBLE_CAPACITY_FACTOR]
@@ -261,30 +232,26 @@ def _readings(
     result: Analysis,
     table: Table,
     keys: list[str],
-    times: list[datetime | str],
+    slots: list[Slot | str],
     first: int,
     index: int,
     zone: ZoneInfo,
-    shift: timedelta,
-    minutes: int,
     unit: str,
     cutoff: datetime,
     capacities: dict[date, Row],
 ) -> dict[date, list[Reading]]:
     groups: dict[datetime, list[Reading]] = defaultdict(list)
-    supplied = set()
-    for record, stamp in zip(table.rows, times, strict=True):
+    supplied: dict[datetime, Slot] = {}
+    for record, slot in zip(table.rows, slots, strict=True):
         raw = record.text(index)
         label = record.text(first)
         try:
-            if isinstance(stamp, str):
-                raise RowRefusedError(stamp)
-            start = stamp - shift
-            finish = start + minutes * MINUTE
-            local = start.astimezone(zone)
-            day = local.date()
+            if isinstance(slot, str):
+                raise RowRefusedError(slot)
+            start, finish = slot.starts_at, slot.ends_at
+            day = start.astimezone(zone).date()
             if (
-                not aligned(start, finish, zone, (minutes,))
+                not slot.on_grid(zone)
                 or (finish - timedelta(microseconds=1)).astimezone(zone).date() != day
             ):
                 raise RowRefusedError("off_grid_timestamp")
@@ -292,12 +259,12 @@ def _readings(
                 raise RowRefusedError("interval_not_ended")
             if day not in capacities:
                 raise RowRefusedError("uncovered_capacity_date")
-            supplied.add(start)
+            supplied[start] = slot
             quality, source = _quality(record, keys)
             parsed = number(record.cells[index], table.decimal_comma)
             try:
                 value = quantize_interval_energy_mwh(
-                    parsed, cast(EnergyInputUnit, unit), minutes, allow_negative=True
+                    parsed, cast(EnergyInputUnit, unit), slot.minutes, allow_negative=True
                 )
             except ValueError as exc:
                 raise RowRefusedError("below_zero" if parsed < 0 else "exceeds_capacity") from exc
@@ -326,20 +293,36 @@ def _readings(
             days[group[0].day].append(group[0])
     result.review["duplicates"] = duplicates
     if supplied:
-        begin = datetime.combine(
-            min(supplied).astimezone(zone).date(), datetime.min.time(), zone
-        ).astimezone(UTC)
-        end = datetime.combine(
-            max(supplied).astimezone(zone).date() + timedelta(days=1), datetime.min.time(), zone
-        ).astimezone(UTC)
-        result.review["gap_intervals"] = (end - begin) // (minutes * MINUTE) - len(supplied)
-        result.hours = (end - begin) // HOUR
+        begin, end = min(supplied).astimezone(zone).date(), max(supplied).astimezone(zone).date()
+        result.review["gap_intervals"] = _gaps(supplied.values(), begin, end, zone)
+        result.hours = _between(begin, end + DAY, zone) // HOUR
     return days
 
 
-def _offset(rows: list[Reading], minutes: int, ceiling: float, noon: datetime) -> float | None:
-    values = [float(row.energy_mwh) * 60 / minutes for row in rows]
-    floor = max(0.0, _percentile(values.copy(), 0.1)) if len(rows) * minutes >= 1080 else 0.0
+def _between(first: date, last: date, zone: ZoneInfo) -> timedelta:
+    start, end = (datetime.combine(day, time(), zone).astimezone(UTC) for day in (first, last))
+    return end - start
+
+
+def _gaps(slots: Iterable[Slot], first: date, last: date, zone: ZoneInfo) -> int:
+    """Missing intervals, counted at the step of their day; an empty day has the usual step."""
+    days: dict[date, list[int]] = defaultdict(list)
+    for slot in slots:
+        days[slot.starts_at.astimezone(zone).date()].append(slot.minutes)
+    usual = Counter(n for lengths in days.values() for n in lengths).most_common(1)[0][0]
+    empty = _between(first, last + DAY, zone)
+    gaps = 0
+    for day, lengths in days.items():
+        whole = _between(day, day + DAY, zone)
+        empty -= whole
+        gaps += (whole - sum(lengths) * MINUTE) // (min(lengths) * MINUTE)
+    return gaps + empty // (usual * MINUTE)
+
+
+def _offset(rows: list[Reading], ceiling: float, noon: datetime) -> float | None:
+    values = [mean_power_mw(row) for row in rows]
+    read = sum((row.length for row in rows), timedelta())
+    floor = max(0.0, _percentile(values.copy(), 0.1)) if read >= 18 * HOUR else 0.0
     swing = max(values) - floor
     if min(values) == max(values) or swing <= 0.005 * ceiling:
         return None
@@ -361,8 +344,8 @@ def _clean(
     edge: str,
 ) -> None:
     review = result.review
-    minutes = review["interval_minutes"]
     offsets: list[float] = []
+    steps: list[int] = []
     for day, rows in days.items():
         if not conditions[day].solar_only:
             offsets = []
@@ -370,9 +353,10 @@ def _clean(
         daylight, ceiling = conditions[day].daylight, conditions[day].ceiling_mw
         if daylight and ceiling > 0:
             begin, end = daylight[0][0], daylight[-1][1]
-            offset = _offset(rows, minutes, ceiling, begin + (end - begin) / 2)
+            offset = _offset(rows, ceiling, begin + (end - begin) / 2)
             if offset is not None:
                 offsets.append(offset)
+                steps.append(rows[0].length // MINUTE)
     if len(offsets) >= 3:
         delta = median(offsets)
         review["offset_minutes"] = round(delta)
@@ -381,18 +365,19 @@ def _clean(
             return
         if abs(delta) >= 45:
             review["warnings"].append("sun_offset_warning")
+        minutes = median_low(steps)
         opposite = delta + (minutes if edge == "end" else -minutes)
         if edge and abs(delta) >= 20 and abs(delta) - abs(opposite) >= minutes / 2:
             review["warnings"].append("timestamp_edge_sun_mismatch")
     else:
         review["warnings"].append("sun_check_skipped")
-    held = held_by_logger(days, conditions, minutes)
+    held = held_by_logger(days, conditions)
     found: dict[str, list[date]] = defaultdict(list)
     cleaned = {
         day: _without_negatives_and_night_output(result, rows, conditions[day], found)
         for day, rows in days.items()
     }
-    judgement = judge_readings(cleaned, conditions, minutes, held)
+    judgement = judge_readings(cleaned, conditions, held)
     review["standing_still"] = judgement.standing_still
     if judgement.plateau:
         review["warnings"].append("plateau")
@@ -404,7 +389,7 @@ def _clean(
         if produced_nothing(rows, conditions[day]):
             found["no_production"].append(day)
         result.rows.extend(rows)
-    review["findings"] = {kind: _finding(dates) for kind, dates in found.items()}
+    review["findings"] = {kind: named_days(dates) for kind, dates in found.items()}
     result.count_refusals()
 
 
@@ -413,7 +398,6 @@ def _without_negatives_and_night_output(
 ) -> list[Reading]:
     """Zero solar nights and small negatives, and refuse the larger negatives."""
     review = result.review
-    allowed = condition.ceiling_mw * review["interval_minutes"] / 60
     kept = []
     for row in rows:
         solar_night = condition.solar_only and condition.is_dark(row)
@@ -423,7 +407,7 @@ def _without_negatives_and_night_output(
                 found["night_output"].append(row.day)
             row.energy_mwh = ZERO_ENERGY_MWH
             review["night_zeroed"] += 1
-        elif float(row.energy_mwh) < -0.005 * allowed:
+        elif float(row.energy_mwh) < -0.005 * condition.ceiling_mw * (row.length / HOUR):
             result.refused.append(row.refusal("below_zero"))
             continue
         elif row.energy_mwh < 0:
@@ -433,13 +417,17 @@ def _without_negatives_and_night_output(
     return kept
 
 
-def _finding(dates: list[date]) -> dict[str, Any]:
+def named_days(dates: Sequence[date]) -> dict[str, Any]:
     days = sorted(set(dates))
     return {
         "count": len(dates),
         "days": len(days),
         "first_days": [day.isoformat() for day in days[:NAMED_DAYS]],
     }
+
+
+def _is_empty(table: Table, index: int) -> bool:
+    return not any(record.text(index).strip() for record in table.rows)
 
 
 def _has_number(table: Table, index: int) -> bool:
@@ -480,12 +468,11 @@ def _sensor_series(
     ]
     measured = replace(table, rows=[record for record, _ in samples])
     try:
-        times, minutes = _stamps(measured, ZoneInfo(site.timezone), first, last)
+        slots = read_slots(measured, ZoneInfo(site.timezone), first, last, edge)
     except FileRefused:
         return None
-    shift = minutes * MINUTE if edge == "end" else timedelta()
     values = (value for _, value in samples)
-    return read_series(column, zip(times, values, strict=True), minutes, shift, site, cutoff)
+    return read_series(column, zip(slots, values, strict=True), site, cutoff)
 
 
 def analyse_file(
@@ -523,22 +510,27 @@ def analyse_file(
     if len(others - {None}) == len(keys):
         # Without another column the file may hold production under an unusual heading.
         sensors, others = [], {first, last, *described}
+    written = [
+        "" if key in {"quality", "source"} and _is_empty(table, i) else key
+        for i, key in enumerate(keys)
+    ]
     exported = [i for i, key in enumerate(keys) if key in {"kWh", "MWh"}]
     indices = exported or [i for i in range(len(keys)) if i not in others]
     chosen = answers.get("column")
     if sensors:
         table = _with_production(table, indices, chosen)
-    times, minutes = _stamps(table, tz, first, last)
     edge = answers.get("timestamp_edge", "") if last is None else ""
-    shift = minutes * MINUTE if edge == "end" else timedelta()
-    days = {(t - shift).astimezone(tz).date() for t in times if isinstance(t, datetime)}
+    slots = read_slots(table, tz, first, last, edge)
+    read = [slot for slot in slots if isinstance(slot, Slot)]
+    days = {slot.starts_at.astimezone(tz).date() for slot in read}
+    lengths = sorted({s.minutes for s in read if s.on_grid(tz)} or {s.minutes for s in read})
     first_day, last_day = min(days), max(days)
     dated = {d: row for d in days if (row := in_force(capacities, d)) is not None}
     ceilings = {d: power_ceiling_mw(meter, row) for d, row in dated.items()}
     result = Analysis()
     review = result.review
     review.update(
-        interval_minutes=minutes,
+        interval_minutes=lengths[0] if len(lengths) == 1 else None,
         period={
             "first_day": first_day.isoformat(),
             "last_day": last_day.isoformat(),
@@ -555,6 +547,8 @@ def analyse_file(
         capacity_min_mw=min(ceilings.values(), default=None),
         capacity_max_mw=max(ceilings.values(), default=None),
     )
+    if len(lengths) > 1:
+        review["interval_lengths"] = lengths
     for label in (*table.columns, answers.get("measurement_basis", "")):
         named = (
             "ac_generation"
@@ -572,9 +566,9 @@ def analyse_file(
     options = [
         opt
         for i in indices
-        if (opt := _option(table, i, times, tz, minutes, shift, ceilings, bool(exported)))
-        is not None
+        if (opt := _option(table, i, slots, tz, ceilings, bool(exported))) is not None
     ]
+    options = [o for o in options if o["non_empty"]] or options
     review["column_options"] = options
     if not options:
         raise FileRefused("incompatible_columns")
@@ -609,9 +603,7 @@ def analyse_file(
     if review["questions"]:
         return result
     index = table.columns.index(option["column"])
-    grouped = _readings(
-        result, table, keys, times, first, index, tz, shift, minutes, unit, cutoff, dated
-    )
+    grouped = _readings(result, table, written, slots, first, index, tz, unit, cutoff, dated)
     conditions = day_conditions(
         meter, {day: dated[day] for day in grouped}, zone, latitude, longitude
     )

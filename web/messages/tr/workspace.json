@@ -101,7 +101,7 @@
         "productionStartNotFuture": "Bugünü veya daha önceki bir günü seçin.",
         "invalidTilt": "0 ile 90 arasında bir eğim açısı girin.",
         "invalidShare": "1 ile 99 arasında bir yüzde girin.",
-        "warningDcHigh": "Panel gücü 1.000 MWp'nin üzerinde. Birimi ve değeri kontrol edin.",
+        "warningDcHigh": "{kind, select, licensed {Lisanslı} other {Lisanssız}} bir santral için çok yüksek: kW ile MW'ı karıştırmış olabilir misiniz?",
         "warningPermittedAbovePanels": "{kind, select, licensed {Lisanstaki güç} other {Bağlantı anlaşmasındaki güç}} panel gücünden büyük. İki değeri kontrol edin.",
         "loadingReview": "Özet hazırlanıyor…",
         "updatingReview": "Güncelleniyor…",
