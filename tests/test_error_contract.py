@@ -763,32 +763,6 @@ CASES: dict[str, Case] = {
         "Çal\u0131şma alan\u0131 yöneticisi değişti. Sayfay\u0131 yenileyip tekrar deneyin.",
         domain("ConflictError", "workspace_admin_changed"),
     ),
-    "reminder_time_required": Case(
-        400,
-        "Add at least one send time to turn on the forecast email.",
-        "Tahmin e-postas\u0131n\u0131 açmak için en az bir gönderim saati ekleyin.",
-        domain("DomainError", "reminder_time_required", field="times"),
-        fields=("times",),
-    ),
-    "duplicate_reminder_times": Case(
-        400,
-        "Use each send time once.",
-        "Her gönderim saatini bir kez kullan\u0131n.",
-        domain("DomainError", "duplicate_reminder_times", field="times"),
-        fields=("times",),
-    ),
-    "too_many_reminder_times": Case(
-        400,
-        "This plant allows at most 3 delivery times a day.",
-        "Bu santral günde en fazla 3 gönderim saatine izin verir.",
-        limit_refusal(
-            "too_many_reminder_times",
-            "This plant allows at most %(limit)s delivery times a day.",
-            3,
-            "times",
-        ),
-        fields=("times",),
-    ),
     "recipient_required": Case(
         400,
         "Add a recipient or turn on All members.",

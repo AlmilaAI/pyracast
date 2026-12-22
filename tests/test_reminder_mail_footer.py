@@ -26,7 +26,7 @@ FOOTERS = {
 }
 
 
-def delivery(language: str, times: tuple[str, ...] = ("10:00",)) -> NotificationDelivery:
+def delivery(language: str) -> NotificationDelivery:
     system = make_system(approved=True)
     system.tenant.name = "Footer workspace"
     system.tenant.save(update_fields=["name"])
@@ -39,7 +39,6 @@ def delivery(language: str, times: tuple[str, ...] = ("10:00",)) -> Notification
         language=language,
         enabled=True,
         recipients=[RECIPIENT],
-        times=list(times),
         now=NOW,
     )
     saved(system)
@@ -103,46 +102,39 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
         (
             "forecast",
             "en",
-            "Kayseri solar park: no forecast for Wed 11 Nov · Footer workspace (10:00 edition)",
+            "Kayseri solar park: no forecast for Wed 11 Nov · Footer workspace",
         ),
         (
             "unavailable",
             "tr",
             "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini haz\u0131rlanamad\u0131 "
-            "· Footer workspace (10:00 gönderimi)",
+            "· Footer workspace",
         ),
     ],
 )
-def test_a_mail_without_figures_names_its_clock_when_the_day_has_two(
+def test_a_mail_without_figures_names_the_day_and_no_clock(
     monkeypatch: pytest.MonkeyPatch, kind: str, language: str, subject: str
 ) -> None:
     if kind == "unavailable":
         unavailable(monkeypatch)
-    reminder = delivery(language, ("10:00", "12:00"))
+    reminder = delivery(language)
 
     message = sent(reminder)
 
     assert message.subject == subject
     assert not message.attachments
-    assert "10:00" not in message.body
+    assert "09:30" not in message.body
 
 
-@pytest.mark.parametrize("times", [("10:00",), ("10:00", "12:00")])
-def test_the_edition_uses_configured_clocks_at_a_quota_of_one(
-    times: tuple[str, ...],
-) -> None:
-    reminder = delivery("en", times)
+def test_the_subject_is_the_same_at_a_quota_of_one() -> None:
+    reminder = delivery("en")
     ProviderAccount.objects.filter(sitebinding__region_id=reminder.schedule.region_id).update(
         daily_quota=1
     )
 
     message = sent(reminder)
 
-    edition = " (10:00 edition)" if len(times) > 1 else ""
-    assert (
-        message.subject
-        == f"Kayseri solar park: no forecast for Wed 11 Nov · Footer workspace{edition}"
-    )
+    assert message.subject == "Kayseri solar park: no forecast for Wed 11 Nov · Footer workspace"
 
 
 @pytest.mark.parametrize("kind", ["forecast", "unavailable"])

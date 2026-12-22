@@ -128,7 +128,6 @@ def _enable_forecast_reminder(member: User, plant: Plant, at: datetime) -> None:
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],
-        times=["09:00"],
         now=at,
     )
 
@@ -229,7 +228,6 @@ def test_a_queued_forecast_email_for_a_slot_before_approval_is_skipped(
     schedule = ReminderSchedule.objects.create(
         region=site_free.region,
         enabled=True,
-        times=["12:00"],
         effective_from=APPROVED_AT,
         include_workspace_members=True,
     )

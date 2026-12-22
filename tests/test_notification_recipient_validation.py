@@ -25,7 +25,6 @@ def test_api_rejects_valid_email_addresses_that_do_not_fit_delivery_storage(leng
             "enabled": True,
             "include_workspace_members": False,
             "recipients": [address],
-            "times": ["10:00"],
             "language": "en",
         }
     )
@@ -52,7 +51,6 @@ def test_exact_delivery_storage_limit_is_accepted_at_both_boundaries() -> None:
             "enabled": True,
             "include_workspace_members": False,
             "recipients": [padded],
-            "times": ["10:00"],
             "language": "en",
             "expected_revision": 0,
         }
@@ -67,7 +65,6 @@ def test_exact_delivery_storage_limit_is_accepted_at_both_boundaries() -> None:
         expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=[padded],
-        times=["10:00"],
         language="en",
         now=NOW,
     )

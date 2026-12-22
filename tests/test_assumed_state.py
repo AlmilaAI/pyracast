@@ -149,9 +149,7 @@ def pinned(row: MethodIssue, *records: PlantIncident) -> MethodIssue:
 
 def scheduled(system: System, at: datetime) -> NotificationDelivery:
     return NotificationDelivery(
-        schedule=ReminderSchedule.objects.create(
-            region=system.region, times=["10:00"], effective_from=at - DAY
-        ),
+        schedule=ReminderSchedule.objects.create(region=system.region, effective_from=at - DAY),
         scheduled_for=at,
         preparation_deadline=at + MINUTE,
         language="en",

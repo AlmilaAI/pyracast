@@ -42,12 +42,13 @@ from pyracast.notifications.overview import reminder_overview
 from pyracast.notifications.preparation import defer_for_morning_forecast, prepare_delivery
 from pyracast.notifications.recipients import member_set_digest, recipient_key, workspace
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.notifications.serializers import ReminderOutput
 from tests.smtp_server import Script, loopback_smtp
 from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit
 from tests.support.domain import NOW, System, make_system
 
-SLOT = NOW + timedelta(days=1) - timedelta(hours=6)
+SLOT = NOW + timedelta(days=1) - timedelta(hours=6, minutes=30)
 SENDER = "Pyracast <reminders@example.com>"
 
 
@@ -115,6 +116,22 @@ def queue_forecast_slot(schedule: ReminderSchedule, day: int) -> NotificationDel
     )
 
 
+def delivery_at(schedule: ReminderSchedule, at: datetime) -> NotificationDelivery:
+    """An open regular delivery at any time, for the states one mail a day cannot stage."""
+    revision = schedule.region.approved_revision
+    assert revision is not None
+    delivery = NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=at,
+        available_at=at,
+        preparation_deadline=at + PREPARATION_GRACE,
+        language=schedule.language,
+        region_revision=revision,
+    )
+    freeze(delivery, schedule_addresses(schedule))
+    return delivery
+
+
 def revoked(delivery: NotificationDelivery) -> list[str]:
     return list(
         DeliveryRecipient.objects.filter(delivery=delivery, revoked=True)
@@ -161,7 +178,6 @@ def configured(
         language="en",
         enabled=True,
         recipients=list(recipients),
-        times=["10:00"],
         now=NOW,
     )
     return system, schedule
@@ -301,7 +317,6 @@ def save_forecast_schedule(
         recipients=addresses,
         include_workspace_members=include,
         hide_recipients=hidden,
-        times=["10:00"],
         language="en",
         now=NOW,
         address_roles=address_roles,

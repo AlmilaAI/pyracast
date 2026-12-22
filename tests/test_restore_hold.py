@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -49,7 +50,7 @@ from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import PASSWORD, Clock, submit
 from tests.support.delivery_health import answering_broker
 from tests.support.domain import System, make_system
-from tests.support.notifications import LOCAL_MAIL, configured, member_set
+from tests.support.notifications import LOCAL_MAIL, configured, delivery_at, member_set
 from tests.support.restore_hold import (
     MAIL,
     REMINDERS,
@@ -69,7 +70,7 @@ WEEK = timedelta(days=7)
 RETENTION = timedelta(days=30)
 INVITEE = "invitee@example.com"
 MEMBER = "default@example.com"
-ARCHIVE_TIMES = ["07:00", "07:30", "08:00", "08:30", "09:00", "10:00", "11:00"]
+ARCHIVE_TIMES = ("07:00", "07:30", "08:00", "08:30", "09:00")
 
 
 def local(clock: str, *, day: int = 0) -> datetime:
@@ -103,10 +104,26 @@ class Plant:
         return self.system.admin.username
 
 
-def plant_with_times(now: Now, times: list[str]) -> Plant:
+def mailing_plant() -> Plant:
     system, schedule = configured([MEMBER])
     EmailAddress.objects.create(user=system.member, email=MEMBER, verified=True, primary=True)
-    ReminderSchedule.objects.filter(pk=schedule.pk).update(times=times)
+    return Plant(system, schedule)
+
+
+def mailing_plant_in(zone: str, label: str, now: Now) -> Plant:
+    """Another workspace's plant, whose 09:30 comes later than in Istanbul."""
+    system = make_system(approved=True, label=label)
+    Region.objects.filter(pk=system.region.pk).update(timezone=zone)
+    schedule = configure_reminders(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        expected_member_set=member_set(system.tenant.pk),
+        language="en",
+        enabled=True,
+        recipients=[MEMBER],
+        now=now.at,
+    )
     return Plant(system, schedule)
 
 
@@ -144,6 +161,8 @@ def support_visit(user: User, plant: Plant, started_at: datetime) -> SupportVisi
 @dataclass(frozen=True)
 class Archive:
     plant: Plant
+    before_the_restore: Plant
+    after_the_restore: Plant
     marked: NotificationDelivery
     unmarked: NotificationDelivery
     uncertain: NotificationDelivery
@@ -159,10 +178,14 @@ class Archive:
 
 def restored_archive(now: Now) -> Archive:
     """What a pre-release dump held when the new code had already sent its replay, restored at
-    10:40 and held before any process started."""
-    plant = plant_with_times(now, ARCHIVE_TIMES)
+    10:40 and held before any process started. Two more plants reach 09:30 after the dump: one
+    before the restore, at 10:30, and one after it, at 11:30."""
+    before_the_restore = mailing_plant_in("Europe/Helsinki", "helsinki", now)
+    after_the_restore = mailing_plant_in("Europe/Berlin", "berlin", now)
+    plant = mailing_plant()
     now.at = local("09:00")
-    enqueue_due(now.at)
+    for clock in ARCHIVE_TIMES:
+        delivery_at(plant.schedule, local(clock))
     prepared = {"prepared_message": {"format": "plain"}}
     NotificationDelivery.objects.filter(scheduled_for=local("07:00")).update(
         status="retry", attempts=1, last_error="mail_not_sent", available_at=local("07:05")
@@ -206,6 +229,8 @@ def restored_archive(now: Now) -> Archive:
     now.at = local("10:40")
     return Archive(
         plant=plant,
+        before_the_restore=before_the_restore,
+        after_the_restore=after_the_restore,
         marked=slot(plant, local("07:30")),
         unmarked=slot(plant, local("08:00")),
         uncertain=slot(plant, local("08:30")),
@@ -258,8 +283,8 @@ def test_nothing_the_archive_held_open_reaches_the_transport_while_held(
 
 
 def test_the_hold_leaves_no_claim_that_may_begin_and_takes_no_sender_lock(now: Now) -> None:
-    plant = plant_with_times(now, ["09:00"])
-    now.at = local("09:00")
+    plant = mailing_plant()
+    now.at = local("09:30")
     enqueue_due(now.at)
     live_lease = leased(local("10:50"))
     NotificationDelivery.objects.filter(schedule=plant.schedule).update(
@@ -376,6 +401,13 @@ def operations_row(page: str, scheduled_for: datetime) -> str:
     return row
 
 
+def history(plant: Plant) -> list[dict[str, Any]]:
+    client = Client()
+    client.force_login(plant.system.member)
+    path = f"/api/tenants/{plant.system.tenant.pk}/regions/{plant.system.region.pk}/reminders/"
+    return list(client.get(path).json()["deliveries"])
+
+
 def test_the_lift_ends_what_may_have_gone_out_and_sends_the_rest_once(
     now: Now, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -385,7 +417,7 @@ def test_the_lift_ends_what_may_have_gone_out_and_sends_the_rest_once(
     dispatch(monkeypatch)
     joiner = User.objects.create(username="joiner", email="joiner@example.com")
     Membership.objects.create(user=joiner, tenant=system.tenant, role=WorkspaceRole.VIEWER)
-    now.at = local("11:20")
+    now.at = local("11:50")
     previewed = preview(archive.plant.operator)
     lift(archive.plant.operator, archive.recovery, local("10:40"))
 
@@ -411,30 +443,25 @@ def test_the_lift_ends_what_may_have_gone_out_and_sends_the_rest_once(
 
     mail.outbox.clear()
     assert dispatch(monkeypatch)[REMINDERS] == 1
-    assert outcome(slot(archive.plant, local("10:00"))) == ("skipped", "restored")
-    eleven = slot(archive.plant, local("11:00"))
-    assert eleven.status == "sent"
+    suppressed, due = local("10:30"), local("11:30")
+    assert outcome(slot(archive.before_the_restore, suppressed)) == ("skipped", "restored")
+    assert slot(archive.after_the_restore, due).status == "sent"
     assert recipients().count(MEMBER) == 1
-    history = administrator.get(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
-    ).json()["deliveries"]
-    by_slot = {datetime.fromisoformat(row["scheduled_for"]): row for row in history}
-    assert by_slot[local("10:00")]["recipient_count"] is None
-    assert by_slot[local("10:00")]["recipients"] is None
-    assert by_slot[local("11:00")]["late"] is True
+    (unknown,) = history(archive.before_the_restore)
+    assert (unknown["recipient_count"], unknown["recipients"]) == (None, None)
+    (late,) = history(archive.after_the_restore)
+    assert late["late"] is True
     answering_broker(monkeypatch)
     console, _ = verified_admin()
     page = console.get("/admin/operations/").content.decode()
-    assert "Not confirmed" in operations_row(page, local("10:00"))
+    assert "Not confirmed" in operations_row(page, suppressed)
     assert not DeliveryRecipient.objects.filter(
         delivery__last_error="restored", address=joiner.email
     ).exists()
 
-    now.at = local("11:25")
+    now.at = local("11:55")
     assert dispatch(monkeypatch)[REMINDERS] == 0
-    assert NotificationDelivery.objects.filter(schedule=archive.plant.schedule).count() == len(
-        ARCHIVE_TIMES
-    )
+    assert NotificationDelivery.objects.count() == len(ARCHIVE_TIMES) + 2
 
 
 def test_a_lift_after_midnight_records_the_previous_days_slots(
@@ -447,31 +474,35 @@ def test_a_lift_after_midnight_records_the_previous_days_slots(
     dispatch(monkeypatch)
 
     assert outcome(slot(archive.plant, local("09:00"))) == ("skipped", "restored")
-    assert outcome(slot(archive.plant, local("10:00"))) == ("skipped", "restored")
-    assert outcome(slot(archive.plant, local("11:00"))) == ("skipped", "missed_schedule")
+    assert outcome(slot(archive.before_the_restore, local("10:30"))) == ("skipped", "restored")
+    assert outcome(slot(archive.after_the_restore, local("11:30"))) == (
+        "skipped",
+        "missed_schedule",
+    )
     assert mail.outbox == []
 
 
 def test_a_restored_hourly_backup_records_the_slots_since_it_was_taken(
     now: Now, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    plant = plant_with_times(now, ["09:00", "17:00"])
-    now.at = local("09:00")
+    later = mailing_plant_in("America/New_York", "new-york", now)
+    plant = mailing_plant()
+    now.at = local("09:30")
     enqueue_due(now.at)
-    NotificationDelivery.objects.filter(scheduled_for=local("09:00")).update(
-        status="sent", sent_at=local("09:00")
+    NotificationDelivery.objects.filter(scheduled_for=local("09:30")).update(
+        status="sent", sent_at=local("09:30")
     )
-    now.at = local("09:30", day=1)
-    recovery = hold()
     now.at = local("10:00", day=1)
+    recovery = hold()
+    now.at = local("10:30", day=1)
     lift(
-        plant.operator, recovery, proposed_cutoff(preview(plant.operator)) or local("09:30", day=1)
+        plant.operator, recovery, proposed_cutoff(preview(plant.operator)) or local("10:00", day=1)
     )
 
     dispatch(monkeypatch)
 
-    assert outcome(slot(plant, local("17:00"))) == ("skipped", "restored")
-    assert outcome(slot(plant, local("09:00", day=1))) == ("skipped", "restored")
+    assert outcome(slot(later, local("17:30"))) == ("skipped", "restored")
+    assert outcome(slot(plant, local("09:30", day=1))) == ("skipped", "restored")
     assert mail.outbox == []
     assert "notification_slot_skipped" not in caplog.text
     assert delivery_health(now.at).counts["missed_notifications"] == 0
@@ -481,15 +512,15 @@ def test_an_earlier_cutoff_sends_the_later_slots_once_and_late(
     now: Now, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive = restored_archive(now)
-    now.at = local("11:20")
+    now.at = local("11:50")
     lift(archive.plant.operator, archive.recovery, local("09:30"))
 
     dispatch(monkeypatch)
 
     assert outcome(slot(archive.plant, local("09:00"))) == ("skipped", "restored")
-    ten = slot(archive.plant, local("10:00"))
-    assert (ten.status, ten.sent_at) == ("sent", local("11:20"))
-    now.at = local("11:25")
+    later = slot(archive.before_the_restore, local("10:30"))
+    assert (later.status, later.sent_at) == ("sent", local("11:50"))
+    now.at = local("11:55")
     dispatch(monkeypatch)
     assert recipients().count(MEMBER) == 2
 
@@ -502,13 +533,13 @@ def test_a_later_hold_keeps_the_cutoff_of_an_earlier_one(
     lift(archive.plant.operator, archive.recovery, local("10:40"))
     now.at = local("10:55")
     second = hold()
-    now.at = local("11:20")
+    now.at = local("11:50")
     lift(archive.plant.operator, second, local("09:30"))
 
     dispatch(monkeypatch)
 
-    assert outcome(slot(archive.plant, local("10:00"))) == ("skipped", "restored")
-    assert slot(archive.plant, local("11:00")).status == "sent"
+    assert outcome(slot(archive.before_the_restore, local("10:30"))) == ("skipped", "restored")
+    assert slot(archive.after_the_restore, local("11:30")).status == "sent"
 
 
 def test_a_preview_lists_the_slots_an_earlier_lifts_greater_cutoff_still_suppresses(
@@ -524,7 +555,9 @@ def test_a_preview_lists_the_slots_an_earlier_lifts_greater_cutoff_still_suppres
     previewed = preview(archive.plant.operator, local("09:30"))
 
     assert f"Effective cutoff, from an earlier lift: {local('10:40').isoformat()}" in previewed
-    assert f"  {archive.plant.system.region.pk} {local('10:00').isoformat()}" in previewed
+    assert (
+        f"  {archive.before_the_restore.system.region.pk} {local('10:30').isoformat()}" in previewed
+    )
 
 
 def test_a_reminder_settings_save_during_the_hold_never_calls_an_archive_slot_unsent(
@@ -540,9 +573,8 @@ def test_a_reminder_settings_save_during_the_hold_never_calls_an_archive_slot_un
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
         language="en",
-        enabled=True,
+        enabled=False,
         recipients=[MEMBER],
-        times=[time for time in ARCHIVE_TIMES if time != "09:00"],
         now=now.at,
     )
 
@@ -560,7 +592,7 @@ def test_a_plant_suspended_and_reinstated_around_the_lift_never_sends_a_suppress
     now: Now, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive = restored_archive(now)
-    system = archive.plant.system
+    system = archive.before_the_restore.system
     now.at = local("10:45")
     decide_review(system.admin, system.region.pk, "suspend", reason="Meter check")
     now.at = local("10:50")
@@ -572,7 +604,7 @@ def test_a_plant_suspended_and_reinstated_around_the_lift_never_sends_a_suppress
 
     published = dispatch(monkeypatch)
 
-    assert outcome(slot(archive.plant, local("10:00"))) == ("skipped", "restored")
+    assert outcome(slot(archive.before_the_restore, local("10:30"))) == ("skipped", "restored")
     assert published[REMINDERS] == 0
 
 
@@ -588,7 +620,7 @@ def trashed(plant: Plant, name: str, longitude: float, deleted_at: datetime) -> 
 def test_a_lift_gives_every_trashed_plant_its_warning_time_again(
     now: Now, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plant = plant_with_times(now, ["10:00"])
+    plant = mailing_plant()
     lifted = local("11:20")
     due = trashed(plant, "Due", 28.1, lifted - timedelta(hours=1) - RETENTION)
     warned = trashed(plant, "Warned", 28.2, lifted + timedelta(days=3) - RETENTION)
@@ -644,7 +676,6 @@ def test_restore_preview_omits_slots_for_suspended_and_pending_location_plants(
             language="en",
             enabled=True,
             recipients=[email],
-            times=["10:00"],
             now=now.at,
         )
         return Plant(system, schedule)
@@ -670,6 +701,6 @@ def test_restore_preview_omits_slots_for_suspended_and_pending_location_plants(
     hold()
     previewed = preview(approved.operator)
 
-    assert f"  {approved.system.region.pk} {local('10:00').isoformat()}" in previewed
+    assert f"  {approved.system.region.pk} {local('09:30').isoformat()}" in previewed
     assert f"  {suspended.system.region.pk} " not in previewed
     assert f"  {pending_edit.system.region.pk} " not in previewed

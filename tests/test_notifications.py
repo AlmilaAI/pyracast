@@ -113,7 +113,7 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     assert RequestAttempt.objects.count() == requests
     assert CollectionJob.objects.count() == jobs
     payload = reminder_schedule_payload(schedule, SLOT)
-    assert payload["daily_reminder_limit"] == 10
+    assert payload["send_time"] == "09:30"
     assert len(payload["deliveries"]) == 1
 
 
@@ -143,7 +143,6 @@ def test_default_email_change_preserves_explicit_region_recipient() -> None:
         language="en",
         enabled=True,
         recipients=["region@example.com"],
-        times=["10:00"],
         now=NOW,
     )
     saved(system)
@@ -158,42 +157,13 @@ def test_default_email_change_preserves_explicit_region_recipient() -> None:
     assert mail.outbox[0].bcc == ["region@example.com"]
 
 
-@pytest.mark.parametrize(
-    "times",
-    [
-        ["10:00", "10:00"],
-        ["25:00"],
-        ["09:61"],
-        ["9:00"],
-        ["aa:bb"],
-        ["²0:00"],
-        [],
-        [f"{hour:02}:00" for hour in range(11)],
-    ],
-)
-def test_configuration_validates_times(times: list[str]) -> None:
-    system, _ = configured()
-    with pytest.raises(ValidationError):
-        configure_reminders(
-            Member(system.member),
-            system.tenant.pk,
-            system.region.pk,
-            expected_member_set=member_set(system.tenant.pk),
-            language="en",
-            enabled=True,
-            recipients=["default@example.com"],
-            times=times,
-            now=NOW,
-        )
-
-
 def test_configuration_authority_and_defaults() -> None:
     system = make_system()
     empty, administrator = get_reminder_schedule(
         Member(system.member), system.tenant.pk, system.region.pk, NOW
     )
     assert (empty.enabled, administrator) == (False, True)
-    assert reminder_schedule_payload(empty, NOW)["daily_reminder_limit"] == 10
+    assert reminder_schedule_payload(empty, NOW)["send_time"] == "09:30"
     other = Tenant.objects.create(name="Other")
     with pytest.raises(PermissionDenied):
         get_reminder_schedule(Member(system.member), other.pk, system.region.pk, NOW)
@@ -209,7 +179,6 @@ def test_configuration_authority_and_defaults() -> None:
             language="en",
             enabled=True,
             recipients=["override@example.com"],
-            times=["10:00"],
             now=NOW,
         )
     with pytest.raises(ValidationError):
@@ -221,7 +190,6 @@ def test_configuration_authority_and_defaults() -> None:
             language="en",
             enabled=False,
             recipients=["bad"],
-            times=[],
             now=NOW,
         )
     with pytest.raises(ValidationError):
@@ -233,7 +201,6 @@ def test_configuration_authority_and_defaults() -> None:
             language="en",
             enabled=False,
             recipients=[],
-            times=[],
             now=NOW.replace(tzinfo=None),
         )
 
@@ -248,7 +215,6 @@ def test_override_and_no_saved_forecast_are_explicit() -> None:
         language="en",
         enabled=True,
         recipients=["override@example.com"],
-        times=["10:00"],
         now=NOW,
     )
     ids = enqueue_due(SLOT)
@@ -326,7 +292,6 @@ def test_worker_checks_resource_policy_independently_of_configurer(change: str) 
         )
         ReminderSchedule.objects.filter(pk=schedule.pk).update(region=region)
     else:
-        ReminderSchedule.objects.filter(pk=schedule.pk).update(times=["09:00", "10:00"])
         ProviderAccount.objects.filter(sitebinding__region_id=schedule.region_id).update(
             daily_quota=1
         )
@@ -497,17 +462,6 @@ def test_scheduler_checks_binding_independently_of_configurer(change: str) -> No
     assert len(queued_ids) == (1 if change in {"inactive", "membership"} else 0)
 
 
-def test_scheduler_skips_dst_gap_and_future_slots() -> None:
-    system, schedule = configured()
-    system.region.timezone = "America/New_York"
-    system.region.save(update_fields=("timezone",))
-    schedule.times = ["02:30", "23:00"]
-    schedule.effective_from = datetime(2027, 3, 14, 5, tzinfo=UTC)
-    schedule.save()
-    queued_ids = enqueue_due(datetime(2027, 3, 14, 15, tzinfo=UTC))
-    assert not queued_ids
-
-
 def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
     system, schedule = configured()
     enqueue_due(SLOT)
@@ -545,7 +499,6 @@ def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
         language="en",
         enabled=False,
         recipients=[],
-        times=[],
         now=SLOT,
     )
     assert not schedule.enabled
@@ -559,7 +512,6 @@ def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
         language="en",
         enabled=True,
         recipients=["default@example.com"],
-        times=["09:00", "10:00"],
         now=SLOT,
     )
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
@@ -616,7 +568,6 @@ def test_api_shares_region_reads_and_restricts_writes_to_admin() -> None:
             "enabled": False,
             "include_workspace_members": False,
             "recipients": [],
-            "times": [],
             "language": "en",
         },
         format="json",
@@ -632,7 +583,6 @@ def test_api_shares_region_reads_and_restricts_writes_to_admin() -> None:
                 "enabled": True,
                 "include_workspace_members": False,
                 "recipients": ["override@example.com"],
-                "times": ["11:00"],
                 "language": "en",
                 "expected_revision": 1,
             },
@@ -641,19 +591,18 @@ def test_api_shares_region_reads_and_restricts_writes_to_admin() -> None:
     )
     assert response.status_code == 200
     assert response.json()["addresses"]["recipients"] == ["override@example.com"]
-    invalid_time = client.put(
+    invalid_recipient = client.put(
         url,
         {
             "enabled": True,
             "include_workspace_members": False,
-            "recipients": ["override@example.com"],
-            "times": ["1:00"],
+            "recipients": ["not-an-address"],
             "language": "en",
             "expected_revision": 2,
         },
         format="json",
     )
-    assert invalid_time.status_code == 400
+    assert invalid_recipient.status_code == 400
     other_tenant = Tenant.objects.create(name="Unrelated")
     foreign = client.get(f"/api/tenants/{other_tenant.pk}/regions/{system.region.pk}/reminders/")
     assert foreign.status_code == 403
@@ -681,7 +630,6 @@ def test_recipient_api_accepts_five_and_admin_limit_changes_apply_immediately() 
         "enabled": True,
         "include_workspace_members": False,
         "recipients": recipients[:5],
-        "times": ["10:00"],
         "language": "en",
         "expected_revision": 1,
     }
@@ -718,7 +666,6 @@ def test_recipient_configuration_rejects_invalid_and_duplicate_addresses(
             language="en",
             enabled=True,
             recipients=recipients,
-            times=["10:00"],
             now=NOW,
         )
 
@@ -733,7 +680,6 @@ def test_recipients_are_trimmed_and_an_enabled_schedule_needs_one() -> None:
         language="en",
         enabled=True,
         recipients=[" person@example.com "],
-        times=["10:00"],
         now=NOW,
     )
     assert schedule_addresses(schedule) == ["person@example.com"]
@@ -747,7 +693,6 @@ def test_recipients_are_trimmed_and_an_enabled_schedule_needs_one() -> None:
             language="en",
             enabled=True,
             recipients=[],
-            times=["10:00"],
             now=NOW,
         )
     assert effective_recipients(schedule) == ["person@example.com"]
@@ -764,7 +709,6 @@ def test_recipient_limit_reduction_blocks_whole_queued_list_without_truncation()
         language="en",
         enabled=True,
         recipients=entered,
-        times=["10:00"],
         now=NOW,
     )
     saved(system)
@@ -788,7 +732,6 @@ def reconfigure(
     system: System,
     recipients: list[str],
     *,
-    times: tuple[str, ...] = ("10:00",),
     enabled: bool = True,
     now: datetime = SLOT + timedelta(seconds=1),
 ) -> ReminderSchedule:
@@ -800,7 +743,6 @@ def reconfigure(
         language="en",
         enabled=enabled,
         recipients=recipients,
-        times=list(times),
         now=now,
     )
 
@@ -898,7 +840,6 @@ def test_queued_delivery_records_recipient_problem_found_by_the_worker(
         {"enabled": False},
         {"recipients": ["b@example.com"]},
         {"include_workspace_members": True},
-        {"times": ["11:00"]},
         {"language": "tr"},
     ],
 )
@@ -911,7 +852,6 @@ def test_single_setting_change_is_stored_with_a_new_effective_date(
         "language": "en",
         "enabled": True,
         "recipients": ["a@example.com"],
-        "times": ["10:00"],
         "include_workspace_members": False,
     } | change
     later = NOW + timedelta(hours=1)
@@ -922,7 +862,6 @@ def test_single_setting_change_is_stored_with_a_new_effective_date(
         expected_member_set=member_set(system.tenant.pk),
         enabled=bool(arguments["enabled"]),
         recipients=cast(list[str], arguments["recipients"]),
-        times=cast(list[str], arguments["times"]),
         language=str(arguments["language"]),
         include_workspace_members=bool(arguments["include_workspace_members"]),
         now=later,
@@ -936,16 +875,12 @@ def test_single_setting_change_is_stored_with_a_new_effective_date(
 
 
 @pytest.mark.parametrize("status", ["pending", "retry"])
-@pytest.mark.parametrize("change", ["time", "disabled"])
-def test_removed_time_cancels_with_settings_change_code(change: str, status: str) -> None:
+def test_turned_off_mail_cancels_with_settings_change_code(status: str) -> None:
     system, _ = configured()
     saved(system)
     key = enqueue_due(SLOT)[0]
     NotificationDelivery.objects.filter(pk=key).update(status=status)
-    if change == "time":
-        reconfigure(system, ["default@example.com"], times=("11:00",))
-    else:
-        reconfigure(system, ["default@example.com"], enabled=False)
+    reconfigure(system, ["default@example.com"], enabled=False)
     delivered = process_notification(key, SLOT + timedelta(seconds=2))
     assert not delivered
     delivery = NotificationDelivery.objects.get(pk=key)
@@ -965,7 +900,6 @@ def test_multiple_recipients_share_one_private_message_and_delivery_outcome(outc
         language="en",
         enabled=True,
         recipients=addresses,
-        times=["10:00"],
         now=NOW,
     )
     saved(system)
@@ -1021,7 +955,6 @@ def test_an_enabled_schedule_without_recipients_or_members_is_refused() -> None:
             language="en",
             enabled=True,
             recipients=[],
-            times=["10:00"],
             now=NOW,
         )
     schedule.refresh_from_db()
@@ -1038,7 +971,6 @@ def test_multiple_recipient_concurrent_dispatch_pins_one_grouped_delivery() -> N
         language="en",
         enabled=True,
         recipients=["a@example.com", "b@example.com"],
-        times=["10:00"],
         now=NOW,
     )
     saved(system)
@@ -1082,7 +1014,6 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
         language="en",
         enabled=True,
         recipients=addresses,
-        times=["10:00"],
         now=NOW,
     )
     other = User.objects.create(username="other", email="other@example.com")
@@ -1102,7 +1033,6 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
             language="en",
             enabled=True,
             recipients=[*addresses, "extra@example.com"],
-            times=["11:00"],
             now=NOW,
         )
     changed = configure_reminders(
@@ -1113,7 +1043,6 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
         language="tr",
         enabled=True,
         recipients=["PERSON0@example.com"],
-        times=["11:00"],
         now=NOW,
     )
     assert changed.pk == schedule.pk
@@ -1132,7 +1061,6 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
             language="en",
             enabled=True,
             recipients=addresses,
-            times=["10:00"],
             now=NOW,
         )
     foreign = Tenant.objects.create(name="Foreign")
@@ -1145,7 +1073,6 @@ def test_new_administrator_replaces_one_shared_recipient_list_within_the_cap() -
             language="en",
             enabled=True,
             recipients=["intruder@example.com"],
-            times=["10:00"],
             now=NOW,
         )
     schedule.refresh_from_db()
@@ -1163,7 +1090,6 @@ def test_paused_policy_preserves_recipients_and_may_store_none() -> None:
         language="en",
         enabled=False,
         recipients=["saved@example.com"],
-        times=[],
         now=NOW,
     )
     assert reminder_schedule_payload(schedule, NOW)["recipient_count"] == 1
@@ -1176,11 +1102,9 @@ def test_paused_policy_preserves_recipients_and_may_store_none() -> None:
         language="en",
         enabled=False,
         recipients=[],
-        times=[],
         now=NOW,
     )
     assert not schedule.enabled
-    assert schedule.times == []
     assert schedule_addresses(schedule) == []
     assert reminder_schedule_payload(schedule, NOW)["recipient_count"] == 0
 
@@ -1196,7 +1120,6 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
         language="en",
         enabled=True,
         recipients=addresses,
-        times=["10:00"],
         now=NOW,
     )
     NotificationSettings.objects.filter(pk=1).update(max_recipients=2)
@@ -1208,7 +1131,6 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
         language="en",
         enabled=False,
         recipients=addresses,
-        times=["10:00"],
         now=NOW,
     )
     assert not paused.enabled
@@ -1222,7 +1144,6 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
         language="en",
         enabled=True,
         recipients=addresses[:3],
-        times=["10:00"],
         now=NOW,
     )
     assert reminder_schedule_payload(reduced, NOW)["recipient_limit_exceeded"] is True
@@ -1236,7 +1157,6 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
             language="en",
             enabled=True,
             recipients=addresses[:4],
-            times=["10:00"],
             now=NOW,
         )
     recovered = configure_reminders(
@@ -1247,7 +1167,6 @@ def test_over_limit_list_allows_gradual_reduction_and_disabling_without_truncati
         language="en",
         enabled=True,
         recipients=addresses[:2],
-        times=["10:00"],
         now=NOW,
     )
     assert reminder_schedule_payload(recovered, NOW)["recipient_limit_exceeded"] is False
@@ -1310,7 +1229,6 @@ def test_concurrent_viewer_cannot_change_shared_reminder_capacity() -> None:
                     language="en",
                     enabled=True,
                     recipients=[f"{user.username}{index}@example.com" for index in range(3)],
-                    times=["10:00"],
                     now=NOW,
                 )
             except PermissionDenied:
@@ -1347,7 +1265,7 @@ def test_reminder_api_requires_an_explicit_recipient_list() -> None:
     client.force_authenticate(system.member)
     response = client.put(
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/",
-        {"enabled": True, "times": ["10:00"], "language": "en", "expected_revision": 1},
+        {"enabled": True, "language": "en", "expected_revision": 1},
         format="json",
     )
     assert response.status_code == 400
@@ -1366,7 +1284,6 @@ def test_reminder_api_requires_an_explicit_recipient_list() -> None:
             "include_workspace_members": False,
             "email": "obsolete@example.com",
             "recipients": [system.member.email],
-            "times": ["10:00"],
             "language": "en",
             "expected_revision": 1,
         },
@@ -1484,7 +1401,6 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
         language="en",
         enabled=True,
         recipients=["admin@example.com"],
-        times=["11:00", "11:15"],
         now=SLOT,
     )
     slot_2 = SLOT + timedelta(hours=1)

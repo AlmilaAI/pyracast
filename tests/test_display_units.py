@@ -600,7 +600,6 @@ def test_forecast_emails_and_workbooks_follow_plant_display_units(
             language=language,
             enabled=True,
             recipients=[system.member.email],
-            times=["10:00"],
             now=NOW,
         )
         regime = (

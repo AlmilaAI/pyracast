@@ -103,6 +103,7 @@ from tests.support.notification_transmission import BACKEND, OpeningBackend
 from tests.support.notifications import (
     SLOT,
     attached_sheet,
+    delivery_at,
     member_set,
     prepare_without_wait,
 )
@@ -223,7 +224,6 @@ def _seed_replay_mail_plant(
     *,
     label: str,
     seed_weather: bool = True,
-    times: list[str] | None = None,
     language: str = "en",
 ) -> tuple[ReplayPlant, ReminderSchedule]:
     rp = replay_plant(monkeypatch, settings, label=label)
@@ -252,7 +252,6 @@ def _seed_replay_mail_plant(
         expected_member_set=member_set(rp.system.tenant.pk),
         enabled=True,
         recipients=["trader@example.com"],
-        times=times or ["10:00"],
         language=language,
         now=LIVE_SLOT,
     )
@@ -262,28 +261,6 @@ def _seed_replay_mail_plant(
 def _workbook_rows(message: EmailMultiAlternatives) -> list[list[object]]:
     sheet = attached_sheet(message)
     return [list(row) for row in sheet.iter_rows(values_only=True)]
-
-
-def _enqueue_slot(
-    schedule: ReminderSchedule, slot_at: datetime, *, language: str = "en"
-) -> NotificationDelivery:
-    region = schedule.region
-    region.refresh_from_db()
-    clock_str = slot_at.astimezone(ZoneInfo(region.timezone)).strftime("%H:%M")
-    times = list(schedule.times)
-    if clock_str not in times:
-        times.append(clock_str)
-    ReminderSchedule.objects.filter(pk=schedule.pk).update(
-        times=times,
-        language=language,
-        effective_from=min(schedule.effective_from, slot_at - HOUR),
-    )
-    schedule.refresh_from_db()
-    if region.approved_at is None or region.approved_at > slot_at:
-        Region.objects.filter(pk=region.pk).update(approved_at=slot_at - HOUR)
-        region.refresh_from_db()
-    ids = enqueue_due(slot_at)
-    return NotificationDelivery.objects.get(pk__in=ids, schedule=schedule, scheduled_for=slot_at)
 
 
 def _assert_no_confidential_words(message: EmailMultiAlternatives) -> None:
@@ -571,7 +548,6 @@ def test_regular_mail_waits_for_due_forecast_update_on_dirty_and_clean_plants(
         expected_member_set=member_set(rp.system.tenant.pk),
         enabled=True,
         recipients=["trader@example.com"],
-        times=["10:00", "11:00"],
         language="en",
         now=revert_at + timedelta(seconds=15),
     )
@@ -946,7 +922,6 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
         expected_member_set=member_set(rp.system.tenant.pk),
         enabled=True,
         recipients=["trader@example.com"],
-        times=["10:00", "11:00"],
         language="en",
         now=slot2 - timedelta(minutes=10),
     )
@@ -1051,9 +1026,7 @@ def test_deadline_crossing_lag_after_wait_and_two_slot_independence(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    rp, _ = _seed_replay_mail_plant(
-        monkeypatch, settings, label="mail-lag-slots", times=["09:00", "10:00"], language="tr"
-    )
+    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-lag-slots", language="tr")
     today_day = LIVE_SLOT.date()
     slot_09 = datetime.combine(today_day, time(9, 0), ISTANBUL).astimezone(UTC)
     slot_10 = datetime.combine(today_day, time(10, 0), ISTANBUL).astimezone(UTC)
@@ -1120,9 +1093,7 @@ def test_combined_morning_and_update_wait_does_not_renew_window_after_lag(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    rp, _ = _seed_replay_mail_plant(
-        monkeypatch, settings, label="mail-combo-wait", times=["09:00"], language="en"
-    )
+    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-combo-wait", language="en")
     today_day = LIVE_SLOT.date()
     slot_09 = datetime.combine(today_day, time(9, 0), ISTANBUL).astimezone(UTC)
     day0_start, _ = local_day_bounds(today_day, ZONE)
@@ -1301,7 +1272,6 @@ def test_post_marker_immutability_uncertainty_plant_3_and_db_figure_identity_gua
         expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=[removed_user.email],
-        times=["10:00", "11:00"],
         language="en",
         now=SLOT - HOUR,
     )
@@ -1695,7 +1665,7 @@ def test_location_and_timezone_change_after_freeze_still_allows_skip_recovery_an
         approved_at=SLOT - HOUR,
     )
     slot_2 = SLOT + timedelta(minutes=30)
-    second = _enqueue_slot(delivery.schedule, slot_2)
+    second = delivery_at(delivery.schedule, slot_2)
     prepare_without_wait(second, slot_2)
     second.refresh_from_db()
     assert second.method_issue_id is not None
@@ -1895,7 +1865,7 @@ def test_attempt_cap_evening_cutoff_legacy_freeze_and_pre_marker_crash_recovery(
     ForecastUpdateState.objects.filter(plant=plant).delete()
     OpeningBackend.sent.clear()
     slot_2 = SLOT + timedelta(minutes=20)
-    d2 = _enqueue_slot(delivery.schedule, slot_2)
+    d2 = delivery_at(delivery.schedule, slot_2)
     prepare_without_wait(d2, slot_2)
     # Simulate an older freeze row with NULL overlay revision IDs and NULL served minutes.
     NotificationDelivery.objects.filter(pk=d2.pk).update(
@@ -1918,7 +1888,7 @@ def test_attempt_cap_evening_cutoff_legacy_freeze_and_pre_marker_crash_recovery(
     # and composes fresh version on retry; attempt 8 exhausts cleanly without extra attempts.
     OpeningBackend.sent.clear()
     slot_3 = SLOT + timedelta(minutes=40)
-    d3 = _enqueue_slot(delivery.schedule, slot_3)
+    d3 = delivery_at(delivery.schedule, slot_3)
     prepare_without_wait(d3, slot_3)
     NotificationDelivery.objects.filter(pk=d3.pk).update(
         status=NotificationDeliveryStatus.SENDING,
@@ -1940,7 +1910,7 @@ def test_attempt_cap_evening_cutoff_legacy_freeze_and_pre_marker_crash_recovery(
 
     # Attempt 8 exhausts cleanly on refusal without spending extra attempts.
     slot_4 = SLOT + timedelta(minutes=50)
-    d4 = _enqueue_slot(delivery.schedule, slot_4)
+    d4 = delivery_at(delivery.schedule, slot_4)
     NotificationDelivery.objects.filter(pk=d4.pk).update(
         attempts=7,
         status=NotificationDeliveryStatus.RETRY,
@@ -2249,7 +2219,7 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
     api_15 = client.get(api_url, {"date": dst_day.isoformat(), "resolution_minutes": "15"}).json()
     api_60 = client.get(api_url, {"date": dst_day.isoformat(), "resolution_minutes": "60"}).json()
 
-    dst_delivery = _enqueue_slot(delivery.schedule, slot_at)
+    dst_delivery = delivery_at(delivery.schedule, slot_at)
     assert process_notification(dst_delivery.pk, slot_at)
     dst_delivery.refresh_from_db()
     assert dst_delivery.method_issue_version_id == ver.pk
@@ -2792,7 +2762,7 @@ def test_recoverable_postgresql_update_read_errors_preserve_figures_and_contract
         forecast_updates_dirty_since=SLOT - timedelta(minutes=2)
     )
     slot_b = SLOT + timedelta(minutes=20)
-    delivery_b = _enqueue_slot(delivery.schedule, slot_b)
+    delivery_b = delivery_at(delivery.schedule, slot_b)
     method_issue_reads = [0]
 
     def fail_first_readiness_issue_read(
@@ -2821,7 +2791,7 @@ def test_recoverable_postgresql_update_read_errors_preserve_figures_and_contract
     mail.outbox.clear()
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
     slot_c = SLOT + timedelta(minutes=40)
-    delivery_c = _enqueue_slot(delivery.schedule, slot_c)
+    delivery_c = delivery_at(delivery.schedule, slot_c)
 
     def fail_method_slot_job_sql(
         execute: Any, sql: str, params: Any, many: bool, context: Any
@@ -2977,7 +2947,6 @@ def test_db_guard_rejects_bare_retrospective_wrong_day_and_schedule_or_slot_rewr
         expected_member_set=member_set(system.tenant.pk),
         enabled=False,
         recipients=[],
-        times=["10:00"],
         language="en",
         now=SLOT - HOUR,
     )

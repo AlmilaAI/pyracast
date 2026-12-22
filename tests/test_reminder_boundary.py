@@ -63,7 +63,6 @@ def submission(**changes: Any) -> dict[str, Any]:
         "include_workspace_members": False,
         "language": "en",
         "recipients": ["ops@example.com"],
-        "times": ["17:00"],
         "expected_revision": 0,
     } | changes
 
@@ -162,7 +161,7 @@ def test_the_administrator_reads_the_addresses() -> None:
             {"recipients": [f"r{index}@example.com" for index in range(101)]},
             "recipients",
         ),
-        ({"times": [f"{hour:02d}:00" for hour in range(11)]}, "times"),
+        ({"times": ["10:00"]}, "times"),
         ({"surprise": True}, ""),
     ],
 )
@@ -203,8 +202,6 @@ def test_the_workspace_member_choice_is_required() -> None:
 @pytest.mark.parametrize(
     ("changes", "code", "field"),
     [
-        ({"times": []}, "reminder_time_required", "times"),
-        ({"times": ["17:00", "17:00"]}, "duplicate_reminder_times", "times"),
         (
             {"recipients": ["Ops@example.com", "ops@example.com"]},
             "duplicate_recipients",

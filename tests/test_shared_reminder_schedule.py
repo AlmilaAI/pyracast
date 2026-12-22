@@ -37,7 +37,6 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
         expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["original@example.com"],
-        times=["10:00"],
         language="tr",
         now=NOW,
     )
@@ -63,7 +62,6 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
         "enabled": True,
         "include_workspace_members": False,
         "recipients": ["new@example.com"],
-        "times": ["11:00"],
         "language": "en",
         "expected_revision": original["revision"],
     }
@@ -87,7 +85,6 @@ def test_transfer_preserves_one_shared_schedule_and_its_deliveries(
     assert ReminderSchedule.objects.filter(region=system.region).count() == 1
     assert schedule.configured_by_id == replacement.pk
     assert schedule_addresses(schedule) == ["new@example.com"]
-    assert schedule.times == ["11:00"]
     assert schedule.language == "en"
     delivery.refresh_from_db()
     assert delivery.language == "tr"
@@ -120,7 +117,6 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
         expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["shared@example.com"],
-        times=["10:00"],
         language="en",
         now=NOW,
     )
@@ -143,7 +139,6 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
         expected_member_set=member_set(other.pk),
         enabled=False,
         recipients=["private@example.com"],
-        times=[],
         language="tr",
         now=NOW,
     )
@@ -157,7 +152,6 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
             expected_member_set=member_set(system.tenant.pk),
             enabled=False,
             recipients=["intruder@example.com"],
-            times=[],
             language="en",
             now=NOW,
         )
@@ -183,7 +177,6 @@ def test_reminder_language_is_explicit_and_a_paused_schedule_may_keep_no_recipie
             expected_member_set=member_set(system.tenant.pk),
             enabled=False,
             recipients=[],
-            times=[],
             language="de",
             now=NOW,
         )
@@ -194,7 +187,6 @@ def test_reminder_language_is_explicit_and_a_paused_schedule_may_keep_no_recipie
         expected_member_set=member_set(system.tenant.pk),
         enabled=False,
         recipients=[],
-        times=[],
         language="en",
         now=NOW,
     )
@@ -204,7 +196,7 @@ def test_reminder_language_is_explicit_and_a_paused_schedule_may_keep_no_recipie
     client.force_login(system.member)
     response = client.put(
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/",
-        {"enabled": False, "recipients": [], "times": []},
+        {"enabled": False, "recipients": []},
         content_type="application/json",
     )
     assert response.status_code == 400

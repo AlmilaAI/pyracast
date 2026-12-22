@@ -1643,7 +1643,6 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
             language="en",
             enabled=True,
             recipients=["admin@example.com"],
-            times=["09:00"],
             now=slot_at,
         )
         mail_slot = datetime(

@@ -328,7 +328,6 @@ def test_mail_preparation_and_postgresql_delivery_trigger_refuse_shadow_issues(
         language="en",
         enabled=True,
         recipients=["plant@example.com"],
-        times=["17:00"],
         now=live_slot - DAY,
     )
     send_at = datetime.combine(local_day(0), time(14, 0), UTC)
@@ -467,7 +466,6 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
         actor=read.system.admin,
         first_day=day_past,
         last_day=day_past,
-        times=["13:15"],
         created_at=NOW,
     )
     lease_token = uuid4()
@@ -577,7 +575,6 @@ def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
         language="en",
         enabled=True,
         recipients=["owner@example.com"],
-        times=["10:00"],
         now=MORNING_REF,
     )
     recorded_access(monkeypatch, settings)

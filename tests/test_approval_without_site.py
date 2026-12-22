@@ -169,7 +169,6 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
     ReminderSchedule.objects.create(
         region=region,
         enabled=True,
-        times=["12:00"],
         effective_from=APPROVED_AT,
         include_workspace_members=True,
     )
@@ -216,7 +215,6 @@ def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],
-        times=["09:00", "10:00"],
         now=APPROVED_AT,
     )
     nine = MORNING.replace(hour=6, minute=0)
@@ -266,7 +264,6 @@ def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(
     schedule = ReminderSchedule.objects.create(
         region=site_free.region,
         enabled=True,
-        times=["12:00"],
         effective_from=APPROVED_AT,
         include_workspace_members=True,
     )
@@ -274,7 +271,7 @@ def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(
     approval = approve_without_site(site_free)
     assert approval.status_code == 302
 
-    created_slot = _create_slot(schedule, 1, "12:00", slot, slot + timedelta(minutes=8))
+    created_slot = _create_slot(schedule, 1, slot, slot + timedelta(minutes=8))
     assert created_slot is None
     assert not NotificationDelivery.objects.filter(schedule=schedule).exists()
 
@@ -303,7 +300,6 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],
-        times=["09:00"],
         now=APPROVED_AT,
     )
     reminder = MORNING.replace(hour=6, minute=0)

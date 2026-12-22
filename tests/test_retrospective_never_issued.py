@@ -11,6 +11,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.send_window import regular_slot
 from pyracast.regions.models import Region
 from tests.support.method_email import prepared_message
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -60,14 +61,11 @@ def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_e
         language="en",
         enabled=True,
         recipients=["operator@example.com"],
-        times=["09:00", "10:00"],
         now=schedule_start,
     )
-    sends = tuple(datetime.combine(local_day(-1), time(hour), zone) for hour in (9, 10))
-    enqueue_due(sends[-1])
-    deliveries = [
-        NotificationDelivery.objects.get(schedule=schedule, scheduled_for=send) for send in sends
-    ]
+    send = regular_slot(local_day(-1), system.region.timezone)
+    enqueue_due(send)
+    delivery = NotificationDelivery.objects.get(schedule=schedule)
 
     def answers() -> tuple[bytes, ...]:
         comparisons = []
@@ -82,14 +80,10 @@ def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_e
             )
             assert set(json.loads(answer)["forecast_times"]) == {"08:50", "09:50"}
             comparisons.append(answer)
-        emails = [
-            prepared_message(delivery.pk, send)
-            for delivery, send in zip(deliveries, sends, strict=True)
-        ]
-        for email in emails:
-            message = json.loads(email)
-            assert all(message[key] for key in ("subject", "body", "html", "attachment_base64"))
-        return (*comparisons, _api_answer(read, "days", issue_queries=2), *emails)
+        email = prepared_message(delivery.pk, send)
+        message = json.loads(email)
+        assert all(message[key] for key in ("subject", "body", "html", "attachment_base64"))
+        return (*comparisons, _api_answer(read, "days", issue_queries=2), email)
 
     before = answers()
     for offset in range(-10, 0):

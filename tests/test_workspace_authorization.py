@@ -144,7 +144,6 @@ def mutation_calls(system: System, actor: User, plant: Plant) -> list[Callable[[
             language="en",
             enabled=False,
             recipients=[],
-            times=[],
             now=NOW,
         ),
         lambda: trash.trash_region(Member(actor), tenant_id, region_id),

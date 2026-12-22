@@ -71,7 +71,6 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
         language="en",
         enabled=True,
         recipients=["default@example.com"],
-        times=["10:00"],
         now=NOW,
     )
     snapshot = saved(system)
@@ -714,7 +713,6 @@ def test_successful_checks_and_previews_do_not_record_a_change(
                 "include_workspace_members": False,
                 "language": "en",
                 "recipients": [],
-                "times": [],
                 "expected_revision": schedule["revision"],
                 "expected_member_set": schedule["member_set"],
             },

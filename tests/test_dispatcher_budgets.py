@@ -1168,7 +1168,6 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
         actor=system.admin,
         first_day=at.date() - 2 * DAY,
         last_day=at.date() - 2 * DAY,
-        times=["05:40"],
         created_at=at - HOUR,
     )
     unit = RetrospectiveUnit.objects.create(
@@ -1638,20 +1637,19 @@ def test_sent_mail_cycle_at_1600_matches_statement_count_without_updates(
     from tests.support.method_email import issue as seed_issue
 
     at_1600 = datetime(2026, 11, 10, 13, 0, tzinfo=UTC)
-    morning_0900 = datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
+    morning_0930 = datetime(2026, 11, 10, 6, 30, tzinfo=UTC)
     tomorrow = date(2026, 11, 11)
     system = _seed_idle_plant(at_1600, monkeypatch)
-    facts = enroll_reminder(system, monkeypatch, at=morning_0900 - HOUR)
-    seed_issue(facts, tomorrow, morning_0900 - HOUR, 50)
+    facts = enroll_reminder(system, monkeypatch, at=morning_0930 - HOUR)
+    seed_issue(facts, tomorrow, morning_0930 - HOUR, 50)
     schedule = ReminderSchedule.objects.get(region=system.region)
-    schedule.times = ["09:00"]
-    schedule.effective_from = morning_0900 - HOUR
-    schedule.save(update_fields=("times", "effective_from"))
+    schedule.effective_from = morning_0930 - HOUR
+    schedule.save(update_fields=("effective_from",))
     NotificationDelivery.objects.filter(schedule=schedule).delete()
 
-    monkeypatch.setattr(timezone, "now", lambda: morning_0900)
-    (delivery_id,) = enqueue_due(morning_0900)
-    assert process_notification(delivery_id, morning_0900)
+    monkeypatch.setattr(timezone, "now", lambda: morning_0930)
+    (delivery_id,) = enqueue_due(morning_0930)
+    assert process_notification(delivery_id, morning_0930)
     sent = NotificationDelivery.objects.get(pk=delivery_id)
     assert sent.status == "sent"
     assert sent.method_issue is not None

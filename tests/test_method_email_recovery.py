@@ -1,5 +1,3 @@
-from datetime import datetime
-
 import httpx
 import pytest
 from django.core import mail
@@ -12,9 +10,9 @@ from pyracast.notifications.preparation import compose
 from pyracast.plants.models import MethodIssue
 from tests.support.late_morning import (
     FINAL,
-    LAST_LABEL_DEADLINE,
     LATE,
     SECOND,
+    SEND,
     ComputeClock,
     Provider,
     assert_labelled_by_their_weather,
@@ -23,7 +21,6 @@ from tests.support.late_morning import (
     fail_access_once,
     reminder,
     retry_after_a_minute,
-    send_reminders_at,
     stop,
     used_weather,
 )
@@ -51,19 +48,18 @@ def late_icon(request: httpx.Request) -> httpx.Response:
     return verified_absence(request) if is_gate(request, Member.ICON_GLOBAL) else weather(request)
 
 
-def yesterdays_morning(morning: Morning, *clocks: str) -> MethodIssue:
+def yesterdays_morning(morning: Morning) -> MethodIssue:
     morning_version(morning)
     morning.hold_previous()
-    send_reminders_at(morning, *clocks)
     morning.cycle(REFERENCE - DAY + TICK)
     return morning.rows().get(reference_at=REFERENCE - DAY, target_date=TOMORROW)
 
 
-def sent(morning: Morning, send: datetime) -> NotificationDelivery:
-    morning.cycle(max(morning.now, send), deliver=False)
-    morning.cycle(max(morning.now, reminder(send).available_at), deliver=False)
-    assert process_notification(reminder(send).pk, morning.now)
-    delivery = reminder(send)
+def sent(morning: Morning) -> NotificationDelivery:
+    morning.cycle(max(morning.now, SEND), deliver=False)
+    morning.cycle(max(morning.now, reminder().available_at), deliver=False)
+    assert process_notification(reminder().pk, morning.now)
+    delivery = reminder()
     assert delivery.status == "sent"
     assert delivery.method_issue is not None
     assert delivery.prepared_at is not None
@@ -74,53 +70,49 @@ def sent(morning: Morning, send: datetime) -> NotificationDelivery:
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
-def test_reminders_around_a_recovered_morning_select_the_weather_read_by_their_composition(
+def test_a_reminder_around_a_recovered_morning_selects_the_weather_read_by_its_composition(
     morning: Morning, language: str
 ) -> None:
-    yesterdays_morning(morning, "12:55", "13:00", "13:15")
+    yesterdays_morning(morning)
     ReminderSchedule.objects.filter(region=morning.system.region).update(language=language)
-    early, on_time, later = LATE - 5 * MINUTE, LATE, LATE + 15 * MINUTE
     Provider(morning, answer_takes=SECOND)
     morning.cycle(LATE, deliver=False)
-    for send in (early, on_time):
-        assert not process_notification(reminder(send).pk, LATE)
+    assert not process_notification(reminder().pk, LATE)
     deliver_method_issue(morning.job().pk)
     recovered = morning.rows().get(reference_at=REFERENCE, target_date=TOMORROW)
     assert recovered.slot_at > LATE
     assert_labelled_by_their_weather([recovered], LATE + SECOND)
-    for send in (early, on_time, later):
-        delivery = sent(morning, send)
-        assert (delivery.method_issue_id, delivery.forecast_kind) == (recovered.pk, "current")
-        assert delivery.prepared_message is not None
-        assert "Forecast data:" not in delivery.prepared_message["body"]
-        assert "Tahmin verisi:" not in delivery.prepared_message["body"]
-    for send in (early, on_time):
-        assert compose(reminder(send), LATE.replace(hour=12)).issue == recovered
-    assert len(mail.outbox) == 3
+    delivery = sent(morning)
+    assert (delivery.method_issue_id, delivery.forecast_kind) == (recovered.pk, "current")
+    assert delivery.prepared_message is not None
+    assert "Forecast data:" not in delivery.prepared_message["body"]
+    assert "Tahmin verisi:" not in delivery.prepared_message["body"]
+    assert compose(reminder(), LATE.replace(hour=12)).issue == recovered
+    assert len(mail.outbox) == 1
     assert_labels_never_decrease(morning)
 
 
-def test_a_reminder_waits_for_a_late_final_check_whose_weather_was_read_before_its_slot(
+def test_a_reminder_waits_for_a_late_final_check_whose_weather_was_read_before_its_claim(
     morning: Morning,
 ) -> None:
-    saved = yesterdays_morning(morning, "13:15")
-    send = LATE + 15 * MINUTE
+    saved = yesterdays_morning(morning)
+    claimed = LATE + 15 * MINUTE
     retry_after_a_minute(morning)
     clock = ComputeClock(spent_after_requests=len(Member))
     clock.install(morning)
     Provider(morning, clock.counted(weather), answer_takes=SECOND)
     catch_up_job(morning, CATCH_UP[-2])
-    morning.cycle(send - 10 * SECOND)
+    morning.cycle(claimed - 10 * SECOND)
     assert (morning.job().phase, morning.job().status) == ("catch_up", "retry")
     clock.elapsed, clock.spent_after_requests = 0.0, None
 
-    morning.cycle(send, deliver=False)
-    assert not process_notification(reminder(send).pk, send)
+    morning.cycle(claimed, deliver=False)
+    assert not process_notification(reminder().pk, claimed)
     morning.cycle(morning.job().available_at)
 
     recovered = morning.rows().get(reference_at=REFERENCE, target_date=TOMORROW)
-    assert recovered.slot_at < send
-    delivery = sent(morning, send)
+    assert recovered.slot_at < claimed
+    delivery = sent(morning)
     assert (delivery.method_issue_id, delivery.forecast_kind) == (recovered.pk, "current")
     assert delivery.method_issue_id != saved.pk
     assert len(mail.outbox) == 1
@@ -129,7 +121,7 @@ def test_a_reminder_waits_for_a_late_final_check_whose_weather_was_read_before_i
 def test_a_reminder_after_an_interrupted_window_end_selects_no_unpaid_row(
     morning: Morning,
 ) -> None:
-    yesterdays_morning(morning, "09:20", "10:00")
+    yesterdays_morning(morning)
     provider = Provider(morning, late_icon)
     for check in WINDOW[:-1]:
         morning.cycle(check + TICK)
@@ -137,7 +129,6 @@ def test_a_reminder_after_an_interrupted_window_end_selects_no_unpaid_row(
     with pytest.raises(SystemExit):
         morning.cycle(WINDOW[-1] + TICK)
     provider.answer = weather
-    early = CATCH_UP[0] - 5 * MINUTE
 
     morning.cycle(CATCH_UP[0] + 5 * MINUTE)
 
@@ -145,12 +136,9 @@ def test_a_reminder_after_an_interrupted_window_end_selects_no_unpaid_row(
         morning.rows().filter(reference_at=REFERENCE).values_list("target_date", "slot_at")
     ) == [(day, CATCH_UP[0]) for day in DAYS]
     assert morning.job().status == "succeeded"
-    delivery = sent(morning, early)
+    delivery = sent(morning)
     assert delivery.method_issue is not None
-    before = compose(delivery, early).issue
-    assert before is not None
-    assert before.reference_at < REFERENCE
-    assert before.slot_at <= early
+    assert delivery.forecast_kind == "current"
     assert delivery.method_issue.reference_at == REFERENCE
     assert delivery.method_issue.slot_at == CATCH_UP[0]
     assert delivery.method_issue.issued_at <= morning.now
@@ -158,11 +146,7 @@ def test_a_reminder_after_an_interrupted_window_end_selects_no_unpaid_row(
     assert list(
         morning.rows().filter(reference_at=REFERENCE).values_list("target_date", "slot_at")
     ) == [(day, CATCH_UP[0]) for day in DAYS]
-    later = sent(morning, CATCH_UP[1] + 5 * MINUTE)
-    assert later.forecast_kind == "current"
-    assert later.method_issue is not None
-    assert later.method_issue.slot_at == CATCH_UP[0]
-    assert len(mail.outbox) == 2
+    assert len(mail.outbox) == 1
     assert_labels_never_decrease(morning)
 
 
@@ -170,7 +154,7 @@ def test_a_reminder_after_an_interrupted_window_end_selects_no_unpaid_row(
 def test_a_window_end_missed_past_the_grid_is_paid_once_at_the_final_check(
     morning: Morning, cause: str
 ) -> None:
-    yesterdays_morning(morning, "12:30")
+    yesterdays_morning(morning)
     provider = Provider(morning, late_icon)
     for check in WINDOW[:-1]:
         morning.cycle(check + TICK)
@@ -194,7 +178,7 @@ def test_a_window_end_missed_past_the_grid_is_paid_once_at_the_final_check(
 
     assert 0 < len(provider.requests) - before <= len(Member)
     assert list(rows.values_list("target_date", "slot_at")) == [(day, FINAL) for day in DAYS]
-    delivery = sent(morning, LAST_LABEL_DEADLINE + 5 * MINUTE)
+    delivery = sent(morning)
     assert delivery.forecast_kind == "current"
     assert delivery.method_issue == rows.get(target_date=TOMORROW)
     assert len(mail.outbox) == 1

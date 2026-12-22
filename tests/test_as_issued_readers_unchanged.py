@@ -51,7 +51,6 @@ def _make_delivery(rp: ReplayPlant, scheduled_for: datetime) -> NotificationDeli
         defaults={
             "enabled": True,
             "language": "en",
-            "times": ["10:00"],
             "effective_from": scheduled_for - timedelta(days=1),
         },
     )

@@ -113,7 +113,12 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, queue_forecast_slot, save_forecast_schedule
+from tests.support.notifications import (
+    SLOT,
+    delivery_at,
+    queue_forecast_slot,
+    save_forecast_schedule,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -1328,14 +1333,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
         expected_return_on=old_due_day,
     )
     third_slot = SLOT + timedelta(minutes=50)
-    third_clock = third_slot.astimezone(ZoneInfo(zone)).strftime("%H:%M")
-    delivery.schedule.times = [*delivery.schedule.times, third_clock]
-    delivery.schedule.save(update_fields=("times",))
-    third_delivery = queue_forecast_slot(delivery.schedule, 3)
-    third_delivery.scheduled_for = third_slot
-    third_delivery.available_at = third_slot
-    third_delivery.preparation_deadline = third_slot + timedelta(minutes=15)
-    third_delivery.save(update_fields=("scheduled_for", "available_at", "preparation_deadline"))
+    third_delivery = delivery_at(delivery.schedule, third_slot)
     prepare_delivery(third_delivery, third_slot + timedelta(minutes=1))
     third_delivery.refresh_from_db()
     frozen_third = copy.deepcopy(third_delivery.prepared_message)

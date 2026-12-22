@@ -40,7 +40,6 @@ def reminded_plant() -> None:
         language="en",
         enabled=True,
         recipients=["a@example.com", "b@example.com", "c@example.com"],
-        times=["10:00"],
         now=NOW,
     )
 

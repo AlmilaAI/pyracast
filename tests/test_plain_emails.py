@@ -806,7 +806,6 @@ def test_workspace_event_mails_drop_redundant_text_and_guide_approval_when_email
         language=language,
         enabled=True,
         recipients=["reader@example.com"],
-        times=["08:00"],
         now=NOW,
     )
     approved_with_email = compose_event_mail(approved_intent)
@@ -928,7 +927,6 @@ def test_shortened_footer_and_due_line(language: str) -> None:
         language=language,
         enabled=True,
         recipients=["reader@example.com"],
-        times=["08:00"],
         now=NOW,
     )
     delivery = NotificationDelivery(

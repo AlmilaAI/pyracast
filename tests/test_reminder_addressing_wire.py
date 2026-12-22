@@ -184,7 +184,6 @@ def body_of(system: System, **changes: Any) -> dict[str, Any]:
         "include_workspace_members": True,
         "language": "en",
         "recipients": [],
-        "times": ["10:00"],
         "expected_revision": revision(system),
         "hide_recipients": False,
     } | changes

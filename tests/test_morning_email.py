@@ -61,9 +61,7 @@ def assert_current(delivery: NotificationDelivery, label: datetime) -> None:
 def test_early_email_waits_for_the_window_and_uses_the_same_issue_as_nine(
     morning: Morning, missing: bool
 ) -> None:
-    ReminderSchedule.objects.filter(region=morning.system.region).update(
-        times=["08:45", "09:00", "09:15"]
-    )
+    ReminderSchedule.objects.filter(region=morning.system.region).update()
     morning.hold_previous()
     morning_version(morning)
     morning.transport(arrival(morning, CATCH_UP[1] if missing else REFERENCE + 7 * MINUTE))

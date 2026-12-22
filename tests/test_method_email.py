@@ -16,7 +16,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
 from tests.support.domain import System
-from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
+from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -136,13 +136,10 @@ def test_failed_and_free_issues_leave_method_days_missing(
         assert not mail.outbox[0].attachments
 
 
-@pytest.mark.parametrize("edition_index", [0, 1])
 def test_email_shows_both_days_from_the_latest_update(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    edition_index: int,
 ) -> None:
-    system, _, delivery, facts = method_email
-    selected = morning_sends(system, delivery)[edition_index]
+    _, _, selected, facts = method_email
     update = MORNING
     today = issue(facts, TODAY, update - timedelta(days=1), 55)
     tomorrow = issue(facts, TOMORROW, update, 75, delay=timedelta(minutes=2))
@@ -220,8 +217,7 @@ def test_email_marks_an_earlier_issue_as_saved(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     earlier: timedelta,
 ) -> None:
-    system, _, delivery, facts = method_email
-    morning_sends(system, delivery)
+    _, _, delivery, facts = method_email
     selected = issue(facts, TOMORROW, SLOT - UPDATE_LEAD - earlier, 75)
     delivered = process_notification(delivery.pk, SLOT)
     assert delivered
@@ -262,8 +258,7 @@ def test_email_keeps_the_morning_current_when_provider_updates_are_disabled(
 def test_email_shows_the_figure_and_names_the_missing_day(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts], missing: date
 ) -> None:
-    system, _, delivery, facts = method_email
-    morning_sends(system, delivery)
+    _, _, delivery, facts = method_email
     present = TOMORROW if missing == TODAY else TODAY
     update = MORNING - (timedelta(days=1) if present == TODAY else timedelta())
     selected = issue(facts, present, update, 75)
@@ -1658,8 +1653,8 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "was given as the expected return" not in str(addition_attempt.body)
 
     # Variant C + Variant D + E1: answer ONE of the two identical station losses, ALSO rename the
-    # workspace, add a second daily slot (would change live edition), and move preparation_deadline
-    # past scheduled_for + PREPARATION_GRACE (would make live due_line non-empty).
+    # workspace, and move preparation_deadline past scheduled_for + PREPARATION_GRACE (would make
+    # live due_line non-empty).
     monkeypatch.setattr(timezone, "now", lambda: retry_add_at + timedelta(minutes=1))
     record_open_loss_answer(
         *scope,
@@ -1670,8 +1665,6 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     )
     system.tenant.name = "Renamed Workspace After Freeze"
     system.tenant.save(update_fields=("name",))
-    delivery.schedule.times = ["10:00", "14:00"]
-    delivery.schedule.save(update_fields=("times",))
     delivery.preparation_deadline = SLOT + timedelta(minutes=30)
     delivery.save(update_fields=("preparation_deadline",))
 
@@ -1685,7 +1678,6 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     sent_html = str(sent.alternatives[0][0])
     assert sent.subject == frozen_subject
     assert f"<title>{frozen_subject}</title>" in sent_html
-    assert "(10:00 edition)" not in sent_html
     assert "Renamed Workspace After Freeze" not in sent.body
     assert "Renamed Workspace After Freeze" not in sent_html
     assert "The workspace administrators choose who receives this email." in sent.body

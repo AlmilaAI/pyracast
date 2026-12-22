@@ -54,7 +54,6 @@ def test_both_morning_emails_and_customer_reads_agree_on_the_issued_day(
         language="en",
         enabled=True,
         recipients=["operator@example.com"],
-        times=["09:00", "10:00"],
         now=NOW,
     )
     series_reads.snapshot(offset)

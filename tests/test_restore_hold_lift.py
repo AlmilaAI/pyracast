@@ -2,7 +2,6 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from zoneinfo import ZoneInfo
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -27,7 +26,6 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.notifications.operations import configure_reminders
-from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration import dispatcher, restore_hold
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.regions.models import Region
@@ -35,7 +33,7 @@ from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, seed_binding
-from tests.support.notifications import LOCAL_MAIL, configured, member_set
+from tests.support.notifications import LOCAL_MAIL, configured, delivery_at, member_set
 from tests.support.restore_hold import Ticks, dispatch, hold, lift, preview, run
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -65,10 +63,7 @@ def operator(username: str = "operator") -> User:
 def archive(clock: Clock) -> System:
     """A reminder slot and an account mail still open, and a pending invitation."""
     system, schedule = configured()
-    zone = ZoneInfo(system.region.timezone)
-    due = (NOW + timedelta(minutes=30)).astimezone(zone).strftime("%H:%M")
-    ReminderSchedule.objects.filter(pk=schedule.pk).update(times=[due])
-    enqueue_due(NOW + timedelta(hours=1))
+    delivery_at(schedule, NOW + timedelta(minutes=30))
     enqueue_mail(
         OutboundMailKind.PASSWORD_CHANGED,
         system.member.email,
@@ -379,13 +374,12 @@ def save_reminders(system: System) -> None:
         language="en",
         enabled=True,
         recipients=["default@example.com"],
-        times=["23:00"],
         now=LIFTED_AT,
     )
 
 
 def reminders_saved(system: System) -> bool:
-    return ReminderSchedule.objects.filter(region=system.region, times=["23:00"]).exists()
+    return ReminderSchedule.objects.filter(region=system.region).exists()
 
 
 def trash_plant(system: System) -> None:

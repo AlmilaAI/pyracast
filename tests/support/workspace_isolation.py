@@ -955,7 +955,6 @@ def _schedule(pair: WorkspacePair) -> dict[str, Any]:
         "language": schedule["language"],
         "hide_recipients": schedule["hide_recipients"],
         "recipients": schedule["addresses"]["recipients"],
-        "times": schedule["times"],
         "expected_revision": schedule["revision"],
         "expected_member_set": schedule["member_set"],
     }
@@ -3424,7 +3423,6 @@ class Applicant:
             recipients=[self.recipient],
             include_workspace_members=False,
             hide_recipients=True,
-            times=["09:00"],
             language="en",
             now=timezone.now(),
         )

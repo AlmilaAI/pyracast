@@ -336,7 +336,6 @@ def test_a_reminder_at_approval_does_not_wait_for_a_collection_after_a_restore(
         language="en",
         enabled=True,
         recipients=["owner@example.com"],
-        times=["16:00"],
         now=NOW - timedelta(days=7),
     )
     notification_scheduler.enqueue_due(NOW + timedelta(seconds=30))
