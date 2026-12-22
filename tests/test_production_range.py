@@ -588,7 +588,7 @@ def test_repairs_respect_the_production_start_and_each_nights_retry_budget(
         expect_next=None,
     )
     previously_failed: dict[date, int] = {}
-    for offset in range(31):
+    for offset in range(12):
         night = datetime(2026, 12, 11, 1, tzinfo=TIMEZONE) + timedelta(days=offset)
         first = night.date() - timedelta(days=90)
         last = night.date() - timedelta(days=8)

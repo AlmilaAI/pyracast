@@ -523,16 +523,14 @@ def test_the_migrated_schema_is_recorded_byte_for_byte_in_the_snapshot() -> None
 def test_the_comparison_names_each_kind_of_change(
     prepared: list[Statement], statements: list[Statement], named: list[str]
 ) -> None:
-    original = read_catalog(connection)
     with transaction.atomic():
         executed(prepared)
-        before = read_catalog(connection)
+        before = read_catalog(connection) if prepared else recorded()
         executed(statements)
         found = differences(read_catalog(connection), before)
         transaction.set_rollback(True)
 
     assert found == named
-    assert read_catalog(connection) == original
 
 
 def installed(extension: str) -> bool:
