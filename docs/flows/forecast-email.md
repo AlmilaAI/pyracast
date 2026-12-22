@@ -50,7 +50,7 @@ Daily recipients and timing (`src/pyracast/notifications/`).
   update never renews grace. Within the preparation window, wait for the morning job and viable
   [forecast updates](forecast-issuance.md) on selected days, including prepared retries except
   plain notices, ending before final heartbeat lag and never initiating weather requests.
-  Failed status reads log a fault and drop only that status, never hiding figures.
+  Failed status reads log a fault and drop only that status, never figures.
 - Use Forecast's live issued figures at the current location and basis, committed versions and
   known overlays. Keep names, [display units](plant-details.md#display-units) and half-away-from-zero
   rounding consistent across formats. Show tomorrow first, stopped hours as zero and incomplete hours
@@ -61,10 +61,10 @@ Daily recipients and timing (`src/pyracast/notifications/`).
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
   production is behind, both emails repeat Forecast's latest usable production warning without an
   import link; a failed production read logs a fault and omits the warning without delaying the email.
-  Open partial losses prompt a counted-state question with an Outages link and expected return day
-  when reached, without titles, notes or station numbers; omit damaged prompts.
-- Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
+  Open partial losses and full outages prompt a recorded-state question with an Outages link and expected
+  return day when reached, without titles, notes or station numbers; omit damaged prompts.
+- Figure identities survive mail trimming. Unsent retries keep frozen bytes and drop
   answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`.
   A pre-transmit rebuild failure rolls back before the transmission marker. Overdue retries and
-  later mornings discard the freeze. Address mismatches stop transmission.
+  later mornings discard the freeze. Address mismatches stop it.
 - `pyracast preview_forecast_email` emails the administrator's verified primary address and writes nothing.

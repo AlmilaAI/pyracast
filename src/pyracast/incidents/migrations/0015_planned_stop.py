@@ -10,7 +10,7 @@ from pyracast.plants.models import TsTzRange
 
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
-        ("incidents", "0013_expected_return_on"),
+        ("incidents", "0014_stop_ended_from_production"),
     ]
 
     operations: ClassVar[list[Operation]] = [

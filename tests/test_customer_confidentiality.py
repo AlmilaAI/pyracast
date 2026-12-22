@@ -279,6 +279,7 @@ CUSTOMER_FIELDS = {
     "enabled",
     "end",
     "end_date",
+    "ended_from_production",
     "ends_at",
     "ends_before",
     "energy",

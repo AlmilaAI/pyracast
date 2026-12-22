@@ -21,13 +21,15 @@ import {
 import type { Outage, OutageChange, OutageControls, Workflow } from "./model";
 import {
     OutageDayField,
-    OutageTimeField,
-    plantInstant,
     repeatsWith,
-    startOfCurrentMinute,
     useHeldFocus,
     type Repeats,
 } from "./outage-editor";
+import {
+    OutageTimeField,
+    plantInstant,
+    startOfCurrentMinute,
+} from "./outage-time";
 import styles from "./outage-editor.module.css";
 import { StaleChanges } from "./stale-changes";
 
@@ -58,7 +60,12 @@ function OutagePeriod({
             {outage.status !== "cancelled" && outage.ends_at
                 ? partial
                     ? t("backInServiceLine", { day: time(outage.ends_at) })
-                    : t("resolved", { time: time(outage.ends_at) })
+                    : t(
+                          outage.ended_from_production
+                              ? "resolvedFromProduction"
+                              : "resolved",
+                          { time: time(outage.ends_at) },
+                      )
                 : null}
         </p>
     );

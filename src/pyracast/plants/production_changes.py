@@ -59,7 +59,7 @@ from pyracast.plants.observations import (
     run_values,
 )
 from pyracast.plants.operations import configuration_is_current
-from pyracast.plants.preparation import request_preparation
+from pyracast.plants.preparation import readings_changed
 from pyracast.regions.models import Region
 
 PRODUCTION_BATCH_LIMIT = 2000
@@ -624,7 +624,7 @@ def change_production(
                 action=PlantEventAction.PRODUCTION_CHANGED,
                 details=_audit(effective_audit, configuration.pk, list(saved.values()), unchanged),
             )
-            request_preparation([plant_id])
+            readings_changed(plant_id)
         return {
             "created": len(prepared) - unchanged,
             "existing": unchanged,

@@ -142,6 +142,10 @@ def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
 
 def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
     day = since_day_text(prompt.since)
+    if prompt.effect == OutageEffect.PLANT_STOPPED:
+        return _(
+            "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"
+        ) % {"day": day, "time": prompt.since_clock}
     state = _loss_state(prompt, units)
     if prompt.question == OpenLossQuestionKind.EXPECTED_RETURN:
         if prompt.expected_return_on is None:
