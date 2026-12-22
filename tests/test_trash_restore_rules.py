@@ -1,12 +1,11 @@
 import ast
 import logging
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
-from uuid import UUID
+from typing import Any
 
 import pytest
-from django.core.mail import EmailMessage, EmailMultiAlternatives
+from django.core.mail import EmailMessage
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
@@ -218,11 +217,9 @@ def test_a_delivery_trashed_before_its_transmission_marker_is_cancelled_not_unce
     delivery = ready()
     marker = jobs._mark_transmit
 
-    def trash_before_marker(
-        delivery_id: int, token: UUID, now: datetime, message: EmailMultiAlternatives
-    ) -> bool:
+    def trash_before_marker(*attempt: Any) -> bool:
         _trash_location(delivery)
-        return marker(delivery_id, token, now, message)
+        return marker(*attempt)
 
     monkeypatch.setattr(jobs, "_mark_transmit", trash_before_marker)
 
