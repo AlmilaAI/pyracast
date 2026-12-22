@@ -6,6 +6,7 @@ import {
     mockApi,
     paged,
     sessionIdentity,
+    tenantRow,
     type AccountState,
 } from "./support/workspace";
 
@@ -163,6 +164,13 @@ const sections = [
         shown: (page: Page) =>
             page.getByRole("button", { name: "Report outage", exact: true }),
     },
+    {
+        name: "plant settings",
+        before: [],
+        open: "Settings",
+        shown: (page: Page) =>
+            page.getByRole("navigation", { name: "Plant settings" }),
+    },
 ];
 
 for (const section of sections) {
@@ -193,6 +201,76 @@ for (const section of sections) {
         expect(again).toEqual([]);
     });
 }
+
+test("a section's code is fetched when its tab is approached, and never without a connection", async ({
+    page,
+    context,
+}) => {
+    await openForecast(page);
+    const requested = scriptRequests(page);
+    await context.setOffline(true);
+    await tab(page, "Settings").hover();
+    await tab(page, "Outages").hover();
+    expect(requested).toEqual([]);
+    await context.setOffline(false);
+    await tab(page, "Settings").focus();
+    await expect.poll(() => requested.length).toBeGreaterThan(0);
+    await expect(tab(page, "Forecast")).toHaveAttribute("aria-current", "page");
+});
+
+for (const [view, namespace] of [
+    ["Technical details", "PlantCode"],
+    ["Licence and sales", "PlantRegime"],
+] as const)
+    test(`the ${view} settings fetch their code when their button is approached`, async ({
+        page,
+    }) => {
+        await openForecast(page);
+        const bodies = scriptBodies(page);
+        const arrived = async () =>
+            (await Promise.all(bodies)).some(readingTexts(namespace));
+        await tab(page, "Settings").click();
+        const views = page.getByRole("navigation", { name: "Plant settings" });
+        await expect(
+            views.getByRole("button", { name: "Forecast email" }),
+        ).toHaveAttribute("aria-current", "page");
+        expect(await arrived()).toBe(false);
+        await views.getByRole("button", { name: view }).focus();
+        await expect.poll(arrived).toBe(true);
+        await expect(
+            views.getByRole("button", { name: "Forecast email" }),
+        ).toHaveAttribute("aria-current", "page");
+    });
+
+test("a member's pending requests are named beside the outages without the Inbox's code", async ({
+    page,
+}) => {
+    await mockPlant(page);
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "Sunfield Energy", role: "viewer" }),
+            ]),
+        }),
+    );
+    await page.route("**/api/tenants/1/change-requests/?*", (route) =>
+        route.fulfill({ json: { ...paged([]), count: 2 } }),
+    );
+    await interceptScript(
+        page,
+        (body) => body.includes('("markAllRead")'),
+        "aborted",
+    );
+    await page.goto("/app/w/1/plants/11/outages/");
+    await expect(
+        page.getByRole("link", {
+            name: "You have 2 requests awaiting approval",
+        }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Outages", exact: true }),
+    ).toBeVisible();
+});
 
 test("a section whose code cannot be loaded shows the page error and loads it on retry", async ({
     page,
