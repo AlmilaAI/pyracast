@@ -355,7 +355,7 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
         SLOT - timedelta(minutes=3),
         (Row(1, HISTORY_FROM, 80, 115.0, 28),),
     )
-    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=2))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     loss = save_incident(
         WorkspaceMember(system.member),
         system.tenant.pk,
@@ -2582,7 +2582,7 @@ def test_combined_wait_recheck_and_database_error_isolation(
 
     system, plant, delivery, facts = method_email
     zone = system.region.timezone
-    count_stations(plant, system.admin, SLOT - timedelta(hours=2))
+    count_stations(plant, system.admin, SLOT - timedelta(hours=17))
     today_issue = _pin_inputs(issue(facts, TODAY, MORNING - DAY, 45), zone)
     # Create morning wait (no tomorrow issue yet) with forecast_update_waited_at already set:
     # defer_for_morning_forecast defers for morning without re-querying update waiting.
@@ -2602,7 +2602,7 @@ def test_combined_wait_recheck_and_database_error_isolation(
     # Open-loss refresh DatabaseError propagates cleanly out of _refresh_open_losses.
     MethodSlotJob.objects.all().delete()
     tomorrow_issue = _pin_inputs(issue(facts, TOMORROW, MORNING, 60), zone)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=10))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     save_incident(
         WorkspaceMember(system.member),
         system.tenant.pk,

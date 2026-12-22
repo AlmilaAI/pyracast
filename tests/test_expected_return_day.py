@@ -1274,6 +1274,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
 
     # Rescheduling expected_return_on into the future after a freeze drops the outdated expected
     # prompt without adding still_so (removal-only).
+    set_clock(monkeypatch, SLOT - timedelta(hours=16))
     resched_loss = save_incident(
         *scope,
         kind="panels",
@@ -1286,6 +1287,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
         available_dc_mw=110.0,
         expected_return_on=TODAY,
     )
+    set_clock(monkeypatch, SLOT + timedelta(minutes=5))
     second_delivery = queue_forecast_slot(delivery.schedule, 1)
     second_slot = SLOT + timedelta(minutes=30)
     second_delivery.scheduled_for = second_slot
@@ -1320,7 +1322,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     # same question kind expected_return) drops the obsolete expected-day line on retry, adds no
     # corrected line, and keeps every other frozen byte identical.
     old_due_day = TODAY - timedelta(days=1)
-    set_clock(monkeypatch, second_slot + timedelta(minutes=10))
+    set_clock(monkeypatch, SLOT - timedelta(hours=16))
     corrected_loss = save_incident(
         *scope,
         kind="panels",
@@ -1334,6 +1336,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
         expected_return_on=old_due_day,
     )
     third_slot = SLOT + timedelta(minutes=50)
+    set_clock(monkeypatch, third_slot)
     third_delivery = delivery_at(delivery.schedule, third_slot)
     prepare_delivery(third_delivery, third_slot + timedelta(minutes=1))
     third_delivery.refresh_from_db()
