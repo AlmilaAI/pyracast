@@ -7,15 +7,13 @@ Joining, opening, leaving and leading a workspace; owned by `src/pyracast/accoun
 - Any signed-in customer account may belong to and administer several workspaces, with no maximum on
   memberships or administered workspaces.
 - Sign-up makes its signer administrator of a new workspace. A signed-in customer account may also open
-  another workspace through `POST /api/tenants/` ("New workspace"), becoming its administrator in one
-  transaction through the same creation path sign-up uses (`create_workspace`), with the same name rule.
-  Platform accounts and support visits are refused (`platform_account_cannot_join`).
+  another one, becoming its administrator in one transaction through the same creation path and with the same
+  name rule. Platform accounts and support visits are refused.
 - One state-based guard bounds self-opening (`MAX_UNAPPROVED_ADMINISTERED_WORKSPACES` in
-  `src/pyracast/regions/workspaces.py`, currently `3`): counted under the account lock, an account may
-  administer at most three self-opened workspaces that have no active location approved at its current
-  revision (`409 unapproved_workspace_limit`). Workspaces with an approved location, viewer memberships,
-  and workspaces whose administration came via console invitation or platform reassignment
-  (`WorkspaceAdminChange`) never count.
+  `src/pyracast/regions/workspaces.py`): counted under the account lock, it limits the self-opened workspaces
+  an account administers that have no active location approved at its current revision. Workspaces with an
+  approved location, viewer memberships, and workspaces whose administration came via console invitation or
+  platform reassignment never count.
 - Otherwise only the console invites an administrator, and only while the workspace has none; customers
   invite members only.
 - Only the console changes the administrator, to another active member, refusing if it changed since the
