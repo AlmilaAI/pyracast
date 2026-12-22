@@ -2335,8 +2335,10 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
 def test_forecast_update_state_classification_and_database_errors(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
     from pyracast.notifications.forecast_updates import (
+        FORECAST_UPDATE_CHECK_FAILED,
         forecast_update_statuses,
         safe_forecast_update_waiting,
     )
@@ -2430,6 +2432,7 @@ def test_forecast_update_state_classification_and_database_errors(
     state.save(update_fields=("target_call_fingerprint", "target_issues"))
     assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is False
     assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "failed"}
+    assert FORECAST_UPDATE_CHECK_FAILED not in pyracast_logs.text
 
 
 def test_overlay_signature_and_equivalence_edge_cases(
