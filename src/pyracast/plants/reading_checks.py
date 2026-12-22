@@ -118,7 +118,7 @@ def judge_readings[R: MeterReading](
     }
     peaks = _daylight_peaks(possible, conditions)
     for day, rows in possible.items():
-        usual_peak = _usual_peak(peaks, day)
+        usual_peak = _usual_peak(peaks, conditions, day)
         for window in conditions[day].daylight:
             _judge_repeats(rows, conditions[day], window, usual_peak, held, judgement)
     return judgement
@@ -134,10 +134,18 @@ def _daylight_peaks(
     }
 
 
-def _usual_peak(peaks: Mapping[date, float], day: date) -> float:
-    season = range(-DAYS_OF_A_SEASON, DAYS_OF_A_SEASON + 1)
-    near = (peaks.get(day + timedelta(days=offset)) for offset in season)
-    return median([peak for peak in near if peak is not None] or [0.0])
+def _usual_peak(
+    peaks: Mapping[date, float], conditions: Mapping[date, DayConditions], day: date
+) -> float:
+    """What the plant usually reaches around a day with the capacity it had on that day."""
+    season = (day + timedelta(days=n) for n in range(-DAYS_OF_A_SEASON, DAYS_OF_A_SEASON + 1))
+    capacity = conditions[day].capacity
+    near = [
+        peaks[other]
+        for other in season
+        if other in peaks and conditions[other].capacity == capacity
+    ]
+    return median(near or [0.0])
 
 
 def produced_nothing(rows: Sequence[MeterReading], conditions: DayConditions) -> bool:

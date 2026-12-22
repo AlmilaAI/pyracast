@@ -6,8 +6,10 @@ from pyracast.plants.capacity import Row
 from pyracast.plants.production_import_analysis import Analysis, analyse_file
 from pyracast.plants.production_import_reader import read_file
 
+TRACKER = Row(1, date(2025, 1, 1), None, 14, inverter_capacity_mw=10)
 
-def upload(day: datetime, minutes: int, unit: str, values: str, dc: float, ac: float) -> Analysis:
+
+def upload(day: datetime, minutes: int, unit: str, values: str, *capacities: Row) -> Analysis:
     rows = [
         f"{day + timedelta(minutes=minutes * index):%Y-%m-%d %H:%M},{value}"
         for index, value in enumerate(values.split())
@@ -19,7 +21,7 @@ def upload(day: datetime, minutes: int, unit: str, values: str, dc: float, ac: f
         latitude=38.4,
         longitude=28.0,
         basis="ac_generation",
-        capacities=(Row(1, date(2025, 1, 1), None, dc, inverter_capacity_mw=ac),),
+        capacities=capacities,
         cutoff=datetime(2026, 11, 9, tzinfo=UTC),
     )
 
@@ -54,7 +56,9 @@ def test_equal_rounded_values_of_a_flat_noon_are_not_a_frozen_meter(
     minutes: int, unit: str, values: str, dc: float, ac: float
 ) -> None:
     day = datetime(2026, 4, 16) if minutes == 60 else datetime(2026, 4, 1)
-    result = upload(day, minutes, unit, values, dc, ac)
+    result = upload(
+        day, minutes, unit, values, Row(1, date(2025, 1, 1), None, dc, inverter_capacity_mw=ac)
+    )
     assert result.review["questions"] == []
     assert invalid(result) == []
 
@@ -74,34 +78,22 @@ STUCK_METER = (
 
 @pytest.mark.parametrize("values", [ALL_STATIONS, EIGHT_OF_TEN_STATIONS])
 def test_inverters_at_their_limit_are_not_a_frozen_meter(values: str) -> None:
-    result = upload(datetime(2026, 6, 18), 60, "MWh", values, 14, 10)
+    result = upload(datetime(2026, 6, 18), 60, "MWh", values, TRACKER)
     assert result.review["questions"] == []
     assert invalid(result) == []
 
 
 def test_a_value_that_holds_and_then_jumps_stays_invalid() -> None:
-    assert len(invalid(upload(datetime(2026, 6, 18), 60, "MWh", STUCK_METER, 14, 10))) == 6
+    assert len(invalid(upload(datetime(2026, 6, 18), 60, "MWh", STUCK_METER, TRACKER))) == 6
 
 
-def month(top_mw: dict[int, float]) -> Analysis:
+def month(top_mw: dict[int, float], *capacities: Row) -> Analysis:
     """Clear days of June at 9.5 MW whose noon rises and falls, but holds the value given."""
     shape = [0.6, 3.8, 6.6, 7.8, 8.4, 8.9, 9.3, 9.5, 9.2, 8.8, 8.2, 7.0, 4.8, 1.3]
-    rows = ["time,MWh"]
-    for index in range(30):
-        top = top_mw.get(index, 9.5)
-        for hour in range(24):
-            power = shape[hour - 6] if 6 <= hour < 20 else 0
-            stamp = datetime(2026, 6, 1) + timedelta(days=index, hours=hour)
-            rows.append(f"{stamp:%Y-%m-%d %H:%M},{min(power, top)}")
-    return analyse_file(
-        read_file("\n".join(rows).encode(), "csv"),
-        {"timestamp_edge": "start"},
-        zone="Europe/Istanbul",
-        latitude=38.4,
-        longitude=28.0,
-        basis="ac_generation",
-        capacities=(Row(1, date(2025, 1, 1), None, 14, inverter_capacity_mw=10),),
-        cutoff=datetime(2026, 11, 9, tzinfo=UTC),
+    day = [0.0] * 6 + shape + [0.0] * 4
+    values = [min(power, top_mw.get(index, 9.5)) for index in range(30) for power in day]
+    return upload(
+        datetime(2026, 6, 1), 60, "MWh", " ".join(map(str, values)), *(capacities or (TRACKER,))
     )
 
 
@@ -114,6 +106,12 @@ def test_weeks_at_a_lower_limit_are_the_usual_peak_of_the_plant() -> None:
     assert invalid(month(dict.fromkeys(range(30), 8.0))) == []
 
 
-def test_a_value_held_through_the_night_is_frozen_at_any_height() -> None:
+def test_days_with_another_capacity_do_not_tell_the_usual_peak() -> None:
+    larger = Row(2, date(2026, 6, 16), None, 16, inverter_capacity_mw=12)
+    assert invalid(month(dict.fromkeys(range(15), 8.0), TRACKER, larger)) == []
+
+
+def test_a_value_below_the_limit_that_holds_through_the_night_is_frozen() -> None:
     values = " ".join(["8.0"] * 72)
-    assert set(invalid(upload(datetime(2026, 6, 18), 60, "MWh", values, 14, 10))) == {"8.000000"}
+    result = upload(datetime(2026, 6, 18), 60, "MWh", values, TRACKER)
+    assert set(invalid(result)) == {"8.000000"}
