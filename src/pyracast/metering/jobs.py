@@ -538,9 +538,9 @@ def _write_days(
             else EpiasJobError.UNPUBLISHED_DATA
         )
     if snapshots:
-        from pyracast.plants.preparation import request_preparation
+        from pyracast.plants.preparation import readings_changed
 
-        request_preparation([job.plant_id], now)
+        readings_changed(job.plant_id, now)
 
 
 def run_epias_job(

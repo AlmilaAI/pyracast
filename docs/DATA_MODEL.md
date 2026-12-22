@@ -731,6 +731,7 @@ erDiagram
         timestamp_with_time_zone forecast_updates_dirty_since "nullable"
         jsonb forecast_update_progress "nullable"
         bigint forecast_incident_revision_id "nullable"
+        timestamp_with_time_zone next_stop_check_at "nullable"
     }
     plants_plantcapacity {
         bigint id PK
@@ -1508,7 +1509,7 @@ erDiagram
         bigint id PK
         integer revision
         jsonb snapshot
-        integer actor_id FK "references auth_user.id"
+        integer actor_id FK "nullable; references auth_user.id"
         bigint incident_id FK "references incidents_plantincident.id"
         timestamp_with_time_zone created_at
     }
@@ -1516,7 +1517,7 @@ erDiagram
         bigint id PK
         timestamp_with_time_zone answered_at
         date answered_on
-        integer actor_id FK "references auth_user.id"
+        integer actor_id FK "nullable; references auth_user.id"
         bigint revision_id FK "references incidents_incidentrevision.id"
     }
     incidents_outagecandidate {
@@ -1601,15 +1602,16 @@ erDiagram
         integer created_by_id FK "references auth_user.id"
         bigint declared_configuration_id FK "references plants_plantconfiguration.id"
         bigint plant_id FK "references plants_plant.id"
-        integer updated_by_id FK "references auth_user.id"
+        integer updated_by_id FK "nullable; references auth_user.id"
         uuid idempotency_key "nullable"
         varchar_20 effect
         smallint_array stations_out
         date expected_return_on "nullable"
+        boolean ended_from_production
     }
-    auth_user ||--o{ incidents_incidentrevision : "actor_id"
+    auth_user |o--o{ incidents_incidentrevision : "actor_id"
     incidents_plantincident ||--o{ incidents_incidentrevision : "incident_id"
-    auth_user ||--o{ incidents_openlossanswer : "actor_id"
+    auth_user |o--o{ incidents_openlossanswer : "actor_id"
     incidents_incidentrevision ||--o{ incidents_openlossanswer : "revision_id"
     incidents_plantincident |o--o{ incidents_outagecandidate : "incident_id"
     plants_plant ||--o{ incidents_outagecandidate : "plant_id"
@@ -1626,7 +1628,7 @@ erDiagram
     auth_user ||--o{ incidents_plantincident : "created_by_id"
     plants_plantconfiguration ||--o{ incidents_plantincident : "declared_configuration_id"
     plants_plant ||--o{ incidents_plantincident : "plant_id"
-    auth_user ||--o{ incidents_plantincident : "updated_by_id"
+    auth_user |o--o{ incidents_plantincident : "updated_by_id"
 ```
 
 ### Constraints and indexes
@@ -1679,6 +1681,7 @@ erDiagram
 - `plantincident_declared_configuration_plant_fk`: `FOREIGN KEY (declared_configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `plantincident_effect_chk`: `CHECK ("effect" IN ('plant_stopped', 'stations_out', 'reduced_capacity', 'unknown'))`
 - `plantincident_effect_shape_chk`: `CHECK ((("effect" = 'stations_out' AND NOT ("stations_out" = '{}'::smallint[]) AND "available_dc_mw" IS NULL) OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" > 0.0 AND "available_dc_mw" IS NOT NULL AND "available_dc_mw" < 'Infinity'::float8 AND "effect" = 'reduced_capacity') OR ("stations_out" = '{}'::smallint[] AND "available_dc_mw" IS NULL AND "effect" IN ('plant_stopped', 'unknown'))))`
+- `plantincident_ended_from_production_chk`: `CHECK ((NOT "ended_from_production" OR ("effect" = 'plant_stopped' AND "ends_at" IS NOT NULL)))`
 - `plantincident_ends_at_chk`: `CHECK (("ends_at" IS NULL OR "ends_at" > ("starts_at")))`
 - `plantincident_expected_return_chk`: `CHECK (("expected_return_on" IS NULL OR ("cancelled_at" IS NULL AND "effect" IN ('stations_out', 'reduced_capacity') AND "ends_at" IS NULL)))`
 - `plantincident_id_plant_uniq`: `UNIQUE ("id", "plant_id")`

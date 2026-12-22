@@ -132,6 +132,16 @@ def test_static_only_runs_every_check_except_pytest(monkeypatch: pytest.MonkeyPa
     assert commands == full_run[:-2]
 
 
+def test_each_checkout_type_checks_with_its_own_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    environments = record_commands(monkeypatch, 4, 8)
+    monkeypatch.setenv("MYPY_CACHE_DIR", "/shared/cache")
+
+    check.main(["--static-only"])
+
+    root = Path(check.__file__).resolve().parents[1]
+    assert {env["MYPY_CACHE_DIR"] for env in environments} == {str(root / ".mypy_cache")}
+
+
 def test_tests_only_compiles_the_catalogs_and_runs_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
     commands = record_runs(monkeypatch, "npm")
     monkeypatch.setenv("GITHUB_ACTIONS", "true")

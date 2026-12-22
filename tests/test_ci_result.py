@@ -25,6 +25,7 @@ BUILDS = (
     "shipped_web",
     "web_production",
 )
+ADDED_BY_THE_QUEUE = ("image_build", "images", "image_checks", "shipped_web")
 MAIN_REF = "refs/heads/main"
 MERGE_REF = "refs/pull/7/merge"
 QUEUE_REF = f"refs/heads/gh-readonly-queue/main/pr-7-{'a' * 40}"
@@ -291,6 +292,18 @@ def test_main_counts_the_jobs_a_proven_push_skipped(capsys: pytest.CaptureFixtur
     )
 
 
+def test_main_counts_the_jobs_a_proven_group_took_from_its_pull_request_run(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    jobs = push_needs(**dict.fromkeys((*ADDED_BY_THE_QUEUE, "sonar"), "success"))
+
+    assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": "merge_group"}) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "All required CI checks passed. Jobs run: 6. "
+        "Jobs verified by the pull request run: 10. Other jobs skipped: 1."
+    )
+
+
 def test_a_non_push_never_uses_proof_to_count_skipped_suites(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -369,11 +382,13 @@ def test_the_aggregate_requires_the_exact_job_list(
         ("python_part", "push", "true", 0),
         ("images", "push", "false", 1),
         ("images", "push", "true", 0),
-        ("images", "merge_group", "true", 1),
+        *((name, "merge_group", "true", 1) for name in ADDED_BY_THE_QUEUE),
+        ("python_part", "merge_group", "false", 1),
         ("same_tree", "pull_request", "false", 1),
         ("same_tree", "push", "false", 0),
         ("same_tree", "merge_group", "false", 0),
-        ("python_part", "merge_group", "true", 1),
+        ("python_part", "merge_group", "true", 0),
+        ("merge_proof", "merge_group", "true", 1),
     ],
 )
 def test_only_the_event_and_proof_allow_a_required_job_to_skip(
@@ -387,7 +402,7 @@ def test_only_the_event_and_proof_allow_a_required_job_to_skip(
 
 
 def merge_group_needs(**results: str) -> dict[str, dict[str, object]]:
-    return needs(**({"merge_proof": "skipped", "same_tree": "skipped"} | results))
+    return needs(**({"same_tree": "skipped"} | results))
 
 
 def proven_merge_group_needs(skipped: str) -> dict[str, dict[str, object]]:
@@ -408,6 +423,13 @@ def not_run(name: str) -> str:
             merge_group_needs(sonar="skipped"), "merge_group", "false", [], id="sonar off"
         ),
         pytest.param(merge_group_needs(), "merge_group", "true", [], id="sonar passed"),
+        pytest.param(
+            merge_group_needs(merge_proof="skipped"),
+            "merge_group",
+            "true",
+            [not_run("merge_proof")],
+            id="first job skipped",
+        ),
         pytest.param(
             merge_group_needs(sonar="skipped"),
             "merge_group",
@@ -446,7 +468,7 @@ def not_run(name: str) -> str:
                 proven_merge_group_needs(name),
                 "merge_group",
                 "false",
-                [not_run(name)],
+                [not_run(name)] if name in ADDED_BY_THE_QUEUE else [],
                 id=f"{name} skipped with a proof",
             )
             for name in (*SUITES, *BUILDS)
@@ -463,7 +485,7 @@ def not_run(name: str) -> str:
         ),
     ],
 )
-def test_a_merge_queue_run_may_skip_only_the_first_job_the_tree_check_and_sonar_while_off(
+def test_a_merge_queue_run_may_skip_only_the_tree_check_proven_jobs_and_sonar_while_off(
     jobs: dict[str, dict[str, object]],
     event: str,
     sonar_enabled: str | None,

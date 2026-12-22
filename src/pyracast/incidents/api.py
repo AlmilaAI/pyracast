@@ -15,7 +15,7 @@ from pyracast.change_requests.queries import OwnPendingOutage, outage_proposal, 
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents import operations
 from pyracast.incidents.models import (
-    PARTIAL_EFFECTS,
+    OPEN_LOSS_EFFECTS,
     IncidentKind,
     IncidentStatus,
     OutageEffect,
@@ -147,6 +147,7 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
             "notes",
             "starts_at",
             "ends_at",
+            "ended_from_production",
             "expected_return_on",
             "effect",
             "stations_out",
@@ -181,7 +182,7 @@ class IncidentListOutput(IncidentOutput):
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_pending_return_request_id(self, obj: PlantIncident) -> int | None:
-        if obj.cancelled_at or obj.ends_at or obj.effect not in PARTIAL_EFFECTS:
+        if obj.cancelled_at or obj.ends_at or obj.effect not in OPEN_LOSS_EFFECTS:
             return None
         return self._pending(obj).latest_return
 
@@ -256,7 +257,7 @@ def current_on_conflict(access: WorkspaceAccess, tenant_id: int) -> AbstractCont
 
 class IncidentListQuery(InputSerializer):
     page = serializers.IntegerField(min_value=1, required=False)
-    scope = serializers.ChoiceField(choices=("all", "open_partial"), default="all")
+    scope = serializers.ChoiceField(choices=("all", "open_loss"), default="all")
 
 
 class IncidentPage(serializers.Serializer[dict[str, Any]]):
@@ -282,9 +283,9 @@ class IncidentsView(ScopedView[PlantIncident]):
         query = IncidentListQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         rows = PlantIncident.objects.filter(plant=plant).order_by("-starts_at", "-id")
-        if query.validated_data["scope"] == "open_partial":
+        if query.validated_data["scope"] == "open_loss":
             rows = rows.filter(
-                cancelled_at__isnull=True, ends_at__isnull=True, effect__in=PARTIAL_EFFECTS
+                cancelled_at__isnull=True, ends_at__isnull=True, effect__in=OPEN_LOSS_EFFECTS
             )
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
         response = self.get_paginated_response(outage_rows(authority, plant, page))

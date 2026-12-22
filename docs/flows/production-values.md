@@ -60,14 +60,14 @@
   mixed statuses fail.
 - Each day uses dated capacity (zero export ceiling stops export imports) and refuses well-covered
   solar days shifted by ≥1 hour. For panels, valid night readings and daytime negatives within 0.5% of
-  ceiling zero; frozen daylight readings become invalid, allowing for clipping.
+  ceiling zero; frozen daylight readings become invalid, allowing for clipping. One held below 0.5% of
+  AC capacity is a standing plant (`standing.py`) and stays valid, unless it lasts a night with
+  over two daylight hours each side (stopped logger).
 - Confirmation names the review version. Each day group rechecks configuration, code run, capacity,
-  readings and hidden protected rows under the coverage rule; chunk mismatches roll back and stop
-  (`revisions_changed`). Progress survives requeues and page close; stopping confirms and keeps saved
-  days.
-- One immutable `ProductionImport` links revisions; equal energy and quality keep source; repeated
-  files replay by plant and digest. Length changes must fully cover displaced entries, pre-meter and
-  provider readings; absent intervals stay gaps and refused rows can leave incomplete hours.
+  readings and hidden protected rows under the coverage rule; mismatches stop (`revisions_changed`).
+  Progress survives requeues; stopping keeps saved days.
+- One `ProductionImport` links revisions; equal values keep source; repeated files replay by digest.
+  Length changes must fully cover displaced entries, pre-meter and provider readings; absent intervals stay gaps and refused rows can leave incomplete hours.
 - Files require one interval length (15, 30 or 60 minutes); incomplete hours contribute nothing to
   totals. Forecasts use complete contiguous valid UTC hours (`complete_utc_hours_v3`).
 

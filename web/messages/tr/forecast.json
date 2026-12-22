@@ -254,6 +254,7 @@
             "unchanged": "Zaten aynı",
             "displaced_typed": "Değişecek elle girilen değerler",
             "displaced_saved": "Değişecek kayıtlı değerler",
+            "standing_still": "Santral dururken okunan değerler",
             "frozen_invalid": "Geçersiz sayılacak değerler",
             "refused": "Reddedilen satırlar",
             "gap_intervals": "Eksik aralıklar"

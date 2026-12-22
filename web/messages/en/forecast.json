@@ -254,6 +254,7 @@
             "unchanged": "Already equal",
             "displaced_typed": "Hand-entered values to replace",
             "displaced_saved": "Saved values to replace",
+            "standing_still": "Values read while the plant stood still",
             "frozen_invalid": "Values to mark invalid",
             "refused": "Refused rows",
             "gap_intervals": "Missing intervals"

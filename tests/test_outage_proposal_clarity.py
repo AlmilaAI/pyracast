@@ -402,7 +402,7 @@ def test_lists_and_conflicts_distinguish_returns_from_edits_and_cancellation(
         ).pk
 
     def markers(general: int, proposed_return: int | None) -> None:
-        for scope in ("all", "open_partial"):
+        for scope in ("all", "open_loss"):
             (row,) = client.get(_outages(case), {"scope": scope}).json()["results"]
             assert row["pending_request_id"] == general
             assert row["pending_return_request_id"] == proposed_return

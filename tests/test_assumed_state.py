@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html import unescape
 from typing import Any, cast
 from uuid import uuid4
@@ -226,6 +226,55 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         for body in (message.body, html.replace("\xa0", " ")):
             assert body.count(prompt) == 1
             assert body.count(f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/") == 1
+
+
+def test_the_mail_asks_whether_an_open_full_stop_still_stands(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    system, plant = read.system, read.plant
+    at = REFERENCE.replace(year=2027, month=1, day=4)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="Transformer",
+        notes="",
+        starts_at=midnight(date(2027, 1, 3)) + timedelta(hours=9, minutes=30),
+        ends_at=None,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    delivery = scheduled(system, at)
+    context = compose(delivery, at).context
+    assert context["open_losses"] == [
+        {
+            "effect": "plant_stopped",
+            "since": "2027-01-03",
+            "since_clock": "09:30",
+            "question": "still_so",
+            "panels_mwp": None,
+            "stations_out_count": None,
+            "expected_return_on": None,
+        }
+    ]
+    for language, prompt in (
+        ("en", "The plant is recorded as stopped since 3 Jan 2027 09:30. Has production resumed?"),
+        (
+            "tr",
+            "Kay\u0131tlara göre santral 3 Ocak 2027 09:30 itibar\u0131yla duruyor. "
+            "Üretim yeniden başlad\u0131 m\u0131?",
+        ),
+    ):
+        delivery.language = language
+        message = render_message(delivery, context, prepared_at=at, stale=False)
+        html = unescape(str(message.alternatives[0][0]))
+        for body in (message.body, html.replace("\xa0", " ")):
+            assert body.count(prompt) == 1
 
 
 def test_one_open_station_loss_dates_the_forecast_and_both_mails(

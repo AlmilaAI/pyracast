@@ -27,6 +27,7 @@ jobs:
       contents: read
       actions: read
       deployments: read
+      pull-requests: read
     outputs:
       authorized: ${{ steps.decision.outputs.authorized }}
       sha: ${{ steps.decision.outputs.sha }}

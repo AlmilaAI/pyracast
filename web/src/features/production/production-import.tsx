@@ -48,6 +48,7 @@ const counts = [
     "unchanged",
     "displaced_typed",
     "displaced_saved",
+    "standing_still",
     "frozen_invalid",
     "refused",
     "gap_intervals",
@@ -69,6 +70,7 @@ type Review = {
     displaced_imported?: number;
     displaced_earlier_entered?: number;
     displaced_meter?: number;
+    standing_still?: number;
     frozen_invalid?: number;
     refused?: number;
     gap_intervals?: number;

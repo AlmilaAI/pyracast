@@ -50,6 +50,13 @@ import {
     type Stale,
 } from "./model";
 import styles from "./outage-editor.module.css";
+import {
+    OutageTimeField,
+    plantInstant,
+    startOfCurrentMinute,
+    type OutageTimeName,
+    type Translate,
+} from "./outage-time";
 import { StaleChanges } from "./stale-changes";
 import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
 
@@ -80,58 +87,6 @@ const EFFECT_LABELS = {
     reduced_capacity: "reducedPanels",
     unknown: "unknownImpact",
 } as const satisfies Record<Effect, string>;
-
-type Translate = ReturnType<typeof useTranslations<"Outages">>;
-// A day field carries the API's name too, so a refusal of `starts_at` or `ends_at` lands on the control shown.
-type OutageTimeName = "starts_at" | "ends_at";
-
-export function startOfCurrentMinute(): number {
-    const millisecondsPerMinute = 60_000;
-    return (
-        Math.floor(Date.now() / millisecondsPerMinute) * millisecondsPerMinute
-    );
-}
-
-function originalInstantName(name: OutageTimeName) {
-    return `${name}_original_instant`;
-}
-
-export function OutageTimeField({
-    label,
-    name,
-    timezone,
-    filledFrom,
-    required,
-    onEdit,
-}: {
-    label: string;
-    name: OutageTimeName;
-    timezone: string;
-    filledFrom: string | number | null | undefined;
-    required?: boolean;
-    onEdit?: (value: string) => void;
-}) {
-    const [original] = useState(() => instant(filledFrom)?.toISOString() ?? "");
-    return (
-        <>
-            <Field
-                label={label}
-                name={name}
-                type="datetime-local"
-                defaultValue={toPlantInput(original, timezone)}
-                required={required}
-                onChange={
-                    onEdit && ((event) => onEdit(event.currentTarget.value))
-                }
-            />
-            <input
-                type="hidden"
-                name={originalInstantName(name)}
-                defaultValue={original}
-            />
-        </>
-    );
-}
 
 export function OutageDayField({
     label,
@@ -168,25 +123,6 @@ export function OutageDayField({
             onChange={onEdit && ((event) => onEdit(event.currentTarget.value))}
         />
     );
-}
-
-export function plantInstant(
-    data: FormData,
-    name: OutageTimeName,
-    timezone: string,
-    t: Translate,
-): string | null {
-    const value = formText(data, name);
-    if (!value) return null;
-    const original = formText(data, originalInstantName(name));
-    const instant =
-        value === toPlantInput(original, timezone)
-            ? original
-            : fromPlantInput(value, timezone);
-    if (!instant) throw new DisplayError(t("nonexistentTime"));
-    if (Date.parse(instant) > Date.now())
-        throw new DisplayError(t("invalidTime"));
-    return instant;
 }
 
 export type Repeats = (change: OutageChange) => boolean;
