@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -1679,10 +1680,11 @@ def test_idle_one_plant_busy_window_cycle_stays_within_statement_budget(
 def test_idle_one_plant_shadow_cycle_stays_within_statement_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.method_forecasts.scheduler import pending_shadow_job_ids
+    from pyracast.method_forecasts import scheduler as method_scheduler
 
     _seed_idle_plant(SHADOW_AT, monkeypatch)
-    assert pending_shadow_job_ids(SHADOW_AT) == []
+    asked = MagicMock(side_effect=live_work_open)
+    monkeypatch.setattr(method_scheduler, "live_work_open", asked)
     broker = StubBroker()
     actors = register_actors(broker)
     per_phase: dict[str, int] = {}
@@ -1692,8 +1694,9 @@ def test_idle_one_plant_shadow_cycle_stays_within_statement_budget(
                 assert not operation().error
             per_phase[name] = len(phase_statements)
     broker.close()
-    assert len(total) <= 149, (len(total), per_phase)
-    assert per_phase["method"] <= 24, per_phase
+    asked.assert_not_called()
+    assert len(total) <= 146, (len(total), per_phase)
+    assert per_phase["method"] <= 12, per_phase
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
