@@ -21,7 +21,6 @@ import {
     type PlantAddress,
     type PlantSection,
 } from "@/lib/routes";
-import { OwnPendingRequests } from "@/features/inbox/operational-inbox";
 import { useShownPlant } from "@/features/saved/saved-figures";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
 import { ViewNav } from "@/ui/action";
@@ -32,12 +31,12 @@ import { PlantUnits } from "@/ui/plant-units";
 import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
+import { onDemandSection } from "./on-demand-section";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
 import { ForecastSection } from "./workspace/forecast-section";
 import { latestPlant } from "./workspace/latest-plant";
 import { usePlantNavigation } from "./workspace/navigation";
-import { SettingsSection } from "./workspace/settings-section";
 
 const PendingPlantSummary = dynamic(() =>
     import("./pending-plant-summary").then(
@@ -45,15 +44,34 @@ const PendingPlantSummary = dynamic(() =>
         sectionUnavailable,
     ),
 );
-const Outages = dynamic(() =>
-    import("./outages").then((module) => module.Outages, sectionUnavailable),
-);
-const ProductionSection = dynamic(() =>
-    import("./workspace/production-section").then(
-        (module) => module.ProductionSection,
+const OwnPendingRequests = dynamic(() =>
+    import("@/features/inbox/operational-inbox").then(
+        (module) => module.OwnPendingRequests,
         sectionUnavailable,
     ),
 );
+const onDemandSections = {
+    outages: onDemandSection(() =>
+        import("./outages").then((module) => module.Outages),
+    ),
+    production: onDemandSection(() =>
+        import("./workspace/production-section").then(
+            (module) => module.ProductionSection,
+        ),
+    ),
+    settings: onDemandSection(() =>
+        import("./workspace/settings-section").then(
+            (module) => module.SettingsSection,
+        ),
+    ),
+};
+const Outages = onDemandSections.outages.Section;
+const ProductionSection = onDemandSections.production.Section;
+const SettingsSection = onDemandSections.settings.Section;
+
+export function prepareSection(section: PlantSection) {
+    if (section !== "forecast") onDemandSections[section].prepare();
+}
 
 function subscribeConnection(change: () => void) {
     window.addEventListener("online", change);
@@ -181,10 +199,12 @@ export function PlantWorkspace({
                     {t("allPlants")}
                 </button>
                 {propose && (tab === "production" || tab === "outages") && (
-                    <OwnPendingRequests
-                        tenantId={tenantId}
-                        plantId={currentId}
-                    />
+                    <Suspense fallback={null}>
+                        <OwnPendingRequests
+                            tenantId={tenantId}
+                            plantId={currentId}
+                        />
+                    </Suspense>
                 )}
                 <div className="page-heading plant-identity">
                     <div>
@@ -217,6 +237,7 @@ export function PlantWorkspace({
                     ])}
                     current={tab}
                     onSelect={selectTab}
+                    onApproach={prepareSection}
                 />
                 <ShownDays value={setComparisonDays}>
                     <Suspense

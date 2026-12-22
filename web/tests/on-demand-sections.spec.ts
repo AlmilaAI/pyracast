@@ -163,6 +163,13 @@ const sections = [
         shown: (page: Page) =>
             page.getByRole("button", { name: "Report outage", exact: true }),
     },
+    {
+        name: "plant settings",
+        before: [],
+        open: "Settings",
+        shown: (page: Page) =>
+            page.getByRole("navigation", { name: "Plant settings" }),
+    },
 ];
 
 for (const section of sections) {
@@ -193,6 +200,22 @@ for (const section of sections) {
         expect(again).toEqual([]);
     });
 }
+
+test("a section's code is fetched when its tab is approached, and never without a connection", async ({
+    page,
+    context,
+}) => {
+    await openForecast(page);
+    const requested = scriptRequests(page);
+    await context.setOffline(true);
+    await tab(page, "Settings").hover();
+    await tab(page, "Outages").hover();
+    expect(requested).toEqual([]);
+    await context.setOffline(false);
+    await tab(page, "Settings").focus();
+    await expect.poll(() => requested.length).toBeGreaterThan(0);
+    await expect(tab(page, "Forecast")).toHaveAttribute("aria-current", "page");
+});
 
 test("a section whose code cannot be loaded shows the page error and loads it on retry", async ({
     page,

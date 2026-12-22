@@ -44,16 +44,23 @@ import {
     useSavedFigures,
     useShownWorkspace,
 } from "@/features/saved/saved-figures";
+import { LaunchCard } from "@/features/session/app-root";
 import { ReleaseNotice } from "@/features/session/release-notice";
 import { ReplaceDocument } from "@/features/session/replace-document";
 import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
-import { SupportWorkspace } from "./support-workspace";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
 import type { PaginatedTenantList } from "./workspace-opening";
 
 const NewWorkspaceDialog = dynamic(() =>
     import("./new-workspace-dialog").then(
         (module) => module.NewWorkspaceDialog,
+        sectionUnavailable,
+    ),
+);
+
+const SupportWorkspace = dynamic(() =>
+    import("./support-workspace").then(
+        (module) => module.SupportWorkspace,
         sectionUnavailable,
     ),
 );
@@ -118,15 +125,17 @@ export function WorkspaceShell({
             session?.support?.visit_id === supportVisit.visit_id &&
             session.support.editing;
         return (
-            <SupportWorkspace visit={supportVisit}>
-                <Shell
-                    tenantId={supportVisit.tenant_id}
-                    visit
-                    visitEditing={visitEditing}
-                >
-                    {children}
-                </Shell>
-            </SupportWorkspace>
+            <Suspense fallback={<LaunchCard />}>
+                <SupportWorkspace visit={supportVisit}>
+                    <Shell
+                        tenantId={supportVisit.tenant_id}
+                        visit
+                        visitEditing={visitEditing}
+                    >
+                        {children}
+                    </Shell>
+                </SupportWorkspace>
+            </Suspense>
         );
     }
     if (

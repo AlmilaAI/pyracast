@@ -44,13 +44,8 @@ import { CapacityList } from "./capacity-list";
 import { stationsHoldAc } from "./capacity-rows";
 import { ParameterConflict } from "./parameter-conflict";
 import { conflictDraft, loadedDraft } from "./parameters-draft";
+import { PlantCode } from "./plant-code";
 
-const PlantCode = dynamic(() =>
-    import("./plant-code").then(
-        (module) => module.PlantCode,
-        sectionUnavailable,
-    ),
-);
 const RegimeSection = dynamic(() =>
     import("./regime-section").then(
         (module) => module.RegimeSection,
