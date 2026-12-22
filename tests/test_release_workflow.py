@@ -3200,7 +3200,7 @@ def test_the_merge_proof_collector_reads_every_merge_queue_run_of_the_commit() -
         "if (context.eventName === 'pull_request') { proof.runs.push({ "
         "...await runById(github, repository, context.runId), "
         "pull_request: await pullRequestOnThisTree(github, repository, context), }); "
-        "return proof; }"
+        "return proof; } proof.landings = "
     ) in script
     assert (
         "github.rest.actions.listArtifactsForRepo, { ...repository, "
