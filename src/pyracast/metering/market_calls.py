@@ -17,6 +17,7 @@ class MarketCall(models.TextChoices):
     SETTLEMENT_DIRECTORY = "settlement_directory", "Settlement directory"
     REALTIME_GENERATION = "realtime_generation", "Realtime generation"
     SETTLEMENT_INJECTION = "settlement_injection", "Settlement injection"
+    DAY_AHEAD_PRICE = "day_ahead_price", "Day-ahead price"
 
 
 class OfficialScheduleCall(models.TextChoices):

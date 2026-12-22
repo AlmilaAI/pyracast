@@ -18,7 +18,7 @@ export default defineConfig({
     fullyParallel: true,
     forbidOnly: !!process.env.CI,
     retries: process.env.CI ? 2 : 0,
-    // A run of main accepts a pass on the retry: the pull request run already fails such a case.
+    // A merge queue or main run accepts a pass on the retry: the pull request run already fails such a case.
     failOnFlakyTests:
         !!process.env.CI && !process.env.PLAYWRIGHT_ACCEPT_PASS_ON_RETRY,
     globalTimeout: 28 * 60_000,

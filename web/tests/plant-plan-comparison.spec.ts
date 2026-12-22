@@ -479,7 +479,7 @@ for (const language of ["en", "tr"] as const) {
         // Coverage line includes partial days + Provisional suffix, and list omits redundant row tags.
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr
-                ? "1/2 gün · 5 saat · Geçici"
+                ? "2 günden 1 gün · 5 saat · Geçici"
                 : "1 of 2 days · 5 hours · Provisional",
         );
         await expect(
@@ -554,6 +554,148 @@ for (const language of ["en", "tr"] as const) {
         await expect(cells.nth(0)).toHaveText(tr ? "10,000" : "10.000");
         await expect(cells.nth(1)).toContainText("—");
         await expect(cells.nth(2)).toHaveText(tr ? "12,270" : "12.270");
+    });
+
+    test(`plan matching compared or other forecast shows note, shared day card row, and day-list badge in ${language}`, async ({
+        page,
+    }) => {
+        const sameComparedDay = {
+            ...scoredPlanDay,
+            date,
+            provisional_production: "none" as const,
+            compared_intervals: 4,
+            forecast_error_total_mwh: 8.04,
+            forecast_error_average_mwh: 2.01,
+            plan_error_total_mwh: 8.0,
+            plan_error_average_mwh: 2.0,
+            lower_error: null,
+            plan_matches_forecast: {
+                kind: "compared" as const,
+                forecast_time: null,
+            },
+            hours: [
+                comparisonHour(date, 9, 12.01, 10, {
+                    planned: 12.0,
+                    lowerError: null,
+                }),
+                comparisonHour(date, 10, 14.01, 12, {
+                    planned: 14.0,
+                    lowerError: null,
+                }),
+                comparisonHour(date, 11, 16.01, 14, {
+                    planned: 16.0,
+                    lowerError: null,
+                }),
+                comparisonHour(date, 12, 18.01, 16, {
+                    planned: 18.0,
+                    lowerError: null,
+                }),
+            ],
+        };
+        const sameOtherDay = {
+            ...scoredPlanDay,
+            date: previousDate,
+            provisional_production: "none" as const,
+            compared_intervals: 4,
+            forecast_error_total_mwh: 4.0,
+            forecast_error_average_mwh: 1.0,
+            plan_error_total_mwh: 8.0,
+            plan_error_average_mwh: 2.0,
+            lower_error: "forecast" as const,
+            plan_matches_forecast: {
+                kind: "other" as const,
+                forecast_time: "09:50",
+            },
+            hours: [
+                comparisonHour(previousDate, 9, 11, 10, {
+                    planned: 12,
+                    lowerError: "forecast",
+                }),
+                comparisonHour(previousDate, 10, 13, 12, {
+                    planned: 14,
+                    lowerError: "forecast",
+                }),
+                comparisonHour(previousDate, 11, 15, 14, {
+                    planned: 16,
+                    lowerError: "forecast",
+                }),
+                comparisonHour(previousDate, 12, 17, 16, {
+                    planned: 18,
+                    lowerError: "forecast",
+                }),
+            ],
+        };
+        await mockHourlyComparison(page, language, "admin", () => ({
+            ...hourlyComparison(),
+            start_date: previousDate,
+            end_date: date,
+            requested_days: 2,
+            compared_days: 2,
+            compared_intervals: 8,
+            plan_state: "paired" as const,
+            all_provisional: false,
+            forecast_error_total_mwh: 12.04,
+            forecast_error_average_mwh: 1.51,
+            forecast_error_share: null,
+            plan_error_total_mwh: 16.0,
+            plan_error_average_mwh: 2.0,
+            lower_error: "forecast" as const,
+            days: [sameOtherDay, sameComparedDay],
+        }));
+        await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+        await page.setViewportSize({ width: 1280, height: 844 });
+        await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
+
+        // Range card stays standard two-row card with no percentage and no added count.
+        const rangeCard = page.locator(
+            ".comparison-range-overview .comparison-error-card",
+        );
+        await expect(rangeCard.locator("tbody tr")).toHaveCount(2);
+        await expect(
+            page.locator(".comparison-range-overview"),
+        ).not.toContainText("%");
+
+        // Both days carry muted Same/Aynı under their dates in the day list.
+        const sameWord = tr ? "Aynı" : "Same";
+        const listRows = page.locator(".comparison-list-table tbody tr");
+        await expect(listRows.nth(0).locator("th .fine")).toHaveText(sameWord);
+        await expect(listRows.nth(1).locator("th .fine")).toHaveText(sameWord);
+        // Compared-match day has no bold highlight in list, day card or hourly table.
+        await expect(listRows.nth(0).locator("strong")).toHaveCount(0);
+        const dayCard = page.locator(".comparison-day .comparison-error-card");
+        await expect(dayCard.locator("tbody tr")).toHaveCount(1);
+        await expect(dayCard.locator("tbody tr th")).toHaveText(
+            tr ? "Pyracast ve KGÜP" : "Pyracast and plan",
+        );
+        await expect(
+            page.locator(".comparison-day .comparison-lower-error"),
+        ).toHaveCount(0);
+        await expect(page.locator(".comparison-plan-match")).toHaveText(
+            tr
+                ? "KGÜP, Pyracast tahminiyle aynı."
+                : "The plan is the same as the Pyracast forecast.",
+        );
+        await expect(page.locator(".comparison-hours strong")).toHaveCount(0);
+
+        // Switching to the other-forecast-match day shows the 09:50 line and keeps 2-row card + highlights.
+        await listRows.nth(1).getByRole("button").click();
+        await expect(dayCard.locator("tbody tr")).toHaveCount(2);
+        await expect(dayCard.locator("tbody tr").nth(0)).toHaveClass(
+            /comparison-lower-error/,
+        );
+        await expect(page.locator(".comparison-plan-match")).toHaveText(
+            tr
+                ? "KGÜP, 09:50 tahminimizle aynı."
+                : "The plan is the same as our 09:50 forecast.",
+        );
+        await expect(
+            page
+                .locator(".comparison-hours tbody tr")
+                .first()
+                .locator("strong"),
+        ).toHaveCount(1);
+        await checkWidths(page, [390, 1280]);
+        expect(await accessibilityViolations(page)).toEqual([]);
     });
 }
 

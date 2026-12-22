@@ -20,4 +20,22 @@ const runArtifacts = async (github, repository, run) => (await github.paginate(g
   head_sha: artifact.workflow_run?.head_sha ?? null, created_at: artifact.created_at,
 }));
 
-module.exports = { describeRun, attemptJobs, runArtifacts };
+const earlierAttempts = async (github, repository, run) => {
+  const attempts = [];
+  for (let attempt = 1; attempt < run.run_attempt; attempt += 1) {
+    const { data } = await github.rest.actions.getWorkflowRunAttempt({
+      ...repository, run_id: run.id, attempt_number: attempt,
+    });
+    attempts.push({ attempt, run_started_at: data.run_started_at });
+  }
+  return attempts;
+};
+
+const runFacts = async (github, repository, run) => ({
+  run: describeRun(run),
+  jobs: await attemptJobs(github, repository, run),
+  artifacts: await runArtifacts(github, repository, run),
+  earlier_attempts: await earlierAttempts(github, repository, run),
+});
+
+module.exports = { runFacts };

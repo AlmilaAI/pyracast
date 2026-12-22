@@ -2945,6 +2945,8 @@ export interface components {
             /** Format: double */
             forecast_error_average_mwh: number | null;
             /** Format: double */
+            forecast_error_share: number | null;
+            /** Format: double */
             plan_error_total_mwh: number | null;
             /** Format: double */
             plan_error_average_mwh: number | null;
@@ -2954,6 +2956,8 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            plan_matches_forecast:
+                components["schemas"]["PlanForecastMatchOutput"] | null;
             hours: components["schemas"]["PerformanceHour"][];
         };
         /**
@@ -3027,6 +3031,8 @@ export interface components {
             /** Format: double */
             forecast_error_average_mwh: number | null;
             /** Format: double */
+            forecast_error_share: number | null;
+            /** Format: double */
             plan_error_total_mwh: number | null;
             /** Format: double */
             plan_error_average_mwh: number | null;
@@ -3053,6 +3059,16 @@ export interface components {
          * @enum {string}
          */
         PlanComparisonStateEnum: "none" | "paired" | "missing" | "late";
+        PlanForecastMatchOutput: {
+            kind: components["schemas"]["PlanForecastMatchOutputKindEnum"];
+            forecast_time: string | null;
+        };
+        /**
+         * @description * `compared` - compared
+         *     * `other` - other
+         * @enum {string}
+         */
+        PlanForecastMatchOutputKindEnum: "compared" | "other";
         PlantCodeConflict: {
             code: components["schemas"]["ErrorCode"];
             message: string;

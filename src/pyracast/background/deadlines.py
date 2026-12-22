@@ -68,6 +68,7 @@ ACTORS: dict[str, ActorBound] = {
     "evaluate_outage_shadow": ActorBound(LEASE, TIME_LIMIT),
     "acquire_meter_period": ActorBound(LEASE, TIME_LIMIT),
     "refresh_market_directory": ActorBound(LEASE, TIME_LIMIT),
+    "collect_market_price": ActorBound(LEASE, TIME_LIMIT),
     "collect_epias": ActorBound(LEASE, TIME_LIMIT),
     "collect_official_publication": ActorBound(LEASE, TIME_LIMIT),
     "collect_first_kgup": ActorBound(LEASE, TIME_LIMIT),

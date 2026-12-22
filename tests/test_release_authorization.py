@@ -37,11 +37,17 @@ BEFORE_RUN = "2026-11-21T04:00:00Z"
 AFTER_START = "2026-11-21T05:10:00Z"
 SECOND_LATER = "2026-11-21T05:10:01Z"
 RERUN_STARTED = "2026-11-21T05:20:00Z"
-IMAGE_JOB = "Deployment checks"
+IMAGE_JOB = "Production images"
 FIRST_ATTEMPT_STARTED = "2026-11-21T04:10:00Z"
-UNBOUND_IMAGES = "Deployment checks job of that attempt"
+UNBOUND_IMAGES = "Production images job of that attempt"
 CLOSING_JOBS = ("Python coverage", "Web coverage")
-INDEPENDENT_CHECKS = ("Static checks", "Browser scenarios")
+INDEPENDENT_CHECKS = (
+    "Static checks",
+    "Browser scenarios",
+    "Deployment checks",
+    "Web production build",
+    "Dependency audit",
+)
 TREE_CHECK = "Check each tree once"
 SUITES = (*CLOSING_JOBS, "Scientific libraries", *INDEPENDENT_CHECKS)
 IMAGE_BUILDS = {
@@ -226,8 +232,6 @@ def test_a_later_ci_attempt_leaves_the_images_of_the_authorizing_attempt_in_plac
         (images(2, created_at="2026-11-21T05:00:59Z"), run_jobs()),
         (images(2, created_at="2026-11-21T05:09:01Z"), run_jobs()),
         (images(2, created_at=None), run_jobs()),
-        (images(2), [job for job in run_jobs() if job["name"] != IMAGE_JOB]),
-        (images(2), [*run_jobs(), image_job(2)]),
         (images(2), [*run_jobs()[:1], image_job(2, completed_at=None), *run_jobs()[2:]]),
     ],
     ids=[
@@ -237,8 +241,6 @@ def test_a_later_ci_attempt_leaves_the_images_of_the_authorizing_attempt_in_plac
         "uploaded before the image job started",
         "uploaded after the image job ended",
         "no upload time",
-        "no image job",
-        "two image jobs",
         "image job without an end",
     ],
 )
@@ -341,6 +343,10 @@ def test_the_cleanup_keeps_later_attempts_and_other_commits_and_removes_the_sele
     [
         [],
         [images(2, expired=True)],
+        [images(2, expired=None)],
+        [images(2, 0)],
+        [images(2, id=True)],
+        [images(2, id="91")],
         [images(1, 90), images(2, expired=True)],
         [images(2, head_sha=OLDER)],
         [images(1, 90), images(2, head_sha=OLDER)],
@@ -492,12 +498,11 @@ LANDING = 7001
 PROVING_JOBS = (
     IMAGE_JOB,
     *SUITES,
-    "Web production build",
-    "Dependency audit",
     SONAR,
     "CI result",
 )
 PRODUCT_PATHS = ["src/pyracast/views.py", "docs/DEPLOYMENT.md"]
+QUEUE_IMAGES = images(1, 61, created_at=QUEUE_JOBS_ENDED)
 NO_QUEUE_RUN = f"No merge queue run of this repository tested {MAIN}"
 
 
@@ -546,7 +551,8 @@ def queue_run(
             **changes,
         },
         "jobs": queue_jobs() if jobs is None else jobs,
-        "artifacts": [],
+        "artifacts": [QUEUE_IMAGES],
+        "earlier_attempts": [],
     }
 
 
@@ -989,23 +995,77 @@ def test_an_api_failure_or_malformed_facts_are_no_proof(value: object, reason: s
 
 
 def skipped_suites(**changes: str | None) -> list[dict[str, Any]]:
-    conclusions = dict.fromkeys(SUITES, "skipped") | changes
+    conclusions = dict.fromkeys((IMAGE_JOB, *SUITES), "skipped") | changes
     return [
-        image_job(2),
         {"name": "CI result", "conclusion": "success"},
         *({"name": name, "conclusion": conclusion} for name, conclusion in conclusions.items()),
     ]
 
 
 def proven_run(proof: object = None, **changes: Any) -> dict[str, Any]:
-    value = facts(**({"jobs": skipped_suites()} | changes))
+    value = facts(**({"jobs": skipped_suites(), "artifacts": []} | changes))
     value["proof"] = queue_facts() if proof is None else proof
     value.setdefault("landed", list(PRODUCT_PATHS))
     return value
 
 
-def test_main_releases_a_run_whose_skipped_suites_a_merge_queue_run_proved() -> None:
-    assert decide(proven_run()) == authorized(proof=Proof(6001))
+RELEASED_FROM_THE_QUEUE = authorized(
+    ci_run_id=6001,
+    ci_run_attempt=1,
+    artifact_id=61,
+    ci_started_at=QUEUE_RUN_CREATED,
+    proof=Proof(6001),
+)
+
+
+def test_main_releases_the_images_of_the_merge_queue_run_that_proved_its_skipped_jobs() -> None:
+    assert decide(proven_run()) == RELEASED_FROM_THE_QUEUE
+
+
+def test_a_commit_released_from_the_images_of_its_merge_queue_run_is_not_released_again() -> None:
+    decision = decide(proven_run(deployments=[deployment()]))
+
+    assert decision == Superseded(f"{MAIN} is already released from the images of CI run 6001.")
+
+
+def test_a_rerun_merge_queue_run_releases_the_images_of_the_attempt_that_built_them() -> None:
+    kept = queue_run(
+        jobs=partial_rerun_jobs(QUEUE_JOBS_ENDED),
+        run_attempt=2,
+        run_started_at="2026-11-21T04:40:00Z",
+    ) | {
+        "artifacts": [images(1, 61, created_at="2026-11-21T04:34:00Z")],
+        "earlier_attempts": [{"attempt": 1, "run_started_at": QUEUE_RUN_CREATED}],
+    }
+
+    assert decide(proven_run(proof=queue_facts(runs=[kept]))) == RELEASED_FROM_THE_QUEUE
+
+
+UNUSABLE_QUEUE_IMAGES = [
+    pytest.param([], "Run CI again", id="removed after their release"),
+    pytest.param([QUEUE_IMAGES | {"expired": True}], "Run CI again", id="expired"),
+    pytest.param([QUEUE_IMAGES | {"head_sha": OTHER}], "Run CI again", id="another commit"),
+    pytest.param(
+        [QUEUE_IMAGES | {"name": f"release-images-{OTHER}-1"}],
+        "Run CI again",
+        id="named for another commit",
+    ),
+    pytest.param(
+        [QUEUE_IMAGES | {"created_at": "2026-11-21T04:51:00Z"}],
+        UNBOUND_IMAGES,
+        id="uploaded outside the image job",
+    ),
+]
+
+
+@pytest.mark.parametrize(("artifacts", "reason"), UNUSABLE_QUEUE_IMAGES)
+def test_main_never_releases_unusable_images_of_its_merge_queue_run(
+    artifacts: list[dict[str, Any]], reason: str
+) -> None:
+    run = queue_run() | {"artifacts": artifacts}
+
+    with pytest.raises(RefusedError, match=reason):
+        decide(proven_run(proof=queue_facts(runs=[run])))
 
 
 @pytest.mark.parametrize("extra", CLOSING_JOBS)
@@ -1075,7 +1135,7 @@ def test_a_run_of_main_that_skipped_suites_without_a_proof_is_refused(
 def test_one_skipped_suite_also_needs_the_proof() -> None:
     one = proven_run(jobs=skipped_suites(**dict.fromkeys(SUITES[1:], "success")))
 
-    assert decide(one) == authorized(proof=Proof(6001))
+    assert decide(one) == RELEASED_FROM_THE_QUEUE
     one["proof"] = None
     with pytest.raises(RefusedError, match="no merge queue run proved"):
         decide(one)
@@ -1088,10 +1148,21 @@ def test_one_skipped_suite_also_needs_the_proof() -> None:
         skipped_suites(**{SUITES[1]: "cancelled"}),
         skipped_suites(**{SUITES[2]: None}),
         [job for job in skipped_suites() if job["name"] != SUITES[0]],
+        [job for job in run_jobs() if job["name"] != IMAGE_JOB],
+        [*run_jobs(), image_job(2)],
         [*skipped_suites(), {"name": SUITES[0], "conclusion": "skipped"}],
         [*run_jobs(), {"name": SUITES[2], "conclusion": "success"}],
     ],
-    ids=["failed", "cancelled", "running", "missing", "twice skipped", "twice passed"],
+    ids=[
+        "failed",
+        "cancelled",
+        "running",
+        "missing",
+        "no image job",
+        "two image jobs",
+        "twice skipped",
+        "twice passed",
+    ],
 )
 def test_a_run_of_main_must_end_each_suite_once_by_passing_or_skipping(
     jobs: list[dict[str, Any]],
@@ -1161,7 +1232,7 @@ def test_main_writes_the_authorized_release_for_the_next_jobs(tmp_path: Path) ->
         "artifact_id": "91",
         "ci_started_at": STARTED,
     }
-    assert summary == f"Authorized main commit {MAIN} using CI run 7001.\n"
+    assert summary == f"Authorized main commit {MAIN} with image artifact 91 of CI run 7001.\n"
 
 
 def test_running_the_release_authorization_script_returns_the_gate_exit_code(
@@ -1327,7 +1398,9 @@ def landing_facts(sha: str, *bases: str) -> dict[str, Any]:
         {"id": 6990 + index, "head_sha": base, "created_at": BEFORE_RUN}
         for index, base in enumerate(bases)
     ]
-    return queue_facts(sha=sha, runs=[queue_run(head_sha=sha)], main_runs=main_runs)
+    built = QUEUE_IMAGES | {"name": f"release-images-{sha}-1", "head_sha": sha}
+    run = queue_run(head_sha=sha) | {"artifacts": [built]}
+    return queue_facts(sha=sha, runs=[run], main_runs=main_runs)
 
 
 @pytest.mark.parametrize(
@@ -1396,7 +1469,7 @@ def released_from(repository: Path) -> dict[str, Any]:
     head, proof = landing_from(repository)
     value = facts(jobs=skipped_suites(), event_sha=head, main_sha=head, proof=proof)
     value["run"]["head_sha"] = head
-    value["artifacts"] = [{**images(2, 91), "name": f"release-images-{head}-2", "head_sha": head}]
+    value["artifacts"] = []
     return value
 
 
@@ -1407,10 +1480,18 @@ def test_main_releases_a_run_whose_skipped_suites_its_merge_queue_run_passed(
 
     status, outputs, summary = run_main(tmp_path, value, repository)
 
-    assert (status, outputs["authorized"], outputs["ci_run_attempt"]) == (0, "true", "2")
+    assert status == 0
+    assert outputs == {
+        "authorized": "true",
+        "sha": value["main_sha"],
+        "ci_run_id": "6001",
+        "ci_run_attempt": "1",
+        "artifact_id": "61",
+        "ci_started_at": QUEUE_RUN_CREATED,
+    }
     assert summary == (
-        f"Authorized main commit {value['main_sha']} using CI run 7001; merge queue run 6001 "
-        "passed the jobs it skipped on this commit.\n"
+        f"Authorized main commit {value['main_sha']} with image artifact 61 of CI run 6001, "
+        "the merge queue run that passed the jobs main skipped on this commit.\n"
     )
 
 
@@ -1438,7 +1519,6 @@ def test_main_refuses_a_run_whose_landing_gained_a_pipeline_change(
     head = commit(repository, "src/c.py", date=STARTED)
     value.update(event_sha=head, main_sha=head)
     value["run"]["head_sha"] = head
-    value["artifacts"][0] |= {"name": f"release-images-{head}-2", "head_sha": head}
     value["proof"] = landing_facts(head, base)
 
     status, outputs, summary = run_main(tmp_path, value, repository)
@@ -1461,9 +1541,34 @@ def test_the_first_job_of_a_push_proves_a_commit_its_merge_queue_run_passed(
 
     assert (status, outputs) == (0, {"proven": "true"})
     assert summary == (
-        "Merge queue run 6001 passed every job on this commit; Browser scenarios, "
-        "Python coverage, Scientific libraries, Static checks, Web coverage are not run again.\n"
+        "Merge queue run 6001 passed every job on this commit; none of them runs again. "
+        "Release deploys image artifact 61 of that run.\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"expired": True}, "Run CI again to produce an unexpired image artifact"),
+        ({"expired": None}, "Run CI again to produce an unexpired image artifact"),
+        ({"id": 0}, "Run CI again to produce an unexpired image artifact"),
+        ({"created_at": "2026-11-21T04:51:00Z"}, UNBOUND_IMAGES),
+    ],
+    ids=["expired", "unknown expiry", "no usable id", "uploaded outside the image job"],
+)
+def test_the_first_job_of_a_push_runs_every_job_when_no_image_can_be_reused(
+    tmp_path: Path, repository: Path, change: dict[str, Any], reason: str
+) -> None:
+    head, proof = landing_from(repository)
+    proof["runs"][0]["artifacts"][0] |= change
+
+    status, outputs, summary = run_command(
+        tmp_path, "prove", str(write_proof(tmp_path, proof)), root=repository, sha=head
+    )
+
+    assert (status, outputs) == (0, {"proven": "false"})
+    assert summary.startswith("Every job runs: Merge queue run 6001 left no images to release: ")
+    assert reason in summary
 
 
 @pytest.mark.parametrize(

@@ -83,13 +83,9 @@ def dockerfile_stages(path: Path) -> list[list[str]]:
 
 
 def image_dockerfiles() -> list[Path]:
-    builds = [
-        step["with"]
-        for step in ci_jobs()["deployment"]["steps"]
-        if step.get("uses", "").startswith("docker/build-push-action@")
-    ]
-    assert builds
-    return [ROOT / build.get("file", f"{build['context']}/Dockerfile") for build in builds]
+    images = ci_jobs()["image_build"]["strategy"]["matrix"]["include"]
+    assert images
+    return [ROOT / image["context"] / "Dockerfile" for image in images]
 
 
 def test_every_django_image_compiles_the_catalogs_before_installing_the_project() -> None:

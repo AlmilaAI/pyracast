@@ -64,6 +64,7 @@ from tests.support.job_states import (
     complete_meter_requirement,
     fail_meter_requirements,
 )
+from tests.support.market_prices import leave_out_prices
 from tests.support.meter_acquisition import install_store
 from tests.support.meter_periods import collected, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, FixtureClient, connect
@@ -110,6 +111,7 @@ class DispatchCycle:
 def cycle(monkeypatch: pytest.MonkeyPatch) -> DispatchCycle:
     broker = StubBroker()
     install_store(monkeypatch)
+    leave_out_prices(monkeypatch)
     value = DispatchCycle(NOW, broker, register_actors(broker))
     monkeypatch.setattr(timezone, "now", lambda: value.now)
     monkeypatch.setattr(

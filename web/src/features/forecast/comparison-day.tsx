@@ -70,7 +70,7 @@ export function ComparisonDay({
                                 aria-label={t("previous_day")}
                                 onClick={() => navigation.step(1)}
                             >
-                                ←
+                                ‹
                             </button>
                         )}
                         {navigation.next && (
@@ -81,7 +81,7 @@ export function ComparisonDay({
                                 aria-label={t("next_day")}
                                 onClick={() => navigation.step(-1)}
                             >
-                                →
+                                ›
                             </button>
                         )}
                     </div>
@@ -110,12 +110,10 @@ export function ComparisonDay({
                 <ErrorCard
                     headingLevel={headingLevel}
                     intervalMinutes={intervalMinutes}
-                    planState={day.plan_state}
-                    forecastTotal={day.forecast_error_total_mwh}
-                    forecastAverage={day.forecast_error_average_mwh}
-                    planTotal={day.plan_error_total_mwh}
-                    planAverage={day.plan_error_average_mwh}
-                    lowerError={day.lower_error}
+                    source={day}
+                    sameAsCompared={
+                        day.plan_matches_forecast?.kind === "compared"
+                    }
                 />
             )}
             {day.hours.length > 0 && (

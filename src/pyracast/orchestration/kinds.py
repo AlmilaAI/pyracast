@@ -9,7 +9,8 @@ from pyracast.forecasts.revalidation import deliver_revalidation
 from pyracast.forecasts.runtime import deliver
 from pyracast.metering.acquisition import acquire_meter_period
 from pyracast.metering.market_directory import deliver_market_directory
-from pyracast.metering.market_priority import DIRECTORY, ExtraLiveDue
+from pyracast.metering.market_prices import deliver_market_price
+from pyracast.metering.market_priority import DIRECTORY, PRICE, ExtraLiveDue
 from pyracast.metering.official_publication_runtime import deliver_official_publication
 from pyracast.metering.official_schedule_discovery import (
     DISCOVERY_ACTOR,
@@ -83,6 +84,12 @@ MARKET_DIRECTORY = JobKind(
     partial(deliver_market_directory, extra_live_due=morning_opportunity_open),
     priority=10,
 )
+MARKET_PRICE = JobKind(
+    PRICE,
+    METERING.queue,
+    partial(deliver_market_price, extra_live_due=morning_opportunity_open),
+    priority=10,
+)
 OFFICIAL_PUBLICATION = JobKind(
     "collect_official_publication",
     METERING.queue,
@@ -135,6 +142,7 @@ MARKET_KINDS = (
     OFFICIAL_SCHEDULE,
     OFFICIAL_PUBLICATION,
     OFFICIAL_SCHEDULE_DISCOVERY,
+    MARKET_PRICE,
 )
 KINDS = (
     COLLECTION,
@@ -169,6 +177,7 @@ def _market_deliver(extra_live_due: ExtraLiveDue) -> dict[str, Callable[[int], N
             acquire_meter_period, admit=admit_production, extra_live_due=extra_live_due
         ),
         MARKET_DIRECTORY.actor: partial(deliver_market_directory, extra_live_due=extra_live_due),
+        MARKET_PRICE.actor: partial(deliver_market_price, extra_live_due=extra_live_due),
         OFFICIAL_PUBLICATION.actor: partial(
             deliver_official_publication, extra_live_due=extra_live_due
         ),

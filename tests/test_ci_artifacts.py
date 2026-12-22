@@ -57,6 +57,27 @@ def upload_behind(producer: dict[str, Any], key: str) -> dict[str, Any]:
     return upload
 
 
+def matrix_uploads_behind(producer: dict[str, Any], keys: list[str]) -> None:
+    (handed,) = [candidate for candidate in producer["steps"] if uses(candidate, UPLOAD)]
+    made = step(producer, "Name the archive and the digest this job made")
+    legs = [leg["image"] for leg in producer["strategy"]["matrix"]["include"]]
+
+    assert keys == legs
+    assert producer["outputs"] == {
+        key: f"${{{{ steps.{made['id']}.outputs.{key} }}}}"
+        for leg in legs
+        for key in (leg, f"{leg}-digest")
+    }
+    assert made["env"] == {
+        "IMAGE": "${{ matrix.image }}",
+        "ARTIFACT": f"${{{{ steps.{handed['id']}.outputs.artifact-id }}}}",
+        "DIGEST": "${{ steps.build.outputs.digest }}",
+    }
+    assert made["run"] == (
+        """printf '%s\\n' "$IMAGE=$ARTIFACT" "$IMAGE-digest=$DIGEST" >> "$GITHUB_OUTPUT\""""
+    )
+
+
 def outputs_read_by_downloads() -> set[tuple[str, str]]:
     read: set[tuple[str, str]] = set()
     for job in ci_jobs().values():
@@ -80,7 +101,12 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
                     for value in producer.get("outputs", {}).values()
                 ), name
         elif name.startswith("release-images-"):
-            assert (source, identifier) == ("ci.yml", "deployment")
+            assert (source, identifier) == ("ci.yml", "images")
+            assert (identifier, "artifact") in read
+        elif name.startswith("production-image-"):
+            assert (source, identifier) == ("ci.yml", "image_build")
+            legs = ci_jobs()[identifier]["strategy"]["matrix"]["include"]
+            assert {(identifier, leg["image"]) for leg in legs} <= read
         elif name.startswith("ci-tree-"):
             assert (source, identifier) == ("ci.yml", "same_tree")
             assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
@@ -106,7 +132,7 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
     jobs = ci_jobs()
     consumers = {identifier: job for identifier, job in jobs.items() if downloads(job)}
 
-    assert set(consumers) == {"sonar", "python_coverage", "web_coverage"}
+    assert set(consumers) == {"sonar", "python_coverage", "web_coverage", "images", "image_checks"}
     for identifier, job in consumers.items():
         for download in downloads(job):
             options = download["with"]
@@ -124,7 +150,7 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
                 assert options["run-id"] == "${{ github.run_id }}"
                 assert options["digest-mismatch"] == "error"
                 continue
-            assert set(options) - {"path"} == {
+            assert set(options) - {"path", "merge-multiple"} == {
                 "artifact-ids",
                 "github-token",
                 "run-id",
@@ -136,11 +162,16 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
             variable = ENV.fullmatch(options["artifact-ids"])
             assert variable, identifier
             references = artifact_references(job, download)
-            for reference in references:
-                match = NEEDS_OUTPUT.fullmatch(reference)
-                assert match, reference
-                assert match["job"] in needed(job), reference
-                upload_behind(jobs[match["job"]], match["key"])
+            assert options.get("merge-multiple", False) is (len(references) > 1)
+            read = [NEEDS_OUTPUT.fullmatch(reference) for reference in references]
+            assert all(match and match["job"] in needed(job) for match in read), references
+            if identifier == "images":
+                matrix_uploads_behind(
+                    jobs["image_build"], [match["key"] for match in read if match]
+                )
+            else:
+                for match in filter(None, read):
+                    upload_behind(jobs[match["job"]], match["key"])
             more = f"(,[0-9]+){{{len(references) - 1}}}" if len(references) > 1 else ""
             guard = step(job, GUARD)
             assert f"[[ ${variable['name']} =~ ^[0-9]+{more}$ ]]" in guard["run"].splitlines()
@@ -194,14 +225,14 @@ def test_sonar_project_identity_comes_from_the_repository_variables() -> None:
 
 def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
     for identifier, job in ci_jobs().items():
-        if downloads(job):
-            assert "github.run_attempt" not in str(job), identifier
+        for download in downloads(job):
+            assert "github.run_attempt" not in str(download), identifier
 
 
 PART_TESTS = {"python": "tests", "web": "build_and_test"}
 
 
-def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_finished_parts() -> None:
+def test_only_a_closing_job_gathers_what_the_parts_of_its_matrix_uploaded() -> None:
     jobs = ci_jobs()
     patterns = {}
     for name, job in jobs.items():
@@ -211,7 +242,10 @@ def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_finished_parts
                 patterns[name] = pattern
                 assert download["with"]["merge-multiple"] is True
                 assert download["with"]["digest-mismatch"] == "error"
-    assert patterns == {"python_coverage": "python-part-*", "web_coverage": "web-part-*"}
+    assert patterns == {
+        "python_coverage": "python-part-*",
+        "web_coverage": "web-part-*",
+    }
 
     for suite in ("python", "web"):
         job = jobs[f"{suite}_part"]
@@ -237,7 +271,7 @@ def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_finished_parts
 
 
 def test_the_release_reads_the_attempt_from_the_image_artifact_name_ci_uploads() -> None:
-    (upload,) = [candidate for candidate in uploads() if candidate[1] == "deployment"]
+    (upload,) = [candidate for candidate in uploads() if candidate[1] == "images"]
     name = (
         upload[2]["with"]["name"]
         .replace("${{ github.sha }}", SHA)
@@ -297,7 +331,7 @@ def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
         "github.rest.actions.getWorkflowRunAttempt({ ...repository, "
         "run_id: Number(source.id), attempt_number: Number(source.run_attempt), })"
     ) in script
-    assert "jobs = await attemptJobs(github, repository, run);" in script
+    assert "await runFacts(github, repository, run)" in script
     run_facts = " ".join(
         (WORKFLOWS.parent / "scripts/run_facts.cjs").read_text(encoding="utf-8").split()
     )
