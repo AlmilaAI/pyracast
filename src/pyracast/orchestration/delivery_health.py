@@ -13,6 +13,8 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
     BooleanField,
     Count,
+    DateTimeField,
+    DurationField,
     Exists,
     Expression,
     ExpressionWrapper,
@@ -23,14 +25,15 @@ from django.db.models import (
     Subquery,
     Value,
 )
+from django.db.models import Window as SqlWindow
 from django.db.models.functions import Coalesce, Greatest, Least
-from django.db.models.lookups import LessThan
+from django.db.models.lookups import IsNull, LessThan
 from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
 
 from pyracast.accounts.models import OutboundMailStatus
 from pyracast.background.broker import QueueState, queue_states
-from pyracast.background.deadlines import HEARTBEAT_LAG, LEASE
+from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding
 from pyracast.forecasts.jobs import ready as collection_jobs
@@ -56,7 +59,9 @@ from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
+    MeterRequest,
     MeterRequirement,
+    OfficialAttempt,
     OfficialIncident,
 )
 from pyracast.metering.requirements import open_meter_incidents
@@ -313,6 +318,39 @@ def _failed_method_jobs(window: Window) -> Q:
     )
 
 
+def _overdue_market_acquisitions(window: Window) -> Q:
+    # The market account takes one request a cycle, so a night's reads queue for hours by design.
+    return Q(background=False, status="pending", available_at__lt=window.cutoff) & (
+        Q(retry_until__isnull=True)
+        | _no_market_request_since(window.cutoff)
+        | Q(pk__in=_night_reads_past_their_end(window.now))
+    )
+
+
+def _no_market_request_since(moment: datetime) -> Q:
+    # Meter reads and official plans; nothing else takes the account ahead of a night's reads.
+    # Neither log has an index on its time, so only the newest row of each is read.
+    read = MeterRequest.objects.order_by("-pk").values("requested_at")[:1]
+    plan = OfficialAttempt.objects.order_by("-pk").values("started_at")[:1]
+    newest = Greatest(Subquery(read), Subquery(plan))
+    return Q(LessThan(newest, moment)) | Q(IsNull(newest, True))
+
+
+def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int]:
+    turn = SqlWindow(Count("pk"), order_by="retry_until")
+    wait = ExpressionWrapper(
+        turn * Value(timedelta(seconds=DISPATCH_POLL_SECONDS)), output_field=DurationField()
+    )
+    return (
+        MeterRequirement.objects.filter(
+            background=False, status="pending", retry_until__isnull=False
+        )
+        .annotate(served_by=ExpressionWrapper(now + wait, output_field=DateTimeField()))
+        .filter(retry_until__lt=F("served_by"))
+        .values_list("pk", flat=True)
+    )
+
+
 def _meter_identity_contradictions(_window: Window) -> Q:
     return Q(
         Exists(unresolved_contradictions().filter(connection__plant__region_id=OuterRef("pk")))
@@ -415,7 +453,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "overdue_market_acquisitions",
         "market_acquisitions",
-        lambda w: Q(background=False, status="pending", available_at__lt=w.cutoff),
+        _overdue_market_acquisitions,
     ),
     Check(
         "interrupted_market_acquisitions",

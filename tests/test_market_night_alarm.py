@@ -1,0 +1,168 @@
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from django.utils import timezone
+from dramatiq import Actor, Message
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
+from pyracast.epias import EpiasDay, EpiasPlant
+from pyracast.metering.models import (
+    MeterPeriod,
+    MeterRequest,
+    MeterRequirement,
+    OfficialAttempt,
+    OfficialRequest,
+    ScheduleDiscoveryJob,
+)
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.kinds import register_actors
+from tests.support.meter_acquisition import FixtureMeter
+from tests.support.metering import FixtureClient, connect, day_data
+from tests.support.plant_operations import make_plant
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+MIDNIGHT = datetime(2026, 11, 10, 21, tzinfo=UTC)
+NIGHT_ENDS = datetime(2026, 11, 11, 6, tzinfo=UTC)
+CYCLE = timedelta(seconds=DISPATCH_POLL_SECONDS)
+PLANTS = 8
+EIC_CHARACTERS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-"
+
+
+def _market_plant(index: int) -> EpiasPlant:
+    body = f"40X{index:012d}"
+    total = sum(EIC_CHARACTERS.index(char) * (16 - place) for place, char in enumerate(body))
+    eic = body + EIC_CHARACTERS[36 - ((total - 1) % 37)]
+    return EpiasPlant(100 + index, eic, f"Plant {index}", f"Plant {index}")
+
+
+@dataclass
+class Night:
+    clock: datetime = MIDNIGHT
+    answered: int = 0
+    broker: StubBroker = field(default_factory=StubBroker)
+
+    def __post_init__(self) -> None:
+        self.actors: dict[str, Actor[[int], None]] = register_actors(self.broker)
+
+    def fetch(self, plant: EpiasPlant, day: date) -> EpiasDay:
+        self.answered += 1
+        return replace(day_data(plant, day), collected_at=self.clock)
+
+    def dispatch(self) -> None:
+        dispatcher.dispatch_epias(self.actors, now=self.clock, extra_live_due=lambda *_: False)
+
+    def cycle(self) -> None:
+        self.dispatch()
+        while not self.broker.queues["epias"].empty():
+            message = Message.decode(self.broker.queues["epias"].get_nowait())
+            self.actors[message.actor_name].fn(*message.args, **message.kwargs)
+            self.broker.queues["epias"].task_done()
+
+    def serve(self, cycles: int, look: Callable[[], None] = lambda: None) -> None:
+        for _ in range(cycles):
+            self.cycle()
+            look()
+            self.clock += CYCLE
+
+    def overdue(self) -> int:
+        return delivery_health(self.clock).alarms.get("overdue_market_acquisitions", 0)
+
+    def waiting(self) -> int:
+        return MeterRequirement.objects.filter(status="pending", background=False).count()
+
+
+@pytest.fixture
+def night(monkeypatch: pytest.MonkeyPatch) -> Night:
+    """Eight plants whose reads of this night take the market account longer than the lag."""
+    identities = tuple(_market_plant(index) for index in range(1, PLANTS + 1))
+
+    class Directory(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return identities
+
+    for index, identity in enumerate(identities, 1):
+        system, plant = make_plant(monkeypatch, label=f"p{index}")
+        connect(plant, system.admin, Directory(), identity=identity)
+    # The first year is collected; only this night's own reads remain.
+    MeterRequirement.objects.exclude(status="complete").update(
+        status="superseded", dispatched_at=None
+    )
+    MeterPeriod.objects.filter(period_start__lt=date(2026, 11, 4)).update(coverage_state="complete")
+    ScheduleDiscoveryJob.objects.update(status="failed", last_error="unmatched")
+    served = Night()
+    monkeypatch.setattr(timezone, "now", lambda: served.clock)
+    monkeypatch.setattr(
+        "pyracast.metering.acquisition.get_epias_client", lambda: FixtureMeter(served.fetch)
+    )
+    return served
+
+
+def test_a_night_queue_is_overdue_only_while_the_market_account_starts_no_request(
+    night: Night,
+) -> None:
+    seen: list[int] = []
+
+    def look() -> None:
+        if night.answered % 4 == 0:
+            seen.append(night.overdue())
+
+    night.serve(16, look)
+    assert night.answered == 16
+    assert seen == [0] * 4
+    assert night.waiting() > 10
+
+    # The dispatcher or the worker stops with the queue half served.
+    night.clock += timedelta(minutes=4)
+    assert night.overdue() == 0
+    night.clock += timedelta(minutes=2)
+    assert night.overdue() == night.waiting()
+
+    night.serve(1)
+    assert night.overdue() == 0
+
+
+def test_a_market_account_that_never_started_a_request_is_overdue(night: Night) -> None:
+    night.dispatch()
+    assert not MeterRequest.objects.exists()
+
+    night.clock += timedelta(minutes=6)
+    assert night.overdue() == night.waiting() > 0
+
+
+def test_a_plan_read_counts_as_a_request_of_the_market_account(night: Night) -> None:
+    night.serve(1)
+    night.clock += timedelta(minutes=6)
+    assert night.overdue() == night.waiting()
+
+    request = OfficialRequest.objects.create(
+        product="plant_list",
+        purpose="daily",
+        scope_key="b" * 64,
+        target_date=date(2026, 11, 11),
+        available_at=night.clock,
+    )
+    OfficialAttempt.objects.create(request=request, started_at=night.clock)
+    assert night.overdue() == 0
+
+
+def test_a_served_night_queue_that_no_longer_fits_before_its_end_is_overdue(night: Night) -> None:
+    night.serve(2)
+    waiting = night.waiting()
+    fits = NIGHT_ENDS - waiting * CYCLE
+    MeterRequirement.objects.filter(status="pending").update(
+        available_at=fits - timedelta(minutes=10)
+    )
+
+    night.clock = fits - CYCLE
+    night.serve(1)
+    assert night.waiting() == waiting - 1
+    assert night.overdue() == 0
+
+    # Two cycles go by without a read.
+    night.clock += 2 * CYCLE
+    assert night.overdue() == waiting - 1
