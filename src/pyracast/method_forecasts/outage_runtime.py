@@ -930,11 +930,12 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                 ):
                     break
             processed = day
+    compared = bounds is not None
     for pending in awaiting_recovery:
         still_open = recover_stop(
             pending, claim.today, (), dc_mw=current.dc_capacity_mw, cap_mw=cap, as_of=now
         )
-        if still_open != pending:
+        if still_open != pending and (compared or still_open.status == "stale"):
             signals.append(still_open)
     active = open_derating(state, now)
     if active is not None:

@@ -49,6 +49,7 @@ from tests.support.meter_periods import attach, detach
 from tests.support.metering import connect
 from tests.support.outage_scan import (
     EARLIER_SATELLITE_MODEL,
+    J1_STOP_AT_END,
     STOP_AT_END,
     benchmark,
     configuration_of,
@@ -718,13 +719,22 @@ def test_a_confirm_waiting_behind_a_scan_that_marks_the_candidate_out_of_date_is
     assert not PlantIncident.objects.filter(plant=site.plant).exists()
 
 
-def test_an_open_stop_marked_out_of_date_in_a_wait_is_ongoing_once_scanned_again(
-    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("stop_day", "next_day", "status"),
+    [(STOP_AT_END, PARTLY_BACK, "ongoing"), (J1_STOP_AT_END, [], "stale")],
+    ids=["hours compared again", "no hour compared"],
+)
+def test_an_open_stop_marked_out_of_date_in_a_wait_is_ongoing_once_hours_are_compared(
+    capacity_site: CapacitySite,
+    monkeypatch: pytest.MonkeyPatch,
+    stop_day: list[tuple[float, float]],
+    next_day: list[tuple[float, float]],
+    status: str,
 ) -> None:
     site = capacity_site
     configuration = configuration_of(site)
     yesterday = local_yesterday(configuration)
-    scan_days(monkeypatch, {yesterday - DAY: STOP_AT_END, yesterday: PARTLY_BACK})
+    scan_days(monkeypatch, {yesterday - DAY: stop_day, yesterday: next_day})
     scan = steering_scan(site)
     OutageDetectionScan.objects.filter(pk=scan.pk).update(processed_through=yesterday - 2 * DAY)
     claim(monkeypatch, scan, CLAIM_AT - DAY)
@@ -746,4 +756,4 @@ def test_an_open_stop_marked_out_of_date_in_a_wait_is_ongoing_once_scanned_again
     claim(monkeypatch, scan, CLAIM_AT)
 
     row.refresh_from_db()
-    assert (row.status, row.ends_at) == ("ongoing", None)
+    assert (row.status, row.ends_at) == (status, None)
