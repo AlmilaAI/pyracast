@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
@@ -22,6 +23,7 @@ from pyracast.method_forecasts.inputs import (
     RecordedCall,
     prepare_counterfactual_call,
 )
+from pyracast.plants.capacity import Row
 from pyracast.plants.models import (
     ForecastUpdateState,
     ForecastUpdateStatus,
@@ -41,7 +43,10 @@ from tests.support.forecast_replay import (
     without_reconcile_time_budget,
 )
 from tests.support.invariants import stored_again
-from tests.support.method_issues import LIVE_SLOT, VERSION
+from tests.support.method_issues import (
+    LIVE_SLOT,
+    VERSION,
+)
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -199,15 +204,21 @@ def _short_record_method(
     return lambda inputs, _inverter_ac: method(inputs)
 
 
-@pytest.fixture
-def mixed_call(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+@contextmanager
+def _call_reopened_by(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    *,
+    capacity: tuple[Row, ...] = (),
+    **outage: Any,
 ) -> Iterator[tuple[ReplayPlant, int]]:
     """Tomorrow issued from 9 record days and the day after by today's method, in one call that a
     late outage record then reopens."""
     with without_reconcile_time_budget():
         plant = replay_plant(monkeypatch, settings)
         plant.register()
+        if capacity:
+            plant.capacity(capacity, LIVE_SLOT - timedelta(days=3))
         for day in HISTORY_DAYS:
             plant.meters(day, kind="realtime_generation", value="20")
         plant.morning(LIVE_SLOT)
@@ -218,12 +229,22 @@ def mixed_call(
         )
         saved_at = LIVE_SLOT + timedelta(hours=1)
         today, _ = local_day_bounds(LIVE_SLOT.date(), plant.system.region.timezone)
-        plant.outage(today, None, recorded_at=saved_at, effect="reduced_capacity", panels_mw=60.0)
+        plant.outage(today, None, recorded_at=saved_at, **outage)
         plant.at(saved_at + timedelta(minutes=1))
         reconcile_forecast_updates(saved_at + timedelta(minutes=1))
         plant.issued_calls.clear()
         state = ForecastUpdateState.objects.get(plant=plant.plant, call_scope="ahead")
         yield plant, state.pk
+
+
+@pytest.fixture
+def mixed_call(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> Iterator[tuple[ReplayPlant, int]]:
+    with _call_reopened_by(
+        monkeypatch, settings, effect="reduced_capacity", panels_mw=60.0
+    ) as reopened:
+        yield reopened
 
 
 def _forecast(plant: ReplayPlant, day: date, **query: str) -> dict[str, Any]:

@@ -21,7 +21,7 @@ from pyracast.hosted_weather.points import (
 )
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
-from pyracast.incidents.capacity_timeline import CapacityTimeline, capacity_timeline
+from pyracast.incidents.capacity_timeline import CapacityPeriod, capacity_timeline
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
@@ -100,15 +100,13 @@ class Prepared:
     elevations: dict[str, dict[str, float]]
     dropped_meter: int
     meter_sources: tuple[Measurement, ...] = ()
-    in_service: CapacityTimeline | None = None
+    capacity_periods: tuple[CapacityPeriod, ...] = ()
 
     @property
     def inverter_ac(self) -> tuple[InverterAcInService, ...]:
-        if self.in_service is None:
-            return ()
         return tuple(
             InverterAcInService(period.starts_at, period.capacity.inverter_ac_mw)
-            for period in self.in_service.periods
+            for period in self.capacity_periods
         )
 
 
@@ -461,7 +459,7 @@ def prepare(
         tuple(rows),
         capacity_timeline(
             capacity_rows(site.capacity), partial_outages(outages), site.plant.timezone
-        ),
+        ).periods,
     )
 
 
