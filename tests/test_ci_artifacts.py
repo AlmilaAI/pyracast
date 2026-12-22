@@ -80,7 +80,12 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
                     for value in producer.get("outputs", {}).values()
                 ), name
         elif name.startswith("release-images-"):
-            assert (source, identifier) == ("ci.yml", "deployment")
+            assert (source, identifier) == ("ci.yml", "images")
+            assert (identifier, "artifact") in read
+        elif name.startswith("production-image-"):
+            assert (source, identifier) == ("ci.yml", "image_build")
+            (gather,) = downloads(ci_jobs()["images"])
+            assert gather["with"]["pattern"] == "production-image-*"
         elif name.startswith("ci-tree-"):
             assert (source, identifier) == ("ci.yml", "same_tree")
             assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
@@ -106,7 +111,7 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
     jobs = ci_jobs()
     consumers = {identifier: job for identifier, job in jobs.items() if downloads(job)}
 
-    assert set(consumers) == {"sonar", "python_coverage", "web_coverage"}
+    assert set(consumers) == {"sonar", "python_coverage", "web_coverage", "images", "image_checks"}
     for identifier, job in consumers.items():
         for download in downloads(job):
             options = download["with"]
@@ -194,14 +199,14 @@ def test_sonar_project_identity_comes_from_the_repository_variables() -> None:
 
 def test_no_consumer_derives_an_artifact_from_the_run_attempt() -> None:
     for identifier, job in ci_jobs().items():
-        if downloads(job):
-            assert "github.run_attempt" not in str(job), identifier
+        for download in downloads(job):
+            assert "github.run_attempt" not in str(download), identifier
 
 
 PART_TESTS = {"python": "tests", "web": "build_and_test"}
 
 
-def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_finished_parts() -> None:
+def test_only_a_closing_job_gathers_what_the_parts_of_its_matrix_uploaded() -> None:
     jobs = ci_jobs()
     patterns = {}
     for name, job in jobs.items():
@@ -211,7 +216,11 @@ def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_finished_parts
                 patterns[name] = pattern
                 assert download["with"]["merge-multiple"] is True
                 assert download["with"]["digest-mismatch"] == "error"
-    assert patterns == {"python_coverage": "python-part-*", "web_coverage": "web-part-*"}
+    assert patterns == {
+        "python_coverage": "python-part-*",
+        "web_coverage": "web-part-*",
+        "images": "production-image-*",
+    }
 
     for suite in ("python", "web"):
         job = jobs[f"{suite}_part"]
@@ -237,7 +246,7 @@ def test_only_the_closing_jobs_read_numbered_evidence_uploaded_by_finished_parts
 
 
 def test_the_release_reads_the_attempt_from_the_image_artifact_name_ci_uploads() -> None:
-    (upload,) = [candidate for candidate in uploads() if candidate[1] == "deployment"]
+    (upload,) = [candidate for candidate in uploads() if candidate[1] == "images"]
     name = (
         upload[2]["with"]["name"]
         .replace("${{ github.sha }}", SHA)
@@ -297,7 +306,7 @@ def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
         "github.rest.actions.getWorkflowRunAttempt({ ...repository, "
         "run_id: Number(source.id), attempt_number: Number(source.run_attempt), })"
     ) in script
-    assert "jobs = await attemptJobs(github, repository, run);" in script
+    assert "await runFacts(github, repository, run)" in script
     run_facts = " ".join(
         (WORKFLOWS.parent / "scripts/run_facts.cjs").read_text(encoding="utf-8").split()
     )

@@ -6,8 +6,16 @@ from typing import Any
 
 SONAR_JOB = "sonar"
 PROOF_JOB = "merge_proof"
+SHIPPED_JOB = "shipped_web"
 PROVEN_JOBS = frozenset(
     {
+        "audit",
+        "deployment",
+        "image_build",
+        "image_checks",
+        "images",
+        "web_production",
+        SHIPPED_JOB,
         "python_part",
         "python_coverage",
         "web_part",
@@ -21,11 +29,15 @@ JOB_NAMES = {
     "audit": "Dependency audit",
     "browser_scenarios": "Browser scenarios",
     "deployment": "Deployment checks",
+    "image_build": "Build image",
+    "image_checks": "Image checks",
+    "images": "Production images",
     "merge_proof": "Proof from merge queue run",
     "python_coverage": "Python coverage",
     "python_part": "Python tests",
     "same_tree": "Check each tree once",
     "scientific": "Scientific libraries",
+    SHIPPED_JOB: "Shipped web tests",
     "sonar": "Sonar quality gate",
     "static": "Static checks",
     "web_coverage": "Web coverage",
@@ -46,23 +58,31 @@ def proven(needs: Mapping[str, Mapping[str, Any]]) -> bool:
     )
 
 
+def releasable(event: str, ref: str) -> bool:
+    return event == "merge_group" or (
+        ref == "refs/heads/main" and event in {"push", "workflow_dispatch"}
+    )
+
+
 def skippable(
-    needs: Mapping[str, Mapping[str, Any]], event: str, *, sonar_enabled: bool
+    needs: Mapping[str, Mapping[str, Any]], event: str, ref: str, *, sonar_enabled: bool
 ) -> frozenset[str]:
     # The verdict judges Sonar's prerequisites even when the scan is skipped; the run that tests
     # what lands on main must also pass the scan while Sonar is on.
     base = frozenset() if event == "merge_group" and sonar_enabled else frozenset({SONAR_JOB})
     if event in {"push", "workflow_dispatch", "merge_group"}:
         base |= {"same_tree"}
+    if not releasable(event, ref):
+        base |= {SHIPPED_JOB}
     if event != "push":
         return base | {PROOF_JOB}
     return base | PROVEN_JOBS if proven(needs) else base
 
 
 def failures(
-    needs: Mapping[str, Mapping[str, Any]], event: str, *, sonar_enabled: bool
+    needs: Mapping[str, Mapping[str, Any]], event: str, ref: str, *, sonar_enabled: bool
 ) -> list[str]:
-    allowed = skippable(needs, event, sonar_enabled=sonar_enabled)
+    allowed = skippable(needs, event, ref, sonar_enabled=sonar_enabled)
     return sorted(
         name
         for name, need in needs.items()
@@ -120,13 +140,14 @@ def report_result(
     needs: Mapping[str, Mapping[str, Any]], event: str, environ: Mapping[str, str]
 ) -> int:
     sonar_enabled = environ.get("SONAR_ENABLED") == "true"
-    allowed = skippable(needs, event, sonar_enabled=sonar_enabled)
+    ref = environ.get("GITHUB_REF", "")
+    allowed = skippable(needs, event, ref, sonar_enabled=sonar_enabled)
     skipped = {name for name in allowed if needs[name]["result"] == "skipped"}
     applicable = len(needs) - len(skipped)
-    if failed := failures(needs, event, sonar_enabled=sonar_enabled):
+    if failed := failures(needs, event, ref, sonar_enabled=sonar_enabled):
         report_failed_jobs(needs, failed, applicable, environ)
         return 1
-    proved = skipped & PROVEN_JOBS
+    proved = skipped & PROVEN_JOBS if event == "push" and proven(needs) else frozenset()
     counts = (
         f"Jobs verified by the merge queue run: {len(proved)}. "
         f"Other jobs skipped: {len(skipped - proved)}."
