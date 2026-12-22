@@ -72,6 +72,8 @@ from pyracast.notifications.recipients import (
     record_roles,
     resolve,
 )
+from pyracast.notifications.reminder_slot import tomorrow_provisional
+from pyracast.notifications.report_data import report_plant
 from pyracast.notifications.send_window import (
     PREPARATION_GRACE,
     delivery_closed,
@@ -285,6 +287,8 @@ def _mark_transmit(
             resolved, reason = _authorize(delivery, limit, check_authority=not delivery.is_update)
             if _stopped(delivery, check_now := clock.now(), reason) or resolved is None:
                 return False
+            if _only_on_page(delivery, check_now):
+                return _skip(delivery, NotificationDeliveryError.PROVISIONAL_FORECAST)
             _revalidate_message(delivery, check_now, message)
         except FigureChangedError:
             defer_before_marker(delivery, check_now)
@@ -310,6 +314,7 @@ def _mark_transmit(
 
 class Readiness(enum.Enum):
     WAIT = enum.auto()
+    PROVISIONAL = enum.auto()
     READY = enum.auto()
     FAILED = enum.auto()
 
@@ -323,15 +328,25 @@ class ReminderClaim:
     readiness: Readiness
 
 
+def _only_on_page(delivery: NotificationDelivery, now: datetime) -> bool:
+    """An update is refused by its own assessment, which sees no provisional forecast."""
+    if delivery.is_update:
+        return False
+    plant = report_plant(delivery)
+    return plant is not None and tomorrow_provisional(delivery, plant.pk, now)
+
+
 def _readiness(delivery: NotificationDelivery, now: datetime) -> Readiness:
     """A check that fails is no reason to wait: the caller spends the attempt it would save."""
     try:
         with transaction.atomic():
-            waiting = defer_for_morning_forecast(delivery, now)
+            if defer_for_morning_forecast(delivery, now):
+                return Readiness.WAIT
+            provisional = _only_on_page(delivery, now)
     except Exception as error:
         log_failure(logger, "notification_readiness_check_failed", error, delivery_id=delivery.pk)
         return Readiness.FAILED
-    return Readiness.WAIT if waiting else Readiness.READY
+    return Readiness.PROVISIONAL if provisional else Readiness.READY
 
 
 def _freeze_unavailable(
@@ -448,6 +463,9 @@ def _claim_assessed(
         _catch_up(delivery, now)
         readiness = _readiness(delivery, now)
         if readiness is Readiness.WAIT:
+            return None
+        if readiness is Readiness.PROVISIONAL:
+            _skip(delivery, NotificationDeliveryError.PROVISIONAL_FORECAST)
             return None
         token = take(delivery, NotificationDeliveryStatus.SENDING, now, LEASE_DURATION)
         delivery.transmit_started_at, delivery.last_error = None, ""

@@ -29,6 +29,7 @@ from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import plant_today
 from tests.support.method_issues import (
+    accept_any_record,
     capacity_of,
     enrol_capacity,
     fake_version,
@@ -127,6 +128,7 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
         Mode.PAID,
         "net_export",
     )
+    accept_any_record(monkeypatch)
     live = issue.compute_rows(site, configuration, prepare(site, NOW, {}), lambda: 0)[0]
     result = compute_retrospective(plant, facts, capacity_of(facts.plant), SLOT, NOW, lambda: 0)
     assert result.reason is None

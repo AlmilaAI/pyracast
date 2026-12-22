@@ -45,6 +45,7 @@ from pyracast.plants.production import native_production_days
 
 from . import issue
 from .assemble import slot_day
+from .computed_day import ComputedDay
 from .gate import HOUR
 from .inputs import Prepared, prepare_recorded_issue, recorded_inputs_match
 
@@ -114,9 +115,9 @@ def _without_supported_hours(
     return tuple(kept)
 
 
-def _prediction(row: MethodIssue, inputs: MethodInput, prepared: Prepared) -> DayForecast:
-    result = issue.compute_version(row.version, inputs, prepared)
-    return result.days[inputs.target_days.index(row.target_date)]
+def _prediction(row: MethodIssue, inputs: MethodInput, prepared: Prepared) -> ComputedDay:
+    computed = issue.compute_version(row.version, inputs, prepared)
+    return computed[inputs.target_days.index(row.target_date)]
 
 
 def _hourly(day: DayForecast, inputs: MethodInput) -> list[dict[str, Any]]:

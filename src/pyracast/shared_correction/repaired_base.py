@@ -1,6 +1,7 @@
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
+from functools import cached_property
 
 import numpy as np
 
@@ -160,6 +161,12 @@ def _span(world: World, chains: Chains, first: int, last: int) -> tuple[World, C
     }
 
 
+def _second_best(counted: BoolArray) -> int:
+    if len(counted) < MIN_MEMBERS:
+        return 0
+    return int(np.sort(counted.sum(axis=1))[-MIN_MEMBERS])
+
+
 class RepairedBase:
     """The mean of the similar-hours step on the whole record and of the same step, levels
     included, as if the plant had only its last 30 counted days."""
@@ -168,16 +175,19 @@ class RepairedBase:
         self._world = world
         self._chains = chains
         self._whole_cap_mw = whole_cap_mw
-        # The level of a day rests only on readings two days older, so one fit serves every day.
-        self._levels = {
-            member: fit_levels(world, matrices.power_mw, world.meter_mwh)
-            for member, matrices in chains.items()
-        }
         self._counted = {
             member: _eligible_day_counts(world, matrices.power_mw, world.meter_mwh)[2]
             for member, matrices in chains.items()
         }
         self._records: dict[tuple[Member, ...], _LevelledRecord] = {}
+
+    @cached_property
+    def _levels(self) -> Mapping[Member, FloatArray]:
+        # The level of a day rests only on readings two days older, so one fit serves every day.
+        return {
+            member: fit_levels(self._world, matrices.power_mw, self._world.meter_mwh)
+            for member, matrices in self._chains.items()
+        }
 
     def _in_hand(self, day: int) -> tuple[Member, ...]:
         return tuple(m for m in Member if (m, self._world.days[day]) in self._world.runs)
@@ -191,16 +201,19 @@ class RepairedBase:
             self._records[members] = _levelled_record(self._world, self._chains, levels)
         return self._records[members]
 
-    def _counted_by_model(self, day: int) -> BoolArray:
+    def _counted_by_model(self, day: int, members: Iterable[Member]) -> BoolArray:
         known = max(0, day - METER_LAG_DAYS + 1)
-        return np.array([self._counted[member][:known] for member in self._in_hand(day)])
+        return np.array([self._counted[member][:known] for member in members])
 
     def counted_days(self, day: int) -> int:
-        """Days of usable record two days before `day`, for the second-best weather model."""
-        counted = self._counted_by_model(day)
-        if len(counted) < MIN_MEMBERS:
-            return 0
-        return int(np.sort(counted.sum(axis=1))[-MIN_MEMBERS])
+        """Days of usable record two days before `day`, for the second-best weather model in
+        hand."""
+        return _second_best(self._counted_by_model(day, self._in_hand(day)))
+
+    def record_days(self, day: int) -> int:
+        """As `counted_days`, over every weather model with a history: a model that is late on
+        one morning does not shorten the plant's record."""
+        return _second_best(self._counted_by_model(day, self._counted))
 
     def clear_mw(self, day: int) -> FloatArray:
         clear: FloatArray = self._record(self._levelled(day)).clear_mw[self._world.day_index == day]
@@ -227,7 +240,9 @@ class RepairedBase:
         )
 
     def _recent(self, day: int, compared_from_mw: float) -> BaseDay | None:
-        counted = np.flatnonzero(self._counted_by_model(day).sum(axis=0) >= MIN_MEMBERS)
+        counted = np.flatnonzero(
+            self._counted_by_model(day, self._in_hand(day)).sum(axis=0) >= MIN_MEMBERS
+        )
         if len(counted) <= RECENT_DAYS:
             return None
         first = int(counted[-RECENT_DAYS])

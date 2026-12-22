@@ -16,7 +16,7 @@ from pyracast.plants.capacity import Row, in_force, plant_capacity
 from pyracast.plants.forecasting import stored_instant
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.issue_choice import current_forward_days
-from pyracast.plants.method_outlook import overlay_method_figure
+from pyracast.plants.method_outlook import overlay_method_figure, provisional_record_days
 from pyracast.plants.models import LicenceKind, Plant
 from pyracast.plants.plan_source import MARKET_ZONE, plan_submission_deadline
 from pyracast.plants.regime import plant_regime
@@ -87,8 +87,11 @@ def tomorrows_zero_prices(now: datetime) -> frozenset[datetime]:
     return frozenset(row.starts_at for row in prices if row.price == 0)
 
 
-def zero_price_hours(plant: Plant, now: datetime) -> ZeroPriceHours | None:
-    """What a licensed plant is asked about: nothing once a price stop is planned or proposed."""
+def zero_price_hours(
+    plant: Plant, now: datetime, *, by_mail: bool = False
+) -> ZeroPriceHours | None:
+    """What a licensed plant is asked about: nothing once a price stop is planned or proposed. An
+    email asks nothing by a provisional forecast."""
     zero_priced = tomorrows_zero_prices(now)
     if len(zero_priced) < HOURS_WORTH_ASKING or plant.region.timezone != MARKET_ZONE.key:
         return None
@@ -96,7 +99,7 @@ def zero_price_hours(plant: Plant, now: datetime) -> ZeroPriceHours | None:
     if not _licensed(plant, day):
         return None
     try:
-        return _forecast_in(zero_priced, plant, day, now)
+        return _forecast_in(zero_priced, plant, day, now, by_mail=by_mail)
     except DamagedStoredDataError as damage:
         log_fault("plant", plant.pk, day, "zero_price_hours", damage)
         return None
@@ -109,11 +112,13 @@ def _licensed(plant: Plant, day: date) -> bool:
 
 
 def _forecast_in(
-    zero_priced: frozenset[datetime], plant: Plant, day: date, now: datetime
+    zero_priced: frozenset[datetime], plant: Plant, day: date, now: datetime, *, by_mail: bool
 ) -> ZeroPriceHours | None:
     chosen = current_forward_days(plant.pk, day, day, known_by=now, slot_until=now).get(day)
     installed = in_force(plant_capacity(plant)[1], day)
     if chosen is None or chosen.issue is None or installed is None:
+        return None
+    if by_mail and provisional_record_days(chosen.issue, chosen.version) is not None:
         return None
     records = overlay_records(plant.pk, *local_day_bounds(day, MARKET_ZONE.key), now)
     normal, _issue, scenario = overlay_method_figure(
