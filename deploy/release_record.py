@@ -37,7 +37,8 @@ RETRY_REFUSED = (
 
 @dataclasses.dataclass(frozen=True)
 class Admission:
-    revision: str | None = None
+    # The directory name of an automatic release; None for one an operator started.
+    release: str | None = None
     run: str | None = None
     retry: bool = False
     commits: Path | None = None
@@ -275,6 +276,10 @@ def retry_verdict(host: Host, run: str) -> int | None:
     return refused(RETRY_REFUSED)
 
 
+def release_commit(name: str) -> str:
+    return name.partition("-")[0]
+
+
 def contained_commits(path: Path) -> frozenset[str]:
     commits = frozenset(path.read_text(encoding="utf-8").split())
     if not commits or not all(REVISION.fullmatch(commit) for commit in commits):
@@ -282,16 +287,27 @@ def contained_commits(path: Path) -> frozenset[str]:
     return commits
 
 
-def serving_verdict(host: Host, commits: Collection[str]) -> int | None:
-    """None when the release contains the commit that serves, or none serves yet."""
+def serving_verdict(host: Host, admission: Admission, commits: Collection[str]) -> int | None:
+    """None when the release may replace the commit that serves, or none serves yet."""
     if not os.path.lexists(host.release):
         return None
     serving = host.release_name
     if RELEASE_NAME.fullmatch(serving) is None:
         return refused(f"{host.release} names no release ({serving}); nothing was changed.")
-    commit = serving.partition("-")[0]
+    commit = release_commit(serving)
     if commit in commits:
-        return None
+        # The serving images themselves are only checked. Another build of the serving commit is
+        # installed by an operator, or by a retry that completes what its first try began.
+        if (
+            admission.release is None
+            or admission.release == serving
+            or release_commit(admission.release) != commit
+            or admission.retry
+            or host.marker.exists()
+        ):
+            return None
+        print(f"Production already runs {commit}; nothing was changed.", file=sys.stderr)
+        return OVERTAKEN
     print(
         f"Production runs {commit}, which this release does not contain; nothing was changed.",
         file=sys.stderr,
@@ -299,17 +315,30 @@ def serving_verdict(host: Host, commits: Collection[str]) -> int | None:
     return OVERTAKEN
 
 
-def failed_release_verdict(host: Host, commits: Collection[str]) -> int | None:
-    # The failed release may have migrated the database, so only a release that contains it follows.
+def failed_releases(host: Host) -> list[str]:
+    """The commits whose release failed in this maintenance: the one that began it, as its marker
+    says, and the last that went on to migrate, as the session says."""
     try:
-        failed = installer_revision(host.marker.read_text(encoding="utf-8"))
+        began = installer_revision(host.marker.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
-    if failed is None or failed in commits:
+        return []
+    try:
+        session = held_session(host)
+    except (OSError, ValueError, TypeError):
+        session = None
+    target = None if session is None else session.target
+    migrated = release_commit(target) if isinstance(target, str) else None
+    return [commit for commit in (began, migrated) if commit is not None]
+
+
+def failed_release_verdict(host: Host, commits: Collection[str]) -> int | None:
+    # A failed release may have migrated the database, so only a release that contains it follows.
+    missing = next((commit for commit in failed_releases(host) if commit not in commits), None)
+    if missing is None:
         return None
     return refused(
-        f"The release of {failed} holds this maintenance and this release does not contain it; "
-        "nothing was changed. Release the newest commit of main."
+        f"The release of {missing} failed in this maintenance and this release does not contain "
+        "it; nothing was changed. Release the newest commit of main."
     )
 
 
@@ -334,18 +363,18 @@ def admit(host: Host, admission: Admission) -> int:
             commits = contained_commits(admission.commits)
         except (OSError, ValueError) as error:
             return refused(f"The commits of this release cannot be read ({error}).")
-        overtaken = serving_verdict(host, commits)
+        overtaken = serving_verdict(host, admission, commits)
         if overtaken is not None:
             return overtaken
     if admission.retry and admission.run is not None:
         verdict = retry_verdict(host, admission.run)
         if verdict is not None:
             return verdict
-    if admission.revision is not None and host.marker.exists():
+    if admission.release is not None and host.marker.exists():
         print(
-            f"Release {admission.revision} was not installed: production is blocked by an earlier "
-            f"release or a reset session ({host.marker}). Nothing was changed. Recover it as the "
-            "release log of that attempt says, then dispatch Release or re-run this run.",
+            f"Release {release_commit(admission.release)} was not installed: production is blocked "
+            f"by an earlier release or a reset session ({host.marker}). Nothing was changed. "
+            "Recover it as the release log of that attempt says, then dispatch Release or re-run this run.",
             file=sys.stderr,
         )
         return 3
@@ -423,16 +452,16 @@ def _admission(options: list[str]) -> Admission | None:
     commits = None
     if options[:1] == ["--commits"] and len(options) > 1:
         commits, options = Path(options[1]), options[2:]
-    revision = None
-    if options[:1] == ["--automatic"] and len(options) > 1 and REVISION.fullmatch(options[1]):
-        revision, options = options[1], options[2:]
+    release = None
+    if options[:1] == ["--automatic"] and len(options) > 1 and RELEASE_NAME.fullmatch(options[1]):
+        release, options = options[1], options[2:]
     match options:
         case []:
-            return Admission(revision=revision, commits=commits)
+            return Admission(release=release, commits=commits)
         case ["--run", run] if RUN.fullmatch(run):
-            return Admission(revision=revision, run=run, commits=commits)
+            return Admission(release=release, run=run, commits=commits)
         case ["--run", run, "--retry"] if RUN.fullmatch(run):
-            return Admission(revision=revision, run=run, retry=True, commits=commits)
+            return Admission(release=release, run=run, retry=True, commits=commits)
     return None
 
 
