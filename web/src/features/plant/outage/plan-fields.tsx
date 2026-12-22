@@ -13,7 +13,7 @@ import styles from "./outage-editor.module.css";
 type Schemas = components["schemas"];
 type Reason = Schemas["IncidentKindEnum"];
 type Period = { starts_at: string; ends_at: string };
-type Draft = { id: number; starts: string; ends: string };
+type Draft = { starts: string; ends: string };
 
 const PLANNED_REASONS = [
     "maintenance",
@@ -46,7 +46,6 @@ export function PlanFields({
     const label = useLabel();
     const [periods, setPeriods] = useState<Draft[]>(() => [
         {
-            id: 0,
             starts: toPlantInput(outage?.starts_at, timezone),
             ends: toPlantInput(outage?.ends_at, timezone),
         },
@@ -55,10 +54,10 @@ export function PlanFields({
         min: hourInput(Date.now(), timezone),
         max: `${plantDay(timezone, PLANNING_DAYS + 1)}T00:00`,
     }));
-    const change = (id: number, next: Partial<Draft>) =>
+    const change = (changed: number, next: Partial<Draft>) =>
         setPeriods((current) =>
-            current.map((period) =>
-                period.id === id ? { ...period, ...next } : period,
+            current.map((period, index) =>
+                index === changed ? { ...period, ...next } : period,
             ),
         );
     const last = periods[periods.length - 1];
@@ -82,7 +81,7 @@ export function PlanFields({
                 ))}
             </Select>
             {periods.map((period, index) => (
-                <div className={`form-grid ${styles.period}`} key={period.id}>
+                <div className={`form-grid ${styles.period}`} key={index}>
                     <Field
                         label={t("startedAt")}
                         name={index ? `starts_at_${index}` : "starts_at"}
@@ -92,7 +91,7 @@ export function PlanFields({
                         value={period.starts}
                         onChange={(event) => {
                             const starts = event.currentTarget.value;
-                            change(period.id, {
+                            change(index, {
                                 starts,
                                 // The end follows the start, so the day is entered once.
                                 ...(period.ends > starts
@@ -110,47 +109,42 @@ export function PlanFields({
                         {...bounds}
                         value={period.ends}
                         onChange={(event) =>
-                            change(period.id, {
+                            change(index, {
                                 ends: event.currentTarget.value,
                             })
                         }
                         required
                     />
-                    {index > 0 && (
+                </div>
+            ))}
+            {several && (
+                <div className={`button-group ${styles.periods}`}>
+                    {next && periods.length < MOST_PERIODS && (
                         <button
                             className="button secondary"
                             type="button"
                             onClick={() =>
-                                setPeriods((current) =>
-                                    current.filter(
-                                        ({ id }) => id !== period.id,
-                                    ),
-                                )
+                                setPeriods([
+                                    ...periods,
+                                    {
+                                        starts: next,
+                                        ends: hourLater(next, timezone),
+                                    },
+                                ])
                             }
+                        >
+                            {t("addPeriod")}
+                        </button>
+                    )}
+                    {periods.length > 1 && (
+                        <button
+                            className="button secondary"
+                            type="button"
+                            onClick={() => setPeriods(periods.slice(0, -1))}
                         >
                             {t("removePeriod")}
                         </button>
                     )}
-                </div>
-            ))}
-            {several && next && periods.length < MOST_PERIODS && (
-                <div>
-                    <button
-                        className="button secondary"
-                        type="button"
-                        onClick={() =>
-                            setPeriods((current) => [
-                                ...current,
-                                {
-                                    id: (last?.id ?? 0) + 1,
-                                    starts: next,
-                                    ends: hourLater(next, timezone),
-                                },
-                            ])
-                        }
-                    >
-                        {t("addPeriod")}
-                    </button>
                 </div>
             )}
             <TextAreaField
