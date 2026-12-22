@@ -2323,22 +2323,22 @@ test("a failed end after Leave without saving shows its message and keeps Leave"
     await expect(page).toHaveURL(`${site}settings/?view=configuration`);
 });
 
-test("a forecast email save while editing is off keeps the typed time", async ({
+test("a forecast email save while editing is off keeps the typed address", async ({
     page,
 }) => {
     const { toggle } = await editingVisit(page, "en");
     await serveWorkspaceScreens(page);
     await page.setViewportSize({ width: 390, height: 844 });
-    const attempts: { method: string; times: string[] }[] = [];
+    const attempts: { method: string; recipients: string[] }[] = [];
     await page.route(
         (url) => url.pathname.includes(`/regions/${siteId}/reminders/`),
         (route) => {
             const method = route.request().method();
             if (method === "GET") return route.fallback();
-            const { times } = route.request().postDataJSON() as {
-                times: string[];
+            const { recipients } = route.request().postDataJSON() as {
+                recipients: string[];
             };
-            attempts.push({ method, times });
+            attempts.push({ method, recipients });
             return route.fulfill({
                 status: 403,
                 json: errorBody("support_read_only", readOnly.en),
@@ -2348,15 +2348,13 @@ test("a forecast email save while editing is off keeps the typed time", async ({
     await page.goto(`${site}settings/?view=reminders`);
     await expect(page.getByText(longAddress).first()).toBeAttached();
     const main = page.getByRole("main");
-    const morning = main.getByLabel("Send time 1", { exact: true });
-    const later = main.getByLabel("Send time 2", { exact: true });
-    await later.fill("11:30");
-    await morning.fill("09:15");
-    await expect(morning).toHaveValue("09:15");
-    await morning.press("Enter");
+    const address = main.getByLabel("Email address 1", { exact: true });
+    await address.fill("typed@example.test");
+    await address.press("Enter");
     await expect(main.getByText(readOnly.en)).toBeVisible();
     await expect(toggle).toBeFocused();
-    await expect(morning).toHaveValue("09:15");
-    await expect(later).toHaveValue("11:30");
-    expect(attempts).toEqual([{ method: "POST", times: ["09:15", "11:30"] }]);
+    await expect(address).toHaveValue("typed@example.test");
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0]?.method).toBe("POST");
+    expect(attempts[0]?.recipients[0]).toBe("typed@example.test");
 });

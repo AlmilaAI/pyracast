@@ -88,8 +88,10 @@ const savedView = (page: Page) => heading(page).locator("xpath=..");
 const listed = (scope: Locator) => scope.locator("dl").locator("dt, dd");
 const address = (page: Page, index: number) =>
     page.getByLabel(`Email address ${index}`, { exact: true });
-const time = (page: Page, index: number) =>
-    page.getByLabel(`Send time ${index}`, { exact: true });
+const mailLanguage = (page: Page) =>
+    page.getByLabel("Email language", { exact: true });
+const enabledBox = (page: Page) =>
+    page.getByLabel("Send forecast email for this plant");
 const saveButton = (page: Page) =>
     page.getByRole("button", { name: "Save", exact: true });
 const dialog = (page: Page) =>
@@ -365,7 +367,6 @@ const SAVED = {
     include_workspace_members: true,
     language: "en",
     recipients: [OUTSIDE],
-    times: ["08:00"],
     expected_revision: 0,
     hide_recipients: false,
 };
@@ -451,10 +452,9 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                     name: copy.confirmSave,
                     exact: true,
                 });
-                const draftTime = editor.getByLabel(
-                    copy.deliveryTime.replace("{index, number}", "1"),
-                    { exact: true },
-                );
+                const mailLanguage = editor.getByLabel(copy.emailLanguage, {
+                    exact: true,
+                });
 
                 await expect(row(1)).toHaveValue(sharedMailbox);
                 const addressFields = otherAddresses.getByRole("textbox");
@@ -466,7 +466,7 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                     "",
                 );
                 expect(await fits(page)).toBe(true);
-                await draftTime.fill("07:30");
+                await mailLanguage.selectOption("tr");
                 if (!hidden) {
                     await save.click();
                     await expect(reviewDialog).toHaveAccessibleDescription(
@@ -486,7 +486,6 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                     include_workspace_members: !hidden,
                     language: "en",
                     recipients: [personalAddress, OUTSIDE],
-                    times: ["08:00"],
                     hide_recipients: hidden,
                 });
 
@@ -496,13 +495,13 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                 expect((await stale.response())?.status()).toBe(409);
                 expect(stale.postDataJSON()).toMatchObject({
                     recipients: [sharedMailbox, OUTSIDE],
-                    times: ["07:30"],
+                    language: "tr",
                     expected_revision: 0,
                 });
                 await expect(line(editor, changed)).toBeFocused();
                 await expect(reviewDialog).toHaveCount(0);
                 await expect(row(1)).toHaveValue(personalAddress);
-                await expect(draftTime).toHaveValue("08:00");
+                await expect(mailLanguage).toHaveValue("en");
                 await expect(row(2)).toHaveValue(OUTSIDE);
                 await page
                     .locator("summary")
@@ -579,7 +578,7 @@ for (const [language, copy, changed, saved, twoHiddenRecipients] of [
                 const commit = await write;
                 expect(commit.postDataJSON()).toMatchObject({
                     recipients: recovered,
-                    times: ["08:00"],
+                    language: "en",
                     expected_revision: 1,
                 });
                 expect((await commit.response())?.status()).toBe(200);
@@ -761,7 +760,7 @@ test("losing administration while the review is open closes it, sends nothing an
     const writes = sent(page, isWrite);
     await openReminders(page);
     await radio(page, OUTSIDE, "Cc").check();
-    await time(page, 1).fill("09:00");
+    await mailLanguage(page).selectOption("tr");
     await review(page);
     await readsApplied(page, "/api/tenants/");
     const tenants = nextRequest(page, isTenants);
@@ -779,7 +778,7 @@ test("losing administration while the review is open closes it, sends nothing an
     role = "admin";
     await refetch(page);
     await expect(radio(page, OUTSIDE, "Default")).toBeChecked();
-    await expect(time(page, 1)).toHaveValue("08:00");
+    await expect(mailLanguage(page)).toHaveValue("en");
     expect(writes).toEqual([]);
 });
 
@@ -803,7 +802,7 @@ test("a save the server refuses because administration moved, after the review, 
         .click();
     await page.locator("ul li details summary").first().click();
     await expect(page.getByText(`${MEMBER} Cc`)).toBeVisible();
-    await time(page, 1).fill("09:00");
+    await mailLanguage(page).selectOption("tr");
     await review(page);
     transferred = true;
     const following = answerLater("GET");
@@ -840,7 +839,7 @@ test("a save the server refuses because administration moved, after the review, 
     }
     transferred = false;
     await refetch(page);
-    await expect(time(page, 1)).toHaveValue("08:00");
+    await expect(mailLanguage(page)).toHaveValue("en");
 });
 
 for (const visible of [true, false])
@@ -859,7 +858,7 @@ for (const visible of [true, false])
         await asRole(page, () => (transferred ? "viewer" : "admin"));
         const after = order(page);
         await openReminders(page);
-        await time(page, 1).fill("09:00");
+        await mailLanguage(page).selectOption("tr");
         transferred = true;
         const following = answerLater("GET");
         try {
@@ -1032,8 +1031,7 @@ test("a save whose following read fails leaves one Try again, the reader's, and 
 }) => {
     const { failNext } = await reminderApi(page);
     await openReminders(page);
-    await page.getByRole("button", { name: "Add time", exact: true }).click();
-    await time(page, 2).fill("07:00");
+    await mailLanguage(page).selectOption("tr");
     failNext("GET");
     const put = nextRequest(page, isWrite);
     const read = nextRequest(page, isRead);
@@ -1046,12 +1044,11 @@ test("a save whose following read fails leaves one Try again, the reader's, and 
     );
     await expect(retryButton(page)).toHaveCount(1);
     await expect(saveButton(page)).toHaveCount(0);
-    await expect(time(page, 1)).toHaveCount(0);
+    await expect(mailLanguage(page)).toHaveCount(0);
     const again = nextRequest(page, isRead);
     await retryButton(page).click();
     await (await again).response();
-    await expect(time(page, 1)).toHaveValue("07:00");
-    await expect(time(page, 2)).toHaveValue("08:00");
+    await expect(mailLanguage(page)).toHaveValue("tr");
     await expect(saveButton(page)).toBeEnabled();
     await expect(panel(page).getByRole("alert")).toHaveCount(0);
     await expect(retryButton(page)).toHaveCount(0);
@@ -1063,7 +1060,7 @@ test("a language switch while the read after a save is held and fails leaves no 
     const { answerLater, failNext } = await reminderApi(page);
     await speaking(page);
     await openReminders(page);
-    await time(page, 1).fill("07:00");
+    await mailLanguage(page).selectOption("tr");
     const following = answerLater("GET");
     failNext("GET");
     try {
@@ -1073,21 +1070,21 @@ test("a language switch while the read after a save is held and fails leaves no 
         await speak(page, "tr");
         await (await replacement).response();
         await expect(
-            page.getByLabel("Gönderim saati 1", { exact: true }),
-        ).toHaveValue("07:00");
+            page.getByLabel("E-posta dili", { exact: true }),
+        ).toHaveValue("tr");
         const failure = await watchFor(page, [UNAVAILABLE, "Tekrar dene"]);
         const answered = answerTo(page, held);
         following.release();
         expect((await answered).status()).toBe(503);
         await expect(
-            page.getByLabel("Gönderim saati 1", { exact: true }),
-        ).toHaveValue("07:00");
+            page.getByLabel("E-posta dili", { exact: true }),
+        ).toHaveValue("tr");
         await expect(panel(page).getByRole("alert")).toHaveCount(0);
         const later = nextRequest(page, isRead);
         await speak(page, "en");
         await (await later).response();
         expect(await failure()).toEqual([]);
-        await expect(time(page, 1)).toHaveValue("07:00");
+        await expect(mailLanguage(page)).toHaveValue("tr");
         await expect(panel(page).getByRole("alert")).toHaveCount(0);
         await expect(retryButton(page)).toHaveCount(0);
     } finally {
@@ -1105,9 +1102,9 @@ test("after a conflict Save returns only with the read that follows, the form sh
         hidden: false,
     });
     await openReminders(page);
-    await time(page, 1).fill("09:00");
+    await mailLanguage(page).selectOption("tr");
     await review(page);
-    await saveElsewhere(page, { ...SAVED, times: ["10:00"] });
+    await saveElsewhere(page, { ...SAVED, enabled: true });
     const following = answerLater("GET");
     try {
         const put = nextRequest(page, isWrite);
@@ -1128,14 +1125,15 @@ test("after a conflict Save returns only with the read that follows, the form sh
         following.release();
     }
     await expect(saveButton(page)).toBeEnabled();
-    await expect(time(page, 1)).toHaveValue("10:00");
-    await time(page, 1).fill("09:00");
+    await expect(enabledBox(page)).toBeChecked();
+    await expect(mailLanguage(page)).toHaveValue("en");
+    await mailLanguage(page).selectOption("tr");
     const { previewed } = await review(page);
-    expect(previewed).toMatchObject({ expected_revision: 1, times: ["09:00"] });
+    expect(previewed).toMatchObject({ expected_revision: 1, language: "tr" });
 });
 
 for (const touched of [false, true]) {
-    test(`a visible save from another tab shows its Cc in the saved view and nothing says everyone is hidden${touched ? ", with an edited time kept" : ""}`, async ({
+    test(`a visible save from another tab shows its Cc in the saved view and nothing says everyone is hidden${touched ? ", with an edited language kept" : ""}`, async ({
         page,
     }) => {
         await reminderApi(page, {
@@ -1146,7 +1144,7 @@ for (const touched of [false, true]) {
         });
         await openReminders(page);
         await expect(line(page, HIDDEN_TODAY)).toBeVisible();
-        if (touched) await time(page, 1).fill("09:00");
+        if (touched) await mailLanguage(page).selectOption("tr");
         await saveElsewhere(page, {
             ...SAVED,
             address_roles: [{ address: OUTSIDE, role: "cc", memberships: [] }],
@@ -1165,7 +1163,7 @@ for (const touched of [false, true]) {
             0,
         );
         await expect(radio(page, OUTSIDE, "Cc")).toBeChecked();
-        await expect(time(page, 1)).toHaveValue(touched ? "09:00" : "08:00");
+        await expect(mailLanguage(page)).toHaveValue(touched ? "tr" : "en");
     });
 }
 
@@ -1180,7 +1178,7 @@ test("a newer read stays in the saved view through a language switch whose read 
     });
     await speaking(page);
     await openReminders(page);
-    await time(page, 1).fill("09:00");
+    await mailLanguage(page).selectOption("tr");
     await saveElsewhere(page, {
         ...SAVED,
         address_roles: [{ address: OUTSIDE, role: "cc", memberships: [] }],
@@ -1218,8 +1216,8 @@ test("a newer read stays in the saved view through a language switch whose read 
             `${OUTSIDE}Üye adresi değil`,
         ]);
         await expect(
-            page.getByLabel("Gönderim saati 1", { exact: true }),
-        ).toHaveValue("09:00");
+            page.getByLabel("E-posta dili", { exact: true }),
+        ).toHaveValue("tr");
     } finally {
         held.release();
     }
@@ -1239,7 +1237,7 @@ test("the review freezes the draft, a changed draft is reviewed again and the sa
     await review(page);
     const enabled = page.getByLabel("Send forecast email for this plant");
     await expect(enabled).toBeDisabled();
-    await expect(time(page, 1)).toBeDisabled();
+    await expect(mailLanguage(page)).toBeDisabled();
     await expect(radio(page, MEMBER, "Bcc")).toBeDisabled();
     await expect(
         page.getByRole("button", { name: "Saving…", exact: true }),
@@ -1271,7 +1269,7 @@ test("a digest that differs at the save closes the review, shows what is stored 
         hidden: false,
     });
     await openReminders(page);
-    await time(page, 1).fill("09:00");
+    await mailLanguage(page).selectOption("tr");
     await review(page);
     await expect(listed(dialog(page))).toHaveText(["To", ADMIN, "Cc", MEMBER]);
     persons[2]!.verified = [OUTSIDE];
@@ -1290,7 +1288,7 @@ test("a digest that differs at the save closes the review, shows what is stored 
     const read = await reading;
     expect(after(write, isRead)[0]).toBe(read);
     await read.response();
-    await expect(time(page, 1)).toHaveValue("08:00");
+    await expect(mailLanguage(page)).toHaveValue("en");
     await expect(listed(savedView(page))).toHaveText([
         "To",
         ADMIN,
@@ -1298,7 +1296,7 @@ test("a digest that differs at the save closes the review, shows what is stored 
         MEMBER,
         OUTSIDE,
     ]);
-    await time(page, 1).fill("09:00");
+    await mailLanguage(page).selectOption("tr");
     await review(page);
     await expect(line(page, CHANGED)).toHaveCount(0);
     await expect(listed(dialog(page))).toHaveText([
@@ -1311,7 +1309,7 @@ test("a digest that differs at the save closes the review, shows what is stored 
     await confirmButton(page).click();
     await expect(line(page, SAVED_LINE)).toBeFocused();
     await expect(saveButton(page)).toBeEnabled();
-    await expect(time(page, 1)).toHaveValue("09:00");
+    await expect(mailLanguage(page)).toHaveValue("tr");
 });
 
 for (const after of [true, false])
@@ -1473,22 +1471,22 @@ test("a choice for a member who leaves is removed with a line naming the choice 
     await openReminders(page);
     await radio(page, MEMBER, "Bcc").check();
     await radio(page, THIRD, "To").check();
-    await time(page, 1).fill("09:00");
+    await mailLanguage(page).selectOption("tr");
     persons[1]!.active = false;
     await refetch(page);
     await expect(line(page, DROPPED("Bcc", MEMBER))).toBeVisible();
     await expect(radio(page, THIRD, "To")).toBeChecked();
-    await expect(time(page, 1)).toHaveValue("09:00");
+    await expect(mailLanguage(page)).toHaveValue("tr");
     const refused = nextRequest(page, isPreview);
     await saveButton(page).click();
     const body = (await refused).postDataJSON();
     expect(body.member_roles).toEqual([
         { memberships: [3], address: THIRD, role: "to" },
     ]);
-    expect(body.times).toEqual(["09:00"]);
+    expect(body.language).toBe("tr");
     await expect(line(page, CHANGED)).toBeFocused();
     await expect(line(page, DROPPED("Bcc", MEMBER))).toHaveCount(0);
-    await expect(time(page, 1)).toHaveValue("08:00");
+    await expect(mailLanguage(page)).toHaveValue("en");
 });
 
 test("a choice on a typed address whose row went elsewhere is dropped and named, never moved to the member who now holds the address", async ({
@@ -1638,7 +1636,7 @@ for (const cause of ["a member departs", "the address becomes typed"])
             hidden: false,
         });
         await openReminders(page);
-        await time(page, 1).fill("09:00");
+        await mailLanguage(page).selectOption("tr");
         const departure = cause === "a member departs";
         await radio(page, departure ? THIRD : MEMBER, "Default").focus();
         if (departure) depart(3);
@@ -1655,7 +1653,7 @@ for (const cause of ["a member departs", "the address becomes typed"])
                 page.getByRole("listitem").filter({ hasText: MEMBER }),
             ).toContainText("Set under Other addresses");
         await expectVisibleFocusOnTab(page);
-        await expect(time(page, 1)).toHaveValue("09:00");
+        await expect(mailLanguage(page)).toHaveValue("tr");
     });
 
 for (const reviewing of [false, true])
@@ -1679,7 +1677,7 @@ for (const reviewing of [false, true])
             name: "Account",
             exact: true,
         });
-        await time(page, 1).fill("09:00");
+        await mailLanguage(page).selectOption("tr");
         await review(page);
         const write = answerLater("PUT");
         try {
@@ -1696,14 +1694,14 @@ for (const reviewing of [false, true])
             await expect(typedFields(page)).toHaveCount(0);
             await saveElsewhere(page, {
                 ...SAVED,
-                times: ["10:00"],
+                language: "en",
                 expected_member_set: token,
             });
             await replacement;
             await readsApplied(page, reminders);
             revoked = false;
             await refetch(page);
-            await expect(time(page, 1)).toHaveValue("10:00");
+            await expect(mailLanguage(page)).toHaveValue("en");
             await enabled.check();
             if (reviewing) await review(page);
             else await outside.focus();
@@ -1718,7 +1716,7 @@ for (const reviewing of [false, true])
         }
         await expect(saveButton(page)).toBeEnabled();
         await expect(enabled).toBeChecked();
-        await expect(time(page, 1)).toHaveValue("10:00");
+        await expect(mailLanguage(page)).toHaveValue("en");
         await expect(line(page, SAVED_LINE)).toHaveCount(0);
         await expect(dialog(page)).toHaveCount(0);
         if (reviewing) await expectVisibleFocusOnTab(page);
@@ -1741,7 +1739,7 @@ async function reviewThenDrop(
         start: async () => {
             await openReminders(page);
             await radio(page, MEMBER, "Bcc").check();
-            await time(page, 1).fill("09:00");
+            await mailLanguage(page).selectOption("tr");
             await review(page);
             api.persons[1]!.active = false;
             await refetch(page);
@@ -1764,7 +1762,7 @@ test("a confirmed save answered 409 after a read dropped a reviewed choice close
     await expect(dialog(page)).toHaveCount(0);
     await page.clock.resume();
     await expect(saveButton(page)).toBeEnabled();
-    await expect(time(page, 1)).toHaveValue("09:00");
+    await expect(mailLanguage(page)).toHaveValue("tr");
     await expect(line(page, DROPPED("Bcc", MEMBER))).toBeVisible();
 });
 
@@ -1791,7 +1789,7 @@ test("a save refused because administration moved, after a read dropped a review
     role = "admin";
     await tenantsAgain(page);
     await expect(saveButton(page)).toBeEnabled();
-    await expect(time(page, 1)).toHaveValue("08:00");
+    await expect(mailLanguage(page)).toHaveValue("en");
 });
 
 async function atOutcomeFocus(page: Page, needles: string[]) {
@@ -1840,7 +1838,7 @@ for (const ending of ["refused", "saved", "changed", "unknown"] as const)
             .click();
         await page.locator("ul li details summary").first().click();
         await expect(page.getByText(`${MEMBER} Cc`)).toBeVisible();
-        await time(page, 1).fill("09:00");
+        await mailLanguage(page).selectOption("tr");
         await review(page);
         if (ending === "refused")
             failNext("PUT", "before", {
@@ -1848,7 +1846,7 @@ for (const ending of ["refused", "saved", "changed", "unknown"] as const)
                 code: "workspace_admin_required",
             });
         if (ending === "changed")
-            await saveElsewhere(page, { ...SAVED, times: ["10:00"] });
+            await saveElsewhere(page, { ...SAVED, enabled: true });
         if (ending === "unknown") failNext("PUT");
         const focused = await atOutcomeFocus(page, [MEMBER, OUTSIDE]);
         await confirmButton(page).click();
@@ -2190,9 +2188,9 @@ for (const variant of ["save", "preview", "refusal"] as const)
         });
         const after = order(page);
         await openReminders(page);
-        await time(page, 1).fill("09:00");
+        await mailLanguage(page).selectOption("tr");
         if (variant !== "preview") await review(page);
-        await saveElsewhere(page, { ...SAVED, times: ["10:00"] });
+        await saveElsewhere(page, { ...SAVED, enabled: true });
         failNext(variant === "preview" ? "POST" : "PUT", "before", {
             status: variant === "refusal" ? 403 : 409,
         });
@@ -2223,19 +2221,21 @@ for (const variant of ["save", "preview", "refusal"] as const)
         if (tenants) {
             expect(after(request, isTenants)).toContain(tenants);
             await tenants.response();
-            await expect(time(page, 1)).toHaveValue("10:00");
+            await expect(enabledBox(page)).toBeChecked();
+            await expect(mailLanguage(page)).toHaveValue("en");
             return;
         }
-        await expect(time(page, 1)).toHaveValue("09:00");
+        await expect(mailLanguage(page)).toHaveValue("tr");
         const preview = nextRequest(page, isPreview);
         await saveButton(page).click();
         expect((await preview).postDataJSON()).toMatchObject({
             expected_revision: 0,
-            times: ["09:00"],
+            language: "tr",
         });
         await expect(line(page, CHANGED)).toBeFocused();
         await expect(dialog(page)).toHaveCount(0);
-        await expect(time(page, 1)).toHaveValue("10:00");
+        await expect(enabledBox(page)).toBeChecked();
+        await expect(mailLanguage(page)).toHaveValue("en");
     });
 
 for (const code of ["csrf_failed", "workspace_admin_required"] as const)
@@ -2250,7 +2250,7 @@ for (const code of ["csrf_failed", "workspace_admin_required"] as const)
         });
         const after = order(page);
         await openReminders(page);
-        await time(page, 1).fill("09:00");
+        await mailLanguage(page).selectOption("tr");
         failNext("PUT", "before", { status: 403, code });
         const put = nextRequest(page, isWrite);
         const reading = nextRequest(page, isRead);
@@ -2275,7 +2275,7 @@ for (const code of ["csrf_failed", "workspace_admin_required"] as const)
         await read.response();
         await tenants.response();
         await expect(saveButton(page)).toBeEnabled();
-        await expect(time(page, 1)).toHaveValue("08:00");
+        await expect(mailLanguage(page)).toHaveValue("en");
         await expect(line(page, shown)).toBeVisible();
         await page
             .getByLabel("Email language", { exact: true })
@@ -2356,10 +2356,10 @@ test("a draft is saved against the read it was started on, so a save over a late
     await saveElsewhere(page, {
         ...HIDDEN,
         include_workspace_members: false,
-        times: ["10:00"],
+        language: "tr",
     });
     await refetch(page);
-    await expect(time(page, 1)).toHaveValue("10:00");
+    await expect(mailLanguage(page)).toHaveValue("tr");
     const put = nextRequest(page, isWrite);
     await saveButton(page).click();
     const again = await put;
@@ -2633,7 +2633,7 @@ test("the review, the outside mark, a dropped choice, a review without To or Cc 
     await turkishRadio(ADMIN, "Varsayılan").check();
     await save.click();
     await expect(listed(turkishDialog)).toHaveText(["Kime", ADMIN]);
-    await saveElsewhere(page, { ...SAVED, times: ["10:00"] });
+    await saveElsewhere(page, { ...SAVED, enabled: true });
     await turkishDialog
         .getByRole("button", { name: "Kaydet ve adresleri göster" })
         .click();
@@ -2818,23 +2818,6 @@ test("the mock answers each address field of the preview and the save with the s
             "duplicate_recipients",
         ]);
         expect(Object.keys(twice.json.fields)).toEqual(["recipients"]);
-        const times = await call(
-            method,
-            {
-                ...hidden,
-                times: Array.from(
-                    { length: 11 },
-                    (_, hour) => `${String(hour).padStart(2, "0")}:00`,
-                ),
-                expected_revision: revision,
-            },
-            path,
-        );
-        expect([times.status, times.json.code]).toEqual([
-            400,
-            "invalid_request",
-        ]);
-        expect(Object.keys(times.json.fields)).toEqual(["times"]);
     }
 });
 
@@ -3403,7 +3386,7 @@ test("the mock gives every preview a digest of 64 hexadecimal characters and no 
     const hidden = await call("PUT", {
         ...SAVED,
         hide_recipients: true,
-        times: ["09:00"],
+        language: "tr",
         disclosure: OTHER_DIGEST,
     });
     expect(hidden.status).toBe(200);
@@ -3643,7 +3626,6 @@ test("the mock refuses each malformed request with the status, code and member t
         Object.entries(hidden).filter(([name]) => name !== "recipients"),
     );
     for (const [body, status, code, field] of [
-        [{ ...hidden, times: ["25:00"] }, 400, "invalid_request", "times.0"],
         [withoutRecipients, 400, "invalid_request", "recipients"],
         [{ ...hidden, language: "de" }, 400, "invalid_request", "language"],
         [{ ...hidden, disclosure: 1 }, 400, "invalid_request", "disclosure"],

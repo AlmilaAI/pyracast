@@ -715,7 +715,6 @@ type ReminderStore = {
     saved: boolean;
     enabled: boolean;
     rows: TypedRow[];
-    times: string[];
     language: Schemas["LanguageEnum"];
     include: boolean;
     hide: boolean;
@@ -726,13 +725,11 @@ type Frozen = "recipients" | "recipient_roles" | "recipient_count";
 type DeliveryFixture = Partial<Omit<Delivery, Frozen>> &
     ({ [K in Frozen]?: never } | Pick<Delivery, Frozen>);
 export type ReminderOptions = {
-    morningUpdate?: string | null;
     unsaved?: boolean;
     recipients?: string[];
     limit?: number;
     enabled?: boolean;
     deliveries?: DeliveryFixture[];
-    times?: string[];
     members?: (string | ReminderPerson)[];
     includeMembers?: boolean;
     viewer?: (method: string) => boolean;
@@ -1012,13 +1009,11 @@ function reminderAnswer(
         deliveries,
         administrator,
         requested,
-        morningUpdate = "08:40",
     }: {
         limit: number;
         deliveries: DeliveryFixture[];
         administrator: boolean;
         requested: Schemas["LanguageEnum"];
-        morningUpdate?: string | null;
     },
 ): ReminderAnswer {
     const found = read(persons);
@@ -1041,8 +1036,7 @@ function reminderAnswer(
               : sent.length
                 ? "sending"
                 : "no_recipients",
-        times: store.times,
-        morning_update: morningUpdate,
+        send_time: "09:30",
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide && store.saved,
@@ -1073,7 +1067,6 @@ function reminderAnswer(
         recipient_count: sent.length,
         workspace_member_count: found.members.length,
         recipient_limit_exceeded: sent.length > limit,
-        daily_reminder_limit: 10,
         deliveries: deliveries.map((delivery, index) => {
             const row: Delivery = {
                 ...BASE_DELIVERY,
@@ -1102,7 +1095,6 @@ function storeOf(
             saved: false,
             enabled: false,
             rows: [],
-            times: ["09:00"],
             language: "en",
             include: false,
             hide: false,
@@ -1130,7 +1122,6 @@ function storeOf(
         saved: true,
         enabled: options.enabled ?? false,
         rows,
-        times: options.times ?? ["08:00"],
         language: "en",
         include: options.includeMembers ?? false,
         hide: options.hidden ?? true,
@@ -1326,18 +1317,6 @@ function refused(
             code: "recipient_required",
             fields: ["recipients"],
         };
-    if (repeated(submitted.times))
-        return {
-            status: 400,
-            code: "duplicate_reminder_times",
-            fields: ["times"],
-        };
-    if (submitted.enabled && !submitted.times.length)
-        return {
-            status: 400,
-            code: "reminder_time_required",
-            fields: ["times"],
-        };
     const found = read(persons);
     if (
         ![...typed, ...named].every((entry) =>
@@ -1356,8 +1335,7 @@ function refused(
         submitted.include_workspace_members === store.include &&
         submitted.language === store.language &&
         recipients.join("\n") ===
-            store.rows.map((row) => row.address).join("\n") &&
-        [...submitted.times].sort().join() === store.times.join();
+            store.rows.map((row) => row.address).join("\n");
     if (count > limit && !(count < current || unchangedPause))
         return {
             status: 400,
@@ -1376,9 +1354,6 @@ const messages: Partial<Record<ErrorCode, string>> = {
         "The addresses this save would show changed. Review them before saving.",
     duplicate_recipients: "Use each address once.",
     recipient_required: "Add a recipient or turn on All members.",
-    duplicate_reminder_times: "Use each send time once.",
-    reminder_time_required:
-        "Add at least one send time to turn on the forecast email.",
     workspace_admin_required: "Only the workspace administrator can do this.",
     csrf_failed:
         "This form is out of date. Copy what you typed, reload the page and try again.",
@@ -1444,7 +1419,6 @@ function stored(
         saved: true,
         enabled: payload.enabled,
         rows,
-        times: [...payload.times].sort(),
         language: payload.language,
         include: payload.include_workspace_members,
         hide: payload.hide_recipients ?? true,
@@ -1458,7 +1432,6 @@ const signature = (store: ReminderStore) =>
         store.saved,
         store.enabled,
         store.rows.map((row) => [row.address, row.role, row.members, row.ties]),
-        store.times,
         store.language,
         store.include,
         store.hide,
@@ -1492,7 +1465,6 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
             deliveries,
             administrator: !viewer(route.request().method()),
             requested: requestLanguage(route),
-            morningUpdate: options.morningUpdate,
         });
         return options.state ? { ...found, state: options.state } : found;
     };

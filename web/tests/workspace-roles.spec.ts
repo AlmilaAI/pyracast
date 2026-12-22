@@ -197,7 +197,7 @@ test("viewer reads shared settings without write controls or requests", async ({
     );
     await expect(email.getByText("Off", { exact: true })).toBeVisible();
     await expect(email.locator("input, select, button")).toHaveCount(0);
-    for (const label of ["Send times", "Email language", "Recipients"]) {
+    for (const label of ["Email language", "Recipients"]) {
         await expect(email.getByText(label, { exact: true })).toHaveCount(0);
     }
     await page.getByRole("button", { name: "Outages", exact: true }).click();

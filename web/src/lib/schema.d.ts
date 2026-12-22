@@ -1763,9 +1763,6 @@ export interface components {
          *     * `request_conflict` - Request Conflict
          *     * `review_context_changed` - Review Context Changed
          *     * `workspace_admin_changed` - Workspace Admin Changed
-         *     * `reminder_time_required` - Reminder Time Required
-         *     * `duplicate_reminder_times` - Duplicate Reminder Times
-         *     * `too_many_reminder_times` - Too Many Reminder Times
          *     * `recipient_required` - Recipient Required
          *     * `duplicate_recipients` - Duplicate Recipients
          *     * `recipient_limit_exceeded` - Recipient Limit Exceeded
@@ -1865,9 +1862,6 @@ export interface components {
             | "request_conflict"
             | "review_context_changed"
             | "workspace_admin_changed"
-            | "reminder_time_required"
-            | "duplicate_reminder_times"
-            | "too_many_reminder_times"
             | "recipient_required"
             | "duplicate_recipients"
             | "recipient_limit_exceeded"
@@ -3969,7 +3963,6 @@ export interface components {
             include_workspace_members: boolean;
             language: components["schemas"]["LanguageEnum"];
             recipients: string[];
-            times: string[];
             expected_revision: number;
             expected_member_set: string;
             hide_recipients?: boolean;
@@ -3998,13 +3991,11 @@ export interface components {
             include_workspace_members: boolean;
             hide_recipients: boolean;
             language: components["schemas"]["LanguageEnum"];
-            times: string[];
-            morning_update: string | null;
+            send_time: string;
             recipient_limit: number;
             recipient_count: number;
             workspace_member_count: number;
             recipient_limit_exceeded: boolean;
-            daily_reminder_limit: number;
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
             member_set: string | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];
@@ -4016,13 +4007,11 @@ export interface components {
             include_workspace_members: boolean;
             hide_recipients: boolean;
             language: components["schemas"]["LanguageEnum"];
-            times: string[];
-            morning_update: string | null;
+            send_time: string;
             recipient_limit: number;
             recipient_count: number;
             workspace_member_count: number;
             recipient_limit_exceeded: boolean;
-            daily_reminder_limit: number;
             addresses: components["schemas"]["ReminderAddressesOutput"] | null;
             member_set: string | null;
             deliveries: components["schemas"]["ReminderDeliveryOutput"][];

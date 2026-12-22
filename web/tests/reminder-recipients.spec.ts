@@ -46,7 +46,6 @@ test("shared reminder recipients and email language survive administrator transf
     expect((await outgoing).postDataJSON()).toMatchObject({
         enabled: true,
         recipients: [user.email],
-        times: ["08:00"],
         language: "tr",
     });
     await expect(
@@ -60,9 +59,6 @@ test("shared reminder recipients and email language survive administrator transf
     await expect(
         page.getByLabel("Email language", { exact: true }),
     ).toHaveValue("tr");
-    await expect(page.getByLabel("Send time 1", { exact: true })).toHaveValue(
-        "08:00",
-    );
     expect(
         await page.evaluate(
             () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -366,53 +362,51 @@ test("Turkish automatic recipient labels preserve readable characters", async ({
     await expect(
         page.getByText("Diğer adresler", { exact: true }),
     ).toBeVisible();
-    await expect(
-        page.getByText("Gönderim saatleri", { exact: true }),
-    ).toBeVisible();
 });
 
-for (const [field, add, remove] of [
-    ["Email address", "Add address", "Remove email address"],
-    ["Send time", "Add time", "Remove send time"],
-]) {
-    test(`${field} add and remove keep keyboard focus in the edited fields`, async ({
-        page,
-    }) => {
-        await reminderApi(page);
-        await openReminders(page);
-        await expect(
-            page.getByRole("button", { name: "Forecast email", exact: true }),
-        ).toBeFocused();
-        const addButton = page.getByRole("button", { name: add, exact: true });
-        await addButton.focus();
-        await page.keyboard.press("Enter");
-        await expect(
-            page.getByLabel(`${field} 2`, { exact: true }),
-        ).toBeFocused();
-        await addButton.focus();
-        await page.keyboard.press("Enter");
-        await expect(
-            page.getByLabel(`${field} 3`, { exact: true }),
-        ).toBeFocused();
-        await page
-            .getByRole("button", { name: `${remove} 2`, exact: true })
-            .focus();
-        await page.keyboard.press("Enter");
-        await expect(
-            page.getByLabel(`${field} 2`, { exact: true }),
-        ).toBeFocused();
-        await page
-            .getByRole("button", { name: `${remove} 2`, exact: true })
-            .focus();
-        await page.keyboard.press("Enter");
-        await expect(
-            page.getByLabel(`${field} 1`, { exact: true }),
-        ).toBeFocused();
-        await expect(
-            page.getByRole("button", { name: `${remove} 1`, exact: true }),
-        ).toHaveCount(0);
+test("Adding and removing an address keep keyboard focus in the edited fields", async ({
+    page,
+}) => {
+    await reminderApi(page);
+    await openReminders(page);
+    await expect(
+        page.getByRole("button", { name: "Forecast email", exact: true }),
+    ).toBeFocused();
+    const addButton = page.getByRole("button", {
+        name: "Add address",
+        exact: true,
     });
-}
+    await addButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+        page.getByLabel("Email address 2", { exact: true }),
+    ).toBeFocused();
+    await addButton.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+        page.getByLabel("Email address 3", { exact: true }),
+    ).toBeFocused();
+    await page
+        .getByRole("button", { name: "Remove email address 2", exact: true })
+        .focus();
+    await page.keyboard.press("Enter");
+    await expect(
+        page.getByLabel("Email address 2", { exact: true }),
+    ).toBeFocused();
+    await page
+        .getByRole("button", { name: "Remove email address 2", exact: true })
+        .focus();
+    await page.keyboard.press("Enter");
+    await expect(
+        page.getByLabel("Email address 1", { exact: true }),
+    ).toBeFocused();
+    await expect(
+        page.getByRole("button", {
+            name: "Remove email address 1",
+            exact: true,
+        }),
+    ).toHaveCount(0);
+});
 
 for (const [kind, label] of [
     ["saved_complete", "Newer forecast data was not available."],
@@ -670,7 +664,6 @@ async function changeElsewhere(page: Page, recipients: string[]) {
                     include_workspace_members: false,
                     language: "en",
                     recipients,
-                    times: ["08:00"],
                     expected_revision: 0,
                     expected_member_set: member_set,
                     hide_recipients: true,
@@ -816,43 +809,11 @@ for (const width of [320, 390]) {
                 exact: true,
             }),
         ).toHaveCount(0);
-        await page
-            .getByRole("button", { name: "Add time", exact: true })
-            .focus();
-        await page.keyboard.press("Enter");
-        const time = page.getByLabel("Send time 2", { exact: true });
-        await time.fill("07:30");
-        await expect(time).toHaveValue("07:30");
         expect(
             await page.evaluate(
                 () => document.documentElement.scrollWidth <= window.innerWidth,
             ),
         ).toBe(true);
-        await page
-            .getByRole("button", {
-                name: "Remove send time 1",
-                exact: true,
-            })
-            .click();
-        await expect(
-            page.getByLabel("Send time 1", { exact: true }),
-        ).toHaveValue("07:30");
-        await expect(
-            page.getByRole("button", {
-                name: "Remove send time 1",
-                exact: true,
-            }),
-        ).toHaveCount(0);
-        const schedule = page.waitForRequest(
-            (request) =>
-                request.method() === "PUT" &&
-                request.url().endsWith("/reminders/"),
-        );
-        await page.getByRole("button", { name: "Save" }).click();
-        expect((await schedule).postDataJSON()).toMatchObject({
-            recipients: ["custom@example.test"],
-            times: ["07:30"],
-        });
     });
 }
 
@@ -869,7 +830,6 @@ test("a paused schedule may be saved without recipients", async ({ page }) => {
         page.getByLabel("Email address 1", { exact: true }),
     ).toHaveValue(user.email);
     await page.getByLabel("Email address 1", { exact: true }).fill("");
-    await page.getByLabel("Send time 1", { exact: true }).fill("");
     const cleared = page.waitForRequest(
         (request) =>
             request.method() === "PUT" && request.url().endsWith("/reminders/"),
@@ -879,7 +839,6 @@ test("a paused schedule may be saved without recipients", async ({ page }) => {
         enabled: false,
         include_workspace_members: false,
         recipients: [],
-        times: [],
         language: "en",
         expected_revision: 0,
         expected_member_set: expect.stringMatching(/^[0-9a-f]{64}$/),
@@ -888,69 +847,6 @@ test("a paused schedule may be saved without recipients", async ({ page }) => {
     await expect(
         page.getByLabel("Email address 1", { exact: true }),
     ).toHaveValue("");
-});
-
-test("enabled forecast email requires at least one send time", async ({
-    page,
-}) => {
-    await reminderApi(page);
-    await openReminders(page);
-    const first = page.getByLabel("Send time 1", { exact: true });
-    const enabled = page.getByLabel("Send forecast email for this plant");
-    const save = page.getByRole("button", { name: "Save" });
-    const saves: Request[] = [];
-    const isSave = (request: Request) =>
-        request.method() === "PUT" && request.url().endsWith("/reminders/");
-    page.on("request", (request) => {
-        if (isSave(request)) saves.push(request);
-    });
-    await enabled.check();
-    await first.fill("");
-    await save.click();
-    await expect(page.locator(".notice[role=alert]")).toContainText(
-        "Add at least one send time to turn on the forecast email.",
-    );
-    expect(saves.map((request) => request.postDataJSON())).toEqual([
-        expect.objectContaining({ enabled: true, times: [] }),
-    ]);
-
-    await enabled.uncheck();
-    const outgoing = page.waitForRequest(isSave);
-    await save.click();
-    expect((await outgoing).postDataJSON()).toMatchObject({
-        enabled: false,
-        times: [],
-    });
-    await expect(first).toHaveValue("");
-});
-
-test("send time controls show and stop at the current daily limit", async ({
-    page,
-}) => {
-    await reminderApi(page, {
-        recipients: [],
-        times: Array.from({ length: 9 }, (_, index) => `0${index}:00`),
-    });
-    await openReminders(page);
-    await expect(
-        page.getByText("At most 10 a day.", { exact: true }),
-    ).toHaveCount(0);
-    await page.getByRole("button", { name: "Add time", exact: true }).click();
-    await expect(
-        page.getByRole("button", { name: "Add time", exact: true }),
-    ).toHaveCount(0);
-    await expect(
-        page.getByText("At most 10 a day.", { exact: true }),
-    ).toBeVisible();
-    await page
-        .getByRole("button", { name: "Remove send time 10", exact: true })
-        .click();
-    await expect(
-        page.getByRole("button", { name: "Add time", exact: true }),
-    ).toBeEnabled();
-    await expect(
-        page.getByText("At most 10 a day.", { exact: true }),
-    ).toHaveCount(0);
 });
 
 test("a reduced limit preserves all saved addresses until repaired", async ({

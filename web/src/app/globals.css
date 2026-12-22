@@ -902,9 +902,6 @@ details + .toolbar {
     min-height: 18px;
     accent-color: var(--teal-753);
 }
-.reminder-update-line {
-    margin: var(--space-1) 0 0;
-}
 .location-setting {
     margin-top: var(--space-4);
     padding-top: var(--space-4);
