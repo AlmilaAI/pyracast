@@ -8,7 +8,11 @@ from pyracast.background.lease import holding
 from pyracast.forecasts.jobs.ready import ready_jobs
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
 from pyracast.metering import period_store
-from pyracast.metering.jobs import WithdrawalProjectionContext, current_projection_filter
+from pyracast.metering.jobs import (
+    ProjectionClassifier,
+    WithdrawalProjectionContext,
+    current_projection_filter,
+)
 from pyracast.metering.market_priority import (
     delivery_days_open,
     due_requirements,
@@ -58,7 +62,8 @@ def _foreground_projection_open(
     base: QuerySet[EpiasCollectionJob],
     now: datetime,
     *,
-    withdrawal_context: WithdrawalProjectionContext | None = None,
+    withdrawal_context: WithdrawalProjectionContext | None,
+    classify: ProjectionClassifier,
 ) -> bool:
     candidates = list(
         base.filter(current_projection_filter(now, context=withdrawal_context)).select_related(
@@ -71,13 +76,14 @@ def _foreground_projection_open(
     )
     if not candidates:
         return False
-    return any(priority.foreground for priority in projection_priorities(candidates, now).values())
+    return any(priority.foreground for priority in classify(candidates, now).values())
 
 
 def live_work_open(
     now: datetime,
     *,
     withdrawal_context: WithdrawalProjectionContext | None = None,
+    classify: ProjectionClassifier = projection_priorities,
 ) -> bool:
     lookahead = now + LIVE_WORK_LOOKAHEAD
     meter_condition = holding(EpiasJobStatus.RUNNING, now)
@@ -141,12 +147,10 @@ def live_work_open(
         return True
     if _PROJECTION_HIT not in hits:
         return False
-    return _foreground_projection_open(projections, now, withdrawal_context=withdrawal_context)
+    return _foreground_projection_open(
+        projections, now, withdrawal_context=withdrawal_context, classify=classify
+    )
 
 
-def live_priority(
-    now: datetime,
-    *,
-    withdrawal_context: WithdrawalProjectionContext | None = None,
-) -> bool:
-    return in_update_window(now) or live_work_open(now, withdrawal_context=withdrawal_context)
+def live_priority(now: datetime) -> bool:
+    return in_update_window(now) or live_work_open(now)
