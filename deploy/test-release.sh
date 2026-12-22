@@ -331,6 +331,7 @@ case "$MODE:$*" in
   migration:*' run --rm --no-deps migrate' | maintenance-migration:*' run --rm --no-deps migrate' | maintenance-replaced:*' run --rm --no-deps migrate' | maintenance-prepared:*' run --rm --no-deps migrate' | legacy-migration:*' run --rm --no-deps migrate' | retry-*:*' run --rm --no-deps migrate') exit 43 ;;
   held-then-rebooted:*' run --rm --no-deps migrate') if [[ $RUN == 1 ]]; then exit 43; fi ;;
   stray-tempfail:*' run --rm --no-deps migrate') exit 75 ;;
+  stray-overtaken:*' run --rm --no-deps migrate') exit 4 ;;
   killed-migration-locked:*' run --rm --no-deps migrate pyracast migrate --plan')
     if [[ $RUN == 2 ]]; then
       echo 'CommandError: Another Pyracast migration is running. Retry after it completes.' >&2
@@ -435,6 +436,7 @@ run_cancelled_release() {
   mkdir -p "$stage/bundle"
   cp -R /fixture/deploy "$stage/bundle/"
   cp /source/install-release.sh /source/release_unit.py "$stage/bundle/deploy/"
+  cp /fixture/commits "$stage/bundle/"
   mv /migration.json "$stage/migration.json"
   /usr/local/bin/python3 "$stage/bundle/deploy/release_unit.py" start "$stage" "$revision" \
     "${images[@]}" >/follow-cancelled 2>&1 &
@@ -697,7 +699,7 @@ forward_after_reboot() {
   absent "$new_release/deploy/compose.yaml up"
   cmp /rows-after /database.rows
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off; do
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore pg19-success pg19-stage-fails pg19-write-fails pg19-retry pg19-resume-promoted pg19-resume-same pg19-resume-sync-fails pg19-foreign-marker preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration legacy-migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production; do
   export MODE RUN=1
   cp /host.json /etc/pyracast/host.json
   if [[ $MODE == *origin-pull* ]]; then
@@ -724,7 +726,7 @@ PY
   unset PYRACAST_RELEASE_RUN PYRACAST_RELEASE_TRY RELEASE_AUTOMATIC
   # Modes that model a try of the Release job; the others run the installer as by hand.
   case $MODE in
-    killed|killed-before-swap|killed-migration-locked|reboot-preflight-fails|second-try-*|killed-promoted*|units-fail-after-promotion*|stray-tempfail|one-off-timeout|orphaned-one-off)
+    killed|killed-before-swap|killed-migration-locked|reboot-preflight-fails|second-try-*|killed-promoted*|units-fail-after-promotion*|stray-tempfail|stray-overtaken|one-off-timeout|orphaned-one-off)
       export PYRACAST_RELEASE_RUN=$release_run PYRACAST_RELEASE_TRY=1
       ;;
     invalid-try)
@@ -777,6 +779,11 @@ PY
     mkdir -p "$older_release/deploy" "/run/pyracast/releases/${older_release##*/}"
     printf 'BACKEND_IMAGE=%s\nWEB_IMAGE=%s\nRABBITMQ_IMAGE=%s\n' "$retired_backend_image" \
       "$web_image" "$retired_rabbitmq_image" >"$older_release/deploy/release.env"
+  fi
+  # The commits the release contains; only the last mode's production runs one it does not.
+  printf '%s\n' "$revision" bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb >/fixture/commits
+  if [[ $MODE != older-than-production ]]; then
+    basename -a "$old_release" "$older_release" | cut -d- -f1 >>/fixture/commits
   fi
   live=$old_release
   case "$MODE" in
@@ -889,7 +896,15 @@ PY
       done
       continue
       ;;
-    stray-tempfail)
+    older-than-production)
+      [[ "$result" == 4 && ! -s /calls ]]
+      serving=$(basename "$old_release" | cut -d- -f1)
+      grep -Fxq "Production runs $serving, which this release does not contain; nothing was changed." /result
+      held_files | cmp - /held-before
+      run_entries | cmp - /run-before
+      continue
+      ;;
+    stray-tempfail|stray-overtaken)
       [[ "$result" == 1 && -f /var/lib/pyracast/release-blocked ]]
       grep -Fq 'Release failed during maintenance.' /result
       continue

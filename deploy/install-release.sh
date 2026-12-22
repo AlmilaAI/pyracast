@@ -22,9 +22,13 @@ for image in backend web gateway postgres rabbitmq; do
     || refuse "Invalid $image image reference; expected an Artifact Registry digest."
 done
 [[ -f "$bundle/deploy/compose.yaml" && -f "$migration" ]] || refuse 'Missing release bundle or migration secret.'
+# A rebuild of a live revision has new digests and so its own directory; the live one is never written.
+references=$(printf '%s\n' "$backend" "$web" "$gateway" "$postgres" "$rabbitmq" | sha256sum)
+release="/opt/pyracast/releases/$revision-${references:0:12}"
 # The Release job names its run and try; admit lets a later try act only on its run's maintenance.
-admission=()
-if [[ ${RELEASE_AUTOMATIC:-} == 1 ]]; then admission+=(--automatic "$revision"); fi
+# The commits this release contains: it never replaces one that is not among them.
+admission=(--commits "$bundle/commits")
+if [[ ${RELEASE_AUTOMATIC:-} == 1 ]]; then admission+=(--automatic "${release##*/}"); fi
 if [[ -n ${PYRACAST_RELEASE_RUN:-} ]]; then
   admission+=(--run "$PYRACAST_RELEASE_RUN")
   if [[ ${PYRACAST_RELEASE_TRY:-} != 1 ]]; then
@@ -193,8 +197,9 @@ helper_marker() {
 cleanup() {
   result=$?
   trap - EXIT
-  # Only the lock wait, before this trap, asks the Release job to try the same release again.
-  if (( result == 75 )); then result=1; fi
+  # Only the lock wait asks the Release job to try the same release again, and only admit ends it as
+  # overtaken: both come before this trap, so the same status of a later command is a failure.
+  if (( result == 75 || result == 4 )); then result=1; fi
   if (( result != 0 )); then
     if (( promoted == 1 )); then
       # The marker stays: the host never acts under the helper's, and finishes under its own.
@@ -270,9 +275,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# A rebuild of a live revision has new digests and so its own directory; the live one is never written.
-references=$(printf '%s\n' "$backend" "$web" "$gateway" "$postgres" "$rabbitmq" | sha256sum)
-release="/opt/pyracast/releases/$revision-${references:0:12}"
 already_live="Release $revision with these images is already live; its units, service and readiness are checked."
 if [[ $previous == "$release" ]]; then
   if (( blocked_before == 0 )); then
