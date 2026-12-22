@@ -25,8 +25,7 @@ EIGHT = Decimal("8")
 ZEROS = HourlyFigures(0.0, 0.0, 0.0)
 
 
-def hours_from(values: Collection[float | None], day: date = DAY) -> dict[datetime, float]:
-    start = datetime(day.year, day.month, day.day, 6, tzinfo=UTC)
+def hours_from(values: Collection[float | None], start: datetime) -> dict[datetime, float]:
     return {start + index * HOUR: value for index, value in enumerate(values) if value is not None}
 
 
@@ -35,17 +34,19 @@ def evidence(
     meter: Collection[float | None],
     *,
     day: date = DAY,
+    start: datetime | None = None,
     outage: Collection[int] = (),
 ) -> DayEvidence:
-    hours = tuple(hours_from([0.0] * len(meter), day))
+    first_hour = start or datetime(day.year, day.month, day.day, 6, tzinfo=UTC)
+    hours = tuple(hours_from([0.0] * len(meter), first_hour))
     stopped = frozenset(hours[index] for index in outage)
-    metered = hours_from(meter, day)
+    metered = hours_from(meter, first_hour)
     return DayEvidence(
         day=day,
         issue=None,
         scored_hours=hours,
         outage_hours={"settlement": stopped, "provisional": stopped},
-        forecast=hours_from(forecast, day),
+        forecast=hours_from(forecast, first_hour),
         provisional=metered,
         settlement=metered,
         plan=None,
@@ -136,7 +137,8 @@ def test_every_hour_of_a_clock_change_day_counts_once(day: date, count: int) -> 
     meter = (1.0,) * count
 
     hourly = day_figures(
-        evidence((2.0,) * count, meter, day=day), evidence((1.0,) * count, meter, day=day)
+        evidence((2.0,) * count, meter, day=day, start=start),
+        evidence((1.0,) * count, meter, day=day, start=start),
     )[WHOLE]
 
     assert (hourly.paired_hours, hourly.missing_hours) == (count, 0)
