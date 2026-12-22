@@ -51,7 +51,7 @@ def needs(**results: str) -> dict[str, dict[str, object]]:
 def push_needs(proof: str = "success", proven: object = "true", **results: str) -> dict[str, Any]:
     value: dict[str, Any] = part_job_results()
     value.update(
-        merge_proof={"result": proof, "outputs": {"proven": proven}},
+        merge_proof={"result": proof, "outputs": {"proven": proven, "run": "5001"}},
         **{
             name: {"result": "skipped", "outputs": {}}
             for name in (*SUITES, *BUILDS, "sonar", "same_tree")
@@ -302,7 +302,7 @@ def test_main_counts_the_jobs_a_proven_group_took_from_its_pull_request_run(
     assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": "merge_group"}) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         "All required CI checks passed. Jobs run: 6. "
-        "Jobs verified by the pull request run: 10. Other jobs skipped: 1."
+        "Jobs verified by the pull request run 5001: 10. Other jobs skipped: 1."
     )
 
 
@@ -314,7 +314,7 @@ def test_main_counts_the_jobs_a_proven_pull_request_took_from_its_earlier_run(
     assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": "pull_request"}) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         "All required CI checks passed. Jobs run: 3. "
-        "Jobs verified by the pull request run: 13. Other jobs skipped: 1."
+        "Jobs verified by the pull request run 5001: 13. Other jobs skipped: 1."
     )
 
 
@@ -412,7 +412,7 @@ def test_only_the_event_and_proof_allow_a_required_job_to_skip(
     job: str, event: str, proof: str, expected: int
 ) -> None:
     jobs = part_job_results()
-    jobs["merge_proof"]["outputs"] = {"proven": proof}
+    jobs["merge_proof"]["outputs"] = {"proven": proof, "run": "5001"}
     jobs[job]["result"] = "skipped"
 
     assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": event}) == expected
@@ -424,7 +424,7 @@ def merge_group_needs(**results: str) -> dict[str, dict[str, object]]:
 
 def proven_merge_group_needs(skipped: str) -> dict[str, dict[str, object]]:
     jobs = merge_group_needs(**{skipped: "skipped"})
-    jobs["merge_proof"] = {"result": "success", "outputs": {"proven": "true"}}
+    jobs["merge_proof"] = {"result": "success", "outputs": {"proven": "true", "run": "5001"}}
     return jobs
 
 
