@@ -135,6 +135,7 @@ async function site(
         missing: false,
         today: false,
         closed: false,
+        endedFromProduction: false,
         resting: false,
         question: "still_so" as "still_so" | "expected_return",
         expectedReturnOn: null as string | null,
@@ -213,6 +214,7 @@ async function site(
                 ? {
                       status: "resolved",
                       ends_at: "2026-12-13T21:00:00Z",
+                      ended_from_production: data.endedFromProduction,
                       revision: 2,
                   }
                 : {}),
@@ -2918,4 +2920,60 @@ test("a viewer proposes when production resumed", async ({ page }) => {
     expect(data.writes[0]).toMatchObject({
         path: expect.stringContaining("/change-requests/incidents/"),
     });
+});
+
+for (const screen of ["outages", "forecast"] as const) {
+    test(`the hour being entered on ${screen} stays when production data ends the stop meanwhile`, async ({
+        page,
+    }) => {
+        const data = await site(page);
+        data.fullStop = true;
+        await page.goto(plantPath + "/" + screen + "/");
+        const stop =
+            screen === "forecast"
+                ? loss(page, stopped.title)
+                : card(page, stopped.title);
+        await stop.getByRole("button", { name: "Production resumed" }).click();
+        const time = stop.getByLabel("Day and time production resumed");
+        await time.fill("2026-12-14T09:30");
+        data.closed = data.endedFromProduction = true;
+        const reads = data.reads;
+        await page.clock.setFixedTime(new Date("2026-12-14T12:10:00Z"));
+        await page.evaluate(() =>
+            document.dispatchEvent(
+                new Event("visibilitychange", { bubbles: true }),
+            ),
+        );
+        await expect.poll(() => data.reads).toBeGreaterThan(reads);
+        if (screen === "outages")
+            await expect(
+                stop.getByText("Ended", { exact: true }),
+            ).toBeVisible();
+        await expect(time).toHaveValue("2026-12-14T09:30");
+        await stop.getByRole("button", { name: "Save return" }).click();
+        await expect.poll(() => data.writes).toHaveLength(1);
+        expect(data.writes[0]!.body).toMatchObject({
+            expected_revision: 1,
+            ends_at: "2026-12-14T06:30:00.000Z",
+        });
+        await expect(time).toHaveCount(0);
+    });
+}
+
+test("an hour entered for a stop that a person ended meanwhile gives way to that end", async ({
+    page,
+}) => {
+    const data = await site(page);
+    data.fullStop = true;
+    await page.goto(outages);
+    const stop = card(page, stopped.title);
+    await stop.getByRole("button", { name: "Production resumed" }).click();
+    data.response = "conflict";
+    await stop.getByRole("button", { name: "Save return" }).click();
+    await expect(
+        page.getByText("Transformer fault: This record was already updated."),
+    ).toBeVisible();
+    await expect(
+        stop.getByLabel("Day and time production resumed"),
+    ).toHaveCount(0);
 });

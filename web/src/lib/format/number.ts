@@ -214,6 +214,17 @@ export function formatSummary(
     });
 }
 
+export function formatSummaryQuantity(
+    locale: string,
+    value: unknown,
+    units: SummaryPolicy & { energy: string },
+): string {
+    const number = formatSummary(locale, value, units);
+    return number === MISSING
+        ? MISSING
+        : `${number}${UNIT_SPACE}${units.energy}`;
+}
+
 export function formatHourly(
     locale: string,
     value: unknown,
@@ -289,10 +300,12 @@ export function formatPercent(
     locale: string,
     fraction: unknown,
     maximumFractionDigits = 0,
+    minimumFractionDigits = 0,
 ): string {
     return numberText(locale, fraction, {
         style: "percent",
         maximumFractionDigits,
+        minimumFractionDigits,
     });
 }
 

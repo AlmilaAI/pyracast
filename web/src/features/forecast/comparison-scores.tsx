@@ -2,48 +2,101 @@ import { useTranslations } from "next-intl";
 import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
-import type { ComparisonSide, PlanComparisonState } from "./comparison-figures";
+import type { Performance } from "./comparison-figures";
+
+type ErrorSource = Pick<
+    Performance,
+    | "plan_state"
+    | "forecast_error_total_mwh"
+    | "forecast_error_average_mwh"
+    | "forecast_error_share"
+    | "plan_error_total_mwh"
+    | "plan_error_average_mwh"
+    | "lower_error"
+>;
+
+export function MissingCell() {
+    const interval = useTranslations("ForecastIntervals");
+    return (
+        <>
+            <span aria-hidden="true">{MISSING}</span>
+            <span className="sr-only">{interval("data_unavailable")}</span>
+        </>
+    );
+}
 
 export function ErrorCard({
-    headingLevel,
+    headingLevel: Heading,
     intervalMinutes,
-    planState,
-    forecastTotal,
-    forecastAverage,
-    planTotal,
-    planAverage,
-    lowerError,
+    source,
+    sameAsCompared = false,
 }: {
     headingLevel: "h3" | "h4";
     intervalMinutes: number;
-    planState: PlanComparisonState;
-    forecastTotal: number | null;
-    forecastAverage: number | null;
-    planTotal: number | null;
-    planAverage: number | null;
-    lowerError: ComparisonSide | null;
+    source: ErrorSource;
+    sameAsCompared?: boolean;
 }) {
     const t = useTranslations("ForecastPerformance");
-    const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
     const units = usePlantUnits();
-    const Heading = headingLevel;
     const title = t(
         intervalMinutes === 15 ? "quarter_error_title" : "hourly_error_title",
         { unit: units.energy },
     );
+    const {
+        plan_state: planState,
+        forecast_error_total_mwh: forecastTotal,
+        forecast_error_average_mwh: forecastAverage,
+        forecast_error_share: share,
+        lower_error: lowerError,
+    } = source;
 
-    function valueCell(value: number | null) {
-        return value == null ? (
-            <>
-                <span aria-hidden="true">{MISSING}</span>
-                <span className="sr-only">{interval("data_unavailable")}</span>
-            </>
-        ) : (
-            format.summary(value, units)
+    if (planState === "none") {
+        const average = format.summaryQuantity(forecastAverage, units);
+        return (
+            <section className="comparison-score">
+                <Heading>{title}</Heading>
+                <p className="comparison-error-summary">
+                    {share != null
+                        ? t("error_average_with_share", {
+                              average,
+                              share: format.percent(share, 1, 1),
+                          })
+                        : t("error_average", { average })}
+                </p>
+            </section>
         );
     }
 
+    const cell = (value: number | null) =>
+        value == null ? <MissingCell /> : format.summary(value, units);
+
+    const row = (
+        label: string,
+        marked: boolean,
+        total: number | null,
+        average: number | null,
+        late = false,
+    ) => (
+        <tr className={marked ? "comparison-lower-error" : undefined}>
+            <th scope="row">
+                {label}
+                {marked && <span className="sr-only"> {t("lower_error")}</span>}
+            </th>
+            {late ? (
+                <td colSpan={2} className="fine">
+                    {t("after_1530")}
+                </td>
+            ) : (
+                <>
+                    <td>{cell(total)}</td>
+                    <td>{cell(average)}</td>
+                </>
+            )}
+        </tr>
+    );
+
+    const paired = planState === "paired";
     return (
         <section className="comparison-score">
             <Heading>{title}</Heading>
@@ -56,65 +109,29 @@ export function ErrorCard({
                     </tr>
                 </thead>
                 <tbody>
-                    <tr
-                        className={
-                            lowerError === "forecast"
-                                ? "comparison-lower-error"
-                                : undefined
-                        }
-                    >
-                        <th scope="row">
-                            {t("pyracast")}
-                            {lowerError === "forecast" && (
-                                <span className="sr-only">
-                                    {" "}
-                                    {t("lower_error")}
-                                </span>
+                    {sameAsCompared ? (
+                        row(
+                            t("pyracast_and_plan"),
+                            false,
+                            forecastTotal,
+                            forecastAverage,
+                        )
+                    ) : (
+                        <>
+                            {row(
+                                t("pyracast"),
+                                lowerError === "forecast",
+                                forecastTotal,
+                                forecastAverage,
                             )}
-                        </th>
-                        <td>{valueCell(forecastTotal)}</td>
-                        <td>{valueCell(forecastAverage)}</td>
-                    </tr>
-                    {planState !== "none" && (
-                        <tr
-                            className={
-                                lowerError === "plan"
-                                    ? "comparison-lower-error"
-                                    : undefined
-                            }
-                        >
-                            <th scope="row">
-                                {t("plant_plan")}
-                                {lowerError === "plan" && (
-                                    <span className="sr-only">
-                                        {" "}
-                                        {t("lower_error")}
-                                    </span>
-                                )}
-                            </th>
-                            {planState === "late" ? (
-                                <td colSpan={2} className="fine">
-                                    {t("after_1530")}
-                                </td>
-                            ) : (
-                                <>
-                                    <td>
-                                        {valueCell(
-                                            planState === "paired"
-                                                ? planTotal
-                                                : null,
-                                        )}
-                                    </td>
-                                    <td>
-                                        {valueCell(
-                                            planState === "paired"
-                                                ? planAverage
-                                                : null,
-                                        )}
-                                    </td>
-                                </>
+                            {row(
+                                t("plant_plan"),
+                                lowerError === "plan",
+                                paired ? source.plan_error_total_mwh : null,
+                                paired ? source.plan_error_average_mwh : null,
+                                planState === "late",
                             )}
-                        </tr>
+                        </>
                     )}
                 </tbody>
             </table>

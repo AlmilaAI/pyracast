@@ -2258,6 +2258,40 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 card.getByText(request.reason, { exact: true }),
             ).toBeVisible();
+            if (role === "admin") {
+                const approve = card.getByRole("button", {
+                    name: words.approve,
+                    exact: true,
+                });
+                const reject = card.getByRole("button", {
+                    name: words.reject,
+                    exact: true,
+                });
+                const close = card.getByRole("button", {
+                    name: words.close,
+                    exact: true,
+                });
+                await expect(approve).not.toHaveClass(/\bsecondary\b/);
+                await expect(reject).toHaveClass(/\bsecondary\b/);
+                // Close stands after the request detail at the end of the card.
+                expect(
+                    await card.evaluate((el) => {
+                        const detail = el.querySelector("#request-7");
+                        const btn = el.querySelector(
+                            'button[aria-controls="request-7"]',
+                        );
+                        return (
+                            detail != null &&
+                            btn != null &&
+                            Boolean(
+                                detail.compareDocumentPosition(btn) &
+                                Node.DOCUMENT_POSITION_FOLLOWING,
+                            )
+                        );
+                    }),
+                ).toBe(true);
+                await expect(close).toBeVisible();
+            }
             for (const width of [320, 390, 1280]) {
                 await page.setViewportSize({ width, height: 900 });
                 const layout = await detailLayout(
@@ -2278,6 +2312,12 @@ for (const language of ["en", "tr"] as const) {
                         ),
                 });
             }
+            await card
+                .getByRole("button", { name: words.close, exact: true })
+                .click();
+            await expect(
+                card.getByRole("button", { name: words.details, exact: true }),
+            ).toBeFocused();
             if (role === "admin") {
                 await page
                     .getByRole("button", { name: words.history, exact: true })

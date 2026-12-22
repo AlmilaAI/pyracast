@@ -6,13 +6,13 @@ import {
     useState,
     useSyncExternalStore,
 } from "react";
-import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { ComparisonDate } from "./comparison-date";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import type { ComparisonDayData, Performance } from "./comparison-figures";
+import { MissingCell } from "./comparison-scores";
 
 const PAGE_SIZE = 30;
 const SPLIT_VIEW_QUERY = "(min-width: 1200px)";
@@ -54,7 +54,6 @@ export function DailyComparison({
     onCloseDay: () => void;
 }) {
     const t = useTranslations("ForecastPerformance");
-    const interval = useTranslations("ForecastIntervals");
     const format = useFormat();
     const units = usePlantUnits();
     const reason = useComparisonReason();
@@ -170,16 +169,7 @@ export function DailyComparison({
     }
 
     function errorValue(value: number | null, marked: boolean) {
-        if (value == null) {
-            return (
-                <>
-                    <span aria-hidden="true">{MISSING}</span>
-                    <span className="sr-only">
-                        {interval("data_unavailable")}
-                    </span>
-                </>
-            );
-        }
+        if (value == null) return <MissingCell />;
         const formatted = format.summary(value, units);
         return marked ? (
             <strong>
@@ -283,6 +273,16 @@ export function DailyComparison({
                                 const provisional =
                                     !data.all_provisional &&
                                     day.provisional_production !== "none";
+                                const dateCell = (
+                                    <ComparisonDate
+                                        date={day.date}
+                                        includeYear={includeYear}
+                                        provisional={provisional}
+                                        sameAsForecast={
+                                            day.plan_matches_forecast != null
+                                        }
+                                    />
+                                );
                                 return (
                                     <tr key={day.date}>
                                         <th scope="row">
@@ -311,27 +311,11 @@ export function DailyComparison({
                                                         choose(day.date)
                                                     }
                                                 >
-                                                    <ComparisonDate
-                                                        date={day.date}
-                                                        includeYear={
-                                                            includeYear
-                                                        }
-                                                        provisional={
-                                                            provisional
-                                                        }
-                                                    />
+                                                    {dateCell}
                                                 </button>
                                             ) : (
                                                 <span className="comparison-date-plain">
-                                                    <ComparisonDate
-                                                        date={day.date}
-                                                        includeYear={
-                                                            includeYear
-                                                        }
-                                                        provisional={
-                                                            provisional
-                                                        }
-                                                    />
+                                                    {dateCell}
                                                 </span>
                                             )}
                                         </th>

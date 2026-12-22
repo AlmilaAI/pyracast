@@ -37,6 +37,7 @@ def test_report_filenames_distinguish_equal_or_unsafe_names() -> None:
             all_provisional=False,
             forecast_error_total_mwh=None,
             forecast_error_average_mwh=None,
+            forecast_error_share=None,
             plan_error_total_mwh=None,
             plan_error_average_mwh=None,
             lower_error=None,

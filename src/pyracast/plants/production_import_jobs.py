@@ -107,7 +107,7 @@ def finish(
             },
         )
     if written and reason != Reason.TRASHED:
-        readings_changed([job.plant_id])
+        readings_changed(job.plant_id)
 
 
 def stop_if_changed(job: ProductionImportJob, now: datetime) -> bool:

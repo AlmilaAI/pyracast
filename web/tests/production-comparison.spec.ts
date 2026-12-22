@@ -415,7 +415,7 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(start).toHaveCount(0);
         await expect(
-            comparison.locator(".comparison-error-card tbody td").first(),
+            comparison.locator(".comparison-error-summary"),
         ).toContainText(tr ? "2,00" : "2.00");
         const download = comparison.getByRole("button", {
             name: tr ? "Excel indir" : "Download Excel",
