@@ -5,8 +5,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-# GitHub names a merge group's branch pr-<number>-<commit> after the pull request it tests.
-QUEUE_REF = re.compile(r"refs/heads/(gh-readonly-queue/main/pr-([1-9][0-9]{0,9})-[0-9a-f]{40})")
+from deploy.release_authorization import QUEUE_BRANCH
+
+QUEUE_REF = re.compile(f"refs/heads/({QUEUE_BRANCH.pattern})")
 
 
 @dataclass(frozen=True)

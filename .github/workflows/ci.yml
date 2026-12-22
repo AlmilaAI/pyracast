@@ -13,21 +13,27 @@ on:
 permissions:
   contents: read
 
+# Each landing keeps its own run: the next one would otherwise cancel the full run that a pipeline
+# change needs before later landings can skip theirs.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
   merge_proof:
     name: Proof from merge queue run
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'merge_group'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       proven: ${{ steps.decision.outputs.proven }}
+      run: ${{ steps.decision.outputs.run }}
+      coverage: ${{ steps.decision.outputs.coverage }}
+      web-coverage: ${{ steps.decision.outputs.web-coverage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,6 +74,16 @@ jobs:
       - name: Decide whether that run passed every job on this commit
         id: decision
         run: python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"
+      # Without this record main runs every job itself.
+      - name: Record the pull request run this group reuses
+        if: steps.decision.outputs.run != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reused-run-${{ steps.decision.outputs.run }}
+          path: ${{ runner.temp }}/merge-proof.json
+          if-no-files-found: error
+          retention-days: 1
 
   same_tree:
     name: Check each tree once
@@ -307,7 +323,9 @@ jobs:
   image_build:
     name: Build image (${{ matrix.image }})
     needs: merge_proof
-    if: *unproven
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+      (github.event_name == 'merge_group' || needs.merge_proof.outputs.proven != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -721,7 +739,7 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 44
+    timeout-minutes: 39
     strategy:
       fail-fast: false
       matrix:
@@ -793,13 +811,13 @@ jobs:
           exit 1
       - name: Run the Python tests
         id: tests
-        timeout-minutes: 39
+        timeout-minutes: 34
         env:
           PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
           PYRACAST_DEAD_PEER_TEST: '1'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
-          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1920
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1620
       - name: Upload the part's verified execution and coverage data
         id: evidence
         if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
@@ -905,8 +923,8 @@ jobs:
     name: Shipped web tests (part ${{ matrix.part }})
     needs: merge_proof
     if: >-
-      ${{ !cancelled() && needs.merge_proof.outputs.proven != 'true' &&
-      (github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' &&
+      ${{ !cancelled() && (github.event_name == 'merge_group' ||
+      (needs.merge_proof.outputs.proven != 'true' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -1159,25 +1177,32 @@ jobs:
 
   sonar:
     name: Sonar quality gate
-    needs: [python_coverage, web_coverage]
+    needs: [merge_proof, python_coverage, web_coverage]
     # A red pull request run still analyses coverage that both closers reported.
     if: >-
       vars.SONAR_ENABLED == 'true' &&
       !cancelled() &&
       ((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') ||
+      (github.event_name == 'merge_group' && needs.merge_proof.outputs.proven == 'true') ||
       (github.event_name == 'pull_request' &&
       (needs.python_coverage.result == 'success' || needs.python_coverage.outputs.coverage != '') &&
       (needs.web_coverage.result == 'success' || needs.web_coverage.outputs.web-coverage != ''))) &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    # Shared with sonar-main.yml: analyses of main run one at a time, each only for the tip of main.
+    concurrency:
+      group: ${{ github.ref == 'refs/heads/main' && 'sonar-main' || format('sonar-{0}', github.run_id) }}
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       actions: read
     env:
-      COVERAGE_ARTIFACT: ${{ needs.python_coverage.outputs.coverage }}
-      WEB_COVERAGE_ARTIFACT: ${{ needs.web_coverage.outputs.web-coverage }}
+      COVERAGE_RUN: ${{ needs.merge_proof.outputs.run || github.run_id }}
+      COVERAGE_ARTIFACT: ${{ needs.merge_proof.outputs.coverage || needs.python_coverage.outputs.coverage }}
+      WEB_COVERAGE_ARTIFACT: ${{ needs.merge_proof.outputs.web-coverage || needs.web_coverage.outputs.web-coverage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1185,22 +1210,29 @@ jobs:
           persist-credentials: false
       - name: Require the artifacts the producing jobs uploaded
         run: |
+          [[ $COVERAGE_RUN =~ ^[0-9]+$ ]]
           [[ $COVERAGE_ARTIFACT =~ ^[0-9]+$ ]]
           [[ $WEB_COVERAGE_ARTIFACT =~ ^[0-9]+$ ]]
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ env.COVERAGE_ARTIFACT }}
+          path: ${{ runner.temp }}/sonar-python
+          skip-decompress: true
           github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
+          run-id: ${{ env.COVERAGE_RUN }}
           digest-mismatch: error
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ env.WEB_COVERAGE_ARTIFACT }}
-          path: web/coverage
+          path: ${{ runner.temp }}/sonar-web
+          skip-decompress: true
           github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
+          run-id: ${{ env.COVERAGE_RUN }}
           digest-mismatch: error
+      - name: Stage only the coverage reports
+        run: python3 -m scripts.sonar_coverage --stage
       - name: Label coverage measured while tests failed
+        if: needs.merge_proof.outputs.proven != 'true'
         shell: python
         env:
           PYTHON_FAILED_TESTS: ${{ needs.python_coverage.outputs.failed-tests }}
@@ -1216,6 +1248,12 @@ jobs:
         id: queued
         if: github.event_name == 'merge_group'
         run: python3 -m scripts.merge_queue
+      - name: Confirm main has not moved before analysis
+        id: tip
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.sonar_main --confirm-tip "$GITHUB_SHA"
       - name: Validate Sonar configuration
         env: &sonar-configuration
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -1226,6 +1264,7 @@ jobs:
       # so the queue commit is analysed as its pull request into main.
       - name: Run Sonar scan
         id: scan_first
+        if: github.ref != 'refs/heads/main' || steps.tip.outputs.analyse == 'true'
         continue-on-error: true
         timeout-minutes: 7
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
@@ -1234,7 +1273,7 @@ jobs:
           args: ${{ github.event_name == 'merge_group' && format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} -Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, steps.queued.outputs.branch) || '' }}
       - name: Wait before retrying Sonar scan
         id: scan_wait
-        if: ${{ success() && steps.scan_first.outcome != 'success' }}
+        if: ${{ success() && steps.scan_first.outcome != 'success' && steps.scan_first.outcome != 'skipped' }}
         run: sleep 30
       - name: Run Sonar scan (retry)
         id: scan_retry
