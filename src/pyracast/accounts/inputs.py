@@ -49,6 +49,12 @@ class PasswordInput(forms.Form):
                 field.validators.append(MaxLengthValidator(1024))
 
 
+class PlainAddressInput(forms.Form):
+    def clean_email(self) -> str:
+        plain_address(self.cleaned_data["email"])
+        return cast(str, cast(Any, super()).clean_email())
+
+
 class LoginInput(PasswordInput, AllauthLoginInput):
     pass
 
@@ -59,7 +65,7 @@ def sign_in_password(password: str) -> str:
     return cleaned
 
 
-class AddEmailInput(AllauthAddEmailInput):
+class AddEmailInput(PlainAddressInput, AllauthAddEmailInput):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         # allauth accepts the 320 characters of Django's email field; account addresses hold 254.
@@ -70,11 +76,6 @@ class AddEmailInput(AllauthAddEmailInput):
             for validator in field.validators
             if not isinstance(validator, MaxLengthValidator)
         ] + [MaxLengthValidator(254)]
-
-    def clean_email(self) -> str:
-        plain_address(self.cleaned_data["email"])
-        email: str = super().clean_email()
-        return email
 
 
 class RequestPasswordResetInput(AllauthRequestPasswordResetInput):
