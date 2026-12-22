@@ -479,7 +479,7 @@ CHECKS: tuple[Check, ...] = (
         "missing_market_prices",
         "market_prices",
         lambda w: missing_price_condition(
-            newest_priced_day(w.now, PRICE_ALARM), watched_since=w.recent
+            newest_priced_day(w.now, PRICE_ALARM), watched_since=w.cutoff
         ),
     ),
     Check(

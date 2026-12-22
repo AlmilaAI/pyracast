@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from uuid import UUID, uuid4
@@ -30,6 +30,7 @@ DAY = timedelta(days=1)
 RETRY = timedelta(minutes=5)
 HISTORY_RETRY = timedelta(hours=1)
 HISTORY_CHUNK_DAYS = 31
+MARKET_OPENED = date(2011, 12, 1)
 logger = logging.getLogger(__name__)
 
 
@@ -48,13 +49,15 @@ def day_ahead_prices(day: date, *, known_at: datetime | None = None) -> tuple[Ma
 
 
 def missing_price_condition(expected: date, *, watched_since: datetime) -> Q:
-    """Feeds with a gap before the end of `expected`, or still empty since `watched_since`."""
+    """Feeds with a gap before `expected`, or without that day though watched for long enough."""
     prices = MarketPrice.objects.filter(series=OuterRef("series"))
     following = MarketPrice.objects.filter(
         series=OuterRef("series"), starts_at=OuterRef("starts_at") + timedelta(hours=1)
     )
-    gap = prices.filter(~Exists(following), starts_at__lt=kgup_day_bounds(expected)[0])
-    return Q(Exists(gap)) | (Q(created_at__lt=watched_since) & Q(~Exists(prices)))
+    expected_start = kgup_day_bounds(expected)[0]
+    gap = prices.filter(~Exists(following), starts_at__lt=expected_start)
+    arrived = prices.filter(starts_at=expected_start)
+    return Q(Exists(gap)) | (Q(created_at__lt=watched_since) & Q(~Exists(arrived)))
 
 
 def watch_market_prices(now: datetime) -> None:
@@ -77,34 +80,48 @@ class Claim:
     last: date
 
 
+def _days_back(newest: date, first: date) -> Iterator[date]:
+    return (newest - offset * DAY for offset in range((newest - first).days + 1))
+
+
 def _wanted_days(series: str, now: datetime) -> tuple[date, date] | None:
     newest = newest_priced_day(now)
     production_start = connected_plants().aggregate(
         day=Min("plant__current_configuration__production_start")
     )["day"]
-    first = min(production_start or newest, newest - DAY)
+    first = max(min(production_start or newest, newest - DAY), MARKET_OPENED)
     stored = set(
         MarketPrice.objects.filter(series=series, starts_at__gte=kgup_day_bounds(first)[0])
         .values_list(TruncDate("starts_at", tzinfo=TIMEZONE), flat=True)
         .distinct()
     )
-    days = (newest - offset * DAY for offset in range((newest - first).days + 1))
-    missing = next((day for day in days if day not in stored), None)
+    recent = next((day for day in _days_back(newest, newest - DAY) if day not in stored), None)
+    if recent is not None:
+        # The daily call also reads the day before, so a correction of its prices is seen.
+        return newest - DAY, recent
+    oldest = min(stored)
+    # Older gaps go last: a day the provider never answers must not hold back earlier history.
+    missing = (
+        oldest - DAY
+        if oldest > first
+        else next((day for day in _days_back(newest, first) if day not in stored), None)
+    )
     if missing is None:
         return None
-    # The daily call also reads the day before, so a correction of its prices is seen.
-    length = 2 if missing == newest else HISTORY_CHUNK_DAYS
-    return max(first, missing - (length - 1) * DAY), missing
+    return max(first, missing - (HISTORY_CHUNK_DAYS - 1) * DAY), missing
 
 
 def _next_check(claim: Claim, series: str, now: datetime, *, failed: bool) -> datetime:
     newest = newest_priced_day(now)
     wanted = _wanted_days(series, now)
+    next_final = datetime.combine(newest, PRICES_FINAL, TIMEZONE)
     if wanted is None:
-        return datetime.combine(newest, PRICES_FINAL, TIMEZONE)
+        return next_final
     if not failed and wanted[1] != claim.last:
         return now
-    return now + (RETRY if wanted[1] == newest else HISTORY_RETRY)
+    if wanted[1] == newest:
+        return now + RETRY
+    return min(now + HISTORY_RETRY, next_final)
 
 
 def _claim(
@@ -158,15 +175,15 @@ def _finish(
     claim: Claim, clock: Clock, result: Mapping[date, tuple[EpiasPrice, ...]] | Exception
 ) -> bool:
     now = clock.now()
-    if not market_admission.owns_permit(claim.token, now, lock=True):
+    error = result if isinstance(result, Exception) else None
+    if not market_admission.finish_permit(claim.token, now, error):
         return False
     feed = MarketPriceFeed.objects.select_for_update().get(pk=claim.feed_id)
-    error = result if isinstance(result, Exception) else None
     if not isinstance(result, Exception):
         _store(feed.series, result, now)
     feed.available_at = _next_check(claim, feed.series, now, failed=error is not None)
     feed.save(update_fields=("available_at",))
-    return market_admission.finish_permit(claim.token, now, error) and error is None
+    return error is None
 
 
 def collect_market_price(

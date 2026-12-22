@@ -401,7 +401,7 @@ def _leading_band(
             _candidate(plans.filter(retry_until__gt=now), PLAN, 0, internal, now),
             None if internal else _daily_publication(public, now),
             None if internal else _first_meter(meters.filter(_daily_meter()), 0, "retry_until"),
-            price if price and price.priority == 0 and not internal else None,
+            price if price and price.priority == 0 else None,
         )
         if job
     ]
@@ -479,7 +479,6 @@ def leading(
     ordinary = _leading_band(now, plans, meters, public, price, False, allowed, skipped, reserved)
     if ordinary or not allowed:
         return ordinary
-    internal = _leading_band(now, plans, meters, public, price, True, allowed, skipped, reserved)
-    if internal or price is None or due_requirements(now).filter(background=True).exists():
-        return internal
-    return price
+    if price and not due_requirements(now).filter(background=True).exists():
+        return price
+    return _leading_band(now, plans, meters, public, None, True, allowed, skipped, reserved)

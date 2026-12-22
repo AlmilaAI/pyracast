@@ -1,14 +1,15 @@
 from collections.abc import Callable, Mapping
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 import pytest
 
+from pyracast.epias import TIMEZONE
 from pyracast.orchestration import dispatcher
 
 
 def price_row(day: date, hour: int, price: object) -> dict[str, object]:
     return {
-        "date": f"{day}T{hour:02}:00:00+03:00",
+        "date": datetime.combine(day, time(hour), TIMEZONE).isoformat(),
         "hour": f"{hour:02}:00",
         "price": price,
         "priceUsd": 1.0,
