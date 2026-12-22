@@ -2338,7 +2338,7 @@ def test_forecast_update_state_classification_and_database_errors(
 ) -> None:
     from pyracast.notifications.forecast_updates import (
         forecast_update_statuses,
-        forecast_update_waiting,
+        safe_forecast_update_waiting,
     )
     from pyracast.plants.issue_choice import Chosen
 
@@ -2393,8 +2393,10 @@ def test_forecast_update_state_classification_and_database_errors(
     )
 
     # Active RUNNING lease waits inside the window, stops at deadline, and reports "updating".
-    assert forecast_update_waiting(delivery, plant, days, SLOT) is True
-    assert forecast_update_waiting(delivery, plant, days, delivery.preparation_deadline) is False
+    assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is True
+    assert (
+        safe_forecast_update_waiting(delivery, plant, days, delivery.preparation_deadline) is False
+    )
     assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "updating"}
 
     # RETRY before deadline waits; RETRY at/after deadline stops waiting; both report "failed".
@@ -2403,12 +2405,12 @@ def test_forecast_update_state_classification_and_database_errors(
     state.lease_expires_at = None
     state.available_at = SLOT + timedelta(minutes=2)
     state.save(update_fields=("status", "lease_token", "lease_expires_at", "available_at"))
-    assert forecast_update_waiting(delivery, plant, days, SLOT) is True
+    assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is True
     assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "failed"}
 
     state.available_at = delivery.preparation_deadline
     state.save(update_fields=("available_at",))
-    assert forecast_update_waiting(delivery, plant, days, SLOT) is False
+    assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is False
     assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "failed"}
 
     # Dirty plant whose due call matches an existing state row delegates to state classification.
@@ -2426,7 +2428,7 @@ def test_forecast_update_state_classification_and_database_errors(
     state.target_call_fingerprint = due.target_call_fingerprint
     state.target_issues = due.target_issues
     state.save(update_fields=("target_call_fingerprint", "target_issues"))
-    assert forecast_update_waiting(delivery, plant, days, SLOT) is False
+    assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is False
     assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "failed"}
 
 
