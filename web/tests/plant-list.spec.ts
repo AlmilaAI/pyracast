@@ -5,6 +5,7 @@ import { answer, mockApi, paged, plant, region } from "./support/workspace";
 type Site = components["schemas"]["SiteOutput"];
 
 const PROBLEM = "Forecast email: Not sent";
+const STOPPED = /Forecasts for this plant are stopped/;
 
 function siteNamed(id: number, name: string, change: Partial<Site> = {}) {
     return {
@@ -56,29 +57,41 @@ test("each plant is one full-width link, and the plants that need attention come
             attention: "review_rejected",
         }),
         siteNamed(15, "Waiting", { status: "pending" }),
+        siteNamed(16, "Stopped", {
+            status: "suspended",
+            attention: "suspended",
+        }),
     ]);
     const rows = page.locator(".plant-row");
     await expect(rows.locator(".plant-row-name strong")).toHaveText([
         "Mail trouble",
         "Refused",
+        "Stopped",
         "Healthy",
         "Provisional",
         "Waiting",
     ]);
-    await expect(rows.locator(".plant-row-problem")).toHaveText([PROBLEM]);
+    await expect(rows.locator(".plant-row-problem")).toHaveText([
+        PROBLEM,
+        STOPPED,
+    ]);
     await expect(rows.nth(0)).toContainText(PROBLEM);
     await expect(rows.locator(".tag")).toHaveText([
         "Not approved",
+        "Suspended",
         "In review",
     ]);
+    await expect(rows.nth(2)).toHaveText(
+        new RegExp(`Suspended ${STOPPED.source}`),
+    );
     await expect(page.getByRole("main").getByRole("img")).toHaveCount(0);
     const [list, row] = await Promise.all([
         page.locator(".plant-list").boundingBox(),
-        rows.nth(2).boundingBox(),
+        rows.nth(3).boundingBox(),
     ]);
     expect(row!.width).toBeGreaterThanOrEqual(list!.width - 2);
     expect(row!.height).toBeGreaterThanOrEqual(44);
-    await rows.nth(2).click();
+    await rows.nth(3).click();
     await expect(page).toHaveURL(/\/plants\/11\//);
 });
 

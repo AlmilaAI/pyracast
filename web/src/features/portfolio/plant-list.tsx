@@ -97,7 +97,7 @@ export function PlantList({
                             <span
                                 className="capacity-chevron"
                                 aria-hidden="true"
-                            />
+                            />{" "}
                             {problem && (
                                 <span className="plant-row-problem">
                                     {problem}
