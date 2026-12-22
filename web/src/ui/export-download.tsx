@@ -9,7 +9,6 @@ import {
     type ExportTexts,
 } from "@/lib/export-file";
 import { useLabel } from "./vocabulary";
-import { useWorkspaceCapabilities } from "./workspace-access";
 
 function useExportTexts(): ExportTexts {
     const t = useTranslations("ExportFile");
@@ -52,7 +51,6 @@ export function ExportDownload({
     const common = useTranslations("Common");
     const texts = useExportTexts();
     const [state, setState] = useState<"idle" | "preparing" | "failed">("idle");
-    if (!useWorkspaceCapabilities().download) return null;
 
     async function download() {
         setState("preparing");
