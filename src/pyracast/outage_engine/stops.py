@@ -155,7 +155,7 @@ def _stretches(readings: Iterable[Reading]) -> list[_Stretch]:
             if reading.output is Output.STANDING:
                 if reading.daylight:
                     standing.append(reading)
-            elif reading.output is Output.PRODUCING or reading.daylight:
+            elif standing or reading.output is Output.PRODUCING or reading.daylight:
                 if standing:
                     stretches.append(_Stretch(tuple(standing), from_dawn, until_dusk=False))
                     standing = []
@@ -190,29 +190,26 @@ def _long_enough(standing: Iterable[Reading]) -> bool:
 
 
 def _proof(standing: Sequence[Reading]) -> tuple[Proof | None, tuple[Reading, ...]]:
-    bright = _longest_seen(standing, BRIGHT_WM2, BRIGHT_WITNESSES)
-    if _length(bright) >= BRIGHT_PROOF:
-        return Proof.PROVEN, bright
-    lit = _longest_seen(standing, LIT_WM2, LIT_WITNESSES)
-    if _length(lit) >= LIT_PROOF:
-        return Proof.PROVEN, lit
+    bright = _seen_for(BRIGHT_PROOF, standing, BRIGHT_WM2, BRIGHT_WITNESSES)
+    lit = _seen_for(LIT_PROOF, standing, LIT_WM2, LIT_WITNESSES)
+    if bright or lit:
+        return Proof.PROVEN, tuple(r for r in standing if r in bright or r in lit)
     if _length(r for r in standing if len(r.witnesses) < BRIGHT_WITNESSES) >= ENOUGH:
         return Proof.LIGHT_MISSING, ()
     return (Proof.LIGHT_DISPUTED if _long_enough(standing) else None), ()
 
 
-def _longest_seen(
-    standing: Iterable[Reading], light_wm2: float, witnesses: int
-) -> tuple[Reading, ...]:
-    """The longest unbroken part in which every satellite present saw at least this light."""
-    longest: list[Reading] = []
-    current: list[Reading] = []
+def _seen_for(
+    length: timedelta, standing: Iterable[Reading], light_wm2: float, witnesses: int
+) -> frozenset[Reading]:
+    """The unbroken parts of this length in which every satellite present saw this light."""
+    parts: list[list[Reading]] = []
+    going_on = False
     for reading in standing:
         seen = len(reading.witnesses) >= witnesses and min(reading.witnesses) >= light_wm2
-        if not seen or (current and current[-1].ends_at != reading.starts_at):
-            current = []
-        if seen:
-            current.append(reading)
-        if len(current) > len(longest):
-            longest = list(current)
-    return tuple(longest)
+        if seen and going_on and parts[-1][-1].ends_at == reading.starts_at:
+            parts[-1].append(reading)
+        elif seen:
+            parts.append([reading])
+        going_on = seen
+    return frozenset(reading for part in parts if _length(part) >= length for reading in part)

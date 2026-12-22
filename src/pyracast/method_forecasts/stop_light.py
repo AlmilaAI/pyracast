@@ -49,7 +49,7 @@ def fetch_missing_light(point: Point, utc_days: Sequence[date], clock: Clock) ->
         )
         recent = batch[0] > clock.now().date() - DAILY_DAYS
         usage = Usage.SATELLITE if recent else Usage.SATELLITE_BACKFILL
-        store_light(point, fetch_light(request, access, now=clock.now, usage=usage))
+        store_light(point, fetch_light(request, access, now=clock.now, usage=usage), batch)
         wanted = wanted[len(batch) :]
     return True
 

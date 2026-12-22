@@ -115,6 +115,17 @@ def test_missing_readings_never_prove_or_join_a_stop() -> None:
     assert [stop.span for stop in stops] == [(at(8), at(10)), (at(13), at(15))]
 
 
+def test_a_missing_reading_in_weak_light_cuts_a_stop() -> None:
+    readings = day_of(hours(10, 13) | hours(11, 12, MISSING), light={11: (30.0, 30.0, 30.0)})
+    assert [stop.span for stop in find_stops(readings)] == [(at(10), at(11)), (at(12), at(13))]
+
+
+def test_every_bright_part_of_a_stop_proves_it() -> None:
+    dim: Light = (80.0, 80.0, 80.0)
+    stop = only(day_of(hours(8, 13), light={9: dim, 11: dim}))
+    assert [row.starts_at for row in stop.proven] == [at(8), at(10), at(12)]
+
+
 def test_a_stop_goes_on_over_the_night_only_when_the_next_morning_stands_too() -> None:
     evening = day_of(hours(15, 18))
     assert only([*evening, *day_of(hours(6, 9), day=1)]).span == (at(15), at(9, day=1))

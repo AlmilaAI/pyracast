@@ -38,8 +38,8 @@ def every_satellite_answered(row: SatelliteLightDay) -> bool:
     return bool(lit) and not any(None in values for values in lit)
 
 
-def store_light(point: Point, light: SatelliteLight) -> None:
-    """Keep the answer by whole UTC days; a later answer replaces the day's earlier one."""
+def store_light(point: Point, light: SatelliteLight, wanted: Collection[date]) -> None:
+    """Keep the wanted UTC days of the answer; a later answer replaces the day's earlier one."""
     record = light.record
     days = len(next(iter(light.ghi_wm2.values()))) // HOURS_A_DAY
     SatelliteLightDay.objects.bulk_create(
@@ -63,6 +63,7 @@ def store_light(point: Point, light: SatelliteLight) -> None:
                 fetched_at=record.fetched_at,
             )
             for index in range(days)
+            if (light.start + timedelta(days=index)).date() in wanted
         ],
         update_conflicts=True,
         unique_fields=("latitude", "longitude", "utc_date"),
