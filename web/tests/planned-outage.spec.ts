@@ -4,6 +4,7 @@ import {
     publishedForecast,
     routeHourlyForecast,
 } from "./support/forecast-series";
+import { answer, paged, plant, region } from "./support/workspace";
 import {
     activeOutage,
     answers,
@@ -113,7 +114,7 @@ test("a planned outage is changed and cancelled in one step each", async ({
     await expect.poll(() => server.outages()[0]!.revision).toBe(2);
     expect(server.outages()[0]).toMatchObject({
         status: "planned",
-        starts_at: "2026-11-11T07:00:00.000Z",
+        starts_at: "2026-11-11T07:00:00Z",
         ends_at: "2026-11-11T13:00:00.000Z",
     });
 
@@ -124,6 +125,41 @@ test("a planned outage is changed and cancelled in one step each", async ({
         .click();
     await expect(page.getByText("1 cancelled", { exact: true })).toBeVisible();
     expect(server.writes.at(-1)!.body).toMatchObject({ expected_revision: 2 });
+});
+
+test("a planned outage keeps its second repeated hour when only its note changes", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            json: answer(
+                "PaginatedSiteOutputList",
+                paged([{ ...region, timezone: "Europe/Berlin", plant }]),
+            ),
+        }),
+    );
+    await page.clock.setFixedTime(new Date("2026-10-24T12:00:00Z"));
+    const server = await serveOutageWrites(page, answers(), [
+        {
+            ...plannedOutage,
+            starts_at: "2026-10-25T01:00:00Z",
+            ends_at: "2026-10-25T03:00:00Z",
+        },
+    ]);
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await expect(times(page, "Start")).toHaveValue("2026-10-25T02:00");
+    await page.getByLabel(/^Notes/).fill("Transformer");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => server.writes.length).toBe(1);
+    expect(server.writes[0]!.body).toMatchObject({
+        starts_at: "2026-10-25T01:00:00Z",
+        ends_at: "2026-10-25T03:00:00Z",
+        notes: "Transformer",
+    });
 });
 
 test("a planned outage that has begun is ended like any other", async ({
@@ -171,11 +207,21 @@ test("a viewer proposes one planned interval", async ({ page }) => {
     expect(proposals.direct).toEqual([]);
 });
 
-for (const [language, without, included] of [
-    ["en", "Without full outage", "With planned full outage"],
-    ["tr", "Tam kesinti olmadan", "Planlı tam kesinti dahil"],
+for (const [language, without, included, unknown] of [
+    [
+        "en",
+        "Without full outage",
+        "With planned full outage",
+        "Outage impact is unknown.",
+    ],
+    [
+        "tr",
+        "Tam kesinti olmadan",
+        "Planlı tam kesinti dahil",
+        "Kesintinin üretime etkisi bilinmiyor.",
+    ],
 ] as const) {
-    test(`the forecast names a planned outage beside the day without it (${language})`, async ({
+    test(`the forecast names a planned outage beside the day without it and a loss of unknown effect (${language})`, async ({
         page,
     }) => {
         await signIn(page, { language });
@@ -187,7 +233,10 @@ for (const [language, without, included] of [
                     evaluated_at: now.toISOString(),
                     status: "planned",
                     incident_revision_ids: [1],
-                    incidents: [],
+                    incidents: [
+                        { id: 4, effect: "plant_stopped" },
+                        { id: 7, effect: "unknown" },
+                    ],
                     result: forecast.result,
                 },
             };
@@ -197,5 +246,10 @@ for (const [language, without, included] of [
             await expect(
                 page.locator(".stat").getByText(name, { exact: true }),
             ).toBeVisible();
+        const notice = page.getByRole("status").filter({ hasText: unknown });
+        await expect(notice.getByRole("link")).toHaveAttribute(
+            "href",
+            /#outage-7$/,
+        );
     });
 }

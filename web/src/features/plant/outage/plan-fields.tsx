@@ -162,8 +162,11 @@ export function plannedValues(
     t: ReturnType<typeof useTranslations<"Outages">>,
     outage: Outage | undefined,
 ): { values: Schemas["IncidentInput"]; further: Period[] } {
-    const at = (name: string) => {
-        const moment = fromPlantInput(formText(data, name), timezone);
+    const at = (name: string, saved?: string | null) => {
+        const value = formText(data, name);
+        // Only the saved instant tells which of two repeated hours is meant.
+        if (saved && value === toPlantInput(saved, timezone)) return saved;
+        const moment = fromPlantInput(value, timezone);
         if (!moment) throw new DisplayError(t("nonexistentTime"));
         return moment;
     };
@@ -171,8 +174,8 @@ export function plannedValues(
         .filter((name) => name.startsWith("starts_at"))
         .map((name) => name.slice("starts_at".length));
     const periods = suffixes.map((suffix) => ({
-        starts_at: at(`starts_at${suffix}`),
-        ends_at: at(`ends_at${suffix}`),
+        starts_at: at(`starts_at${suffix}`, outage?.starts_at),
+        ends_at: at(`ends_at${suffix}`, outage?.ends_at),
     }));
     if (
         periods.some(
