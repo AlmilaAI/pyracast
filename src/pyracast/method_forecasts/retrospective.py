@@ -14,8 +14,12 @@ from pyracast.accounts.authorization import require_platform_admin
 from pyracast.background.lease import claimable
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
+from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.metering.models import EpiasConnection
+from pyracast.metering.subscriptions import expected_meter_delivery_days
 from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
 from pyracast.plants.layout import method_serves_rows
 from pyracast.plants.models import (
@@ -30,7 +34,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
-from pyracast.regions.models import RegionStatus
+from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import MORNING_UTC, morning_clock
 
 from .gate import DAY
@@ -49,11 +53,19 @@ from .retrospective_freshness import Slot as Slot
 from .retrospective_freshness import SlotAssessment, SlotState, classify_slots
 from .runtime import lock_plant_for_forecast
 from .weather_authority import lock_weather_operator
+from .weather_history_eligibility import (
+    HistorySite,
+    history_site,
+    memoized_manual_days,
+    meter_evidence,
+)
+from .weather_history_state import active_feeds
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
 
 MAX_UNITS = 1000
+PRODUCTION_DAYS_NEEDED = 60
 RESULT_PAGE = 50
 OPEN_REQUEST_CONSTRAINT = "retrospectiverequest_open_plant_uniq"
 
@@ -106,7 +118,7 @@ def first_live_issue_day(plant: Plant) -> date | None:
 
 
 def first_day_with_history(facts: PlantMethodFacts, capacity: PlantCapacity) -> date:
-    return history_start(facts.history_from, capacity) + 60 * DAY
+    return history_start(facts.history_from, capacity) + PRODUCTION_DAYS_NEEDED * DAY
 
 
 def _period(
@@ -461,9 +473,14 @@ def _work(selection: Selection, slots: tuple[Slot, ...]) -> list[SlotAssessment]
     return [assessment for assessment in assessments if not assessment.saved]
 
 
-def _default_days(selection: Selection, period: Period) -> tuple[date, date] | None:
+def _period_slots(period: Period) -> tuple[Slot, ...]:
     days = (period.last - period.first).days + 1
-    slots = tuple(day_ahead_slot(period.first + offset * DAY) for offset in range(days))
+    return tuple(day_ahead_slot(period.first + offset * DAY) for offset in range(days))
+
+
+def _default_days(selection: Selection, period: Period) -> tuple[date, date] | None:
+    slots = _period_slots(period)
+    days = len(slots)
     missing = [item.slot.target_date for item in _work(selection, slots)]
     if not missing:
         return None
@@ -500,6 +517,80 @@ def read_selection(plant: Plant | None, now: datetime) -> Selection | None:
         return None
     facts, capacity = inputs
     return Selection(plant, facts, capacity, _period(plant, now, facts, capacity), now)
+
+
+@dataclass(frozen=True)
+class PlannedWork:
+    facts: PlantMethodFacts
+    capacity: PlantCapacity
+    assessments: tuple[SlotAssessment, ...]
+
+
+def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
+    """The past days automatic work may add now, newest first."""
+    if plant.region.tenant.is_internal:
+        return None
+    selection = read_selection(plant, now)
+    if selection is None or selection.period is None:
+        return None
+    facts, capacity = selection.facts, selection.capacity
+    # A day calculated with withdrawn details is discarded without a refusal, so it would be
+    # planned again for ever.
+    if latest_inputs(plant, now, automatic=True) != (facts, capacity):
+        return None
+    missing = _missing_days(selection, selection.period)
+    if not missing or not _weather_is_in(plant.region):
+        return None
+    first = _first_day_with_production(plant, missing[0].slot.target_date, now)
+    if first is None:
+        return None
+    work = tuple(item for item in missing if item.slot.target_date >= first)[:MAX_UNITS]
+    return PlannedWork(facts, capacity, work) if work else None
+
+
+def _missing_days(selection: Selection, period: Period) -> list[SlotAssessment]:
+    absent = [
+        item
+        for item in _work(selection, _period_slots(period)[::-1])
+        if item.state == SlotState.ABSENT
+    ]
+    refused = _refused_keys(selection, absent) if absent else set()
+    return [item for item in absent if item.slot not in refused]
+
+
+def _weather_is_in(region: Region) -> bool:
+    return (
+        active_feeds()
+        .filter(
+            latitude=coordinate_decimal(region.latitude),
+            longitude=coordinate_decimal(region.longitude),
+            entry_complete_at__isnull=False,
+        )
+        .exists()
+    )
+
+
+def _first_day_with_production(plant: Plant, newest: date, now: datetime) -> date | None:
+    site = history_site(plant, now)
+    if site is None:
+        return None
+    owed = _owed_market_days(plant, site, now)
+    if any(day <= newest - METER_LAG_DAYS * DAY for day in owed):
+        return None
+    evidence = meter_evidence(plant, site, now)
+    held = memoized_manual_days(plant, site, evidence, now, remember=True) | evidence.expected
+    days = sorted(held - owed)
+    if len(days) < PRODUCTION_DAYS_NEEDED:
+        return None
+    return days[PRODUCTION_DAYS_NEEDED - 1] + DAY
+
+
+def _owed_market_days(plant: Plant, site: HistorySite, now: datetime) -> frozenset[date]:
+    configuration = plant.current_configuration
+    connection = EpiasConnection.objects.filter(plant=plant, enabled=True).first()
+    if configuration is None or connection is None:
+        return frozenset()
+    return expected_meter_delivery_days(connection, configuration, site.first, site.today, now)
 
 
 @dataclass(frozen=True)

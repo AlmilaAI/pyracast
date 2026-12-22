@@ -1,11 +1,16 @@
 # Past-day forecast estimates
 
-A platform administrator can request missing estimates for days before the plant's first live day-ahead
-forecast. Estimates start at least two days into the named weather archive and 60 days after the plant's
+A new plant's days before its first live day-ahead forecast are estimated without a request, so Comparison
+is filled when the plant first opens it. A platform administrator can also request them. Estimates start at least two days into the named weather archive and 60 days after the plant's
 [history start](forecast-issuance.md#when-a-morning-runs), including any later capacity start.
 The first morning job, or actual recording of forecast details before any job, limits the end.
 A plant can have one open request.
 
+- Missing days are queued newest first, after stale estimates, once the weather point's first history is
+  complete, no market reading older than the two-day meter lag is owed and 60 days with production lie
+  before the day (`missing_work` in `src/pyracast/method_forecasts/retrospective.py`). Days that older
+  production qualifies later follow by themselves. Internal workspaces, and plants whose newest details
+  rest on withdrawn weather, are left to the administrator.
 - Outside live priority, `src/pyracast/method_forecasts/retrospective_reconcile.py` queues existing
   estimates whose capacity or plant facts revision changed, even if the figures would stay the same.
   A corrected site counts even within one weather cell. A weather withdrawal or its automatic
