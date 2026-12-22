@@ -963,6 +963,29 @@ for (const [language, missing, plants] of [
     }
 }
 
+test("a visit whose code could not be loaded opens on retry", async ({
+    page,
+}) => {
+    await visitPage(page);
+    const chunks = "**/_next/static/**/*.js";
+    await page.route(chunks, async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        if (body.includes('("Support")'))
+            await route.abort("internetdisconnected");
+        else await route.fulfill({ response, body });
+    });
+    await page.goto(workspace);
+    await expect(
+        page.getByRole("heading", { name: "This page could not be displayed" }),
+    ).toBeVisible();
+    await page.unroute(chunks);
+    await page.getByRole("button", { name: "Try again", exact: true }).click();
+    await expect(
+        page.getByRole("region", { name: "Support visit" }),
+    ).toBeVisible();
+});
+
 test("the account and other workspaces return a bound visit to Plants before loading a screen", async ({
     page,
 }) => {
