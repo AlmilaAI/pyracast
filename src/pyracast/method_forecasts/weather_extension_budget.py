@@ -12,6 +12,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import forward_boundary, forward_published_items
 
+from .background_admission import CycleAdmission
 from .retrospective_throttle import live_priority
 from .weather_feed_planning import count_remaining_entry, ordinary_repairs
 from .weather_history_spending import (
@@ -101,8 +102,9 @@ def history_remaining_room(service: WeatherService, now: datetime) -> int:
     )
 
 
-def extension_turn_available(now: datetime) -> bool:
-    if in_month_end_guard(now) or live_priority(now) or not background_allowance(now).endpoints:
+def extension_turn_available(now: datetime, *, admission: CycleAdmission | None = None) -> bool:
+    live = live_priority if admission is None else admission.live_priority
+    if in_month_end_guard(now) or live(now) or not background_allowance(now).endpoints:
         return False
     limits = WeatherHistorySettings.objects.get(pk=1)
     ordinary = ordinary_commitments(None, now, limits)
