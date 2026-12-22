@@ -207,6 +207,7 @@
         "group_applies_none_interval": "{interval} için değer kalmaz."
     },
     "ProductionImport": {
+        "file": "reddedilen-satirlar",
         "choose": "Üretim dosyası yükle",
         "hint": "CSV veya Excel (.xlsx), en fazla 7 MB.",
         "old": "Eski .xls dosyaları desteklenmiyor. Dosyayı .xlsx veya CSV olarak kaydedip tekrar deneyin.",
@@ -278,7 +279,7 @@
             "update": "İncelemeyi güncelle",
             "confirm": "Yüklemeyi onayla",
             "cancel": "İptal",
-            "download": "Reddedilen satırları indir (CSV)",
+            "download": "Reddedilen satırları indir (Excel)",
             "dismiss": "Kapat",
             "stop": "Durdur",
             "keep": "Sürdür"

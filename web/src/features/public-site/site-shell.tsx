@@ -3,6 +3,7 @@ import { publicPath, type PublicPage } from "@/lib/public-metadata";
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { routes } from "@/lib/routes";
 import { Brand } from "@/ui/brand";
+import { ContactEmail } from "@/ui/contact-email";
 import { LanguageLink } from "./language-link";
 import styles from "./public-site.module.css";
 
@@ -75,7 +76,7 @@ export function SiteShell({
                             {copy.privacy}
                         </a>
                         <a href={publicPath(language, "terms")}>{copy.terms}</a>
-                        <a href="mailto:info@pyracast.app">info@pyracast.app</a>
+                        <ContactEmail />
                     </nav>
                 </div>
             </footer>

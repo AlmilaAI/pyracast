@@ -1827,7 +1827,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     (PLANT + "production/imports/", "GET"): read(PLANT_SLOTS),
     (PLANT + "production/imports/", "POST"): write(PLANT_SLOTS, _production_file),
     (PLANT + "production/imports/<int:job_id>/", "GET"): read(IMPORT_SLOTS),
-    (PLANT + "production/imports/<int:job_id>/refused.csv", "GET"): read(IMPORT_SLOTS),
+    (PLANT + "production/imports/<int:job_id>/refused.xlsx", "GET"): read(IMPORT_SLOTS),
     (PLANT + "production/imports/<int:job_id>/answers/", "POST"): write(
         IMPORT_SLOTS, body(lambda _pair, _values: {"review_version": 1, "unit": "MW"})
     ),

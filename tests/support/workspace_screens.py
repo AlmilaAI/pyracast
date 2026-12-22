@@ -125,7 +125,7 @@ class WorkspaceScreens:
             PLANT + "production/": (paths["production"],),
             PLANT + "production/imports/": (plant + "production/imports/",),
             PLANT + "production/imports/<int:job_id>/": (job,),
-            PLANT + "production/imports/<int:job_id>/refused.csv": (job + "refused.csv",),
+            PLANT + "production/imports/<int:job_id>/refused.xlsx": (job + "refused.xlsx",),
         }
 
 

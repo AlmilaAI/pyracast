@@ -1891,7 +1891,7 @@
             "file_name": "meter.csv",
             "file_unit": "MW",
             "finished_at": "2026-11-09T13:00:00Z",
-            "has_refused_csv": true,
+            "has_refused_rows": true,
             "id": 1,
             "interval_minutes": 60,
             "measurement_basis": "net_export",
@@ -1971,7 +1971,7 @@
           "file_name": "meter.csv",
           "file_unit": "MW",
           "finished_at": "2026-11-09T13:00:00Z",
-          "has_refused_csv": true,
+          "has_refused_rows": true,
           "id": 1,
           "interval_minutes": 60,
           "measurement_basis": "net_export",
@@ -2031,9 +2031,31 @@
           "timezone": "Europe/Istanbul"
         }
       ],
-      "/api/tenants/1/regions/1/plants/1/production/imports/1/refused.csv": [
+      "/api/tenants/1/regions/1/plants/1/production/imports/1/refused.xlsx": [
         200,
-        "Sheet,Row,Time,Raw value,Reason code,Reason\r\nCSV,2,2026-11-09 11:00,bad,unreadable_value,Unreadable value\r\n"
+        [
+          [
+            "Pyracast",
+            [
+              [
+                "Sheet",
+                "Row",
+                "Time",
+                "Raw value",
+                "Reason code",
+                "Reason"
+              ],
+              [
+                "CSV",
+                2,
+                "2026-11-09 11:00",
+                "bad",
+                "unreadable_value",
+                "Unreadable value"
+              ]
+            ]
+          ]
+        ]
       ],
       "/api/tenants/1/regions/1/reminders/": [
         200,
@@ -4331,7 +4353,7 @@
           "message": "Only the workspace administrator can do this."
         }
       ],
-      "/api/tenants/1/regions/1/plants/1/production/imports/1/refused.csv": [
+      "/api/tenants/1/regions/1/plants/1/production/imports/1/refused.xlsx": [
         403,
         {
           "code": "workspace_admin_required",
