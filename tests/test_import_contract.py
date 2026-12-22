@@ -78,7 +78,6 @@ BACK_EDGES: dict[tuple[str, str], str] = {
         "accounts.operations",
         "notifications.recipients",
     ): "member removal and administrator change call notifications explicitly",
-    ("accounts.session_lock", "api.errors"): "the busy-session answer reuses the API error body",
     ("accounts.session_tag", "api.errors"): "the changed-session answer reuses the API error body",
     (
         "accounts.social_views",
