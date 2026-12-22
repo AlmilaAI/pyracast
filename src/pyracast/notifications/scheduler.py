@@ -6,11 +6,12 @@ from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import F, Max
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.forecasts.models import RestoreHold
+from pyracast.notifications.delivery_ends import SKIPPED_AS_PROVISIONAL
 from pyracast.notifications.eligibility import region_can_notify, revision_can_notify
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -20,9 +21,15 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import recipient_limit, recipient_refusal
 from pyracast.notifications.recipients import effective_recipients, freeze_recipients
-from pyracast.notifications.reminder_slot import regular_deliveries
+from pyracast.notifications.reminder_slot import (
+    regular_deliveries,
+    slot_days,
+    tomorrow_provisional,
+)
+from pyracast.notifications.report_data import report_plant
 from pyracast.notifications.send_window import PREPARATION_GRACE, regular_slot, slot_closed
 from pyracast.notifications.update_schedule import enqueue_updates
+from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 logger = logging.getLogger(__name__)
@@ -51,7 +58,11 @@ def enqueue_due(now: datetime) -> list[int]:
         name=lambda schedule: f"schedule:{schedule.pk}",
         back_off=lambda schedule: _deferrals.defer(schedule.pk, now),
     )
-    return [*chain.from_iterable(batches), *enqueue_updates(schedules, now, cutoff)]
+    return [
+        *chain.from_iterable(batches),
+        *_reopen_settled(schedules, now, cutoff),
+        *enqueue_updates(schedules, now, cutoff),
+    ]
 
 
 def restored_cutoff() -> datetime | None:
@@ -153,6 +164,56 @@ def _create_slot(
         if not reason:
             freeze_recipients(delivery, recipients)
         return delivery.pk
+
+
+def _reopen_settled(
+    schedules: list[ReminderSchedule], now: datetime, cutoff: datetime | None
+) -> list[int]:
+    """Today's regular emails skipped as provisional whose forecast of tomorrow is settled now."""
+    due = {schedule.pk: slots for schedule in schedules if (slots := due_slots(schedule, now))}
+    if not due:
+        return []
+    skipped = NotificationDelivery.objects.filter(
+        SKIPPED_AS_PROVISIONAL,
+        schedule__in=due,
+        scheduled_for__in={slot for slots in due.values() for slot in slots},
+        region_revision=F("schedule__region__approved_revision"),
+    ).select_related("schedule__region")
+    if cutoff is not None:
+        skipped = skipped.filter(scheduled_for__gt=cutoff)
+    reopened = isolate(
+        [
+            delivery
+            for delivery in skipped.order_by("pk")
+            if delivery.scheduled_for in due[delivery.schedule_id]
+            and now <= gate_window(MarketGate.PLAN, slot_days(delivery)[1]).cutoff_at
+        ],
+        partial(_reopen, now=now),
+        logger=logger,
+        event="notification_reopen_failed",
+        name=lambda delivery: f"delivery:{delivery.pk}",
+        back_off=lambda delivery: _deferrals.defer(delivery.schedule_id, now),
+    )
+    return [pk for pk in reopened if pk is not None]
+
+
+def _reopen(delivery: NotificationDelivery, now: datetime) -> int | None:
+    schedule = delivery.schedule
+    plant = report_plant(delivery)
+    if plant is None or tomorrow_provisional(delivery, plant.pk, now):
+        return None
+    with transaction.atomic():
+        Tenant.objects.select_for_update().get(pk=schedule.region.tenant_id)
+        Region.objects.select_for_update().filter(pk=schedule.region_id).first()
+        if (
+            not revision_can_notify(schedule.region_id, delivery.region_revision)
+            or not ReminderSchedule.objects.filter(pk=schedule.pk, enabled=True).exists()
+        ):
+            return None
+        reopened = NotificationDelivery.objects.filter(
+            SKIPPED_AS_PROVISIONAL, pk=delivery.pk
+        ).update(status=NotificationDeliveryStatus.PENDING, last_error="", available_at=now)
+    return delivery.pk if reopened else None
 
 
 def _record_restored(

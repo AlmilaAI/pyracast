@@ -30,14 +30,12 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.plan_source import GateWindow
 
+from .delivery_ends import MAY_HAVE_ARRIVED
 from .models import (
     ForecastUpdateMailReason as Reason,
 )
 from .models import (
     NotificationDelivery as Delivery,
-)
-from .models import (
-    NotificationDeliveryStatus as Status,
 )
 from .models import (
     PreparedMessageKind as Kind,
@@ -53,6 +51,7 @@ DAY = timedelta(days=1)
 
 @dataclass(frozen=True, slots=True)
 class UpdateAssessmentKey:
+    gate: str
     region_revision: int
     anchor_id: int
     anchor_marker: datetime | None
@@ -64,7 +63,6 @@ class UpdateAssessmentKey:
     open_due_since: datetime | None
     dirty_since: datetime | None
     measurement_basis: str
-    uncertain_id: int | None
     interval: int
     units: DisplayUnits
     zone: str
@@ -90,7 +88,6 @@ class Evidence:
                 tuple(anchor.tomorrow_overlay_revision_ids),
             )
             == (key.issue_id, key.version_id, key.overlay_ids)
-            and key.uncertain_id is None
             and key.open_due_since is None
             and key.dirty_since is None
         )
@@ -112,19 +109,20 @@ def day_deliveries(schedule: ReminderSchedule, day: date) -> Q:
     )
 
 
-def latest_sent_anchor(
-    schedule: ReminderSchedule, day: date, at: datetime
-) -> tuple[Delivery, int | None] | None:
+def last_email(schedule: ReminderSchedule, day: date, at: datetime) -> Delivery | None:
+    """The last email about the day that left or may have left; an update needs a regular one."""
     start, end = local_day_bounds(day - DAY, schedule.region.timezone)
     if schedule.region.approved_revision is None:
         return None
-    rows = Delivery.objects.filter(
-        schedule=schedule,
-        region_revision=schedule.region.approved_revision,
-        snapshot_id__isnull=True,
-    ).defer("prepared_message")
-    confirmed = (
-        rows.filter(status=Status.SENT, transmit_started_at__lte=at)
+    emails = (
+        Delivery.objects.filter(
+            MAY_HAVE_ARRIVED,
+            schedule=schedule,
+            region_revision=schedule.region.approved_revision,
+            snapshot_id__isnull=True,
+            transmit_started_at__lte=at,
+        )
+        .defer("prepared_message")
         .filter(
             Q(gate="", method_issue__target_date=day)
             | Q(target_date=day)
@@ -138,20 +136,10 @@ def latest_sent_anchor(
         )
         .order_by("-transmit_started_at", "-pk")
     )
-    anchor = confirmed.first()
-    if anchor is None or (anchor.is_update and not confirmed.filter(gate="").exists()):
+    last = emails.first()
+    if last is None or (last.is_update and not emails.filter(gate="").exists()):
         return None
-    uncertain = (
-        rows.filter(
-            day_deliveries(schedule, day),
-            Q(transmit_started_at__gte=anchor.transmit_started_at) | Q(pk__gt=anchor.pk),
-            status=Status.UNCERTAIN,
-        )
-        .order_by("-pk")
-        .values_list("pk", flat=True)
-        .first()
-    )
-    return anchor, uncertain
+    return last
 
 
 def _overlay_key(plant_id: int, day: date, zone: str, at: datetime) -> tuple[int, ...]:
@@ -201,10 +189,9 @@ def current_assessment_key(
     schedule: ReminderSchedule, window: GateWindow, now: datetime
 ) -> Evidence | None:
     day, at = window.target_date, min(window.cutoff_at, now)
-    prior = latest_sent_anchor(schedule, day, at)
-    if prior is None:
+    anchor = last_email(schedule, day, at)
+    if anchor is None:
         return None
-    anchor, uncertain = prior
     plant = (
         Plant.objects.active()
         .select_related("region", "current_configuration")
@@ -216,6 +203,7 @@ def current_assessment_key(
     zone = plant.current_configuration.timezone
     identity = forward_identity(plant.pk, day, at)
     key = UpdateAssessmentKey(
+        window.gate,
         anchor.region_revision,
         anchor.pk,
         anchor.transmit_started_at,
@@ -227,7 +215,6 @@ def current_assessment_key(
         _open_due(identity, zone, at) if identity else None,
         plant.forecast_updates_dirty_since,
         plant.current_configuration.measurement_basis,
-        uncertain,
         plant.forecast_interval_minutes,
         plant_display_units(plant, today=day - DAY),
         zone,
@@ -362,8 +349,6 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
     candidate = _report_day(evidence, current, live, key.interval)
     if figure(candidate).gap:
         return Assessment(key)
-    if key.uncertain_id is not None:
-        return Assessment(key, reason=Reason.AMBIGUOUS_PREDECESSOR)
     previous: tuple[IncidentEvidence, ...] = ()
     prior = days.get(prior_key) if prior_key else None
     baseline = prior.version if prior else None
@@ -389,4 +374,7 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
         for item in overlay_record_signature(previous, *bounds)
         ^ overlay_record_signature(live, *bounds)
     }
+    if anchor.gate == key.gate and not changed:
+        # A gate gets one update for the weather; a further one needs another outage record.
+        return Assessment(key)
     return Assessment(key, derive_source_changed_at(evidence, current, baseline, changed))

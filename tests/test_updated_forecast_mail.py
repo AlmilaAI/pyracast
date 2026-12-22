@@ -349,7 +349,7 @@ def test_quiet_time_reversion_and_reopening(morning: Morning) -> None:
     assert process_notification(row.pk, DUE + 5 * MINUTE)
 
 
-def test_only_one_update_per_gate_replaces_the_last_confirmed_mail(morning: Morning) -> None:
+def test_a_changed_weather_forecast_sends_one_update_per_gate(morning: Morning) -> None:
     m = morning
     row = m.change()
     assert row.scheduled_for == DUE
@@ -574,7 +574,7 @@ def test_downtime_classifies_a_missed_edit_and_ignores_changes_in_the_gap(mornin
     assert process_notification(plan_only.pk, plan_only.scheduled_for)
 
 
-def test_no_replacement_follows_an_update_that_may_have_gone_out(transport: Morning) -> None:
+def test_the_next_update_replaces_one_that_may_have_gone_out(transport: Morning) -> None:
     m = transport
     sale = m.change()
 
@@ -587,9 +587,12 @@ def test_no_replacement_follows_an_update_that_may_have_gone_out(transport: Morn
     changed_at = SALE + 5 * MINUTE
     m.publish(changed_at, 20)
     plan = m.update(changed_at, "plan")
-    assert not process_notification(plan.pk, changed_at + 15 * MINUTE)
-    assert plan.update_decision_reason == "ambiguous_predecessor"
-    assert len(OpeningBackend.sent) == 1
+    assert plan.predecessor_id == sale.pk
+    assert process_notification(plan.pk, changed_at + 15 * MINUTE)
+    assert len(OpeningBackend.sent) == 2
+    assert "If you received the 10:15 email" in str(OpeningBackend.sent[-1].body)
+    sale.refresh_from_db()
+    assert sale.status == "uncertain"
 
 
 def test_recovery_on_either_side_of_the_marker_and_a_late_confirmation(transport: Morning) -> None:

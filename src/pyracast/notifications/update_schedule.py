@@ -1,4 +1,5 @@
 import logging
+from collections import defaultdict
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
@@ -13,14 +14,12 @@ from pyracast.plants.plan_source import MARKET_ZONE, GateWindow, MarketGate, gat
 from pyracast.regions.models import Region, approved_at_current_revision
 
 from . import update_assessment
+from .delivery_ends import MAY_HAVE_ARRIVED, holds_gate, latest_update
 from .models import (
     NotificationDelivery as Delivery,
 )
 from .models import (
     NotificationDeliveryError as Error,
-)
-from .models import (
-    NotificationDeliveryStatus as Status,
 )
 from .models import (
     ReminderSchedule,
@@ -37,6 +36,7 @@ from .update_delivery import (
     WAITING,
     close_update,
     locked_deliveries,
+    may_follow,
     reconcile_delivery,
     skip_update,
 )
@@ -76,34 +76,41 @@ def _back_off_until(windows: list[GateWindow], now: datetime) -> datetime:
 def _plan_assessment(
     schedule: ReminderSchedule,
     window: GateWindow,
-    existing: Delivery | None,
+    latest: Delivery | None,
     now: datetime,
 ) -> Assessment | None:
-    if existing and existing.status not in WAITING:
+    held = latest if latest is not None and holds_gate(latest) else None
+    if held is not None and held.status not in WAITING:
         return None
     evidence = current_assessment_key(schedule, window, now)
     if evidence is None:
         return None
     key = (schedule.pk, window.target_date, window.gate)
-    if existing is None and (evidence.unchanged() or _not_material_memo.get(key) == evidence.key):
+    if held is None and (evidence.unchanged() or _not_material_memo.get(key) == evidence.key):
         return None
     assessment = update_assessment.compare_tomorrow_figure(evidence)
-    if existing is None and assessment.changed_at is None and not assessment.reason:
+    if held is None and not _opens(latest, assessment):
         _not_material_memo[key] = assessment.key
         return None
     return assessment
 
 
+def _opens(ended: Delivery | None, assessment: Assessment) -> bool:
+    if ended is not None:
+        return may_follow(ended, assessment)
+    return assessment.changed_at is not None or bool(assessment.reason)
+
+
 def _reconcile_gate(
     schedule: ReminderSchedule,
     window: GateWindow,
-    existing: Delivery | None,
+    latest: Delivery | None,
     now: datetime,
     cutoff: datetime | None,
     *,
     stale_open: bool = False,
 ) -> int | None:
-    assessment = _plan_assessment(schedule, window, existing, now)
+    assessment = _plan_assessment(schedule, window, latest, now)
     if assessment is None and not stale_open:
         return None
 
@@ -131,14 +138,15 @@ def _reconcile_gate(
                     skip_update(stale, "", Error.SCHEDULE_OR_AUTHORITY_CHANGED)
             if assessment is None:
                 return None
-            row = next(
-                (
-                    r
-                    for r in rows
-                    if r.gate == window.gate and r.region_revision == region.approved_revision
-                ),
-                None,
+            row = latest_update(
+                r
+                for r in rows
+                if r.gate == window.gate and r.region_revision == region.approved_revision
             )
+            if row and not holds_gate(row):
+                if not may_follow(row, assessment):
+                    return None
+                row = None
             if row and (
                 row.status not in WAITING or (row.source_changed_at and row.source_changed_at > now)
             ):
@@ -219,10 +227,10 @@ def enqueue_updates(
             approved_at_current_revision("schedule__region__")
             & (Q(method_issue__target_date=day) | Q(method_issue__isnull=True))
             & Q(
+                MAY_HAVE_ARRIVED,
                 schedule_id__in=candidates,
                 gate="",
                 snapshot_id__isnull=True,
-                status=Status.SENT,
                 scheduled_for__gte=now - timedelta(days=2),
                 region_revision=F("schedule__region__approved_revision"),
                 schedule__region_id__in=Plant.objects.active().values("region_id"),
@@ -250,13 +258,13 @@ def enqueue_updates(
     if not eligible_ids:
         return []
     eligible = [candidates[pk] for pk in sorted(eligible_ids)]
-    existing: dict[tuple[int, str], Delivery] = {}
+    updates: dict[tuple[int, str], list[Delivery]] = defaultdict(list)
     stale_open: set[tuple[int, str]] = set()
     for r in Delivery.objects.filter(schedule__in=eligible, target_date=day).only(
-        "schedule_id", "region_revision", "status", "gate"
+        "schedule_id", "region_revision", "status", "gate", "source_changed_at"
     ):
         if r.region_revision == candidates[r.schedule_id].region.approved_revision:
-            existing[(r.schedule_id, r.gate)] = r
+            updates[(r.schedule_id, r.gate)].append(r)
         elif r.status in WAITING:
             stale_open.add((r.schedule_id, r.gate))
 
@@ -267,7 +275,7 @@ def enqueue_updates(
             pk = _reconcile_gate(
                 schedule,
                 window,
-                existing.get(gate_key),
+                latest_update(updates.get(gate_key, ())),
                 now,
                 cutoff,
                 stale_open=gate_key in stale_open,

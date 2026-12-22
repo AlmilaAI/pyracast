@@ -3,7 +3,6 @@ from datetime import datetime, timedelta
 from django.db.models import Q
 
 from pyracast.background.lease import release
-from pyracast.background.retry_policy import MAIL
 from pyracast.plants.plan_source import GateWindow, MarketGate, gate_window
 
 from . import update_assessment
@@ -42,7 +41,6 @@ from .update_assessment import Assessment, current_assessment_key
 
 WAITING = (Status.PENDING, Status.RETRY)
 PARKED = (
-    Reason.AMBIGUOUS_PREDECESSOR,
     Reason.UNCOMPARABLE_PREDECESSOR,
     Reason.NO_LONGER_MATERIAL,
 )
@@ -67,6 +65,14 @@ def window_for(delivery: NotificationDelivery) -> GateWindow:
 def assess_delivery(delivery: NotificationDelivery, now: datetime) -> Assessment | None:
     evidence = current_assessment_key(delivery.schedule, window_for(delivery), now)
     return update_assessment.compare_tomorrow_figure(evidence) if evidence else None
+
+
+def may_follow(ended: NotificationDelivery, assessment: Assessment) -> bool:
+    """Whether the gate of an ended update takes this change: one it did not carry itself."""
+    changed = assessment.changed_at
+    if changed is None or ended.source_changed_at is None:
+        return False
+    return ended.pk == assessment.key.anchor_id or changed > ended.source_changed_at
 
 
 def _in_flight(rows: list[NotificationDelivery], revision: int) -> bool:
@@ -109,11 +115,7 @@ def close_update(row: NotificationDelivery) -> None:
 def defer_before_marker(row: NotificationDelivery, available_at: datetime) -> None:
     release(row)
     row.available_at = available_at
-    row.status = (
-        Status.FAILED
-        if MAIL.exhausted(row.attempts) or delivery_closed(row, available_at)
-        else Status.RETRY
-    )
+    row.status = Status.FAILED if delivery_closed(row, available_at) else Status.RETRY
     row.save()
 
 
@@ -150,9 +152,6 @@ def _park(
     discard_freeze(row)
     advanced = row.predecessor_id != anchor.pk
     reason = reason or Reason.NO_LONGER_MATERIAL
-    if MAIL.exhausted(row.attempts):
-        skip_update(row, reason)
-        return
     row.update_decision_reason = reason
     if advanced:
         row.predecessor = anchor

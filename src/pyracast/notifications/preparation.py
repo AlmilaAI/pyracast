@@ -705,10 +705,19 @@ def _replaced_email(
     delivery: NotificationDelivery, prior: NotificationDelivery
 ) -> dict[str, object]:
     today, tomorrow = slot_days(delivery)
+    arrived = prior.status == NotificationDeliveryStatus.SENT
     with translation.override(delivery.language):
-        lead = pgettext(
-            "forecast mail update lead",
-            "The forecast for %(day)s was updated and replaces the %(previous_time)s email.",
+        lead = (
+            pgettext(
+                "forecast mail update lead",
+                "The forecast for %(day)s was updated and replaces the %(previous_time)s email.",
+            )
+            if arrived
+            else pgettext(
+                "forecast mail update lead",
+                "The forecast for %(day)s was updated. If you received the %(previous_time)s "
+                "email, use this one instead.",
+            )
         ) % {
             "day": assumed_day(tomorrow),
             "previous_time": update_moment_text(
@@ -720,7 +729,7 @@ def _replaced_email(
 
     def previous_total() -> float | None:
         mailed = cast(Mapping[str, Any], prior.prepared_message or {}).get("report_context")
-        return tomorrow_total(mailed) if mailed else None
+        return tomorrow_total(mailed) if arrived and mailed else None
 
     return {
         "update_lead": lead,

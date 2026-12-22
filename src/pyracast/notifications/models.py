@@ -260,6 +260,7 @@ class ForecastUpdateMailReason(models.TextChoices):
         gettext_lazy("Changed past last safe dispatch time"),
     )
     CUTOFF_PASSED = "cutoff_passed", gettext_lazy("Gate cutoff passed")
+    # History only: from when an uncertain send blocked every later update.
     AMBIGUOUS_PREDECESSOR = (
         "ambiguous_predecessor",
         gettext_lazy("Blocked by uncertain prior email"),
@@ -343,7 +344,14 @@ class NotificationDelivery(models.Model):
             ),
             models.UniqueConstraint(
                 fields=("schedule", "region_revision", "target_date", "gate"),
-                condition=~models.Q(gate=""),
+                condition=~models.Q(gate="")
+                & models.Q(
+                    status__in=(
+                        NotificationDeliveryStatus.PENDING,
+                        NotificationDeliveryStatus.RETRY,
+                        NotificationDeliveryStatus.SENDING,
+                    )
+                ),
                 name="%(class)s_update_gate_uniq",
             ),
             choices_check("gate", ForecastUpdateGate, blank=True),

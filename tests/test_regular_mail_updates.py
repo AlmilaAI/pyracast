@@ -1943,7 +1943,7 @@ def test_attempt_cap_evening_cutoff_legacy_freeze_and_pre_marker_crash_recovery(
     assert today_issue.pk == d2.today_issue_id
 
     # (c) Pre-marker crash (expired SENDING lease, transmit_started_at is None) recovers cleanly
-    # and composes fresh version on retry; attempt 8 exhausts cleanly without extra attempts.
+    # and composes fresh version on retry; a refusal spends one attempt.
     OpeningBackend.sent.clear()
     slot_3 = SLOT + timedelta(minutes=40)
     d3 = delivery_at(delivery.schedule, slot_3)
@@ -1966,7 +1966,6 @@ def test_attempt_cap_evening_cutoff_legacy_freeze_and_pre_marker_crash_recovery(
     assert d3.status == NotificationDeliveryStatus.SENT
     assert d3.method_issue_version_id == ver.pk
 
-    # Attempt 8 exhausts cleanly on refusal without spending extra attempts.
     slot_4 = SLOT + timedelta(minutes=50)
     d4 = delivery_at(delivery.schedule, slot_4)
     NotificationDelivery.objects.filter(pk=d4.pk).update(
@@ -1980,7 +1979,7 @@ def test_attempt_cap_evening_cutoff_legacy_freeze_and_pre_marker_crash_recovery(
     OpeningBackend.reply = fail_smtp
     assert not process_notification(d4.pk, slot_4)
     d4.refresh_from_db()
-    assert (d4.status, d4.attempts) == (NotificationDeliveryStatus.FAILED, 8)
+    assert (d4.status, d4.attempts) == (NotificationDeliveryStatus.RETRY, 8)
 
 
 def test_forecast_api_mime_and_xlsx_agree_for_unknown_cancelled_quarter_and_dst(
