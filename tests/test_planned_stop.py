@@ -6,11 +6,14 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.contrib.auth.models import User
 from django.core import mail
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
 from pyracast.change_requests.operations import submit_incident
+from pyracast.change_requests.queries import request_detail
 from pyracast.connections.models import SiteBinding
 from pyracast.errors import ForbiddenError
 from pyracast.forecasts.faults import DamagedStoredDataError
@@ -296,6 +299,31 @@ def test_a_viewer_proposes_a_plan_that_an_administrator_records(
     at(NOW + approved_after)
     approve(case, request)
     assert PlantIncident.objects.get().planned
+
+
+def test_a_proposed_plan_reviewed_after_its_end_still_shows_what_it_changes(
+    series_reads: SeriesReads, at: Clock
+) -> None:
+    read = series_reads
+    read.issue(1, power_mw=40)
+    read.outage("unknown")
+    viewer = User.objects.create_user("plan-proposer")
+    Membership.objects.create(user=viewer, tenant=read.system.tenant)
+    start = day_start(read, 1) + 10 * HOUR
+    values = incident_values() | {"title": "", "effect": "plant_stopped"}
+    values |= {"starts_at": start, "ends_at": start + 2 * HOUR}
+    scope = read.system.tenant.pk, read.system.region.pk, read.plant.pk
+    request = submit_incident(
+        Member(viewer), *scope, action="create", idempotency_key=uuid4(), values=values
+    )
+    at(start + 3 * HOUR)
+
+    detail = request_detail(Member(read.system.member), read.system.tenant.pk, request.pk)
+
+    assert detail["conflict"] is None
+    impact = detail["forecast_update_impact"]
+    assert impact is not None
+    assert (impact["changed_days"], impact["first_date"]) == (1, local_day(1))
 
 
 def test_a_plan_beside_an_open_loss_counts_and_leaves_the_loss_open(
