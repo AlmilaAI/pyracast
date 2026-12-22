@@ -1,6 +1,4 @@
 import { reasonFor } from "./support/workspace";
-import { readFile } from "node:fs/promises";
-import Papa from "papaparse";
 import { accessibilityViolations } from "./support/accessibility";
 import { withFont } from "./support/font";
 import { expect, test, type Page } from "./support/test";
@@ -16,6 +14,7 @@ import {
     tenantRow,
     unlicensed800KwUnits,
 } from "./support/workspace";
+import { downloadedRows } from "./support/workbook";
 
 const settingsPath = "/app/w/1/plants/11/settings/?view=configuration";
 const fallbackFont = "Arial, Liberation Sans, sans-serif";
@@ -551,7 +550,7 @@ for (const language of ["en", "tr"] as const) {
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
     for (const role of ["admin", "viewer"] as const) {
-        test(`multi-array roof with zero export limit renders arrays, stations, storage, layout notice and CSV (${language}, ${role})`, async ({
+        test(`multi-array roof with zero export limit renders arrays, stations, storage, layout notice and Excel file (${language}, ${role})`, async ({
             page,
         }) => {
             const zeroExportRow: LayoutRow = {
@@ -640,16 +639,13 @@ for (const language of ["en", "tr"] as const) {
                 page
                     .getByRole("button", {
                         name: tr
-                            ? "Teknik bilgileri indir (CSV)"
-                            : "Download technical details (CSV)",
+                            ? "Teknik bilgileri indir (Excel)"
+                            : "Download technical details (Excel)",
                     })
                     .click(),
             ]);
-            const parsed = Papa.parse<string[]>(
-                await readFile(await download.path(), "utf8"),
-                { skipEmptyLines: true },
-            ).data;
-            expect(parsed[1]?.[6]).toBe("0");
+            const parsed = await downloadedRows(download);
+            expect(parsed[1]?.[6]).toBe(0);
             expect(parsed[1]?.[8]).toBe(tr ? "Çoklu dizi" : "Multiple arrays");
 
             expect(await accessibilityViolations(page)).toEqual([]);
@@ -664,7 +660,7 @@ for (const language of ["en", "tr"] as const) {
         });
     }
 
-    test(`unknown export limit shows Not known without MW, exports blank CSV and stays read-only in CapacityEditor (${language})`, async ({
+    test(`unknown export limit shows Not known without MW, exports a blank cell and stays read-only in CapacityEditor (${language})`, async ({
         page,
     }) => {
         const unknownLimitRow: LayoutRow = {
@@ -765,22 +761,19 @@ for (const language of ["en", "tr"] as const) {
             `${unknownWord}\u00a0MW`,
         );
 
-        // CSV exports blank (not "0") for null export limit.
+        // The file leaves an unknown export limit empty, not 0.
         const [download] = await Promise.all([
             page.waitForEvent("download"),
             page
                 .getByRole("button", {
                     name: tr
-                        ? "Teknik bilgileri indir (CSV)"
-                        : "Download technical details (CSV)",
+                        ? "Teknik bilgileri indir (Excel)"
+                        : "Download technical details (Excel)",
                 })
                 .click(),
         ]);
-        const parsed = Papa.parse<string[]>(
-            await readFile(await download.path(), "utf8"),
-            { skipEmptyLines: true },
-        ).data;
-        expect(parsed[1]?.[6]).toBe("");
+        const parsed = await downloadedRows(download);
+        expect(parsed[1]?.[6]).toBeNull();
 
         // Admin can edit name and meter point without sending mounting_type.
         await detailsPanel

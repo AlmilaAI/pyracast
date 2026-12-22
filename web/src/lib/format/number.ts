@@ -309,27 +309,22 @@ export function formatPercent(
     });
 }
 
-// Non-energy numeric CSV cells keep the plain full precision.
-export function fileNumber(value: number): string {
-    return Number.isFinite(value) ? String(value) : "";
-}
-
 export function storageEnergyDecimals(scale: UnitScale): number {
     return scale === 1000 ? 3 : 6;
 }
 
-export function formatFileEnergy(
+export function roundedEnergy(
     value: number,
     scale: UnitScale,
     decimals: number,
-): string {
-    if (!Number.isFinite(value)) return "";
-    return decimalText("en", scaleDecimalText(value, scale), {
-        useGrouping: false,
-        minimumFractionDigits: 0,
-        maximumFractionDigits: decimals,
-        roundingMode: ENERGY_ROUNDING_MODE,
-    });
+): number {
+    return Number(
+        decimalText("en", scaleDecimalText(value, scale), {
+            useGrouping: false,
+            maximumFractionDigits: decimals,
+            roundingMode: ENERGY_ROUNDING_MODE,
+        }),
+    );
 }
 
 export type UnitScale = 1 | 1000;

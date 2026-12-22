@@ -1,0 +1,233 @@
+{
+    "hourly": {
+        "timezone": "Europe/Istanbul",
+        "minutes": 60,
+        "unit": "MWh",
+        "first": "2026-05-01T04:00:00Z",
+        "readings": [
+            {
+                "energy_mwh": 0.031793,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 1.25,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 3.647047,
+                "quality": "curtailed",
+                "source": "+operator"
+            },
+            {
+                "energy_mwh": 6.000001,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 8.5,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "outage",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 9.2,
+                "quality": "valid",
+                "source": "meter"
+            },
+            null,
+            {
+                "energy_mwh": 5.1,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 2.3,
+                "quality": "valid",
+                "source": "meter"
+            }
+        ]
+    },
+    "quarter": {
+        "timezone": "Europe/Istanbul",
+        "minutes": 15,
+        "unit": "kWh",
+        "first": "2026-05-01T08:00:00Z",
+        "readings": [
+            {
+                "energy_mwh": 0.010045,
+                "quality": "valid",
+                "source": "meter"
+            },
+            null,
+            {
+                "energy_mwh": 0.0505,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0.123456,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0.15,
+                "quality": "invalid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0.1,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0.075001,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0.02,
+                "quality": "valid",
+                "source": "meter"
+            }
+        ]
+    },
+    "clock-change": {
+        "timezone": "Europe/Berlin",
+        "minutes": 60,
+        "unit": "MWh",
+        "first": "2026-10-24T22:00:00Z",
+        "readings": [
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0.5,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 1.2,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 2.4,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 3.1,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 3.3,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 2.9,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 2.2,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 1.1,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0.4,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            },
+            {
+                "energy_mwh": 0,
+                "quality": "valid",
+                "source": "meter"
+            }
+        ]
+    }
+}

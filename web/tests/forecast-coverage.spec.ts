@@ -1,6 +1,6 @@
 import { expect, test } from "./support/test";
-import { readFile } from "node:fs/promises";
 import { mockApi, region } from "./support/workspace";
+import { downloadedRows } from "./support/workbook";
 
 test("partial generation explains hidden missing hours", async ({ page }) => {
     await mockApi(page);
@@ -55,11 +55,11 @@ test("partial generation explains hidden missing hours", async ({ page }) => {
     await expect(page.locator(".interval-notes")).toHaveCount(0);
     const downloadPromise = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const csv = await readFile(await (await downloadPromise).path(), "utf8");
-    expect(csv).not.toContain("missing_source_interval");
-    expect(csv).toContain("2026-11-14T03:30:00+03:00");
+    const cells = (await downloadedRows(await downloadPromise)).flat();
+    expect(cells.join(" ")).not.toContain("missing_source_interval");
+    expect(cells).toContain("2026-11-14 03:30");
 });
 
 for (const width of [320, 390]) {
@@ -114,16 +114,16 @@ for (const width of [320, 390]) {
         await expect(page.getByText(/^Forecast update /)).toHaveCount(0);
         const downloadPromise = page.waitForEvent("download");
         await page
-            .getByRole("button", { name: "Download CSV", exact: true })
+            .getByRole("button", { name: "Download Excel", exact: true })
             .click();
         const download = await downloadPromise;
-        const csv = await readFile(await download.path(), "utf8");
-        expect(csv).not.toContain("snapshot");
-        expect(csv).not.toContain("provenance");
+        const text = (await downloadedRows(download)).flat().join(" ");
+        expect(text).not.toContain("snapshot");
+        expect(text).not.toContain("provenance");
     });
 }
 
-test("outage comparison CSV writes both scenarios per interval without provenance", async ({
+test("the outage file writes both scenarios per interval without provenance", async ({
     page,
 }) => {
     await mockApi(page);
@@ -153,17 +153,17 @@ test("outage comparison CSV writes both scenarios per interval without provenanc
         .click();
     const downloadPromise = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .click();
     const download = await downloadPromise;
-    const csv = await readFile(await download.path(), "utf8");
-    const [header, row] = csv.replace(/^\uFEFF/, "").split("\r\n");
-    expect(header).toBe(
-        '"Workspace","Plant","Start","End","Without full outage (MWh)","With full outage (MWh)","Average power without full outage (MW)","Average power with full outage (MW)","Panel capacity (MWp)","Power limit (MW)","Limit basis","Meter point","History from","History through","Measured history days"',
-    );
-    expect(row).toContain(
-        '"Sunfield Energy (#1)","East array (#11)","2026-11-11T07:00:00+03:00","2026-11-11T07:30:00+03:00",0.5,0.5,1,1',
-    );
+    const [header, row] = await downloadedRows(download);
+    expect(header).toEqual([
+        "Start",
+        "End",
+        "Without full outage (MWh)",
+        "With full outage (MWh)",
+    ]);
+    expect(row).toEqual(["2026-11-11 07:00", "2026-11-11 07:30", 0.5, 0.5]);
 });
 
 test("the forecast shows its figure without a production shortfall notice on a phone", async ({
@@ -229,11 +229,8 @@ test("the forecast shows its figure without a production shortfall notice on a p
 
     const download = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const csv = await readFile(await (await download).path(), "utf8");
-    expect(csv).toContain('"Average power (MW)"');
-    expect(csv).not.toContain("production_diagnostic");
-    expect(csv).not.toContain("With outage");
-    expect(csv).not.toContain("derating_scenario");
+    const [header] = await downloadedRows(await download);
+    expect(header).toEqual(["Start", "End", "Forecast (MWh)"]);
 });

@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
     MISSING,
-    fileNumber,
     formatComputed,
     formatEditableStored,
     formatEnergyUnitEquivalent,
@@ -156,13 +155,6 @@ test("a recorded quantity joins number and unit with a non-breaking space and a 
     );
     expect(formatRecordedQuantity("tr", 0, "MWp")).toBe(`0${UNIT_SPACE}MWp`);
     expect(formatRecordedQuantity("en", null, "MW")).toBe(MISSING);
-});
-
-test("a file number is the plain stored value and an impossible one is empty", () => {
-    expect(fileNumber(1284.256789)).toBe("1284.256789");
-    expect(fileNumber(-0.5)).toBe("-0.5");
-    expect(fileNumber(0)).toBe("0");
-    expect(fileNumber(Number.NaN)).toBe("");
 });
 
 test("a day reads with the short English or the full Turkish month", () => {

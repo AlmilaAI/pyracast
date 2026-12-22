@@ -169,7 +169,6 @@
             "unsupported_interval": "Yalnızca tam 15 dakikalık, yarım saatlik veya saatlik aralıklar değiştirilebilir.",
             "workspace_readonly": "Rolünüz üretimi görüntüleyebilir ancak değiştiremez."
         },
-        "download_csv": "CSV indir",
         "meter_update_failed": "Son sayaç değerleri alınamadı.",
         "update_failed": "Üretim verileri güncellenemedi.",
         "no_values": "Bu gün için üretim değeri yok.",
@@ -305,7 +304,8 @@
         "automatic": "Otomatik",
         "best": "En iyi tahmin"
     },
-    "CsvDownload": {
-        "download_csv": "CSV indir"
+    "ExportDownload": {
+        "download": "Excel indir",
+        "failed": "Excel dosyası indirilemedi. Sayfayı yenileyip tekrar deneyin."
     }
 }

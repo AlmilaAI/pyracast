@@ -3,13 +3,13 @@
 `src/pyracast/plants/` serves both pages. Customers see only the forecast method's issues, never Solcast.
 
 ## Which issue a day shows
-- Forecast and saved days give basis and `latest_usable_production_day` (Forecast shows it only when stale, over
+- Forecast and saved days give basis and `latest_usable_production_day` (Forecast shows it only past
   `METER_LAG_DAYS + 3` days on file-upload plants, with the upload link for writers, never in emails);
   retrospective estimates flag later settings.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location) in one read-only snapshot, without provider calls.
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
-  notices the measured day progress). Missing past days stay unavailable.
+  notices measured days); missing past days stay unavailable.
 - Today and later keep `live_selection` over all live options (intraday and same-day too) and show update state
   (`Updating`, `Updated`, or failure text with displayed forecast time); only scheduled retries send
   `Retry-After`.
@@ -17,7 +17,7 @@
   interval-error selection (`src/pyracast/forecasts/selection.py`, `src/pyracast/plants/issue_choice.py`): only
   day-before forecasts (slot date `>= D − 1` in plant time, before first daylight) covering every scored interval
   at the eligible pool's single-day resolution compete, ranked by smallest exact `Decimal` absolute energy error
-  sum (1 Wh precision; newest wins ties; intervals never mix; no fallback to older forecasts when none qualifies,
+  sum (1 Wh precision; newest wins ties; intervals never mix; no older-forecast fallback when none qualifies,
   manual reads keep all options).
 - Past plan days (`Europe/Istanbul`, licensed on `D` or covered by an official KGÜP link span on `D`;
   `src/pyracast/plants/plan_source.py`) compare hourly, using only day-before forecasts whose update time and
@@ -37,13 +37,14 @@
   `calculation_out_of_range`.
 - Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`; `15`/`60` can
   be asked), fall back from `15` to `60` when absent, and render quarter days with gapless charts, overlaid
-  outage bars, open hour-grouped tables and per-quarter CSVs.
+  outage bars, open hour-grouped tables and per-quarter downloads.
 
 ## Comparison
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
-  two-sheet workbooks (`src/pyracast/plants/comparison_workbook.py`). Screens and exports report only interval
-  energy errors (`MWh`/`kWh`, never `MW`/`kW` or ×4; no daily error, basis lines or modelled costs); every role
-  and support visits see the same read-only figures.
+  workbooks (`src/pyracast/plants/comparison_workbook.py`; `Days`/`Günler` and `Hours`/`Saatler` or
+  `15 minutes`/`15 dakika` sheets, `Decimal` cells). Screens and exports report only interval energy errors
+  (`MWh`/`kWh`, never `MW`/`kW` or ×4; no daily error, basis lines or modelled costs); every role and support
+  visits see the same read-only figures.
 - Intervals in full stops or unknown-effect outages stay visible (`outage=true`, `scored=false`, empty
   differences) and leave scored sums; partial unknown-effect days compare normally, full stops report
   `full_outage`. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
@@ -62,7 +63,6 @@
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
 - Phones (`< 1200 px`) show range card, coverage and openable day rows, step days with `‹`/`›` and restore focus
-  on return; desktop (`>= 1200 px`) splits list and day. Workbooks keep `Days`/`Günler` and `Hours`/`Saatler` (or
-  `15 minutes`/`15 dakika`) with `Decimal` cells.
+  on return; desktop (`>= 1200 px`) splits list and day.
 - Company plans stay immutable; operator/lab reads keep their 12:00 cutoff in
   `src/pyracast/method_forecasts/as_issued_reads.py`.
