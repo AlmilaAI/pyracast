@@ -305,6 +305,7 @@ def test_readings_that_show_the_standstill_rest_the_question(site: Site) -> None
     answer = OpenLossAnswer.objects.get()
     assert (answer.actor, answer.answered_on) == (None, MONDAY)
 
+    site.measure(MONDAY, day_hours(8, 10, PRODUCING_MWH))
     site.check()
     assert OpenLossAnswer.objects.count() == 1
     site.clock(site.at(MONDAY + timedelta(days=7), 9))
@@ -560,8 +561,16 @@ def test_a_trashed_plant_waits_for_its_restoration(site: Site) -> None:
     row = resumed_stop(site)
     trash_region(Member(site.system.member), site.system.tenant.pk, site.system.region.pk)
     site.check()
+    open_stop_runtime._check(site.plant.pk)
     assert_open(row)
     assert site.next_check() == timezone.now()
+
+
+def test_a_plant_without_technical_details_is_not_compared(site: Site) -> None:
+    row = resumed_stop(site)
+    Plant.objects.filter(pk=site.plant.pk).update(current_configuration=None)
+    site.check()
+    assert_open(row)
 
 
 def test_a_persons_answer_does_not_outweigh_later_readings(site: Site) -> None:
