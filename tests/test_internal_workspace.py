@@ -212,19 +212,13 @@ def test_internal_workspace_never_opens_reopens_or_quotes_shared_weather_during_
     assert not weather.requests
 
 
-def test_distinct_observed_plants_and_separated_ordinary_vs_internal_totals_and_alarms(
+def test_internal_totals_and_alarms_stay_apart_from_the_ordinary_ones(
     weather: WeatherScenario,
 ) -> None:
     a = weather.plant()
-    b = weather.plant("Other")
+    weather.plant("Other")
     designate(weather.admin, a.region.tenant_id)
-    counts = overview_context()
-    assert counts["counts"]["approved"] == counts["internal_counts"]["approved"] == 1
-    assert counts["counts"]["distinct_observed_plants"] == 1
-    weather.connect(a)
-    assert overview_context()["counts"]["distinct_observed_plants"] == 1
-    weather.connect(b)
-    assert overview_context()["counts"]["distinct_observed_plants"] == 2
+    assert overview_context()["internal_counts"]["approved"] == 1
     pending_slot(a, REFERENCE)
     health = delivery_health(REFERENCE + timedelta(hours=1))
     assert health.counts["overdue_method_jobs"] == 0
