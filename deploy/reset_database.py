@@ -1457,7 +1457,8 @@ def reset(host: Host, name: str) -> None:
         check_roles(host)
     print("\nDatabase pyracast is empty, provisioned and reachable by both roles.")
     print(f"The marker {host.marker} stays: the site is down until the next release.")
-    print("Next: start the Release workflow on main (GitHub, Actions, Release, Run workflow).")
+    print("Next: redeploy main. In GitHub, Actions, run CI on main, which rebuilds its images.")
+    print("If its Release reports Superseded or Nothing to release, then run Release on main.")
     print("If that release fails, bring the data back with:")
     print(f"  {host.command(f'restore --confirm {name}')}")
 
