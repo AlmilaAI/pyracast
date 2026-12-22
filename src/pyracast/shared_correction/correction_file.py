@@ -13,8 +13,8 @@ import numpy.typing as npt
 from pyracast.forecast_method.contract import BoolArray, FloatArray
 
 # One version keeps one file for good: a new fit is a new file under a new version.
-FILE_NAME = "open_blend_v5.npz"
-FILE_SHA256 = "fa192c0c665462f46c745b8f78b9c1c2ff1cd5b7d457acb84b561aa39dea9898"
+FILE_NAME = "open_blend_v5_shared.npz"
+FILE_SHA256 = "109384b73474fdb9c1ee3171d8f8b78c7eb3ca32b5b67eea461b31c301621afe"
 FORMAT = "pyracast-shared-correction/1"
 _KINDS = {
     "root": np.int32,

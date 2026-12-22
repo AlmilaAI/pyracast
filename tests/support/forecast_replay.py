@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, field
@@ -207,6 +207,7 @@ class ReplayPlant:
         recorded_at: datetime,
         effect: str = "plant_stopped",
         panels_mw: float | None = None,
+        stations_out: Sequence[int] = (),
     ) -> PlantIncident:
         self.at(recorded_at)
         return save_incident(
@@ -220,7 +221,7 @@ class ReplayPlant:
             starts_at=start,
             ends_at=end,
             effect=effect,
-            stations_out=[],
+            stations_out=list(stations_out),
             available_dc_mw=panels_mw,
         )
 

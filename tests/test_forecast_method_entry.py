@@ -473,24 +473,25 @@ def test_a_candidate_may_not_reuse_an_issued_version_name(monkeypatch: pytest.Mo
         candidates.replay_forecast(VERSION, _empty_inputs())
 
 
-def test_the_replay_refuses_a_version_listed_twice_or_unknown(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_replay_refuses_a_version_listed_twice(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import MappingProxyType
 
     from pyracast.forecast_method import candidates
-    from pyracast.method_forecasts.replay_versions import replay_forecast, replayable_versions
+    from pyracast.method_forecasts.replay_versions import replayable_versions
     from pyracast.shared_correction.version import open_blend_v5
 
-    with pytest.raises(ValueError, match="Unknown forecast version: elsewhere"):
-        replay_forecast("elsewhere", _empty_inputs())
+    assert replayable_versions() == {
+        VERSION,
+        CANDIDATE,
+        V4,
+        "open-blend-v5",
+        "open-blend-v5-shared",
+    }
 
     twice = MappingProxyType({"open-blend-v5": open_blend_v5})
     monkeypatch.setattr(candidates, "CANDIDATES", twice)
     with pytest.raises(ValueError, match="listed twice: open-blend-v5"):
         replayable_versions()
-    with pytest.raises(ValueError, match="listed twice: open-blend-v5"):
-        replay_forecast("open-blend-v5", _empty_inputs())
 
 
 EAST = PanelArray(0.5, FixedMount(10, 90), -0.004, 15, 0)

@@ -66,19 +66,29 @@ holds the calculation; when and from which data a forecast is issued is in
   (`pyracast.forecast_method.contract.DayStages`), so neighbouring steps can be compared; when they cannot be
   computed the day is still issued without them.
 
-## Correction learnt from other plants
-- `open-blend-v5` (`src/pyracast/shared_correction/`) is under evaluation: only the replay runs it, and nothing
-  it gives is stored or shown. It adds to an issued `open-blend-v4` day the miss that decision trees learnt from
-  other solar plants, as a share of the plant's power cap, and holds the result between zero and that cap.
-- The trees read the weather models' cloudiness and disagreement, the sun, the forecast itself and how far
-  `open-blend-v4` missed this plant's meter over the last 14 and 60 days. Those past forecasts are computed again
-  from the same inputs, each with the models, capacity, layout and readings of its day.
-- A plant with fewer than 60 days of usable record keeps `open-blend-v4`. So does every hour with the sun under
-  5 degrees, a needed input missing or an input outside what the trees were fitted to; a DC-to-cap ratio
-  outside 1.13 to 1.80, as with a third of the stations out, is one.
+## Versions under evaluation
+`src/pyracast/shared_correction/` holds two versions that only the replay runs; nothing they give is stored or
+shown.
+- `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
+  last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
+  daylight hours for two weather models. Up to that many days both runs are the same.
+- The step is the one of `open-blend-v4` with the first level also held for the days before it, and an eighth of
+  the record's hours as neighbours, between 30 and 300. Under
+  `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` hours the levelled blend is issued, so only a
+  day without two models or two levels is refused.
+- In an hour with stations recorded out its power cap is at most the inverter AC still in service
+  (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
+  with only panels out, the cap stays. `open-blend-v4` always keeps the full cap.
+- `open-blend-v5-shared` adds the miss that decision trees learnt from other solar plants, as a share of the cap
+  in service, held between zero and that cap. It needs two weather models that each have three usable daylight
+  hours on 60 days; the 30 days above may come from a different pair each day. The trees read the weather
+  models' cloudiness and disagreement, the sun, the forecast itself and how far `open-blend-v5` missed this
+  plant's meter over the last 14 and 60 days, each day computed again as it stood then.
+- An hour with the sun under 5 degrees, a needed input missing or an input outside what the trees were fitted
+  to, such as a DC-to-cap ratio outside 1.13 to 1.80, keeps `open-blend-v5`.
 - One version keeps one file of trees for good, named with its SHA-256 in
-  `src/pyracast/shared_correction/correction_file.py`. A new fit is a new file and a new version. A changed or
-  damaged file is refused; its place is never taken by `open-blend-v4` under the newer name.
+  `src/pyracast/shared_correction/correction_file.py`. A new fit is a new file and a new version; a changed or
+  damaged file is refused.
 
 ## Weather-to-power chain
 - GHI, DNI and DHI are means over the hour in W/m²; temperature and wind are instants at the hour's end, held
