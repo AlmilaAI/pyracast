@@ -50,7 +50,13 @@ from tests.support.forecast_replay import (
     without,
 )
 from tests.support.hosted_weather import seed_hosted_runs
-from tests.support.method_issues import FACTS, HISTORY_FROM, LIVE_SLOT, VERSION
+from tests.support.method_issues import (
+    FACTS,
+    HISTORY_FROM,
+    LIVE_SLOT,
+    VERSION,
+    accept_any_record,
+)
 from tests.support.morning import hold_run
 
 if TYPE_CHECKING:
@@ -1541,6 +1547,7 @@ def _seed_real_history_for_replay(
             )
     ProductionObservation.objects.bulk_create(observations)
 
+    accept_any_record(replay.monkeypatch)
     if record_version is not None:
 
         def _pick(_layouts: object) -> str:
