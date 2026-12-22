@@ -41,9 +41,9 @@ Write code, documents and commits in English; explain progress and decisions to 
 Size the work by risk, not by the size of the diff. Simple (a text, a small screen or test change, a document): Claude
 Sonnet writes, the hosted checks verify, no review. Ordinary: Claude Opus writes at `medium` or `high` from a short order;
 Gemini Neon reads it once while the hosted checks run. Critical (money, email, migrations, tenancy, sign-in, concurrency, the
-release pipeline, the forecast method): where the design is open, ask Codex Astra for a second opinion first; Opus writes at
-`high`, `xhigh` only at a truly critical point; Astra or Neon reads it once; a migration or a mail change is rehearsed on a
-production copy. No family reviews its own change and none reads a change twice. A finding is a lead: fix it, solve it a
-better way or refuse it with evidence. Start from who at the plant uses the result and which decision it serves; judge every
-roadmap item before building it. Research when knowledge is missing, and leave what later sessions need as one short current
-page. A spent limit or a missing family never pauses work. Never the `max` effort.
+release pipeline, the forecast method): where the design is open, ask Codex Astra for a second opinion first (Claude
+Fable when Astra is out of reach); Opus writes at `high`, `xhigh` only at a truly critical point; Astra or Neon reads it
+once; a migration or a mail change is rehearsed on a production copy. No family reviews its own change and none reads a
+change twice. A finding is a lead: fix it, solve it a better way or refuse it with evidence. Start from who at the plant
+uses the result and which decision it serves; judge every roadmap item before building it. Research when knowledge is
+missing, and leave what later sessions need as one short current page. A spent limit or a missing family never pauses work. Never the `max` effort.
