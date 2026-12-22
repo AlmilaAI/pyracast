@@ -67,8 +67,8 @@ holds the calculation; when and from which data a forecast is issued is in
   computed the day is still issued without them.
 
 ## Correction learnt from other plants
-- `open-blend-v5` (`src/pyracast/shared_correction/`) is under evaluation: only the replay runs it, and nothing
-  it gives is stored or shown. It adds to an issued `open-blend-v4` day the miss that decision trees learnt from
+- `open-blend-v5` (`src/pyracast/shared_correction/`) can be stored, but the morning does not issue it yet; the
+  replay runs it, and a late record recomputes an issue with the version it was issued with. It adds to an issued `open-blend-v4` day the miss that decision trees learnt from
   other solar plants, as a share of the plant's power cap, and holds the result between zero and that cap.
 - The trees read the weather models' cloudiness and disagreement, the sun, the forecast itself and how far
   `open-blend-v4` missed this plant's meter over the last 14 and 60 days. Those past forecasts are computed again

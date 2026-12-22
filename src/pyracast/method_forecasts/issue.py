@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from datetime import date, datetime
+from types import MappingProxyType
 
 from django.db import OperationalError
 from django.utils import timezone
@@ -26,6 +27,7 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     PlantConfiguration,
 )
+from pyracast.shared_correction.version import OPEN_BLEND_V5, open_blend_v5
 from pyracast.solar import daylight_window
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
@@ -35,7 +37,7 @@ from .payloads import day_diagnostics, figures
 logger = logging.getLogger(__name__)
 
 
-VERSIONS = method.VERSIONS
+VERSIONS = MappingProxyType({**method.VERSIONS, OPEN_BLEND_V5: open_blend_v5})
 choose_version = method.choose_version
 HISTORY_THRESHOLDS = HistoryThresholds(
     METER_LAG_DAYS,
@@ -48,6 +50,8 @@ HISTORY_THRESHOLDS = HistoryThresholds(
 
 
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    if version == OPEN_BLEND_V5:
+        return open_blend_v5(inputs)
     return method.forecast(version, inputs)
 
 
