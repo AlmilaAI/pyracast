@@ -11,6 +11,8 @@ import re
 import runpy
 import shutil
 import subprocess
+import sys
+import threading
 import urllib.request
 from collections import Counter
 from pathlib import Path
@@ -1332,6 +1334,27 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
     assert services["maintenance"]["image"] == services["api"]["image"]
     assert "from pyracast.maintenance import main" in services["maintenance"]["command"][-1]
     assert "env_file" not in services["maintenance"]
+
+
+@pytest.mark.parametrize(("path", "status"), [("/health", 0), ("/page", 1)])
+def test_the_maintenance_check_passes_only_on_a_served_health_answer(
+    path: str, status: int
+) -> None:
+    test = compose_services()["maintenance"]["healthcheck"]["test"]
+    with maintenance.server("127.0.0.1", 0) as notice:
+        thread = threading.Thread(target=notice.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        address = f"'127.0.0.1', {notice.server_address[1]}"
+        probe = test[-1].replace("socket.gethostname(), 8080", address).replace("/health", path)
+        assert address in probe
+        checked = subprocess.run(  # noqa: S603
+            [sys.executable, *test[2:-1], probe], check=False, timeout=30
+        )
+        notice.shutdown()
+        thread.join(timeout=5)
+
+    assert test[:2] == ["CMD", "python"]
+    assert checked.returncode == status
 
 
 def test_the_application_never_answers_the_status_the_gateway_reserves_for_maintenance() -> None:
