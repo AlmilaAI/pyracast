@@ -188,8 +188,8 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
 
 ## Restore a backup
 
-1. Pick an archive taken since the release in `/opt/pyracast/current` began serving: `restore` checks that the
-   release can serve it only after replacing the database. It reads a live object by name: copy a `daily/`
+1. Pick an archive taken since the release in `/opt/pyracast/current` began serving: `restore` refuses one that
+   release cannot serve before it changes the database. It reads a live object by name: copy a `daily/`
    object, or an older generation that `gcloud storage ls --all-versions gs://BUCKET/OBJECT` lists, to a new
    `postgres/` name ending in `.dump`.
 2. While the site serves, run `prepare` (below). In the maintenance of a failed release, skip it and run
@@ -209,8 +209,9 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
 Run `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json SUBCOMMAND` as root inside
 `tmux`. `reset` refuses unless `prepare` verifiably succeeded on this host; both print the next command; exit
 2 means refused and no data changed; a `restore` refused after its claim still holds the maintenance: fix the
-cause and run it again. `reset` and `restore` purge every queue. `prepare`, then `abort`, proves the tool on the
-host with minutes of downtime.
+cause and run it again. All but `abort` refuse while a one-off runs; all but `prepare` refuse while another
+broker image may have opened the broker data. `reset` and `restore` purge every queue. `prepare`, then
+`abort`, proves the tool on the host with minutes of downtime.
 
 1. `prepare` stops the site with a verified archive and Solcast export; note the objects and SHA-256 values.
    To stop here, or after an interrupted `prepare`, run `abort`; an interrupted `reset` is rerun.

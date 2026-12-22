@@ -13,6 +13,7 @@ import shlex
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -127,6 +128,15 @@ SET ROLE pyracast_owner;
 CREATE TABLE pyracast_reset_probe (id integer);
 ROLLBACK;
 """
+# The one-off shares the throwaway's network namespace, which has no route to the live database.
+THROWAWAY_CLIENT = """services:
+  api:
+    network_mode: container:{container}
+    networks: !reset []
+    environment:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+"""
 CONNECT_CHECK = (
     "import django; django.setup(); "
     "from django.db import connection; connection.ensure_connection()"
@@ -208,6 +218,10 @@ class Session:
     # else makes a restore of `object` hold mail and scheduled work until a person lifts it.
     quiet_since_dump: bool = False
 
+    @property
+    def database_changed(self) -> bool:
+        return self.replaced or self.restoring
+
 
 SESSION_FIELDS = frozenset(field.name for field in dataclasses.fields(Session))
 
@@ -227,6 +241,10 @@ class Host:
     def release_name(self) -> str:
         # Resolved at each read: current can move between two reads.
         return self.release.resolve().name
+
+    @property
+    def one_off_lock(self) -> Path:
+        return self.lock.with_name("one-off.lock")
 
     @property
     def release_run(self) -> Path:
@@ -441,17 +459,37 @@ def site_ready(host: Host, attempts: int) -> bool:
 
 
 @contextmanager
-def release_lock(host: Host) -> Iterator[None]:
+def exclusive_lock(path: Path, busy: str) -> Iterator[None]:
     locks = importlib.import_module("fcntl")
-    host.lock.parent.mkdir(parents=True, exist_ok=True)
-    with open_lock(host.lock) as handle:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open_lock(path) as handle:
         try:
             locks.flock(handle, locks.LOCK_EX | locks.LOCK_NB)
         except BlockingIOError:
-            raise RefusedError(
-                "Another release, backup or watchdog operation holds the release lock; "
-                "wait a minute and run the same command again."
-            ) from None
+            raise RefusedError(busy) from None
+        yield
+
+
+@contextmanager
+def release_lock(host: Host) -> Iterator[None]:
+    with exclusive_lock(
+        host.lock,
+        "Another release, backup or watchdog operation holds the release lock; "
+        "wait a minute and run the same command again.",
+    ):
+        yield
+
+
+@contextmanager
+def database_locks(host: Host) -> Iterator[None]:
+    """Keeps releases and the one-offs of deploy/one-off.sh away until the command ends."""
+    with (
+        release_lock(host),
+        exclusive_lock(
+            host.one_off_lock,
+            "A one-off command still runs; let it end and run the same command again.",
+        ),
+    ):
         yield
 
 
@@ -692,10 +730,8 @@ def evidence_step(host: Host, broker: BrokerEvidence) -> NoHelperStep | None:
     return None
 
 
-def next_step(host: Host, session: Session | None, broker: BrokerEvidence) -> NextStep:
-    step = evidence_step(host, broker)
-    if step is not None:
-        return step
+def broker_step(host: Host, session: Session | None, broker: BrokerEvidence) -> NoHelperStep | None:
+    """None when current's broker may start on the broker data."""
     if broker.verdict is BrokerVerdict.OTHER_IMAGE:
         if session is not None and session.restoring:
             return NoHelperStep(
@@ -706,13 +742,26 @@ def next_step(host: Host, session: Session | None, broker: BrokerEvidence) -> Ne
                 "checked."
             )
         return NoHelperStep(RELEASE_FORWARD)
+    return evidence_step(host, broker)
+
+
+def require_current_broker(host: Host, session: Session | None) -> None:
+    step = broker_step(host, session, current_broker_evidence(host))
+    if step is not None:
+        raise RefusedError(step.text)
+
+
+def next_step(host: Host, session: Session | None, broker: BrokerEvidence) -> NextStep:
+    step = broker_step(host, session, broker)
+    if step is not None:
+        return step
     if session is not None and current_moved(host, session):
         return NoHelperStep(
             f"The release in {host.release} is not {session.release}, which served "
             f"{session.object}: run neither abort nor restore. Follow 'A release that fails "
             "during maintenance' in the deployment guide."
         )
-    if session is not None and (session.replaced or session.restoring):
+    if session is not None and session.database_changed:
         return HelperStep(f"restore --confirm {session.object}")
     return HelperStep("abort")
 
@@ -849,7 +898,8 @@ def wait_until_ready(container: str) -> None:
 
 
 @contextmanager
-def throwaway_copy(host: Host, archive: Path) -> Iterator[Callable[[str], str]]:
+def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
+    """The name of a container whose database pyracast is archive's copy, owned by postgres."""
     configuration = json.loads(capture([*compose(host), "config", "--format", "json"]))
     image = configuration["services"]["postgres"]["image"]
     container = "pyracast-reset-" + uuid.uuid4().hex
@@ -903,11 +953,18 @@ def throwaway_copy(host: Host, archive: Path) -> Iterator[Callable[[str], str]]:
                 capture_output=True,
                 timeout=1200,
             )
-        query = ["docker", "exec", container, "psql", "-X", "-v", "ON_ERROR_STOP=1", *connection]
-        yield lambda sql: capture([*query, "-At", "-c", sql])
+        yield container
     finally:
         subprocess.run(["docker", "rm", "--force", container], capture_output=True, check=False)
         subprocess.run(["docker", "volume", "rm", volume], capture_output=True, check=False)
+
+
+@contextmanager
+def throwaway_copy(host: Host, archive: Path) -> Iterator[Callable[[str], str]]:
+    with throwaway_database(host, archive) as container:
+        query = ["docker", "exec", container, "psql", "-X", "-v", "ON_ERROR_STOP=1"]
+        connection = ["-h", "127.0.0.1", "-U", "postgres", "-d", "pyracast"]
+        yield lambda sql: capture([*query, *connection, "-At", "-c", sql])
 
 
 def verify_archive(host: Host, archive: Path) -> dict[str, int]:
@@ -1111,16 +1168,32 @@ def restore_live(host: Host, archive: Path) -> None:
         )
 
 
-def release_serves(host: Host) -> bool:
-    step(f"Checking that the release in {host.release} has every migration it needs applied")
+def migrations_applied(api: list[str]) -> bool:
     result = subprocess.run(
-        [*compose(host), "run", "--rm", "--no-deps", "api", "pyracast", "migrate", "--check"],
+        [*api, "pyracast", "migrate", "--check"],
         capture_output=True,
         text=True,
         timeout=300,
         check=False,
     )
     return result.returncode == 0
+
+
+def release_serves(host: Host) -> bool:
+    step(f"Checking that the release in {host.release} has every migration it needs applied")
+    return migrations_applied([*compose(host), "run", "--rm", "--no-deps", "api"])
+
+
+def release_serves_archive(host: Host, archive: Path) -> bool:
+    step(f"Checking that the release in {host.release} serves a throwaway copy of {archive.name}")
+    with (
+        tempfile.TemporaryDirectory(prefix="pyracast-reset-") as directory,
+        throwaway_database(host, archive) as container,
+    ):
+        override = Path(directory) / "throwaway.yaml"
+        override.write_text(THROWAWAY_CLIENT.format(container=container))
+        run = ["-f", str(override), "run", "--rm", "--no-deps", "--env", "PGUSER=postgres", "api"]
+        return migrations_applied([*compose(host), *run])
 
 
 def start_release(host: Host) -> None:
@@ -1241,7 +1314,7 @@ def print_prepared(host: Host, record: Record, solcast: SolcastExport) -> None:
 
 
 def prepare(host: Host) -> None:
-    with release_lock(host):
+    with database_locks(host):
         if host.marker.exists():
             recovery = next_step_text(
                 host,
@@ -1288,7 +1361,7 @@ def require_unchanged_database(host: Host) -> None:
     if not host.marker.exists():
         raise RefusedError(f"{host.marker} does not exist; abort runs only during maintenance.")
     session = current_session(host)
-    if session is not None and session.replaced:
+    if session is not None and session.database_changed:
         raise RefusedError(
             "the database changed in this maintenance; starting the previous release now "
             "would serve it without the data it served. "
@@ -1316,6 +1389,7 @@ def serve_current_release(host: Host) -> None:
 def abort(host: Host) -> None:
     with release_lock(host):
         require_unchanged_database(host)
+        require_current_broker(host, current_session(host))
         withdraw_release_run(host)
         start_support_of_current(host)
         serve_current_release(host)
@@ -1324,7 +1398,7 @@ def abort(host: Host) -> None:
 
 def reset(host: Host, name: str) -> None:
     require_object_name(name)
-    with release_lock(host):
+    with database_locks(host):
         require_maintenance(host)
         session = current_session(host)
         if session is None or session.object != name or PRERESET not in name or session.restoring:
@@ -1337,6 +1411,7 @@ def reset(host: Host, name: str) -> None:
             session,
             f"a reset now would erase what the release in {host.release} has served since.",
         )
+        require_current_broker(host, session)
         withdraw_release_run(host)
         verified_record(host, name)
         write_runtime_secrets(host)
@@ -1395,10 +1470,10 @@ def hold_background_work(host: Host, name: str) -> str:
 
 def restore(host: Host, name: str) -> None:
     require_object_name(name)
-    with release_lock(host):
+    with database_locks(host):
         require_maintenance(host)
         session = current_session(host)
-        if session is not None and session.replaced and session.object != name:
+        if session is not None and session.database_changed and session.object != name:
             raise RefusedError(
                 f"the database changed in this maintenance; only {session.object} holds the data "
                 "the previous release served. "
@@ -1411,6 +1486,7 @@ def restore(host: Host, name: str) -> None:
                 f"a restore now would start the release in {host.release} on data it did not "
                 "serve.",
             )
+        require_current_broker(host, session)
         withdraw_release_run(host)
         host.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_runtime_secrets(host)
@@ -1422,6 +1498,12 @@ def restore(host: Host, name: str) -> None:
                 f"{name} holds no applied migration, so no release can serve it. Name the archive "
                 "prepare printed, or the pre-release dump of a release that failed without a reset."
             )
+        if not release_serves_archive(host, archive):
+            raise RefusedError(
+                f"The release in {host.release} cannot serve {name}: migrate --check on a "
+                "throwaway copy did not find its migrations applied. Name an archive that this "
+                "release wrote."
+            )
         # The claim precedes every change: neither the host nor a release takes this maintenance.
         claim = claim_restore(host, session, name)
         start_support(host)
@@ -1432,11 +1514,6 @@ def restore(host: Host, name: str) -> None:
         provision(host)
         require_equal_counts(record.counts, table_counts(host), "Archived and restored")
         check_roles(host)
-        if not release_serves(host):
-            raise RuntimeError(
-                f"The release in {host.release} cannot serve the restored database: migrate "
-                "--check reports unapplied migrations. Restore an archive that this release wrote."
-            )
         held = None if claim.quiet_since_dump else hold_background_work(host, name)
         start_release(host)
         end_session(host)

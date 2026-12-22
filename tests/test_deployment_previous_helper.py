@@ -103,6 +103,7 @@ helper.load_host = lambda config: dataclasses.replace(
     loaded(config), marker=state / "release-blocked", state=state / "reset"
 )
 helper.release_lock = lambda host: contextlib.nullcontext()
+helper.database_locks = helper.release_lock
 helper.running_services = lambda host: set(json.loads(running))
 helper.sync = lambda path: None
 for name in (
@@ -116,6 +117,7 @@ helper.recreate_database = lambda host: load("empty")
 helper.restore_live = lambda host, archive: load(archived(archive))
 helper.table_counts = lambda host: helper.parse_counts(counts[ledger()])
 helper.release_serves = lambda host: ledger() == "current"
+helper.release_serves_archive = lambda host, archive: archived(archive) == "current"
 helper.start_release = start_release
 
 def capture(command, **options):

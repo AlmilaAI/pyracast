@@ -2,6 +2,7 @@ import dataclasses
 import gzip
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -144,6 +145,7 @@ class FakeCommands:
         # A command that never answers: it ends only at the timeout its caller gives.
         self.hung: str | None = None
         self.lock_held = False
+        self.one_off_running = False
         self.locks = SimpleNamespace(LOCK_EX=2, LOCK_NB=4, flock=self.flock)
         self.lock_handle: IO[str] | None = None
         self.locked: list[bool] = []
@@ -155,7 +157,8 @@ class FakeCommands:
         self.unit_active = False
 
     def flock(self, handle: IO[str], _operation: int) -> None:
-        if self.lock_held:
+        path = os.readlink(f"/proc/self/fd/{handle.fileno()}")
+        if self.lock_held or (self.one_off_running and path.endswith("/one-off.lock")):
             raise BlockingIOError
         self.lock_handle = handle
 
@@ -191,7 +194,8 @@ class FakeCommands:
         if command[:2] == ["systemctl", "is-active"]:
             return subprocess.CompletedProcess(command, 0 if self.unit_active else 3, "", "")
         if "migrate" in command and "--check" in command:
-            applied = bool(self.live.get("django_migrations")) and not self.unservable
+            read = self.throwaway if "PGUSER=postgres" in command else self.live
+            applied = bool(read.get("django_migrations")) and not self.unservable
             return subprocess.CompletedProcess(command, 0 if applied else 1, "", "")
         stdout = ""
         if "hold_after_restore" in command:
