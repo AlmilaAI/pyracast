@@ -1,0 +1,253 @@
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+import pytest
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member
+from pyracast.background.clock import Clock
+from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.operations import finish_incident, save_incident
+from pyracast.irradiance import local_day_bounds
+from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import NotificationDelivery as Delivery
+from pyracast.notifications.models import RecipientRole, ReminderSchedule
+from pyracast.notifications.operations import AddressChoice
+from pyracast.notifications.scheduler import enqueue_due
+from pyracast.plants.capacity import Row, Values
+from pyracast.plants.models import (
+    LicenceKind,
+    MethodIssue,
+    PlantMethodFacts,
+    SellerKind,
+)
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.regime import InitialRegime
+from pyracast.update_clock import morning_of
+from tests.support.domain import NOW, System, make_system
+from tests.support.forecast_replay import HOUR
+from tests.support.invariants import stored_again
+from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import local_mail as local_mail
+from tests.support.method_issues import HISTORY_FROM, enroll
+from tests.support.notifications import SLOT, confirmed_save
+
+MINUTE = timedelta(minutes=1)
+SECOND = timedelta(seconds=1)
+NINE = SLOT - HOUR
+DUE = SLOT + 15 * MINUTE
+SECOND_SLOT = SLOT + 90 * MINUTE
+SALE = SLOT + 145 * MINUTE
+PLAN = SALE + 3 * HOUR
+NOON = SLOT + 2 * HOUR
+ALICE = "alice@example.com"
+BOB = "bob@example.com"
+CAROL = "carol@example.com"
+
+
+@dataclass
+class Morning:
+    system: System
+    facts: PlantMethodFacts
+    schedule: ReminderSchedule
+    patch: pytest.MonkeyPatch
+
+    def at(self, moment: datetime) -> None:
+        self.patch.setattr(timezone, "now", lambda: moment)
+
+    def configure(
+        self,
+        at: datetime,
+        *,
+        times: tuple[str, ...] = ("09:00",),
+        addresses: tuple[str, ...] = (ALICE,),
+        enabled: bool = True,
+        language: str = "en",
+        visible: bool = False,
+    ) -> None:
+        self.at(at)
+        self.schedule = mail_schedule(
+            self.system,
+            at,
+            times=times,
+            addresses=addresses,
+            enabled=enabled,
+            language=language,
+            visible=visible,
+        )
+
+    def publish(
+        self,
+        at: datetime,
+        power: float = 50,
+        *,
+        hours: tuple[float, float] | None = None,
+        partial: bool = False,
+        quarters: bool = False,
+    ) -> MethodIssue:
+        row = issue(self.facts, TOMORROW, at, power, reference=morning_of(at))
+        if hours is None and not partial and not quarters:
+            return row
+        assert row.payloads
+        assert row.steps
+        payload = row.payloads["60"]
+        first, second = hours or (power, power)
+        for index, value in enumerate((first, second), 9):
+            payload["intervals"][index]["energy_mwh"] = value
+            row.steps[index]["power_mw"] = value
+        total = round(first + second, 8)
+        payload.update(energy_mwh=total)
+        payload["daylight"].update(energy_mwh=total)
+        if partial:
+            payload["intervals"][10].update(energy_mwh=None, complete=False)
+            payload["daylight"].update(energy_mwh=None, coverage_fraction=0.5, complete=False)
+        if quarters:
+            quarter = deepcopy(payload)
+            quarter["resolution_minutes"] = 15
+            quarter["intervals"] = []
+            for interval in payload["intervals"]:
+                for index in range(4):
+                    start = datetime.fromisoformat(interval["start"]) + 15 * MINUTE * index
+                    quarter["intervals"].append(
+                        dict(
+                            start=start.isoformat(),
+                            end=(start + 15 * MINUTE).isoformat(),
+                            energy_mwh=interval["energy_mwh"] / 4,
+                            complete=True,
+                        )
+                    )
+            quarter["start"] = quarter["intervals"][0]["start"]
+            quarter["end"] = quarter["intervals"][-1]["end"]
+            row.payloads["15"] = quarter
+        return stored_again(row)
+
+    def regular(self, at: datetime = NINE) -> Delivery:
+        self.at(at)
+        ids = enqueue_due(at)
+        return Delivery.objects.get(pk__in=ids, schedule=self.schedule, scheduled_for=at)
+
+    def sent(self, at: datetime = NINE) -> Delivery:
+        row = self.regular(at)
+        assert process_notification(row.pk, at)
+        row.refresh_from_db()
+        assert row.status == "sent"
+        return row
+
+    def change(self, *, at: datetime = SLOT, second: bool = False) -> Delivery:
+        if second:
+            self.configure(NOW, times=("09:00", "11:30"))
+        self.publish(NINE - HOUR)
+        first = self.sent()
+        self.publish(at, 45)
+        row = self.update(at)
+        assert row.predecessor_id == first.pk
+        return row
+
+    def update(self, at: datetime, gate: str = "sale") -> Delivery:
+        self.at(at)
+        enqueue_due(at)
+        return Delivery.objects.get(schedule=self.schedule, gate=gate, target_date=TOMORROW)
+
+    def outage(
+        self,
+        at: datetime,
+        *,
+        previous: PlantIncident | None = None,
+        effect: str = "plant_stopped",
+        title: str = "Private breaker",
+    ) -> PlantIncident:
+        self.at(at)
+        return save_incident(
+            Member(self.system.member),
+            self.system.tenant.pk,
+            self.system.region.pk,
+            self.facts.plant_id,
+            kind="grid",
+            title=title,
+            notes="Private notes",
+            starts_at=local_day_bounds(TODAY, "Europe/Istanbul")[0],
+            ends_at=None,
+            effect=effect,
+            stations_out=[],
+            available_dc_mw=60 if effect == "reduced_capacity" else None,
+            incident_id=previous.pk if previous else None,
+            expected_revision=previous.revision if previous else None,
+        )
+
+    def cancel(self, row: PlantIncident, at: datetime) -> None:
+        self.at(at)
+        finish_incident(
+            Member(self.system.member),
+            self.system.tenant.pk,
+            self.system.region.pk,
+            self.facts.plant_id,
+            incident_id=row.pk,
+            expected_revision=row.revision,
+            cancel=True,
+        )
+
+
+def mail_schedule(
+    system: System,
+    at: datetime,
+    *,
+    times: tuple[str, ...] = ("09:00",),
+    addresses: tuple[str, ...] = (ALICE,),
+    enabled: bool = True,
+    language: str = "en",
+    visible: bool = False,
+) -> ReminderSchedule:
+    return confirmed_save(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        enabled=enabled,
+        language=language,
+        now=at,
+        recipients=list(addresses),
+        times=list(times),
+        hide_recipients=not visible,
+        address_roles=tuple(
+            AddressChoice(
+                address, RecipientRole.TO if address == ALICE else RecipientRole.BCC, frozenset()
+            )
+            for address in addresses
+        )
+        if visible
+        else (),
+    )
+
+
+def mail_plant(monkeypatch: pytest.MonkeyPatch, *, small: bool = False, label: str = "") -> Morning:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
+    system = make_system(approved=True, label=label)
+    capacity = 0.05 if small else 100.0
+    regime = (
+        InitialRegime(
+            licence_kind=LicenceKind.UNLICENSED,
+            seller=SellerKind.INCUMBENT_SUPPLIER,
+            feeds_consumer_at_connection_point=False,
+        )
+        if small
+        else InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF)
+    )
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=HISTORY_FROM, name="Site"),
+        Values(capacity, capacity, mounting_type="fixed"),
+        regime=regime,
+    )
+    facts = enroll(
+        system, plant, monkeypatch, at=NOW, rows=(Row(1, HISTORY_FROM, capacity, capacity, 28),)
+    )
+    return Morning(system, facts, mail_schedule(system, NOW), monkeypatch)
+
+
+@pytest.fixture
+def morning(monkeypatch: pytest.MonkeyPatch) -> Morning:
+    return mail_plant(monkeypatch)

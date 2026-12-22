@@ -499,7 +499,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             stages=deepcopy(tomorrow_issue.stages),
         )
     elif case == "bounded_stop_overlay":
-        # save_incident rejects future bounds, so record a real past full stop for the PostgreSQL
+        # A plan takes whole hours only, so record a real past full stop for the PostgreSQL
         # figure-identity trigger and supply a bounded tomorrow stop (09:30-10:00) at the shared
         # overlay_records seam so Forecast API, mail body, and workbook run real incident_scenario
         # with 09:00 reduced (35.000) and 10:00 unaffected (70.000).
@@ -588,7 +588,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
     source_result = (
         page_data["outage_scenario"]["result"]
         if page_data.get("outage_scenario")
-        and page_data["outage_scenario"].get("status") == "estimated"
+        and page_data["outage_scenario"].get("status") in ("estimated", "planned")
         and page_data["outage_scenario"].get("result") is not None
         else page_data["result"]
     )
@@ -630,9 +630,9 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
         assert expected_rows == expected_bounded
         total_with_stop = "105.00 MWh" if language == "en" else "105,00 MWh"
         note_without_stop = (
-            "Includes the recorded full outage. Without it: 140.00 MWh."
+            "Includes the planned full outage. Without it: 140.00 MWh."
             if language == "en"
-            else "Kay\u0131tl\u0131 tam kesinti dahil. Tam kesinti olmasayd\u0131: 140,00 MWh."
+            else "Planl\u0131 tam kesinti dahil. Tam kesinti olmasayd\u0131: 140,00 MWh."
         )
         body_text = str(message.body)
         assert total_with_stop in body_text

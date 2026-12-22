@@ -2026,7 +2026,18 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **_noted(
         CANDIDATE + "reject/", "POST", _body({"/expected_revision": VERSION, "/reason": TEXT})
     ),
-    **_noted(PLANT + "outages/", "POST", INCIDENT_FORM | _body({"/idempotency_key": KEY})),
+    **_noted(
+        PLANT + "outages/",
+        "POST",
+        INCIDENT_FORM
+        | _body(
+            {
+                "/idempotency_key": KEY,
+                "/further_periods/*/starts_at": TIME,
+                "/further_periods/*/ends_at": TIME,
+            }
+        ),
+    ),
     **_noted(OUTAGE, "PUT", INCIDENT_FORM | _body({"/expected_revision": VERSION})),
     (OUTAGE + "cancel/", "POST", "body:/expected_revision"): VERSION,
     **_noted(OUTAGE + "resolve/", "POST", _body({"/expected_revision": VERSION, "/ends_at": TIME})),

@@ -1,8 +1,9 @@
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.core import mail
@@ -10,31 +11,44 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.change_requests.operations import submit_incident
+from pyracast.connections.models import SiteBinding
 from pyracast.errors import ForbiddenError
 from pyracast.forecasts.faults import DamagedStoredDataError
-from pyracast.incidents.evidence import incident_evidence
+from pyracast.incidents.evidence import IncidentEvidence, incident_evidence
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import create_incidents, finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import span_truth
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+from pyracast.method_forecasts.forecast_update_scope import (
+    clipped_meter_exclusions,
+    effective_changed_spans,
+)
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.plants.capacity import Row
 from pyracast.plants.incident_forecasts import overlay_records
+from pyracast.plants.incident_policy import exclusions_changed
 from pyracast.plants.issue_choice import chosen_days
-from pyracast.plants.measurements import MeterHoursBySource, select_measurements
-from pyracast.plants.models import MethodIssue, ProductionObservation
+from pyracast.plants.measurements import (
+    MeterHoursBySource,
+    RevertPreviewIndex,
+    select_measurements,
+    select_plant_meter,
+)
+from pyracast.plants.meter_outages import MeterOutages
+from pyracast.plants.models import CalibrationRun, MethodIssue, ProductionObservation
 from pyracast.regions.models import Region
-from tests.support.change_request_boundaries import incident_values, make_request_case
+from tests.support.change_request_boundaries import approve, incident_values, make_request_case
 from tests.support.domain import NOW
 from tests.support.method_email import TOMORROW
 from tests.support.method_email import local_mail as local_mail
+from tests.support.notifications import attached_sheet
 from tests.support.series_reads import HOUR, SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
-from tests.test_change_requests import approve
-from tests.test_updated_forecast_mail import DUE, MINUTE, NINE, PLAN, SALE, Morning
-from tests.test_updated_forecast_mail import morning as morning
+from tests.support.updated_forecast_mail import DUE, MINUTE, NINE, PLAN, SALE, Morning
+from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -109,8 +123,11 @@ def test_two_intervals_of_tomorrow_are_recorded_once_and_change_only_its_forecas
     assert (first.json()["status"], first.json()["planned"]) == ("planned", True)
     assert repeat.json() == first.json()
     assert PlantIncident.objects.count() == IncidentRevision.objects.count() == 2
-    fewer = send(read, {**body, "further_periods": []})
-    assert (fewer.status_code, fewer.json()["code"]) == (409, "idempotency_key_reused")
+    more = {"starts_at": start + 17 * HOUR, "ends_at": start + 18 * HOUR}
+    for periods in ([], [*body["further_periods"], more]):
+        changed = send(read, {**body, "further_periods": periods})
+        assert (changed.status_code, changed.json()["code"]) == (409, "idempotency_key_reused")
+    assert PlantIncident.objects.count() == 2
 
     tomorrow = read.forecast(1)
     scenario = tomorrow["outage_scenario"]
@@ -237,10 +254,11 @@ def test_a_form_open_while_the_stop_starts_still_changes_it_and_it_ends_by_itsel
     assert (listed["status"], listed["revision"]) == ("resolved", 2)
 
 
-def test_ending_a_running_plan_early_makes_it_an_observation(
+def test_a_running_plan_ends_early_over_an_open_loss_and_stays_a_plan(
     series_reads: SeriesReads, at: Clock
 ) -> None:
     read = series_reads
+    read.outage("unknown")
     start = NOW + HOUR
     [row] = plan(read, (start, start + 4 * HOUR))
     at(start + 2 * HOUR)
@@ -256,11 +274,12 @@ def test_ending_a_running_plan_early_makes_it_an_observation(
         f"outages/{row.pk}/resolve",
     )
     assert ended.status_code == 200, ended.json()
-    assert (ended.json()["status"], ended.json()["planned"]) == ("resolved", False)
+    assert (ended.json()["status"], ended.json()["planned"]) == ("resolved", True)
 
 
+@pytest.mark.parametrize("approved_after", [HOUR, 5 * HOUR], ids=["before it", "after its end"])
 def test_a_viewer_proposes_a_plan_that_an_administrator_records(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, at: Clock, approved_after: timedelta
 ) -> None:
     case = make_request_case(monkeypatch)
     start = NOW + 2 * HOUR
@@ -273,12 +292,16 @@ def test_a_viewer_proposes_a_plan_that_an_administrator_records(
         *case.scope(case.proposer), action="create", idempotency_key=uuid4(), values=values
     )
     assert not PlantIncident.objects.exists()
+    at(NOW + approved_after)
     approve(case, request)
     assert PlantIncident.objects.get().planned
 
 
-def test_a_plan_beside_an_open_loss_leaves_the_loss_open(series_reads: SeriesReads) -> None:
+def test_a_plan_beside_an_open_loss_counts_and_leaves_the_loss_open(
+    series_reads: SeriesReads,
+) -> None:
     read = series_reads
+    read.issue(1, power_mw=40)
     read.outage("unknown")
     start = day_start(read, 1)
     plan(read, (start + 10 * HOUR, start + 12 * HOUR))
@@ -287,6 +310,10 @@ def test_a_plan_beside_an_open_loss_leaves_the_loss_open(series_reads: SeriesRea
         ("active", "unknown"),
         ("planned", "plant_stopped"),
     ]
+    scenario = read.forecast(1)["outage_scenario"]
+    assert scenario["status"] == "planned"
+    assert scenario["result"]["energy_mwh"] == 22 * 40
+    assert "unknown_outage_impact" in scenario["result"]["quality_flags"]
 
 
 def test_what_was_known_before_a_plan_and_after_its_cancellation_stays_answerable(
@@ -349,7 +376,7 @@ def test_only_planned_hours_in_which_the_plant_stood_still_leave_the_error(
 
 
 def test_every_past_view_and_the_accuracy_reports_agree_on_the_hours_that_stood_still(
-    series_reads: SeriesReads, at: Clock
+    series_reads: SeriesReads, at: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read = series_reads
     start = stop_yesterday(read, at)
@@ -374,11 +401,16 @@ def test_every_past_view_and_the_accuracy_reports_agree_on_the_hours_that_stood_
     } == still
     assert days[local_day(1).isoformat()]["affected"] is None
     metered = {start + hour * HOUR: 20.0 for hour in range(24)} | dict.fromkeys(still, 0.5)
-    truth = replace(
-        span_truth(read.plant, local_day(-1), local_day(-1), NOW),
-        meters=MeterHoursBySource(settlement=metered, provisional={}),
+    missing_an_hour = {hour: 0.0 for hour in metered if hour != start + 12 * HOUR}
+    monkeypatch.setattr(
+        "pyracast.method_forecasts.as_issued_reads.meter_hours_by_source",
+        lambda *_args: MeterHoursBySource(settlement=metered, provisional=missing_an_hour),
     )
-    assert truth.outage_hours(start + hour * HOUR for hour in range(24)) == still
+    truth = span_truth(read.plant, local_day(-1), local_day(-1), NOW)
+    assert truth.outage_hours([start + hour * HOUR for hour in range(24)]) == {
+        "settlement": still,
+        "provisional": still | {start + 13 * HOUR},
+    }
 
 
 def test_a_plan_that_did_not_happen_leaves_the_best_forecast_to_all_hours(
@@ -399,7 +431,7 @@ def test_a_plan_that_did_not_happen_leaves_the_best_forecast_to_all_hours(
     assert not any(hour["outage"] for hour in day["hours"])
 
 
-def test_a_quarter_hour_plant_leaves_out_only_the_quarters_without_production(
+def test_a_planned_hour_that_produced_in_one_quarter_counts_as_a_whole(
     series_reads: SeriesReads, at: Clock
 ) -> None:
     read = series_reads
@@ -453,7 +485,147 @@ def test_a_quarter_hour_plant_leaves_out_only_the_quarters_without_production(
     [day] = read.compare(-1, -1)
 
     outages = [datetime.fromisoformat(row["start"]) for row in day["hours"] if row["outage"]]
-    assert outages == [start + index * quarter for index in still]
+    assert outages == [start + index * quarter for index in range(44, 56)]
+    hours, _dropped = select_plant_meter(read.plant, start, start + 24 * HOUR, NOW)
+    trained = {int((row.starts_at - start) / HOUR) for row in hours}
+    assert set(range(24)) - trained == {11, 12, 13}
+
+
+def test_a_planned_hour_that_produced_during_a_partial_loss_is_scored(
+    series_reads: SeriesReads, at: Clock
+) -> None:
+    read = series_reads
+    start = stop_yesterday(read, at)
+    save_incident(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind="panels",
+        title="Panels out",
+        notes="",
+        starts_at=start,
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=10,
+    )
+    read.meter(-1, by_hour={10: 0}, energy_mwh=5)
+    read.issue(-1, issued_at=start - 5 * HOUR, power_mw=40)
+
+    [day] = read.compare(-1, -1)
+
+    outages = [datetime.fromisoformat(row["start"]) for row in day["hours"] if row["outage"]]
+    assert outages == [start + 10 * HOUR]
+
+
+def planned_evidence(read: SeriesReads, start: datetime, end: datetime) -> IncidentEvidence:
+    [row] = plan(read, (start, end))
+    return incident_evidence(row.revisions.get())
+
+
+def test_the_capacity_of_its_own_day_tells_whether_a_planned_hour_produced(
+    series_reads: SeriesReads,
+) -> None:
+    start = day_start(series_reads, 1) + 10 * HOUR
+    stop = planned_evidence(series_reads, start, start + 2 * HOUR)
+    readings = [(start, start + HOUR, 0.5), (start + HOUR, start + 2 * HOUR, 0.1)]
+    zone = ZoneInfo(series_reads.system.region.timezone)
+    small, large = Row(1, date(2020, 1, 1), 10, 12), Row(2, local_day(2), 50, 60)
+
+    [still] = MeterOutages((stop,), (small, large), zone).answered_by(readings)
+    assert (still.starts_at, still.ends_at) == (start + HOUR, start + 2 * HOUR)
+    [enlarged] = MeterOutages((stop,), (replace(large, first_day=local_day(1)),), zone).answered_by(
+        readings
+    )
+    assert enlarged.starts_at == start
+    assert MeterOutages((stop,), (), zone).answered_by(readings) == ()
+
+
+def test_undoing_one_quarter_judges_its_planned_hour_by_the_other_quarters(
+    series_reads: SeriesReads,
+) -> None:
+    start = day_start(series_reads, 1) + 10 * HOUR
+    stop = planned_evidence(series_reads, start, start + HOUR)
+    outages = MeterOutages((stop,), (), ZoneInfo(series_reads.system.region.timezone))
+    quarter = 15 * MINUTE
+    entered = [
+        ProductionObservation(
+            pk=pk,
+            code_run=run,
+            starts_at=start + index * quarter,
+            ends_at=start + (index + 1) * quarter,
+            energy_mwh=energy,
+            quality="valid",
+            created_at=NOW,
+        )
+        for pk, (run, index, energy) in enumerate(((0, 0, 0), (1, 0, 1), (1, 1, 5)), 1)
+    ]
+
+    alone, beside = (
+        RevertPreviewIndex(1, rows, (), outages).overlapping_after_revert(2, start, start + quarter)
+        for rows in (entered[:2], entered)
+    )
+
+    assert [(row.pk, row.quality) for row in alone] == [(1, "outage")]
+    assert [(row.pk, row.quality) for row in beside] == [(1, "valid")]
+
+
+def test_an_outage_recorded_inside_a_plan_changes_what_training_leaves_out(
+    series_reads: SeriesReads,
+) -> None:
+    start = day_start(series_reads, 1) + 10 * HOUR
+    stop = planned_evidence(series_reads, start, start + 4 * HOUR)
+    recorded = replace(stop, planned=False, ends_at=start + HOUR)
+    window = (start - 24 * HOUR, start + 24 * HOUR)
+
+    before = clipped_meter_exclusions([stop], *window)
+    after = clipped_meter_exclusions([stop, recorded], *window)
+
+    assert before.as_json() != after.as_json()
+    assert clipped_meter_exclusions([recorded], *window).as_json().keys() == {"exclusions"}
+    changed = effective_changed_spans(
+        before_layouts=(),
+        after_layouts=(),
+        before_facts=(),
+        after_facts=(),
+        before_exclusions=before,
+        after_exclusions=after,
+        first_day=local_day(0),
+        last_day=local_day(2),
+        zone=series_reads.system.region.timezone,
+    )
+    assert changed == ([], [], [(local_day(1), local_day(1))])
+
+
+def test_an_outage_recorded_inside_a_plan_makes_a_calibration_stale(
+    series_reads: SeriesReads, at: Clock
+) -> None:
+    read = series_reads
+    start = stop_yesterday(read, at)
+    pinned = [row.pk for row in IncidentRevision.objects.all()]
+    run = CalibrationRun(
+        plant=read.plant,
+        binding=SiteBinding(timezone=read.system.region.timezone),
+        window_start=local_day(-2),
+        window_end=local_day(-1),
+        incident_revision_ids=pinned,
+    )
+    assert not exclusions_changed(run, NOW)
+    create_incidents(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        periods=[(start + 10 * HOUR, start + 11 * HOUR)],
+        kind="grid",
+        title="Trip",
+        notes="",
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    assert exclusions_changed(run, NOW + MINUTE)
 
 
 def plan_tomorrow(morning: Morning, moment: datetime) -> PlantIncident:
@@ -492,6 +664,37 @@ def test_the_regular_mail_names_a_plan_made_before_it(
     morning.publish(NINE - HOUR)
     morning.sent()
     assert words in str(mail.outbox[-1].body)
+
+
+@pytest.mark.parametrize(
+    ("language", "words", "note"),
+    [
+        (
+            "en",
+            "An outage of unknown effect is not included.",
+            "an outage of unknown effect is not included.",
+        ),
+        (
+            "tr",
+            "Etkisi bilinmeyen kesinti dahil değildir.",
+            "etkisi bilinmeyen kesinti dahil değildir.",
+        ),
+    ],
+)
+def test_the_mail_counts_a_plan_beside_a_loss_of_unknown_effect(
+    morning: Morning, language: str, words: str, note: str
+) -> None:
+    morning.configure(NOW, language=language)
+    morning.outage(NINE - 3 * HOUR, effect="unknown")
+    plan_tomorrow(morning, NINE - 2 * HOUR)
+    reconcile_forecast_updates(NINE - HOUR)
+    morning.publish(NINE - HOUR)
+    morning.sent()
+    message = mail.outbox[-1]
+    assert "50" in str(message.body)
+    assert words in str(message.body)
+    cells = [cell.value for row in attached_sheet(message).iter_rows() for cell in row]
+    assert sum(str(cell).endswith(note) for cell in cells) == 1
 
 
 def test_a_plan_after_the_mail_sends_one_update_and_its_start_sends_none(morning: Morning) -> None:
