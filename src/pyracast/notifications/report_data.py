@@ -15,8 +15,6 @@ from pyracast.incidents.open_losses import (
     open_loss_prompts_known_at,
 )
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts.assumed_state import assumed_state_payload
-from pyracast.method_forecasts.issue_basis import forecast_basis_payload
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
@@ -80,8 +78,6 @@ def _load_open_losses(
 
 
 class ReportDay(TypedDict):
-    assumed_state: dict[str, object] | None
-    forecast_basis: dict[str, object] | None
     date: str
     slot_at: str | None
     normal: dict[str, object] | None
@@ -174,8 +170,6 @@ def _issued_day(
         )
         update_as_of = moment.isoformat()
     row = ReportDay(
-        assumed_state=assumed_state_payload(selected) if selected and issue is not None else None,
-        forecast_basis=forecast_basis_payload(selected) if selected and issue is not None else None,
         date=day.isoformat(),
         slot_at=issue.slot_at.isoformat() if issue is not None else None,
         normal=None,
