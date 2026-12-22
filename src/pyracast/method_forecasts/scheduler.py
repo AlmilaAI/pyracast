@@ -24,6 +24,8 @@ from pyracast.background.failures import (
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs.ready import slot_bound_jobs
+from pyracast.hosted_weather.capacity import provider_denial
+from pyracast.openmeteo.access import Mode
 from pyracast.plants.layout import (
     LAYOUT_REFUSALS,
     layout_filters,
@@ -89,8 +91,29 @@ def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
     )
 
 
+def _reopen_refused(reference: datetime, now: datetime) -> None:
+    """A refusal cleared before the last check ahead of the mail sends the morning back to it."""
+    before_mail = catch_up_checks(reference)[0]
+    if now >= before_mail or provider_denial(Mode.PAID):
+        return
+    MethodSlotJob.objects.filter(
+        slot_at=reference,
+        key_refused=True,
+        status__in=(SlotStatus.SUCCEEDED, SlotStatus.FAILED),
+    ).update(
+        status=SlotStatus.RETRY,
+        phase=SlotPhase.CATCH_UP,
+        key_refused=False,
+        attempts=0,
+        last_error="",
+        available_at=before_mail,
+        finished_at=None,
+    )
+
+
 def _schedule_enrolled(now: datetime) -> None:
     reference = morning_of(now)
+    _reopen_refused(reference, now)
     opened = MethodSlotJob.objects.filter(plant_id=OuterRef("plant_id"), slot_at=reference)
     enrolled = (
         valid_site_facts_queryset(reference, withdrawal_as_of=now)
