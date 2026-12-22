@@ -21,24 +21,37 @@ def _ceiling_mw(configuration: PlantConfiguration, capacity: Row) -> Decimal:
     return Decimal(str(ceiling))
 
 
+def unread_negative_hours(
+    configuration: PlantConfiguration, hours: Iterable[tuple[datetime, Decimal | None]]
+) -> frozenset[datetime]:
+    """The negative hours beyond an idle plant's own use, which count as missing."""
+    negative = [(start, energy) for start, energy in hours if energy is not None and energy < 0]
+    if not negative:
+        return frozenset()
+    installed = capacity_rows(current_capacity(configuration.plant_id))
+
+    def idle(start: datetime, energy: Decimal) -> bool:
+        capacity = in_force(installed, local_day(start, configuration.timezone))
+        return capacity is not None and -energy <= IDLE_DRAW_SHARE * _ceiling_mw(
+            configuration, capacity
+        )
+
+    return frozenset(start for start, energy in negative if not idle(start, energy))
+
+
 def without_negative_hours(
     configuration: PlantConfiguration, readings: tuple[EpiasReading, ...]
 ) -> tuple[EpiasReading, ...]:
     """Read a small negative hour as zero and a larger one as missing."""
-    if not any(reading.total is not None and reading.total < 0 for reading in readings):
-        return readings
-    installed = capacity_rows(current_capacity(configuration.plant_id))
-
-    def read(reading: EpiasReading) -> EpiasReading:
-        if reading.total is None or reading.total >= 0:
-            return reading
-        capacity = in_force(installed, local_day(reading.period_start, configuration.timezone))
-        idle = capacity is not None and -reading.total <= IDLE_DRAW_SHARE * _ceiling_mw(
-            configuration, capacity
-        )
-        return replace(reading, total=Decimal(0) if idle else None)
-
-    return tuple(read(reading) for reading in readings)
+    unread = unread_negative_hours(
+        configuration, ((reading.period_start, reading.total) for reading in readings)
+    )
+    return tuple(
+        replace(reading, total=None if reading.period_start in unread else Decimal(0))
+        if reading.total is not None and reading.total < 0
+        else reading
+        for reading in readings
+    )
 
 
 def refuse_implausible_energy(
