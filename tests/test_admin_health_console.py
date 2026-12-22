@@ -721,9 +721,6 @@ UNRESOLVED_COPY = {
             "single_source_accuracy_refused": (
                 "Holdout error or bias exceeded the acceptance limit."
             ),
-            "single_source_seasonal_refused": (
-                "Needs passing holdout coverage from two calendar quarters two apart."
-            ),
             "satellite_area_unsupported": (
                 "Plant location is outside satellite irradiance coverage."
             ),
@@ -747,10 +744,6 @@ UNRESOLVED_COPY = {
             "single_source_accuracy_refused": (
                 "Do\u011frulama hatas\u0131 veya sapmas\u0131 "
                 "kabul s\u0131n\u0131r\u0131n\u0131 a\u015ft\u0131."
-            ),
-            "single_source_seasonal_refused": (
-                "\u0130ki \u00e7eyrek aral\u0131kl\u0131 iki takvim \u00e7eyre\u011finde "
-                "ge\u00e7erli do\u011frulama verisi gerekiyor."
             ),
             "satellite_area_unsupported": (
                 "Santral konumu uydu \u0131\u015f\u0131n\u0131m "
@@ -776,7 +769,6 @@ UNRESOLVED_COPY = {
         "fit_not_established",
         "paired_inconsistent_weeks",
         "single_source_accuracy_refused",
-        "single_source_seasonal_refused",
         "satellite_area_unsupported",
         "paired_reference_unavailable",
         "satellite_access_unavailable",

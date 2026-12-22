@@ -599,7 +599,6 @@ def test_a_detector_state_of_other_series_is_never_applied_to_the_current_one(
         "expected_mwh": 78.0,
         "compared_hours": 1,
         "comparison_intervals": [[seed_start.isoformat(), (seed_start + HOUR).isoformat()]],
-        "deficit_intervals": [],
         "satellite_gti": [[seed_start.isoformat(), 600.0]],
         "reference_snapshot_ids": [],
         "meter_sources": ["manual"],

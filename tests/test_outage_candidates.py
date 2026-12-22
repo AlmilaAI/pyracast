@@ -48,7 +48,7 @@ def signal(
     recovered_at: datetime | None = None,
 ) -> OutageSignal:
     return OutageSignal(
-        kind="persistent_derating",
+        kind="short_stop",
         status=status,
         starts_at=starts_at or support[0][0],
         ends_at=recovered_at,

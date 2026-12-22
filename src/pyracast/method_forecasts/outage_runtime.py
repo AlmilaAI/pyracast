@@ -110,11 +110,10 @@ from pyracast.plants.outage_signals import (
     DetectionHour,
     OutageSignal,
     SignalStatus,
-    advance_derating,
+    advance_reference,
     continue_stop,
     daily_comparison,
     initial_checkpoint,
-    open_derating,
     recover_stop,
     short_stops,
 )
@@ -914,10 +913,9 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
                     awaiting_recovery.remove(pending)
             awaiting_recovery.extend(stop for stop in stops if stop.ends_at is None)
             if daily is not None or stops:
-                state, recovered = advance_derating(state, day, daily)
+                if daily is not None:
+                    state = advance_reference(state, day, daily)
                 signals.extend(stops)
-                if recovered is not None:
-                    signals.append(recovered)
                 usable = good[-1].ends_at
                 bounds = (good[0].starts_at if bounds is None else bounds[0], usable)
                 status = DetectionDataStatus.AVAILABLE
@@ -937,9 +935,6 @@ def evaluate_claim(claim: ScanClaim, now: datetime) -> ScanResult:
         )
         if still_open != pending and (compared or still_open.status == "stale"):
             signals.append(still_open)
-    active = open_derating(state, now)
-    if active is not None:
-        signals.append(active)
     return ScanResult(
         [_attach_scope(signal, claim, references, model) for signal in signals],
         processed,
@@ -954,8 +949,7 @@ def _evidence_end(signal: OutageSignal) -> datetime:
     recovery = signal.evidence.get("recovery")
     if recovery is None:
         return signal.ends_at or signal.observed_through
-    bounds = cast(dict[str, str], recovery)
-    return datetime.fromisoformat(bounds.get("ends") or bounds["observed_through"])
+    return datetime.fromisoformat(cast(dict[str, str], recovery)["ends"])
 
 
 @transaction.atomic

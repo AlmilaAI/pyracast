@@ -261,7 +261,7 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
     signal_day_start, _ = local_day_bounds(TODAY - 2 * DAY, configuration.timezone)
     starts = (signal_day_start + 9 * HOUR, signal_day_start + 10 * HOUR)
     signal = OutageSignal(
-        kind="persistent_derating",
+        kind="short_stop",
         starts_at=starts[0],
         ends_at=None,
         observed_through=starts[-1] + HOUR,

@@ -237,7 +237,7 @@ def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
     signal_day_start, _ = local_day_bounds(TODAY - 2 * DAY, configuration.timezone)
     starts = (signal_day_start + 9 * HOUR, signal_day_start + 10 * HOUR)
     signal = OutageSignal(
-        kind="persistent_derating",
+        kind="short_stop",
         starts_at=starts[0],
         ends_at=None,
         observed_through=starts[-1] + HOUR,

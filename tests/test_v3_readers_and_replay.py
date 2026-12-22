@@ -290,7 +290,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         morning.plant.pk,
         signals=(
             OutageSignal(
-                kind="persistent_derating",
+                kind="short_stop",
                 starts_at=starts[0],
                 ends_at=None,
                 observed_through=starts[-1] + HOUR,
@@ -646,7 +646,7 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
         morning.plant.pk,
         signals=(
             OutageSignal(
-                kind="persistent_derating",
+                kind="short_stop",
                 starts_at=starts[0],
                 ends_at=None,
                 observed_through=starts[-1] + HOUR,

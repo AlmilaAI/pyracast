@@ -881,92 +881,33 @@ def test_rescan_reproduces_a_shorter_stop_from_corrected_readings(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_worker_keeps_frozen_reference_and_does_not_infer_recovery_from_a_meter_gap(
+def test_a_month_of_scattered_clouds_suggests_nothing_but_a_stop(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    from pyracast.plants.outage_signals import (
-        DetectionHour,
-        FrozenReference,
-        ReferencePiece,
-        daily_comparison,
-        initial_checkpoint,
-    )
+    clear, cloudy = TARGET_DAY - 44 * DAY, TARGET_DAY - 30 * DAY
+    # Clouds that the satellite averages away take a third of every second hour.
+    clouds = {hour: 78.0 if hour % 2 else 50.0 for hour in range(5, 14)}
+    serve_ghi(monkeypatch, settings)
+    plants = []
+    for label, last_day in (("cloudy", clouds), ("stopped", clouds | {9: 0.0, 10: 0.0})):
+        system, plant = make_plant(monkeypatch, label=label)
+        plants.append(plant)
+        for offset in range(14):
+            readings(system, plant, clear + offset * DAY, set(), healthy_mwh=78)
+        for offset in range(30):
+            hourly_readings(system, plant, cloudy + offset * DAY, clouds)
+        hourly_readings(system, plant, TARGET_DAY, last_day)
+        scan = verified_scan(plant, processed_through=clear - DAY)
+        scan_through(scan, TARGET_DAY, now=NOW)
+        scan.refresh_from_db()
+        assert scan.data_status == DetectionDataStatus.AVAILABLE
+        assert scan.checkpoint["detector"]["baseline"]["factor"] == pytest.approx(1)
 
-    system, plant = make_plant(monkeypatch)
-    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
-    first = TARGET_DAY - 7 * DAY
-    seed_day = first - 30 * DAY
-    seed_start = datetime.combine(seed_day, datetime.min.time(), tzinfo=UTC) + 8 * HOUR
-    seed = daily_comparison(
-        seed_day,
-        tuple(
-            DetectionHour(
-                seed_start + i * HOUR,
-                seed_start + (i + 1) * HOUR,
-                (ReferencePiece(1, 78, None),),
-                78.0,
-            )
-            for i in range(5)
-        ),
-        factor=1,
-        dc_mw=130,
-        cap_mw=100,
-    )
-    assert seed is not None
-    state = initial_checkpoint()
-    state["reference_source"] = "dwd_mtg_open_meteo"
-    state["baseline"] = FrozenReference(factor=1, windows=[seed])
-    state["healthy_through"] = seed["ends"]
-    for index in range(8):
-        readings(system, plant, first + index * DAY, set())
-
-    def response(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
-        return SatelliteSeries(
-            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
-            40,
-            29.005,
-            timezone.now(),
-        )
-
-    monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
-    scan = verified_scan(plant, processed_through=first - DAY, state=state)
-    deliver_outage_detection(scan.pk)
-
-    report = OutageCandidate.objects.get(plant=plant)
-    assert report.kind == "persistent_derating"
-    earliest_observed = report.starts_at
-    assert earliest_observed.date() == first
-    assert report.status == "ongoing"
-    assert report.evidence["baseline_factor"] == 1
-
-    monkeypatch.setattr(timezone, "now", lambda: NOW + 9 * DAY)
-    deliver_outage_detection(scan.pk)
-    report.refresh_from_db()
-    scan.refresh_from_db()
-    assert report.starts_at == earliest_observed
-    assert report.status == "stale"
-    assert report.ends_at is None
-    assert report.evidence["baseline_factor"] == 1
-    assert scan.data_status == "missing_production"
-
-    from pyracast.method_forecasts.outage_runtime import _historical_limit, request_outage_rescan
-
-    later = NOW + 9 * DAY
-    rewind = request_outage_rescan(
-        Platform(system.admin), plant.pk, reason="Corrected meter readings", now=later
-    )
-    configuration = plant.current_configuration
-    assert configuration is not None
-    assert rewind == _historical_limit(configuration, later.date())
-    assert rewind < seed_day
-    scan.refresh_from_db()
-    report.refresh_from_db()
-    assert scan.processed_through == rewind - DAY
-    assert scan.checkpoint["detector"] == initial_checkpoint() | reference_series(
-        configuration, OutageReferenceSource.SATELLITE
-    )
-    assert report.retired_at == later
+    [stop] = OutageCandidate.objects.all()
+    assert (stop.plant_id, stop.kind) == (plants[1].pk, "short_stop")
+    assert stop.starts_at == datetime.combine(TARGET_DAY, time(9), UTC)
+    assert stop.ends_at == stop.starts_at + 2 * HOUR
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1035,27 +976,6 @@ def test_data_status_distinguishes_low_sun_and_partial_meter_evidence() -> None:
     assert _source_status((), lambda _hour: False) == "insufficient_support"
     assert _source_status((known, missing), lambda _hour: False) == "missing_production"
     assert _source_status((known,), lambda _hour: False) == "insufficient_support"
-
-
-def test_persistent_recovery_evidence_includes_the_recovery_witness() -> None:
-    from pyracast.method_forecasts.outage_runtime import _evidence_end
-    from pyracast.plants.outage_signals import OutageSignal
-
-    last = NOW - HOUR
-    recovery = NOW
-    signal = OutageSignal(
-        "persistent_derating",
-        last - DAY,
-        last,
-        last,
-        1,
-        0,
-        20,
-        "recovered",
-        {"recovery": {"observed_through": recovery.isoformat()}},
-        "fixture",
-    )
-    assert _evidence_end(signal) == recovery
 
 
 def pending_short_stop(
@@ -1188,77 +1108,6 @@ def test_unsupported_satellite_archive_bounds_do_not_consume_a_request() -> None
         reference_source=OutageReferenceSource.SATELLITE,
     )
     assert _satellite(claim, start, start + DAY) is None
-
-
-@pytest.mark.django_db(transaction=True)
-def test_worker_records_persistent_recovery_from_three_qualified_days(
-    monkeypatch: pytest.MonkeyPatch,
-    settings: LazySettings,
-) -> None:
-    from pyracast.plants.outage_signals import (
-        DetectionHour,
-        FrozenReference,
-        ObservationWindow,
-        OpenDerating,
-        ReferencePiece,
-        daily_comparison,
-        initial_checkpoint,
-    )
-
-    system, plant = make_plant(monkeypatch)
-    settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
-    first_recovery_day = TARGET_DAY - 2 * DAY
-    first_loss_day = first_recovery_day - 3 * DAY
-
-    def comparison(day: date, actual: float) -> ObservationWindow:
-        begin = datetime.combine(day, datetime.min.time(), tzinfo=UTC) + 8 * HOUR
-        row = daily_comparison(
-            day,
-            tuple(
-                DetectionHour(
-                    begin + index * HOUR,
-                    begin + (index + 1) * HOUR,
-                    (ReferencePiece(1, 78, None),),
-                    actual,
-                )
-                for index in range(4)
-            ),
-            factor=1,
-            dc_mw=130,
-            cap_mw=100,
-        )
-        assert row is not None
-        return row
-
-    baseline = comparison(first_loss_day - 30 * DAY, 78)
-    shortfall = comparison(first_loss_day, 55)
-    state = initial_checkpoint()
-    state["reference_source"] = "dwd_mtg_open_meteo"
-    state["baseline"] = FrozenReference(factor=1, windows=[baseline])
-    state["healthy_through"] = baseline["ends"]
-    state["active"] = OpenDerating(start=shortfall["begins"], windows=[shortfall])
-    for index in range(3):
-        readings(system, plant, first_recovery_day + index * DAY, set(), healthy_mwh=77)
-
-    def response(request: SatelliteRequest, _access: Access, **_: object) -> SatelliteSeries:
-        return SatelliteSeries(
-            {request.start + i * HOUR: 600 for i in range((request.end - request.start) // HOUR)},
-            40,
-            29.005,
-            NOW,
-        )
-
-    monkeypatch.setattr("pyracast.method_forecasts.outage_runtime.fetch_satellite", response)
-    scan = verified_scan(plant, processed_through=first_recovery_day - DAY, state=state)
-    deliver_outage_detection(scan.pk)
-
-    candidate = OutageCandidate.objects.get(plant=plant)
-    assert candidate.kind == "persistent_derating"
-    assert candidate.status == "recovered"
-    assert candidate.starts_at.date() == first_loss_day
-    assert candidate.ends_at is not None
-    assert candidate.ends_at.date() == first_recovery_day
-    assert candidate.evidence_end > candidate.ends_at
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1575,73 +1424,6 @@ def test_a_claim_reads_the_capacity_in_service_the_forecast_builds_from_the_same
         partial_outages(pinned_incidents(plant.pk, list(claim.incident_revision_ids))),
         zone,
     )
-
-
-def low_days(
-    system: System, plant: Plant, first: date, count: int, *, share: float, loss: float
-) -> None:
-    for offset in range(count):
-        readings(system, plant, first + offset * DAY, set(), healthy_mwh=78 * share * (1 - loss))
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("loss", [0.16, 0.12, 0.0])
-def test_a_further_loss_above_fifteen_percent_of_the_capacity_in_service_is_raised(
-    monkeypatch: pytest.MonkeyPatch,
-    settings: LazySettings,
-    loss: float,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    count_stations(plant, system.admin, NOW - HOUR)
-    seeded, lowered = TARGET_DAY - 30 * DAY, TARGET_DAY - 16 * DAY
-    record_outage(
-        system, plant, local_midnight(plant, seeded), None, "stations_out", stations=(3, 7)
-    )
-    share = 26 / 28
-    low_days(system, plant, seeded, 14, share=share, loss=0)
-    low_days(system, plant, lowered, 10, share=share, loss=loss)
-    serve_ghi(monkeypatch, settings)
-    future = NOW + HOUR
-    monkeypatch.setattr(timezone, "now", lambda: future)
-    scan = verified_scan(plant, processed_through=seeded - DAY)
-
-    scan_through(scan, lowered - DAY, now=future)
-    scan.refresh_from_db()
-    detector = scan.checkpoint["detector"]
-    assert detector["baseline"] is not None
-    assert detector["baseline"]["factor"] == pytest.approx(1.0)
-    seeded_through = detector["healthy_through"]
-
-    scan_through(scan, lowered + 5 * DAY, now=future)
-    scan.refresh_from_db()
-    assert scan.checkpoint["detector"]["active"] is None
-    assert not OutageCandidate.objects.filter(plant=plant).exists()
-
-    scan_through(scan, lowered + 6 * DAY, now=future)
-    scan.refresh_from_db()
-    detector = scan.checkpoint["detector"]
-    found = OutageCandidate.objects.filter(plant=plant, kind="persistent_derating")
-    if loss > 0.15:
-        assert detector["active"] is not None
-        [derating] = found
-        assert derating.starts_at == datetime.fromisoformat(
-            detector["active"]["windows"][0]["begins"]
-        )
-        assert derating.severity == pytest.approx(loss)
-        assert derating.expected_mwh == pytest.approx(
-            sum(window["compared_hours"] for window in detector["active"]["windows"]) * 78 * share
-        )
-        return
-    scan_through(scan, lowered + 9 * DAY, now=future)
-    scan.refresh_from_db()
-    detector = scan.checkpoint["detector"]
-    assert detector["active"] is None
-    assert not found.exists()
-    if loss > 0:
-        assert detector["healthy_through"] == seeded_through
-    else:
-        assert detector["healthy_through"] > seeded_through
-        assert datetime.fromisoformat(detector["healthy_through"]).date() == lowered + 9 * DAY
 
 
 def view_candidates(system: System, plant: Plant, user: User) -> dict[str, Any]:

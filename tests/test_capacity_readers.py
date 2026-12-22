@@ -242,16 +242,14 @@ def processed_scan(site: CapacitySite, **changes: Any) -> OutageDetectionScan:
     return scan
 
 
-def test_a_capacity_recheck_restarts_the_scan_at_the_history_limit_without_its_derating(
+def test_a_capacity_recheck_restarts_the_scan_at_the_history_limit(
     capacity_site: CapacitySite,
 ) -> None:
-    stop = datetime(2026, 3, 6, 9, tzinfo=UTC)
     scan = processed_scan(
         capacity_site,
         checkpoint={
             "meter_identity": None,
-            "detector": initial_checkpoint()
-            | {"active": {"start": stop.isoformat(), "windows": []}},
+            "detector": initial_checkpoint() | {"baseline": {"factor": 0.9, "windows": []}},
         },
     )
     response = capacity_site.save("correct", entry=2, **(SECOND | {"dc_capacity_mw": 131}))

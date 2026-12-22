@@ -140,7 +140,7 @@ def publish(
     meter_sources: tuple[str, ...] = (),
 ) -> None:
     signal = OutageSignal(
-        kind="persistent_derating",
+        kind="short_stop",
         starts_at=starts[0],
         ends_at=None,
         observed_through=starts[-1] + HOUR,
@@ -555,7 +555,7 @@ def test_outage_shadow_selects_only_current_basis_issues_after_basis_switch(
         assert ac_issue.status == "issued"
         ac_issue.save()
     ac_signal = OutageSignal(
-        kind="persistent_derating",
+        kind="short_stop",
         starts_at=at_first,
         ends_at=None,
         observed_through=at_last + HOUR,

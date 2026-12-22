@@ -57,10 +57,11 @@ def issue(
     )
 
 
-def candidate(plant: Plant, at: datetime, monkeypatch: pytest.MonkeyPatch, *, kind: str) -> None:
-    start = LIVE_SLOT - 3 * DAY
+def candidate(
+    plant: Plant, at: datetime, monkeypatch: pytest.MonkeyPatch, *, start: datetime
+) -> None:
     reading = OutageSignal(
-        kind="short_stop" if kind == "short_stop" else "persistent_derating",
+        kind="short_stop",
         starts_at=start,
         ends_at=None,
         observed_through=start + HOUR,
@@ -92,10 +93,10 @@ def test_shadow_admission_selects_one_eligible_recent_pair_and_stores_a_snapshot
     issue(plant, facts, TARGET - DAY, LIVE_SLOT - 2 * DAY)
     issue(plant, facts, TARGET - 9 * DAY, LIVE_SLOT - 9 * DAY)
     actor = OUTAGE_SHADOW.make_actor(StubBroker())
-    candidate(plant, LIVE_SLOT, monkeypatch, kind="short_stop")
+    candidate(plant, LIVE_SLOT, monkeypatch, start=LIVE_SLOT - 3 * DAY)
     assert runtime.dispatch_outage_shadow(actor, now=NOW) == 0
 
-    candidate(plant, LIVE_SLOT - HOUR, monkeypatch, kind="persistent_derating")
+    candidate(plant, LIVE_SLOT - HOUR, monkeypatch, start=LIVE_SLOT - 2 * DAY)
     assert runtime.dispatch_outage_shadow(actor, now=NOW) == 1
     assert runtime.dispatch_outage_shadow(actor, now=NOW) == 0
     row = OutageShadowSample.objects.get(plant=plant)
@@ -132,7 +133,7 @@ def test_admission_excludes_an_earlier_decision_but_keeps_later_decisions(
     system, plant = make_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     issue(plant, facts, TARGET, LIVE_SLOT)
-    candidate(plant, LIVE_SLOT - HOUR, monkeypatch, kind="short_stop")
+    candidate(plant, LIVE_SLOT - HOUR, monkeypatch, start=LIVE_SLOT - 3 * DAY)
     OutageCandidate.objects.filter(plant=plant).update(
         review_status="rejected", reviewed_at=LIVE_SLOT - HOUR, reviewed_by=system.member
     )
@@ -152,7 +153,7 @@ def test_shadow_admission_counts_a_retired_candidate_only_until_its_retirement(
     system, plant = make_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     issue(plant, facts, TARGET, LIVE_SLOT)
-    candidate(plant, LIVE_SLOT - HOUR, monkeypatch, kind="short_stop")
+    candidate(plant, LIVE_SLOT - HOUR, monkeypatch, start=LIVE_SLOT - 3 * DAY)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
     with transaction.atomic():

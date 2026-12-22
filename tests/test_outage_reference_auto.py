@@ -86,7 +86,6 @@ FORBIDDEN_CUSTOMER_TERMS = (
     "open-meteo",
     "fit_not_established",
     "single_source_accuracy_refused",
-    "single_source_seasonal_refused",
 )
 
 
@@ -97,7 +96,7 @@ def _candidates_response(client: Client, url: str) -> dict[str, Any]:
     return body
 
 
-def test_unbound_multiface_fixed_plant_decides_reuses_cache_and_prunes(
+def test_a_fixed_plant_with_satellite_light_alone_stays_silent(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     approved_at = midday(date(2026, 6, 1))
@@ -109,53 +108,26 @@ def test_unbound_multiface_fixed_plant_decides_reuses_cache_and_prunes(
         arrays=MULTI_FACE_ARRAYS,
         label="fixed-multiface",
     )
-    q2_days = day_range(date(2026, 6, 1), date(2026, 6, 30))
-    q4_days = day_range(date(2026, 10, 1), date(2026, 10, 20))
+    days = day_range(date(2026, 6, 1), date(2026, 10, 20))
     seed_satellite_matched_production(
-        harness, [*q2_days, *q4_days], ghi_wm2=600.0, ratio_for_day=0.80, recorded_at=approved_at
+        harness, days, ghi_wm2=600.0, ratio_for_day=0.80, recorded_at=approved_at
     )
     requests: list[httpx.Request] = []
     serve_satellite(monkeypatch, settings, steady(600.0, 600.0), requests)
 
-    # One batch per claim during gathering.
     drain_outage_queue(monkeypatch, now)
-    assert len(requests) == 1
-    assert OutageReferenceDecision.objects.filter(configuration__plant=harness.plant).count() == 0
+    drain_outage_queue(monkeypatch, now + RECHECK + timedelta(minutes=1))
 
-    _, after_decide = cycle_outage_until(
-        monkeypatch,
-        now + timedelta(minutes=6),
-        lambda: OutageReferenceDecision.objects.filter(configuration__plant=harness.plant).exists(),
-        max_cycles=30,
-    )
-    decision = OutageReferenceDecision.objects.get(configuration__plant=harness.plant)
-    assert decision.source == OutageReferenceSource.SATELLITE
-    assert decision.evidence["origin"] == "single_source_holdout_v1"
-    assert decision.evidence["reference_models"] == {
-        OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4/horizontal-irradiance-v1"
-    }
-    assert decision.evidence["requires_opposite_quarters"] is True
-    assert decision.evidence["passing_quarter_pair"] == ["2026-Q2", "2026-Q4"]
-    gather_requests = len(requests)
-    assert gather_requests >= 2
-
-    # First replay reuses cached GHI with zero extra satellite HTTP requests and prunes on catch-up.
-    cycle_outage_until(
-        monkeypatch,
-        after_decide,
-        lambda: (
-            OutageDetectionScan.objects.get(plant=harness.plant).processed_through
-            == date(2026, 10, 20)
-        ),
-        max_cycles=30,
-    )
+    assert requests == []
+    assert not OutageReferenceDecision.objects.filter(configuration__plant=harness.plant).exists()
     scan = OutageDetectionScan.objects.get(plant=harness.plant)
-    assert scan.processed_through == date(2026, 10, 20)
-    assert len(requests) == gather_requests
-    assert scan.reference_work.get("batches", []) == []
+    assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
+    assert scan.reference_unresolved_reason == ""
+    assert scan.next_scan_at > now + RECHECK + timedelta(minutes=1)
+    assert _candidates_response(harness.client, harness.candidates_url)["results"] == []
 
 
-def test_unbound_tracker_decides_on_one_season_without_opposite_quarters(
+def test_unbound_tracker_decides_on_one_season_reuses_cache_and_prunes(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     approved_at = midday(date(2026, 6, 1))
@@ -174,19 +146,39 @@ def test_unbound_tracker_decides_on_one_season_without_opposite_quarters(
     requests: list[httpx.Request] = []
     serve_satellite(monkeypatch, settings, steady(400.0, 400.0), requests)
 
-    cycle_outage_until(
+    # One batch per claim during gathering.
+    drain_outage_queue(monkeypatch, now)
+    assert len(requests) == 1
+    assert not OutageReferenceDecision.objects.filter(configuration__plant=harness.plant).exists()
+
+    _, after_decide = cycle_outage_until(
         monkeypatch,
-        now,
+        now + timedelta(minutes=6),
         lambda: OutageReferenceDecision.objects.filter(configuration__plant=harness.plant).exists(),
         max_cycles=20,
     )
     decision = OutageReferenceDecision.objects.get(configuration__plant=harness.plant)
     assert decision.source == OutageReferenceSource.SATELLITE
     assert decision.evidence["origin"] == "single_source_holdout_v1"
-    assert decision.evidence["requires_opposite_quarters"] is False
     assert decision.evidence["reference_models"] == {
         OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1"
     }
+    gather_requests = len(requests)
+    assert gather_requests >= 2
+
+    # First replay reuses cached GHI with zero extra satellite HTTP requests and prunes on catch-up.
+    cycle_outage_until(
+        monkeypatch,
+        after_decide,
+        lambda: (
+            OutageDetectionScan.objects.get(plant=harness.plant).processed_through
+            == date(2026, 7, 10)
+        ),
+        max_cycles=30,
+    )
+    assert len(requests) == gather_requests
+    scan = OutageDetectionScan.objects.get(plant=harness.plant)
+    assert scan.reference_work.get("batches", []) == []
 
 
 def test_customer_status_stays_reference_unverified_across_rescan_layout_rename_and_cap_fix(
@@ -200,15 +192,19 @@ def test_customer_status_stays_reference_unverified_across_rescan_layout_rename_
         monkeypatch,
         approved_at=approved_at,
         first_day=date(2026, 6, 1),
-        mounting_type=MountingType.FIXED,
+        mounting_type=MountingType.TRACKING,
         label="undecided-rescan",
     )
     days = day_range(date(2026, 6, 1), date(2026, 7, 10))
-    # One season on fixed layout triggers single_source_seasonal_refused after gathering.
+    # A holdout far below the fitted weeks is refused after gathering.
     seed_satellite_matched_production(
-        undecided, days, ghi_wm2=600.0, ratio_for_day=0.80, recorded_at=approved_at
+        undecided,
+        days,
+        ghi_wm2=400.0,
+        ratio_for_day=lambda d, _i: 0.80 if d <= date(2026, 6, 14) else 0.50,
+        recorded_at=approved_at,
     )
-    serve_satellite(monkeypatch, settings, steady(600.0, 600.0))
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0))
 
     request_outage_rescan(Platform(undecided.admin), undecided.plant.pk, reason="Recheck", now=now)
     assert _candidates_response(undecided.client, undecided.candidates_url)["data_status"] == (
@@ -1323,7 +1319,6 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         holdout_end=datetime(2026, 6, 29, tzinfo=UTC),
         fit_freeze_day=date(2026, 6, 7),
         frozen_factor=0.8,
-        requires_opposite_quarters=False,
         holdout_rows=holdout_rows,
         reference_models=reference_models_of(cfg),
     )
@@ -1373,7 +1368,6 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         holdout_end=datetime(2026, 6, 29, tzinfo=UTC),
         fit_freeze_day=date(2026, 6, 7),
         frozen_factor=0.8,
-        requires_opposite_quarters=False,
         holdout_rows=holdout_rows,
         reference_models=reference_models_of(cfg),
     )
@@ -2215,7 +2209,6 @@ def test_unsupported_configuration_across_scope_change_resets_detector_and_bound
         holdout_end=datetime(2026, 7, 6, tzinfo=UTC),
         fit_freeze_day=date(2026, 6, 14),
         frozen_factor=0.80,
-        requires_opposite_quarters=False,
         holdout_rows=holdout_rows,
         reference_models=reference_models_of(cfg2),
     )
