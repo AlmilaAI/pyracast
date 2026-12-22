@@ -1263,6 +1263,9 @@ button.capacity-row:hover {
     align-self: center;
     text-align: center;
 }
+.comparison-day > .notice {
+    margin: 0;
+}
 .comparison-list,
 .comparison-score {
     min-width: 0;
@@ -1335,6 +1338,10 @@ button.capacity-row:hover {
 .comparison-error-card td {
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
+}
+.comparison-results .comparison-hours .forecast-quarter-row > th {
+    padding-left: var(--space-5);
+    font-weight: 400;
 }
 .comparison-list-table td {
     font-variant-numeric: tabular-nums;
@@ -1969,15 +1976,13 @@ details details {
     flex-shrink: 0;
     color: var(--teal-753);
 }
-:is(.forecast-interval-table, .comparison-hours) .forecast-quarter-row > th {
+.forecast-interval-table .forecast-quarter-row > th {
     padding-left: var(--space-4);
     font-weight: 400;
     white-space: normal;
 }
 @media (width < 480px) {
-    :is(.forecast-interval-table, .comparison-hours)
-        .forecast-quarter-row
-        > th {
+    .forecast-interval-table .forecast-quarter-row > th {
         padding-left: var(--space-2-5);
     }
 }
