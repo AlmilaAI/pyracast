@@ -303,9 +303,11 @@ def _terminal(request: ChangeRequest, status: str) -> bool:
     return False
 
 
-def _validate(actor: User, request: ChangeRequest, plant: Plant, *, lock: bool = True) -> None:
+def validated_change(
+    actor: User, request: ChangeRequest, plant: Plant, *, lock: bool = True
+) -> PlantIncident | None:
     try:
-        validate_request(actor, request, plant, lock=lock)
+        return validate_request(actor, request, plant, lock=lock)
     except ValidationError as error:
         raise ConflictError(ErrorCode.REQUEST_CONFLICT, " ".join(error.messages)) from error
 
@@ -328,7 +330,7 @@ def approve_request(
     context = decision_context(request, plant)
     if review_fingerprint != "v1:" + digest(context["context"]):
         raise ConflictError(ErrorCode.REVIEW_CONTEXT_CHANGED)
-    _validate(authority.user, request, plant)
+    validated_change(authority.user, request, plant)
     request.reviewed_context = context
     request.save(update_fields=("reviewed_context",))
     scope = access, tenant_id, plant.region_id, plant.pk
