@@ -339,17 +339,20 @@ def test_only_the_replay_loads_candidate_versions() -> None:
         "method_forecasts.replay_reads",
         "method_forecasts.management.commands.replay_forecast_method",
     }
-    for candidates in ("forecast_method.candidates", "shared_correction.version"):
-        reached: set[str] = set()
-        found = {candidates}
-        while found:
-            reached |= found
-            found = {source for name in found for source in importers[name]} - reached
-        assert reached == {candidates, *replay}
+    candidates = "forecast_method.candidates"
+    reached: set[str] = set()
+    found = {candidates}
+    while found:
+        reached |= found
+        found = {source for name in found for source in importers[name]} - reached
+    assert reached == {candidates, *replay}
 
-    correction = {name for name in importers if name.split(".")[0] == "shared_correction"}
-    outside = {source for name in correction for source in importers[name]} - correction
-    assert outside == {"method_forecasts.replay_versions"}
+
+def test_only_issuing_and_replaying_load_the_version_for_short_records() -> None:
+    assert _importers(dict(_modules()))["shared_correction.version"] == {
+        "method_forecasts.issue",
+        "method_forecasts.replay_versions",
+    }
 
 
 def test_region_approval_always_supplies_the_platform_hook() -> None:

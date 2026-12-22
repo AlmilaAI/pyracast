@@ -29,7 +29,7 @@ const labels = {
         export: "Download Excel",
         previous: "Previous day",
         next: "Next day",
-        provisional: "Provisional",
+        provisional: "Provisional production",
         outage: "Outage",
         smallNumbers: "Small numbers: forecast − actual.",
         lowerError: "lower error",
@@ -48,7 +48,7 @@ const labels = {
         export: "Excel indir",
         previous: "Önceki gün",
         next: "Sonraki gün",
-        provisional: "Geçici",
+        provisional: "Geçici üretim",
         outage: "Kesinti",
         smallNumbers: "Küçük sayılar: tahmin − gerçekleşen.",
         lowerError: "daha az hata",
@@ -104,6 +104,40 @@ for (const language of ["en", "tr"] as const) {
             ),
         ).toHaveCount(0);
         expect(await accessibilityViolations(page)).toEqual([]);
+    });
+
+    test(`marks only the day whose forecast rests on a few days of production in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await mockHourlyComparison(page, language, "viewer", () => {
+            const data = hourlyComparison();
+            return {
+                ...data,
+                days: data.days.map((day) =>
+                    day.date === methodDate
+                        ? { ...day, provisional_record_days: 9 }
+                        : day,
+                ),
+            };
+        });
+        const notice = page.locator("[data-provisional-forecast]");
+        await page.goto(`${comparison}&start=2026-11-05&end=${methodDate}`);
+        await expect(page.locator(".comparison-list")).toBeVisible();
+        await expect(notice).toHaveCount(0);
+
+        await page.locator(".comparison-date-button").first().click();
+        await expect(notice).toHaveText(
+            tr
+                ? "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı. Kayıt uzadıkça iyileşir."
+                : "Provisional forecast, based on 9 days of the plant's production. It improves as the record grows.",
+        );
+
+        await page
+            .getByRole("button", { name: copy.previous, exact: true })
+            .click();
+        await expect(notice).toHaveCount(0);
+        await expect(page.locator(".comparison-day")).toBeVisible();
     });
 
     test(`phone 390 px master-detail opens days, skips non-openable rows, restores focus, and splits on desktop in ${language}`, async ({
