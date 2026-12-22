@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from typing import Any, cast
 
@@ -35,7 +35,8 @@ from pyracast.plants.api import ScopedView
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
 from pyracast.plants.serializers import AwareDateTime
 
-MOST_FURTHER_PERIODS = 5
+# A day holds at most twelve separate spells of whole hours.
+MOST_FURTHER_PERIODS = 11
 
 
 class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
@@ -46,9 +47,9 @@ class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
 
 def _impact_checker(
     *, confirm_large_update: bool, holder: list[dict[str, object] | None]
-) -> Callable[[Plant, PlantIncident], None]:
-    def check(plant: Plant, row: PlantIncident) -> None:
-        impact = incident_impact_for_write(plant, row, timezone.now())
+) -> operations.ImpactCheck:
+    def check(plant: Plant, rows: Sequence[PlantIncident]) -> None:
+        impact = incident_impact_for_write(plant, rows, timezone.now())
         if not confirm_large_update and impact.changed_days > LARGE_UPDATE_CONFIRMATION_THRESHOLD:
             raise ConflictError(
                 ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED,

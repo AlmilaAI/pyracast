@@ -68,9 +68,9 @@ class ForecastUpdateImpact:
         }
 
 
-def _evidence_from_row(row: PlantIncident, now: datetime) -> IncidentEvidence:
+def _evidence_from_row(row: PlantIncident, incident_id: int, now: datetime) -> IncidentEvidence:
     return IncidentEvidence(
-        incident_id=row.pk or -1,
+        incident_id=incident_id,
         revision_id=-1,
         revision=row.revision or 1,
         recorded_at=now,
@@ -114,14 +114,17 @@ def _overlay_spans_on_day(
 
 
 def _apply_hypothetical(
-    before: Sequence[IncidentEvidence], proposed: PlantIncident, now: datetime
+    before: Sequence[IncidentEvidence], proposed: Sequence[PlantIncident], now: datetime
 ) -> tuple[IncidentEvidence, ...]:
-    if proposed._state.adding:
-        return (*before, _evidence_from_row(proposed, now))
-    kept = [row for row in before if row.incident_id != proposed.pk]
-    if proposed.cancelled_at is None:
-        kept.append(_evidence_from_row(proposed, now))
-    return tuple(kept)
+    replaced = {row.pk for row in proposed}
+    return (
+        *(row for row in before if row.incident_id not in replaced),
+        *(
+            _evidence_from_row(row, row.pk or -position, now)
+            for position, row in enumerate(proposed, 1)
+            if row.cancelled_at is None
+        ),
+    )
 
 
 def incident_forecast_impact(
@@ -274,7 +277,7 @@ def incident_forecast_impact(
 
 def incident_impact_for_write(
     plant: Plant,
-    proposed: PlantIncident,
+    proposed: Sequence[PlantIncident],
     now: datetime,
 ) -> ForecastUpdateImpact:
     if not plant_is_update_eligible(plant):
