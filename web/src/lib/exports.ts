@@ -106,6 +106,12 @@ function timeColumns<Row>(
     ];
 }
 
+// The stored sources the file reader names itself; a source named in an uploaded file stays as it is.
+const SOURCE_WORDS: Readonly<Record<string, ExportWord>> = {
+    meter: "uploaded",
+    operator: "manual",
+};
+
 type ProductionRow = {
     interval: Schemas["ProductionIntervalOutput"];
     value: Schemas["ProductionValueOutput"];
@@ -161,10 +167,13 @@ export function productionExport(
             ],
             [
                 "source",
-                ({ interval }) =>
-                    interval.observation
-                        ? interval.observation.source
-                        : word(productionSource(interval)),
+                ({ interval }) => {
+                    const stored = interval.observation?.source;
+                    if (stored === undefined)
+                        return word(productionSource(interval));
+                    const named = SOURCE_WORDS[stored];
+                    return named ? word(named) : stored;
+                },
             ],
         ],
         intervals.flatMap((interval) =>

@@ -303,6 +303,11 @@ export function PlantWorkspace({
                                     currentPlant.forecast_interval_minutes
                                 }
                                 basis={configuration?.measurement_basis}
+                                marketReadings={
+                                    currentPlant.market_code !== null &&
+                                    configuration?.measurement_basis ===
+                                        "net_export"
+                                }
                                 view={productionView}
                                 address={address}
                                 baseDay={base.date}

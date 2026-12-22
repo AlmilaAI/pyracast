@@ -194,6 +194,7 @@ function ImportStatus({
         case "refused": {
             const code = review.refusal_code;
             switch (code) {
+                case "no_times":
                 case "no_sensor_readings":
                 case "no_valid_rows":
                 case "no_unit_fits":
@@ -351,6 +352,7 @@ function ReviewImport({
             </dl>
             <FoundSensors sensors={sensors} />
             {job.sensors_only && <div>{t("sensors.saved")}</div>}
+            {!!review.samples?.length && <h4>{t("samples")}</h4>}
             {review.samples?.map((sample) => (
                 <div key={sample.start} className="import-sample">
                     <span>
@@ -878,9 +880,7 @@ export function ProductionImport({
                     </div>
                 )
             )}
-            {(reviewing || running) && (
-                <div className="notice">{t("editWarning")}</div>
-            )}
+            {running && <div className="notice">{t("editWarning")}</div>}
             {showUpload && (
                 <>
                     <button
@@ -914,9 +914,9 @@ export function ProductionImport({
     return (
         <>
             {topActive && importBlock}
-            {summary}
+            {!reviewing && summary}
             {!topActive && primaryUpload && importBlock}
-            {children}
+            {!reviewing && children}
             {(footerAction || inFooter) && (
                 <div className="production-footer">
                     {footerAction}

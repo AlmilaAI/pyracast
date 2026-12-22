@@ -293,9 +293,21 @@ test("the production file names its columns, saved statuses and sources in the r
     );
     expect(lines(file)).toEqual([
         ["Start", "End", "Actual (MWh)", "Status", "Source"],
-        ["2026-11-10 08:00", "2026-11-10 08:30", 0.5, "Normal", "meter"],
+        [
+            "2026-11-10 08:00",
+            "2026-11-10 08:30",
+            0.5,
+            "Normal",
+            "Uploaded file",
+        ],
         ["2026-11-10 09:00", "2026-11-10 09:30", 0.25, "Normal", "UEVM"],
-        ["2026-11-10 09:30", "2026-11-10 10:00", 0.125, "Normal", "Real-time"],
+        [
+            "2026-11-10 09:30",
+            "2026-11-10 10:00",
+            0.125,
+            "Normal",
+            "Provisional",
+        ],
     ]);
     const [header, , , last] = lines(file, "tr");
     expect(header).toEqual([
@@ -305,7 +317,7 @@ test("the production file names its columns, saved statuses and sources in the r
         "Durum",
         "Kaynak",
     ]);
-    expect(last?.slice(3)).toEqual(["Normal", "Gerçek zamanlı"]);
+    expect(last?.slice(3)).toEqual(["Normal", "Geçici"]);
 });
 
 test("an hour of half hours with different statuses is marked as mixed in both languages", () => {
@@ -332,12 +344,12 @@ test("an hour of half hours with different statuses is marked as mixed in both l
     expect(lines(file)[1]?.slice(2)).toEqual([
         0.75,
         "Different statuses",
-        "Entered",
+        "Typed in",
     ]);
     expect(lines(file, "tr")[1]?.slice(2)).toEqual([
         0.75,
         "Farklı durumlar",
-        "Girilen",
+        "Elle girilen",
     ]);
 });
 

@@ -130,21 +130,19 @@
         "next_day": "Sonraki gün",
         "loading_production_history": "Üretim yükleniyor…",
         "total": "Günlük toplam: {total} {unit}",
-        "missing_intervals": "{count, number} aralıkta değer yok",
+        "missing_intervals": "{count, number} değer eksik",
         "production_intervals": "Gerçekleşen üretim değerleri",
         "local_interval": "Saat",
         "production_mwh": "Gerçekleşen ({unit})",
-        "actions": "İşlemler",
         "missing": "—",
         "settlement": "UEVM",
         "provisional": "Geçici",
-        "manual": "Girilen",
+        "manual": "Elle girilen",
         "corrected": "Düzeltildi",
         "provider_original": "Sayaç: {value}",
         "other_basis": "{basis}: {value}",
         "other_basis_interval": "{basis}, {interval}: {value}",
         "save_implausible": "Yine de kaydet",
-        "edit": "Düzenle",
         "edit_interval": "{interval} aralığını düzenle",
         "edit_energy": "{interval} aralığında gerçekleşen üretim ({unit})",
         "edit_energy_basis": "{interval} aralığında gerçekleşen üretim ({unit}) — {basis}",
@@ -164,7 +162,7 @@
         "interval_day_left_unsaved": "Bu aralığın günü artık gösterilmiyor. Değeriniz kaydedilmedi.",
         "access_dropped": "{access, select, direct {Artık üretimi doğrudan düzenleyebilirsiniz; hazırladığınız değişiklik talebi silindi.} propose {Değişiklikler artık onay gerektiriyor; düzenlediğiniz değer kaydedilmedi.} other {Üretim artık burada değiştirilemiyor; hazırladığınız değişiklik silindi.}}",
         "attempted_energy": "{interval} aralığı için girdiğiniz değer ({unit})",
-        "unavailable": "Bu aralık düzenlenemiyor.",
+        "unavailable": "Bu değer düzenlenemiyor.",
         "none_available": "Bu gündeki hiçbir değer değiştirilemez. {reason}",
         "reasons": {
             "configuration_unavailable": "Bu santralin geçerli teknik bilgileri yok.",
@@ -197,7 +195,7 @@
         "incomplete_hour": "Eksik",
         "hour_outage": "Kesinti",
         "pending_short": "Bekliyor",
-        "staged_short": "{count} taslakta",
+        "not_sent": "Gönderilmedi",
         "remove_hour_entered": "{hour} için girilen {count} değerin tamamını kaldır",
         "remove_hour_halves": "{hour} için girilen 2 değeri birlikte kaldır",
         "confirm_remove_hour": "{hour} için {count} değeri kaldır",
@@ -209,12 +207,15 @@
         "group_applies_earlier_entered_interval": "{interval} için daha önce girilen değer geçerli olur: {value}.",
         "group_applies_multiple": "Şu değerler geçerli olur: {items}.",
         "group_applies_none": "Bu saat için değer kalmaz.",
-        "group_applies_none_interval": "{interval} için değer kalmaz."
+        "group_applies_none_interval": "{interval} için değer kalmaz.",
+        "uploaded": "Dosyadan",
+        "all_provisional": "Geçici üretim",
+        "enter_values": "Değerleri elle gir"
     },
     "ProductionImport": {
         "file": "reddedilen-satirlar",
         "choose": "Üretim dosyası yükle",
-        "hint": "CSV veya Excel (.xlsx), en fazla 7 MB.",
+        "hint": "Tarih, saat ve üretim içeren CSV veya Excel (.xlsx), en fazla 7 MB.",
         "old": "Eski .xls dosyaları desteklenmiyor. Dosyayı .xlsx veya CSV olarak kaydedip tekrar deneyin.",
         "unsupported": "Bir CSV veya Excel (.xlsx) dosyası seçin.",
         "large": "Bu dosya 7 MB'tan büyük. Daha küçük dosyalara bölüp tekrar deneyin.",
@@ -238,16 +239,16 @@
         "expired": "Yükleme 24 saat sonra sona erdi. Dosyayı yeniden yükleyin.",
         "heading": "Dosyayı incele",
         "facts": {
-            "interval": "Aralık",
+            "interval": "Her satır",
             "basis": "Ölçüm noktası",
             "file_unit": "Birim"
         },
         "column": "Üretim değerleri hangi sütunda?",
         "light_column": "Işık ölçümü hangi sütunda?",
         "sensors": {
-            "light": "Işık ölçümü de bulundu: {first} – {last}, doluluk %{percent}.",
-            "panel_temperature": "Panel sıcaklığı ölçümü de bulundu: {first} – {last}, doluluk %{percent}.",
-            "both": "Işık ve panel sıcaklığı ölçümü de bulundu: {first} – {last}, doluluk %{percent}.",
+            "light": "Işık ölçümü de bulundu: {first} – {last}{percent, select, 100 {} other {, dolu değerler: %{percent}}}.",
+            "panel_temperature": "Panel sıcaklığı ölçümü de bulundu: {first} – {last}{percent, select, 100 {} other {, dolu değerler: %{percent}}}.",
+            "both": "Işık ve panel sıcaklığı ölçümü de bulundu: {first} – {last}{percent, select, 100 {} other {, dolu değerler: %{percent}}}.",
             "saved": "Bu dosyadaki üretim zaten kayıtlı, değişmeyecek."
         },
         "edge": "Her satırdaki saat neyi gösteriyor?",
@@ -256,7 +257,7 @@
         "unit": "Üretim değerlerinin birimi nedir?",
         "sun_offset_warning": "Üretim saatleri yerel gün ışığından {minutes} dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin.",
         "timestamp_edge_sun_mismatch": "Gün ışığı saatleri diğer seçeneğe daha iyi uyuyor. Onaylamadan önce seçiminizi kontrol edin.",
-        "no_unit_fits": "Değerler kW, MW, kWh veya MWh birimlerinin hiçbirinde bu santralin kapasitesiyle uyuşmuyor. Dosyayı ve santral kapasitesini kontrol edin.",
+        "no_unit_fits": "Değerler kW, MW, kWh veya MWh birimlerinin hiçbirinde bu santralin kurulu gücüyle uyuşmuyor. Dosyayı ve kurulu gücü kontrol edin.",
         "zero_power_ceiling": "Bu santralin mevcut ölçüm noktası için izin verilen şebeke sınırı 0 olduğundan üretim geçmişi buraya yüklenemez. Santralin ölçüm noktasını veya şebeke sınırını kontrol edin.",
         "sun_offset_exceeded": "Üretim saatleri yerel gün ışığından {minutes} dakika sapıyor (örneğin santral saati yerine UTC kullanılmış olabilir). Saatleri düzeltip yeniden yükleyin.",
         "wrong_meter_basis": "Bu dosya {fileBasis} için, ancak santral {plantBasis} olarak ayarlı.",
@@ -265,13 +266,13 @@
         "no_sensor_readings": "Bu dosyadaki üretim daha önce yüklenmişti; dosyada ışık veya panel sıcaklığı ölçümü yok.",
         "no_valid_rows": "Bu dosyadan geçerli hiçbir değer yüklenemedi. Ayrıntılar için reddedilen satırları indirin.",
         "counts": {
-            "writable": "Yazılacak değerler",
+            "writable": "Yüklenecek değerler",
             "unchanged": "Zaten aynı",
             "displaced_typed": "Değişecek elle girilen değerler",
             "displaced_saved": "Değişecek kayıtlı değerler",
             "standing_still": "Santral dururken okunan değerler",
             "refused": "Reddedilen satırlar",
-            "gap_intervals": "Eksik aralıklar"
+            "gap_intervals": "Eksik değerler"
         },
         "findings": {
             "above_capacity": "Santralin üretebileceğinin üstünde; geçersiz sayılacak",
@@ -292,9 +293,9 @@
             "ambiguous_local_time": "Belirsiz yaz saati",
             "conflicting_duplicate": "Çakışan yinelenen zaman",
             "interval_not_ended": "Henüz bitmemiş aralık",
-            "uncovered_capacity_date": "Santral kapasitesi öncesi tarih",
+            "uncovered_capacity_date": "Kurulu güç kaydından önceki tarih",
             "below_zero": "Sıfırın altında",
-            "exceeds_capacity": "Santral kapasitesinin üstünde",
+            "exceeds_capacity": "Santralin kurulu gücünün üstünde",
             "partial_interval_overlap": "Kayıtlı saatle kısmen çakışıyor"
         },
         "actions": {
@@ -314,7 +315,7 @@
         "entries_changed": "Üretim değerleri değişti. Dosyayı yeniden yükleyin.",
         "failed": "Yükleme güncellenemedi. Tekrar deneyin.",
         "retry": "Tekrar dene",
-        "minutes": "{minutes} dk",
+        "minutes": "{minutes} dakika",
         "read_error": "Tarihleri ve sütun başlıklarını kontrol edip dosyayı yeniden yükleyin.",
         "file_limits": "Dosyayı daha küçük dosyalara bölüp tekrar deneyin.",
         "rows": "{count, number} değer",
@@ -322,7 +323,9 @@
         "editWarning": "Dosyanın kapsadığı dönemde bir değeri değiştirmek yüklemeyi durdurur.",
         "continues": "Sayfadan ayrılabilirsiniz; yükleme sürer.",
         "stopQuestion": "Yükleme durdurulsun mu?",
-        "stopEffect": "Kaydedilen günler kalır."
+        "stopEffect": "Kaydedilen günler kalır.",
+        "samples": "Örnekler: dosyadaki → kaydedilecek",
+        "no_times": "Bu dosyada tarih ve saat bulunamadı. Üretim dosyanızı seçtiğinizden emin olun."
     },
     "DataSource": {
         "forecast_time": "Tahmin saati",

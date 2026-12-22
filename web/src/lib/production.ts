@@ -14,7 +14,8 @@ export function qualityOf(value: string | null | undefined): Quality {
 type Interval = components["schemas"]["ProductionIntervalOutput"];
 export type RevertInterval = components["schemas"]["RevertIntervalOutput"];
 type RevertOutcomeValue = components["schemas"]["RevertOutcomeOutput"];
-export type ProductionSource = "settlement" | "provisional" | "manual";
+export type ProductionSource =
+    "settlement" | "provisional" | "manual" | "uploaded";
 
 type Bounds = Pick<Interval, "starts_at" | "ends_at">;
 const QUARTER_MS = 15 * 60_000;
@@ -146,8 +147,8 @@ export function revertOutcome(
 export function productionSource(
     row: Pick<Interval, "observation" | "effective">,
 ): ProductionSource {
-    if (row.observation != null || row.effective?.aggregated === true)
-        return "manual";
+    if (row.observation != null)
+        return row.observation.source === "operator" ? "manual" : "uploaded";
     if (row.effective?.source_kind === "settlement_injection")
         return "settlement";
     if (row.effective?.source_kind === "realtime_generation")

@@ -567,7 +567,7 @@ for (const width of [320, 390, 768, 1440]) {
                     table.locator(".production-value").first(),
                 ).toHaveText(/^0/);
                 await expect(
-                    page.getByText("1 interval without a value", {
+                    page.getByText("1 value missing", {
                         exact: true,
                     }),
                 ).toBeVisible();

@@ -111,7 +111,6 @@ export function ProposalDraft({
     const headingId = useId();
     const heldId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
-    const reasonRef = useRef<HTMLTextAreaElement>(null);
     const running = useRef(false);
     const { items, send, batchPreview } = draft;
     const count = items.length;
@@ -175,14 +174,8 @@ export function ProposalDraft({
             ? send.refusals.find((refusal) => refusal.key === item.key)
             : undefined;
     const reasonError =
-        send.status === "reason_missing"
-            ? t("reasonRequired")
-            : send.status === "failed"
-              ? send.fields.reason
-              : undefined;
-    useEffect(() => {
-        if (send.status === "reason_missing") reasonRef.current?.focus();
-    }, [send]);
+        send.status === "failed" ? send.fields.reason : undefined;
+    useEffect(() => heading.current?.focus(), []);
 
     const bodyOf = ({
         unit,
@@ -624,11 +617,9 @@ export function ProposalDraft({
                     void submit();
                 }}
             >
-                <ControlField label={t("reason")} error={reasonError}>
+                <ControlField label={t("optionalReason")} error={reasonError}>
                     {(describedBy) => (
                         <textarea
-                            ref={reasonRef}
-                            required
                             maxLength={500}
                             aria-describedby={describedBy}
                             aria-invalid={reasonError ? true : undefined}
