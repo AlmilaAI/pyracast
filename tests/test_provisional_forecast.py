@@ -13,18 +13,28 @@ from django.test.utils import CaptureQueriesContext
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecast_method.contract import DayDiagnostics, DayForecast, MethodInput, MethodOutput
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts import forecast_update_runtime
 from pyracast.method_forecasts import issue as issue_module
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
+from pyracast.method_forecasts.inputs import (
+    Prepared,
+    RecordedCall,
+    prepare_counterfactual_call,
+)
 from pyracast.method_forecasts.models import SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.models import (
     ForecastUpdateState,
+    ForecastUpdateStatus,
     MethodIssue,
     MethodIssueRefusal,
     MethodIssueVersion,
 )
-from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
+from pyracast.shared_correction.correction_file import (
+    DamagedCorrectionFileError,
+    SharedCorrection,
+)
 from tests.support.forecast_replay import (
     FIRST,
     SECOND,
@@ -51,9 +61,9 @@ def _on_short_record(row: MethodIssue, record_days: object) -> MethodIssue:
     )
 
 
-def _mark(answer: dict[str, Any]) -> tuple[bool, int | None]:
-    basis = answer["forecast_basis"]
-    return basis["provisional"], basis["record_days"]
+def _mark(answer: dict[str, Any]) -> int | None:
+    record_days: int | None = answer["provisional_record_days"]
+    return record_days
 
 
 def test_only_a_day_on_fewer_than_14_record_days_reads_as_provisional(
@@ -63,7 +73,7 @@ def test_only_a_day_on_fewer_than_14_record_days_reads_as_provisional(
     _on_short_record(series_reads.issue(1), 13)
     stored_again(series_reads.issue(2), diagnostics={"method": {"record_days": 9}})
 
-    expected = {0: (False, 14), 1: (True, 13), 2: (False, None)}
+    expected = {0: None, 1: 13, 2: None}
     saved = days_by_date(series_reads)
     for offset, mark in expected.items():
         assert _mark(series_reads.forecast(offset)) == mark
@@ -90,8 +100,38 @@ def test_damaged_diagnostics_drop_the_mark_and_keep_the_forecast(
     answer = series_reads.forecast(1)
 
     assert answer["result"]["energy_mwh"] > 0
-    assert _mark(answer) == (False, None)
+    assert _mark(answer) is None
     assert f"step=record_days record=method_issue:{row.pk} " in caplog.text
+
+
+def test_a_fault_in_the_plant_details_keeps_the_mark(series_reads: SeriesReads) -> None:
+    row = series_reads.issue(1)
+    assert row.payloads
+    row.payloads["60"]["configuration"]["dc_capacity_mw"] = 0
+    _on_short_record(row, 9)
+
+    for answer in (
+        series_reads.forecast(1),
+        days_by_date(series_reads)[local_day(1).isoformat()],
+    ):
+        assert answer["forecast_basis"] is None
+        assert _mark(answer) == 9
+
+
+def test_a_damaged_revision_is_named_in_the_log(
+    mixed_call: tuple[ReplayPlant, int],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    plant, state = mixed_call
+    monkeypatch.setattr(issue_module, "open_blend_v5", _short_record_method([], 8))
+    deliver_forecast_update(state, bypass_admission=True)
+    revision = MethodIssueVersion.objects.get(issue=plant.issue_on(FIRST))
+    stored_again(revision, diagnostics={})
+
+    assert _mark(_forecast(plant, FIRST)) is None
+
+    assert f"step=record_days record=method_issue_version:{revision.pk} " in caplog.text
 
 
 @pytest.mark.parametrize("outage", [False, True])
@@ -130,7 +170,7 @@ def test_the_mark_follows_workspace_access(series_reads: SeriesReads) -> None:
         role=WorkspaceRole.ADMIN,
     )
     series_reads.client.force_login(viewer)
-    assert _mark(series_reads.forecast(1)) == (True, 9)
+    assert _mark(series_reads.forecast(1)) == 9
 
     series_reads.client.force_login(outsider)
     for endpoint in ("forecast", "days", "performance"):
@@ -223,8 +263,8 @@ def test_a_late_outage_recomputes_each_day_by_its_own_version(
     issued = plant.issue_on(FIRST).payloads
     assert issued is not None
     assert first.payloads["60"]["energy_mwh"] == pytest.approx(issued["60"]["energy_mwh"] / 4)
-    assert _mark(_forecast(plant, FIRST, resolution_minutes="15")) == (True, 8)
-    assert _mark(_forecast(plant, SECOND)) == (False, None)
+    assert _mark(_forecast(plant, FIRST, resolution_minutes="15")) == 8
+    assert _mark(_forecast(plant, SECOND)) is None
 
 
 def test_a_revision_on_a_longer_record_loses_the_mark_its_first_issue_keeps(
@@ -235,48 +275,81 @@ def test_a_revision_on_a_longer_record_loses_the_mark_its_first_issue_keeps(
 
     deliver_forecast_update(state, bypass_admission=True)
 
-    assert _mark(_forecast(plant, FIRST)) == (False, 14)
-    assert _mark(_forecast(plant, FIRST, as_issued="true")) == (True, 9)
+    assert _mark(_forecast(plant, FIRST)) is None
+    assert _mark(_forecast(plant, FIRST, as_issued="true")) == 9
 
 
-@pytest.mark.parametrize(
-    ("failure", "reason", "detail"),
-    [
-        ("short_record", "insufficient_history", "short_meter_history"),
-        (DamagedCorrectionFileError("another fingerprint"), "method_error", "correction_file"),
-        (FileNotFoundError(), "method_error", "correction_file"),
-    ],
-)
-def test_a_day_its_version_cannot_recompute_keeps_the_stored_figures(
-    mixed_call: tuple[ReplayPlant, int],
-    monkeypatch: pytest.MonkeyPatch,
-    failure: str | Exception,
-    reason: str,
-    detail: str,
-) -> None:
-    plant, state = mixed_call
+def _refused_with_the_stored_figures(plant: ReplayPlant, state: int) -> tuple[str, str]:
     before = _forecast(plant, FIRST)
-
-    def unreadable(_inputs: MethodInput) -> MethodOutput:
-        assert isinstance(failure, Exception)
-        raise failure
-
-    monkeypatch.setattr(
-        issue_module,
-        "open_blend_v5",
-        unreadable
-        if isinstance(failure, Exception)
-        else _short_record_method([], 6, status_on={FIRST: "short_meter_history"}),
-    )
 
     deliver_forecast_update(state, bypass_admission=True)
 
     refusal = MethodIssueRefusal.objects.get(issue=plant.issue_on(FIRST))
-    assert (refusal.reason, refusal.detail) == (reason, detail)
     assert not MethodIssueVersion.objects.filter(plant=plant.plant).exists()
     after = _forecast(plant, FIRST)
     assert after["result"] == before["result"]
-    assert _mark(after) == (True, 9)
+    assert _mark(after) == 9
+    return refusal.reason, refusal.detail
+
+
+def test_an_outage_that_leaves_too_few_record_days_keeps_the_stored_figures(
+    mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant, state = mixed_call
+    method = _short_record_method([], 6, status_on={FIRST: "short_meter_history"})
+    monkeypatch.setattr(issue_module, "open_blend_v5", method)
+
+    assert _refused_with_the_stored_figures(plant, state) == (
+        "insufficient_history",
+        "short_meter_history",
+    )
+
+
+@pytest.mark.parametrize(
+    "fault", [DamagedCorrectionFileError("another fingerprint"), FileNotFoundError()]
+)
+def test_an_unreadable_correction_file_keeps_the_stored_figures(
+    mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch, fault: Exception
+) -> None:
+    plant, state = mixed_call
+
+    def unreadable() -> SharedCorrection:
+        raise fault
+
+    monkeypatch.setattr(forecast_update_runtime, "shared_correction", unreadable)
+
+    assert _refused_with_the_stored_figures(plant, state) == ("method_error", "correction_file")
+
+
+def test_a_day_outside_the_recorded_call_keeps_the_stored_figures(
+    mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant, state = mixed_call
+
+    def only_the_first_day(row: MethodIssue, **options: Any) -> tuple[RecordedCall, Prepared]:
+        call, prepared = prepare_counterfactual_call(row, **options)
+        return call, replace(prepared, inputs=replace(prepared.inputs, target_days=(FIRST,)))
+
+    monkeypatch.setattr(forecast_update_runtime, "prepare_counterfactual_call", only_the_first_day)
+    monkeypatch.setattr(issue_module, "open_blend_v5", _short_record_method([], 9))
+
+    assert _refused_with_the_stored_figures(plant, state) == ("method_error", "missing_day")
+
+
+def test_a_passing_fault_of_the_calculation_is_tried_again(
+    mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant, state = mixed_call
+
+    def timed_out(_inputs: MethodInput) -> MethodOutput:
+        raise TimeoutError
+
+    monkeypatch.setattr(issue_module, "open_blend_v5", timed_out)
+
+    deliver_forecast_update(state, bypass_admission=True)
+
+    assert ForecastUpdateState.objects.get(pk=state).status == ForecastUpdateStatus.RETRY
+    assert not MethodIssueRefusal.objects.filter(plant=plant.plant).exists()
 
 
 def test_the_morning_issues_no_forecast_from_a_short_record(

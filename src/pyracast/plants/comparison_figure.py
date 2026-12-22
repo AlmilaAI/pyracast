@@ -12,10 +12,9 @@ from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.method_outlook import (
     Issue,
-    forecast_record_days,
-    is_provisional,
     overlay_method_figure,
     past_method_issue,
+    provisional_record_days,
     retrospective_value,
 )
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
@@ -53,8 +52,7 @@ def comparison_figure(
     require_resolution(resolution_minutes)
     active_version = version if issue.origin == MethodIssueOrigin.LIVE else None
     committed_at = active_version.committed_at if active_version is not None else issue.issued_at
-    record_days = forecast_record_days(issue, active_version)
-    provisional_record_days = record_days if is_provisional(record_days) else None
+    few_record_days = provisional_record_days(issue, active_version)
     try:
         public_issue: Issue | None = None
         scenario: dict[str, Any] | None = None
@@ -100,7 +98,7 @@ def comparison_figure(
                 committed_at=committed_at,
                 has_outage_overlay=True,
                 has_unknown_outage=has_unknown,
-                provisional_record_days=provisional_record_days,
+                provisional_record_days=few_record_days,
             )
 
         total = day_total(result)
@@ -119,7 +117,7 @@ def comparison_figure(
         resolution_minutes=cast(int, result["resolution_minutes"]),
         forecast_version_id=None if active_version is None else active_version.pk,
         committed_at=committed_at,
-        provisional_record_days=provisional_record_days,
+        provisional_record_days=few_record_days,
     )
 
 

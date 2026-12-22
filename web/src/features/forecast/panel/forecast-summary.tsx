@@ -198,11 +198,9 @@ export function ForecastSummary({
                 }
                 productionFromFiles={productionFromFiles}
             />
-            {forecast.forecast_basis?.provisional && (
-                <ProvisionalForecastNotice
-                    recordDays={forecast.forecast_basis.record_days}
-                />
-            )}
+            <ProvisionalForecastNotice
+                recordDays={forecast.provisional_record_days}
+            />
             {version.time.kind === "warning" && (
                 <Notice warning>
                     {t(

@@ -30,6 +30,7 @@ ENVELOPE = {
     "plant_name",
     "forecast_basis",
     "assumed_state",
+    "provisional_record_days",
     "forecast_update",
     "forecast_reasons",
     "plant_id",
@@ -239,8 +240,6 @@ def test_the_estimate_exposes_only_its_public_figures(
         "simulated": True,
         "configuration_assumed": None,
         "latest_usable_production_day": None,
-        "provisional": False,
-        "record_days": None,
     }
     assert set(value["daylight"]) == DAYLIGHT
     assert all(set(window) == {"start", "end"} for window in value["daylight"]["windows"])

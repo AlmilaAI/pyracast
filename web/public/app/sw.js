@@ -1505,9 +1505,8 @@ function forecastDay(text, plant, day, format, language) {
     const latestStale =
         latestDay !== null && isLatestProductionStale(day.date, latestDay);
     const notes = [
-        day.forecast_basis?.provisional === true &&
-        Number.isSafeInteger(day.forecast_basis.record_days)
-            ? text.provisionalForecast(day.forecast_basis.record_days)
+        Number.isSafeInteger(day.provisional_record_days)
+            ? text.provisionalForecast(day.provisional_record_days)
             : "",
         day.stale_reason !== null ? text.forecastOverdue : "",
         latestStale

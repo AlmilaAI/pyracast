@@ -88,27 +88,23 @@ def issue_figure_source(
     )
 
 
-def forecast_record_days(
+def provisional_record_days(
     issue: MethodIssue, version: MethodIssueVersion | None = None
 ) -> int | None:
-    """Days of the plant's own production behind the shown figures, where the forecast method
-    can issue from a short record."""
+    """Days of the plant's own production behind the shown figures, while they are too few for
+    more than a provisional forecast."""
     if issue.version != ForecastSeries.OPEN_BLEND_V5:
         return None
-    diagnostics = issue.diagnostics if version is None else version.diagnostics
+    kind, shown = ("method_issue", issue) if version is None else ("method_issue_version", version)
     try:
-        with decoding("method_issue", issue.pk):
-            days = diagnostics["method"]["record_days"]
+        with decoding(kind, shown.pk):
+            days = shown.diagnostics["method"]["record_days"]
             if type(days) is not int or days < 0:
                 raise ValueError("A stored forecast needs a count of record days.")
-            return days
     except DamagedStoredDataError as damage:
         log_fault("plant", issue.plant_id, issue.target_date, "record_days", damage)
         return None
-
-
-def is_provisional(record_days: int | None) -> bool:
-    return record_days is not None and record_days < SETTLED_RECORD_DAYS
+    return days if days < SETTLED_RECORD_DAYS else None
 
 
 def display_changed(
@@ -337,6 +333,7 @@ def method_outlook(
         "selection": selection,
         "issue": public_issue,
         "outage_scenario": scenario,
+        "provisional_record_days": provisional_record_days(issue, None if as_issued else version),
     }
 
 

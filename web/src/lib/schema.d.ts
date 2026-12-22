@@ -1902,8 +1902,6 @@ export interface components {
             meter_days: number | null;
             simulated: boolean;
             configuration_assumed: boolean | null;
-            provisional: boolean;
-            record_days: number | null;
             /** Format: date */
             latest_usable_production_day?: string | null;
         };
@@ -1927,6 +1925,7 @@ export interface components {
             assumed_state: components["schemas"]["AssumedStateOutput"] | null;
             forecast_basis:
                 components["schemas"]["ForecastDayBasisOutput"] | null;
+            provisional_record_days?: number | null;
             /** Format: date-time */
             updated_at: string | null;
             daylight_windows?:
@@ -3213,6 +3212,7 @@ export interface components {
             forecast_basis:
                 components["schemas"]["ForecastDayBasisOutput"] | null;
             assumed_state?: components["schemas"]["AssumedStateOutput"] | null;
+            provisional_record_days?: number | null;
             forecast_update: components["schemas"]["ForecastUpdateOutput"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;

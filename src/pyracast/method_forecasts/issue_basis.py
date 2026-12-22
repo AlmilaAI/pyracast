@@ -21,7 +21,6 @@ from pyracast.plants.issued_forecasts import (
     Issued,
     capacity_rows_for_source,
 )
-from pyracast.plants.method_outlook import forecast_record_days, is_provisional
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
@@ -43,8 +42,6 @@ class ForecastBasis:
     meter_days: int | None
     simulated: bool
     configuration_assumed: bool | None
-    provisional: bool = False
-    record_days: int | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -121,7 +118,6 @@ def _basis_with_rows(
     days = method.get("meter_days") if isinstance(method, dict) else None
     simulated = issue.origin == MethodIssueOrigin.RETROSPECTIVE
     assumed = diagnostics.get("configuration_assumed")
-    record_days = forecast_record_days(issue, version)
     return (
         ForecastBasis(
             capacity,
@@ -133,8 +129,6 @@ def _basis_with_rows(
             days if isinstance(days, int) and not isinstance(days, bool) and days >= 0 else None,
             simulated,
             assumed if simulated and isinstance(assumed, bool) else None,
-            is_provisional(record_days),
-            record_days,
         ),
         rows,
     )

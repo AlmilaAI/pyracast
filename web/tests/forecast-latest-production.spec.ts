@@ -147,11 +147,9 @@ function basisPayload(
     {
         measurementBasis = "ac_generation",
         simulated = false,
-        recordDays = null,
     }: {
         measurementBasis?: "ac_generation" | "net_export";
         simulated?: boolean;
-        recordDays?: number | null;
     } = {},
 ) {
     return {
@@ -167,8 +165,6 @@ function basisPayload(
         meter_days: 150,
         simulated,
         configuration_assumed: simulated ? false : null,
-        provisional: recordDays !== null && recordDays < 14,
-        record_days: recordDays,
         latest_usable_production_day: latestUsableDay,
     };
 }
@@ -179,10 +175,10 @@ function forecastWithLatestProduction(
     {
         date = FORECAST_DATE,
         forecastUpdate,
-        recordDays,
+        provisionalRecordDays = null,
     }: {
         date?: string;
-        recordDays?: number;
+        provisionalRecordDays?: number | null;
         forecastUpdate?: {
             state: "none" | "updated" | "updating" | "failed";
             updated_at: string | null;
@@ -200,10 +196,8 @@ function forecastWithLatestProduction(
             issued_at: "2026-12-21T05:45:00Z",
         },
         forecast_reasons: [],
-        forecast_basis: basisPayload(latestUsableDay, {
-            measurementBasis,
-            recordDays,
-        }),
+        forecast_basis: basisPayload(latestUsableDay, { measurementBasis }),
+        provisional_record_days: provisionalRecordDays,
         ...(forecastUpdate ? { forecast_update: forecastUpdate } : {}),
         result: {
             complete: true,
@@ -286,7 +280,7 @@ async function openForecast(page: Page, date = FORECAST_DATE) {
 async function savedForecastHtml(
     language: "en" | "tr",
     latestUsableDay: string | null,
-    recordDays?: number,
+    provisionalRecordDays: number | null = null,
 ) {
     const database = savedDatabase({
         records: {
@@ -335,9 +329,8 @@ async function savedForecastHtml(
                     partial: false,
                     affected: null,
                     assumed_state: null,
-                    forecast_basis: basisPayload(latestUsableDay, {
-                        recordDays,
-                    }),
+                    forecast_basis: basisPayload(latestUsableDay),
+                    provisional_record_days: provisionalRecordDays,
                     rows: [
                         {
                             start: `${FORECAST_DATE}T08:00:00Z`,
@@ -757,7 +750,7 @@ for (const language of ["en", "tr"] as const) {
                         "2026-12-19",
                         "ac_generation",
                         {
-                            recordDays: asIssued ? 9 : 14,
+                            provisionalRecordDays: asIssued ? 9 : null,
                             forecastUpdate: {
                                 state: "updated",
                                 updated_at: "2026-12-21T07:30:00Z",
@@ -797,7 +790,7 @@ for (const language of ["en", "tr"] as const) {
         const provisional = await savedForecastHtml(language, null, 9);
         expect(provisional).toContain(provisionalText[language]);
 
-        const settled = await savedForecastHtml(language, null, 14);
+        const settled = await savedForecastHtml(language, null);
         expect(settled).not.toMatch(/Provisional forecast|Geçici tahmin/);
     });
 }

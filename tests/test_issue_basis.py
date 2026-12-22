@@ -50,8 +50,6 @@ def test_forecast_basis_uses_the_issue_window_after_corrections(series_reads: Se
             "measurement_basis": "net_export",
             "simulated": offset < 0,
             "configuration_assumed": True if offset < 0 else None,
-            "provisional": False,
-            "record_days": None,
             "history_from": window.start.astimezone(zone).date().isoformat(),
             "history_through": through.isoformat(),
             "meter_days": 23 if offset < 0 else None,

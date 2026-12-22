@@ -880,8 +880,6 @@ class ForecastBasisOutput(serializers.Serializer[dict[str, Any]]):
     meter_days = serializers.IntegerField(allow_null=True)
     simulated = serializers.BooleanField()
     configuration_assumed = serializers.BooleanField(allow_null=True)
-    provisional = serializers.BooleanField()
-    record_days = serializers.IntegerField(allow_null=True)
 
 
 class ForecastDayBasisOutput(ForecastBasisOutput):
@@ -1252,6 +1250,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     plant_name = serializers.CharField()
     forecast_basis = ForecastDayBasisOutput(allow_null=True)
     assumed_state = AssumedStateOutput(allow_null=True, default=None)
+    provisional_record_days = serializers.IntegerField(allow_null=True, default=None)
     forecast_update = ForecastUpdateOutput()
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()
@@ -1292,6 +1291,7 @@ class DayUnavailableReason(models.TextChoices):
 class ForecastDayOutput(ForecastEnvelope):
     assumed_state = AssumedStateOutput(allow_null=True)
     forecast_basis = ForecastDayBasisOutput(allow_null=True)
+    provisional_record_days = serializers.IntegerField(allow_null=True, default=None)
     updated_at = serializers.DateTimeField(allow_null=True)
     daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
     unavailable_reason = serializers.ChoiceField(

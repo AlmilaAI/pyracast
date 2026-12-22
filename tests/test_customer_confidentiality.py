@@ -99,7 +99,6 @@ CUSTOMER_FIELDS = {
     "history_through",
     "latest_usable_production_day",
     "provisional_record_days",
-    "record_days",
     "simulated",
     "configuration_assumed",
     "actor",

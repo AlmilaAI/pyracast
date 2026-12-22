@@ -9333,13 +9333,6 @@
                         "type": "boolean",
                         "nullable": true
                     },
-                    "provisional": {
-                        "type": "boolean"
-                    },
-                    "record_days": {
-                        "type": "integer",
-                        "nullable": true
-                    },
                     "latest_usable_production_day": {
                         "type": "string",
                         "format": "date",
@@ -9355,8 +9348,6 @@
                     "measurement_basis",
                     "meter_days",
                     "panel_capacity_mwp",
-                    "provisional",
-                    "record_days",
                     "simulated"
                 ]
             },
@@ -9409,6 +9400,10 @@
                                 "$ref": "#/components/schemas/ForecastDayBasisOutput"
                             }
                         ],
+                        "nullable": true
+                    },
+                    "provisional_record_days": {
+                        "type": "integer",
                         "nullable": true
                     },
                     "updated_at": {
@@ -12411,6 +12406,10 @@
                                 "$ref": "#/components/schemas/AssumedStateOutput"
                             }
                         ],
+                        "nullable": true
+                    },
+                    "provisional_record_days": {
+                        "type": "integer",
                         "nullable": true
                     },
                     "forecast_update": {

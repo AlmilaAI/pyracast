@@ -651,28 +651,6 @@ def test_basis_details_are_omitted_from_mail_and_workbook(
         assert "measured day" not in text
 
 
-def test_the_record_behind_a_forecast_leaves_the_mail_as_it_was() -> None:
-    before, after = context(payload()), context(payload())
-    for source, record in ((before, {}), (after, {"provisional": False, "record_days": 20})):
-        for day in cast(list[dict[str, object]], source["days"]):
-            day["forecast_basis"] = {
-                "panel_capacity_mwp": 90,
-                "limit_mw": None,
-                "limit_kind": None,
-                "measurement_basis": "ac_generation",
-                "history_from": None,
-                "history_through": None,
-                "meter_days": None,
-                "simulated": False,
-                "configuration_assumed": None,
-                **record,
-            }
-    old, new = rendered(before), rendered(after)
-    for part in ("subject", "body", "html"):
-        assert new[part] == old[part]
-    assert workbook_text(new) == workbook_text(old)
-
-
 def test_present_report_defaults_legacy_frozen_context_to_60_minutes() -> None:
     legacy = context(payload())
     assert "resolution_minutes" not in legacy
