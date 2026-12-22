@@ -18,6 +18,8 @@ PRICES_FINAL = time(14, 2)
 # Prices wait until the plan and meter collection due at 09:00 has ended.
 PRICE_HOURS = (time(9), time(20))
 PRICE_ALARM = time(15)
+# From 2027 the market may publish up to 1 h 45 min late (docs/MARKET.md).
+PRICE_SLIP_END = time(15, 45)
 PLAN_DEADLINE = time(15, 30)
 
 

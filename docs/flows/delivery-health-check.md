@@ -64,3 +64,5 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   informational count until reopening. Valid publication gaps alone never trigger an alarm.
 - Delayed and interrupted checks count public work once per requirement. A night's read is overdue only when
   the market account started no request within the lag or the queue no longer fits before the night ends.
+- `missing_market_prices` alarms from 15:00 when reads fail or stop; when only tomorrow is missing, from the
+  first read after 15:45, the latest publication.

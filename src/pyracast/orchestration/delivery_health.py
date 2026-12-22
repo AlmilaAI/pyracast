@@ -52,7 +52,6 @@ from pyracast.incidents.detection_state import OutageReferenceUnresolvedReason
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
-from pyracast.metering.market_calendar import PRICE_ALARM, newest_priced_day
 from pyracast.metering.market_prices import missing_price_condition
 from pyracast.metering.market_priority import watched_price_feeds
 from pyracast.metering.meter_periods import unresolved_contradictions
@@ -463,9 +462,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "missing_market_prices",
         "market_prices",
-        lambda w: missing_price_condition(
-            newest_priced_day(w.now, PRICE_ALARM), watched_since=w.cutoff
-        ),
+        lambda w: missing_price_condition(w.now, watched_since=w.cutoff),
     ),
     Check(
         "official_schedule_incidents",

@@ -16,7 +16,12 @@ from pyracast.background.failures import log_failure
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasError, EpiasPrice, kgup_day_bounds
 from pyracast.metering import market_admission
 from pyracast.metering.client import get_epias_client
-from pyracast.metering.market_calendar import PRICES_FINAL, newest_priced_day
+from pyracast.metering.market_calendar import (
+    PRICE_ALARM,
+    PRICE_SLIP_END,
+    PRICES_FINAL,
+    newest_priced_day,
+)
 from pyracast.metering.market_price_models import MarketPrice, MarketPriceFeed, PriceSeries
 from pyracast.metering.market_priority import (
     PRICE,
@@ -25,6 +30,7 @@ from pyracast.metering.market_priority import (
     due_price_feeds,
     price_hours_open,
 )
+from pyracast.metering.models import MarketAccount
 
 DAY = timedelta(days=1)
 RETRY = timedelta(minutes=5)
@@ -48,7 +54,32 @@ def day_ahead_prices(day: date, *, known_at: datetime | None = None) -> tuple[Ma
     return tuple(rows.order_by("starts_at", "-publication").distinct("starts_at"))
 
 
-def missing_price_condition(expected: date, *, watched_since: datetime) -> Q:
+def missing_price_condition(now: datetime, *, watched_since: datetime) -> Q:
+    expected = newest_priced_day(now, PRICE_ALARM)
+    return _missing_through(expected, watched_since) & (
+        ~_only_unpublished(expected, now, overdue_before=watched_since)
+        | _missing_through(expected - DAY, watched_since)
+    )
+
+
+def _only_unpublished(day: date, now: datetime, *, overdue_before: datetime) -> Q:
+    """Feeds whose last read was answered while the market could still publish `day` late.
+
+    A feed keeps only the time of its next read: RETRY after an answer without the day, later
+    after a refusal, past when reads do not run. The account keeps a failed call until one
+    succeeds.
+    """
+    slip_ends = datetime.combine(day - DAY, PRICE_SLIP_END, TIMEZONE)
+    failed = MarketAccount.objects.exclude(last_call="")
+    return Q(
+        ~Exists(failed),
+        available_at__gte=overdue_before,
+        available_at__lte=now + RETRY,
+        available_at__lt=slip_ends + RETRY,
+    )
+
+
+def _missing_through(expected: date, watched_since: datetime) -> Q:
     """Feeds with a gap before `expected`, or without that day though watched for long enough."""
     prices = MarketPrice.objects.filter(series=OuterRef("series"))
     following = MarketPrice.objects.filter(

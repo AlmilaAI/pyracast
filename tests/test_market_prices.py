@@ -468,6 +468,66 @@ def test_a_first_day_whose_prices_never_arrive_is_reported_before_plans_close() 
     assert missing_prices(at("15:04")) == 1
 
 
+def regular_reads(market: Market, first: str, last: str) -> None:
+    """One read in the first cycle after each wait of five minutes."""
+    moment = at(first)
+    while moment <= at(last):
+        assert market.visit(moment) is True
+        moment += timedelta(minutes=5, seconds=30)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_prices_the_market_publishes_late_raise_no_alarm_while_reads_are_answered() -> None:
+    market = Market(published_through=TODAY)
+    regular_reads(market, "14:02", "14:57")
+    assert missing_prices(at("15:00")) == 0
+    regular_reads(market, "15:02:30", "15:41")
+    # The market may publish until 15:45, so one more read decides.
+    assert missing_prices(at("15:46")) == 0
+    assert market.visit(at("15:46:30")) is True
+    assert missing_prices(at("15:48")) == 1
+
+    market.published_through = TOMORROW
+    assert market.visit(at("15:52")) is True
+    assert missing_prices(at("15:53")) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_late_publication_never_hides_a_missing_day_before_it() -> None:
+    market = Market(published_through=TODAY)
+    regular_reads(market, "14:02", "14:57")
+    MarketPrice.objects.filter(starts_at__gte=at("00:00")).delete()
+
+    assert missing_prices(at("15:00")) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.parametrize("status", [400, 429, 503])
+def test_missing_prices_are_reported_at_15_00_when_the_last_read_failed(status: int) -> None:
+    market = Market(published_through=TODAY)
+    regular_reads(market, "14:02", "14:51:30")
+    market.refusal = httpx.Response(status, headers={"Retry-After": "120"})
+    assert market.visit(at("14:57")) is False
+    assert missing_prices(at("15:00")) == 1
+
+    market.refusal = None
+    market.published_through = TOMORROW
+    assert market.visit(at("15:58")) is True
+    assert missing_prices(at("15:59")) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_missing_prices_are_reported_when_answered_reads_stop() -> None:
+    market = Market(published_through=TODAY)
+    regular_reads(market, "14:02", "15:08")
+    assert missing_prices(at("15:10")) == 0
+    assert missing_prices(at("15:19")) == 1
+
+
 def read(
     payload: dict[str, Any],
     first: date = TODAY,
