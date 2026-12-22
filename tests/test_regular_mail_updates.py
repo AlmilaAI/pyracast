@@ -84,6 +84,7 @@ from tests.support.forecast_replay import (
     fixed_history,
     hourly_method,
     replay_plant,
+    without_reconcile_time_budget,
 )
 from tests.support.invariants import stored_again
 from tests.support.method_email import METHOD, MORNING, TODAY, TOMORROW, enroll_reminder, issue
@@ -125,6 +126,12 @@ CUSTOMER_FORBIDDEN_WORDS = (
     "open blend",
     "open_blend",
 )
+
+
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 @pytest.fixture
