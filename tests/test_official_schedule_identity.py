@@ -718,6 +718,13 @@ def _client_for(read: SeriesReads, viewer: User, role: str) -> Client:
     return client
 
 
+def _measures(content: bytes) -> set[float]:
+    """The answer's fractional numbers: energies and costs, never identifiers."""
+    measures: set[float] = set()
+    json.loads(content, parse_float=lambda text: measures.add(float(text)))
+    return measures
+
+
 def _workbook_contains_number(content: bytes, target: float) -> bool:
     workbook = load_workbook(BytesIO(content))
     try:
@@ -1892,8 +1899,9 @@ def test_contradicted_manual_link_hides_official_plan_and_never_falls_back_to_co
     [day] = body["days"]
     assert day["plan_state"] in ("none", "missing")
     assert all(row["planned_energy_mwh"] is None for row in day["hours"])
-    assert "41" not in str(body)
-    assert "29" not in str(body)
+    measures = _measures(answer.content)
+    assert 8.0 in measures
+    assert measures.isdisjoint({29.0, 41.0})
 
     export = client.get(read.path("performance/export"), dates, headers=headers)
     assert export.status_code == 200, export.content
