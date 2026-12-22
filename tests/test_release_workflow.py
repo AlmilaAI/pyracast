@@ -880,6 +880,51 @@ PACKAGE_REPAIR = "noninteractive dpkg --configure -a"
 STALLED_DEPENDENCIES = [f"90 {DEPENDENCIES}", PACKAGE_REPAIR]
 
 
+def _install_chromium(
+    tmp_path: Path, statuses: list[int], locked_repairs: int = 0
+) -> tuple[int, list[str]]:
+    fakes = tmp_path / "bin"
+    fakes.mkdir()
+    log = tmp_path / "calls.log"
+    answers = tmp_path / "statuses"
+    answers.write_text("".join(f"{status}\n" for status in statuses), encoding="utf-8")
+    _write_fake_tool(fakes, "sudo", 'exec "$@"')
+    _write_fake_tool(fakes, "node", "exit 1")
+    _write_fake_tool(
+        fakes,
+        "dpkg",
+        'echo "$DEBIAN_FRONTEND dpkg $*" >> "$LOG_FILE"\n'
+        '[[ $(grep -c "dpkg --configure" "$LOG_FILE") -gt $LOCKED_REPAIRS ]] || exit 2\n'
+        "exit 1",
+    )
+    _write_fake_tool(fakes, "sleep", 'echo "sleep $*" >> "$LOG_FILE"')
+    _write_fake_tool(
+        fakes,
+        "timeout",
+        "[[ $3 == */node && $4 == node_modules/.bin/playwright ]]\n"
+        'echo "$2 ${*:5}" >> "$LOG_FILE"\n'
+        'status=$(head -n 1 "$STATUSES")\n'
+        'sed -i 1d "$STATUSES"\n'
+        'exit "$status"',
+    )
+    bash = shutil.which("bash")
+    assert bash is not None
+
+    outcome = run_command(
+        [bash, str(ROOT / ".github" / "scripts" / "install_chromium.sh")],
+        tmp_path,
+        {
+            "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+            "LOG_FILE": str(log),
+            "STATUSES": str(answers),
+            "LOCKED_REPAIRS": str(locked_repairs),
+        },
+        capture=True,
+    )
+
+    return outcome.returncode, log.read_text(encoding="utf-8").splitlines()
+
+
 @pytest.mark.parametrize(
     ("statuses", "calls", "expected_status"),
     [
@@ -909,39 +954,26 @@ STALLED_DEPENDENCIES = [f"90 {DEPENDENCIES}", PACKAGE_REPAIR]
 def test_a_stalled_chromium_installation_is_repeated_and_a_failed_one_is_not(
     tmp_path: Path, statuses: list[int], calls: list[str], expected_status: int
 ) -> None:
-    fakes = tmp_path / "bin"
-    fakes.mkdir()
-    log = tmp_path / "calls.log"
-    answers = tmp_path / "statuses"
-    answers.write_text("".join(f"{status}\n" for status in statuses), encoding="utf-8")
-    _write_fake_tool(fakes, "sudo", 'exec "$@"')
-    _write_fake_tool(fakes, "node", "exit 1")
-    _write_fake_tool(fakes, "dpkg", 'echo "$DEBIAN_FRONTEND dpkg $*" >> "$LOG_FILE"\nexit 1')
-    _write_fake_tool(
-        fakes,
-        "timeout",
-        "[[ $3 == */node && $4 == node_modules/.bin/playwright ]]\n"
-        'echo "$2 ${*:5}" >> "$LOG_FILE"\n'
-        'status=$(head -n 1 "$STATUSES")\n'
-        'sed -i 1d "$STATUSES"\n'
-        'exit "$status"',
-    )
-    bash = shutil.which("bash")
-    assert bash is not None
+    assert _install_chromium(tmp_path, statuses) == (expected_status, calls)
 
-    outcome = run_command(
-        [bash, str(ROOT / ".github" / "scripts" / "install_chromium.sh")],
-        tmp_path,
-        {
-            "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
-            "LOG_FILE": str(log),
-            "STATUSES": str(answers),
-        },
-        capture=True,
-    )
 
-    assert outcome.returncode == expected_status
-    assert log.read_text(encoding="utf-8").splitlines() == calls
+@pytest.mark.parametrize(
+    ("locked_repairs", "repairs"),
+    [
+        pytest.param(2, 3, id="released"),
+        pytest.param(100, 60, id="never released"),
+    ],
+)
+def test_a_package_repair_waits_for_the_lock_of_the_stopped_attempt(
+    tmp_path: Path, locked_repairs: int, repairs: int
+) -> None:
+    waits = min(locked_repairs, repairs)
+    repair_calls = [PACKAGE_REPAIR, "sleep 1"] * waits + [PACKAGE_REPAIR] * (repairs - waits)
+
+    assert _install_chromium(tmp_path, [124, 0, 0], locked_repairs) == (
+        0,
+        [f"90 {DEPENDENCIES}", *repair_calls, f"90 {DEPENDENCIES}", f"90 {BROWSER}"],
+    )
 
 
 def test_browser_scenarios_run_as_a_standalone_suite_with_their_own_traces() -> None:
