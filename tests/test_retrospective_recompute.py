@@ -488,7 +488,7 @@ def test_late_delivery_waits_for_the_locked_estimate_and_cannot_commit(site: Mor
     "reason", ["too_few_members", "invalid_evidence", "attempts_exhausted", "method_error"]
 )
 def test_refusals_retain_the_estimate_until_inputs_change(
-    site: Morning, reason: str, caplog: pytest.LogCaptureFixture
+    site: Morning, settings: LazySettings, reason: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     stale(site)
     damaged_revision: IncidentRevision | None = None
@@ -500,7 +500,7 @@ def test_refusals_retain_the_estimate_until_inputs_change(
     elif reason == "too_few_members":
         fake_version(site.monkeypatch, status="too_few_members")
     elif reason == "method_error":
-        site.monkeypatch.setattr("django.conf.settings.PYRACAST_OPENMETEO_API_KEY", "")
+        settings.PYRACAST_OPENMETEO_API_KEY = ""
     else:
 
         def unavailable(*args: object) -> None:
