@@ -647,8 +647,8 @@ export function ProductionImport({
     const { active, latest } = reading.data ?? {};
     const job = active ?? (String(latest?.id) === hidden ? null : latest);
     const reviewing = job?.status === "review";
-    // A value being typed stays in view beside the review.
-    const dayShown = !reviewing || editing;
+    // A value being typed stays in view, and so does the day for a reader who cannot answer the review.
+    const dayShown = !reviewing || editing || !write;
     const previous = useRef<number | null>(null);
     const changed = useEffectEvent(onChanged);
     const reload = useEffectEvent(() => reading.retry());
