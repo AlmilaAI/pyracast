@@ -748,11 +748,12 @@ def test_main_and_ci_scan_with_the_same_configuration_and_producer_names() -> No
     assert scan["with"]["args"] == f"-Dsonar.branch.name=main -Dsonar.scm.revision={SOURCE_SHA}"
     validate = step(main, "Validate Sonar configuration")
     ci_validate = step(ci["sonar"], validate["name"])
-    assert (
-        ci["sonar"]["steps"].index(ci_validate)
-        < ci["sonar"]["steps"].index(ci_scan_first)
-        < ci["sonar"]["steps"].index(ci_scan_retry)
-    )
+    ci_first, *ci_rest = ci["sonar"]["steps"]
+    assert ci_first == ci_validate
+    assert [candidate for candidate in ci_rest if "SONAR_TOKEN" in str(candidate)] == [
+        ci_scan_first,
+        ci_scan_retry,
+    ]
     assert validate["run"] == ci_validate["run"]
     assert "scripts/" not in validate["run"]
     assert validate["env"] == ci_validate["env"] == scan["env"]

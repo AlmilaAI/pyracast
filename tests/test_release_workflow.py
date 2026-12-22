@@ -3387,8 +3387,8 @@ def sonar_scan_rule_problems(job: dict[str, Any]) -> list[str]:
         problems.append("earlier sonar step allows failure")
     if any(str(candidate.get("uses", "")).startswith("SonarSource/") for candidate in prior):
         problems.append("unexpected scan step outside the retry pair")
-    if prior[-1].get("name") != "Validate Sonar configuration":
-        problems.append("scan tries do not immediately follow Sonar configuration validation")
+    if prior[0].get("name") != "Validate Sonar configuration":
+        problems.append("sonar job runs a step before it checks its configuration")
     if not str(first.get("uses", "")).startswith("SonarSource/sonarqube-scan-action@"):
         problems.append("first scan is not SonarSource/sonarqube-scan-action")
     if first.get("id") != "scan_first" or first.get("if") != SONAR_SCAN_CONDITION:
@@ -3509,8 +3509,13 @@ def test_the_sonar_job_retries_the_scan_once_and_passes_only_after_a_scan_succee
         ),
         pytest.param(
             lambda job: job["steps"].append({"name": "Trailing step", "run": "true"}),
-            "scan tries do not immediately follow Sonar configuration validation",
+            "unexpected scan step outside the retry pair",
             id="trailing step after retry scan",
+        ),
+        pytest.param(
+            lambda job: job["steps"].insert(1, job["steps"].pop(0)),
+            "sonar job runs a step before it checks its configuration",
+            id="checkout before the configuration check",
         ),
         pytest.param(
             lambda job: job.update({"timeout-minutes": 14}),
@@ -3541,8 +3546,7 @@ def test_a_merge_queue_run_analyses_its_queue_commit_as_its_pull_request_into_ma
     assert queued["if"] == "github.event_name == 'merge_group'"
     assert queued["run"] == "python3 -m scripts.merge_queue"
     assert "${{" not in queued["run"]
-    validate = step(sonar, "Validate Sonar configuration")
-    assert sonar["steps"].index(queued) < sonar["steps"].index(validate)
+    assert sonar["steps"].index(queued) < sonar["steps"].index(first_scan)
     assert first_scan["with"] == retry_scan["with"] == {"args": QUEUED_PULL_REQUEST_ARGS}
     assert "sonar.branch.name" not in (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
 
