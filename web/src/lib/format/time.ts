@@ -355,16 +355,31 @@ function offsetAt(at: number, timeZone: string): number {
     return stamp ? Date.parse(`${stamp.slice(0, 19)}Z`) - at : Number.NaN;
 }
 
+// Every instant at which the plant's clock shows this time: none in a skipped hour, two in a repeated one.
+function instantsAt(shown: string, timeZone: string): number[] {
+    const wall = Date.parse(`${shown}:00Z`);
+    if (!Number.isFinite(wall)) return [];
+    const candidates = [wall - DAY_MS, wall, wall + DAY_MS]
+        .map((probe) => wall - offsetAt(probe, timeZone))
+        .filter((candidate) => toPlantInput(candidate, timeZone) === shown);
+    return [...new Set(candidates)].sort((a, b) => a - b);
+}
+
 // The instant of a plant wall-clock input: null for a time the zone skips; a repeated hour gives its first occurrence.
 export function fromPlantInput(value: string, timeZone: string): string | null {
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return null;
-    const wall = Date.parse(`${value}:00Z`);
-    if (!Number.isFinite(wall)) return null;
-    const [first] = [wall - DAY_MS, wall, wall + DAY_MS]
-        .map((probe) => wall - offsetAt(probe, timeZone))
-        .filter((candidate) => toPlantInput(candidate, timeZone) === value)
-        .sort((a, b) => a - b);
+    const [first] = instantsAt(value, timeZone);
     return first === undefined ? null : new Date(first).toISOString();
+}
+
+export function plantMoment(value: Instant, timeZone: string) {
+    const stamp = plantTimestamp(value, timeZone);
+    if (!stamp) return null;
+    return {
+        wall: stamp.slice(0, 19),
+        offset: stamp.slice(19),
+        repeated: instantsAt(stamp.slice(0, 16), timeZone).length > 1,
+    };
 }
 
 // The instant a plant day starts: its first wall-clock minute, which a zone that skips midnight moves forward.

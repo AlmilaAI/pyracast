@@ -10,7 +10,7 @@ export function DecisionTarget({
     region: number;
 }) {
     const { tenant } = useWorkspace();
-    const t = useTranslations("CsvFile.columns");
+    const t = useTranslations("ExportFile.columns");
     return (
         <p style={{ overflowWrap: "anywhere" }}>
             {t("workspace")}:{" "}

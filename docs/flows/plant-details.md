@@ -68,10 +68,9 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   carry `display_units` (`hourly_step`, `hourly_decimals`). Open editors bind unit and decimals and guard
   ambiguous thousands separators.
 - Interval displays, mails and Excel exports use fixed `hourly_decimals`; totals use fixed `summary_decimals`
-  (summed unrounded and rounded once, so totals may differ from shown rows without note). CSV omits trailing
-  zeros: forecast energy uses `hourly_decimals`, 15-minute mean power uses `summary_decimals` (hourly/fallback
-  power stay full precision), and production uses storage scale (3 kWh, 6 MWh decimals). All surfaces round half
-  away from zero from shifted decimal text.
+  (summed unrounded and rounded once, so totals may differ from shown rows without note). Browser downloads
+  show 15-minute mean power with `summary_decimals`, omit it for whole hours, and show recorded capacities as
+  entered. All surfaces round half away from zero from shifted decimal text.
 
 ## Location
 - Service continues during a proposed move; approval moves the site and requires renewed review. Never-approved

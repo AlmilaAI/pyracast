@@ -203,10 +203,10 @@ test("an irradiance address opens generation and a date change drops the view", 
         )
         .toBe(0);
     const downloaded = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download CSV" }).click();
+    await page.getByRole("button", { name: "Download Excel" }).click();
     expect
         .soft((await downloaded).suggestedFilename())
-        .toMatch(/-generation\.csv$/);
+        .toMatch(/-generation\.xlsx$/);
     await date.fill("2026-11-10");
     await expect(page).toHaveURL(/date=2026-11-10/);
     expect(new URL(page.url()).searchParams.has("view")).toBe(false);

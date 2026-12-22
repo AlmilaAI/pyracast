@@ -3,7 +3,6 @@ import type { Request } from "@playwright/test";
 import { test, expect, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readFile } from "node:fs/promises";
-import Papa from "papaparse";
 import {
     answer,
     defaultDisplayUnits,
@@ -18,6 +17,7 @@ import {
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
 import { comparisonHour } from "./support/forecast-series";
+import { downloadedRecords } from "./support/workbook";
 
 test("mock contract: signs in with CSRF, selects region, and signs out", async ({
     page,
@@ -592,7 +592,7 @@ test("a forecast recovers from a read failure through an empty day", async ({
     ).toBeVisible();
 });
 
-test("forecast crops edge zeros, retains gaps and downloads the full safe CSV", async ({
+test("forecast crops edge zeros, retains gaps and downloads the full day", async ({
     page,
 }) => {
     await mockApi(page);
@@ -629,39 +629,21 @@ test("forecast crops edge zeros, retains gaps and downloads the full safe CSV", 
     await expect(page.locator(".chart-column.missing")).toHaveCount(1);
     const download = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const bytes = await readFile(await (await download).path());
-    expect([...bytes.subarray(0, 3)]).toEqual([239, 187, 191]);
-    const csv = bytes.toString("utf8");
-    const parsed = Papa.parse<Record<string, string>>(csv, {
-        header: true,
-        skipEmptyLines: true,
-    });
-    expect(parsed.errors).toEqual([]);
-    expect(parsed.data.map((row) => row["Forecast (MWh)"])).toEqual([
-        "0",
-        "12.346",
-        "",
-        "5",
-        "0",
+    const records = await downloadedRecords(await download);
+    expect(records.map((row) => row["Forecast (MWh)"])).toEqual([
+        0,
+        12.346,
+        null,
+        5,
+        0,
     ]);
-    expect(parsed.data[0]).toEqual({
-        Workspace: "Sunfield Energy (#1)",
-        Plant: "East array (#11)",
-        Start: "2026-01-01T06:00:00+03:00",
-        End: "2026-01-01T07:00:00+03:00",
-        "Forecast (MWh)": "0",
-        "Average power (MW)": "0",
-        "Panel capacity (MWp)": "",
-        "Power limit (MW)": "",
-        "Limit basis": "",
-        "Meter point": "",
-        "History from": "",
-        "History through": "",
-        "Measured history days": "",
+    expect(records[0]).toEqual({
+        Start: "2026-01-01 06:00",
+        End: "2026-01-01 07:00",
+        "Forecast (MWh)": 0,
     });
-    expect(csv).not.toContain("SUM(");
 });
 
 test("all-zero forecasts keep known zero values visible", async ({ page }) => {

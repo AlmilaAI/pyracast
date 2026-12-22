@@ -163,7 +163,6 @@
             "unsupported_interval": "Only whole 15-minute, half-hour or hourly intervals can be changed.",
             "workspace_readonly": "Your role can view production but not change it."
         },
-        "download_csv": "Download CSV",
         "meter_update_failed": "The latest meter readings could not be fetched.",
         "update_failed": "Production readings couldn't be updated.",
         "no_values": "No production values for this day.",
@@ -299,7 +298,8 @@
         "automatic": "Automatic",
         "best": "Best forecast"
     },
-    "CsvDownload": {
-        "download_csv": "Download CSV"
+    "ExportDownload": {
+        "download": "Download Excel",
+        "failed": "Excel download failed. Reload the page and try again."
     }
 }
