@@ -1,7 +1,13 @@
 "use client";
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+    useCallback,
+    useEffect,
+    useEffectEvent,
+    useRef,
+    useState,
+} from "react";
 import type { Plant, PlantScope } from "@/lib/api";
 import { DisplayError, UnconfirmedError } from "@/lib/api/errors";
 import { useApiList } from "@/lib/api/query";
@@ -9,7 +15,7 @@ import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget, sectionUnavailable } from "@/lib/on-demand";
-import { isCheckedLoss, isPartial } from "@/lib/outages";
+import { isCheckedLoss, isPartial, STOP_HOURS_FRAGMENT } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
@@ -30,6 +36,7 @@ import {
     type OutageEvent,
     type OutageRow,
     type OutageTarget,
+    type Period,
     type Workflow,
 } from "./outage/model";
 import { staleVersion } from "./outage/change";
@@ -354,6 +361,20 @@ export function Outages({
         dismissConfirm();
         apply({ type: "open", target, live });
     }
+    const stopHours =
+        (direct || propose) && derived.create && derived.acts
+            ? offer?.zero_price_hours?.periods
+            : undefined;
+    const answering = useRef(false);
+    const openStopHours = useEffectEvent((periods: Period[]) => {
+        if (answering.current || window.location.hash !== STOP_HOURS_FRAGMENT)
+            return;
+        answering.current = true;
+        open({ kind: "create", planned: true, stopHours: periods });
+    });
+    useEffect(() => {
+        if (stopHours) openStopHours(stopHours);
+    }, [stopHours]);
     function closeWorkflow() {
         dismissConfirm();
         apply({ type: "close" });
@@ -478,6 +499,11 @@ export function Outages({
                         editing.kind === "create"
                             ? !!editing.planned
                             : editing.outage.status === "planned"
+                    }
+                    stopHours={
+                        editing.kind === "create"
+                            ? editing.stopHours
+                            : undefined
                     }
                     stale={editing.stale}
                     timezone={timezone}

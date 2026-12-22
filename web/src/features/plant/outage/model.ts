@@ -10,7 +10,7 @@ export type OutageChange =
     | {
           action: "create";
           values: OutageInput;
-          further?: { starts_at: string; ends_at: string }[];
+          further?: Period[];
           reason: string;
       }
     | { action: "update"; outage: Outage; values: OutageInput; reason: string }
@@ -47,8 +47,10 @@ type Phase =
     | { status: "saved" }
     | { status: "held"; hold: Hold };
 
+export type Period = components["schemas"]["PeriodInput"];
+
 export type OutageTarget =
-    | { kind: "create"; planned?: boolean }
+    | { kind: "create"; planned?: boolean; stopHours?: Period[] }
     | { kind: "update" | "resolve" | "cancel"; outage: Outage };
 
 // `outage` is the version the workflow sends against; `form` counts restarts of its form after a discarded stale change.

@@ -1,5 +1,7 @@
 {
     "Forecast": {
+        "zeroPriceTomorrow": "Yarın {hours} saatlerinde fiyat sıfır. Bu saatlerde {energy} bekleniyor.",
+        "enterStopHours": "Duruş saatlerini gir",
         "electrical_generation": "Üretim tahmini",
         "calculated_afterwards": "Sonradan hesaplandı",
         "dayTomorrow": "Yarın, {day}",

@@ -746,11 +746,23 @@ type OutageWrite = Partial<Outage> & {
     further_periods?: Pick<Outage, "starts_at" | "ends_at">[];
 };
 
-const outagePage = (outages: Outage[], member: boolean) =>
+// Tomorrow's lunch hour keeps its price between two spells at price zero.
+const zeroPriceHours = {
+    periods: [
+        { starts_at: "2026-11-11T06:00:00Z", ends_at: "2026-11-11T09:00:00Z" },
+        { starts_at: "2026-11-11T10:00:00Z", ends_at: "2026-11-11T15:00:00Z" },
+    ],
+    energy_mwh: 41.2,
+};
+
+const outagePage = (outages: Outage[], member: boolean, zeroPrice = false) =>
     answer("IncidentPage", {
         ...paged(outages),
         can_propose: member,
         proposal_unavailable_reason: member ? null : "admin_edits_directly",
+        ...(zeroPrice && !outages.length
+            ? { zero_price_hours: zeroPriceHours }
+            : {}),
     });
 
 const VALUES = [
@@ -787,6 +799,7 @@ export async function serveOutageWrites(
     page: Page,
     next: () => Answering,
     initial: Outage[] = [],
+    { zeroPrice = false }: { zeroPrice?: boolean } = {},
 ) {
     let outages = [...initial];
     let applied = 0;
@@ -795,7 +808,9 @@ export async function serveOutageWrites(
     await page.route("**/plants/21/outages/**", (route) => {
         const request = route.request();
         if (request.method() === "GET")
-            return route.fulfill({ json: outagePage(outages, false) });
+            return route.fulfill({
+                json: outagePage(outages, false, zeroPrice),
+            });
         const url = new URL(request.url()).pathname;
         const body = request.postDataJSON() as OutageWrite;
         writes.push({ url, body });

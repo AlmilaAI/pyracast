@@ -9,3 +9,6 @@ export const isPartial = (effect: Effect | "" | undefined) =>
 // While it stays open, a loss that changes the forecast is checked with the plant.
 export const isCheckedLoss = (effect: Effect | "" | undefined) =>
     effect === "plant_stopped" || isPartial(effect);
+
+// The link of the zero-price email and of the Forecast page, which opens the plan form with those hours.
+export const STOP_HOURS_FRAGMENT = "#stop-hours";

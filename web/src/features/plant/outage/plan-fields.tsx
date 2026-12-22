@@ -7,12 +7,11 @@ import { serverTrim } from "@/lib/idempotency";
 import type { components } from "@/lib/schema";
 import { Field, Select, TextAreaField, formText } from "@/ui/form";
 import { useLabel } from "@/ui/vocabulary";
-import type { Outage } from "./model";
+import type { Outage, Period } from "./model";
 import styles from "./outage-editor.module.css";
 
 type Schemas = components["schemas"];
 type Reason = Schemas["IncidentKindEnum"];
-type Period = { starts_at: string; ends_at: string };
 type Draft = { starts: string; ends: string };
 
 const PLANNED_REASONS = [
@@ -37,19 +36,25 @@ export function PlanFields({
     outage,
     timezone,
     several,
+    stopHours = [],
 }: {
     outage?: Outage;
     timezone: string;
     several: boolean;
+    // The zero-price hours the form starts with.
+    stopHours?: Period[];
 }) {
     const t = useTranslations("Outages");
     const label = useLabel();
-    const [periods, setPeriods] = useState<Draft[]>(() => [
-        {
-            starts: toPlantInput(outage?.starts_at, timezone),
-            ends: toPlantInput(outage?.ends_at, timezone),
-        },
-    ]);
+    const [periods, setPeriods] = useState<Draft[]>(() =>
+        (stopHours.length
+            ? stopHours.slice(0, several ? MOST_PERIODS : 1)
+            : [outage]
+        ).map((period) => ({
+            starts: toPlantInput(period?.starts_at, timezone),
+            ends: toPlantInput(period?.ends_at, timezone),
+        })),
+    );
     const [bounds] = useState(() => ({
         min: hourInput(Date.now(), timezone),
         max: `${plantDay(timezone, PLANNING_DAYS + 1)}T00:00`,
@@ -71,7 +76,9 @@ export function PlanFields({
             <Select
                 label={t("plannedReason")}
                 name="kind"
-                defaultValue={outage?.kind ?? "maintenance"}
+                defaultValue={
+                    outage?.kind ?? (stopHours.length ? "price" : "maintenance")
+                }
                 required
             >
                 {reasons.map((reason) => (
