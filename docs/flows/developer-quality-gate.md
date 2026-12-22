@@ -47,9 +47,15 @@
   job limits plus 15 min for runner pickup must fit the 90 min check timeout. GitHub removes entries
   that report nothing by then.
 - One coordinator lands ready PRs whose `CI result` passed via GraphQL `enqueuePullRequest` with
-  `expectedHeadOid` set to the reviewed head, without updating the branch first. The queue runs the full
-  gate, including Sonar while enabled, on each entry stacked on earlier ones; `main` advances only on green
-  runs. `CI result` runs on every outcome and fails if any required job failed or was cancelled.
+  `expectedHeadOid` set to the reviewed head, without updating the branch first. The queue tests each entry
+  stacked on earlier ones, Sonar included while enabled; `main` advances only on green runs. `CI result` runs
+  on every outcome and fails if any required job failed or was cancelled.
+- A tree is proven once. A queue group whose tree the pull request's own run passed reuses that run and only
+  builds and checks the release images, tests the shipped web and runs Sonar. The run must be the newest of the
+  queued head in this repository, its first attempt, complete, green and at most 12 hours old. A push of `main`
+  reuses the queue run ([release-pipeline.md](release-pipeline.md)). What runs in full: a pipeline change, a
+  manual dispatch, a group whose tree no run tested (`main` moved, or several pull requests) and any missing,
+  failed or unreadable proof.
 - A failed or cancelled queue run drops that entry, leaves `main` unchanged and rebuilds entries behind it.
   Fix the branch if the failure is its own, and re-enqueue only after its PR run passes and Sonar re-scans
   its head (the queue scan replaced the PR's).

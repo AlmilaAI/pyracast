@@ -35,13 +35,26 @@ PROVEN_JOBS = frozenset(
     }
 )
 PROVING_RUN_JOBS = PROVEN_JOBS | {TREE_CHECK_JOB, SONAR_JOB, REQUIRED_CI_JOB}
+# GitHub lists a matrix job that was skipped once, with its matrix expression unexpanded.
+SKIPPED_PART = "(part ${{ matrix.part }})"
+SHIPPED_WEB_SKIPPED = f"Shipped web tests {SKIPPED_PART}"
+# A merge queue group skips these jobs when its pull request run passed them on the same tree. It
+# always builds and checks the release images and runs the shipped web tests and Sonar itself.
+REUSED_JOBS = (PROVEN_JOBS - {IMAGE_JOB}) | {
+    f"Python tests {SKIPPED_PART}",
+    f"Web tests {SKIPPED_PART}",
+}
 PROOF_HOURS = 24
+# Shorter than the day GitHub keeps the tree marker, so that main and Release can still read it.
+PULL_REQUEST_PROOF_HOURS = 12
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 FACTS_FILE = "release-facts.json"
 PROOF_FILE = "merge-proof.json"
 DEPLOYMENTS_FILE = "release-deployments.json"
 RELEASED_EVENTS = frozenset({"push", "workflow_dispatch"})
-QUEUE_BRANCH_PREFIX = "gh-readonly-queue/main/"
+# GitHub names a merge group's branch pr-<number>-<commit> after the pull request it tests.
+QUEUE_BRANCH = re.compile(r"gh-readonly-queue/main/pr-([1-9][0-9]{0,9})-[0-9a-f]{40}")
+TREE_MARKER_PREFIX = "ci-tree-"
 # What the workflows execute or read to reach a verdict, beyond product and test code. A commit is
 # proven only when the pipeline that judged its merge queue run is the one main last ran
 # successfully.
@@ -82,6 +95,15 @@ GIT_TIMEOUT_SECONDS = 25
 @dataclass(frozen=True)
 class Proof:
     run: int
+    pull_request_run: int | None = None
+
+
+@dataclass(frozen=True)
+class Reuse:
+    pull_request: int
+    run: int
+    coverage: int
+    web_coverage: int
 
 
 @dataclass(frozen=True)
@@ -216,10 +238,20 @@ def decide(facts: Mapping[str, Any]) -> Authorized | Superseded:
     return Authorized(main_sha, images.run, images.attempt, images.artifact, since, proof)
 
 
+def _run_of(candidates: Sequence[Mapping[str, Any]], identifier: int) -> Mapping[str, Any]:
+    (found,) = [found for found in candidates if int(found["run"]["id"]) == identifier]
+    return found
+
+
 def _proving_run(facts: Mapping[str, Any], proof: Proof) -> Mapping[str, Any]:
-    runs: Sequence[Mapping[str, Any]] = facts["runs"]
-    (candidate,) = [candidate for candidate in runs if int(candidate["run"]["id"]) == proof.run]
-    return candidate
+    return _run_of(facts["runs"], proof.run)
+
+
+def covering_run(facts: Mapping[str, Any], proof: Proof) -> Mapping[str, Any]:
+    queue_run = _proving_run(facts, proof)
+    if proof.pull_request_run is None:
+        return queue_run
+    return _run_of(queue_run["pull_request"]["runs"], proof.pull_request_run)
 
 
 def _built_images(builder: Mapping[str, Any], sha: str) -> Images:
@@ -245,7 +277,7 @@ def _proof_of_skipped_jobs(
     if run["event"] != "push":
         raise RefusedError(f"Only a push to main may skip suites in CI run {run['id']}")
     try:
-        return merge_proof(facts.get("proof"), facts.get("landed"), main_sha)
+        return merge_proof(facts.get("proof"), facts.get("landed"), main_sha, facts.get("tree"))
     except UnprovenError as unproven:
         raise RefusedError(
             f"CI run {run['id']} skipped jobs that no merge queue run proved: {unproven}"
@@ -267,9 +299,11 @@ def _release_baseline(
     return str(run.get("run_started_at" if rebuilt else "created_at") or "")
 
 
-def merge_proof(facts: object, changed_paths: Collection[str] | None, main_sha: str) -> Proof:
+def merge_proof(
+    facts: object, changed_paths: Collection[str] | None, main_sha: str, tree: str | None = None
+) -> Proof:
     with _readable(facts) as known:
-        return _proof(known, changed_paths, main_sha)
+        return _proof(known, changed_paths, main_sha, tree)
 
 
 @contextmanager
@@ -310,40 +344,162 @@ def _landing(facts: Mapping[str, Any], main_sha: str) -> Mapping[str, Any]:
     return min(landings, key=lambda landing: int(landing["id"]))
 
 
-def _queue_run(
-    facts: Mapping[str, Any], main_sha: str, landed: datetime
-) -> Mapping[str, Any] | None:
-    candidates = [
+def _queue_runs(facts: Mapping[str, Any], sha: str) -> list[Mapping[str, Any]]:
+    return [
         candidate
         for candidate in facts["runs"]
         if _repository_ci(run := candidate["run"], facts)
         and run["event"] == "merge_group"
-        and run["head_sha"] == main_sha
-        and str(run["head_branch"]).startswith(QUEUE_BRANCH_PREFIX)
-        and _instant(run["created_at"]) <= landed
+        and run["head_sha"] == sha
+        and QUEUE_BRANCH.fullmatch(str(run["head_branch"]))
     ]
-    return max(candidates, key=lambda candidate: int(candidate["run"]["id"]), default=None)
+
+
+def _newest_until(
+    candidates: Sequence[Mapping[str, Any]], moment: datetime
+) -> Mapping[str, Any] | None:
+    earlier = [
+        candidate for candidate in candidates if _instant(candidate["run"]["created_at"]) <= moment
+    ]
+    return max(earlier, key=lambda candidate: int(candidate["run"]["id"]), default=None)
+
+
+def _pipeline_base(facts: Mapping[str, Any], run_id: int, moment: str) -> str:
+    # A run of main that still works on a changed pipeline ends by itself, so a commit that lands
+    # meanwhile does not repeat it; one that failed or was cancelled leaves the change to the next.
+    earlier = [
+        run
+        for run in facts["main_runs"]
+        if int(run["id"]) < run_id
+        and (run["status"] != "completed" or run["conclusion"] == "success")
+    ]
+    if not earlier:
+        raise UnprovenError(f"No successful CI run of main precedes {moment}")
+    return str(max(earlier, key=lambda run: int(run["id"]))["head_sha"])
 
 
 def pipeline_base(facts: Mapping[str, Any], main_sha: str) -> str:
     landing = int(_landing(facts, main_sha)["id"])
-    earlier = [run for run in facts["main_runs"] if int(run["id"]) < landing]
-    if not earlier:
-        raise UnprovenError(f"No successful CI run of main precedes the landing of {main_sha}")
-    return str(max(earlier, key=lambda run: int(run["id"]))["head_sha"])
+    return _pipeline_base(facts, landing, f"the landing of {main_sha}")
 
 
-def _proof(facts: Mapping[str, Any], changed_paths: Collection[str] | None, main_sha: str) -> Proof:
-    if facts["sha"] != main_sha:
-        raise UnprovenError(f"The merge queue facts name {facts['sha']}, not {main_sha}")
+def _require_facts_of(facts: Mapping[str, Any], sha: str) -> None:
+    if facts["sha"] != sha:
+        raise UnprovenError(f"The merge queue facts name {facts['sha']}, not {sha}")
+
+
+def _refuse_pipeline_change(base: str, sha: str, changed_paths: Collection[str] | None) -> None:
+    if changed_paths is None:
+        raise UnprovenError(f"Git could not read what main gained from {base} to {sha}")
+    changed = [path for path in changed_paths if changes_pipeline(path)]
+    if changed:
+        raise UnprovenError(f"Main gained a pipeline change from {base} to {sha} ({changed[0]})")
+
+
+def _pull_request_run(
+    facts: Mapping[str, Any], group: Mapping[str, Any], tree: str | None
+) -> Mapping[str, Any]:
+    number = int(QUEUE_BRANCH.sub(r"\1", group["run"]["head_branch"]))
+    pull = group["pull_request"]
+    if (pull["number"], pull["base_ref"], pull["head_repository"]) != (
+        number,
+        "main",
+        facts["repository"],
+    ):
+        raise UnprovenError(f"#{number} is not a pull request of this repository into main")
+    started = _instant(group["run"]["created_at"])
+    candidate = _newest_until(
+        [
+            candidate
+            for candidate in pull["runs"]
+            if _repository_ci(run := candidate["run"], facts)
+            and run["event"] == "pull_request"
+            and run["head_sha"] == pull["head_sha"]
+        ],
+        started,
+    )
+    if candidate is None:
+        raise UnprovenError(f"No CI run of pull request #{number} tested its head")
+    _require_full_pass(facts, pull, candidate, started)
+    markers = [
+        artifact["name"]
+        for artifact in candidate["artifacts"]
+        if artifact["name"].startswith(TREE_MARKER_PREFIX)
+    ]
+    if tree is None or markers != [TREE_MARKER_PREFIX + tree]:
+        raise UnprovenError(
+            f"CI run {candidate['run']['id']} of pull request #{number} tested another tree"
+        )
+    made_artifact(candidate, markers[0], TREE_CHECK_JOB)
+    return candidate
+
+
+def _require_full_pass(
+    facts: Mapping[str, Any],
+    pull: Mapping[str, Any],
+    candidate: Mapping[str, Any],
+    started: datetime,
+) -> None:
+    run = candidate["run"]
+    name = f"CI run {run['id']} of pull request #{pull['number']}"
+    # GitHub no longer names the pull request of a run once that pull request is merged.
+    if run["pulls"] != [pull["number"]] and not (pull["merged"] is True and run["pulls"] == []):
+        raise UnprovenError(f"{name} belongs to other pull requests")
+    if run["run_attempt"] != 1:
+        raise UnprovenError(f"{name} was run again")
+    skippable = (_skippable(facts) - {TREE_CHECK_JOB}) | {SHIPPED_WEB_SKIPPED}
+    if (run["status"], run["conclusion"]) != ("completed", "success") or not passed_every_job(
+        candidate["jobs"], PROVING_RUN_JOBS, skippable
+    ):
+        raise UnprovenError(f"{name} did not pass every job")
+    if any(_instant(job["completed_at"]) > started for job in candidate["jobs"]):
+        raise UnprovenError(f"{name} was not complete when the merge queue run started")
+    if started - _instant(run["created_at"]) > timedelta(hours=PULL_REQUEST_PROOF_HOURS):
+        raise UnprovenError(
+            f"{name} was created more than {PULL_REQUEST_PROOF_HOURS} hours before the merge "
+            "queue run"
+        )
+
+
+def made_artifact(candidate: Mapping[str, Any], name: str, producer: str) -> int:
+    (job,) = [job for job in candidate["jobs"] if job["name"] == producer]
+    started = _instant(job["started_at"])
+    completed = _instant(job["completed_at"])
+    ids = [
+        artifact["id"]
+        for artifact in candidate["artifacts"]
+        if artifact["name"] == name
+        and _retained(artifact)
+        and artifact["head_sha"] == candidate["run"]["head_sha"]
+        and started <= _instant(artifact["created_at"]) <= completed
+    ]
+    if len(ids) != 1:
+        raise ValueError(f"Expected one live {name} artifact from {producer}")
+    return int(ids[0])
+
+
+def coverage_artifacts(candidate: Mapping[str, Any]) -> tuple[int, int]:
+    return (
+        made_artifact(candidate, "coverage", "Python coverage"),
+        made_artifact(candidate, "web-coverage", "Web coverage"),
+    )
+
+
+def _proof(
+    facts: Mapping[str, Any],
+    changed_paths: Collection[str] | None,
+    main_sha: str,
+    tree: str | None,
+) -> Proof:
+    _require_facts_of(facts, main_sha)
     landed = _instant(_landing(facts, main_sha)["created_at"])
-    candidate = _queue_run(facts, main_sha, landed)
+    candidate = _newest_until(_queue_runs(facts, main_sha), landed)
     if candidate is None:
         raise UnprovenError(f"No merge queue run of this repository tested {main_sha}")
     run = candidate["run"]
     identifier = int(run["id"])
     if (run["status"], run["conclusion"]) != ("completed", "success") or not passed_every_job(
-        candidate["jobs"], PROVING_RUN_JOBS, _skippable(facts)
+        candidate["jobs"], PROVING_RUN_JOBS, _skippable(facts) | REUSED_JOBS
     ):
         raise UnprovenError(f"Merge queue run {identifier} did not pass every job")
     if any(_instant(job["completed_at"]) > landed for job in candidate["jobs"]):
@@ -356,15 +512,13 @@ def _proof(facts: Mapping[str, Any], changed_paths: Collection[str] | None, main
             f"Main reached {main_sha} more than {PROOF_HOURS} hours after merge queue run "
             f"{identifier} was created"
         )
-    base = pipeline_base(facts, main_sha)
-    if changed_paths is None:
-        raise UnprovenError(f"Git could not read what main gained from {base} to {main_sha}")
-    changed = [path for path in changed_paths if changes_pipeline(path)]
-    if changed:
-        raise UnprovenError(
-            f"Main gained a pipeline change from {base} to {main_sha} ({changed[0]})"
-        )
-    return Proof(identifier)
+    _refuse_pipeline_change(pipeline_base(facts, main_sha), main_sha, changed_paths)
+    if not any(
+        job["conclusion"] == "skipped" and job["name"] in REUSED_JOBS for job in candidate["jobs"]
+    ):
+        return Proof(identifier)
+    tested = _pull_request_run(facts, candidate, tree)
+    return Proof(identifier, int(tested["run"]["id"]))
 
 
 def _made_by(
@@ -481,6 +635,15 @@ def landed_paths(root: Path, base: str, sha: str) -> list[str] | None:
     return [path for path in changed.split("\0") if path]
 
 
+def commit_tree(root: Path, sha: str) -> str | None:
+    if SHA.fullmatch(sha) is None:
+        return None
+    try:
+        return _git(root, "rev-parse", "--verify", f"{sha}^{{tree}}").strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def _paths_main_gained(root: Path, facts: object, sha: str) -> list[str] | None:
     # Unreadable facts gain nothing here; merge_proof names what is wrong with them.
     if not isinstance(facts, Mapping):
@@ -493,7 +656,23 @@ def _paths_main_gained(root: Path, facts: object, sha: str) -> list[str] | None:
 
 
 def prove_landing(root: Path, facts: object, sha: str) -> Proof:
-    return merge_proof(facts, _paths_main_gained(root, facts, sha), sha)
+    return merge_proof(facts, _paths_main_gained(root, facts, sha), sha, commit_tree(root, sha))
+
+
+def prove_group(root: Path, facts: object, sha: str, run_id: str) -> Reuse:
+    with _readable(facts) as known:
+        _require_facts_of(known, sha)
+        groups = [group for group in _queue_runs(known, sha) if str(group["run"]["id"]) == run_id]
+        if len(groups) != 1:
+            raise UnprovenError(f"Run {run_id} is not a merge queue run of {sha}")
+        (group,) = groups
+        base = _pipeline_base(known, int(run_id), f"merge queue run {run_id}")
+        _refuse_pipeline_change(base, sha, landed_paths(root, base, sha))
+        tested = _pull_request_run(known, group, commit_tree(root, sha))
+        coverage, web_coverage = coverage_artifacts(tested)
+        return Reuse(
+            int(group["pull_request"]["number"]), int(tested["run"]["id"]), coverage, web_coverage
+        )
 
 
 def _reusable_images(facts: object, proof: Proof, sha: str) -> Images:
@@ -518,7 +697,9 @@ def _authorize(facts_path: Path, proof_path: Path, environ: Mapping[str, str], r
     try:
         facts = json.loads(facts_path.read_text(encoding="utf-8"))
         facts["proof"] = _read_records(proof_path)
-        facts["landed"] = _paths_main_gained(root, facts["proof"], str(facts.get("main_sha")))
+        main_sha = str(facts.get("main_sha"))
+        facts["landed"] = _paths_main_gained(root, facts["proof"], main_sha)
+        facts["tree"] = commit_tree(root, main_sha)
         decision = decide(facts)
     except RefusedError as refused:
         _append(output, "authorized=false")
@@ -551,20 +732,43 @@ def _authorize(facts_path: Path, proof_path: Path, environ: Mapping[str, str], r
 def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> None:
     output = environ.get("GITHUB_OUTPUT")
     summary = environ.get("GITHUB_STEP_SUMMARY")
-    main_sha = environ.get("GITHUB_SHA", "")
+    sha = environ.get("GITHUB_SHA", "")
+    facts = _read_records(proof_path)
+    reports: dict[str, int] = {}
     try:
-        facts = _read_records(proof_path)
-        proof = prove_landing(root, facts, main_sha)
-        images = _reusable_images(facts, proof, main_sha)
+        if environ.get("GITHUB_EVENT_NAME") == "merge_group":
+            reuse = prove_group(root, facts, sha, environ.get("GITHUB_RUN_ID", ""))
+            reports = {
+                "run": reuse.run,
+                "coverage": reuse.coverage,
+                "web-coverage": reuse.web_coverage,
+            }
+            message = _reused(reuse)
+        else:
+            proof = prove_landing(root, facts, sha)
+            message = _inherited(proof, _reusable_images(facts, proof, sha))
     except UnprovenError as unproven:
         _append(output, "proven=false")
         _append(summary, f"Every job runs: {unproven}.")
         return
+    for key, value in reports.items():
+        _append(output, f"{key}={value}")
     _append(output, "proven=true")
-    _append(
-        summary,
-        f"Merge queue run {proof.run} passed every job on this commit; none of them runs again. "
-        f"Release deploys image artifact {images.artifact} of that run.",
+    _append(summary, message)
+
+
+def _inherited(proof: Proof, images: Images) -> str:
+    source = "" if proof.pull_request_run is None else f" with CI run {proof.pull_request_run}"
+    return (
+        f"Merge queue run {proof.run}{source} passed every job on this commit; none of them runs "
+        f"again. Release deploys image artifact {images.artifact} of that run."
+    )
+
+
+def _reused(reuse: Reuse) -> str:
+    return (
+        f"CI run {reuse.run} of pull request #{reuse.pull_request} passed its jobs on this tree. "
+        "This run builds and checks the release images, tests the shipped web and runs Sonar."
     )
 
 

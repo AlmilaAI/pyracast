@@ -12,10 +12,11 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   records no successful deployment.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
 - A push of `main` skips what the newest merge queue run of that exact commit passed, if that run ended before
-  `main` reached it, within 24 hours, still has its images, and nothing `main` gained since its last successful
-  push run touches a pipeline path (`PIPELINE_DIRECTORIES`, `PIPELINE_FILES`). A pipeline change runs `main` in
-  full once and releases its images. CI, Release and Sonar main judge this one proof (`prove_landing`); an unreadable
-  fact proves nothing.
+  `main` reached it, within 24 hours, still has its images, and nothing `main` gained since its last push run
+  that succeeded or still works touches a pipeline path (`PIPELINE_DIRECTORIES`, `PIPELINE_FILES`). A pipeline
+  change runs `main` in full once and releases its images; a later landing neither cancels nor repeats that run.
+  What the queue run itself took from the pull request run is judged again. CI, Release and Sonar main judge this
+  one proof (`prove_landing`); an unreadable fact proves nothing.
 - `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
   exists, CI's first Release try exits 3 without changes (a claimed restore exits 2 first); only an
   operator's dispatch or re-run installs over held maintenance, or an automatic Release's second try over

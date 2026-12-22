@@ -13,21 +13,27 @@ on:
 permissions:
   contents: read
 
+# Each landing keeps its own run: a landing right after a pipeline change would otherwise cancel
+# the full run of that change and repeat it.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
   merge_proof:
     name: Proof from merge queue run
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'merge_group'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     outputs:
       proven: ${{ steps.decision.outputs.proven }}
+      run: ${{ steps.decision.outputs.run }}
+      coverage: ${{ steps.decision.outputs.coverage }}
+      web-coverage: ${{ steps.decision.outputs.web-coverage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -307,7 +313,9 @@ jobs:
   image_build:
     name: Build image (${{ matrix.image }})
     needs: merge_proof
-    if: *unproven
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+      (github.event_name == 'merge_group' || needs.merge_proof.outputs.proven != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -721,7 +729,7 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 44
+    timeout-minutes: 39
     strategy:
       fail-fast: false
       matrix:
@@ -793,13 +801,13 @@ jobs:
           exit 1
       - name: Run the Python tests
         id: tests
-        timeout-minutes: 39
+        timeout-minutes: 34
         env:
           PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
           PYRACAST_DEAD_PEER_TEST: '1'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
-          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1920
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1620
       - name: Upload the part's verified execution and coverage data
         id: evidence
         if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
@@ -905,8 +913,8 @@ jobs:
     name: Shipped web tests (part ${{ matrix.part }})
     needs: merge_proof
     if: >-
-      ${{ !cancelled() && needs.merge_proof.outputs.proven != 'true' &&
-      (github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' &&
+      ${{ !cancelled() && (github.event_name == 'merge_group' ||
+      (needs.merge_proof.outputs.proven != 'true' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -1159,12 +1167,13 @@ jobs:
 
   sonar:
     name: Sonar quality gate
-    needs: [python_coverage, web_coverage]
+    needs: [merge_proof, python_coverage, web_coverage]
     # A red pull request run still analyses coverage that both closers reported.
     if: >-
       vars.SONAR_ENABLED == 'true' &&
       !cancelled() &&
       ((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') ||
+      (github.event_name == 'merge_group' && needs.merge_proof.outputs.proven == 'true') ||
       (github.event_name == 'pull_request' &&
       (needs.python_coverage.result == 'success' || needs.python_coverage.outputs.coverage != '') &&
       (needs.web_coverage.result == 'success' || needs.web_coverage.outputs.web-coverage != ''))) &&
@@ -1176,8 +1185,9 @@ jobs:
       contents: read
       actions: read
     env:
-      COVERAGE_ARTIFACT: ${{ needs.python_coverage.outputs.coverage }}
-      WEB_COVERAGE_ARTIFACT: ${{ needs.web_coverage.outputs.web-coverage }}
+      COVERAGE_RUN: ${{ needs.merge_proof.outputs.run || github.run_id }}
+      COVERAGE_ARTIFACT: ${{ needs.merge_proof.outputs.coverage || needs.python_coverage.outputs.coverage }}
+      WEB_COVERAGE_ARTIFACT: ${{ needs.merge_proof.outputs.web-coverage || needs.web_coverage.outputs.web-coverage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1185,22 +1195,24 @@ jobs:
           persist-credentials: false
       - name: Require the artifacts the producing jobs uploaded
         run: |
+          [[ $COVERAGE_RUN =~ ^[0-9]+$ ]]
           [[ $COVERAGE_ARTIFACT =~ ^[0-9]+$ ]]
           [[ $WEB_COVERAGE_ARTIFACT =~ ^[0-9]+$ ]]
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ env.COVERAGE_ARTIFACT }}
           github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
+          run-id: ${{ env.COVERAGE_RUN }}
           digest-mismatch: error
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ env.WEB_COVERAGE_ARTIFACT }}
           path: web/coverage
           github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
+          run-id: ${{ env.COVERAGE_RUN }}
           digest-mismatch: error
       - name: Label coverage measured while tests failed
+        if: needs.merge_proof.outputs.proven != 'true'
         shell: python
         env:
           PYTHON_FAILED_TESTS: ${{ needs.python_coverage.outputs.failed-tests }}

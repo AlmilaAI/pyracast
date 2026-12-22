@@ -258,7 +258,7 @@ def facts() -> dict[str, Any]:
         "workflow_id": 4,
         "sonar_enabled": True,
         "landings": [{"id": 11, "created_at": "2026-12-07T09:15:00Z"}],
-        "main_runs": [{"id": 5, "head_sha": BASE, "created_at": "2026-12-07T08:00:00Z"}],
+        "main_runs": [{"id": 5, "head_sha": BASE, "status": "completed", "conclusion": "success"}],
         "runs": [
             {
                 "run": {
@@ -328,6 +328,30 @@ def test_reports_come_from_the_merge_queue_run_that_proved_the_landing(
     assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN) == {
         "run": 10,
         "python": 22,
+        "web": 23,
+    }
+
+
+def test_reports_come_from_the_pull_request_run_a_group_reused(
+    facts: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group = facts["runs"][0]
+    tested = {
+        "run": {"id": 8, "head_sha": HEAD},
+        "jobs": group["jobs"],
+        "artifacts": [artifact | {"head_sha": HEAD} for artifact in group["artifacts"]],
+    }
+    tested["artifacts"][0]["id"] = 32
+    group["pull_request"] = {"runs": [tested]}
+    monkeypatch.setattr(
+        release_authorization,
+        "prove_landing",
+        lambda _root, _facts, _sha: release_authorization.Proof(10, 8),
+    )
+
+    assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN) == {
+        "run": 8,
+        "python": 32,
         "web": 23,
     }
 
@@ -639,6 +663,7 @@ def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions
     assert document["permissions"] == {
         "actions": "read",
         "contents": "read",
+        "pull-requests": "read",
     }
     assert "concurrency" not in document
     job = document["jobs"]["sonar"]

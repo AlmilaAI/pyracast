@@ -5,6 +5,7 @@ const describeRun = run => ({
   head_branch: run.head_branch, head_sha: run.head_sha, status: run.status,
   conclusion: run.conclusion, created_at: run.created_at,
   run_started_at: run.run_started_at,
+  pulls: run.pull_requests?.map(pull => pull.number) ?? [],
 });
 
 const attemptJobs = async (github, repository, run) => (await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {

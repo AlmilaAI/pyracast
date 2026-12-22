@@ -556,10 +556,10 @@ def test_part_limits_nest_from_test_to_job() -> None:
     assert pytest_settings["timeout_method"] == "thread"
     assert pytest_settings["faulthandler_timeout"] < test_limit
     (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
-    assert int(session) == 1920
-    assert tests["timeout-minutes"] == 39
+    assert int(session) == 1620
+    assert tests["timeout-minutes"] == 34
     assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
-    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 44
+    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 39
     assert jobs["static"]["timeout-minutes"] == 15
     assert jobs["browser_scenarios"]["timeout-minutes"] == 15
 
@@ -569,7 +569,7 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
     assert [entry["run"] for entry in steps_running(python, "scripts/check.py")] == [
         "uv run --locked --no-sync --no-build python scripts/check.py --tests-only "
         "--shard ${{ matrix.part }}/${{ strategy.job-total }} "
-        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1920'
+        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1620'
     ]
     (tests,) = steps_running(python, "scripts/check.py")
     assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4", "PYRACAST_DEAD_PEER_TEST": "1"}
@@ -603,7 +603,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
     jobs = ci_jobs()
     assert "--combine-shards" in commands(jobs["python_coverage"])
     assert "npm run test:coverage-combine" in commands(jobs["web_coverage"])
-    assert set(jobs["sonar"]["needs"]) == {"python_coverage", "web_coverage"}
+    assert set(jobs["sonar"]["needs"]) == {PROOF_JOB, "python_coverage", "web_coverage"}
     for name in ("audit", "python_coverage", "web_coverage", "same_tree"):
         assert jobs[name]["runs-on"] == "ubuntu-slim"
     assert {
@@ -616,7 +616,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
             "same_tree",
         )
     } == {
-        "python_part": 44,
+        "python_part": 39,
         "web_part": 35,
         "python_coverage": 10,
         "web_coverage": 10,
@@ -2302,8 +2302,10 @@ RELEASABLE_RUN = (
     "github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && "
     "(github.event_name == 'push' || github.event_name == 'workflow_dispatch'))"
 )
-UNPROVEN_RELEASABLE = (
-    f"${{{{ !cancelled() && needs.merge_proof.outputs.proven != 'true' && ({RELEASABLE_RUN}) }}}}"
+SHIPPED_WEB_CONDITION = (
+    "${{ !cancelled() && (github.event_name == 'merge_group' || "
+    "(needs.merge_proof.outputs.proven != 'true' && github.ref == 'refs/heads/main' && "
+    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}"
 )
 PASS_ON_RETRY = {"PLAYWRIGHT_ACCEPT_PASS_ON_RETRY": "1"}
 BUILD_SELECTORS = ("NEXT_DIST_DIR", "PLAYWRIGHT_COVERAGE")
@@ -2366,7 +2368,7 @@ def shipped_build_suite_problems(document: dict[str, Any]) -> list[str]:
         problems.append("another suite environment")
     if "continue-on-error" in suite or "continue-on-error" in job:
         problems.append("failure ignored")
-    if job.get("if") != UNPROVEN_RELEASABLE:
+    if job.get("if") != SHIPPED_WEB_CONDITION:
         problems.append("job condition")
     if not builds or builds[0] > index:
         problems.append("suite before the ordinary build")
@@ -2819,15 +2821,23 @@ DEPENDENT_CONDITIONS = AFTER_IMAGES | {
 }
 
 
-PUSH_ONLY = "github.event_name == 'push'"
+PROOF_EVENTS = "github.event_name == 'push' || github.event_name == 'merge_group'"
 UNPROVEN = (
     "${{ !cancelled() && !github.event.pull_request.draft && "
     "needs.merge_proof.outputs.proven != 'true' }}"
 )
-PROOF_CONDITIONS = dict.fromkeys(PROVEN_JOB_IDS, UNPROVEN) | {"shipped_web": UNPROVEN_RELEASABLE}
+IMAGE_BUILD_CONDITION = (
+    "${{ !cancelled() && !github.event.pull_request.draft && "
+    "(github.event_name == 'merge_group' || needs.merge_proof.outputs.proven != 'true') }}"
+)
+PROOF_CONDITIONS = dict.fromkeys(PROVEN_JOB_IDS, UNPROVEN) | {
+    "image_build": IMAGE_BUILD_CONDITION,
+    "shipped_web": SHIPPED_WEB_CONDITION,
+}
 SONAR_CONDITION = (
     "vars.SONAR_ENABLED == 'true' && !cancelled() && "
     "((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') || "
+    "(github.event_name == 'merge_group' && needs.merge_proof.outputs.proven == 'true') || "
     "(github.event_name == 'pull_request' && "
     "(needs.python_coverage.result == 'success' || "
     "needs.python_coverage.outputs.coverage != '') && "
@@ -2868,7 +2878,7 @@ def test_sonar_labels_coverage_measured_while_tests_failed(
         "PYTHON_FAILED_TESTS": "${{ needs.python_coverage.outputs.failed-tests }}",
         "WEB_FAILED_TESTS": "${{ needs.web_coverage.outputs.failed-tests }}",
     }
-    assert "if" not in labelling
+    assert labelling["if"] == "needs.merge_proof.outputs.proven != 'true'"
     assert labelling["shell"] == "python"
     assert "${{" not in labelling["run"]
     summary = tmp_path / "summary.md"
@@ -2892,7 +2902,8 @@ PROVE = 'python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof
 COLLECT_PROOF = "Collect the merge queue run that tested this commit"
 PROOF_COLLECTOR = ".github/scripts/merge_proof_facts.cjs"
 RUN_FACTS = ".github/scripts/run_facts.cjs"
-PROOF_READS = {"contents": "read", "actions": "read"}
+PROOF_READS = {"contents": "read", "actions": "read", "pull-requests": "read"}
+PROOF_OUTPUTS = ("proven", "run", "coverage", "web-coverage")
 
 
 def proof_rule_problems(document: dict[str, Any]) -> list[str]:
@@ -2906,17 +2917,20 @@ def proof_rule_problems(document: dict[str, Any]) -> list[str]:
     skipped_by_proof = {
         identifier
         for identifier, job in jobs.items()
-        if f"needs.{PROOF_JOB}.outputs.proven" in str(job.get("if", ""))
+        if f"needs.{PROOF_JOB}.outputs.proven != 'true'" in str(job.get("if", ""))
     }
     problems = []
-    if proof.get("name") != release_authorization.MERGE_PROOF_JOB or proof.get("if") != PUSH_ONLY:
-        problems.append("first job outside a push")
+    if (
+        proof.get("name") != release_authorization.MERGE_PROOF_JOB
+        or proof.get("if") != PROOF_EVENTS
+    ):
+        problems.append("first job on other events")
     if proof.get("permissions") != PROOF_READS:
         problems.append("first job with other permissions")
     if len(checkouts) != 1 or checkouts[0]["with"].get("fetch-depth") != 0:
         problems.append("first job without the history of main")
     if len(decisions) != 1 or proof.get("outputs") != {
-        "proven": f"${{{{ steps.{decisions[0].get('id')}.outputs.proven }}}}"
+        name: f"${{{{ steps.{decisions[0].get('id')}.outputs.{name} }}}}" for name in PROOF_OUTPUTS
     }:
         problems.append("first job decides elsewhere")
     if skipped_by_proof | PROVEN_DEPENDENTS.keys() != ci_result.PROVEN_JOBS:
@@ -2946,14 +2960,32 @@ def test_a_push_skips_every_job_its_merge_queue_run_passed_on_the_same_commit() 
     assert proof_rule_problems(document) == []
     assert PROVEN_JOB_IDS | PROVEN_DEPENDENTS.keys() == ci_result.PROVEN_JOBS
     assert RELEASE_TESTED_JOBS - {"same_tree"} == ci_result.PROVEN_JOBS
-    assert set(needed_jobs(jobs["sonar"])) == {"python_coverage", "web_coverage"}
+    assert set(needed_jobs(jobs["sonar"])) == {PROOF_JOB, "python_coverage", "web_coverage"}
+
+
+def test_a_group_skips_only_what_its_pull_request_run_passed() -> None:
+    document = workflow("ci.yml")
+    jobs = document["jobs"]
+    added = {"image_build", "images", "image_checks", "shipped_web"}
+    reused = ci_result.reused_jobs("merge_group")
+
+    assert reused == RELEASE_TESTED_JOBS - {"same_tree"} - added
+    assert ci_result.reused_jobs("push") == reused | added
+    names = {str(jobs[identifier]["name"]) for identifier in reused}
+    assert names == release_authorization.REUSED_JOBS
+    assert jobs["shipped_web"]["name"] == release_authorization.SHIPPED_WEB_SKIPPED
+    for identifier in ("image_build", "shipped_web"):
+        assert "(github.event_name == 'merge_group' ||" in jobs[identifier]["if"], identifier
+    marker = step(jobs["same_tree"], "Publish this run's tree marker")["with"]
+    assert marker["name"].startswith(release_authorization.TREE_MARKER_PREFIX)
+    assert marker["retention-days"] * 24 > release_authorization.PULL_REQUEST_PROOF_HOURS
 
 
 PROOF_BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] = [
     (
         "first job on every event",
         lambda d: d["jobs"][PROOF_JOB].pop("if"),
-        "first job outside a push",
+        "first job on other events",
     ),
     (
         "first job may write",
@@ -3047,16 +3079,29 @@ def test_the_merge_proof_collector_reads_every_merge_queue_run_of_the_commit() -
     ) in script
     assert (
         "github.rest.actions.listWorkflowRuns({ ...repository, workflow_id: workflow.id, "
-        "event: 'push', branch: 'main', status: 'success', per_page: 100, }))"
+        "event: 'push', branch: 'main', per_page: 100, }))"
         ".data.workflow_runs.map(run => ({ id: run.id, head_sha: run.head_sha, "
-        "created_at: run.created_at }))"
+        "status: run.status, conclusion: run.conclusion, }))"
     ) in script
     assert (
         "const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...repository, "
         "workflow_id: workflow.id, event: 'merge_group', head_sha: context.sha, per_page: 100, });"
     ) in script
-    assert "proof.runs.push(await runFacts(github, repository, run));" in script
-    assert "for (const run of runs) {" in script
+    assert (
+        "for (const run of runs) { proof.runs.push({ "
+        "...await runFacts(github, repository, run), "
+        "pull_request: await queuedPullRequest(github, repository, workflow, run), }); }"
+    ) in script
+    assert (
+        "github.rest.pulls.get({ ...repository, pull_number: Number(number) }); "
+        "const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { "
+        "...repository, workflow_id: workflow.id, event: 'pull_request', "
+        "head_sha: pull.head.sha, per_page: 100, });"
+    ) in script
+    assert (
+        "number: pull.number, head_sha: pull.head.sha, base_ref: pull.base.ref, "
+        "merged: pull.merged, head_repository: pull.head.repo?.full_name ?? null, runs: tested,"
+    ) in script
     assert "return proof;" in script
     assert "} catch (error) { return { error: error.message }; }" in script
     assert "listPullRequestsAssociatedWithCommit" not in script
@@ -3083,7 +3128,8 @@ def test_the_run_facts_name_each_run_its_jobs_of_one_attempt_and_its_artifacts()
         "head_repository: run.head_repository?.full_name ?? null, event: run.event, "
         "head_branch: run.head_branch, head_sha: run.head_sha, status: run.status, "
         "conclusion: run.conclusion, created_at: run.created_at, "
-        "run_started_at: run.run_started_at, });"
+        "run_started_at: run.run_started_at, "
+        "pulls: run.pull_requests?.map(pull => pull.number) ?? [], });"
     ) in script
     assert (
         "github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { "
@@ -3340,10 +3386,16 @@ def test_every_job_runs_to_the_end_on_a_push_to_main_that_nothing_proves() -> No
         assert "stop_after" not in str(job.get("needs", "")), job["name"]
 
 
-def test_new_runs_on_the_same_ref_supersede_regardless_of_head() -> None:
+# A landing never cancels the run of an earlier one; any other ref keeps only its newest run.
+CI_GROUP = (
+    "ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}"
+)
+
+
+def test_new_runs_on_the_same_ref_supersede_except_landings_on_main() -> None:
     document = workflow("ci.yml")
     concurrency = document["concurrency"]
-    assert concurrency["group"] == "ci-${{ github.workflow }}-${{ github.ref }}"
+    assert concurrency["group"] == CI_GROUP
     assert concurrency["cancel-in-progress"] is True
     assert pull_request_trigger(document) == {
         "push": {"branches": ["main"]},
@@ -3361,7 +3413,7 @@ def test_a_merge_queue_run_shares_no_concurrency_group_with_a_push_or_a_pull_req
     concurrency = workflow("ci.yml")["concurrency"]
 
     assert concurrency == {
-        "group": "ci-${{ github.workflow }}-${{ github.ref }}",
+        "group": CI_GROUP,
         "cancel-in-progress": True,
     }
     assert not "refs/heads/main".startswith(QUEUE_REF_PREFIX)
@@ -3393,7 +3445,7 @@ def test_each_release_is_named_after_the_ci_run_attempt_and_commit_it_judges() -
     assert workflow("release.yml")["run-name"] == RELEASE_RUN_NAME
 
 
-NOT_ON_MERGE_GROUP = {"merge_proof", "same_tree", "stop_after_same_tree"}
+NOT_ON_MERGE_GROUP = {"same_tree", "stop_after_same_tree"}
 # The ruleset's check timeout (docs/flows/developer-quality-gate.md, "Landing a pull request").
 MERGE_QUEUE_CHECK_TIMEOUT_MINUTES = 90
 RUNNER_PICKUP_MINUTES = 15
@@ -3416,7 +3468,7 @@ def test_the_longest_chain_of_job_limits_on_a_merge_group_ends_inside_the_merge_
     for identifier in NOT_ON_MERGE_GROUP:
         condition = str(jobs[identifier]["if"])
         named = set(re.findall(r"github\.event_name == '(\w+)'", condition))
-        assert named in ({"push"}, {"pull_request"}), identifier
+        assert named == {"pull_request"}, identifier
         assert "!=" not in condition, identifier
 
     chain = longest_chain_of_job_limits(jobs, "ci_result")
@@ -3460,7 +3512,7 @@ def draft_rule_problems(document: dict[str, Any]) -> list[str]:
     for identifier, job in sorted(jobs.items()):
         condition = str(job.get("if", ""))
         if identifier == PROOF_JOB:
-            if condition != PUSH_ONLY:
+            if condition != PROOF_EVENTS:
                 problems.append(f"{identifier} runs on a draft")
         elif "needs" not in job:
             if condition != TREE_CONDITION:
@@ -3554,7 +3606,7 @@ def ci_dependency_problems(jobs: dict[str, dict[str, Any]]) -> set[str]:
         **{key: set() for key in ("merge_proof", "same_tree")},
         **{key: {PROOF_JOB} for key in PROVEN_JOB_IDS},
         **{job: {producer} for job, producer in PROVEN_DEPENDENTS.items()},
-        "sonar": set(COVERAGE_PRODUCERS),
+        "sonar": {PROOF_JOB, *COVERAGE_PRODUCERS},
         "ci_result": RELEASE_TESTED_JOBS | {PROOF_JOB, "sonar"},
         **{stop: {watched} for stop, watched in STOP_JOBS.items()},
     }
@@ -3579,7 +3631,6 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
     } == {
         **dict.fromkeys(
             (
-                "merge_proof",
                 "same_tree",
                 "images",
                 "image_checks",
@@ -3589,6 +3640,7 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
             ),
             read_artifacts,
         ),
+        "merge_proof": PROOF_READS,
         "stop_after_same_tree": {"actions": "write"},
     }
     assert {identifier: job["timeout-minutes"] for identifier, job in jobs.items()} == {
@@ -3598,7 +3650,7 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
         **dict.fromkeys(("static", "browser_scenarios", "deployment", "image_checks"), 15),
         **dict.fromkeys(("image_build", "web_production"), 20),
         **dict.fromkeys(("shipped_web", "web_part"), 35),
-        "python_part": 44,
+        "python_part": 39,
         "scientific": 20,
         "sonar": 15,
     }
@@ -3693,6 +3745,7 @@ def test_the_release_collects_the_facts_of_the_ci_run_that_triggered_it() -> Non
         "contents": "read",
         "actions": "read",
         "deployments": "read",
+        "pull-requests": "read",
     }
     assert authorize["outputs"]["ci_started_at"] == "${{ steps.decision.outputs.ci_started_at }}"
     assert "proven" not in authorize["outputs"]
@@ -4052,6 +4105,7 @@ API_SCOPES = {
     "actions.listJobsForWorkflowRunAttempt": ("actions", "read"),
     "actions.listWorkflowRunArtifacts": ("actions", "read"),
     "actions.listWorkflowRuns": ("actions", "read"),
+    "pulls.get": ("pull-requests", "read"),
     "pulls.list": ("pull-requests", "read"),
     "repos.getBranch": ("contents", "read"),
     "repos.listDeploymentStatuses": ("deployments", "read"),
@@ -4121,6 +4175,8 @@ def test_the_merge_proof_collector_uses_the_permissions_of_its_job() -> None:
     job = document["jobs"][PROOF_JOB]
 
     assert needed_scopes(step(job, COLLECT_PROOF)) == [
+        ("pulls.get", ("pull-requests", "read")),
+        ("actions.listWorkflowRuns", ("actions", "read")),
         ("actions.getWorkflow", ("actions", "read")),
         ("actions.listWorkflowRuns", ("actions", "read")),
         ("actions.listWorkflowRuns", ("actions", "read")),
@@ -4133,6 +4189,7 @@ def test_the_merge_proof_collector_uses_the_permissions_of_its_job() -> None:
     _, violations = workflow_scope_violations(document)
 
     assert violations == [
+        (PROOF_JOB, "actions.listWorkflowRuns"),
         (PROOF_JOB, "actions.getWorkflow"),
         (PROOF_JOB, "actions.listWorkflowRuns"),
         (PROOF_JOB, "actions.listWorkflowRuns"),
@@ -4147,7 +4204,7 @@ def test_the_merge_proof_collector_uses_the_permissions_of_its_job() -> None:
             if identifier is None
             else workflow(document_name)["jobs"][identifier]["permissions"]
         )
-        assert "pull-requests" not in permissions, document_name
+        assert permissions["pull-requests"] == "read", document_name
 
 
 def test_a_workflow_step_cannot_load_a_missing_script() -> None:
