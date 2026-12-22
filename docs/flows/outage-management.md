@@ -17,7 +17,7 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   under the row's panels. Training per effect: [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the
   second figure: [forecast-and-comparison.md](forecast-and-comparison.md).
 - An open full outage is compared with the readings right after either changes (`open_stop_runtime.py`);
-  It ends at the first of two consecutive daylight hours that produced.
+  it ends at the first of two consecutive daylight hours that produced.
   Production that only ran on from the recorded start until the outage was recorded, corrected or invalid
   values, and meters that also carry a battery or another source end nothing. After a person reopens it, only
   later hours count; an end a person was entering meanwhile outweighs it. A measured standstill (two such
@@ -47,9 +47,9 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   `confirm_large_update=true` on the same idempotency key); pending proposals show `forecast_update_impact`.
 - Detection only proposes candidates; cards show Start (and End once not ongoing) in plant time without
   timezone suffix and the whole-percent drop below expected; a [full stop](full-stops.md) shows its question
-  instead. Administrators answer directly on each card (`Record as outage`, `Already recorded` preselecting a
-  sole match, `Not an outage`), and reviewed candidates never change. Members see one note under `Possible
-  outages`; `Recorded outages` appears only while candidates are shown. Empty candidate states hide except
+  instead. Administrators answer on each card (`Record as outage`, `Already recorded` preselecting a
+  sole match, `Not an outage`); only a full stop's answer can be taken back. Members see one note under
+  `Possible outages`; `Recorded outages` appears only while candidates are shown. Empty states hide except
   missing production (`Add production data`).
 - A candidate confirmed as or linked to a partial outage does not cover a further loss on those days; a
   pending candidate takes later figures and recovery before a reviewed one.

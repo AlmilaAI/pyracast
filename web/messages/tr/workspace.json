@@ -508,6 +508,8 @@
         "belowExpected": "Üretim beklenenin %{percent} altında.",
         "endAtLeast": "En az şu saate kadar",
         "stopQuestion": "Gün ışığı varken üretim ölçülmedi. Bu bir kesinti miydi?",
+        "runningEffect": "Üretim yeniden ölçülene kadar tahmin bu sıfır değerleri dikkate almaz.",
+        "takeBack": "Yanıtı geri al",
         "stillStanding": "Santral hâlâ duruyorsa bitişi boş bırakın.",
         "forecastNotice": "Santral {start} sonrasında üretim yapmadı. Bu bir kesinti miydi?",
         "forecastNoticeEnded": "Santral {start} ile {end} arasında üretim yapmadı. Bu bir kesinti miydi?",
@@ -521,17 +523,20 @@
         "actions": {
             "confirm": "Kesinti olarak kaydet",
             "link": "Zaten kayıtlı",
-            "reject": "Kesinti değil"
+            "reject": "Kesinti değil",
+            "running": "Santral çalışıyordu"
         },
         "submit": {
             "confirm": "Kesintiyi kaydet",
             "link": "Kayıtlı kesintiye ekle",
-            "reject": "Kesinti değil olarak işaretle"
+            "reject": "Kesinti değil olarak işaretle",
+            "running": "Yanıtı kaydet"
         },
         "decisions": {
             "confirmed": "Kesinti kaydedildi.",
             "linked": "Kayıtlı kesintiye eklendi.",
-            "rejected": "Kesinti değil olarak işaretlendi."
+            "rejected": "Kesinti değil olarak işaretlendi.",
+            "running": "Yanıt: Santral çalışıyordu."
         },
         "updatedEvidence": "İnceleme sırasında veriler değişti. Göndermeden önce güncel verileri kontrol edin. Girdikleriniz korundu.",
         "acceptEvidence": "Güncel verilerle devam et",

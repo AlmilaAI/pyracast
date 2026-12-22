@@ -2,15 +2,19 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { PlantScope } from "@/lib/api";
+import { api } from "@/lib/api/client";
 import { cadence, useApiList } from "@/lib/api/query";
+import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { AppLink } from "@/ui/app-link";
+import { AsyncButton } from "@/ui/form";
 import { Notice, Tag } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import {
     CandidateReview,
+    decisionText,
     linkable,
     type CandidateDecision,
 } from "./candidate-review";
@@ -19,6 +23,23 @@ import type { Ceilings } from "./outage-editor";
 
 type Candidate = components["schemas"]["OutageCandidate"];
 type Decision = Exclude<Candidate["review_status"], "pending">;
+
+const ANSWER_SHOWN_DAYS = 7;
+
+function saidRunning(candidate: Candidate) {
+    return (
+        candidate.kind === "full_stop" && candidate.review_status === "rejected"
+    );
+}
+
+function answeredRecently(candidate: Candidate, timezone: string) {
+    return (
+        saidRunning(candidate) &&
+        !!candidate.reviewed_at &&
+        plantDay(timezone, 0, new Date(candidate.reviewed_at)) >
+            plantDay(timezone, -ANSWER_SHOWN_DAYS)
+    );
+}
 
 function dropPercent(actualMwh: number, expectedMwh: number): number | null {
     if (expectedMwh <= 0) return null;
@@ -36,6 +57,7 @@ function CandidateCard({
     outagesLoaded,
     hasCeilings,
     onChoose,
+    onTakeBack,
     review,
 }: {
     candidate: Candidate;
@@ -46,6 +68,7 @@ function CandidateCard({
     outagesLoaded: boolean;
     hasCeilings: boolean;
     onChoose: (decision: CandidateDecision) => void;
+    onTakeBack?: () => Promise<void>;
     review?: ReactNode;
 }) {
     const t = useTranslations("OutageCandidates");
@@ -138,7 +161,23 @@ function CandidateCard({
                     )
                 )}
             </dl>
-            {stopped && <p>{t("stopQuestion")}</p>}
+            {stopped && !saidRunning(candidate) && <p>{t("stopQuestion")}</p>}
+            {saidRunning(candidate) && !review && (
+                <>
+                    <p>
+                        {t("decisions.running")} {t("runningEffect")}
+                    </p>
+                    {onTakeBack && (
+                        <AsyncButton
+                            variant="secondary"
+                            disabled={disabled}
+                            onClick={onTakeBack}
+                        >
+                            {t("takeBack")}
+                        </AsyncButton>
+                    )}
+                </>
+            )}
             {drop !== null && <p>{t("belowExpected", { percent: drop })}</p>}
             {canDecide && !review && (
                 <>
@@ -163,7 +202,9 @@ function CandidateCard({
                                 }}
                                 onClick={() => onChoose(action)}
                             >
-                                {t(`actions.${action}`)}
+                                {t(
+                                    `actions.${decisionText(candidate.kind, action)}`,
+                                )}
                             </button>
                         ))}
                     </div>
@@ -228,7 +269,10 @@ export function OutageCandidates({
     );
     const page = resource.data;
     const visible = page?.results.filter(
-        (row) => row.review_status === "pending" || row.id === reviewId,
+        (row) =>
+            row.review_status === "pending" ||
+            row.id === reviewId ||
+            answeredRecently(row, timezone),
     );
     const canHide =
         reviewId === null &&
@@ -307,10 +351,37 @@ export function OutageCandidates({
         try {
             await onChanged();
         } finally {
-            if (candidate.review_status !== "pending")
+            // An answer that can be taken back stays on its own card.
+            if (
+                candidate.review_status !== "pending" &&
+                !saidRunning(candidate)
+            )
                 setReceipt(candidate.review_status);
             closeReview();
         }
+    }
+
+    async function takeBack(candidate: Candidate) {
+        try {
+            replace(
+                await api.post(
+                    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/{candidate_id}/take-back/",
+                    {
+                        path: { ...scope, candidate_id: candidate.id },
+                        body: { expected_revision: candidate.revision },
+                    },
+                ),
+            );
+        } catch (error) {
+            void resource.reload().catch(() => {});
+            throw error;
+        }
+        section.current
+            ?.querySelector<HTMLElement>(
+                `[data-candidate-heading="${candidate.id}"]`,
+            )
+            ?.focus();
+        await onChanged();
     }
 
     if (canHide) return null;
@@ -354,9 +425,14 @@ export function OutageCandidates({
                                 </AppLink>
                             </p>
                         )}
-                        {!direct && !!visible?.length && (
-                            <p className="fine">{t("administratorAnswers")}</p>
-                        )}
+                        {!direct &&
+                            visible?.some(
+                                (row) => row.review_status === "pending",
+                            ) && (
+                                <p className="fine">
+                                    {t("administratorAnswers")}
+                                </p>
+                            )}
                         {visible?.map((candidate) => (
                             <CandidateCard
                                 key={candidate.id}
@@ -380,6 +456,11 @@ export function OutageCandidates({
                                     setReviewDecision(decision);
                                     onReview(candidate.id);
                                 }}
+                                onTakeBack={
+                                    direct
+                                        ? () => takeBack(candidate)
+                                        : undefined
+                                }
                                 review={
                                     reviewId === candidate.id &&
                                     reviewDecision !== null && (

@@ -508,6 +508,8 @@
         "belowExpected": "Production {percent}% below expected.",
         "endAtLeast": "At least until",
         "stopQuestion": "No production was measured in daylight. Was this an outage?",
+        "runningEffect": "The forecast ignores these zero readings until production is measured again.",
+        "takeBack": "Take back the answer",
         "stillStanding": "Leave the end empty if the plant is still down.",
         "forecastNotice": "The plant produced nothing from {start}. Was this an outage?",
         "forecastNoticeEnded": "The plant produced nothing from {start} to {end}. Was this an outage?",
@@ -521,17 +523,20 @@
         "actions": {
             "confirm": "Record as outage",
             "link": "Already recorded",
-            "reject": "Not an outage"
+            "reject": "Not an outage",
+            "running": "The plant was running"
         },
         "submit": {
             "confirm": "Record outage",
             "link": "Add to recorded outage",
-            "reject": "Mark as not an outage"
+            "reject": "Mark as not an outage",
+            "running": "Save answer"
         },
         "decisions": {
             "confirmed": "Outage recorded.",
             "linked": "Added to the recorded outage.",
-            "rejected": "Marked as not an outage."
+            "rejected": "Marked as not an outage.",
+            "running": "Answer: the plant was running."
         },
         "updatedEvidence": "The evidence changed while you were reviewing. Check the updated evidence before submitting. Your entries are kept.",
         "acceptEvidence": "Use updated evidence",
