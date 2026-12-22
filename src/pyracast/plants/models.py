@@ -254,6 +254,9 @@ class Plant(models.Model):
     calibration_preparation_due_at = models.DateTimeField(null=True, blank=True)
     # When the plant's open full stop is next compared with its readings, null without one.
     next_stop_check_at = models.DateTimeField(null=True, blank=True)
+    # The first moment whose readings changed since stops were last looked for, and when to look.
+    stops_unjudged_since = models.DateTimeField(null=True, blank=True)
+    stop_judgement_due_at = models.DateTimeField(null=True, blank=True)
     forecast_interval_minutes = models.SmallIntegerField(
         default=DEFAULT_FORECAST_INTERVAL_MINUTES,
         db_default=DEFAULT_FORECAST_INTERVAL_MINUTES,
@@ -270,6 +273,11 @@ class Plant(models.Model):
                 fields=("forecast_updates_dirty_since",),
                 condition=Q(forecast_updates_dirty_since__isnull=False),
                 name="plant_update_dirty_idx",
+            ),
+            models.Index(
+                fields=("stop_judgement_due_at",),
+                condition=Q(stop_judgement_due_at__isnull=False),
+                name="plant_stop_judgement_idx",
             ),
         )
         constraints = (
@@ -291,6 +299,11 @@ class Plant(models.Model):
             models.CheckConstraint(
                 condition=Q(forecast_interval_minutes__in=FORECAST_INTERVAL_MINUTES),
                 name="%(class)s_forecast_interval_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(stops_unjudged_since__isnull=True, stop_judgement_due_at__isnull=True)
+                | Q(stops_unjudged_since__isnull=False, stop_judgement_due_at__isnull=False),
+                name="%(class)s_stop_judgement_chk",
             ),
         )
 

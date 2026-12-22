@@ -1,0 +1,27 @@
+# Full stops
+
+Asks a person about hours in which the whole plant stood in daylight and nobody recorded it. The rule is
+`src/pyracast/outage_engine/stops.py`, its run `src/pyracast/method_forecasts/stop_judgement_runtime.py`
+and what becomes of a stop `src/pyracast/incidents/stop_decisions.py`. Partial losses stay with
+[outage detection](outage-detection.md).
+
+- A stop is proven by the meter and by satellites, never by forecast weather: mean power at or below the
+  standing limit of `src/pyracast/plants/standing.py` while every satellite product present sees the light
+  the rule asks for. It then reaches over dimmer hours beside it, and over a night when the next morning
+  stands too. Missing readings prove nothing.
+- New, imported or corrected readings mark the plant in the transaction that stores them, with the first
+  moment they change. The `judge_stops` job judges whole past days from there and clears the mark; today
+  waits for its end. A refused weather request is repeated later. Morning forecasts go first.
+- The light of a weather point is one row for each UTC day, shared by its plants and kept 150 days, with its
+  request; a value that is impossible or silent is null. Days are fetched once, and again only while a
+  satellite may still deliver one of the last three. Older stops cannot be judged.
+- Every stop gets one `StopDecision` with its reason and the rule's version, listed in the console. A stop
+  is not asked about when a record, plan or cancelled record covers it, a person refused it, another card
+  asks, the market price was zero for most of its proven hours, or a battery or second source feeds the
+  meter.
+- A question is a card under Possible outages; Forecast points to one of the last seven days. Of older
+  stops at most five are open at once, the largest first. The question records nothing and changes no
+  forecast. Later readings move or withdraw it until a person answers; an answered one stays as asked, and
+  hours after the record may be asked about.
+- Detection of partial losses opens no card on hours that this rule asked about or explained.
+- The morning email asks only about a plant that stood until yesterday's dusk.

@@ -43,6 +43,7 @@ from pyracast.incidents.open_losses import (
     is_open_loss,
     is_open_stop,
 )
+from pyracast.incidents.stop_decisions import whole_plant_record_changed
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import (
     capacity_rows,
@@ -349,6 +350,12 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
     period_changed = before != incident_period(row.starts_at, row.ends_at, row.cancelled_at)
     if period_changed:
         incidents_changed(row.plant_id)
+    starts, effects = {row.starts_at}, {row.effect}
+    if previous is not None:
+        starts.add(previous[0])
+        effects.add(previous[3])
+    if forecast_changed and effects.intersection(WHOLE_PLANT_EFFECTS):
+        whole_plant_record_changed(plant.pk, min(starts), now)
     if inputs_before is not None:
         outage_records_changed(plant, inputs_before, live_detection_inputs(plant.pk), now)
     elif period_changed:

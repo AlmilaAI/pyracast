@@ -18,7 +18,13 @@ from pyracast.hosted_weather.capacity import admission, lock_service, reservatio
 from pyracast.hosted_weather.models import AttemptStatus, Usage
 from pyracast.openmeteo.access import Access
 from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec, OpenMeteoError
-from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries, fetch_satellite
+from pyracast.openmeteo.satellite import (
+    SatelliteLight,
+    SatelliteRequest,
+    SatelliteSeries,
+    fetch_satellite,
+    fetch_satellite_light,
+)
 from pyracast.update_clock import update_windows
 
 from .morning_schedule import morning_opportunity_open
@@ -118,6 +124,23 @@ def fetch_outage_satellite(
         now=now,
         transport=transport,
         meter=DatabaseExchangeMeter(access, usage, now, debit_day=debit_day),
+    )
+
+
+def fetch_outage_light(
+    request: SatelliteRequest,
+    access: Access,
+    *,
+    now: Callable[[], datetime],
+    usage: Usage,
+    transport: httpx.BaseTransport | None = None,
+) -> SatelliteLight:
+    return fetch_satellite_light(
+        request,
+        access,
+        now=now,
+        transport=transport,
+        meter=DatabaseExchangeMeter(access, usage, now),
     )
 
 

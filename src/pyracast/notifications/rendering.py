@@ -9,7 +9,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import ngettext, pgettext
 
 from pyracast.incidents.models import OutageEffect
-from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind
+from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind, StopQuestionKind
 from pyracast.method_forecasts.issue_basis import latest_usable_production_is_behind
 from pyracast.notifications.formats import (
     assumed_day,
@@ -142,6 +142,15 @@ def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
 
 def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
     day = since_day_text(prompt.since)
+    if prompt.question == StopQuestionKind.STOPPED_YESTERDAY:
+        return _(
+            "The plant produced nothing yesterday from %(time)s until the evening. "
+            "Is it producing again?"
+        ) % {"time": prompt.since_clock}
+    if prompt.question == StopQuestionKind.STOPPED_EARLIER:
+        return _(
+            "The plant has produced nothing since %(day)s %(time)s. Is it producing again?"
+        ) % {"day": day, "time": prompt.since_clock}
     if prompt.effect == OutageEffect.PLANT_STOPPED:
         return _(
             "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"

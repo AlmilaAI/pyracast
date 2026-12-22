@@ -170,6 +170,8 @@ FOREIGN_KEYS = {
     ("incidents.OpenLossAnswer", "revision"): ORDERED,
     ("incidents.OutageCandidate", "incident"): ORDERED,
     ("incidents.OutageCandidate", "plant"): ORDERED,
+    ("incidents.StopDecision", "candidate"): ORDERED,
+    ("incidents.StopDecision", "plant"): ORDERED,
     ("incidents.OutageCandidateEvidence", "candidate"): ORDERED,
     ("incidents.OutageDetectionScan", "configuration"): ORDERED,
     ("incidents.OutageDetectionScan", "plant"): ORDERED,

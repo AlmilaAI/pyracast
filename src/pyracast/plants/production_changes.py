@@ -624,7 +624,7 @@ def change_production(
                 action=PlantEventAction.PRODUCTION_CHANGED,
                 details=_audit(effective_audit, configuration.pk, list(saved.values()), unchanged),
             )
-            readings_changed(plant_id)
+            readings_changed(plant_id, min(row.starts_at for row in writes))
         return {
             "created": len(prepared) - unchanged,
             "existing": unchanged,

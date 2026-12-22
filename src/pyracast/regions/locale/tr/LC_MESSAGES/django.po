@@ -521,6 +521,9 @@ msgstr ""
 msgid "Another plant's calculation is running."
 msgstr "Başka bir santralin hesabı yapılıyor."
 
+msgid "Answer"
+msgstr "Yanıt"
+
 msgid "Any status"
 msgstr "Tüm durumlar"
 

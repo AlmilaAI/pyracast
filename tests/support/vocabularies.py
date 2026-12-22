@@ -44,7 +44,7 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
     OutageReferenceUnresolvedReason,
 )
-from pyracast.incidents.models import OutageCandidate, PlantIncident
+from pyracast.incidents.models import OutageCandidate, PlantIncident, StopDecision
 from pyracast.incidents.operations import record_open_loss_answer, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
@@ -1069,6 +1069,20 @@ def _outage_candidate(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _stop_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    _, plant = make_plant(monkeypatch)
+    return StopDecision.objects.create(
+        plant=plant,
+        starts_at=NOW - timedelta(hours=2),
+        ends_at=NOW,
+        still_standing=False,
+        verdict="price",
+        evidence={},
+        engine_version="test-v1",
+        decided_at=NOW,
+    )
+
+
 def _outage_scan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     _, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
@@ -1295,6 +1309,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(OutageCandidate, "status", _outage_candidate),
     StoredVocabulary(OutageCandidate, "priority", _outage_candidate),
     StoredVocabulary(OutageCandidate, "review_status", _outage_candidate),
+    StoredVocabulary(StopDecision, "verdict", _stop_decision, published=False),
     StoredVocabulary(OutageDetectionScan, "data_status", _outage_scan),
     StoredVocabulary(
         OutageDetectionScan,
@@ -1902,6 +1917,7 @@ FREE_TEXT = frozenset(
         ("incidents.PlantIncident", "notes"),
         ("incidents.OutageCandidate", "algorithm_version"),
         ("incidents.OutageCandidate", "decision_reason"),
+        ("incidents.StopDecision", "engine_version"),
         ("notifications.OutboundMail", "recipient"),
     }
 )

@@ -29,6 +29,7 @@ from pyracast.forecasts.models import (
     DispatcherStatus,
     RequestAttempt,
 )
+from pyracast.incidents.models import StopDecision
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.recipients import delivery_recipient_count
 from pyracast.plants.events import CONSOLE_PLANT_EVENT_DETAILS
@@ -71,6 +72,7 @@ LIVE_ROWS: dict[type[Model], Q] = {
     MethodIssueVersion: active_plant("plant__"),
     MethodIssueRefusal: active_plant("plant__"),
     PlantEvent: active_plant("plant__"),
+    StopDecision: active_plant("plant__"),
 }
 
 
@@ -405,6 +407,43 @@ class MethodIssueRefusalAdmin(ReadOnlyAdmin):
     )
 
 
+class StopDecisionAdmin(ReadOnlyAdmin):
+    list_display = (
+        "plant",
+        "starts_at",
+        "ends_at",
+        "verdict",
+        "answer",
+        "engine_version",
+        "withdrawn_at",
+    )
+    list_filter = (
+        "verdict",
+        "candidate__review_status",
+        "engine_version",
+        region_filter("plant__region_id"),
+    )
+    list_select_related = ("plant", "candidate")
+    ordering = ("-ends_at", "-pk")
+    date_hierarchy = "ends_at"
+    fields = (
+        "plant",
+        "starts_at",
+        "ends_at",
+        "still_standing",
+        "verdict",
+        "answer",
+        "engine_version",
+        "decided_at",
+        "withdrawn_at",
+    )
+    readonly_fields = ("answer",)
+
+    @admin.display(description=gettext_lazy("Answer"))
+    def answer(self, decision: StopDecision) -> str:
+        return decision.candidate.get_review_status_display() if decision.candidate else "-"
+
+
 class PlantAdmin(ReadOnlyAdmin):
     list_display = ("name", "region", "automatic_calibration_enabled")
     list_select_related = ("region",)
@@ -679,6 +718,7 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     MethodIssue: MethodIssueAdmin,
     MethodIssueVersion: MethodIssueVersionAdmin,
     MethodIssueRefusal: MethodIssueRefusalAdmin,
+    StopDecision: StopDecisionAdmin,
     **dict.fromkeys(
         (
             Tenant,

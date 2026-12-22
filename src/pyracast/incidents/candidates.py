@@ -15,11 +15,14 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.detection_state import DetectionDataStatus, detection_status
 from pyracast.incidents.models import (
     PARTIAL_EFFECTS,
+    UNPROVEN_VERDICTS,
     OutageCandidate,
     OutageCandidateEvidence,
+    OutageCandidateKind,
     OutagePriority,
     OutageReviewStatus,
     PlantIncident,
+    StopDecision,
 )
 from pyracast.incidents.operations import create_incident, lock_incident_plant
 from pyracast.json_transforms import KeyTextTransform
@@ -149,6 +152,23 @@ def _same_event(
     )
 
 
+def _handled_as_full_stop(plant_id: int, packet: tuple[Interval, ...]) -> bool:
+    """Whether the rule for full stops already asked about these hours or knows what they are."""
+    if not packet:
+        return False
+    decided = tuple(
+        StopDecision.objects.filter(
+            plant_id=plant_id,
+            withdrawn_at__isnull=True,
+            starts_at__lt=packet[-1][1],
+            ends_at__gt=packet[0][0],
+        )
+        .exclude(verdict__in=UNPROVEN_VERDICTS)
+        .values_list("starts_at", "ends_at")
+    )
+    return all(_overlaps((interval,), decided) for interval in packet)
+
+
 def _record_signal(
     plant_id: int,
     signal: OutageSignal,
@@ -158,6 +178,8 @@ def _record_signal(
 ) -> None:
     packet = _packet(signal)
     row = _same_event(plant_id, signal, packet)
+    if row is None and _handled_as_full_stop(plant_id, packet):
+        return
     tracked_from = signal.starts_at if row is None else min(row.tracked_from, signal.starts_at)
     tracked_through = (
         signal.observed_through
@@ -420,7 +442,10 @@ def review_candidate(
     if (
         row.revision != expected_revision
         or row.review_status != OutageReviewStatus.PENDING
-        or detection_status(plant)["data_status"] == DetectionDataStatus.PENDING
+        or (
+            row.kind != OutageCandidateKind.FULL_STOP
+            and detection_status(plant)["data_status"] == DetectionDataStatus.PENDING
+        )
     ):
         raise StaleCandidateError(row)
     if isinstance(decision, ConfirmCandidate):

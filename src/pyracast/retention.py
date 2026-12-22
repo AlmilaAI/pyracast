@@ -8,6 +8,7 @@ from pyracast.accounts.retention import (
     purge_closed_invitations,
     reclaim_abandoned_signups,
 )
+from pyracast.method_forecasts.stop_light import LIGHT_KEPT, purge_old_light
 from pyracast.notifications.outbox import purge_finished_mail
 from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.plants.production_import_jobs import expire_abandoned_production_imports
@@ -40,4 +41,5 @@ RETENTION = (
     Retention("finished_mail", timedelta(days=7), purge_finished_mail),
     Retention("closed_invitations", timedelta(days=90), purge_closed_invitations),
     Retention("rendered_reminder_mail", timedelta(days=90), trim_rendered_mail),
+    Retention("satellite_light", LIGHT_KEPT, purge_old_light),
 )

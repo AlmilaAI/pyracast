@@ -1,0 +1,206 @@
+from collections.abc import Callable, Iterable
+from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+from django.db.models import Max
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member
+from pyracast.background.clock import Clock
+from pyracast.incidents.candidates import (
+    ConfirmCandidate,
+    LinkCandidate,
+    RejectCandidate,
+    review_candidate,
+)
+from pyracast.incidents.models import (
+    OutageCandidate,
+    OutageCandidateKind,
+    PlantIncident,
+    StopDecision,
+)
+from pyracast.irradiance import local_day_bounds
+from pyracast.metering.market_price_models import MarketPrice
+from pyracast.method_forecasts import stop_judgement_runtime, stop_light
+from pyracast.method_forecasts.weather_requests import fetch_outage_light
+from pyracast.plants.capacity import Values
+from pyracast.plants.models import Plant
+from pyracast.plants.operations import create_plant
+from pyracast.plants.parameters import PlantParameters
+from tests.support.domain import System, make_system
+from tests.support.outage_scan import record_outage
+from tests.support.production_changes import edit, write
+
+HOUR = timedelta(hours=1)
+DAY = timedelta(days=1)
+ISTANBUL = "Europe/Istanbul"
+# A clear November day at the plant: local hours in which every satellite sees a bright sky.
+LIT = range(8, 17)
+PRODUCING_MW = 30.0
+
+# Receives the satellite product and the start of an hour.
+type Sky = Callable[[str, datetime], float | None]
+
+
+def satellites(sky: Sky, requests: list[httpx.Request]) -> httpx.MockTransport:
+    def send(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        params = request.url.params
+        first, last = (
+            datetime.fromisoformat(params[name]).replace(tzinfo=UTC)
+            for name in ("start_hour", "end_hour")
+        )
+        ends = [first + index * HOUR for index in range((last - first) // HOUR + 1)]
+        columns = {
+            f"shortwave_radiation_{model}": [sky(model, end - HOUR) for end in ends]
+            for model in params["models"].split(",")
+        }
+        return httpx.Response(
+            200,
+            json={
+                "latitude": float(params["latitude"]),
+                "longitude": float(params["longitude"]),
+                "utc_offset_seconds": 0,
+                "hourly_units": dict.fromkeys(columns, "W/m²"),
+                "hourly": {"time": [end.strftime("%Y-%m-%dT%H:%M") for end in ends], **columns},
+            },
+        )
+
+    return httpx.MockTransport(send)
+
+
+class StandingPlant:
+    """An approved plant with stored readings, under a sky and a clock that the test sets."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, settings: Any, zone: str = ISTANBUL
+    ) -> None:
+        self._monkeypatch = monkeypatch
+        settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
+        self.zone = zone
+        self.requests: list[httpx.Request] = []
+        monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+        self.clock(self.at(date(2026, 10, 1), 12))
+        self.sky(self.clear_sky)
+        self.system = make_system(approved=True)
+        self.plant = self.new_plant(self.system)
+
+    def new_plant(self, system: System) -> Plant:
+        region = system.region
+        region.timezone = self.zone
+        region.save(update_fields=["timezone"])
+        return create_plant(
+            Member(system.member),
+            system.tenant.pk,
+            region.pk,
+            PlantParameters(production_start=date(2026, 3, 1), name="Plant"),
+            Values(100, 130),
+        )
+
+    def clear_sky(self, _model: str, start: datetime) -> float | None:
+        return 400.0 if start.astimezone(ZoneInfo(self.zone)).hour in LIT else 0.0
+
+    def sky(self, sky: Sky) -> None:
+        self._monkeypatch.setattr(
+            stop_light,
+            "fetch_light",
+            partial(fetch_outage_light, transport=satellites(sky, self.requests)),
+        )
+
+    def clock(self, moment: datetime) -> None:
+        self._monkeypatch.setattr(timezone, "now", lambda: moment.astimezone(UTC))
+
+    def at(self, day: date, hour: int, minute: int = 0) -> datetime:
+        return datetime(day.year, day.month, day.day, hour, minute, tzinfo=ZoneInfo(self.zone))
+
+    def measure(
+        self,
+        day: date,
+        standing: Iterable[int] = (),
+        *,
+        missing: Iterable[int] = (),
+        minutes: int = 60,
+        plant: Plant | None = None,
+        system: System | None = None,
+    ) -> None:
+        """Store the day's readings, at zero in the `standing` hours; earlier ones are corrected."""
+        plant = plant or self.plant
+        midnight, end = local_day_bounds(day, self.zone)
+        idle, silent = set(standing), set(missing)
+        step = timedelta(minutes=minutes)
+        heads = dict(
+            plant.productionobservation_set.filter(starts_at__gte=midnight, starts_at__lt=end)
+            .values("starts_at")
+            .annotate(newest=Max("pk"))
+            .values_list("starts_at", "newest")
+        )
+        changes = []
+        for index in range((end - midnight) // step):
+            start = midnight + index * step
+            hour = start.astimezone(ZoneInfo(self.zone)).hour
+            if hour in silent:
+                continue
+            power = PRODUCING_MW if hour in LIT and hour not in idle else 0.0
+            changes.append(
+                edit(start, power * minutes / 60, minutes=minutes, revision_id=heads.get(start))
+            )
+        write(system or self.system, plant, changes)
+
+    def judge(self) -> None:
+        stop_judgement_runtime.deliver_stop_judgement(self.plant.pk)
+
+    def record(
+        self, starts_at: datetime, ends_at: datetime | None, effect: str = "plant_stopped"
+    ) -> PlantIncident:
+        return record_outage(self.system, self.plant, starts_at, ends_at, effect)
+
+    def review(
+        self,
+        card: OutageCandidate,
+        decision: ConfirmCandidate | LinkCandidate | RejectCandidate,
+    ) -> OutageCandidate:
+        card.refresh_from_db()
+        return review_candidate(
+            Member(self.system.member),
+            self.system.tenant.pk,
+            self.system.region.pk,
+            self.plant.pk,
+            candidate_id=card.pk,
+            expected_revision=card.revision,
+            decision=decision,
+        )
+
+    def prices(self, day: date, zero: Iterable[int]) -> None:
+        free = set(zero)
+        MarketPrice.objects.bulk_create(
+            MarketPrice(
+                series="day_ahead",
+                starts_at=self.at(day, hour),
+                publication=1,
+                price=0 if hour in free else 2000,
+                first_seen_at=self.at(day - DAY, 14),
+            )
+            for hour in range(24)
+        )
+
+    def questions(self) -> list[OutageCandidate]:
+        return list(
+            OutageCandidate.objects.filter(
+                plant=self.plant, kind=OutageCandidateKind.FULL_STOP, retired_at__isnull=True
+            ).order_by("starts_at")
+        )
+
+    def verdicts(self) -> list[str]:
+        return list(
+            StopDecision.objects.filter(plant=self.plant, withdrawn_at__isnull=True)
+            .order_by("starts_at")
+            .values_list("verdict", flat=True)
+        )
+
+    def marks(self) -> tuple[datetime | None, datetime | None]:
+        self.plant.refresh_from_db()
+        return self.plant.stops_unjudged_since, self.plant.stop_judgement_due_at

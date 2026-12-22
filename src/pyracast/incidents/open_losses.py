@@ -22,8 +22,11 @@ from pyracast.incidents.models import (
     IncidentRevision,
     OpenLossAnswer,
     OutageEffect,
+    OutageReviewStatus,
     PlantIncident,
+    StopDecision,
 )
+from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import Plant
 from pyracast.plants.production import plant_today
 
@@ -34,6 +37,13 @@ _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 class OpenLossQuestionKind(models.TextChoices):
     STILL_SO = "still_so", "Still so"
     EXPECTED_RETURN = "expected_return", "Expected return"
+
+
+class StopQuestionKind(models.TextChoices):
+    """Asked by mail about a proven stop that nobody has recorded."""
+
+    STOPPED_YESTERDAY = "stopped_yesterday", "Stopped yesterday"
+    STOPPED_EARLIER = "stopped_earlier", "Stopped before yesterday"
 
 
 @dataclass(frozen=True)
@@ -262,7 +272,7 @@ def open_loss_states_for_incidents(
 class OpenLossPrompt:
     effect: OutageEffect
     since: date
-    question: OpenLossQuestionKind
+    question: OpenLossQuestionKind | StopQuestionKind
     since_clock: str | None = None
     panels_mwp: float | None = None
     stations_out_count: int | None = None
@@ -275,6 +285,42 @@ def open_loss_prompts_known_at(
     if known_at.utcoffset() is None:
         raise ValueError("An aware instant is required.")
     zone = ZoneInfo(timezone)
+    return (
+        *_recorded_loss_prompts(plant_id, known_at, zone),
+        *_unrecorded_stop_prompts(plant_id, known_at, zone),
+    )
+
+
+def _unrecorded_stop_prompts(
+    plant_id: int, known_at: datetime, zone: ZoneInfo
+) -> tuple[OpenLossPrompt, ...]:
+    """The open question about a plant that stood until yesterday's dusk."""
+    yesterday = known_at.astimezone(zone).date() - timedelta(days=1)
+    starts = StopDecision.objects.filter(
+        plant_id=plant_id,
+        still_standing=True,
+        withdrawn_at__isnull=True,
+        decided_at__lte=known_at,
+        candidate__review_status=OutageReviewStatus.PENDING,
+        ends_at__gt=local_day_bounds(yesterday, zone.key)[0],
+        ends_at__lte=local_day_bounds(yesterday, zone.key)[1],
+    ).values_list("starts_at", flat=True)
+    return tuple(
+        OpenLossPrompt(
+            effect=OutageEffect.PLANT_STOPPED,
+            since=start.date(),
+            question=StopQuestionKind.STOPPED_YESTERDAY
+            if start.date() == yesterday
+            else StopQuestionKind.STOPPED_EARLIER,
+            since_clock=start.strftime("%H:%M"),
+        )
+        for start in (value.astimezone(zone) for value in starts)
+    )
+
+
+def _recorded_loss_prompts(
+    plant_id: int, known_at: datetime, zone: ZoneInfo
+) -> tuple[OpenLossPrompt, ...]:
     active: list[tuple[datetime, int, OutageEffect, int | None, float | None, date | None]] = []
     for revision in _newest_revisions(plant_id, known_at):
         with decoding("incident_revision", revision.pk):

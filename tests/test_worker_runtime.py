@@ -49,6 +49,7 @@ def test_the_shared_worker_consumes_live_and_past_day_forecast_jobs() -> None:
     assert "retrospective" in WORKER_QUEUES
     assert actors["compute_retrospective_unit"].queue_name == "retrospective"
     assert "outages" in WORKER_QUEUES
+    assert actors["judge_stops"].queue_name == "outages"
     assert actors["detect_outages"].queue_name == "outages"
     assert actors["evaluate_outage_shadow"].queue_name == "outages"
 

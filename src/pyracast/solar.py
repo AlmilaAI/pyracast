@@ -154,6 +154,11 @@ def daylight_window(day: date, timezone: str, latitude: float, longitude: float)
     )
 
 
+def sun_degrees(latitude: float, longitude: float, moment: datetime) -> float:
+    """Height of the sun above the sea-level horizon."""
+    return _height(Observer(latitude, longitude, elevation=0.0), moment)
+
+
 def _height(observer: Observer, moment: datetime) -> float:
     """Degrees above the horizon test; positive exactly while the sun is up."""
     return _HORIZON_ZENITH - zenith(observer, moment, with_refraction=False)
