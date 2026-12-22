@@ -288,8 +288,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     tr
-                        ? "Reddedilen satırları indir (CSV)"
-                        : "Download refused rows (CSV)",
+                        ? "Reddedilen satırları indir (Excel)"
+                        : "Download refused rows (Excel)",
                 ),
             ).toBeVisible();
             await button(tr ? "Kapat" : "Dismiss").click();
