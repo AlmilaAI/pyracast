@@ -30,6 +30,8 @@ from pyracast.method_forecasts.inputs import (
     read_weather,
     recorded_call,
 )
+from pyracast.method_forecasts.standing_hours import without_hours
+from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.layout import dated_layouts_if_computable
 from pyracast.plants.measurements import (
@@ -57,6 +59,7 @@ type _MeterScopeKey = tuple[
     int,
     str,
     str,
+    tuple[Span, ...],
 ]
 type _WeatherScopeKey = tuple[
     float, float, str, datetime, datetime, tuple[int, ...], tuple[Member, ...]
@@ -158,6 +161,7 @@ def _meter_hours_in_window(
         call.site.capacity.pk,
         call.meter_policy.value,
         call.measurement_selection_policy,
+        call.stood_hours,
     )
     day_cache = cache.meter_by_day.setdefault(key, {})
     span_days = (win_last - win_first).days + 1
@@ -184,7 +188,7 @@ def _meter_hours_in_window(
             policy=call.measurement_selection_policy,
         )
         grouped: defaultdict[date, set[datetime]] = defaultdict(set)
-        for row in rows:
+        for row in without_hours(rows, call.stood_hours):
             utc_start = row.starts_at.astimezone(UTC)
             grouped[local_day(utc_start, zone)].add(utc_start)
         fill_days = (hi_day - lo_day).days + 1

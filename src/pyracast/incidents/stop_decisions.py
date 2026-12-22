@@ -7,6 +7,7 @@ from django.db.models.functions import Coalesce
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.models import (
+    UNPROVEN_VERDICTS,
     WHOLE_PLANT_EFFECTS,
     OutageCandidate,
     OutageCandidateEvidence,
@@ -79,6 +80,24 @@ def stop_waiting_for_light(plant_id: int, ended_after: datetime) -> datetime | N
         .order_by("starts_at")
         .values_list("starts_at", flat=True)
         .first()
+    )
+
+
+def proven_stops(plant_id: int, start: datetime, end: datetime, known_at: datetime) -> list[Span]:
+    """The proven stops between two moments as known at `known_at`, whatever their cause."""
+    return list(
+        StopDecision.objects.filter(
+            Q(withdrawn_at__isnull=True) | Q(withdrawn_at__gt=known_at),
+            plant_id=plant_id,
+            starts_at__lt=end,
+            ends_at__gt=start,
+            decided_at__lte=known_at,
+        )
+        .exclude(verdict__in=(*UNPROVEN_VERDICTS, StopVerdict.SHARED_METER))
+        # A stop that a record explains may never have been proven itself.
+        .exclude(evidence__proven=[])
+        .order_by("starts_at", "pk")
+        .values_list("starts_at", "ends_at")
     )
 
 

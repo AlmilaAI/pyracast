@@ -23,8 +23,10 @@ and what becomes of a stop `src/pyracast/incidents/stop_decisions.py`. Partial l
   meter.
 - A card for a partial loss that shows nothing but a proven stop gives way to this rule's answer.
 - A question is a card under Possible outages; Forecast points to one of the last seven days. Of older
-  stops at most five are open at once, the largest first. The question records nothing and changes no
-  forecast. Later readings move or withdraw it until a person answers; an answered one stays as asked, and
-  hours after the record may be asked about. A refusal holds until production returns.
+  stops at most five are open at once, the largest first. The question records nothing. Later readings move
+  or withdraw it until a person answers; an answered one stays as asked, and hours after the record may be
+  asked about. A refusal holds until production returns.
+- Whatever its reason or answer, the hours of a proven stop are left out of what
+  [the forecast](../FORECAST_METHOD.md) learns from, once the plant produces again.
 - Detection of partial losses opens no card on hours that this rule asked about or explained.
 - The one regular email of the day asks about a plant that stood until yesterday's dusk; an update never does.

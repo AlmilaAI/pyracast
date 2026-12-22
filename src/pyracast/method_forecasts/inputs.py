@@ -25,6 +25,7 @@ from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, sele
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
+from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import Row, capacity_rows, history_start
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
@@ -70,6 +71,7 @@ from .assemble import (
 )
 from .gate import HOUR, cycle_at, history_candidates
 from .models import RetrospectiveRequest
+from .standing_hours import stood_hours, without_hours
 
 _ISSUE_DIGESTS = ("history_sha256", "meter_sha256")
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
@@ -266,6 +268,20 @@ def _outages_read(
     )
 
 
+def _stood_hours(
+    site: WeatherSite, window: MeterWindow, meter: Sequence[Measurement]
+) -> tuple[Span, ...]:
+    return stood_hours(
+        site.facts.plant_id,
+        capacity_rows(site.capacity),
+        site.plant.timezone,
+        meter,
+        window.start,
+        window.end,
+        window.cutoff,
+    )
+
+
 def _plant_in_service(site: WeatherSite, outages: Iterable[IncidentEvidence]) -> PlantFacts:
     if site.measurement_basis is None:
         raise ValueError("Forecast method requires a measurement basis.")
@@ -301,7 +317,8 @@ def history_refusal(
         meter_policy=MeterHourPolicy.COMPLETE_HOURS,
         policy=MEASUREMENT_POLICY,
     )
-    meter_starts = tuple(row.starts_at for row in rows)
+    learnt = without_hours(rows, _stood_hours(site, window, rows))
+    meter_starts = tuple(row.starts_at for row in learnt)
     weather = (
         visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids) if meter_starts else ()
     )
@@ -326,6 +343,7 @@ def prepare(
     meter_incident_revision_ids: list[int] | None = None,
     measurement_selection_policy: str = MEASUREMENT_POLICY,
     max_meter_end: datetime | None = None,
+    recorded_stood_hours: tuple[Span, ...] | None = None,
 ) -> Prepared:
     if measurement_selection_policy not in MEASUREMENT_POLICIES:
         raise ValueError("Unknown measurement selection policy")
@@ -378,7 +396,11 @@ def prepare(
             meter_policy=meter_policy,
             policy=measurement_selection_policy,
         )
-    meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in rows)
+    stood = (
+        _stood_hours(site, window, rows) if recorded_stood_hours is None else recorded_stood_hours
+    )
+    learnt = without_hours(rows, stood)
+    meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in learnt)
     snapshot = visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
     chosen_ids = chosen_weather_ids(plant, slot, first, days, snapshot)
     weather = map(
@@ -419,6 +441,7 @@ def prepare(
         "weather_ids": [row.id for row in snapshot],
         "meter_sha256": meter_digest(inputs.meter),
         "meter_snapshot_ids": sorted(snapshot_pins),
+        "stood_hours": [[start.isoformat(), end.isoformat()] for start, end in stood],
         "incident_revision_ids": revision_ids,
         "facts_sha256": facts_digest(inputs.plant.facts_by_date),
         "layout_sha256": layout_digest(canonical_layout_rows(capacity_rows(site.capacity))),
@@ -440,7 +463,7 @@ def prepare(
         manifest["target_days"] = [day.isoformat() for day in target_days]
     if meter_known_by is not None:
         manifest["meter_known_by"] = meter_known_by.isoformat()
-    return Prepared(inputs, manifest, runs, elevations, dropped, tuple(rows))
+    return Prepared(inputs, manifest, runs, elevations, dropped, tuple(learnt))
 
 
 @dataclass(frozen=True)
@@ -456,6 +479,8 @@ class RecordedCall:
     measurement_selection_policy: str = LEGACY_MEASUREMENT_POLICY
     meter_evidence_id_cutoff: int | None = None
     meter_withdrawal_ids: list[int] | None = None
+    # An issue made before stops were left out holds none and is replayed with every hour.
+    stood_hours: tuple[Span, ...] = ()
 
     @property
     def window(self) -> MeterWindow:
@@ -496,6 +521,7 @@ class RecordedCall:
             meter_incident_revision_ids=meter_incident_revision_ids,
             measurement_selection_policy=self.measurement_selection_policy,
             max_meter_end=effective_max_end,
+            recorded_stood_hours=self.stood_hours,
         )
 
 
@@ -512,6 +538,14 @@ def _recorded_days(value: object) -> tuple[date, ...]:
     if not isinstance(value, list) or not value:
         raise ValueError("Recorded target days must be a nonempty list.")
     return tuple(date.fromisoformat(day) for day in value)
+
+
+def _recorded_spans(value: object) -> tuple[Span, ...]:
+    if not isinstance(value, list):
+        raise TypeError("Recorded standing hours are not a list of spans.")
+    return tuple(
+        (datetime.fromisoformat(start), datetime.fromisoformat(end)) for start, end in value
+    )
 
 
 def pins_reads(stored: Mapping[str, object]) -> bool:
@@ -552,6 +586,7 @@ def recorded_call(
         policy,
         source.get("meter_evidence_id_cutoff"),
         pinned_ids(source["meter_withdrawal_ids"]) if "meter_withdrawal_ids" in source else None,
+        _recorded_spans(source.get("stood_hours", [])),
     )
 
 
