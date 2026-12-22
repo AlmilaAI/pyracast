@@ -21,6 +21,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("change_requests", "0005_outage_effect"),
     ("change_requests", "0006_production_change_item_decimal_energy"),
     ("change_requests", "0007_incident_change_expected_return_on"),
+    ("change_requests", "0008_planned_stop"),
     ("connections", "0001_initial"),
     ("connections", "0002_initial"),
     ("connections", "0003_provider_account_and_binding_checks"),
@@ -127,6 +128,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("notifications", "0024_no_shadow_delivery_issue"),
     ("notifications", "0025_delivery_figure_identity"),
     ("notifications", "0026_updated_forecast_mail"),
+    ("notifications", "0027_one_regular_forecast_mail"),
     ("plants", "0001_initial"),
     ("plants", "0002_plant_event_action_and_calibration_error_checks"),
     ("plants", "0003_lease_check_and_observation_trigger"),
@@ -185,5 +187,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("incidents", "0013_expected_return_on"),
     ("plants", "0040_plant_next_stop_check_at"),
     ("incidents", "0014_stop_ended_from_production"),
+    ("incidents", "0015_planned_stop"),
     ("plants", "0041_plant_sensor_readings"),
 )

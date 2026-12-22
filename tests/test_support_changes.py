@@ -414,7 +414,6 @@ def test_each_change_in_a_visit_is_recorded_once_without_customer_values(
         "include_workspace_members": False,
         "language": "en",
         "recipients": [],
-        "times": [],
         "expected_revision": schedule["revision"],
         "expected_member_set": schedule["member_set"],
     }
@@ -647,7 +646,6 @@ def test_a_visit_sends_exactly_what_the_administrators_same_act_sends(
                 "include_workspace_members": False,
                 "language": "en",
                 "recipients": [],
-                "times": [],
                 "expected_revision": (schedule := admin.get(region + "reminders/").json())[
                     "revision"
                 ],

@@ -193,7 +193,6 @@ for (const [name, preview] of [
                         include_workspace_members: true,
                         language: "en",
                         recipients: [],
-                        times: ["06:00"],
                         expected_revision: 1,
                         expected_member_set: "0".repeat(64),
                     },

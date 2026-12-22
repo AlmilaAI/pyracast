@@ -355,7 +355,7 @@ SPECTACULAR_SETTINGS = {
         "StaleReasonEnum": "pyracast.api.serializers.StaleReason",
         "PerformanceDayReasonEnum": "pyracast.plants.day_reason.DayReason",
         "DaylightStatusEnum": ["normal", "polar_day", "polar_night"],
-        "OutageScenarioStatusEnum": ["estimated", "unknown_impact"],
+        "OutageScenarioStatusEnum": "pyracast.plants.forecasting.SCENARIO_STATUSES",
         "UnavailableReasonEnum": [
             "configuration_unavailable",
             "forecast_unavailable",

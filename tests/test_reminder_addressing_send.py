@@ -79,7 +79,6 @@ def typed_schedule(system: System, addresses: list[str]) -> ReminderSchedule:
         expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=addresses,
-        times=["10:00"],
         language="en",
         now=NOW,
     )
@@ -344,7 +343,6 @@ def member_typed(system: System, *, include: bool = True) -> ReminderSchedule:
             enabled=True,
             recipients=["alice@example.com"],
             include_workspace_members=include,
-            times=["10:00"],
             language="en",
             now=NOW,
         )
@@ -443,7 +441,6 @@ def test_a_member_who_left_and_joined_again_follows_the_default() -> None:
         enabled=True,
         recipients=["boss@example.com", "outside@example.com"],
         include_workspace_members=True,
-        times=["10:00"],
         language="en",
         now=NOW,
         hide_recipients=False,

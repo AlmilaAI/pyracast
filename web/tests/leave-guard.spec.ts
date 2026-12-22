@@ -840,28 +840,24 @@ async function saveReminders(page: Page) {
     await expect(saved).toBeVisible();
 }
 
-for (const removed of ["Remove email address 2", "Remove send time 1"])
-    test(`a reminder edit made by "${removed}" asks until the reminders are saved`, async ({
-        page,
-    }) => {
-        await reminderApi(page, {
-            recipients: ["one@example.test", "two@example.test"],
-        });
-        await openReminders(page);
-        await page
-            .getByRole("button", { name: "Add time", exact: true })
-            .click();
-        await page.getByLabel("Send time 2", { exact: true }).fill("17:30");
-        await saveReminders(page);
-        expect(await asks(page)).toBe(false);
-        const remove = page.getByRole("button", { name: removed, exact: true });
-        await expect(remove).toBeVisible();
-        await remove.click();
-        await expect(remove).toHaveCount(0);
-        expect(await asks(page)).toBe(true);
-        await saveReminders(page);
-        expect(await asks(page)).toBe(false);
+test("a removed email address asks until the reminders are saved", async ({
+    page,
+}) => {
+    await reminderApi(page, {
+        recipients: ["one@example.test", "two@example.test"],
     });
+    await openReminders(page);
+    const remove = page.getByRole("button", {
+        name: "Remove email address 2",
+        exact: true,
+    });
+    await expect(remove).toBeVisible();
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    expect(await asks(page)).toBe(true);
+    await saveReminders(page);
+    expect(await asks(page)).toBe(false);
+});
 
 test("the plant wizard skips the leave prompt when a browser draft is stored and asks when storage is off", async ({
     page,

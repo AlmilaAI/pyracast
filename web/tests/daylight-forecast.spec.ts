@@ -249,9 +249,7 @@ for (const member of [false, true]) {
             {
                 outage_scenario: {
                     status: "unknown_impact",
-                    incidents: [
-                        { id: 77, effect_unknown: true, stops_plant: false },
-                    ],
+                    incidents: [{ id: 77, effect: "unknown" }],
                     result: affected,
                 },
             },
@@ -334,8 +332,8 @@ test("mixed full-stop and unknown-impact outages keep known zero intervals in th
         outage_scenario: {
             status: "unknown_impact",
             incidents: [
-                { id: 10, effect_unknown: false, stops_plant: true },
-                { id: 11, effect_unknown: true, stops_plant: false },
+                { id: 10, effect: "plant_stopped" },
+                { id: 11, effect: "unknown" },
             ],
             result: incompleteAffected,
         },
@@ -372,8 +370,8 @@ test("mixed full-stop and unknown-impact outages keep known zero intervals in th
         outage_scenario: {
             status: "unknown_impact",
             incidents: [
-                { id: 10, effect_unknown: false, stops_plant: true },
-                { id: 12, effect_unknown: true, stops_plant: false },
+                { id: 10, effect: "plant_stopped" },
+                { id: 12, effect: "unknown" },
             ],
             result: completeAffected,
         },

@@ -13,7 +13,9 @@ from pyracast.plants.models import TsTzRange
 class IncidentKind(models.TextChoices):
     INVERTER = "inverter", "Inverter"
     PANELS = "panels", "Panels"
+    MAINTENANCE = "maintenance", "Maintenance"
     GRID = "grid", "Grid"
+    PRICE = "price", "Price"
     OTHER = "other", "Other"
     MULTIPLE = "multiple", "Multiple"
 
@@ -48,6 +50,7 @@ def effect_shape() -> Q:
 
 
 class IncidentStatus(models.TextChoices):
+    PLANNED = "planned", "Planned"
     ACTIVE = "active", "Active"
     RESOLVED = "resolved", "Resolved"
     CANCELLED = "cancelled", "Cancelled"
@@ -66,6 +69,8 @@ class PlantIncident(models.Model):
     notes = models.CharField(max_length=2000, blank=True)
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField(null=True)
+    # Stated before its end: an intention the meter confirms hour by hour, not an observation.
+    planned = models.BooleanField(default=False, db_default=False)
     ended_from_production = models.BooleanField(default=False, db_default=False)
     expected_return_on = models.DateField(null=True)
     effect = models.CharField(max_length=20, choices=OutageEffect)
@@ -96,6 +101,7 @@ class PlantIncident(models.Model):
                 name="%(class)s_plant_interval_excl",
                 expressions=(
                     ("plant", RangeOperators.EQUAL),
+                    ("planned", RangeOperators.EQUAL),
                     (TsTzRange("starts_at", "ends_at", RangeBoundary()), RangeOperators.OVERLAPS),
                 ),
                 condition=Q(cancelled_at__isnull=True, effect__in=WHOLE_PLANT_EFFECTS),
@@ -103,6 +109,11 @@ class PlantIncident(models.Model):
             models.CheckConstraint(
                 condition=Q(ends_at__isnull=True) | Q(ends_at__gt=F("starts_at")),
                 name="%(class)s_ends_at_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(planned=False)
+                | Q(ends_at__isnull=False, effect=OutageEffect.PLANT_STOPPED),
+                name="%(class)s_planned_chk",
             ),
             choices_check("kind", IncidentKind),
             choices_check("effect", OutageEffect),

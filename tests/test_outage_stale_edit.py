@@ -177,7 +177,12 @@ def test_outage_status_and_revision_conflicts_are_typed_in_the_schema() -> None:
     schemas = document["components"]["schemas"]
     status = json.dumps(schemas["IncidentOutput"]["properties"]["status"])
     assert "#/components/schemas/IncidentStatusEnum" in status
-    assert schemas["IncidentStatusEnum"]["enum"] == ["active", "resolved", "cancelled"]
+    assert schemas["IncidentStatusEnum"]["enum"] == [
+        "planned",
+        "active",
+        "resolved",
+        "cancelled",
+    ]
     plant = "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/"
     for path, method in (
         (f"{plant}outages/{{incident_id}}/", "put"),

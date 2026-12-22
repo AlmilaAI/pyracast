@@ -43,7 +43,6 @@ from pyracast.method_forecasts.retrospective_runtime import past_weather_site
 from pyracast.method_forecasts.runtime import Lease, Scope, _claim
 from pyracast.method_forecasts.slots import plant_morning_to_open
 from pyracast.method_forecasts.weather_history_eligibility import history_site
-from pyracast.notifications.overview import _morning_update
 from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, delivery_health
 from pyracast.orchestration.dispatcher import phases
@@ -799,7 +798,6 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_site(
 
     assert not MethodSlotJob.objects.filter(plant=plant).exists()
     assert plant_morning_to_open(plant.pk, now) is None
-    assert _morning_update(region, now) is None
     _mark_healthy_dispatcher(now)
     report = delivery_health(now)
     assert report.counts["failed_method_jobs"] == 0

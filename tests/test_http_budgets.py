@@ -11,9 +11,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.incidents.candidates import sync_signals
 from pyracast.metering.plant_codes import propose_code
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.plants.models import Plant
 from pyracast.plants.outage_signals import OutageSignal
-from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from tests.support.budgets import (
     assert_scale_invariant,
@@ -21,7 +19,6 @@ from tests.support.budgets import (
     query_budget,
 )
 from tests.support.domain import NOW, System
-from tests.support.method_issues import enroll
 from tests.support.notifications import freeze
 from tests.support.plant_operations import make_plant
 
@@ -223,28 +220,6 @@ def test_reminder_settings_reads_do_not_grow_with_delivery_recipients(workspace:
         return response
 
     assert_scale_invariant(seed, read, small=1, large=4)
-
-
-def test_reminder_settings_add_only_the_enrollment_read(
-    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    system = workspace.system
-    plant = Plant.objects.get(pk=workspace.plant_id)
-    enroll(system, plant, monkeypatch, at=NOW - timedelta(days=1))
-    url = workspace.url(f"{REGION}reminders/", "")
-
-    def read(expected: str | None) -> int:
-        def request() -> None:
-            response = workspace.client.get(url)
-            assert response.status_code == 200, response.content
-            assert response.json()["morning_update"] == expected
-
-        return count_queries(request)
-
-    Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
-    without_clock = read(None)
-    Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Istanbul")
-    assert read("08:40") == without_clock + 1
 
 
 def test_sites_and_plants_with_regimes_sites_and_balance_groups_stay_within_budget(

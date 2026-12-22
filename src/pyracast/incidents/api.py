@@ -1,5 +1,6 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
+from datetime import datetime
 from typing import Any, cast
 
 from django.utils import timezone
@@ -28,11 +29,15 @@ from pyracast.incidents.open_losses import (
 )
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
+    ForecastUpdateImpact,
+    created_incidents_impact,
     incident_impact_for_write,
 )
 from pyracast.plants.api import ScopedView
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
 from pyracast.plants.serializers import AwareDateTime
+
+MOST_FURTHER_PERIODS = 5
 
 
 class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
@@ -41,11 +46,14 @@ class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
     last_date = serializers.DateField()
 
 
-def _impact_checker(
-    *, confirm_large_update: bool, holder: list[dict[str, object] | None]
-) -> Callable[[Plant, PlantIncident], None]:
-    def check(plant: Plant, row: PlantIncident) -> None:
-        impact = incident_impact_for_write(plant, row, timezone.now())
+def _impact_checker[T: (PlantIncident, Sequence[PlantIncident])](
+    impact_of: Callable[[Plant, T, datetime], ForecastUpdateImpact],
+    *,
+    confirm_large_update: bool,
+    holder: list[dict[str, object] | None],
+) -> Callable[[Plant, T], None]:
+    def check(plant: Plant, change: T) -> None:
+        impact = impact_of(plant, change, timezone.now())
         if not confirm_large_update and impact.changed_days > LARGE_UPDATE_CONFIRMATION_THRESHOLD:
             raise ConflictError(
                 ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED,
@@ -58,7 +66,7 @@ def _impact_checker(
 
 class IncidentInput(InputSerializer):
     kind = serializers.ChoiceField(choices=IncidentKind.choices)
-    title = serializers.CharField(max_length=200)
+    title = serializers.CharField(max_length=200, allow_blank=True)
     notes = serializers.CharField(max_length=2000, allow_blank=True, default="")
     starts_at = AwareDateTime()
     ends_at = AwareDateTime(allow_null=True, default=None)
@@ -77,7 +85,15 @@ class IncidentInput(InputSerializer):
         return sorted(set(value))
 
 
+class PeriodInput(InputSerializer):
+    starts_at = AwareDateTime()
+    ends_at = AwareDateTime()
+
+
 class IncidentCreate(IncidentInput):
+    further_periods = serializers.ListField(
+        child=PeriodInput(), max_length=MOST_FURTHER_PERIODS, default=list
+    )
     idempotency_key = serializers.UUIDField(required=False)
     confirm_large_update = serializers.BooleanField(default=False)
 
@@ -133,9 +149,13 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
 
     @extend_schema_field(serializers.ChoiceField(choices=IncidentStatus.choices))
     def get_status(self, obj: PlantIncident) -> str:
+        now = timezone.now()
         if obj.cancelled_at:
             return IncidentStatus.CANCELLED
-        return IncidentStatus.RESOLVED if obj.ends_at else IncidentStatus.ACTIVE
+        if obj.starts_at > now:
+            return IncidentStatus.PLANNED
+        ended = obj.ends_at is not None and obj.ends_at <= now
+        return IncidentStatus.RESOLVED if ended else IncidentStatus.ACTIVE
 
     class Meta:
         model = PlantIncident
@@ -147,6 +167,7 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
             "notes",
             "starts_at",
             "ends_at",
+            "planned",
             "ended_from_production",
             "expected_return_on",
             "effect",
@@ -302,10 +323,18 @@ class IncidentsView(ScopedView[PlantIncident]):
         data.is_valid(raise_exception=True)
         values = data.validated_data.copy()
         confirm = values.pop("confirm_large_update")
+        first = {"starts_at": values.pop("starts_at"), "ends_at": values.pop("ends_at")}
+        periods = [
+            (period["starts_at"], period["ends_at"])
+            for period in (first, *values.pop("further_periods"))
+        ]
         receipts: list[dict[str, object] | None] = []
-        row = operations.create_incident(
+        row, *_further = operations.create_incidents(
             *scope,
-            check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
+            periods=periods,
+            check_impact=_impact_checker(
+                created_incidents_impact, confirm_large_update=confirm, holder=receipts
+            ),
             **values,
         )
         return Response(
@@ -331,7 +360,9 @@ class IncidentView(ScopedView[PlantIncident]):
             row = operations.save_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],
-                check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
+                check_impact=_impact_checker(
+                    incident_impact_for_write, confirm_large_update=confirm, holder=receipts
+                ),
                 **values,
             )
         return Response(
@@ -354,7 +385,9 @@ class ResolveView(ScopedView[PlantIncident]):
             row = operations.finish_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],
-                check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
+                check_impact=_impact_checker(
+                    incident_impact_for_write, confirm_large_update=confirm, holder=receipts
+                ),
                 **values,
             )
         return Response(
@@ -378,7 +411,9 @@ class CancelView(ScopedView[PlantIncident]):
                 *scope,
                 incident_id=kwargs["incident_id"],
                 cancel=True,
-                check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
+                check_impact=_impact_checker(
+                    incident_impact_for_write, confirm_large_update=confirm, holder=receipts
+                ),
                 **values,
             )
         return Response(

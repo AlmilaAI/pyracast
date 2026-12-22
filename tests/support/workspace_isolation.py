@@ -956,7 +956,6 @@ def _schedule(pair: WorkspacePair) -> dict[str, Any]:
         "language": schedule["language"],
         "hide_recipients": schedule["hide_recipients"],
         "recipients": schedule["addresses"]["recipients"],
-        "times": schedule["times"],
         "expected_revision": schedule["revision"],
         "expected_member_set": schedule["member_set"],
     }
@@ -1913,7 +1912,6 @@ PLANT_VALUES = (
 )
 REMINDER_INPUTS = {
     "/recipients/*": ADDRESS,
-    "/times/*": TIME,
     "/expected_revision": VERSION,
     "/expected_member_set": VERSION,
     "/address_roles/*/address": ADDRESS,
@@ -2027,7 +2025,18 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **_noted(
         CANDIDATE + "reject/", "POST", _body({"/expected_revision": VERSION, "/reason": TEXT})
     ),
-    **_noted(PLANT + "outages/", "POST", INCIDENT_FORM | _body({"/idempotency_key": KEY})),
+    **_noted(
+        PLANT + "outages/",
+        "POST",
+        INCIDENT_FORM
+        | _body(
+            {
+                "/idempotency_key": KEY,
+                "/further_periods/*/starts_at": TIME,
+                "/further_periods/*/ends_at": TIME,
+            }
+        ),
+    ),
     **_noted(OUTAGE, "PUT", INCIDENT_FORM | _body({"/expected_revision": VERSION})),
     (OUTAGE + "cancel/", "POST", "body:/expected_revision"): VERSION,
     **_noted(OUTAGE + "resolve/", "POST", _body({"/expected_revision": VERSION, "/ends_at": TIME})),
@@ -3427,7 +3436,6 @@ class Applicant:
             recipients=[self.recipient],
             include_workspace_members=False,
             hide_recipients=True,
-            times=["09:00"],
             language="en",
             now=timezone.now(),
         )
@@ -4251,7 +4259,7 @@ def withdrawal_twin(
         issue = scenario.rows().get(target_date=TOMORROW)
         run = HostedRun.objects.get(pk=next(iter(issue.inputs["target_runs"].values()))["id"])
         original = list(scenario.rows().values())
-        at = REFERENCE + 20 * MINUTE
+        at = REFERENCE + 50 * MINUTE
         scenario.cycle(at)
         delivery = NotificationDelivery.objects.get(scheduled_for=at)
         before = prepared_message(delivery.pk, at)

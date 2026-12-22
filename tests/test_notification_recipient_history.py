@@ -91,7 +91,6 @@ def test_an_address_tied_elsewhere_to_a_removed_member_still_reaches_the_member_
         enabled=True,
         recipients=[] if include_workspace_members else [current.email],
         include_workspace_members=include_workspace_members,
-        times=["10:00"],
         language="en",
         now=NOW,
     )
@@ -153,7 +152,6 @@ def test_an_address_of_two_members_counts_once() -> None:
         enabled=True,
         recipients=["shared@example.com"],
         include_workspace_members=True,
-        times=["10:00"],
         language="en",
         now=NOW,
     )
@@ -201,7 +199,6 @@ def test_the_list_leaves_out_an_address_tied_to_a_membership_that_does_not_exist
     schedule = ReminderSchedule.objects.create(
         region=system.region,
         effective_from=NOW,
-        times=["10:00"],
         enabled=True,
         include_workspace_members=True,
     )

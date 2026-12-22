@@ -32,7 +32,7 @@ holds the calculation; when and from which data a forecast is issued is in
 - The DC per day is the capacity in service: the capacity rows scaled by the recorded partial outages of that
   day (`pyracast.incidents.capacity_in_service`), carried by the input builder, not by the method. Meter
   hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
-  are left out. The power cap per day comes from `pyracast.plants.layout.method_cap_mw` —
+  are left out, of a planned one only those without production. The power cap per day comes from `pyracast.plants.layout.method_cap_mw` —
   `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (using `export_limit_mw` when inverter
   capacity is unknown) and `inverter_capacity_mw` on `ac_generation` — and stays unchanged during partial
   outages, so near the cap the forecast assumes the stations still in service can reach it.

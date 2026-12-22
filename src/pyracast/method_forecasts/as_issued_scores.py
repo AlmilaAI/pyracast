@@ -8,6 +8,7 @@ from typing import Literal
 from pyracast.plants.compared_hours import energy_difference, rounded_mean, rounded_sum
 
 type Series = Literal["forecast", "meter", "plan"]
+type Meter = Literal["settlement", "provisional"]
 type PlanSource = Literal["epias_first_kgup"]
 
 _TENTH = Decimal("0.1")
@@ -17,7 +18,7 @@ _PLAN_SOURCE_NAMES: dict[PlanSource, str] = {"epias_first_kgup": "First KGÜP"}
 @dataclass(frozen=True, slots=True)
 class Variant:
     key: str
-    meter: Literal["settlement", "provisional"]
+    meter: Meter
     without_outages: bool
     title: str
 
@@ -54,7 +55,7 @@ class DayEvidence:
     day: date
     issue: CountedIssue | None
     scored_hours: tuple[datetime, ...]
-    outage_hours: frozenset[datetime]
+    outage_hours: Mapping[Meter, frozenset[datetime]]
     forecast: Mapping[datetime, float]
     provisional: Mapping[datetime, float]
     settlement: Mapping[datetime, float]
@@ -66,7 +67,8 @@ class DayEvidence:
     def hours(self, variant: Variant) -> tuple[datetime, ...]:
         if not variant.without_outages:
             return self.scored_hours
-        return tuple(hour for hour in self.scored_hours if hour not in self.outage_hours)
+        outages = self.outage_hours[variant.meter]
+        return tuple(hour for hour in self.scored_hours if hour not in outages)
 
 
 @dataclass(frozen=True, slots=True)

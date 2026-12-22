@@ -116,7 +116,10 @@ def test_pure_intraday_scoring_matches_hand_computed_values_and_stratifies_commo
         shadow_issue_id=20,
         changed_meter_evidence=True,
         scored_hours=(boundary_hour, scored_hour, no_meter_hour, missing_forecast_hour),
-        outage_hours=frozenset({scored_hour}),
+        outage_hours={
+            "settlement": frozenset({scored_hour}),
+            "provisional": frozenset({scored_hour}),
+        },
         morning_forecast={
             boundary_hour: 9.0,
             scored_hour: 8.0,

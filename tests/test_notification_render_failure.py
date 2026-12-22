@@ -282,8 +282,8 @@ def test_open_loss_refresh_non_database_failure_keeps_frozen_forecast_and_logs(
     facts = enroll_reminder(system, monkeypatch)
     plant = facts.plant
     zone = system.region.timezone
-    count_stations(plant, system.admin, SLOT - timedelta(hours=2))
-    monkeypatch.setattr("django.utils.timezone.now", lambda: SLOT - timedelta(minutes=15))
+    count_stations(plant, system.admin, SLOT - timedelta(hours=17))
+    monkeypatch.setattr("django.utils.timezone.now", lambda: SLOT - timedelta(hours=16))
     loss = save_incident(
         Member(system.member),
         system.tenant.pk,

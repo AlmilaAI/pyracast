@@ -115,12 +115,14 @@ def _notes(
     report: ForecastReport,
     days: Sequence[ReportDay],
     figures: Sequence[Figure],
-    outage: bool,
 ) -> list[str]:
     headline, detail = stale_notice(report)
     notes = [f"{headline} {detail}".strip()] if headline else []
-    if outage:
+    included = [shown for shown in figures if shown.outage == "included"]
+    if any(not shown.outage_planned for shown in included):
         notes.append(_("The Forecast column includes the recorded full outage."))
+    if any(shown.outage_planned for shown in included):
+        notes.append(_("The Forecast column includes the planned full outage."))
     for day, shown in zip(days, figures, strict=True):
         values = {"date": day_text(day.day)}
         if shown.gap == "missing":
@@ -129,6 +131,8 @@ def _notes(
             notes.append(
                 _("%(date)s: data is missing for part of the day; no daily total.") % values
             )
+        elif shown.outage_unknown:
+            notes.append(_("%(date)s: an outage of unknown effect is not included.") % values)
         elif shown.outage in ("excluded", "unknown"):
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
     today = report.days[0].day
@@ -203,7 +207,7 @@ def _daily(
             without = shown.without_outage if shown.outage == "included" else shown.value
             cells.append((units.round_summary(without), 1, total_format))
         _row(sheet, row, widths, _TINT if position % 2 else _WHITE, cells)
-    for note in _notes(report, days, figures, outage):
+    for note in _notes(report, days, figures):
         row += 1
         _row(sheet, row, widths, _NOTE, [(note, len(widths), "")])
     return row

@@ -407,7 +407,9 @@
             "panels": "Panel",
             "grid": "Şebeke",
             "other": "Diğer",
-            "multiple": "Birden fazla arıza"
+            "multiple": "Birden fazla arıza",
+            "maintenance": "Bakım",
+            "price": "Düşük fiyat"
         },
         "ObservationQuality": {
             "valid": "Normal",
@@ -475,7 +477,8 @@
         "IncidentStatus": {
             "active": "Devam ediyor",
             "resolved": "Sona erdi",
-            "cancelled": "Hatalı kayıt"
+            "cancelled": "İptal edildi",
+            "planned": "Planlı"
         },
         "OutageEffect": {
             "plant_stopped": "Tam kesinti",

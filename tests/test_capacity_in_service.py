@@ -15,10 +15,9 @@ from pyracast.forecast_method import method
 from pyracast.forecast_method.contract import DatedFacts, MeterHour, MethodInput, MethodOutput
 from pyracast.incidents.capacity_in_service import (
     DatedInService,
-    PartialOutage,
     capacity_in_service,
-    dc_in_service_on,
 )
+from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import live_partial_outages
@@ -390,7 +389,7 @@ DAY_ONE = TODAY - 30 * DAY
 def test_records_of_one_day_combine_by_one_rule(
     outages: list[PartialOutage], expected: float
 ) -> None:
-    assert dc_in_service_on(DAY_ONE, ROW, outages, ZONE) == expected
+    assert capacity_timeline((ROW,), outages, ZONE).on(DAY_ONE).dc_mw == expected
 
 
 @pytest.mark.parametrize(

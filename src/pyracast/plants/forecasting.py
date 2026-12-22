@@ -35,7 +35,7 @@ from pyracast.plants.transfer import (
 )
 from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows, daylight_window
 
-SCENARIO_STATUSES = ("estimated", "unknown_impact")
+SCENARIO_STATUSES = ("estimated", "planned", "unknown_impact")
 SUMMARY_FIGURES = ("energy_mwh", "partial_energy_mwh", "coverage_fraction")
 
 

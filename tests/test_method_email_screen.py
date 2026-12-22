@@ -109,14 +109,8 @@ def test_an_update_labelled_after_composition_does_not_replace_the_emails_issue(
         target_date=TOMORROW,
         status="succeeded",
     )
-    from pyracast.method_forecasts.models import MethodSlotJob
-
-    MethodSlotJob.objects.create(
-        plant=plant,
-        slot_at=MORNING,
-        available_at=MORNING,
-        status="succeeded" if own_issue else "failed",
-    )
+    if not own_issue:
+        plant.methodslotjob_set.update(status="failed")
     slot = SLOT if own_issue else SLOT - timedelta(hours=1)
     preferred = issue(
         facts,
@@ -136,7 +130,7 @@ def test_an_update_labelled_after_composition_does_not_replace_the_emails_issue(
     assert row.get("issue_id") == preferred.pk
     assert delivery.forecast_kind == ("current" if own_issue else "saved_complete")
     message = build_message(delivery)
-    note = "The forecast could not be updated. Last update: 10 Nov 2026, 09:00"
+    note = "The forecast could not be updated. Last update: 10 Nov 2026, 08:30"
     assert (note in message.body) is not own_issue
     assert ("Last update:" in message.body) is not own_issue
     sheet = attached_sheet(message)

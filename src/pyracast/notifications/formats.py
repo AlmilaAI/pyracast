@@ -4,7 +4,6 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.utils.formats import date_format, number_format
-from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 from openpyxl.compat import safe_string
 
@@ -66,12 +65,6 @@ def panel_power_number(value_mw: float, *, scale: int = 1, decimals: int = 2) ->
     rounded = _power_number_decimal(value_mw, scale, max(decimals, 2))
     fraction = format(rounded, "f").partition(".")[2].rstrip("0")
     return number_format(rounded, decimal_pos=len(fraction), force_grouping=True)
-
-
-def with_edition(subject: str, edition: str | None) -> str:
-    if edition is None:
-        return subject
-    return _("%(subject)s (%(clock)s edition)") % {"subject": subject, "clock": edition}
 
 
 def file_name(plant: MailIdentity, day: date, edition: str | None) -> str:

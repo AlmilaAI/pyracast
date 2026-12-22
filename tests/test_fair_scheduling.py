@@ -250,9 +250,7 @@ def test_a_reminder_batch_rotates_plants_before_repeating_one() -> None:
 
     system, first = configured()
     region, _ = sibling(system)
-    second = ReminderSchedule.objects.create(
-        region=region, enabled=True, times=["10:00"], effective_from=NOW
-    )
+    second = ReminderSchedule.objects.create(region=region, enabled=True, effective_from=NOW)
 
     def queued(schedule: ReminderSchedule, day: int) -> int:
         at = SLOT + timedelta(days=day)

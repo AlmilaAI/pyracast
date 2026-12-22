@@ -107,7 +107,6 @@ def test_forecast_interval_endpoint_roles_validation_noop_and_audit(
         language="en",
         enabled=True,
         recipients=["admin@example.com"],
-        times=["09:00"],
         now=NOW,
     )
     delivery_ids = enqueue_due(SLOT)

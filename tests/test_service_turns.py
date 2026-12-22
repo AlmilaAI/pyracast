@@ -121,7 +121,7 @@ def test_a_shared_internal_reader_preserves_ordinary_inputs_weather_cost_and_mai
     assert len(morning.received) == 4
     rows = list(morning.rows().values_list("inputs", "payloads"))
     assert len(rows) == 3
-    when = REFERENCE + 20 * MINUTE
+    when = REFERENCE + 50 * MINUTE
     morning.cycle(when)
     delivery = NotificationDelivery.objects.get(
         schedule__region_id=morning.system.region.pk, scheduled_for=when

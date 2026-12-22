@@ -1465,6 +1465,7 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
     from pyracast.notifications.preparation import compose
     from pyracast.notifications.presentation import present_report
     from pyracast.notifications.scheduler import enqueue_due
+    from pyracast.notifications.send_window import regular_slot
     from pyracast.notifications.workbook import build_workbook
     from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueOrigin
     from pyracast.plants.operations import set_plant_forecast_interval
@@ -1643,12 +1644,9 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
             language="en",
             enabled=True,
             recipients=["admin@example.com"],
-            times=["09:00"],
             now=slot_at,
         )
-        mail_slot = datetime(
-            dst_day.year, dst_day.month, dst_day.day, 9, 0, tzinfo=zone
-        ).astimezone(UTC)
+        mail_slot = regular_slot(dst_day, timezone_name)
         delivery_ids = enqueue_due(mail_slot)
         delivery = NotificationDelivery.objects.get(pk=delivery_ids[0])
         prepared = compose(delivery, mail_slot)

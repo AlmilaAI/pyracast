@@ -32,7 +32,6 @@ def explicit(system: System, addresses: list[str], *, members: bool = False) -> 
         enabled=True,
         recipients=addresses,
         include_workspace_members=members,
-        times=["10:00"],
         language="en",
         now=NOW,
     )
@@ -93,7 +92,6 @@ def test_removing_a_member_leaves_the_same_address_in_another_workspace() -> Non
         expected_member_set=member_set(other.tenant.pk),
         enabled=True,
         recipients=["shared@example.com"],
-        times=["10:00"],
         language="en",
         now=NOW,
     )

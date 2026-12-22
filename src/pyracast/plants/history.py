@@ -12,8 +12,8 @@ from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import RequestedMode
+from pyracast.plants.day_overlays import Overlays, past_day_overlays
 from pyracast.plants.forecasting import require_resolution, with_latest_known_configuration
-from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days, chosen_retrospective_day
 from pyracast.plants.issued_forecasts import (
@@ -195,6 +195,11 @@ def plant_outlook(
             chosen = selections[target_date]
             if chosen.issue is None and target_date >= today and prepare is not None:
                 plant = with_latest_known_configuration(prepare(plants, now), now).get()
+            overlays: Overlays | None = None
+            if chosen.issue is None or (has_incidents and not has_incidents[0]):
+                overlays = ()
+            elif target_date < today:
+                overlays = past_day_overlays(plant, target_date, now)
             effective_chosen = Chosen(chosen.issue, chosen.selection, None) if as_issued else chosen
             outlook = day_outlook(
                 plant,
@@ -203,7 +208,7 @@ def plant_outlook(
                 resolution_minutes=requested,
                 chosen=chosen,
                 as_issued=as_issued,
-                overlays=() if has_incidents and not has_incidents[0] else None,
+                overlays=overlays,
             )
             outlook.update(
                 tenant_id=region.tenant_id,
@@ -268,7 +273,7 @@ def day_outlook(
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     chosen: Chosen,
     as_issued: bool = False,
-    overlays: tuple[IncidentEvidence, ...] | None = None,
+    overlays: Overlays | None = None,
 ) -> dict[str, object]:
     return method_outlook(
         plant,

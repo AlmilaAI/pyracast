@@ -1,6 +1,5 @@
 import {
     edited,
-    parseSendTime,
     rowsOf,
     type Addresses,
     type Answer,
@@ -20,28 +19,9 @@ const keyOf = ({ kind, address, memberships }: Target) =>
 const entered = (rows: Row[]) =>
     rows.map((row) => row.text.trim()).filter(Boolean);
 
-function prepareSendTimes(rows: Row[]) {
-    const times: string[] = [];
-    const committed: Row[] = [];
-    for (const row of rows) {
-        const time = parseSendTime(row.text);
-        if (time) times.push(time);
-        committed.push(
-            time && time !== row.text ? { ...row, text: time } : row,
-        );
-    }
-    return {
-        times,
-        changedRows: committed.some((row, index) => row !== rows[index])
-            ? committed
-            : null,
-    };
-}
-
 export function formOf(answer: Answer, draft: Draft) {
     return {
         enabled: draft.enabled ?? answer.enabled,
-        times: draft.times ?? rowsOf(answer.times),
         language: draft.language ?? answer.language,
         hide: draft.hide ?? answer.hide_recipients,
         include: draft.include ?? answer.include_workspace_members,
@@ -78,13 +58,12 @@ export function controlsOf(addresses: Addresses, form: Form) {
     return controls;
 }
 
-export function prepareReminderSubmission(
+export function reminderBody(
     answer: Answer,
     addresses: Addresses,
     draft: Draft,
 ) {
     const form = formOf(answer, draft);
-    const schedule = prepareSendTimes(form.times);
     const base = (edited(draft) ? draft.base : undefined) ?? answer;
     const controls = controlsOf(addresses, form);
     const address_roles: NonNullable<Body["address_roles"]> = [];
@@ -96,9 +75,8 @@ export function prepareReminderSubmission(
         if (kind === "typed") address_roles.push({ ...target, role });
         if (target.memberships.length) member_roles.push({ ...target, role });
     }
-    const body = {
+    return {
         enabled: form.enabled,
-        times: schedule.times,
         language: form.language,
         include_workspace_members: form.include,
         recipients: entered(form.rows),
@@ -108,10 +86,4 @@ export function prepareReminderSubmission(
         ...(address_roles.length > 0 && { address_roles }),
         ...(member_roles.length > 0 && { member_roles }),
     } satisfies Body;
-    return {
-        body,
-        draft: schedule.changedRows
-            ? { ...draft, times: schedule.changedRows }
-            : draft,
-    };
 }

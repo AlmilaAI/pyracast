@@ -55,7 +55,6 @@ def test_the_plant_list_names_each_plant_reminder_state_and_latest_outcome() -> 
         expected_member_set=member_set(other.tenant.pk),
         enabled=False,
         recipients=["other@example.com"],
-        times=["10:00"],
         language="en",
         now=NOW,
     )
@@ -83,7 +82,6 @@ def test_a_plant_whose_reminders_never_ran_names_its_state_without_an_outcome() 
         expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["a@example.com", "b@example.com"],
-        times=["10:00"],
         language="en",
         now=NOW,
     )
@@ -119,7 +117,6 @@ def test_the_plant_list_reads_reminder_outcomes_in_a_fixed_number_of_statements(
                 enabled=False,
                 recipients=[holder.email, f"external-{added}@example.com"],
                 include_workspace_members=True,
-                times=["10:00"],
                 language="en",
                 now=NOW,
             )

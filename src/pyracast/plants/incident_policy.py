@@ -1,7 +1,10 @@
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
-from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
+from pyracast.incidents.evidence import (
+    IncidentEvidence as IncidentEvidence,
+)
+from pyracast.incidents.evidence import pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import CalibrationRun
 
@@ -64,13 +67,13 @@ def run_window(run: CalibrationRun) -> tuple[datetime, datetime]:
     return start, end
 
 
-def pinned_exclusions(run: CalibrationRun) -> ExcludedPeriods:
-    return excluded_periods(
-        pinned_incidents(run.plant_id, run.incident_revision_ids), *run_window(run)
-    )
-
-
 def exclusions_changed(run: CalibrationRun, known_at: datetime) -> bool:
     start, end = run_window(run)
+    pinned = pinned_incidents(run.plant_id, run.incident_revision_ids)
     current = select_incidents(run.plant_id, start, end, known_at)
-    return pinned_exclusions(run) != excluded_periods(current, start, end)
+    # A plan leaves out only hours without production, a recorded outage all of its hours.
+    return any(
+        excluded_periods((row for row in pinned if row.planned == planned), start, end)
+        != excluded_periods((row for row in current if row.planned == planned), start, end)
+        for planned in (False, True)
+    )

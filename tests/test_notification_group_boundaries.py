@@ -43,7 +43,6 @@ def test_removing_a_verified_alias_preserves_other_members_and_external_addresse
         expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["ALIAS@example.com", retained.email, "external@example.com"],
-        times=["10:00"],
         language="en",
         now=NOW,
     )

@@ -9261,9 +9261,6 @@
                     "request_conflict",
                     "review_context_changed",
                     "workspace_admin_changed",
-                    "reminder_time_required",
-                    "duplicate_reminder_times",
-                    "too_many_reminder_times",
                     "recipient_required",
                     "duplicate_recipients",
                     "recipient_limit_exceeded",
@@ -9287,7 +9284,7 @@
                     "outage_update_confirmation_required"
                 ],
                 "type": "string",
-                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `provider_throttled` - Provider Throttled\n* `quota_exhausted` - Quota Exhausted\n* `server_error` - Server Error\n* `provider_unavailable` - Provider Unavailable\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `provider_authentication_failed` - Provider Authentication Failed\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `forecast_sources_changed` - Forecast Sources Changed\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `estimated_actuals_unavailable` - Estimated Actuals Unavailable\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_import_in_progress` - Production Import In Progress\n* `production_import_stale_review` - Production Import Stale Review\n* `unsupported_import_format` - Unsupported Import Format\n* `import_file_too_large` - Import File Too Large\n* `production_implausible` - Production Implausible\n* `production_partial_hour_coverage` - Production Partial Hour Coverage\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `reminder_time_required` - Reminder Time Required\n* `duplicate_reminder_times` - Duplicate Reminder Times\n* `too_many_reminder_times` - Too Many Reminder Times\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `production_source_changed` - Production Source Changed\n* `outage_history_changed` - Outage History Changed\n* `incumbent_changed` - Incumbent Changed\n* `calibration_not_activatable` - Calibration Not Activatable\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `participant_changed` - Participant Changed\n* `balance_group_overlap` - Balance Group Overlap\n* `plant_edit_blocked` - Plant Edit Blocked\n* `unapproved_workspace_limit` - Unapproved Workspace Limit\n* `outage_update_confirmation_required` - Outage Update Confirmation Required"
+                "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `provider_throttled` - Provider Throttled\n* `quota_exhausted` - Quota Exhausted\n* `server_error` - Server Error\n* `provider_unavailable` - Provider Unavailable\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `provider_authentication_failed` - Provider Authentication Failed\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `forecast_sources_changed` - Forecast Sources Changed\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `estimated_actuals_unavailable` - Estimated Actuals Unavailable\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_import_in_progress` - Production Import In Progress\n* `production_import_stale_review` - Production Import Stale Review\n* `unsupported_import_format` - Unsupported Import Format\n* `import_file_too_large` - Import File Too Large\n* `production_implausible` - Production Implausible\n* `production_partial_hour_coverage` - Production Partial Hour Coverage\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `production_source_changed` - Production Source Changed\n* `outage_history_changed` - Outage History Changed\n* `incumbent_changed` - Incumbent Changed\n* `calibration_not_activatable` - Calibration Not Activatable\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `participant_changed` - Participant Changed\n* `balance_group_overlap` - Balance Group Overlap\n* `plant_edit_blocked` - Plant Edit Blocked\n* `unapproved_workspace_limit` - Unapproved Workspace Limit\n* `outage_update_confirmation_required` - Outage Update Confirmation Required"
             },
             "ForecastDayBasisOutput": {
                 "type": "object",
@@ -9995,6 +9992,13 @@
                         "minimum": 0,
                         "nullable": true
                     },
+                    "further_periods": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PeriodInput"
+                        },
+                        "maxItems": 5
+                    },
                     "idempotency_key": {
                         "type": "string",
                         "format": "uuid"
@@ -10057,9 +10061,17 @@
                 "required": ["effect", "kind", "starts_at", "title"]
             },
             "IncidentKindEnum": {
-                "enum": ["inverter", "panels", "grid", "other", "multiple"],
+                "enum": [
+                    "inverter",
+                    "panels",
+                    "maintenance",
+                    "grid",
+                    "price",
+                    "other",
+                    "multiple"
+                ],
                 "type": "string",
-                "description": "* `inverter` - Inverter\n* `panels` - Panels\n* `grid` - Grid\n* `other` - Other\n* `multiple` - Multiple"
+                "description": "* `inverter` - Inverter\n* `panels` - Panels\n* `maintenance` - Maintenance\n* `grid` - Grid\n* `price` - Price\n* `other` - Other\n* `multiple` - Multiple"
             },
             "IncidentListOutput": {
                 "type": "object",
@@ -10098,6 +10110,10 @@
                         "format": "date-time",
                         "readOnly": true,
                         "nullable": true
+                    },
+                    "planned": {
+                        "type": "boolean",
+                        "readOnly": true
                     },
                     "ended_from_production": {
                         "type": "boolean",
@@ -10203,6 +10219,7 @@
                     "open_loss_question",
                     "pending_request_id",
                     "pending_return_request_id",
+                    "planned",
                     "revision",
                     "starts_at",
                     "stations_out",
@@ -10248,6 +10265,10 @@
                         "format": "date-time",
                         "readOnly": true,
                         "nullable": true
+                    },
+                    "planned": {
+                        "type": "boolean",
+                        "readOnly": true
                     },
                     "ended_from_production": {
                         "type": "boolean",
@@ -10323,6 +10344,7 @@
                     "id",
                     "kind",
                     "notes",
+                    "planned",
                     "revision",
                     "starts_at",
                     "stations_out",
@@ -10408,9 +10430,9 @@
                 "required": ["action", "idempotency_key"]
             },
             "IncidentStatusEnum": {
-                "enum": ["active", "resolved", "cancelled"],
+                "enum": ["planned", "active", "resolved", "cancelled"],
                 "type": "string",
-                "description": "* `active` - Active\n* `resolved` - Resolved\n* `cancelled` - Cancelled"
+                "description": "* `planned` - Planned\n* `active` - Active\n* `resolved` - Resolved\n* `cancelled` - Cancelled"
             },
             "IncidentUpdate": {
                 "type": "object",
@@ -11523,9 +11545,9 @@
                 ]
             },
             "OutageScenarioStatusEnum": {
-                "enum": ["estimated", "unknown_impact"],
+                "enum": ["estimated", "planned", "unknown_impact"],
                 "type": "string",
-                "description": "* `estimated` - estimated\n* `unknown_impact` - unknown_impact"
+                "description": "* `estimated` - estimated\n* `planned` - planned\n* `unknown_impact` - unknown_impact"
             },
             "PaginatedChangeRequestSummaryOutputList": {
                 "type": "object",
@@ -12034,6 +12056,20 @@
                     "timezone",
                     "workspace_name"
                 ]
+            },
+            "PeriodInput": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                },
+                "required": ["ends_at", "starts_at"]
             },
             "PlanComparisonStateEnum": {
                 "enum": ["none", "paired", "missing", "late"],
@@ -14705,14 +14741,6 @@
                         },
                         "maxItems": 100
                     },
-                    "times": {
-                        "type": "array",
-                        "items": {
-                            "type": "string",
-                            "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$"
-                        },
-                        "maxItems": 10
-                    },
                     "expected_revision": {
                         "type": "integer",
                         "minimum": 0
@@ -14749,8 +14777,7 @@
                     "expected_revision",
                     "include_workspace_members",
                     "language",
-                    "recipients",
-                    "times"
+                    "recipients"
                 ]
             },
             "ReminderMemberKindEnum": {
@@ -14802,15 +14829,8 @@
                     "language": {
                         "$ref": "#/components/schemas/LanguageEnum"
                     },
-                    "times": {
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        }
-                    },
-                    "morning_update": {
-                        "type": "string",
-                        "nullable": true
+                    "send_time": {
+                        "type": "string"
                     },
                     "recipient_limit": {
                         "type": "integer"
@@ -14823,9 +14843,6 @@
                     },
                     "recipient_limit_exceeded": {
                         "type": "boolean"
-                    },
-                    "daily_reminder_limit": {
-                        "type": "integer"
                     },
                     "addresses": {
                         "allOf": [
@@ -14849,20 +14866,18 @@
                 },
                 "required": [
                     "addresses",
-                    "daily_reminder_limit",
                     "deliveries",
                     "enabled",
                     "hide_recipients",
                     "include_workspace_members",
                     "language",
                     "member_set",
-                    "morning_update",
                     "recipient_count",
                     "recipient_limit",
                     "recipient_limit_exceeded",
                     "revision",
+                    "send_time",
                     "state",
-                    "times",
                     "workspace_member_count"
                 ]
             },
@@ -14887,15 +14902,8 @@
                     "language": {
                         "$ref": "#/components/schemas/LanguageEnum"
                     },
-                    "times": {
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        }
-                    },
-                    "morning_update": {
-                        "type": "string",
-                        "nullable": true
+                    "send_time": {
+                        "type": "string"
                     },
                     "recipient_limit": {
                         "type": "integer"
@@ -14908,9 +14916,6 @@
                     },
                     "recipient_limit_exceeded": {
                         "type": "boolean"
-                    },
-                    "daily_reminder_limit": {
-                        "type": "integer"
                     },
                     "addresses": {
                         "allOf": [
@@ -14938,7 +14943,6 @@
                 },
                 "required": [
                     "addresses",
-                    "daily_reminder_limit",
                     "deliveries",
                     "disclosure",
                     "enabled",
@@ -14946,13 +14950,12 @@
                     "include_workspace_members",
                     "language",
                     "member_set",
-                    "morning_update",
                     "recipient_count",
                     "recipient_limit",
                     "recipient_limit_exceeded",
                     "revision",
+                    "send_time",
                     "state",
-                    "times",
                     "workspace_member_count"
                 ]
             },

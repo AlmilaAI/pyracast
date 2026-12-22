@@ -32,7 +32,8 @@
         "latestUsableProductionImport": "Upload production file",
         "inService": "In service: {state}",
         "stateSince": "{state} (since {day})",
-        "inServiceWithStations": "{working}/{count} {count, plural, one {station} other {stations}}, {panels}"
+        "inServiceWithStations": "{working}/{count} {count, plural, one {station} other {stations}}, {panels}",
+        "with_planned_outage": "With planned full outage"
     },
     "ForecastIntervals": {
         "data_unavailable": "No value.",

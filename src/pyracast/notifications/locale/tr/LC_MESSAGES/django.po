@@ -15,6 +15,10 @@ msgstr[0] "%(count)d inverter istasyonu devre dışı"
 msgstr[1] "%(count)d inverter istasyonu devre dışı"
 
 #, python-format
+msgid "%(date)s: an outage of unknown effect is not included."
+msgstr "%(date)s: etkisi bilinmeyen kesinti dahil değildir."
+
+#, python-format
 msgid "%(date)s: data is missing for part of the day; no daily total."
 msgstr "%(date)s: günün bir bölümünde veri eksik; günlük toplam yok."
 
@@ -63,15 +67,14 @@ msgctxt "forecast mail update subject"
 msgid "%(plant)s: updated forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s için güncellenmiş tahmin · %(workspace)s"
 
-#, python-format
-msgid "%(subject)s (%(clock)s edition)"
-msgstr "%(subject)s (%(clock)s gönderimi)"
-
 msgid "15-minute values"
 msgstr "15 dakikalık değerler"
 
 msgid "A supported reminder language is required."
 msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
+
+msgid "An outage of unknown effect is not included."
+msgstr "Etkisi bilinmeyen kesinti dahil değildir."
 
 msgid "Before 12:30 bids"
 msgstr "12:30 teklif öncesi"
@@ -164,6 +167,10 @@ msgid "Hourly values"
 msgstr "Saatlik değerler"
 
 #, python-format
+msgid "Includes the planned full outage. Without it: %(energy)s."
+msgstr "Planlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
+
+#, python-format
 msgid "Includes the recorded full outage. Without it: %(energy)s."
 msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
 
@@ -242,6 +249,9 @@ msgstr "%(day)s itibarıyla %(state)s sayılıyor. Hâlâ böyle mi?"
 msgid "Suppressed after database recovery"
 msgstr "Veritabanı kurtarması sonrası bastırıldı"
 
+msgid "The Forecast column includes the planned full outage."
+msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
+
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
@@ -277,9 +287,6 @@ msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 
 msgid "The workspace administrators choose who receives this email."
 msgstr "Alıcıları çalışma alanı yöneticileri belirler."
-
-msgid "This plant allows at most %(limit)s delivery times a day."
-msgstr "Bu santral günde en fazla %(limit)s gönderim saatine izin verir."
 
 #, python-format
 msgid "Times in %(offset)s"
@@ -317,9 +324,6 @@ msgstr "Güncelleniyor"
 
 msgid "Waiting for in-flight forecast email"
 msgstr "Gönderimdeki tahmin e-postası bekleniyor"
-
-msgid "Waiting for scheduled forecast email"
-msgstr "Planlı tahmin e-postası bekleniyor"
 
 msgid "Without full outage (%(unit)s)"
 msgstr "Tam kesinti olmadan (%(unit)s)"

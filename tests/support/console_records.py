@@ -172,7 +172,6 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
         language="en",
         enabled=True,
         recipients=[MARKER_RECIPIENT],
-        times=["10:00"],
         now=NOW,
     )
     result = published_result(system)

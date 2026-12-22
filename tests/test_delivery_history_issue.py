@@ -10,7 +10,7 @@ from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.domain import System
-from tests.support.method_email import SENDS, TOMORROW, UPDATE_LEAD, issue, morning_sends
+from tests.support.method_email import TOMORROW, UPDATE_LEAD, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notification_preparation import complete_saved
@@ -80,9 +80,8 @@ def test_history_uses_the_update_time_and_the_stored_forecast_outcome(
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
 ) -> None:
-    system, _, initial, facts = method_email
-    _, delivery = morning_sends(system, initial)
-    slot = SENDS[1] - UPDATE_LEAD
+    system, _, delivery, facts = method_email
+    slot = SLOT - UPDATE_LEAD
     selected = issue(facts, TOMORROW, slot, 75, delay=timedelta(minutes=2))
     delivery.snapshot = None
     delivery.method_issue = selected if kind != "unavailable" else None

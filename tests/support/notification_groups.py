@@ -30,7 +30,6 @@ def group(system: System, addresses: list[str] | None = None) -> ReminderSchedul
         enabled=True,
         recipients=addresses or [],
         include_workspace_members=True,
-        times=["10:00"],
         language="en",
         now=NOW,
     )

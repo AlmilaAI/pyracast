@@ -14,7 +14,7 @@
   applying cutoff, matching snapshot/job and delivery floor (latest of production start,
   subscription floor and replacement); issues and replays pin equal-timestamp evidence.
   Shared-code peers never alter readings, entries or training. Settlement (UEVM) outranks real-time;
-  outages mark overlapping valid readings.
+  outages mark overlapping valid readings, a planned one only those without production.
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else
   latest partial with readings (including zeros). Editions combine only on withdrawn hours (eligible
   same-kind answers, then real-time or gap; identical rereads never restore them).
@@ -77,4 +77,4 @@
   `hourly_decimals`; files with one interval length upload back unchanged. Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset.
 - Omit provenance, internal ids and Solcast data.
-- The server writes the refused-rows `.xlsx` with translated reasons.
+- The server writes the refused-rows `.xlsx`: translated headings and reasons, no internal codes.

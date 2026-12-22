@@ -268,7 +268,6 @@ class RefusedRowsView(ImportView):
             gettext("Row"),
             gettext("Time"),
             gettext("Raw value"),
-            gettext("Reason code"),
             gettext("Reason"),
         ]
         return HttpResponse(

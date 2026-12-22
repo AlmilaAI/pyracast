@@ -108,10 +108,12 @@ export function ForecastSummary({
                   },
               ]
     ).filter((item) => item.value != null);
-    const unknownId = (
-        scenario?.incidents?.find((item) => item.effect_unknown) ??
-        scenario?.incidents?.[0]
-    )?.id;
+    const unknown =
+        scenario?.incidents?.find((item) => item.effect === "unknown") ??
+        (scenario?.status === "unknown_impact"
+            ? scenario.incidents?.[0]
+            : undefined);
+    const unknownId = unknown?.id;
     const outagesHref = `${routes.plant(plant.tenantId, plant.regionId, "outages")}${typeof unknownId === "number" ? `#outage-${unknownId}` : ""}`;
     return (
         <>
@@ -207,7 +209,7 @@ export function ForecastSummary({
                     )}
                 </Notice>
             )}
-            {scenario?.status === "unknown_impact" && (
+            {(unknown || scenario?.status === "unknown_impact") && (
                 <Notice>
                     {t("unknownImpact")}
                     {manage && (

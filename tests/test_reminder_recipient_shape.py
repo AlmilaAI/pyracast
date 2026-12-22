@@ -1,4 +1,4 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -16,38 +16,18 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from tests.support.domain import NOW, make_system
-from tests.support.notifications import configured, ready
+from tests.support.notifications import ready
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 ADDRESS = "member@example.com"
 SLOT = NOW + timedelta(hours=1)
-TIMES = [
-    ("text", "10:00"),
-    ("hour_out_of_range", ["24:00"]),
-    ("single_digit_hour", ["9:00"]),
-    ("seconds", ["10:00:00"]),
-    ("trailing_newline", ["10:00\n"]),
-    ("number", [600]),
-]
 
 
 def refusal(rows: models.QuerySet[Any], **changes: object) -> str | None:
     with pytest.raises(IntegrityError) as raised, transaction.atomic():
         rows.update(**changes)
     return violated_constraint(raised.value)
-
-
-def cases(field: str, values: Sequence[tuple[str, object]]) -> list[Any]:
-    return [pytest.param(field, value, id=f"{field}-{name}") for name, value in values]
-
-
-@pytest.mark.parametrize(("field", "value"), cases("times", TIMES))
-def test_the_database_refuses_reminder_times_of_another_shape(field: str, value: object) -> None:
-    _, schedule = configured()
-    rows = ReminderSchedule.objects.filter(pk=schedule.pk)
-
-    assert refusal(rows, **{field: value}) == f"reminderschedule_{field}_chk"
 
 
 def duplicate_refusal(create: Callable[[], object]) -> str | None:
@@ -82,16 +62,6 @@ def test_one_address_key_is_stored_once_per_schedule_delivery_and_member_tie() -
         "deliveryrecipient_delivery_key_uniq",
         "reminderrecipienttie_recipient_membership_uniq",
     ]
-
-
-def test_empty_and_well_formed_times_are_stored() -> None:
-    delivery = ready()
-    schedules = ReminderSchedule.objects.filter(pk=delivery.schedule_id)
-
-    schedules.update(times=[])
-    schedules.update(times=["00:00", "23:59"])
-
-    assert schedules.values_list("times", flat=True).get() == ["00:00", "23:59"]
 
 
 @pytest.mark.parametrize(

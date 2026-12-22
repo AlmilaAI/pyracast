@@ -693,7 +693,7 @@ test("an edit sent again after an unanswered try to an outage cancelled meanwhil
     await expect(
         editor.getByRole("status").filter({
             hasText:
-                "This outage is now Entered in error, so your change cannot be applied.",
+                "This outage is now Cancelled, so your change cannot be applied.",
         }),
     ).toBeVisible();
     await expect(save).toHaveCount(0);
@@ -996,7 +996,7 @@ test("rejects future times and requires confirmation to cancel an incorrect inci
     page,
 }) => {
     const state = await workspace(page);
-    await create(page);
+    await create(page, "Effect unknown");
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
@@ -1022,10 +1022,8 @@ test("rejects future times and requires confirmation to cancel an incorrect inci
     await page
         .getByRole("button", { name: "Mark as entered in error", exact: true })
         .click();
-    await page.getByText("1 entered in error", { exact: true }).click();
-    await expect(
-        page.getByText("Entered in error", { exact: true }),
-    ).toBeVisible();
+    await page.getByText("1 cancelled", { exact: true }).click();
+    await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
     expect(state.incident()?.revision).toBe(2);
 });
 
@@ -1229,6 +1227,7 @@ function listedOutage(
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        planned: false,
         ended_from_production: false,
         expected_return_on: null,
         effect: "unknown",
@@ -1591,7 +1590,7 @@ async function sessionLanguage(page: Page, account: AccountState) {
 }
 
 const cancelledText =
-    "This outage is now Entered in error, so your change cannot be applied.";
+    "This outage is now Cancelled, so your change cannot be applied.";
 
 function cancelledFour(): OutageRow {
     return {
@@ -1996,7 +1995,7 @@ test("a resolution whose outage someone else cancels while it is sent stays held
     cancelled = true;
     await readOnFocus(page);
     await expect(
-        inverter.getByText("Entered in error", { exact: true }),
+        inverter.getByText("Cancelled", { exact: true }),
     ).toBeVisible();
     answered.open();
     await expect(

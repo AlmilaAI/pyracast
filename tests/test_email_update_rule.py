@@ -1,7 +1,5 @@
-import json
-from datetime import UTC, date, datetime, time, timedelta
-from pathlib import Path
-from typing import TypedDict, cast
+from datetime import date, datetime, time, timedelta
+from typing import cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -11,7 +9,6 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.preparation import compose
@@ -24,7 +21,7 @@ from tests.support.approvals import approve_region
 from tests.support.domain import FakeAdapter
 from tests.support.method_email import issue
 from tests.support.method_issues import enroll, neutral_plant
-from tests.support.notifications import member_bound, prepare_without_wait
+from tests.support.notifications import prepare_without_wait
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 12, 3)
@@ -33,63 +30,37 @@ YESTERDAY = DAY - timedelta(days=1)
 TOMORROW = DAY + timedelta(days=1)
 
 
-class ClockCase(TypedDict):
-    send: str
-    previous: bool
-
-
-def clock_cases() -> list[ClockCase]:
-    path = Path(__file__).resolve().parents[1] / "web/tests/support/email-update-cases.json"
-    cases: list[ClockCase] = json.loads(path.read_text(encoding="utf-8"))
-    return cases
-
-
 def at(clock: str, day: date = DAY) -> datetime:
     return datetime.combine(day, time.fromisoformat(clock), ZONE)
 
 
-@pytest.mark.parametrize("case", clock_cases(), ids=lambda case: case["send"])
+@pytest.mark.parametrize(
+    ("clock", "day"),
+    [("00:00", YESTERDAY), ("08:39", YESTERDAY), ("08:40", DAY), ("09:30", DAY), ("23:59", DAY)],
+)
 def test_the_email_reference_uses_yesterday_only_before_the_morning_update(
-    monkeypatch: pytest.MonkeyPatch, case: ClockCase
+    monkeypatch: pytest.MonkeyPatch, clock: str, day: date
 ) -> None:
     system, _ = neutral_plant(monkeypatch)
     binding = SiteBinding.objects.select_related("region").get(pk=system.binding.pk)
     schedule = ReminderSchedule(region=binding.region)
     delivery = NotificationDelivery(
-        region_revision=binding.region_revision, schedule=schedule, scheduled_for=at(case["send"])
+        region_revision=binding.region_revision, schedule=schedule, scheduled_for=at(clock)
     )
-    expected = at("08:40", YESTERDAY if case["previous"] else DAY)
+    expected = at("08:40", day)
     assert update_slot(delivery, delivery.scheduled_for) == expected
 
 
-@pytest.mark.parametrize(
-    ("condition", "expected"),
-    [
-        ("approved", "08:40"),
-        ("first_morning", "08:40"),
-        ("pending", None),
-        ("revised", None),
-        ("without_facts", None),
-        ("other_zone", None),
-    ],
-)
+@pytest.mark.parametrize("condition", ["approved", "pending", "without_facts", "other_zone"])
 @pytest.mark.parametrize("role", [WorkspaceRole.ADMIN, WorkspaceRole.VIEWER])
-def test_reminder_settings_include_the_morning_clock_for_workspace_roles(
-    monkeypatch: pytest.MonkeyPatch, condition: str, expected: str | None, role: WorkspaceRole
+def test_reminder_settings_name_the_send_time_for_workspace_roles(
+    monkeypatch: pytest.MonkeyPatch, condition: str, role: WorkspaceRole
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     if condition != "without_facts":
         enroll(system, plant, monkeypatch, at=at("15:00", YESTERDAY))
-    if condition == "first_morning":
-        CollectionJob.objects.filter(binding=system.binding, endpoint="forecasts").update(
-            scheduled_for=datetime.combine(YESTERDAY, time(12), UTC)
-        )
-    elif condition == "pending":
+    if condition == "pending":
         Region.objects.filter(pk=system.region.pk).update(status="pending", approved_binding=None)
-    elif condition == "revised":
-        Region.objects.filter(pk=system.region.pk).update(
-            revision=system.binding.region_revision + 1
-        )
     elif condition == "other_zone":
         Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
 
@@ -99,38 +70,11 @@ def test_reminder_settings_include_the_morning_clock_for_workspace_roles(
     client.force_login(system.member)
     response = client.get(f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/")
     assert response.status_code == 200, response.json()
-    assert response.json()["morning_update"] == expected
-
-
-def test_reminder_preview_includes_the_morning_clock(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = neutral_plant(monkeypatch)
-    enroll(system, plant, monkeypatch)
-    monkeypatch.setattr(timezone, "now", lambda: at("08:00"))
-    client = Client()
-    client.force_login(system.member)
-    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
-    response = client.post(
-        f"{url}preview/",
-        member_bound(
-            client,
-            url,
-            {
-                "enabled": True,
-                "include_workspace_members": False,
-                "language": "en",
-                "recipients": ["forecast@example.com"],
-                "times": ["09:00", "10:00"],
-                "expected_revision": 0,
-            },
-        ),
-        content_type="application/json",
-    )
-    assert response.status_code == 200, response.json()
-    assert response.json()["morning_update"] == "08:40"
+    assert response.json()["send_time"] == "09:30"
 
 
 @pytest.mark.parametrize("saved", [False, True])
-def test_only_an_unsaved_reminder_offers_the_starting_send_time(
+def test_forecast_mail_that_was_never_turned_on_sends_nothing(
     monkeypatch: pytest.MonkeyPatch, saved: bool
 ) -> None:
     system, _ = neutral_plant(monkeypatch)
@@ -141,9 +85,8 @@ def test_only_an_unsaved_reminder_offers_the_starting_send_time(
     response = client.get(f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/")
     assert response.status_code == 200, response.json()
     assert response.json()["enabled"] is False
-    assert enqueue_due(at("09:00")) == []
+    assert enqueue_due(at("09:30")) == []
     assert ReminderSchedule.objects.filter(region=system.region).exists() == saved
-    assert response.json()["times"] == ([] if saved else ["09:00"])
 
 
 def test_email_just_before_the_update_carries_both_days_from_yesterdays_forecast(

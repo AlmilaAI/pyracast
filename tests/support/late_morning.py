@@ -8,7 +8,7 @@ import httpx
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.method_forecasts import morning_opportunities, runtime
 from pyracast.method_forecasts.models import MethodSlotJob
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import NotificationDelivery
 from pyracast.openmeteo.access import Access, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.models import MethodIssue, Plant
@@ -18,6 +18,7 @@ from tests.support.morning import CATCH_UP, DAY, MINUTE, REFERENCE, Morning, wea
 
 FINAL = CATCH_UP[-1]
 LAST_LABEL_DEADLINE = FINAL + timedelta(minutes=30)
+SEND = REFERENCE.replace(hour=6, minute=30)
 LATE = REFERENCE.replace(hour=10, minute=0)
 LOCAL_MIDNIGHT = REFERENCE.replace(hour=21, minute=0)
 SECOND = timedelta(seconds=1)
@@ -156,9 +157,5 @@ def assert_labels_never_decrease(morning: Morning) -> None:
     assert labels == sorted(labels)
 
 
-def send_reminders_at(morning: Morning, *clocks: str) -> None:
-    ReminderSchedule.objects.filter(region=morning.system.region).update(times=list(clocks))
-
-
-def reminder(scheduled_for: datetime) -> NotificationDelivery:
+def reminder(scheduled_for: datetime = SEND) -> NotificationDelivery:
     return NotificationDelivery.objects.get(scheduled_for=scheduled_for)

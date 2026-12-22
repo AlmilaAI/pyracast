@@ -149,7 +149,6 @@ def linked_records(system: System, plant: Plant) -> tuple[ForecastSnapshot, Remi
         configured_by=system.member,
         region=system.region,
         enabled=True,
-        times=["16:00"],
         effective_from=NOW - timedelta(days=1),
     )
     for index, status in enumerate(("pending", "retry", "sending", "sent", "uncertain")):
@@ -229,7 +228,6 @@ def test_restore_is_idempotent_and_restarts_future_schedules(
     assert region.deleted_at is None
     schedule.refresh_from_db()
     assert schedule.effective_from == restored_at
-    assert schedule.times == ["16:00"]
     assert CalibrationRun.objects.get().status == "superseded"
     assert restore_region(*args).deleted_at is None
     assert AuditEvent.objects.filter(region=region, action="region_restored").count() == 1

@@ -20,9 +20,9 @@ from pyracast.connections.models import ProviderAccount
 from pyracast.forecasts.budget import collecting_bindings
 from pyracast.forecasts.models import DispatcherPhase, RestoreHold
 from pyracast.notifications.jobs import settle_archive_deliveries
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.outbox import settle_archive_mail, settle_interrupted_mail
-from pyracast.notifications.scheduler import due_slots, restored_cutoff
+from pyracast.notifications.scheduler import missing_slots, restored_cutoff
 from pyracast.regions.models import Region, active_region
 from pyracast.trash import PURGE_WARNING_LEAD, postpone_purges, purge_due_of
 
@@ -149,13 +149,11 @@ def _missing_slots(suppress_through: datetime, now: datetime) -> list[tuple[int,
         active_region("region__"), enabled=True
     ).select_related("region")
     for schedule in schedules.order_by("pk"):
-        slots = [slot for _, slot in due_slots(schedule, now) if slot <= suppress_through]
-        existing = set(
-            NotificationDelivery.objects.filter(
-                schedule=schedule, gate="", scheduled_for__in=slots
-            ).values_list("scheduled_for", flat=True)
-        )
-        missing += [(schedule.region_id, slot) for slot in slots if slot not in existing]
+        missing += [
+            (schedule.region_id, slot)
+            for slot in missing_slots(schedule, now)
+            if slot <= suppress_through
+        ]
     return missing
 
 

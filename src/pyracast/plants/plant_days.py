@@ -11,12 +11,11 @@ from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import ForecastSelection, SelectionRule
-from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
+from pyracast.plants.day_overlays import Overlays, overlays_by_day
 from pyracast.plants.display_units import DisplayUnits, DisplayUnitsPayload, plant_display_units
 from pyracast.plants.forecasting import require_resolution, stored_figure
 from pyracast.plants.history import PendingCallsReader, day_outlook
-from pyracast.plants.incident_forecasts import IncidentEvidence, overlay_records
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import Issue, display_changed
@@ -48,7 +47,7 @@ class ForecastRow:
 
 @dataclass(frozen=True)
 class Affected:
-    status: Literal["estimated", "unknown_impact"]
+    status: Literal["estimated", "planned", "unknown_impact"]
     total_mwh: float | None
     partial: bool
 
@@ -168,22 +167,10 @@ def plant_days(
             extra_pending_calls=lazy_pending,
             has_incidents_out=has_incidents,
         )
-        overlays_by_day: dict[date, tuple[IncidentEvidence, ...]] = {}
+        overlays: dict[date, Overlays] = {}
         if has_incidents and has_incidents[0]:
-            range_start, _ = local_day_bounds(first, region.timezone)
-            _, range_end = local_day_bounds(last, region.timezone)
             with stored_data("plant", plant.pk, today, "days"):
-                all_overlays = overlay_records(plant.pk, range_start, range_end, now)
-            if all_overlays:
-                for day in selections:
-                    d_start, d_end = local_day_bounds(day, region.timezone)
-                    day_overlays = tuple(
-                        row
-                        for row in all_overlays
-                        if row.starts_at < d_end and (row.ends_at is None or row.ends_at > d_start)
-                    )
-                    if day_overlays:
-                        overlays_by_day[day] = day_overlays
+                overlays = overlays_by_day(plant, selections, now, native_by_day)
         units = plant_display_units(plant, today=today)
         return PlantDays(
             tenant_id=tenant_id,
@@ -205,7 +192,7 @@ def plant_days(
                     forecast_basis,
                     resolution_minutes=requested,
                     units=units,
-                    overlays=overlays_by_day.get(day, ()),
+                    overlays=overlays.get(day, ()),
                 )
                 for day, chosen in selections.items()
             ),
@@ -224,7 +211,7 @@ def _forecast_day(
     *,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     units: DisplayUnits | None = None,
-    overlays: tuple[IncidentEvidence, ...] | None = None,
+    overlays: Overlays | None = None,
 ) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):

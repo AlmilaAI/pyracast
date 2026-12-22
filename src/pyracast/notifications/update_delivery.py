@@ -1,13 +1,9 @@
-from datetime import date, datetime, timedelta
-from typing import cast
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta
 
-from django.db.models import F, Q, Subquery
+from django.db.models import Q
 
 from pyracast.background.lease import release
 from pyracast.background.retry_policy import MAIL
-from pyracast.json_transforms import KT
-from pyracast.local_time import local_slot
 from pyracast.plants.plan_source import GateWindow, MarketGate, gate_window
 
 from . import update_assessment
@@ -17,8 +13,6 @@ from .models import (
 )
 from .models import (
     NotificationDelivery,
-    PreparedMessageFormat,
-    ReminderSchedule,
 )
 from .models import (
     NotificationDeliveryError as Error,
@@ -51,7 +45,6 @@ PARKED = (
     Reason.AMBIGUOUS_PREDECESSOR,
     Reason.UNCOMPARABLE_PREDECESSOR,
     Reason.NO_LONGER_MATERIAL,
-    Reason.COVERED_BY_REGULAR_SLOT,
 )
 
 
@@ -61,7 +54,6 @@ def locked_deliveries(condition: Q) -> list[NotificationDelivery]:
         .select_related("schedule__region__tenant")
         .defer("prepared_message")
         .filter(condition)
-        .annotate(message_format=KT("prepared_message__format"))
         .order_by("pk")
     )
 
@@ -77,45 +69,13 @@ def assess_delivery(delivery: NotificationDelivery, now: datetime) -> Assessment
     return update_assessment.compare_tomorrow_figure(evidence) if evidence else None
 
 
-def regular_slot_coverage(
-    schedule: ReminderSchedule, rows: list[NotificationDelivery], window: GateWindow, now: datetime
-) -> tuple[str, datetime] | None:
-    region = schedule.region
-    safe = last_safe_dispatch_at(window)
-    day = window.target_date - timedelta(days=1)
-    zone = ZoneInfo(region.timezone)
-    created = set()
-    wake: list[datetime] = []
-    for row in rows:
-        if not row.is_update:
-            if row.scheduled_for.astimezone(zone).date() != day:
-                continue
-            created.add(row.scheduled_for)
-        if row.region_revision != region.approved_revision or row.scheduled_for > window.cutoff_at:
-            continue
-        if row.status == Status.SENDING and row.transmit_started_at is not None:
-            return Reason.DEFERRED_FOR_REGULAR_HANDOFF, min(now + RECHECK, window.cutoff_at)
-        if row.is_update or getattr(row, "message_format", None) == PreparedMessageFormat.PLAIN:
-            continue
-        if row.status in (Status.PENDING, Status.SENDING) or (
-            row.status == Status.RETRY
-            and row.available_at <= window.cutoff_at
-            and not MAIL.exhausted(row.attempts)
-        ):
-            wake.append(row.available_at)
-    if now >= safe:
-        return None
-    opens = max(schedule.effective_from, region.approved_at or schedule.effective_from)
-    wake.extend(
-        s
-        for clock in schedule.times
-        if (s := local_slot(day, clock, zone)) is not None
-        and opens <= s <= safe
-        and s not in created
+def _in_flight(rows: list[NotificationDelivery], revision: int) -> bool:
+    return any(
+        row.region_revision == revision
+        and row.status == Status.SENDING
+        and row.transmit_started_at is not None
+        for row in rows
     )
-    if not wake:
-        return None
-    return Reason.DEFERRED_FOR_REGULAR_SLOT, min(safe, max(min(wake), now + RECHECK))
 
 
 def skip_update(row: NotificationDelivery, reason: str, error: str = "") -> None:
@@ -126,41 +86,7 @@ def skip_update(row: NotificationDelivery, reason: str, error: str = "") -> None
     row.save()
 
 
-def _regular_coverage_outcome(row: NotificationDelivery, cutoff: datetime, now: datetime) -> str:
-    predecessor_id = cast(int, row.predecessor_id)
-    target_date = cast(date, row.target_date)
-    predecessor_marker = Subquery(
-        NotificationDelivery.objects.filter(pk=predecessor_id).values("transmit_started_at")[:1]
-    )
-    statuses = set(
-        NotificationDelivery.objects.filter(
-            schedule_id=row.schedule_id,
-            region_revision=row.region_revision,
-            gate="",
-            snapshot_id__isnull=True,
-            method_issue__target_date=target_date,
-            forecast_complete=True,
-            prepared_at__gt=row.source_changed_at,
-            transmit_started_at__lte=cutoff,
-        )
-        .filter(Q(status=Status.SENT) | Q(status=Status.SENDING, lease_expires_at__gt=now))
-        .exclude(pk=predecessor_id)
-        .annotate(predecessor_marker=predecessor_marker)
-        .filter(
-            Q(predecessor_marker__isnull=True)
-            | Q(transmit_started_at__gt=F("predecessor_marker"))
-            | Q(transmit_started_at=F("predecessor_marker"), pk__gt=predecessor_id)
-        )
-        .values_list("status", flat=True)
-    )
-    if Status.SENT in statuses:
-        return "sent"
-    if Status.SENDING in statuses:
-        return "sending"
-    return ""
-
-
-def close_update(row: NotificationDelivery, now: datetime) -> None:
+def close_update(row: NotificationDelivery) -> None:
     if row.update_decision_reason in PARKED:
         skip_update(row, row.update_decision_reason)
         return
@@ -176,12 +102,6 @@ def close_update(row: NotificationDelivery, now: datetime) -> None:
         return
     if not row.schedule.enabled:
         skip_update(row, "", Error.CANCELLED_BY_SETTINGS_CHANGE)
-        return
-    outcome = _regular_coverage_outcome(row, cutoff, now)
-    if outcome == "sent":
-        skip_update(row, Reason.COVERED_BY_REGULAR_SLOT)
-        return
-    if outcome == "sending":
         return
     skip_update(row, Reason.CUTOFF_PASSED, Error.MISSED_SCHEDULE)
 
@@ -229,13 +149,7 @@ def _park(
 ) -> None:
     discard_freeze(row)
     advanced = row.predecessor_id != anchor.pk
-    if not reason:
-        reason = (
-            Reason.COVERED_BY_REGULAR_SLOT
-            if (advanced and not anchor.is_update)
-            or row.update_decision_reason == Reason.COVERED_BY_REGULAR_SLOT
-            else Reason.NO_LONGER_MATERIAL
-        )
+    reason = reason or Reason.NO_LONGER_MATERIAL
     if MAIL.exhausted(row.attempts):
         skip_update(row, reason)
         return
@@ -297,9 +211,10 @@ def reconcile_delivery(
         row.available_at = now
         skip_update(row, Reason.AFTER_LAST_SAFE_DISPATCH)
         return False
-    coverage = regular_slot_coverage(row.schedule, rows, window, now)
-    row.update_decision_reason, available = coverage or ("", due)
-    ready = not coverage and now >= due and not backoff
+    in_flight = _in_flight(rows, row.region_revision)
+    row.update_decision_reason = Reason.DEFERRED_FOR_HANDOFF if in_flight else ""
+    available = min(now + RECHECK, window.cutoff_at) if in_flight else due
+    ready = not in_flight and now >= due and not backoff
     sending = row.status == Status.SENDING
     if not sending:
         row.available_at = max(row.available_at, available) if backoff else available

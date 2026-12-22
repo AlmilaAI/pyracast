@@ -74,7 +74,7 @@ def browser_credential() -> tuple[int, str]:
 
 def with_reminders(region: Region, count: int) -> None:
     schedule = ReminderSchedule.objects.create(
-        region=region, enabled=True, times=["10:00"], effective_from=timezone.now()
+        region=region, enabled=True, effective_from=timezone.now()
     )
     store(schedule, [f"recipient-{index}@example.test" for index in range(count)])
 
