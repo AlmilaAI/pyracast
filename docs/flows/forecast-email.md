@@ -54,8 +54,9 @@ Daily recipients and timing (`src/pyracast/notifications/`).
 - Use Forecast's live issued figures at the current location and basis, committed versions and
   known overlays. Keep names, [display units](plant-details.md#display-units) and half-away-from-zero
   rounding consistent across formats. Show tomorrow first, stopped hours as zero and incomplete hours
-  in range as "—", naming a stop that has not begun as planned, excluding zero shoulders outside Forecast's range. Repeated clocks carry offsets.
-  Body tables stay hourly even when workbooks carry quarters; freeze the interval. Distinguish
+  in range as "—", naming a stop that has not begun as planned, excluding zero shoulders outside
+  Forecast's range. Name an unknown effect beside a full stop. Repeated clocks carry offsets.
+  Body tables stay hourly when workbooks carry quarters; freeze the interval. Distinguish
   duplicate shortened workspace names with the plant number. Preheaders carry tomorrow's total.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
   production is behind, both emails repeat Forecast's latest usable production warning without an

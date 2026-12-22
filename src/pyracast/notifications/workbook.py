@@ -131,6 +131,8 @@ def _notes(
             notes.append(
                 _("%(date)s: data is missing for part of the day; no daily total.") % values
             )
+        elif shown.outage_unknown:
+            notes.append(_("%(date)s: an outage of unknown effect is not included.") % values)
         elif shown.outage in ("excluded", "unknown"):
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
     today = report.days[0].day

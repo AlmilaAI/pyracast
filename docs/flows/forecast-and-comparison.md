@@ -30,8 +30,8 @@ Customers read issued forecasts in Forecast and score them against measured prod
 - Committed `MethodIssueVersion` rows apply once coherent (past plan days take the latest before 15:30); full
   and unknown-effect outages overlay at read time, while `as_issued=true` returns the immutable `MethodIssue`
   and frozen scenario. Past days show an as-of toggle only when displayed precision changes. Forecast keeps one
-  series for unknown-effect outages (retaining full-stop zeros, omitting incomplete totals) with an outage
-  link, and leads full-outage pairs with the stop-included figure.
+  series for unknown-effect outages (omitting incomplete totals) with an outage link, and leads full-outage
+  pairs with the stop-included figure; an unknown effect beside it is named.
 - Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
   start date when covered (with losses only if all open losses began that day); Forecast shows it only during
   a loss, omits the basis line, and logs damaged/mismatched issues.
@@ -46,14 +46,14 @@ Customers read issued forecasts in Forecast and score them against measured prod
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision `ComparisonResult`
   for JSON (`PerformanceOutput`) and the two-sheet workbook (`src/pyracast/plants/comparison_workbook.py`).
   Screens and exports report only interval energy errors (`Toplam`/`Total`, `Ortalama`/`Average`) in the
-  plant's energy unit (`MWh` or `kWh`, never `MW`/`kW` or ×4; no daily error, basis lines or modelled costs);
+  plant's energy unit (`MWh` or `kWh`; no daily error or modelled costs);
   viewer, workspace administrator and support visits see identical read-only figures. `PerformanceQuery`
   accepts only `start_date`, `end_date` and `forecast_time`.
 - Intervals overlapping a full stop or unknown-effect outage stay visible (`outage=true`, `scored=false`,
   empty differences) and leave scored sums on live and retrospective ranges; partial unknown-effect days with
   scored intervals compare normally, while full-day stops report `full_outage`. A
-  [planned outage](outage-management.md) counts only where the plant then stood still. Default range picks the latest
-  of the last 7 days with `compared_intervals > 0` (even with missing hours), else yesterday; a multi-day
+  [planned outage](outage-management.md) counts only in hours without production. Default range picks the latest
+  of the last 7 days with `compared_intervals > 0`, else yesterday; a multi-day
   range where every day has zero comparisons and the same reason collapses to the range line and one notice.
 - With an official KGÜP link (`src/pyracast/metering/official_schedules.py`) and matching basis and plant
   code, Automatic and pre-15:30 fixed times pair on common non-outage daylight hours (`plan_state="paired"`),

@@ -111,7 +111,10 @@ def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
             if shown.outage_planned
             else _("Includes the recorded full outage. Without it: %(energy)s.")
         )
-        return [note % {"energy": _amount(shown.without_outage or 0, units, space)}]
+        return [
+            note % {"energy": _amount(shown.without_outage or 0, units, space)},
+            *([_("An outage of unknown effect is not included.")] if shown.outage_unknown else []),
+        ]
     if shown.outage in ("excluded", "unknown"):
         return [_("The recorded outage is not included in this figure.")]
     return []
