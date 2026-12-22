@@ -119,6 +119,7 @@ and release the file as a runtime change.
 - Before enabling `backup_daily_tier`, which keeps copies past seven days, change the legal copy
   (`web/src/features/public-site/legal-copy.en.json` and the Turkish one).
 - Never mount a Debian PostgreSQL data directory into the PostgreSQL 19.0 on Alpine image; dump and restore.
+  The installer refuses a new PostgreSQL major: plan, build and rehearse carrying the data over first.
 - To require Authenticated Origin Pulls, check that `curl https://DOMAIN/health/live/` from the VM answers
   `ok` through Cloudflare, upload a zone-level origin-pull client certificate and turn the feature on in
   Cloudflare, set `origin_pull_ca` to its CA's PEM, apply, rerun the startup script and release; set it to
@@ -253,15 +254,11 @@ states", then:
      text: `"restoring": true` is a claim by `restore` (also once the marker is gone), `object` its archive,
      `release` the previous release, `target` the next.
    - `readlink -f /opt/pyracast/current`: `current` moved if it no longer ends in that `release`.
-   - The upgrade checkpoint is this maintenance's if the second field of
-     `/var/lib/pyracast/postgres/.pyracast-pg19-writes` is the first field
-     `sha256sum /var/lib/pyracast/release-blocked` prints.
 3. **Take the first branch that applies.**
    - The marker is gone: unless `pyracast.service` is active, run
      `systemctl reset-failed pyracast.service && systemctl start pyracast.service`; check that
      `curl -f https://DOMAIN/health/ready/` answers, then end a remaining session with
      `python3 /opt/pyracast/current/deploy/release_record.py /etc/pyracast/host.json end`.
-   - The upgrade checkpoint is this maintenance's: "Major-upgrade recovery".
    - A claim: while the marker stands and `docker ps` lists no application container (one-offs `…-run-…` do
      not count), run its `restore` again under step 4. Otherwise it reached its start: do
      not replay it; run `rm -f /var/lib/pyracast/release-blocked`, then the first branch.
@@ -300,7 +297,6 @@ states", then:
 - `migration_may_have_started`: a session records a database change: the procedure.
 - `support_changed`: another broker image may have opened the broker data, or `current`'s broker container
   is missing or differs: the procedure.
-- `postgres_upgrade`: an upgrade of this maintenance: "Major-upgrade recovery".
 - `restart_inputs_unavailable`: before this try stopped anything, staging `current`'s restart inputs failed,
   or its last check refused; fix it, the host retries.
 - `start_failed`: journal only: the try failed to serve `current`; three tries per marker, boot and release,
@@ -310,12 +306,3 @@ states", then:
   evidence: the procedure.
 - `unrecognized_marker`: the marker has none of step 2's formats: step 2.
 - `longer_than_a_release`: the watchdog's, for any marker older than 30 minutes: the procedure.
-
-## Major-upgrade recovery
-
-A release that moves PostgreSQL to a new major keeps the old cluster and a verified pre-release archive and
-writes an upgrade checkpoint into the data directory (`deploy/postgres_upgrade.py`,
-`deploy/postgres_cutover.py`). Before the checkpoint says `accepted`, no application has written to the new
-cluster: fix the cause and retry; the installer can return to the old cluster. After it, recover only forward
-with a release on the new major; never start an older release, use its `abort`, or restore the pre-upgrade
-archive as live data.

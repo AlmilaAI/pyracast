@@ -46,7 +46,6 @@ TOOLING = frozenset(
         "test_deployment_entry_points",
         "test_deployment_helpers",
         "test_deployment_host",
-        "test_deployment_postgres_upgrade",
         "test_deployment_previous_helper",
         "test_deployment_rehearsal",
         "test_deployment_release_state",

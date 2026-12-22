@@ -284,6 +284,14 @@ def write_atomically(path: Path, content: str) -> None:
     temporary.replace(path)
 
 
+def sync_directory(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tuple[str, Path]:
     stamp = datetime.datetime.now(datetime.UTC).strftime("%Y/%m/%d/%Y%m%dT%H%M%SZ")
     name = f"postgres/{stamp}-{kind}-{uuid.uuid4().hex}.dump"

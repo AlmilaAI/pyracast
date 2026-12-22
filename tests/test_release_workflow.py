@@ -1358,9 +1358,6 @@ IMAGE_CHECKS = {
         "bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "
         '"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"'
     ),
-    "postgres-upgrade": (
-        'bash deploy/test-postgres-upgrade.sh pyracast-backend:ci "$POSTGRES_IMAGE"'
-    ),
     "broker-rollback": 'bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"',
 }
 
@@ -1389,8 +1386,6 @@ def test_each_image_check_runs_once_on_the_five_images_the_run_bound() -> None:
         "IMAGES_ARTIFACT": "${{ needs.images.outputs.artifact }}",
         "IMAGES_ATTEMPT": "${{ needs.images.outputs.attempt }}",
     }
-    rehearsal = step(checks, "Rehearse the PostgreSQL 18 to 19 upgrade in disposable clusters")
-    assert rehearsal["timeout-minutes"] == 8
     assert not (ROOT / "deploy" / "scan-support.sh").exists()
 
 

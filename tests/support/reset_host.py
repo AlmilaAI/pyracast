@@ -23,7 +23,6 @@ EDGE = {"gateway", "maintenance"}
 APPLICATION = {"api", "web", "dispatcher", "worker", "notifications"}
 CURRENT_BROKER = "registry.example/rabbitmq@sha256:" + "6" * 64
 CANDIDATE_BROKER = "registry.example/rabbitmq@sha256:" + "7" * 64
-POSTGRES_MOUNT = "/var/lib/postgresql"
 # What the restored database's hold command prints for the operator.
 HOLD_RECOVERY = "Recovery id: 5b0c4f7e-2f61-4c37-9a51-3d6c0e7b9a10"
 SERVICE_LABELS = {"com.docker.compose.service": "rabbitmq", "com.docker.compose.oneoff": "False"}
@@ -153,7 +152,6 @@ class FakeCommands:
         # Compose prints the configuration as JSON, whatever the release's file names.
         self.broker_image: object = CURRENT_BROKER
         self.broker_containers: list[BrokerContainer] = [BrokerContainer(CURRENT_BROKER)]
-        self.postgres_data = environment.parent / "postgres"
         self.unit_active = False
 
     def flock(self, handle: IO[str], _operation: int) -> None:
@@ -257,10 +255,9 @@ class FakeCommands:
         )
 
     def configuration(self) -> dict[str, Any]:
-        data = {"type": "bind", "source": str(self.postgres_data), "target": POSTGRES_MOUNT}
         return {
             "services": {
-                "postgres": {"image": "postgres@sha256:fixture", "volumes": [data]},
+                "postgres": {"image": "postgres@sha256:fixture"},
                 "rabbitmq": {"image": self.broker_image},
             }
         }
