@@ -155,8 +155,6 @@ def _same_event(
 
 def _handled_as_full_stop(plant_id: int, packet: tuple[Interval, ...]) -> bool:
     """Whether the rule for full stops already asked about these hours or knows what they are."""
-    if not packet:
-        return False
     decided = tuple(
         StopDecision.objects.filter(
             plant_id=plant_id,

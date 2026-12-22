@@ -10,6 +10,7 @@ from django.utils import timezone, translation
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.clock import Clock
+from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.hosted_weather.models import SatelliteLightDay, WeatherReceipt
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.candidate_retirement import withdraw_unbacked_candidates
@@ -221,6 +222,9 @@ def test_worthless_hours_explain_a_stop(site: StandingPlant, free: list[int], ve
     site.measure(MONDAY, range(10, 13))
     site.judge()
     assert site.verdicts() == [verdict]
+    site.measure(MONDAY)
+    site.judge()
+    assert (site.questions(), site.verdicts()) == ([], [])
 
 
 def test_one_event_is_asked_about_once_by_either_rule(site: StandingPlant) -> None:
@@ -264,6 +268,15 @@ def test_a_wider_card_for_a_partial_loss_stays_the_only_question(site: StandingP
     site.measure(MONDAY, [10])
     site.judge()
     assert (site.questions(), site.verdicts()) == ([], ["open_question"])
+
+
+def test_a_refused_card_for_a_partial_loss_answers_for_the_stop(site: StandingPlant) -> None:
+    site.detect(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    [card] = OutageCandidate.objects.all()
+    site.review(card, RejectCandidate("no"))
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert (site.questions(), site.verdicts()) == ([], ["answered"])
 
 
 def test_a_question_waits_while_its_readings_are_judged_again(site: StandingPlant) -> None:
@@ -485,6 +498,20 @@ def test_a_refused_weather_request_is_repeated_later(
     site.judge()
     assert site.verdicts() == []
     assert site.marks() == (site.at(MONDAY, 0), timezone.now() + HOUR)
+
+
+def test_a_job_out_of_time_leaves_the_light_to_the_next_one(
+    site: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site.measure(MONDAY, range(10, 13))
+    with monkeypatch.context() as late:
+        late.setattr(Clock, "elapsed", lambda _clock: LAST_REQUEST_START.total_seconds())
+        entered = timezone.now()
+        site.judge()
+    assert (site.requests, site.verdicts()) == ([], [])
+    assert site.marks() == (site.at(MONDAY, 0), entered + LAST_REQUEST_START)
+    site.judge()
+    assert site.verdicts() == ["asked"]
 
 
 def test_readings_that_arrive_during_a_judgement_are_judged_again(site: StandingPlant) -> None:
