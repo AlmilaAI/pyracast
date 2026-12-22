@@ -21,6 +21,7 @@ from pyracast.forecasts.selection import (
     IntervalEnergies,
     IntervalKey,
     timed_selection,
+    update_time,
     update_times,
 )
 from pyracast.irradiance import local_day_bounds
@@ -43,10 +44,9 @@ from pyracast.plants.incident_forecasts import (
 )
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import (
-    choose,
+    day_ahead_options,
     day_selection_resolution,
-    eligible_selection_pool,
-    options_at_resolution,
+    pick_past_day,
     scored_day_actuals,
 )
 from pyracast.plants.issued_forecasts import (
@@ -393,43 +393,30 @@ def production_comparison(
         plan_day = day in plan_days
         linked_day = day in linked_days
         raw_pool = pre_deadline.get(day, ()) if (plan_day and not is_late_request) else all_opts
-        pool = eligible_selection_pool(
-            raw_pool, day="past", forecast_id=None, at=forecast_time, zone=zone
+        pool = (
+            day_ahead_options(raw_pool)
+            if forecast_time is None
+            else tuple(opt for opt in raw_pool if update_time(opt, zone) == forecast_time)
         )
         pools_by_day[day] = pool
-        excluded_spans = tuple((row.starts_at, row.ends_at) for row in overlays.get(day, ()))
-        sel_res = day_selection_resolution(
-            requested, prod_day, pool, quarter_intervals, plan_day=plan_day
-        )
-        selected_resolutions[day] = sel_res
-        if forecast_time is not None:
-            picked_id = choose(
+        if forecast_time is None:
+            pick = pick_past_day(
                 pool,
-                day="past",
-                mode="auto",
-                forecast_id=None,
-                scored_actuals=None,
-                at=forecast_time,
-                zone=zone,
-            ).forecast_id
-        else:
-            scored_actuals = scored_day_actuals(
                 prod_day,
-                excluded_spans,
                 zone_name=zone_name,
-                resolution_minutes=sel_res,
+                plant_interval_minutes=requested,
+                quarter_intervals=quarter_intervals,
+                excluded_spans=tuple((row.starts_at, row.ends_at) for row in overlays.get(day, ())),
+                plan_day=plan_day,
                 compatible_plan_intervals=plan_hours_by_day.get(day) if linked_day else None,
             )
-            scoring_pool = options_at_resolution(pool, sel_res, quarter_intervals)
-            picked_id = choose(
-                scoring_pool,
-                day="past",
-                mode="auto",
-                forecast_id=None,
-                scored_actuals=scored_actuals,
-                at=None,
-                zone=zone,
-            ).forecast_id
+            selected_resolutions[day] = pick.resolution_minutes
+            picked_id = pick.selection.forecast_id
+        else:
+            selected_resolutions[day] = day_selection_resolution(
+                requested, prod_day, pool, quarter_intervals, plan_day=plan_day
+            )
+            picked_id = timed_selection(pool, forecast_time, zone).forecast_id
         if picked_id is not None:
             selected_options[day] = next(opt for opt in pool if opt.forecast_id == picked_id)
 

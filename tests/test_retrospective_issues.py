@@ -158,7 +158,7 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
         transaction.set_rollback(True)
 
 
-def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
+def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_day(
     series_reads: SeriesReads,
     django_assert_num_queries: DjangoAssertNumQueries,
     monkeypatch: pytest.MonkeyPatch,
@@ -168,8 +168,10 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
 
     expected = {}
     for offset in (-6, -5):
-        expected[local_day(offset)] = series_reads.retrospective(offset, LATE)
-        series_reads.retrospective(offset, EARLY, calculated_at=NOW + timedelta(seconds=1))
+        series_reads.retrospective(offset, LATE)
+        expected[local_day(offset)] = series_reads.retrospective(
+            offset, EARLY, calculated_at=NOW + timedelta(seconds=1)
+        )
     series_reads.retrospective(-8, LATE)
     series_reads.retrospective(-1, LATE)
     for offset in (0, 1):
@@ -297,7 +299,7 @@ def test_retrospective_issues_fill_the_history_before_the_first_live_issue(
     assert all(day["compared_intervals"] > 0 for day in compared["days"][-4:-2])
 
 
-def test_retrospective_pre_1530_runs_compete_by_hourly_error_unmarked_before_first_live_day(
+def test_a_licensed_plant_compares_one_unmarked_estimate_before_its_first_live_day(
     series_reads: SeriesReads,
 ) -> None:
     from io import BytesIO
@@ -322,8 +324,7 @@ def test_retrospective_pre_1530_runs_compete_by_hourly_error_unmarked_before_fir
     read.meter(-2, 0.0, by_hour=dict.fromkeys(range(7, 18), 20.0))
 
     retro_0950 = read.retrospective(-2, time(9, 50), power_mw=23.0)
-    read.retrospective(-2, time(12, 50), power_mw=25.0)
-    read.retrospective(-2, time(17, 50), power_mw=20.5)
+    read.retrospective(-2, time(12, 50), calculated_at=NOW - timedelta(hours=1), power_mw=20.5)
 
     [compared] = read.compare(-2, -2)
     assert datetime.fromisoformat(compared["forecast_slot_at"]) == retro_0950.slot_at

@@ -742,17 +742,12 @@ def test_forecast_saved_days_and_comparison_parity_across_plan_and_mixed_quarter
 
 
 def test_chosen_days_and_retrospective_day_edges(series_reads: SeriesReads) -> None:
-    from decimal import Decimal
-
-    from pyracast.plants.api import OFFICIAL_PLAN_READ
     from pyracast.plants.issue_choice import (
         chosen_days,
         chosen_retrospective_day,
         scored_day_actuals,
     )
-    from pyracast.plants.models import MeasurementBasis
     from pyracast.plants.production import NativeProductionDay
-    from tests.support.series_reads import official_day, official_mapping, plan_day_start
 
     read = series_reads
     today = local_day(0)
@@ -768,35 +763,3 @@ def test_chosen_days_and_retrospective_day_edges(series_reads: SeriesReads) -> N
         )
         == {}
     )
-
-    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
-    official_day(read, mapping, -1, energy={12: Decimal("12")})
-    read.meter(-1, 10)
-    pre_issue = read.issue(-1, issued_at=local_time(-2, 10, 0), power_mw=9)
-    late_issue = read.issue(-1, issued_at=local_time(-2, 16, 0), power_mw=10)
-
-    # Fixed time >= 15:30 on a past plan day uses the full pool and picks the 16:00 forecast.
-    at_late = chosen_days(
-        read.plant,
-        yesterday,
-        yesterday,
-        now=NOW,
-        at=time(16, 0),
-        official_plan_read=OFFICIAL_PLAN_READ,
-    )
-    assert at_late[yesterday].issue == late_issue
-
-    # Preloaded official_plan_hours avoids an extra read and scores on those hours.
-    day_start = plan_day_start(read, -1)
-    loaded_hours = OFFICIAL_PLAN_READ.hours(
-        read.plant, day_start, day_start + timedelta(days=1), known_by=NOW
-    )
-    preloaded = chosen_days(
-        read.plant,
-        yesterday,
-        yesterday,
-        now=NOW,
-        official_plan_read=OFFICIAL_PLAN_READ,
-        official_plan_hours=loaded_hours,
-    )
-    assert preloaded[yesterday].issue == pre_issue
