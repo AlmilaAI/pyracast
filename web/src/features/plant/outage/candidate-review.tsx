@@ -147,8 +147,9 @@ export function CandidateReview({
     const [dotIssue, setDotIssue] = useState<ThousandsDotIssue | null>(null);
     const [revision, setRevision] = useState(candidate.revision);
     const [busy, setBusy] = useState(false);
-    const stillStanding =
-        snapshot.candidate.kind === "full_stop" && !snapshot.candidate.ends_at;
+    const { kind, starts_at, ends_at, observed_through } = snapshot.candidate;
+    const stopped = kind === "full_stop";
+    const stillStanding = stopped && !ends_at;
     const settled = candidate.review_status !== "pending";
     const changed = revision !== candidate.revision;
     const usable = permitted && !settled;
@@ -300,17 +301,14 @@ export function CandidateReview({
                             )}
                             <OutageFields
                                 candidate={{
-                                    starts_at: snapshot.candidate.starts_at,
+                                    starts_at,
                                     ends_at: stillStanding
-                                        ? snapshot.candidate.observed_through
-                                        : snapshot.candidate.ends_at,
-                                    effect:
-                                        snapshot.candidate.kind === "full_stop"
-                                            ? "plant_stopped"
-                                            : "unknown",
-                                    title: t(
-                                        `recordTitles.${snapshot.candidate.kind}`,
-                                    ),
+                                        ? observed_through
+                                        : ends_at,
+                                    effect: stopped
+                                        ? "plant_stopped"
+                                        : "unknown",
+                                    title: t(`recordTitles.${kind}`),
                                 }}
                                 timezone={timezone}
                                 ceilings={ceilings}
