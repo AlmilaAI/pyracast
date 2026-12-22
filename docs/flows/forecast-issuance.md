@@ -8,8 +8,8 @@ per plant for today and the following two days.
   `pyracast.plants.layout.layout_refusal` (fixed arrays with declared azimuth or single-axis arrays,
   compatible equipment and valid meter cap; unknown equipment is assumed absent).
 - `src/pyracast/method_forecasts/readiness.py` explains a missing forecast to customers, the console and
-  delivery health before the first live paid issue, and whenever the newest check found production above
-  the declared power. Missing production follows `meter_evidence` in
+  delivery health before the first live paid issue, and for each day whose newest check found production
+  above the declared power. Missing production follows `meter_evidence` in
   `weather_history_eligibility.py`; evidence can precede usable hours.
 - Outside live priority, `reconcile` picks the first [eligible altitude](hosted-weather.md) and starts
   history 365 days before approval or plant creation (whichever is later), bounded by production and

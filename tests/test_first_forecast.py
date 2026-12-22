@@ -230,6 +230,31 @@ def test_a_database_error_is_tried_again_and_not_answered_by_the_usual_version(
     assert {(row.version, row.status) for row in _issued(plant)} == {(SHORT, "issued")}
 
 
+@pytest.mark.parametrize("broken", [SHORT, USUAL])
+def test_a_database_error_in_one_version_tries_the_whole_call_again(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    _, _, plant = seeded(180)
+    days = {TOMORROW: 179, AFTER: 180}
+    monkeypatch.setattr(
+        issue, "record_days", lambda inputs: {day: days.get(day, 180) for day in inputs.target_days}
+    )
+    with monkeypatch.context() as fault:
+        name = "open_blend_v5" if broken == SHORT else "forecast"
+        fault.setattr(issue, name, _failing(OperationalError("gone")))
+        job = _run_once(plant, monkeypatch)
+    assert job.status == SlotStatus.RETRY
+    assert not MethodIssue.objects.filter(plant=plant, target_date__gte=TOMORROW).exists()
+
+    run_morning_schedule(plant, monkeypatch)
+
+    assert [(row.target_date, row.version, row.status) for row in _issued(plant)] == [
+        (TODAY, USUAL, "issued"),
+        (TOMORROW, SHORT, "issued"),
+        (AFTER, USUAL, "issued"),
+    ]
+
+
 def _standstill(first: date, days: int) -> Callable[[datetime], float]:
     def share(hour: datetime) -> float:
         return 0.0 if first <= hour.astimezone(UTC).date() < first + days * DAY else 1.0
@@ -320,15 +345,24 @@ def _reasons(member: User, plant: Plant, day: date) -> list[dict[str, Any]]:
     return reasons
 
 
-def test_production_above_the_declared_power_asks_for_the_power(
-    seeded: Seed, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    member, admin, plant = seeded(20)
+def _weather_history_downloaded() -> None:
     WeatherFeed.objects.update(
         entry_complete_at=REFERENCE - HOUR,
         entry_remaining_items=0,
         recent_entry_complete_at=REFERENCE - HOUR,
     )
+
+
+@pytest.mark.parametrize(
+    ("downloaded", "otherwise"),
+    [(True, "gathering_history"), (False, "downloading_weather_history")],
+)
+def test_production_above_the_declared_power_asks_for_the_power(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch, downloaded: bool, otherwise: str
+) -> None:
+    member, admin, plant = seeded(20)
+    if downloaded:
+        _weather_history_downloaded()
     enrol_capacity(
         plant,
         admin,
@@ -356,7 +390,21 @@ def test_production_above_the_declared_power_asks_for_the_power(
         (Row(1, date(2026, 11, 1), 80, 100, arrays=TRACKING_ARRAYS),),
     )
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE + 2 * HOUR)
-    assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == ["gathering_history"]
+    assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == [otherwise]
+
+
+def _levelled(level_on: Callable[[date], float]) -> Callable[..., MethodOutput]:
+    def at_level(day: DayForecast) -> DayForecast:
+        known = day.diagnostics
+        assert isinstance(known, NewBaseDiagnostics)
+        levels = dict.fromkeys(known.levels, level_on(day.day))
+        return replace(day, diagnostics=replace(known, levels=levels))
+
+    def forecast(inputs: MethodInput, inverter_ac: Sequence[Any]) -> MethodOutput:
+        output = open_blend_v5(inputs, inverter_ac)
+        return replace(output, days=tuple(map(at_level, output.days)))
+
+    return forecast
 
 
 @pytest.mark.parametrize(
@@ -366,23 +414,32 @@ def test_only_a_mean_level_above_the_bound_refuses(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch, level: float, status: str
 ) -> None:
     _, _, plant = seeded(20)
-
-    def levelled(inputs: MethodInput, inverter_ac: Sequence[Any]) -> MethodOutput:
-        def at_level(day: DayForecast) -> DayForecast:
-            known = day.diagnostics
-            assert isinstance(known, NewBaseDiagnostics)
-            return replace(
-                day, diagnostics=replace(known, levels=dict.fromkeys(known.levels, level))
-            )
-
-        output = open_blend_v5(inputs, inverter_ac)
-        return replace(output, days=tuple(map(at_level, output.days)))
-
-    monkeypatch.setattr(issue, "open_blend_v5", levelled)
+    monkeypatch.setattr(issue, "open_blend_v5", _levelled(lambda _day: level))
 
     run_morning_schedule(plant, monkeypatch)
 
     assert {(row.version, row.status) for row in _issued(plant)} == {(SHORT, status)}
+
+
+def test_a_refused_day_shows_its_reason_beside_a_later_day_that_is_issued(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, _, plant = seeded(20)
+    _weather_history_downloaded()
+    monkeypatch.setattr(
+        issue, "open_blend_v5", _levelled(lambda day: 1.06 if day == TOMORROW else 1.0)
+    )
+
+    run_morning_schedule(plant, monkeypatch)
+
+    assert [row.status for row in _issued(plant)] == ["issued", "facts_incomplete", "issued"]
+    assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == [
+        "production_above_power"
+    ]
+    assert _forecast(member, plant, AFTER)["forecast_reasons"] == []
+    console, _ = verified_admin()
+    page = console.get(f"/admin/plants/{plant.region_id}/").content.decode()
+    assert "Production is above what the declared power gives: level 1.06." in page
 
 
 @pytest.mark.parametrize(("days", "sent"), [(13, False), (14, True)])

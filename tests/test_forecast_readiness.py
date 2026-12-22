@@ -575,6 +575,7 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
         ("short_meter_history", {}),
         ("short_meter_history", {"member_meter_counts": []}),
         ("short_meter_history", {"member_meter_counts": [[1, True]]}),
+        ("facts_incomplete", {}),
     ]
     check(40, "short_meter_history")
     assert _forecast(client, plant)[0]["progress"] is None
