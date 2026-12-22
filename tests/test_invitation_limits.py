@@ -97,38 +97,52 @@ def assert_wait(response: Any, low: int, high: int) -> None:
     assert response["Retry-After"] == str(body["retry_after"])
 
 
-def test_a_second_workspace_inviting_one_address_is_refused_with_a_real_wait() -> None:
+def test_workspaces_of_two_firms_invite_one_person_on_one_day_and_both_are_joined() -> None:
     first, first_admin = workspace("first")
     second, second_admin = workspace("second")
-    assert invite(first_admin, first).status_code == 201
+    guest = User.objects.create_user(username="guest", email=GUEST)
+    EmailAddress.objects.create(user=guest, email=GUEST, primary=True, verified=True)
 
-    refused = invite(second_admin, second)
+    for tenant, administrator in ((first, first_admin), (second, second_admin)):
+        answer = invite(administrator, tenant)
+        assert answer.status_code == 201, answer.json()
+        assert accept(guest, invitation_token()).json() == {
+            "tenant_id": tenant.pk,
+            "role": WorkspaceRole.VIEWER,
+        }
 
-    assert_wait(refused, 86_390, 86_400)
+    assert set(Membership.objects.filter(user=guest).values_list("tenant_id", "role")) == {
+        (first.pk, WorkspaceRole.VIEWER),
+        (second.pk, WorkspaceRole.VIEWER),
+    }
+
+
+def test_one_address_gets_six_invitations_a_day_from_all_workspaces_together() -> None:
+    for name in ("first", "second"):
+        tenant, administrator = workspace(name)
+        earlier_invitations(
+            tenant,
+            administrator,
+            [timedelta(hours=20), timedelta(hours=10), timedelta(hours=5)],
+            email=GUEST,
+        )
+    third, third_admin = workspace("third")
+
+    refused = invite(third_admin, third)
+
+    assert_wait(refused, 14_399, 14_400)
     assert refused.json()["message"] == "Too many invitations were sent. Try again later."
-    assert not WorkspaceInvitation.objects.filter(tenant=second).exists()
-
-
-def test_the_cross_workspace_budget_frees_after_a_day_while_the_first_invitation_stays_open() -> (
-    None
-):
-    first, first_admin = workspace("first")
-    second, second_admin = workspace("second")
-    assert invite(first_admin, first).status_code == 201
-    WorkspaceInvitation.objects.filter(tenant=first).update(
+    assert not WorkspaceInvitation.objects.filter(tenant=third).exists()
+    WorkspaceInvitation.objects.filter(tenant__name="first").update(
         created_at=timezone.now() - timedelta(hours=25)
     )
-
-    assert invite(second_admin, second).status_code == 201
-    assert (
-        WorkspaceInvitation.objects.filter(
-            email=GUEST, accepted_at__isnull=True, expires_at__gt=timezone.now()
-        ).count()
-        == 2
-    )
+    assert invite(third_admin, third).status_code == 201
 
 
-def test_two_workspaces_inviting_one_address_at_once_send_one_invitation() -> None:
+def test_two_workspaces_inviting_one_address_at_once_share_its_last_invitation_of_the_day() -> None:
+    for name, count in (("earlier", 3), ("later", 2)):
+        tenant, administrator = workspace(name)
+        earlier_invitations(tenant, administrator, [timedelta(hours=5)] * count, email=GUEST)
     pairs = [workspace("first"), workspace("second")]
     start = Barrier(2)
 
@@ -144,7 +158,7 @@ def test_two_workspaces_inviting_one_address_at_once_send_one_invitation() -> No
         statuses = sorted(pool.map(send, pairs))
 
     assert statuses == [201, 429]
-    assert WorkspaceInvitation.objects.filter(email=GUEST).count() == 1
+    assert WorkspaceInvitation.objects.filter(email=GUEST).count() == 6
 
 
 def test_a_resend_waits_out_the_minute_of_the_previous_invitation() -> None:
@@ -175,7 +189,7 @@ def test_the_daily_sender_budget_spans_the_senders_workspaces() -> None:
     assert invite(other_admin, other).status_code == 201
 
 
-def test_revoked_invitations_count_towards_the_daily_recipient_budget() -> None:
+def test_revoked_invitations_count_towards_the_daily_budget_of_a_workspace_and_an_address() -> None:
     tenant, administrator = workspace("solar")
     earlier_invitations(
         tenant,
@@ -186,6 +200,8 @@ def test_revoked_invitations_count_towards_the_daily_recipient_budget() -> None:
 
     assert_wait(invite(administrator, tenant), 14_399, 14_400)
     assert invite(administrator, tenant, "another@example.com").status_code == 201
+    other, other_admin = workspace("other")
+    assert invite(other_admin, other).status_code == 201
 
 
 def test_an_address_longer_than_the_stored_column_is_a_field_error() -> None:
@@ -203,18 +219,17 @@ def test_an_address_longer_than_the_stored_column_is_a_field_error() -> None:
 def test_a_refused_invitation_is_recorded_without_the_address(
     security_log: pytest.LogCaptureFixture,
 ) -> None:
-    first, first_admin = workspace("first")
-    second, second_admin = workspace("second")
-    assert invite(first_admin, first).status_code == 201
+    tenant, administrator = workspace("solar")
+    earlier_invitations(tenant, administrator, [timedelta(hours=5)] * 3, email=GUEST)
     security_log.clear()
 
-    assert invite(second_admin, second).status_code == 429
+    assert invite(administrator, tenant).status_code == 429
 
     [line] = security_lines(security_log)
     assert line["event"] == "invitation_limited"
     assert (line["user_id"], line["tenant_id"], line["reason"]) == (
-        second_admin.pk,
-        second.pk,
+        administrator.pk,
+        tenant.pk,
         "recipient_workspace",
     )
     assert len(line["subject"]) == 16
