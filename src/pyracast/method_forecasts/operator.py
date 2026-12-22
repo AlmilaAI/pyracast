@@ -26,7 +26,13 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Site
 from pyracast.forecast_method.weather_selection import HOUR, RunSummary, daylight_starts
 from pyracast.forecasts.timing import update_start
-from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    HostedRunAvailability,
+    HostedRunEvidence,
+)
+from pyracast.hosted_weather.plan import KINDS
 from pyracast.hosted_weather.points import coordinate_decimal_sql, rounded_point
 from pyracast.hosted_weather.selection import (
     MAX_ELEVATION_M,
@@ -39,7 +45,7 @@ from pyracast.hosted_weather.selection import (
 )
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.series import Point
+from pyracast.openmeteo.series import Model, Point
 from pyracast.plants.capacity import local_day
 from pyracast.plants.layout import layout_filters, with_latest_capacity_id
 from pyracast.plants.models import MethodFactsOrigin, Plant, PlantFactsValidity, PlantMethodFacts
@@ -150,22 +156,28 @@ def configured_facts_mode() -> Mode | None:
         return None
 
 
-def _facts_sources(as_of: datetime, mode: Mode | None) -> QuerySet[HostedRun]:
-    if mode is None:
-        return HostedRun.objects.none()
+VALID_CELL = Q(
+    cell_latitude__range=(-90, 90),
+    cell_longitude__range=(-180, 180),
+    elevation_m__gte=MIN_ELEVATION_M,
+    elevation_m__lt=MAX_ELEVATION_M,
+)
+
+
+def _has_values(prefix: str) -> Q:
+    return Q(
+        *(
+            ~Q(**{f"{prefix}{field}_mask__regex": r"^0+$"})
+            for field in ("ghi", "dni", "dhi", "temperature_2m")
+        )
+    )
+
+
+def _facts_sources(as_of: datetime, mode: Mode) -> QuerySet[HostedRun]:
     # Legacy metadata is allowed on replay but must pass validation for new altitudes.
     return (
         admissible_runs(mode, as_of)
-        .filter(
-            ~Q(evidence__ghi_mask__regex=r"^0+$"),
-            ~Q(evidence__dni_mask__regex=r"^0+$"),
-            ~Q(evidence__dhi_mask__regex=r"^0+$"),
-            ~Q(evidence__temperature_2m_mask__regex=r"^0+$"),
-            cell_latitude__range=(-90, 90),
-            cell_longitude__range=(-180, 180),
-            elevation_m__gte=MIN_ELEVATION_M,
-            elevation_m__lt=MAX_ELEVATION_M,
-        )
+        .filter(_has_values("evidence__"), VALID_CELL)
         .order_by("availability__available_at", "pk")
     )
 
@@ -181,12 +193,35 @@ def _usable_for_altitude(point: Point, run: RunSummary) -> bool:
 def _select_facts_source(
     point: Point, *, as_of: datetime, mode: Mode | None, exclude: int | None = None
 ) -> tuple[int, float] | None:
-    candidates = at_point(_facts_sources(as_of, mode), point)
-    rows = summaries(candidates.exclude(pk=exclude) if exclude is not None else candidates)
-    for row in rows.iterator(chunk_size=32):
-        if metadata_valid(
-            row.cell_latitude, row.cell_longitude, row.elevation_m
-        ) and _usable_for_altitude(point, summary(row)):
+    if mode is None:
+        return None
+    # A planner that still believes a freshly loaded table is empty joins it by comparing every pair
+    # of rows. Each statement reads one table until few runs are left, and joins for one run only.
+    at_site = at_point(HostedRun.objects.filter(VALID_CELL, mode=mode), point)
+    if exclude is not None:
+        at_site = at_site.exclude(pk=exclude)
+    with_values = HostedRunEvidence.objects.filter(
+        _has_values(""),
+        run_id__in=list(at_site.values_list("pk", flat=True)),
+        contract_version=CONTRACT_VERSION,
+        contract_sha256__in={
+            contract_sha256(mode, model, kind) for model in Model for kind in KINDS
+        },
+    )
+    oldest_first = (
+        HostedRunAvailability.objects.filter(
+            run_id__in=list(with_values.values_list("run_id", flat=True)), available_at__lte=as_of
+        )
+        .order_by("available_at", "run_id")
+        .values_list("run_id", flat=True)
+    )
+    for run_id in oldest_first:
+        row = summaries(_facts_sources(as_of, mode)).filter(pk=run_id).first()
+        if (
+            row is not None
+            and metadata_valid(row.cell_latitude, row.cell_longitude, row.elevation_m)
+            and _usable_for_altitude(point, summary(row))
+        ):
             return row.pk, row.elevation_m
     return None
 
@@ -480,8 +515,6 @@ def reassess_system_facts(
 
 
 def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantMethodFacts | None:
-    if not quiet_for_planning(max(now, timezone.now())):
-        return None
     try:
         with transaction.atomic():
             try:
@@ -548,15 +581,16 @@ def reconcile_method_facts(
     admission: CycleAdmission | None = None,
 ) -> list[PlantMethodFacts]:
     now = max(now, timezone.now())
-    is_quiet = (
-        admission.quiet_for_planning(now) if admission is not None else quiet_for_planning(now)
-    )
-    if not is_quiet:
+    is_quiet = quiet_for_planning if admission is None else admission.quiet_for_planning
+    if not is_quiet(now):
         return []
     written: list[PlantMethodFacts] = []
 
     def record(candidate: _FactsCandidate) -> None:
-        if (created := _record_candidate_facts(candidate, now)) is not None:
+        if (
+            is_quiet(max(now, timezone.now()))
+            and (created := _record_candidate_facts(candidate, now)) is not None
+        ):
             written.append(created)
 
     isolate(

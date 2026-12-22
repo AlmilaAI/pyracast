@@ -27,10 +27,10 @@ from tests.support.weather_loads import weather as weather
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def _no_arrays(queries: CaptureQueriesContext) -> None:
+def _no_arrays(queries: CaptureQueriesContext, *, reads: int = 1) -> None:
     weather_reads = [q["sql"] for q in queries if 'FROM "hosted_weather_hostedrun"' in q["sql"]]
-    assert len(weather_reads) == 1
-    assert not re.search(r'"(ghi|dni|dhi|temperature_2m|wind_speed_10m)"', weather_reads[0])
+    assert len(weather_reads) == reads
+    assert not re.search(r'"(ghi|dni|dhi|temperature_2m|wind_speed_10m)"', " ".join(weather_reads))
 
 
 def test_planning_a_year_of_young_versions_reads_one_summary_query(
@@ -194,17 +194,17 @@ def test_altitude_discovery_filters_unavailable_and_unsuitable_runs_before_locki
     assert len(rejected) == len(idle)
     assert not any("FOR UPDATE" in query["sql"] for query in rejected)
 
-    def waiting() -> None:
+    def waiting(*, joined: int) -> None:
         with CaptureQueriesContext(connection) as reads:
             proposal = proposed_facts(plant, AS_OF.date(), as_of=AS_OF, mode=Mode.PAID)
-        _no_arrays(reads)
+        _no_arrays(reads, reads=1 + joined)
         assert (proposal.source_run_id, proposal.altitude_m) == (None, None)
         assert "Waiting for weather data." in weather.page(plant)
         assert plant_morning_to_open(plant.pk, AS_OF + 24 * HOUR) is None
         assert not PlantMethodFacts.objects.filter(plant=plant).exists()
         assert weather.requests == []
 
-    waiting()
+    waiting(joined=1)
     night, split = run(15), run(16)
     night.dhi = ([0.0] + [None] * 23) * 3
     split.dni = [12.0] * 36 + [None] * 36
@@ -216,11 +216,11 @@ def test_altitude_discovery_filters_unavailable_and_unsuitable_runs_before_locki
     locks = [query["sql"] for query in advisory if "FOR UPDATE" in query["sql"]]
     assert len(locks) == 3
     assert all("NOWAIT" in sql for sql in locks)
-    waiting()
+    waiting(joined=3)
     valid = run(17)
     seed_hosted_runs([valid], legacy=True)
     with CaptureQueriesContext(connection) as usable:
         selected = proposed_facts(plant, AS_OF.date(), as_of=AS_OF, mode=Mode.PAID)
-    _no_arrays(usable)
+    _no_arrays(usable, reads=4)
     assert selected.source_run_id == valid.pk
     assert weather.requests == []

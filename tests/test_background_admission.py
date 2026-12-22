@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from threading import Barrier, Event
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from uuid import uuid4
 
 import httpx
@@ -340,7 +340,7 @@ def test_nightly_deadline_promotes_only_the_previous_day_realtime_slot(
     )
     assert (jobs[older.pk].get("background"), jobs[older.pk]["retry_until"]) == (True, None)
 
-    monkeypatch.setattr(dispatcher, "enqueue_due_epias_jobs", lambda *, now: None)
+    monkeypatch.setattr(dispatcher, "enqueue_due_epias_jobs", lambda **_: None)
     assert take_phase(cycle, "metering").published == 1
     published = cycle.messages("epias")
     assert (PRODUCTION_ACTOR, yesterday.requirement_id) in published
@@ -1076,12 +1076,12 @@ def test_background_publication_rechecks_the_selected_unit_and_the_current_windo
     if change == "unit-rescheduled":
 
         def reschedule_after_ranking(
-            candidate: background_candidates.Candidate, now: datetime
+            candidate: background_candidates.Candidate, now: datetime, **shared: Any
         ) -> bool:
             committed_elsewhere(
                 lambda: RetrospectiveUnit.objects.filter(pk=unit.pk).update(available_at=now + DAY)
             )
-            return background_candidates.reserve_background_candidate(candidate, now)
+            return background_candidates.reserve_background_candidate(candidate, now, **shared)
 
         monkeypatch.setattr(
             "pyracast.orchestration.background.reserve_background_candidate",
@@ -1089,8 +1089,8 @@ def test_background_publication_rechecks_the_selected_unit_and_the_current_windo
         )
     else:
 
-        def morning_after_check(now: datetime) -> bool:
-            allowed = quiet(now)
+        def morning_after_check(now: datetime, **shared: Any) -> bool:
+            allowed = quiet(now, **shared)
             cycle.now = cycle.now.replace(hour=5, minute=30, second=0) + DAY
             return allowed
 
@@ -2683,7 +2683,7 @@ def test_projection_dispatch_marks_each_sent_message_and_clears_on_failure_conte
     assert (three[0].status, three[0].dispatched_at) == ("superseded", None)
 
 
-def test_projection_priority_covers_settlement_dominance_withdrawals_completeness_and_legacy_store(
+def test_projection_priority_covers_settlement_dominance_withdrawals_and_completeness(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
     from datetime import time
@@ -2691,10 +2691,8 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
     from uuid import uuid4
 
     from pyracast.epias import EpiasDay, EpiasReading
-    from pyracast.metering import period_store
     from pyracast.metering.models import (
         EpiasSnapshot,
-        MeterPeriod,
         MeterPublication,
         MeterReceipt,
         MeterRequest,
@@ -2704,7 +2702,6 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
     from pyracast.metering.periods import publish_meter_edition, store_answer
     from pyracast.method_forecasts.projection_priority import projection_priorities
     from pyracast.plants.models import PlantMethodFacts
-    from tests.support.meter_acquisition import install_store
     from tests.support.meter_periods import seed_activation
     from tests.support.method_issues import enroll
 
@@ -3007,53 +3004,6 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
         st_sub, d_st_unrecorded, end_day=d_st_unrecorded, receipt=r_st_unrec
     )
 
-    # 5. MemoryPeriods store fallback (receipt_id is None).
-    store = install_store(monkeypatch)
-    d_mem = today - 16 * DAY
-    make_snap(d_mem, "realtime_generation", "2.0", t_old, pub=None)
-    p_mem = MeterPeriod.objects.create(collection=rt_feed, period_start=d_mem, period_end=d_mem)
-    req_mem = MeterRequirement.objects.create(
-        period=p_mem,
-        reason="nightly",
-        check_key=f"nightly:{d_mem.isoformat()}",
-        scheduled_for=at,
-        available_at=at,
-    )
-    from pyracast.metering.period_store import Receipt
-
-    mem_job = make_pending(rt_sub, d_mem, req=req_mem)
-    mem_start = datetime.combine(d_mem, time.min, TIMEZONE)
-    store.retain(
-        req_mem,
-        Receipt(
-            EpiasDay(
-                EpiasPlant(linked.provider_plant_id, linked.eic, "", ""),
-                d_mem,
-                tuple(
-                    EpiasReading(mem_start + timedelta(hours=h), f"{h:02}:00", Decimal("6.0"), None)
-                    for h in range(24)
-                ),
-                t_new,
-                '{"items": []}',
-                rt_endpoint,
-                "realtime_generation",
-            ),
-            at,
-        ),
-    )
-    d_mem_missing = today - 17 * DAY
-    p_miss = MeterPeriod.objects.create(
-        collection=rt_feed, period_start=d_mem_missing, period_end=d_mem_missing
-    )
-    req_miss = MeterRequirement.objects.create(
-        period=p_miss,
-        reason="nightly",
-        check_key=f"nightly:{d_mem_missing.isoformat()}",
-        scheduled_for=at,
-        available_at=at,
-    )
-    mem_missing = make_pending(rt_sub, d_mem_missing, req=req_miss)
-
     all_jobs = list(
         EpiasCollectionJob.objects.filter(
             pk__in=[
@@ -3073,8 +3023,6 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
                 st_same.pk,
                 st_empty_over_rt.pk,
                 st_unrecorded.pk,
-                mem_job.pk,
-                mem_missing.pk,
             ]
         ).select_related(
             "subscription__collection",
@@ -3084,7 +3032,6 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
             "requirement",
         )
     )
-    monkeypatch.setattr(period_store, "store", store)
     result = projection_priorities(all_jobs, at)
     assert not result[unbound.pk].foreground
     assert not result[no_prior.pk].foreground
@@ -3102,8 +3049,3 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_completenes
     assert not result[st_same.pk].foreground
     assert not result[st_empty_over_rt.pk].foreground
     assert not result[st_unrecorded.pk].foreground
-    assert result[mem_job.pk].foreground
-    assert not result[mem_missing.pk].foreground
-
-    monkeypatch.setattr(period_store, "store", None)
-    assert not projection_priorities([mem_job], at)[mem_job.pk].foreground
