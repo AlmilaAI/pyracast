@@ -27,6 +27,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.issued_forecasts import issue_at_current_basis, issue_at_current_location
 from pyracast.plants.layout import (
+    LAYOUT_REFUSALS,
     last_forecast_day,
     layout_filters,
     layout_refusal,
@@ -645,7 +646,11 @@ def plants_forecast_reasons(
             if (check.configuration_id, check.capacity_id, check.facts_id)
             == (info.current_configuration_id, info.capacity_pk, info.facts_pk)
         ]
-        newest = max(checks, key=attrgetter("reference_at", "slot_at", "target_date"))
+        newest = max(
+            (check for check in checks if check.status not in LAYOUT_REFUSALS),
+            key=attrgetter("reference_at", "slot_at", "target_date"),
+            default=None,
+        )
         asked = _asked_checks(matching, local_day(now, zone), target_date)
         short = asked if states[pk].has_ever_issued else [c for c in matching if c is newest]
         states[pk] = replace(

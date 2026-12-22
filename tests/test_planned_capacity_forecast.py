@@ -8,6 +8,7 @@ from django.conf import LazySettings
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
+from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
@@ -70,6 +71,7 @@ from tests.support.morning import (
     TICK,
     TODAY,
     TOMORROW,
+    WINDOW,
     Morning,
     build_morning,
 )
@@ -232,6 +234,28 @@ def test_only_the_days_from_a_row_that_cannot_be_computed_are_refused(morning: M
 
     assert reasons(TOMORROW) == []
     assert reasons(AFTER) == [(ForecastWaitCode.UNSUPPORTED_SITE_EQUIPMENT, AFTER)]
+
+
+def test_a_new_plant_sees_its_counted_days_beside_a_refused_day(morning: Morning) -> None:
+    _with_battery_from(morning, AFTER)
+    for days in range(1, 6):
+        morning.meter_day(TODAY - days * DAY)
+    WeatherFeed.objects.update(
+        entry_complete_at=morning.now, entry_remaining_items=0, recent_entry_complete_at=morning.now
+    )
+    morning.cycle(REFERENCE + TICK, deliver=False)
+    morning.now = WINDOW[-1] + TICK
+    deliver_method_issue(morning.job().pk)
+    assert {row.target_date: row.status for row in morning.rows()} == {
+        TODAY: "short_meter_history",
+        TOMORROW: "short_meter_history",
+        AFTER: "unsupported_site_equipment",
+    }
+
+    for day in (TODAY, TOMORROW):
+        (reason,) = plant_forecast_reasons(morning.plant, now=morning.now, target_date=day)
+        assert reason.code == ForecastWaitCode.GATHERING_HISTORY
+        assert reason.progress is not None
 
 
 def test_a_check_that_lost_its_lease_writes_no_refused_day(morning: Morning) -> None:
