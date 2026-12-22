@@ -178,6 +178,7 @@ export const activeOutage: Outage = {
     revision: 1,
     starts_at: "2026-11-09T08:00:00Z",
     ends_at: null,
+    planned: false,
     ended_from_production: false,
     expected_return_on: null,
     effect: "plant_stopped",
@@ -742,6 +743,7 @@ export async function serveProposals(page: Page, next: () => Answering) {
 type OutageWrite = Partial<Outage> & {
     idempotency_key?: string;
     expected_revision?: number;
+    further_periods?: Pick<Outage, "starts_at" | "ends_at">[];
 };
 
 const outagePage = (outages: Outage[], member: boolean) =>
@@ -762,6 +764,23 @@ const VALUES = [
     "stations_out",
     "available_dc_mw",
 ] as const;
+
+function standing({
+    starts_at,
+    ends_at,
+}: Partial<Pick<Outage, "starts_at" | "ends_at">>): Pick<
+    Outage,
+    "status" | "planned"
+> {
+    const at = now.getTime();
+    if (Date.parse(starts_at ?? "") > at)
+        return { status: "planned", planned: true };
+    const ended = !!ends_at && Date.parse(ends_at) <= at;
+    return {
+        status: ended ? "resolved" : "active",
+        planned: !!ends_at && !ended,
+    };
+}
 
 // A keyed create repeated with the values of its first application answers with that outage as it now is.
 export async function serveOutageWrites(
@@ -810,15 +829,21 @@ export async function serveOutageWrites(
                 const now = outages.find((row) => row.id === earlier.id)!;
                 return fulfil(route, answering, now);
             }
-            const outage: Outage = {
-                ...activeOutage,
-                ...values,
-                id: 61 + created.size,
-                revision: 1,
-                status: values.ends_at ? "resolved" : "active",
-            };
+            const { further_periods: further = [], ...first } = values;
+            const id = 61 + created.size;
+            const recorded = [first, ...further].map(
+                (period, index): Outage => ({
+                    ...activeOutage,
+                    ...first,
+                    ...period,
+                    id: id + index,
+                    revision: 1,
+                    ...standing({ ...first, ...period }),
+                }),
+            );
+            const outage = recorded[0]!;
             if (key !== undefined) created.set(key, { id: outage.id, values });
-            outages = [outage, ...outages];
+            outages = [...recorded, ...outages];
             applied++;
             return fulfil(route, answering, outage);
         }
@@ -837,11 +862,8 @@ export async function serveOutageWrites(
         const saved: Outage = {
             ...changed,
             revision: target.revision + 1,
-            status: url.endsWith("/cancel/")
-                ? "cancelled"
-                : changed.ends_at
-                  ? "resolved"
-                  : "active",
+            ...standing(changed),
+            ...(url.endsWith("/cancel/") ? { status: "cancelled" } : {}),
         };
         outages = outages.map((row) => (row.id === saved.id ? saved : row));
         applied++;

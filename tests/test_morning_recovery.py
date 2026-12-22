@@ -33,7 +33,6 @@ from tests.support.late_morning import (
     plant_at_the_same_point,
     reminder,
     retry_after_a_minute,
-    send_reminders_at,
     stop,
     unavailable,
     used_weather,
@@ -855,7 +854,6 @@ def test_a_replay_excludes_weather_sent_before_its_snapshot_and_stored_after_it(
     morning_version(morning)
     morning.hold_previous()
     retry_after_a_minute(morning)
-    send_reminders_at(morning, "13:15")
 
     def answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503) if is_gate(request, ICON) else weather(request)
@@ -893,7 +891,7 @@ def test_a_replay_excludes_weather_sent_before_its_snapshot_and_stored_after_it(
     assert sorted(rows.values_list("target_date", flat=True)) == [TOMORROW, AFTER]
     assert set(rows.values_list("slot_at", flat=True)) == {snapshot}
     assert all(sibling_icon.pk not in row.inputs["weather_ids"] for row in rows)
-    selected = compose(reminder(LATE.replace(minute=15)), retried).issue
+    selected = compose(reminder(), retried).issue
     assert selected is not None
     assert sibling_icon.pk not in selected.inputs["weather_ids"]
     assert all(run.fetched_at <= snapshot for run in used_weather(selected))

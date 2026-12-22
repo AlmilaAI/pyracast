@@ -8,12 +8,10 @@ from django.core import mail
 from django.core.mail.backends.locmem import EmailBackend
 from django.db.models import F
 from django.test import Client
-from django.utils import translation
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import ProviderAccount
-from pyracast.errors import DomainError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -25,9 +23,10 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, make_system
-from tests.support.method_email import SENDS, TODAY, TOMORROW, UPDATE_LEAD, enroll_reminder, issue
+from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, enroll_reminder, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import (
+    SLOT,
     attached_sheet,
     configured,
     member_bound,
@@ -41,17 +40,15 @@ pytestmark = pytest.mark.django_db(transaction=True)
 @pytest.fixture
 def morning(monkeypatch: pytest.MonkeyPatch) -> tuple[System, ReminderSchedule]:
     system, schedule = configured()
-    schedule.times = ["09:00", "10:00"]
-    schedule.save(update_fields=("times",))
     facts = enroll_reminder(system, monkeypatch)
-    previous_update = SENDS[1] - UPDATE_LEAD - timedelta(days=1)
+    previous_update = SLOT - UPDATE_LEAD - timedelta(days=1)
     issue(facts, TODAY, previous_update, 50)
     issue(facts, TOMORROW, previous_update, 60)
     return system, schedule
 
 
 @pytest.mark.parametrize("condition", ["one-request", "disabled", "unauthorized", "key-refused"])
-def test_both_forecast_emails_are_sent(
+def test_the_forecast_email_is_sent_once_whatever_the_provider_account(
     morning: tuple[System, ReminderSchedule], condition: str
 ) -> None:
     system, schedule = morning
@@ -65,18 +62,14 @@ def test_both_forecast_emails_are_sent(
     elif condition == "key-refused":
         account.update(authentication_failed_revision=F("credential_revision"))
 
-    for slot in SENDS:
-        now = slot + timedelta(seconds=5)
-        ids = enqueue_due(now)
-        due = NotificationDelivery.objects.filter(pk__in=ids, scheduled_for=slot).first()
-        assert due is not None, slot
-        assert process_notification(due.pk, now)
+    now = SLOT + timedelta(seconds=5)
+    (delivery_id,) = enqueue_due(now)
+    assert process_notification(delivery_id, now)
+    assert enqueue_due(now + timedelta(hours=8)) == [delivery_id]
 
-    deliveries = NotificationDelivery.objects.filter(schedule=schedule).order_by("scheduled_for")
-    assert list(deliveries.values_list("scheduled_for", "status")) == [
-        (slot, "sent") for slot in SENDS
-    ]
-    assert len(mail.outbox) == 2
+    deliveries = NotificationDelivery.objects.filter(schedule=schedule)
+    assert list(deliveries.values_list("scheduled_for", "status")) == [(SLOT, "sent")]
+    assert len(mail.outbox) == 1
 
 
 @pytest.mark.parametrize("after_claim", [False, True], ids=["before-claim", "before-transmit"])
@@ -84,7 +77,7 @@ def test_disabling_the_account_after_scheduling_still_sends(
     morning: tuple[System, ReminderSchedule], monkeypatch: pytest.MonkeyPatch, after_claim: bool
 ) -> None:
     system, _ = morning
-    now = SENDS[0] + timedelta(seconds=5)
+    now = SLOT + timedelta(seconds=5)
     (delivery_id,) = enqueue_due(now)
 
     def disable() -> None:
@@ -116,7 +109,6 @@ def test_disabling_the_account_after_scheduling_still_sends(
         ("outdated-approval", "schedule_or_authority_changed"),
         ("trashed", "schedule_or_authority_changed"),
         ("email-off", "cancelled_by_settings_change"),
-        ("clock-removed", "cancelled_by_settings_change"),
         ("invalid-recipient", "invalid_recipient"),
     ],
 )
@@ -124,7 +116,7 @@ def test_plant_and_schedule_rules_still_stop_a_queued_email(
     morning: tuple[System, ReminderSchedule], condition: str, error: str
 ) -> None:
     system, schedule = morning
-    now = SENDS[0] + timedelta(seconds=5)
+    now = SLOT + timedelta(seconds=5)
     (delivery_id,) = enqueue_due(now)
     region = Region.objects.filter(pk=system.region.pk)
     if condition == "suspended":
@@ -135,8 +127,6 @@ def test_plant_and_schedule_rules_still_stop_a_queued_email(
         region.update(deleted_at=now)
     elif condition == "email-off":
         ReminderSchedule.objects.filter(pk=schedule.pk).update(enabled=False)
-    elif condition == "clock-removed":
-        ReminderSchedule.objects.filter(pk=schedule.pk).update(times=["10:00"])
     else:
         store(schedule, ["invalid-address"])
 
@@ -146,25 +136,20 @@ def test_plant_and_schedule_rules_still_stop_a_queued_email(
     assert not mail.outbox
 
 
-def test_second_edition_labels_a_saved_forecast(
+def test_email_labels_a_saved_forecast(
     morning: tuple[System, ReminderSchedule],
 ) -> None:
     system, _ = morning
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
-    first = SENDS[0] + timedelta(seconds=5)
-    (first_id,) = enqueue_due(first)
-    assert process_notification(first_id, first)
-    now = SENDS[1] + timedelta(seconds=5)
-    due = NotificationDelivery.objects.filter(pk__in=enqueue_due(now), scheduled_for=SENDS[1])
-    delivery = due.first()
-    assert delivery is not None
-    assert process_notification(delivery.pk, now)
+    now = SLOT + timedelta(seconds=5)
+    (delivery_id,) = enqueue_due(now)
+    assert process_notification(delivery_id, now)
 
-    delivery.refresh_from_db()
-    _, message = mail.outbox
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
+    (message,) = mail.outbox
     sentence = "The forecast could not be updated."
     assert delivery.forecast_kind == "saved_complete"
-    assert message.subject.endswith("(10:00 edition)")
+    assert "edition" not in message.subject
     assert sentence in message.body
     assert delivery.prepared_message is not None
     assert sentence in delivery.prepared_message["html"]
@@ -190,7 +175,6 @@ def settings_for(**changes: Any) -> dict[str, Any]:
         "include_workspace_members": False,
         "language": "en",
         "recipients": ["ops@example.com"],
-        "times": ["09:00", "10:00"],
     } | changes
 
 
@@ -240,54 +224,6 @@ def test_a_disabled_account_does_not_change_email_state_or_recipient_limit_warni
         [("sending", "sending"), ("sending", "sending")],
         1,
     )
-
-
-def test_reminder_settings_allow_three_times_with_a_quota_of_two() -> None:
-    system = make_system(approved=True)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=2)
-    client = client_for(system.member)
-    url = reminders_url(system)
-    times = ["09:00", "10:00", "11:00"]
-
-    current = client.get(url)
-    saved = client.put(
-        url,
-        settings_for(
-            expected_revision=0, times=times, expected_member_set=current.json()["member_set"]
-        ),
-        content_type="application/json",
-    )
-
-    assert (current.status_code, current.json()["daily_reminder_limit"], saved.status_code) == (
-        200,
-        10,
-        200,
-    )
-    assert saved.json()["times"] == times
-
-
-@pytest.mark.parametrize(
-    ("language", "message"),
-    [
-        ("en", "This plant allows at most 10 delivery times a day."),
-        ("tr", "Bu santral günde en fazla 10 gönderim saatine izin verir."),
-    ],
-)
-def test_reminder_limit_is_ten_in_both_languages(language: str, message: str) -> None:
-    system = make_system(approved=True)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=2)
-
-    with translation.override(language), pytest.raises(DomainError) as caught:
-        configure_reminders(
-            Member(system.member),
-            system.tenant.pk,
-            system.region.pk,
-            now=NOW,
-            expected_member_set=member_set(system.tenant.pk),
-            **settings_for(times=[f"{hour:02d}:00" for hour in range(11)]),
-        )
-
-    assert (caught.value.code, caught.value.messages) == ("too_many_reminder_times", [message])
 
 
 @pytest.mark.parametrize("approved", [True, False], ids=["account-off", "approval-outdated"])

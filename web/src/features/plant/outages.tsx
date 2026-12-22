@@ -67,11 +67,14 @@ type Configuration = NonNullable<Plant["current_configuration"]>;
 
 // After a workflow closed or was sent, the focus it lost goes to the control that opened it, else to its outage's
 // heading, else to the screen's status messages, else to the screen's heading; a hidden candidate takes no focus.
+const openerOf = (target: OutageTarget) =>
+    target.kind === "create" && target.planned ? "plan" : target.kind;
+
 function returnFocus(screen: HTMLElement, closed: Workflow) {
     const outage = closed.kind === "create" ? "" : String(closed.outage.id);
     const candidates = [
         screen.querySelector(
-            `[data-opens="${closed.kind}"][data-outage="${outage}"]`,
+            `[data-opens="${openerOf(closed)}"][data-outage="${outage}"]`,
         ),
         outage && screen.querySelector(`h3[data-outage="${outage}"]`),
         screen.querySelector("[data-screen-status]:not(:empty)"),
@@ -433,6 +436,17 @@ export function Outages({
                                 ? t("reportOutage")
                                 : proposals("proposeOutage")}
                         </button>
+                        <button
+                            className="button secondary"
+                            data-opens="plan"
+                            data-outage=""
+                            disabled={!derived.acts}
+                            onClick={() =>
+                                open({ kind: "create", planned: true })
+                            }
+                        >
+                            {t(direct ? "planOutage" : "proposePlan")}
+                        </button>
                     </div>
                 )}
             <div data-screen-status tabIndex={-1}>
@@ -459,6 +473,11 @@ export function Outages({
                     key={editing.kind === "create" ? "new" : editing.outage.id}
                     outage={
                         editing.kind === "create" ? undefined : editing.outage
+                    }
+                    planning={
+                        editing.kind === "create"
+                            ? !!editing.planned
+                            : editing.outage.status === "planned"
                     }
                     stale={editing.stale}
                     timezone={timezone}

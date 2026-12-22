@@ -32,7 +32,8 @@
         "latestUsableProductionImport": "Üretim dosyası yükle",
         "inService": "Devrede: {state}",
         "stateSince": "{state} ({day}'dan beri)",
-        "inServiceWithStations": "{working}/{count} istasyon, {panels}"
+        "inServiceWithStations": "{working}/{count} istasyon, {panels}",
+        "with_planned_outage": "Planlı tam kesinti dahil"
     },
     "ForecastIntervals": {
         "data_unavailable": "Değer yok.",

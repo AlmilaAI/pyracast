@@ -99,7 +99,6 @@ def save(system: System, suffix: str = "", **changes: Any) -> Any:
         "include_workspace_members": True,
         "language": "en",
         "recipients": [],
-        "times": ["10:00"],
         "expected_revision": schedule_of(system).revision
         if ReminderSchedule.objects.filter(region=system.region).exists()
         else 0,
@@ -540,7 +539,7 @@ def test_a_departure_deletes_an_alias_tied_only_to_the_leaving_member_and_a_late
     assert schedule_of(system).revision == schedule.revision + 1
 
     listed = answer(system, system.member)["addresses"]["recipients"]
-    save(system, recipients=listed, times=["10:00", "12:00"])
+    save(system, recipients=listed)
 
     assert not ReminderRecipient.objects.filter(schedule=schedule).exists()
     assert stored_roles(schedule) == {membership(bob): "cc"}
@@ -876,7 +875,6 @@ def saving(system: System) -> Callable[[], str]:
         "enabled": True,
         "recipients": [],
         "include_workspace_members": True,
-        "times": ["10:00"],
         "language": "en",
         "now": NOW,
         "hide_recipients": False,
@@ -951,7 +949,6 @@ def test_a_save_previewed_while_a_typed_address_was_a_members_is_refused_after_t
         "enabled": True,
         "recipients": [EXT, ALICE],
         "include_workspace_members": False,
-        "times": ["10:00"],
         "language": "en",
         "hide_recipients": False,
         "expected_revision": schedule_of(system).revision,
@@ -990,7 +987,6 @@ def test_a_draft_opened_before_the_members_changed_is_refused_and_a_reopened_one
         "enabled": True,
         "recipients": [EXT, ALICE],
         "include_workspace_members": False,
-        "times": ["10:00"],
         "language": "en",
         "hide_recipients": hidden,
         "expected_revision": opened["revision"],
@@ -1023,8 +1019,7 @@ def test_a_draft_opened_before_the_members_changed_is_refused_and_a_reopened_one
     saved = confirmed_put(
         client,
         url(system),
-        body
-        | {"recipients": [EXT], "times": ["11:00"], "expected_member_set": reopened["member_set"]},
+        body | {"recipients": [EXT], "expected_member_set": reopened["member_set"]},
     )
     assert saved.status_code == 200, saved.content
     assert saved.json()["addresses"]["recipients"] == [EXT]
@@ -1041,7 +1036,6 @@ def test_a_preview_or_save_without_the_member_token_is_refused_and_stores_nothin
         "enabled": True,
         "recipients": [EXT, ALICE],
         "include_workspace_members": False,
-        "times": ["10:00"],
         "language": "en",
         "hide_recipients": hidden,
         "expected_revision": opened["revision"],
@@ -1087,7 +1081,6 @@ def test_configure_reminders_without_the_member_token_stores_no_departed_address
         "enabled": True,
         "recipients": [EXT, ALICE],
         "include_workspace_members": False,
-        "times": ["10:00"],
         "language": "en",
         "now": NOW,
         "hide_recipients": hidden,
@@ -1136,7 +1129,6 @@ def test_a_save_refuses_a_changed_disclosure_or_a_deleted_typed_row(
         "enabled": True,
         "recipients": addresses,
         "include_workspace_members": True,
-        "times": ["10:00"],
         "language": "en",
         "hide_recipients": False,
         "expected_revision": schedule_of(system).revision,

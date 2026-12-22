@@ -592,7 +592,6 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health() -> N
         configured_by=system.member,
         region=system.region,
         enabled=True,
-        times=["12:00"],
         effective_from=now,
     )
     delivery = NotificationDelivery.objects.create(

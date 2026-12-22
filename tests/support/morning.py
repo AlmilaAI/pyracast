@@ -235,7 +235,6 @@ def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Mo
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],
-        times=["09:00", "10:00"],
         now=REFERENCE - 4 * DAY,
     )
     recorded_access(monkeypatch, settings)

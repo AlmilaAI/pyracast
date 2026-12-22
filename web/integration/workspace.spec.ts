@@ -554,7 +554,12 @@ test("a customer manages one plant site through the real API", async ({
         ).toBeVisible();
     }
     await page.getByLabel("Send forecast email for this plant").check();
-    await page.getByLabel("Send time 1", { exact: true }).fill("10:00");
+    await expect(
+        reminders.getByText(
+            "Every day at 09:30; again if the forecast changes.",
+            { exact: true },
+        ),
+    ).toBeVisible();
     await page
         .getByLabel("Email address 1", { exact: true })
         .fill("member@example.com");
@@ -562,9 +567,6 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByLabel("Email address 1", { exact: true }),
     ).toHaveValue("member@example.com");
-    await expect(page.getByLabel("Send time 1", { exact: true })).toHaveValue(
-        "10:00",
-    );
     await expect(reminders.getByText("On", { exact: true })).toBeVisible();
     await expect(savedReminders).toContainText("1 recipient (at most 5)");
     await expect(savedReminders).toContainText("Bcc: 1 recipient");
@@ -601,9 +603,6 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByLabel("Email address 2", { exact: true }),
     ).toHaveValue("forecast-two@example.test");
-    await expect(page.getByLabel("Send time 1", { exact: true })).toHaveValue(
-        "10:00",
-    );
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({
         path: testInfo.outputPath("reminders-mobile.png"),

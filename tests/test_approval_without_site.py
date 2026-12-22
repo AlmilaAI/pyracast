@@ -3,8 +3,6 @@ from html import unescape
 from pathlib import Path
 
 import pytest
-from django.conf import LazySettings
-from django.core import mail
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -24,8 +22,8 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import _create_slot, enqueue_due
+from pyracast.notifications.send_window import regular_slot
 from pyracast.plants.approval import ReviewSnapshot, decide_review, declaration_fingerprint
-from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import plant_edit_block, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
@@ -34,9 +32,7 @@ from pyracast.regions.review import SETUP_CHANGED
 from tests.support.approvals import approve_region
 from tests.support.domain import declared_start
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, verify_queued_meter
-from tests.support.method_email import issue
-from tests.support.method_issues import HISTORY_FROM, enrol_capacity
-from tests.support.notifications import LOCAL_MAIL, member_set, prepare_without_wait
+from tests.support.notifications import member_set, prepare_without_wait
 from tests.support.ob4 import (
     APPROVED_AT,
     MORNING,
@@ -161,7 +157,7 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
     site_free: SiteFree, monkeypatch: pytest.MonkeyPatch, moved: bool
 ) -> None:
     region = site_free.region
-    slot = MORNING.replace(hour=9, minute=0)
+    slot = regular_slot(MORNING.date(), region.timezone)
     approval_time = slot + timedelta(minutes=7)
     if moved:
         approval = approve_without_site(site_free)
@@ -169,7 +165,6 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
     ReminderSchedule.objects.create(
         region=region,
         enabled=True,
-        times=["12:00"],
         effective_from=APPROVED_AT,
         include_workspace_members=True,
     )
@@ -201,64 +196,6 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
     assert NotificationDelivery.objects.filter(schedule__region=region).count() == 1
 
 
-def test_the_only_send_after_a_reapproval_on_its_day_is_not_an_edition(
-    site_free: SiteFree, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
-) -> None:
-    settings.MAILERS = LOCAL_MAIL
-    region = site_free.region
-    approval = approve_without_site(site_free)
-    assert approval.status_code == 302
-    configure_reminders(
-        Member(site_free.member),
-        site_free.tenant.pk,
-        region.pk,
-        expected_member_set=member_set(site_free.tenant.pk),
-        language="en",
-        enabled=True,
-        recipients=["forecast@example.com"],
-        times=["09:00", "10:00"],
-        now=APPROVED_AT,
-    )
-    nine = MORNING.replace(hour=6, minute=0)
-    monkeypatch.setattr(timezone, "now", lambda: nine - timedelta(hours=1))
-    correct_location(
-        Platform(site_free.operator),
-        region.pk,
-        expected_revision=1,
-        latitude=39.1,
-        longitude=35,
-        reason="Correct the plant location.",
-    )
-    region.refresh_from_db()
-    reapproved_at = nine + timedelta(minutes=30)
-    monkeypatch.setattr(timezone, "now", lambda: reapproved_at)
-    reapproval = approve_without_site(site_free)
-    assert reapproval.status_code == 302
-    plant = Plant.objects.get(pk=site_free.plant.pk)
-    enrol_capacity(plant, site_free.operator, reapproved_at)
-    facts = PlantMethodFacts.objects.create(
-        latitude=plant.region.latitude,
-        longitude=plant.region.longitude,
-        plant=plant,
-        revision=1,
-        altitude_m=1000,
-        history_from=HISTORY_FROM,
-        recorded_at=reapproved_at,
-        actor=site_free.operator,
-        reason="Use the dated capacity declaration",
-    )
-    issue(facts, MORNING.date() + timedelta(days=1), reapproved_at, 50)
-
-    ten = nine + timedelta(hours=1)
-    (delivery_id,) = enqueue_due(ten + timedelta(minutes=8))
-    assert NotificationDelivery.objects.get(pk=delivery_id).scheduled_for == ten
-    delivered = process_notification(delivery_id, ten + timedelta(minutes=8))
-    assert delivered
-    (message,) = mail.outbox
-    assert message.subject == f"Solar plant: forecast for Fri 11 Dec · {region.tenant.name}"
-    assert message.attachments[0][0] == "solar-plant-2026-12-11.xlsx"
-
-
 def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(
     site_free: SiteFree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -266,7 +203,6 @@ def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(
     schedule = ReminderSchedule.objects.create(
         region=site_free.region,
         enabled=True,
-        times=["12:00"],
         effective_from=APPROVED_AT,
         include_workspace_members=True,
     )
@@ -274,7 +210,7 @@ def test_delivery_creation_refuses_a_slot_before_the_locked_regions_approval(
     approval = approve_without_site(site_free)
     assert approval.status_code == 302
 
-    created_slot = _create_slot(schedule, 1, "12:00", slot, slot + timedelta(minutes=8))
+    created_slot = _create_slot(schedule, 1, slot, slot + timedelta(minutes=8))
     assert created_slot is None
     assert not NotificationDelivery.objects.filter(schedule=schedule).exists()
 
@@ -303,10 +239,9 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
         language="en",
         enabled=True,
         recipients=["forecast@example.com"],
-        times=["09:00"],
         now=APPROVED_AT,
     )
-    reminder = MORNING.replace(hour=6, minute=0)
+    reminder = regular_slot(MORNING.date(), region.timezone)
     (delivery_id,) = enqueue_due(reminder)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     prepare_without_wait(delivery, reminder + timedelta(minutes=15))

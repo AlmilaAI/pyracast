@@ -107,7 +107,6 @@ def test_a_visit_refuses_writes_while_editing_is_off_without_changing_customer_d
         "include_workspace_members": False,
         "language": "en",
         "recipients": [],
-        "times": [],
         "expected_revision": 1,
     }
     request = screens.paths()["proposal"]

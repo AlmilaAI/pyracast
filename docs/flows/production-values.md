@@ -14,7 +14,7 @@
   applying cutoff, matching snapshot/job and delivery floor (latest of production start,
   subscription floor and replacement); issues and replays pin equal-timestamp evidence.
   Shared-code peers never alter readings, entries or training. Settlement (UEVM) outranks real-time;
-  outages mark overlapping valid readings.
+  outages mark overlapping valid readings, a planned one only those without production.
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else
   latest partial with readings (including zeros). Editions combine only on withdrawn hours (eligible
   same-kind answers, then real-time or gap; identical rereads never restore them).
@@ -63,7 +63,8 @@
   readings and hidden protected rows under the coverage rule; mismatches stop (`revisions_changed`).
   Progress survives requeues; stopping keeps saved days.
 - One `ProductionImport` links revisions; equal values keep source; repeated files replay by digest.
-  Length changes must fully cover displaced entries, pre-meter and provider readings; absent intervals stay gaps and refused rows can leave incomplete hours.
+  Length changes must fully cover displaced entries, pre-meter and provider readings; absent intervals
+  stay gaps.
 - Files require one interval length (15, 30 or 60 minutes); incomplete hours contribute nothing to
   totals. Forecasts use complete contiguous valid UTC hours (`complete_utc_hours_v3`).
 

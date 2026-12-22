@@ -27,7 +27,6 @@ from pyracast.background.lease import (
     take,
 )
 from pyracast.background.retry_policy import MAIL
-from pyracast.local_time import slot_clock
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -118,10 +117,7 @@ def _authority_refusal(delivery: NotificationDelivery) -> str:
         or not revision_can_notify(region.pk, delivery.region_revision)
     ):
         return NotificationDeliveryError.SCHEDULE_OR_AUTHORITY_CHANGED
-    if not schedule.enabled or (
-        not delivery.is_update
-        and slot_clock(delivery.scheduled_for, region.timezone) not in schedule.times
-    ):
+    if not schedule.enabled:
         return NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE
     return ""
 
@@ -428,7 +424,7 @@ def _claim_assessed(
                 _recover_interrupted(delivery, now)
             return None
         if delivery.is_update and delivery.status in WAITING and delivery_closed(delivery, now):
-            close_update(delivery, now)
+            close_update(delivery)
             return None
         if delivery.status not in WAITING or delivery.available_at > now:
             return None

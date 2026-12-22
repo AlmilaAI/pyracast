@@ -6,7 +6,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
 from zoneinfo import ZoneInfo
 
-from .as_issued_scores import VARIANTS, Variant
+from .as_issued_scores import VARIANTS, Meter, Variant
 
 MARKET_ZONE = ZoneInfo("Europe/Istanbul")
 _FOUR_PLACES = Decimal("0.0001")
@@ -26,7 +26,7 @@ class ShadowPairEvidence:
     shadow_issue_id: int
     changed_meter_evidence: bool
     scored_hours: tuple[datetime, ...]
-    outage_hours: frozenset[datetime]
+    outage_hours: Mapping[Meter, frozenset[datetime]]
     morning_forecast: Mapping[datetime, float]
     shadow_forecast: Mapping[datetime, float]
     provisional: Mapping[datetime, float]
@@ -38,7 +38,8 @@ class ShadowPairEvidence:
     def hours(self, variant: Variant) -> tuple[datetime, ...]:
         if not variant.without_outages:
             return self.scored_hours
-        return tuple(hour for hour in self.scored_hours if hour not in self.outage_hours)
+        outages = self.outage_hours[variant.meter]
+        return tuple(hour for hour in self.scored_hours if hour not in outages)
 
 
 @dataclass(frozen=True, slots=True)

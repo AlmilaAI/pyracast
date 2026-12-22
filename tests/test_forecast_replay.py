@@ -668,6 +668,28 @@ def test_a_later_capacity_revision_gives_arm_b_its_dated_facts(replay: ReplayPla
     assert day["b"]["capacity_revision"] == revision
 
 
+def test_a_corrected_capacity_also_judges_whether_a_planned_hour_produced(
+    replay: ReplayPlant,
+) -> None:
+    replay.register()
+    day = HISTORY_DAYS[1]
+    start = local_hour(day, 10)
+    assert replay.outage(start, start + 2 * HOUR, recorded_at=start - 24 * HOUR).planned
+    for known in HISTORY_DAYS:
+        replay.meters(known, kind="realtime_generation", value="1.5")
+    replay.morning()
+    replay.capacity((Row(1, HISTORY_FROM, 40, 50), Row(2, SECOND, 40, 51)), AFTER_SLOT)
+    replay.at(READ_AT)
+    calls = len(replay.issued_calls)
+
+    replay.replay_json(FIRST, FIRST, "--records-known-at", RECORDS_AT.isoformat())
+
+    a, b = replay.issued_calls[calls:]
+    planned = {start, start + HOUR}
+    assert not planned & history_hours(a, day)
+    assert planned <= history_hours(b, day)
+
+
 def test_a_records_time_before_the_first_capacity_revision_is_never_given_another(
     replay: ReplayPlant,
 ) -> None:

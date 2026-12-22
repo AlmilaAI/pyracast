@@ -27,6 +27,8 @@ from .forecast_update_scope import (
 )
 
 LARGE_UPDATE_CONFIRMATION_THRESHOLD = 31
+IMPACT_START = datetime(2000, 1, 1, tzinfo=UTC)
+IMPACT_HORIZON = timedelta(days=14)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +86,7 @@ def _evidence_from_row(row: PlantIncident, now: datetime) -> IncidentEvidence:
         available_dc_mw=row.available_dc_mw,
         declared_configuration_id=row.declared_configuration_id,
         cancelled_at=row.cancelled_at,
+        planned=row.planned,
     )
 
 
@@ -281,8 +284,17 @@ def incident_impact_for_write(
     cap = latest_capacity(plant.pk, as_of=now)
     if cap is None:
         return ForecastUpdateImpact(0, None, None, 0, None, None)
-    start_at = datetime(2000, 1, 1, tzinfo=UTC)
-    end_at = now + timedelta(days=14)
-    before = select_incidents(plant.pk, start_at, end_at, now)
+    before = select_incidents(plant.pk, IMPACT_START, now + IMPACT_HORIZON, now)
     after = _apply_hypothetical(before, proposed, now)
+    return incident_forecast_impact(plant, before, after, now)
+
+
+def created_incidents_impact(
+    plant: Plant, created: Sequence[PlantIncident], now: datetime
+) -> ForecastUpdateImpact:
+    """What records just written together change, against the plant without any of them."""
+    ids = {row.pk for row in created}
+    recorded = select_incidents(plant.pk, IMPACT_START, now + IMPACT_HORIZON, now)
+    before = [row for row in recorded if row.incident_id not in ids]
+    after = [*before, *(_evidence_from_row(row, now) for row in created)]
     return incident_forecast_impact(plant, before, after, now)

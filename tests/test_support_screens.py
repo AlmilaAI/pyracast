@@ -124,7 +124,7 @@ def test_a_visit_reads_forecast_email_addresses_settings_and_recorded_placements
     headers = support_headers(visitor, visit)
     settings = answer(visitor, paths["email"], headers)
     assert settings["hide_recipients"] is False
-    assert settings["times"] == ["09:15", "13:30"]
+    assert settings["send_time"] == "09:30"
     assert settings["language"] == "tr"
     assert settings["state"] == "sending"
     assert [(row["address"], row["placement"]) for row in settings["addresses"]["added"]] == [

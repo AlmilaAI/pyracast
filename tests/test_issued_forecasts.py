@@ -445,7 +445,6 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
     schedule = ReminderSchedule.objects.create(
         region=read.system.region,
         enabled=True,
-        times=["10:00"],
         language="en",
         effective_from=NOW - timedelta(days=2),
         configured_by=read.system.member,

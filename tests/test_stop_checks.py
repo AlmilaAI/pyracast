@@ -88,6 +88,9 @@ class Site:
         self.clock(recorded_at or starts_at + timedelta(minutes=5))
         return record_outage(self.system, self.plant, starts_at, None, "plant_stopped")
 
+    def plan(self, starts_at: datetime, ends_at: datetime) -> PlantIncident:
+        return record_outage(self.system, self.plant, starts_at, ends_at, "plant_stopped")
+
     def readings(
         self, day: date, hours: dict[int, float], *, minutes: int = 60, quality: str = "valid"
     ) -> list[ProductionChange]:
@@ -896,3 +899,58 @@ def test_a_stop_yet_to_begin_is_neither_asked_about_nor_ended(site: Site) -> Non
     assert row.ends_at is None
     states = open_loss_states_for_incidents(site.plant, [row], timezone.now())
     assert states == {}
+
+
+@pytest.mark.parametrize("energy", [IDLE_MWH, PRODUCING_MWH], ids=["still standing", "producing"])
+def test_a_plan_keeps_its_end_whatever_the_readings_say(site: Site, energy: float) -> None:
+    site.clock(site.at(MONDAY, 9))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 14))
+    Plant.objects.filter(pk=site.plant.pk).update(next_stop_check_at=timezone.now())
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(10, 16, energy))
+
+    row.refresh_from_db()
+    assert (row.planned, row.ends_at, row.revision) == (True, site.at(MONDAY, 14), 1)
+    assert site.next_check() is None
+    assert open_loss_states_for_incidents(site.plant, [row], timezone.now()) == {}
+
+
+def test_a_plan_opened_because_the_plant_still_stands_ends_with_later_production(
+    site: Site,
+) -> None:
+    site.clock(site.at(MONDAY, 9))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 14))
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(10, 12, PRODUCING_MWH) | day_hours(12, 16, IDLE_MWH))
+    assert not site.edit(row, ends_at=None).planned
+    assert_open(row)
+    assert site.question(row) == "still_so"
+
+    site.clock(site.at(WEDNESDAY, 9))
+    site.measure(TUESDAY, day_hours(9, 12, IDLE_MWH) | day_hours(12, 16, PRODUCING_MWH))
+    row.refresh_from_db()
+    assert (row.ends_at, row.ended_from_production) == (site.at(TUESDAY, 12), True)
+
+
+def test_an_open_stop_ends_inside_a_plan_that_stays_as_stated(site: Site) -> None:
+    row = site.stop(site.at(MONDAY, 10))
+    plan = site.plan(site.at(TUESDAY, 9), site.at(TUESDAY, 14))
+    site.clock(site.at(WEDNESDAY, 9))
+    site.measure(TUESDAY, day_hours(9, 11, IDLE_MWH) | day_hours(11, 16, PRODUCING_MWH))
+
+    row.refresh_from_db()
+    plan.refresh_from_db()
+    assert (row.ends_at, row.ended_from_production) == (site.at(TUESDAY, 11), True)
+    assert (plan.ends_at, plan.revision) == (site.at(TUESDAY, 14), 1)
+
+
+def test_an_end_a_person_plans_while_the_readings_are_compared_stays(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = resumed_stop(site)
+    planned_end = site.at(WEDNESDAY, 15)
+    check_interrupted_by(site, monkeypatch, lambda: site.edit(row, ends_at=planned_end))
+    site.check()
+    row.refresh_from_db()
+    assert (row.planned, row.ends_at, row.revision) == (True, planned_end, 2)
+    assert site.next_check() is None

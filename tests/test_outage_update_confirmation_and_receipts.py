@@ -127,6 +127,45 @@ def test_atomic_409_confirmation_above_31_changed_days_receipts_and_retired_morn
     }
 
 
+def test_two_periods_of_one_request_are_confirmed_and_answered_together(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    zone = read.system.region.timezone
+    for offset in range(-35, 0):
+        day_start, _ = local_day_bounds(local_day(offset), zone)
+        read.issue(offset, issued_at=day_start - timedelta(hours=15), power_mw=40)
+
+    def period(first: int, end: int) -> dict[str, str]:
+        starts, ends = (local_day_bounds(local_day(offset), zone)[0] for offset in (first, end))
+        return {"starts_at": starts.isoformat(), "ends_at": ends.isoformat()}
+
+    body = {
+        "kind": "panels",
+        "title": "Panels away twice",
+        "effect": "reduced_capacity",
+        "available_dc_mw": 60.0,
+        **period(-35, -18),
+        "further_periods": [period(-17, 0)],
+    }
+    refused = read.client.post(_outages_url(read), body, content_type="application/json")
+    assert refused.status_code == 409, refused.content
+    assert refused.json()["code"] == ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED
+    assert refused.json()["changed_days"] == 34
+    assert not PlantIncident.objects.exists()
+
+    confirmed = read.client.post(
+        _outages_url(read), {**body, "confirm_large_update": True}, content_type="application/json"
+    )
+    assert confirmed.status_code == 201, confirmed.content
+    assert PlantIncident.objects.count() == 2
+    update = confirmed.json()["forecast_update"]
+    assert (update["first_date"], update["last_date"]) == (
+        local_day(-35).isoformat(),
+        local_day(-1).isoformat(),
+    )
+
+
 def test_full_stop_and_unknown_effect_overlay_spans_drive_409_confirmation_without_replay_receipt(
     series_reads: SeriesReads,
 ) -> None:

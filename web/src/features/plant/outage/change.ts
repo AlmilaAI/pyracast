@@ -12,6 +12,9 @@ export function contentOf(change: OutageChange) {
         ...(change.action === "create" || change.action === "update"
             ? { values: change.values }
             : {}),
+        ...(change.action === "create" && change.further?.length
+            ? { further_periods: change.further }
+            : {}),
         ...(change.action === "resolve" ? { ends_at: change.ends_at } : {}),
     };
 }

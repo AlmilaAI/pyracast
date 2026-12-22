@@ -27,8 +27,8 @@
 - Committed `MethodIssueVersion` rows apply once coherent (past plan days take the latest before 15:30); full and
   unknown-effect outages overlay at read time, while `as_issued=true` returns the immutable `MethodIssue` and
   frozen scenario. Past days show an as-of toggle only if shown figures change. Forecast keeps one series for
-  unknown-effect outages (retaining full-stop zeros, omitting incomplete totals) with an outage link, and leads
-  full-outage pairs with the stop-included figure.
+  unknown-effect outages (omitting incomplete totals) with an outage link, and leads full-outage pairs with the
+  stop-included figure; an unknown effect beside it is named.
 - Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
   start date when covered (with losses only if all open losses began that day); Forecast shows it only during a
   loss, omits the basis line, and logs damaged/mismatched issues.
@@ -47,7 +47,7 @@
   visits see the same read-only figures.
 - Intervals in full stops or unknown-effect outages stay visible (`outage=true`, `scored=false`, empty
   differences) and leave scored sums; partial unknown-effect days compare normally, full stops report
-  `full_outage`. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
+  `full_outage`. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
   yesterday; multi-day ranges with no comparison and one reason (or only missing production) show one notice.
 - Without a plan (`plan_state="none"`), the error card shows only average error with unit and
   `forecast_error_share` (scored error sum over measured production, 1 decimal; null at zero production). No

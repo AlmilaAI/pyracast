@@ -10,14 +10,14 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue as method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import message_id
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from pyracast.notifications.preparation import defer_for_morning_forecast
+from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import (
     Plant,
     PlantMethodFacts,
 )
 from tests.support.domain import System
-from tests.support.method_email import MORNING, TODAY, TOMORROW, issue, morning_sends
+from tests.support.late_morning import SEND
+from tests.support.method_email import MORNING, TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_issues import (
@@ -33,22 +33,17 @@ DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 
 
-@pytest.mark.parametrize("edition", [0, 1], ids=["early", "late"])
 @pytest.mark.parametrize("same_day", ["issued", "failed", "missing"])
 def test_the_email_uses_the_newest_available_today_and_anchors_its_kind_to_tomorrow(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    edition: int,
     same_day: Literal["issued", "failed", "missing"],
 ) -> None:
-    system, _, original, facts = method_email
-    first, second = morning_sends(system, original)
-    send = (first, second)[edition]
+    system, _, send, facts = method_email
     slot = MORNING
     start, _ = local_day_bounds(TODAY, system.binding.timezone)
     cutoff = start + 7 * HOUR
-    previous = issue(facts, TODAY, slot - DAY, 55, cutoff_at=cutoff)
-    if edition:
-        previous = issue(facts, TODAY, slot - HOUR, 60, cutoff_at=cutoff)
+    issue(facts, TODAY, slot - DAY, 55, cutoff_at=cutoff)
+    previous = issue(facts, TODAY, slot - HOUR, 60, cutoff_at=cutoff)
     if same_day == "issued":
         previous = issue(facts, TODAY, slot, 65, cutoff_at=cutoff)
     elif same_day == "failed":
@@ -71,11 +66,10 @@ def test_the_email_uses_the_newest_available_today_and_anchors_its_kind_to_tomor
 
 
 @pytest.mark.parametrize("failure", ["provider", "calculation"])
-def test_the_email_waits_during_the_window_and_keeps_an_issued_tomorrow(
+def test_the_email_keeps_a_tomorrow_issued_in_the_morning_window(
     morning: Morning,
     failure: str,
 ) -> None:
-    ReminderSchedule.objects.filter(region=morning.system.region).update(times=["08:45", "09:00"])
     today = REFERENCE.date()
     previous = issue(morning.facts, today, REFERENCE - DAY, 55)
     early = WINDOW[1]
@@ -99,18 +93,15 @@ def test_the_email_waits_during_the_window_and_keeps_an_issued_tomorrow(
     morning.cycle(REFERENCE + TICK)
     tomorrow = morning.rows().get(target_date=REFERENCE.date() + DAY)
     morning.cycle(early + TICK)
-    send = NotificationDelivery.objects.get(scheduled_for=early)
-    assert defer_for_morning_forecast(send, morning.now)
     if failure == "calculation":
         job = morning.job()
         job.attempts = 4
         job.save(update_fields=("attempts",))
     for at in WINDOW[2:]:
         morning.cycle(at + TICK)
-    nine = REFERENCE + timedelta(minutes=20)
-    morning.cycle(nine)
-    send = NotificationDelivery.objects.get(scheduled_for=nine)
-    assert process_notification(send.pk, nine)
+    morning.cycle(SEND)
+    send = NotificationDelivery.objects.get(scheduled_for=SEND)
+    assert process_notification(send.pk, SEND)
     send.refresh_from_db()
     assert (send.status, send.forecast_kind, send.method_issue_id) == (
         "sent",

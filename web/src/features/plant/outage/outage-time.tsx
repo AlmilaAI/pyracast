@@ -65,6 +65,7 @@ export function plantInstant(
     name: OutageTimeName,
     timezone: string,
     t: Translate,
+    { ahead = false }: { ahead?: boolean } = {},
 ): string | null {
     const value = formText(data, name);
     if (!value) return null;
@@ -74,7 +75,7 @@ export function plantInstant(
             ? original
             : fromPlantInput(value, timezone);
     if (!instant) throw new DisplayError(t("nonexistentTime"));
-    if (Date.parse(instant) > Date.now())
+    if (!ahead && Date.parse(instant) > Date.now())
         throw new DisplayError(t("invalidTime"));
     return instant;
 }

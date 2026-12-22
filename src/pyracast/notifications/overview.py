@@ -2,16 +2,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
-from zoneinfo import ZoneInfo
 
 from django.db.models import F, Q
 
-from pyracast.forecasts.timing import update_start
-from pyracast.method_forecasts.inputs import has_valid_site_facts
 from pyracast.notifications.addressing import explicit_role
 from pyracast.notifications.eligibility import notifiable_regions
 from pyracast.notifications.models import (
-    MAX_REMINDER_TIMES,
     NotificationDelivery,
     NotificationDeliveryError,
     PreparedMessageKind,
@@ -40,8 +36,8 @@ from pyracast.notifications.recipients import (
     stored_choices,
     workspace,
 )
+from pyracast.notifications.send_window import REGULAR_SEND_TIME
 from pyracast.regions.models import Region
-from pyracast.update_clock import morning_clock
 
 STATE_OF_PAUSE: dict[str, ReminderState] = {
     NotificationDeliveryError.NO_RECIPIENTS: ReminderState.NO_RECIPIENTS,
@@ -115,13 +111,11 @@ class ReminderOverview:
     include_workspace_members: bool
     hide_recipients: bool
     language: str
-    times: list[str]
-    morning_update: str | None
+    send_time: str
     recipient_limit: int
     recipient_count: int
     workspace_member_count: int
     recipient_limit_exceeded: bool
-    daily_reminder_limit: int
     addresses: ReminderAddresses | None
     member_set: str | None
     deliveries: list[ReminderDelivery]
@@ -272,13 +266,6 @@ def _addresses(
     return shown, disclosure_digest(schedule, members, sent, choices)
 
 
-def _morning_update(region: Region, now: datetime) -> str | None:
-    if update_start(region) is None or not has_valid_site_facts(region):
-        return None
-    day = now.astimezone(ZoneInfo(region.timezone)).date()
-    return morning_clock(day, region.timezone)
-
-
 _INTERNAL_UPDATE = ~Q(gate="") & (
     Q(status=Status.SKIPPED, last_error__in=("", NotificationDeliveryError.RESTORED))
     | Q(status__in=(Status.PENDING, Status.RETRY), available_at__gt=F("cutoff_at"))
@@ -323,13 +310,11 @@ def reminder_overview(
         include_workspace_members=schedule.include_workspace_members,
         hide_recipients=schedule.hide_recipients and schedule.pk is not None,
         language=schedule.language,
-        times=list(schedule.times),
-        morning_update=_morning_update(schedule.region, now),
+        send_time=REGULAR_SEND_TIME.strftime("%H:%M"),
         recipient_limit=limit,
         recipient_count=len(assessment.recipients),
         workspace_member_count=len(members.addresses),
         recipient_limit_exceeded=len(assessment.recipients) > limit,
-        daily_reminder_limit=MAX_REMINDER_TIMES,
         addresses=addresses,
         member_set=member_set_digest(members) if administrator else None,
         deliveries=[

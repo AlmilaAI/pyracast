@@ -333,7 +333,6 @@ def test_a_first_preview_serializes_with_confirmation_without_creating_a_schedul
         "hide_recipients": True,
         "language": "en",
         "recipients": [OUTSIDE],
-        "times": [],
         "expected_revision": 0,
         "expected_member_set": member_set(system.tenant.pk),
     }

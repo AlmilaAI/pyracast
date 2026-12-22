@@ -64,6 +64,7 @@ from pyracast.plants.display_units import (
     UNIT_SCALES,
     plant_display_units,
 )
+from pyracast.plants.forecasting import SCENARIO_STATUSES
 from pyracast.plants.intervals import (
     FORECAST_INTERVAL_MINUTES,
     SUPPORTED_INTERVAL_MINUTES,
@@ -1097,7 +1098,7 @@ class PlantForecastResultOutput(RetrospectiveOutput):
 
 class OutageScenarioOutput(serializers.Serializer[dict[str, Any]]):
     evaluated_at = serializers.DateTimeField()
-    status = serializers.ChoiceField(choices=("estimated", "unknown_impact"))
+    status = serializers.ChoiceField(choices=SCENARIO_STATUSES)
     incident_revision_ids = serializers.ListField(child=serializers.IntegerField())
     incidents = serializers.ListField(child=serializers.DictField())
     result = PlantForecastResultOutput()
@@ -1272,7 +1273,7 @@ class ForecastDayRowOutput(serializers.Serializer[Any]):
 
 
 class AffectedDayOutput(serializers.Serializer[Any]):
-    status = serializers.ChoiceField(choices=("estimated", "unknown_impact"))
+    status = serializers.ChoiceField(choices=SCENARIO_STATUSES)
     total_mwh = serializers.FloatField(allow_null=True)
 
     def get_fields(self) -> dict[str, serializers.Field[Any, Any, Any, Any]]:

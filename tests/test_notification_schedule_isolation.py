@@ -69,7 +69,6 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
         language="en",
         enabled=True,
         recipients=[user.email],
-        times=["10:00"],
         now=NOW,
     )
 
@@ -86,7 +85,6 @@ def test_request_and_application_reject_oversized_recipients_without_changing_sc
             language="en",
             enabled=True,
             recipients=[address],
-            times=["10:00"],
             now=NOW,
         )
     client = APIClient()
@@ -101,7 +99,6 @@ def test_request_and_application_reject_oversized_recipients_without_changing_sc
                 "enabled": True,
                 "include_workspace_members": False,
                 "recipients": [address],
-                "times": ["10:00"],
                 "language": "en",
                 "expected_revision": 1,
             },
@@ -153,7 +150,6 @@ def test_slot_database_failure_rolls_back_its_recipients_before_another_tenant_c
         language="en",
         enabled=True,
         recipients=["first@example.com", "second@example.com"],
-        times=["10:00"],
         now=NOW,
     )
     healthy = another_tenant_schedule(system)

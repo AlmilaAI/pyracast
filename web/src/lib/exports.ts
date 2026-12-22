@@ -261,7 +261,7 @@ function forecastValues(
             energyColumn("forecast_mwh", energy, units),
             ...powerColumn("power_mw", power, units, resolutionMinutes),
         ];
-    const outage = scenario === "estimated" ? "full_outage" : "outage";
+    const outage = scenario === "unknown_impact" ? "outage" : "full_outage";
     return [
         energyColumn(`without_${outage}_mwh`, energy, units),
         energyColumn(

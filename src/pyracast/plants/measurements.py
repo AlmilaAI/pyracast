@@ -49,10 +49,12 @@ from pyracast.plants.measurement_policy import (
     prefers_complete_meter_snapshots,
     uses_scoped_manual_policy,
 )
+from pyracast.plants.meter_outages import NO_OUTAGES, MeterOutages, meter_outages
 from pyracast.plants.models import (
     CalibrationRun,
     MeasurementBasis,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     ProductionObservation,
 )
@@ -105,7 +107,7 @@ class ProductionMeasurements:
     heads: list[ProductionObservation]
     selection: MeasurementSelection
     eligible_manual: tuple[ProductionObservation, ...] = ()
-    incidents: tuple[IncidentEvidence, ...] = ()
+    outages: MeterOutages = NO_OUTAGES
     other_basis_heads: tuple[ProductionObservation, ...] = ()
 
 
@@ -557,16 +559,19 @@ def select_production_measurements(
     other_basis_rows.sort(key=lambda row: (row.starts_at, row.measurement_basis, row.pk or 0))
     providers = _provider_selection([configuration], start, end, cutoff)[configuration.pk]
     # Only readings and their revert previews need outage labels.
-    incidents = (
+    outages = meter_outages(
+        configuration.plant_id,
         select_incidents(configuration.plant_id, start, end, cutoff)
         if eligible_manual or providers[0]
-        else ()
+        else (),
+        cutoff,
+        configuration.timezone,
     )
     return ProductionMeasurements(
         active_heads,
-        _combine(start, end, manual, providers, incidents),
+        _combine(start, end, manual, providers, outages),
         tuple(eligible_manual),
-        incidents,
+        outages,
         tuple(other_basis_rows),
     )
 
@@ -677,30 +682,28 @@ def _select_sources(
     )
     if marks_outage is not None:
         incidents = tuple(row for row in incidents if marks_outage(row))
+    outages = meter_outages(plant_id, incidents, cutoff, configurations[-1].timezone)
     return {
         row.pk: _combine(
             start,
             end,
             manual[row.pk],
             providers[row.pk],
-            incidents,
+            outages,
             extra_mask=fallback_manual,
         )
         for row in configurations
     }
 
 
-def _apply_incidents(
-    rows: list[Measurement], incidents: tuple[IncidentEvidence, ...]
-) -> list[Measurement]:
+def _mark_outages(rows: list[Measurement], outages: MeterOutages) -> list[Measurement]:
+    incidents = outages.answered_by(
+        (row.starts_at, row.ends_at, row.energy_mwh) for row in rows if row.quality != "invalid"
+    )
     return [
         replace(row, quality="outage")
         if row.quality == "valid"
-        and any(
-            incident.starts_at < row.ends_at
-            and (incident.ends_at is None or incident.ends_at > row.starts_at)
-            for incident in incidents
-        )
+        and any(incident.overlaps(row.starts_at, row.ends_at) for incident in incidents)
         else row
         for row in rows
     ]
@@ -748,7 +751,7 @@ class RevertPreviewIndex:
         code_run: int,
         eligible_manual: Sequence[ProductionObservation],
         providers: Sequence[Measurement],
-        incidents: tuple[IncidentEvidence, ...],
+        outages: MeterOutages,
     ) -> None:
         self._live = sorted(
             (row for row in eligible_manual if row.code_run == code_run and not row.is_reverted),
@@ -769,7 +772,7 @@ class RevertPreviewIndex:
         self._providers = sorted(providers, key=lambda row: (row.starts_at, row.pk or 0))
         self._provider_starts = [row.starts_at for row in self._providers]
         self._provider_ends = [row.ends_at for row in self._providers]
-        self._incidents = incidents
+        self._outages = outages
 
     def _live_overlapping(self, start: datetime, end: datetime) -> list[ProductionObservation]:
         return self._live[
@@ -794,6 +797,7 @@ class RevertPreviewIndex:
     def overlapping_after_revert(
         self, reverted_id: int, start: datetime, end: datetime
     ) -> list[Measurement]:
+        first, last = self._outages.judged_span(start, end)
         rows = [
             Measurement(
                 r.starts_at,
@@ -804,10 +808,16 @@ class RevertPreviewIndex:
                 r.pk,
                 r.created_at,
             )
-            for r in self._run0_overlapping(start, end)
-            if self._run0_effective_without(r, reverted_id)
+            for r in (
+                *(r for r in self._live_overlapping(first, last) if r.pk != reverted_id),
+                *(
+                    r
+                    for r in self._run0_overlapping(first, last)
+                    if self._run0_effective_without(r, reverted_id)
+                ),
+            )
         ]
-        for provider in self._providers_overlapping(start, end):
+        for provider in self._providers_overlapping(first, last):
             if any(
                 other.pk != reverted_id
                 for other in self._live_overlapping(provider.starts_at, provider.ends_at)
@@ -818,9 +828,12 @@ class RevertPreviewIndex:
                 for other in self._run0_overlapping(provider.starts_at, provider.ends_at)
             ):
                 rows.append(provider)
-        return _apply_incidents(
-            sorted(rows, key=lambda r: (r.starts_at, r.pk or 0)), self._incidents
-        )
+        rows.sort(key=lambda r: (r.starts_at, r.pk or 0))
+        return [
+            row
+            for row in _mark_outages(rows, self._outages)
+            if row.starts_at < end and row.ends_at > start
+        ]
 
 
 def combine_with_incidents(
@@ -836,7 +849,8 @@ def combine_with_incidents(
     )
     window_end = max([end, *(row.ends_at for row in manual), *(row.ends_at for row in providers)])
     incidents = select_incidents(configuration.plant_id, window_start, window_end, cutoff)
-    return _combine(window_start, window_end, manual, (providers, []), incidents).effective
+    outages = meter_outages(configuration.plant_id, incidents, cutoff, configuration.timezone)
+    return _combine(window_start, window_end, manual, (providers, []), outages).effective
 
 
 def _combine(
@@ -844,7 +858,7 @@ def _combine(
     end: datetime,
     overlapping_manual: list[ProductionObservation],
     providers: tuple[list[Measurement], list[int]],
-    incidents: tuple[IncidentEvidence, ...],
+    outages: MeterOutages,
     *,
     extra_mask: Sequence[ProductionObservation] = (),
 ) -> MeasurementSelection:
@@ -864,7 +878,7 @@ def _combine(
             manual.starts_at < row.ends_at and manual.ends_at > row.starts_at for manual in mask
         )
     )
-    rows = _apply_incidents(rows, incidents)
+    rows = _mark_outages(rows, outages)
     used = {row.snapshot.pk for row in rows if row.snapshot is not None}
     return MeasurementSelection(
         sorted(rows, key=lambda r: (r.starts_at, r.pk or 0)),
@@ -968,6 +982,7 @@ def select_configuration_meter(
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
     meter_withdrawal_ids: list[int] | None = None,
     evidence: MeterEvidence | None = None,
+    capacity: PlantCapacity | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     _source_kinds(policy)
@@ -1032,8 +1047,14 @@ def select_configuration_meter(
         if incident_revision_ids is None
         else pinned_incidents(plant_id, incident_revision_ids)
     )
-    incidents = tuple(row for row in incidents if excludes_meter_hours(row))
-    combined = _combine(start, end, manual, (provider_rows, []), incidents)
+    outages = meter_outages(
+        plant_id,
+        tuple(row for row in incidents if excludes_meter_hours(row)),
+        cutoff,
+        configurations[-1].timezone,
+        capacity=capacity,
+    )
+    combined = _combine(start, end, manual, (provider_rows, []), outages)
     valid, _, dropped = _configuration_hours(combined.effective, meter_policy)
     return [valid[start_at] for start_at in sorted(valid)], dropped
 

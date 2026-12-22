@@ -287,7 +287,6 @@ def test_a_reminder_narrowed_to_no_recipient_before_its_marker_releases_its_leas
             expected_member_set=member_set(schedule.region.tenant_id),
             enabled=True,
             recipients=["replacement@example.com"],
-            times=["10:00"],
             language="en",
             now=NOW,
         )

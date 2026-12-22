@@ -590,7 +590,6 @@ def _refresh_open_losses(
                     footer=reminder_footer(),
                     plant_url=plant_url(region),
                     outages_url=outages_url(region),
-                    edition=None,
                     due_line=cast(str, payload["due_line"]),
                 ),
                 subject=cast(str, payload["subject"]),

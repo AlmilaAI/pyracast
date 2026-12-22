@@ -86,7 +86,6 @@ def body(system: System, alice: User, bob: User, **changes: Any) -> dict[str, An
         "include_workspace_members": True,
         "language": "en",
         "recipients": ["boss@example.com", "outside@example.com"],
-        "times": ["10:00"],
         "expected_revision": 0,
         "hide_recipients": False,
         "address_roles": [{"address": "boss@example.com", "role": "to", "memberships": []}],
@@ -214,7 +213,6 @@ def members_only(system: System, **changes: Any) -> dict[str, Any]:
         "include_workspace_members": True,
         "language": "en",
         "recipients": [],
-        "times": ["10:00"],
         "expected_revision": revision(system),
         "hide_recipients": False,
     } | changes

@@ -50,6 +50,9 @@ export async function submitOutageChange(
                 path: scope,
                 body: {
                     ...change.values,
+                    ...(change.further?.length
+                        ? { further_periods: change.further }
+                        : {}),
                     ...confirm,
                     idempotency_key: key,
                 },

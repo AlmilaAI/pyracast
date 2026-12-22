@@ -219,14 +219,7 @@ def test_dispatch_sends_the_update_issue_and_preview_runs_without_waiting(
     system, plant, original, facts = method_email
     original.delete()
     issued = issue(facts, TOMORROW, MORNING, 65, reference=MORNING, continuous_daylight=True)
-    job = MethodSlotJob.objects.create(
-        plant=plant,
-        slot_at=issued.reference_at,
-        available_at=issued.reference_at,
-        status=SlotStatus.SUCCEEDED,
-        attempts=1,
-        finished_at=issued.issued_at,
-    )
+    job = MethodSlotJob.objects.get(plant=plant, slot_at=issued.reference_at)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: SLOT))
     broker = StubBroker()

@@ -11,11 +11,10 @@ from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_fo
 from pyracast.plants.measurements import Measurement, select_production_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.production import slot_value
-from pyracast.plants.standing import within_standing_power
+from pyracast.plants.standing import produced, within_standing_power
 from pyracast.provider_readings import decode_provider_reading
 from pyracast.solar import daylight_window
 
-PRODUCING_SHARE_OF_AC_CAPACITY = 0.02
 _HOUR = timedelta(hours=1)
 
 
@@ -123,10 +122,7 @@ def _measured_hour(rows: list[Measurement], start: datetime, installed: Row) -> 
     energy = value["energy_mwh"]
     if energy <= 0:
         return DaylightHour(start, Output.LITTLE, held_mwh=0.0)
-    ac_capacity = installed.inverter_capacity_mw
-    # Panels exceed the inverters they feed, so an unknown AC capacity asks for more production.
-    known_capacity = installed.dc_capacity_mw if ac_capacity is None else ac_capacity
-    if energy > PRODUCING_SHARE_OF_AC_CAPACITY * known_capacity:
+    if produced(energy, installed):
         return DaylightHour(start, Output.PRODUCING)
     intervals = {row.energy_mwh for row in rows if start <= row.starts_at < start + _HOUR}
     held = len(intervals) == 1 and within_standing_power(energy, installed)

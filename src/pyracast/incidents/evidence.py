@@ -26,6 +26,7 @@ class IncidentEvidence:
     available_dc_mw: float | None
     declared_configuration_id: int
     cancelled_at: datetime | None
+    planned: bool = False
 
     @property
     def stops_plant(self) -> bool:
@@ -88,6 +89,12 @@ def _text(value: object) -> str:
     return value
 
 
+def _flag(value: object) -> bool:
+    if not isinstance(value, bool):
+        raise TypeError("A stored flag is not true or false.")
+    return value
+
+
 def decode_recorded(revision: IncidentRevision) -> dict[str, Any]:
     if not isinstance(revision.snapshot, dict):
         raise TypeError("A stored incident revision is not an object.")
@@ -116,6 +123,8 @@ def _evidence(revision: IncidentRevision) -> IncidentEvidence:
             else None,
             declared_configuration_id=_identifier(data["declared_configuration_id"]),
             cancelled_at=decode_moment(data["cancelled_at"]),
+            # Snapshots recorded before planned stops hold only observations.
+            planned=_flag(data.get("planned", False)),
         )
 
 
