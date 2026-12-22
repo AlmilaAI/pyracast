@@ -128,7 +128,8 @@ def _measured_hour(rows: list[Measurement], start: datetime, installed: Row) -> 
     known_capacity = installed.dc_capacity_mw if ac_capacity is None else ac_capacity
     if energy > PRODUCING_SHARE_OF_AC_CAPACITY * known_capacity:
         return DaylightHour(start, Output.PRODUCING)
-    held = within_standing_power(energy, installed)
+    intervals = {row.energy_mwh for row in rows if start <= row.starts_at < start + _HOUR}
+    held = len(intervals) == 1 and within_standing_power(energy, installed)
     return DaylightHour(start, Output.LITTLE, held_mwh=energy if held else None)
 
 

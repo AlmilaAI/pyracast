@@ -432,6 +432,20 @@ def test_other_low_readings_show_no_standstill(site: Site, monday: dict[int, flo
     assert site.question(row) == "still_so"
 
 
+def test_hours_with_equal_sums_of_changing_quarters_show_no_standstill(site: Site) -> None:
+    row = site.stop(site.at(MONDAY, 10))
+    site.clock(site.at(TUESDAY, 9))
+    quarters = [0.0, 0.05, 0.1, 0.15, 0.15, 0.1, 0.05, 0.0]
+    readings = [
+        edit(site.at(MONDAY, 11) + index * timedelta(minutes=15), energy, minutes=15)
+        for index, energy in enumerate(quarters)
+    ]
+    write(site.system, site.plant, readings)
+    site.check()
+    assert_open(row)
+    assert site.question(row) == "still_so"
+
+
 def test_without_readings_the_plant_is_asked_and_its_answer_rests_the_question(
     site: Site,
 ) -> None:
