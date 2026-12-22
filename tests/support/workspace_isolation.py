@@ -2758,7 +2758,12 @@ def encode_baseline(value: Any) -> Any:
             },
         }
     if isinstance(value, IssueAction):
-        return {"__type__": "issue_action", "label": str(value.label), "url": value.url}
+        return {
+            "__type__": "issue_action",
+            "label": str(value.label),
+            "url": value.url,
+            "since": encode_baseline(value.since),
+        }
     if isinstance(value, tuple):
         return {"__type__": "tuple", "items": [encode_baseline(item) for item in value]}
     if isinstance(value, list):
@@ -2796,7 +2801,7 @@ def decode_baseline(value: Any) -> Any:
         if tag == "attempt":
             return Attempt(**decode_baseline(value["fields"]))
         if tag == "issue_action":
-            return IssueAction(label=value["label"], url=value["url"])
+            return IssueAction(value["label"], value["url"], decode_baseline(value["since"]))
         if tag == "tuple":
             return tuple(decode_baseline(item) for item in value["items"])
         if tag == "dict":

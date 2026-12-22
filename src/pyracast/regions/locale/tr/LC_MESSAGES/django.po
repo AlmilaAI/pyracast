@@ -4507,6 +4507,12 @@ msgstr "Dosyayı kontrol edin"
 msgid "Review the form"
 msgstr "Formu kontrol edin"
 
+msgid "Review the location change"
+msgstr "Konum değişikliğini inceleyin"
+
+msgid "Review the new plant"
+msgstr "Yeni santrali inceleyin"
+
 msgid ""
 "Review the outcome; uncertain transmission must not be resent automatically."
 msgstr ""
@@ -6342,6 +6348,9 @@ msgstr "Hava verileri bekleniyor."
 
 msgid "Waiting messages"
 msgstr "Bekleyen mesajlar"
+
+msgid "Waiting since"
+msgstr "Bekleme başlangıcı:"
 
 msgid "Waiting to retry."
 msgstr "Yeniden deneme bekleniyor."
