@@ -22,7 +22,7 @@ from pyracast.incidents.zero_price_hours import ZeroPriceHours, zero_price_hours
 from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import NotSentError
 from pyracast.metering.models import MarketPrice, PriceSeries
-from pyracast.notifications import jobs, outbox
+from pyracast.notifications import jobs, outbox, zero_price_schedule
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.runtime import dispatch_notifications
@@ -30,7 +30,14 @@ from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.notifications.zero_price_question import asked_plants
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration.kinds import OUTBOUND_MAIL, REMINDER
-from pyracast.plants.models import LicenceKind, MethodIssue, RegimeOrigin, SchemeKind, SellerKind
+from pyracast.plants.models import (
+    LicenceKind,
+    MethodIssue,
+    Plant,
+    RegimeOrigin,
+    SchemeKind,
+    SellerKind,
+)
 from pyracast.plants.regime import plant_regime, record_regime
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.domain import NOW as REGISTERED
@@ -368,6 +375,22 @@ def test_a_recipient_removed_before_the_email_leaves_gets_none(plant: Morning) -
     plant.configure(at("14:05"), addresses=(ALICE,))
     assert deliver_mail(at("14:06")) == 1
     assert [message.to for message in mail.outbox] == [[ALICE]]
+
+
+def test_forecast_email_turned_off_during_the_check_asks_nobody(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_prices(LUNCH_PAID)
+
+    def turned_off_meanwhile(row: Plant, now: datetime) -> ZeroPriceHours | None:
+        hours = zero_price_hours(row, now)
+        assert hours is not None
+        plant.configure(REGISTERED, enabled=False)
+        return hours
+
+    monkeypatch.setattr(zero_price_schedule, "zero_price_hours", turned_off_meanwhile)
+    assert ask(plant, "14:05") == 0
+    assert not OutboundMail.objects.exists()
 
 
 def test_a_test_workspace_asks_only_platform_administrators(plant: Morning) -> None:
