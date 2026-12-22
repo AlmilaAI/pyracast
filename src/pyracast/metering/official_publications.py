@@ -55,15 +55,20 @@ class OfficialPublications:
         return [asdict(row) for row in sorted(units, key=lambda u: (u.id, u.eic or ""))]
 
     def catalogue(self, scope: Scope, deadline: float | None) -> list[Any]:
-        def read() -> Evidence:
+        call = EpiasCall(scope.product)
+
+        def read() -> Evidence | None:
             payload = self._catalogue(scope, deadline)
-            call = EpiasCall(scope.product)
-            if not payload and call in UNIT_LISTS - self.may_be_empty:
-                raise EpiasError("epias_request_failed", call=call, received=True)
+            # Callers share an answer but not what an empty one means, so none is stored.
+            if not payload and call in UNIT_LISTS:
+                return None
             return Evidence(payload, self.acquisition.clock.now(), (publication_digest(payload),))
 
         purpose = self.purpose if self.purpose in ("console", "recheck") else "catalogue"
-        return list(self.acquisition.acquire(scope, purpose, read).payload)
+        edition = self.acquisition.acquire(scope, purpose, read)
+        if edition is None and call not in self.may_be_empty:
+            raise EpiasError("epias_request_failed", call=call, received=True)
+        return list(edition.payload) if edition else []
 
     def pms_plant_id(
         self, plant_eic: str, target_date: date, *, deadline: float | None = None

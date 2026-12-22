@@ -9,7 +9,9 @@ from pyracast.background.clock import Clock
 from pyracast.epias import (
     AUTH_URL,
     TIMEZONE,
+    EpiasCall,
     EpiasClient,
+    EpiasError,
     EpiasPmsPlant,
     EpiasScheduleUnit,
 )
@@ -20,6 +22,8 @@ from pyracast.metering.models import (
     OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
 )
+from pyracast.metering.official_acquisition import Acquisition
+from pyracast.metering.official_publications import UNIT_LISTS, OfficialPublications
 from pyracast.metering.official_schedule_discovery import (
     enqueue_discovery,
     run_official_schedule_discovery,
@@ -188,21 +192,52 @@ def test_a_passing_fault_does_not_end_the_link_search_for_a_new_plant(
     )
 
 
-def test_one_empty_organization_does_not_cost_a_manual_links_plan(
-    planted: tuple[System, Plant], provider: OnceEmpty, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("empty", ["units_by_org", "units_by_plant"])
+def test_one_empty_unit_list_does_not_cost_a_manual_links_plan(
+    planted: tuple[System, Plant],
+    provider: OnceEmpty,
+    monkeypatch: pytest.MonkeyPatch,
+    empty: str,
 ) -> None:
     system, plant = planted
+    connect(plant, system.admin)
     mapping = manual_mapping(system, plant)
     enqueue_official_schedule_jobs(MIDNIGHT)
     job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY + DAY)
     now = MIDNIGHT + timedelta(minutes=5)
-    for provider.empty in ("units_by_org", "units_by_plant"):
+    provider.calls.clear()
+    statuses = []
+    for provider.empty in (empty, ""):
         monkeypatch.setattr(timezone, "now", lambda at=now: at)
         provider.retrieved_at = now
         run_official_schedule_job(job.pk, now=now)
         job.refresh_from_db()
+        statuses.append(job.status)
         now = job.available_at
-    assert job.status == "succeeded"
+    assert (empty, TODAY + DAY) in provider.calls
+    # A manual link needs its organization's list; its plant may list no units.
+    first = "pending" if empty == "units_by_org" else "succeeded"
+    assert statuses == [first, "succeeded"]
+
+
+@pytest.mark.parametrize("purpose", ["console", "catalogue"])
+def test_an_empty_unit_list_of_one_reader_never_answers_another(
+    planted: tuple[System, Plant], provider: OnceEmpty, purpose: str
+) -> None:
+    def read(now: datetime, may_be_empty: frozenset[EpiasCall] = frozenset()) -> int:
+        reader = OfficialPublications(
+            provider, Acquisition(Clock(now)), purpose, may_be_empty=may_be_empty
+        )
+        return len(reader.pms_schedule_units(22, TODAY + DAY))
+
+    provider.empty = "units_by_plant"
+    assert read(MIDNIGHT, UNIT_LISTS) == 0
+    with pytest.raises(EpiasError, match="epias_request_failed") as refusal:
+        read(MIDNIGHT)
+    assert refusal.value.retryable
+    assert read(MIDNIGHT, UNIT_LISTS) == 0
+    provider.empty = ""
+    assert read(MIDNIGHT + timedelta(hours=2)) == 1
 
 
 def test_a_failed_link_search_returns_after_a_day_but_a_stated_absence_is_final(
