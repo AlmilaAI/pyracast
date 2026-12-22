@@ -54,6 +54,7 @@ from pyracast.notifications.report_data import (
     serialize_open_loss_prompt,
 )
 from pyracast.notifications.send_window import may_wait, next_check, overdue
+from pyracast.notifications.zero_price_question import question_for_update
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.intervals import (
@@ -463,6 +464,8 @@ def compose(
             raise FigureChangedError
         if latest_day is not None:
             context["latest_usable_production_day"] = latest_day
+    if plant is not None and (question := question_for_update(delivery, plant, now)):
+        context["zero_price_hours"] = question.as_dict()
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     return PreparedForecast(
         issue=issue,

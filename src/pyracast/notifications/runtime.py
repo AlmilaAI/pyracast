@@ -24,6 +24,7 @@ from pyracast.notifications.outbox import (
     send_outbound_mail,
 )
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,11 @@ def publish_outbound_mail(actor: Actor[[int], None], eligible: Q | None = None) 
     return publish_due_mail(actor.send, now, eligible=eligible)
 
 
+def _ask_about_zero_prices(now: datetime) -> int:
+    ask_about_zero_prices(now)
+    return 0
+
+
 def dispatch_notifications(
     actor: Actor[[int], None], mail_actor: Actor[[int], None], now: datetime
 ) -> int:
@@ -71,6 +77,7 @@ def dispatch_notifications(
             logger=logger,
             phase="notification",
         ),
+        partial(_ask_about_zero_prices, now),
     )
     published: list[int | None] = []
     failed = 0

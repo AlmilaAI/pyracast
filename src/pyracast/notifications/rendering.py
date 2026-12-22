@@ -21,7 +21,7 @@ from pyracast.notifications.formats import (
     utc_offset,
     with_edition,
 )
-from pyracast.notifications.links import forecast_day_url
+from pyracast.notifications.links import forecast_day_url, stop_hours_url
 from pyracast.notifications.models import PreparedMessageFormat
 from pyracast.notifications.presentation import (
     Figure,
@@ -39,6 +39,12 @@ from pyracast.notifications.report_notes import (
     update_status_line,
 )
 from pyracast.notifications.workbook import build_workbook
+from pyracast.notifications.zero_price_question import (
+    question_action,
+    question_advice,
+    question_details,
+    question_headline,
+)
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.report_identity import MailIdentity
 
@@ -175,6 +181,19 @@ EMPTY_LOSS_PROMPT: Mapping[str, object] = {
     "outages_label": "",
     "outages_url": "",
 }
+
+
+def _zero_price_question(report: ForecastReport, mail: ForecastMail) -> dict[str, object]:
+    question = report.zero_price_hours
+    if question is None:
+        return {}
+    return {
+        "zero_price_headline": question_headline(question),
+        "zero_price_details": question_details(question, report.display_units, report.timezone),
+        "zero_price_advice": question_advice(),
+        "zero_price_action": question_action(),
+        "zero_price_url": stop_hours_url(mail.outages_url),
+    }
 
 
 def format_open_loss_prompt(
@@ -352,6 +371,7 @@ def _render_report_bodies(
         warning = f"{line}. {explanation}"
     template_context = {
         **resolved_loss_prompt,
+        **_zero_price_question(report, mail),
         "update_lead": report.update_lead,
         "production_warning": warning,
         "subject": resolved_subject,

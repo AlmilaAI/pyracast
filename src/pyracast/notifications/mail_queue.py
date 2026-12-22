@@ -17,6 +17,7 @@ from pyracast.accounts.models import (
 from pyracast.background.lease import claimable
 from pyracast.json_transforms import KT
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
+from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditEvent, active_region
 
 if TYPE_CHECKING:
@@ -48,6 +49,10 @@ def scoped_mail() -> QuerySet[ScopedMail]:
                         AuditEvent.objects.filter(pk=OuterRef("audit_event_id")).values("region_id")
                     ),
                 ),
+                When(
+                    kind=Kind.ZERO_PRICE_HOURS,
+                    then=Subquery(Plant.objects.filter(pk=subject).values("region_id")),
+                ),
                 output_field=BigIntegerField(),
             ),
             workspace_key=Case(
@@ -58,6 +63,10 @@ def scoped_mail() -> QuerySet[ScopedMail]:
                     then=Subquery(
                         WorkspaceAdminChange.objects.filter(pk=subject).values("tenant_id")
                     ),
+                ),
+                When(
+                    kind=Kind.ZERO_PRICE_HOURS,
+                    then=Subquery(Plant.objects.filter(pk=subject).values("region__tenant_id")),
                 ),
                 output_field=BigIntegerField(),
             ),

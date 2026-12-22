@@ -26,6 +26,7 @@ from pyracast.incidents.open_losses import (
     OpenLossQuestionState,
     open_loss_states_for_incidents,
 )
+from pyracast.incidents.zero_price_hours import zero_price_hours
 from pyracast.method_forecasts.forecast_update_impact import (
     LARGE_UPDATE_CONFIRMATION_THRESHOLD,
     incident_impact_for_write,
@@ -275,12 +276,18 @@ class IncidentListQuery(InputSerializer):
     scope = serializers.ChoiceField(choices=("all", "open_loss"), default="all")
 
 
+class ZeroPriceHoursOutput(serializers.Serializer[dict[str, Any]]):
+    periods = PeriodInput(many=True)
+    energy_mwh = serializers.FloatField()
+
+
 class IncidentPage(serializers.Serializer[dict[str, Any]]):
     count = serializers.IntegerField()
     next = serializers.URLField(allow_null=True)
     previous = serializers.URLField(allow_null=True)
     can_propose = serializers.BooleanField()
     proposal_unavailable_reason = serializers.CharField(allow_null=True)
+    zero_price_hours = ZeroPriceHoursOutput(required=False)
     results = IncidentListOutput(many=True)
 
 
@@ -305,6 +312,8 @@ class IncidentsView(ScopedView[PlantIncident]):
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
         response = self.get_paginated_response(outage_rows(authority, plant, page))
         response.data.update(outage_proposal(authority, plant))
+        if question := zero_price_hours(plant, timezone.now()):
+            response.data["zero_price_hours"] = ZeroPriceHoursOutput(question.as_dict()).data
         return response
 
     @extend_schema(

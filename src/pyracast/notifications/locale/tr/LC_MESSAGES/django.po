@@ -139,8 +139,14 @@ msgstr "Silindiği zaman"
 msgid "Deleted permanently at"
 msgstr "Kalıcı olarak silineceği zaman"
 
+msgid "Enter stop hours"
+msgstr "Duruş saatlerini gir"
+
 msgid "Estimated actuals"
 msgstr "Gerçekleşen tahmini"
+
+msgid "Expected in these hours"
+msgstr "Bu saatlerde beklenen"
 
 msgctxt "workbook sheet"
 msgid "Forecast"
@@ -169,6 +175,14 @@ msgstr "Saat"
 
 msgid "Hourly values"
 msgstr "Saatlik değerler"
+
+msgid "Hours"
+msgstr "Saatler"
+
+msgid ""
+"If the plant will stop, enter the hours. If you do nothing, the forecast "
+"stays."
+msgstr "Santral duracaksa saatleri girin. Girmezseniz tahmin değişmez."
 
 #, python-format
 msgid "Includes the planned full outage. Without it: %(energy)s."
@@ -286,6 +300,9 @@ msgstr ""
 "Kayıtlara göre santral %(day)s %(time)s itibarıyla duruyor. Üretim yeniden "
 "başladı mı?"
 
+msgid "The price is zero in %(count)d hours tomorrow"
+msgstr "Yarın %(count)d saatte fiyat sıfır"
+
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 
@@ -311,9 +328,15 @@ msgstr "Yarın"
 msgid "Tomorrow's forecast is incomplete"
 msgstr "Yarının tahmini eksik"
 
+msgid "Tomorrow's total"
+msgstr "Yarın toplam"
+
 #, python-format
 msgid "Tomorrow: %(value)s %(unit)s"
 msgstr "Yarın: %(value)s %(unit)s"
+
+msgid "Total without these hours"
+msgstr "Bu saatler olmadan toplam"
 
 msgid ""
 "Until new production data arrives, the forecast cannot be corrected by the "

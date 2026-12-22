@@ -11,6 +11,7 @@ from pyracast.incidents.open_losses import (
     OpenLossQuestionKind,
     decode_optional_day,
 )
+from pyracast.incidents.zero_price_hours import ZeroPriceHours
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.method_forecasts.issue_basis import ForecastBasis
@@ -63,6 +64,7 @@ class ForecastReport(MailIdentity):
     update_lead: str = ""
     open_losses: tuple[OpenLossPrompt, ...] = ()
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
+    zero_price_hours: ZeroPriceHours | None = None
 
     @property
     def unit(self) -> str:
@@ -424,4 +426,7 @@ def present_report(
         ),
         stale=stale,
         resolution_minutes=report_interval,
+        zero_price_hours=ZeroPriceHours.from_dict(question)
+        if isinstance(question := context.get("zero_price_hours"), Mapping)
+        else None,
     )

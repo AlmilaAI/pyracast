@@ -10361,6 +10361,9 @@
                         "type": "string",
                         "nullable": true
                     },
+                    "zero_price_hours": {
+                        "$ref": "#/components/schemas/ZeroPriceHoursOutput"
+                    },
                     "results": {
                         "type": "array",
                         "items": {
@@ -16057,6 +16060,22 @@
                 "enum": ["admin", "viewer"],
                 "type": "string",
                 "description": "* `admin` - Administrator\n* `viewer` - Viewer"
+            },
+            "ZeroPriceHoursOutput": {
+                "type": "object",
+                "properties": {
+                    "periods": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PeriodInput"
+                        }
+                    },
+                    "energy_mwh": {
+                        "type": "number",
+                        "format": "double"
+                    }
+                },
+                "required": ["energy_mwh", "periods"]
             }
         },
         "securitySchemes": {

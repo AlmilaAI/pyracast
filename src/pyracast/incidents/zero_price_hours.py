@@ -1,0 +1,142 @@
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from math import fsum
+from typing import Any
+
+from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
+from pyracast.forecasts.selection import day_total
+from pyracast.incidents.models import IncidentKind
+from pyracast.irradiance import local_day_bounds
+from pyracast.metering.market_calendar import newest_priced_day
+from pyracast.metering.market_prices import day_ahead_prices
+from pyracast.plants.capacity import Row, in_force, plant_capacity
+from pyracast.plants.forecasting import stored_instant
+from pyracast.plants.incident_forecasts import overlay_records
+from pyracast.plants.issue_choice import current_forward_days
+from pyracast.plants.method_outlook import overlay_method_figure
+from pyracast.plants.models import LicenceKind, Plant
+from pyracast.plants.plan_source import MARKET_ZONE, plan_submission_deadline
+from pyracast.plants.regime import plant_regime
+from pyracast.plants.standing import produced
+
+# Below this the live licensed plant never stopped for the price in 13 months.
+HOURS_WORTH_ASKING = 7
+_HOUR = timedelta(hours=1)
+
+type Period = tuple[datetime, datetime]
+
+
+@dataclass(frozen=True, slots=True)
+class ZeroPriceHours:
+    """Tomorrow's hours at price zero in which the plant is forecast to produce."""
+
+    periods: tuple[Period, ...]
+    energy_mwh: float
+    total_mwh: float
+
+    @property
+    def hours(self) -> int:
+        return sum((end - start) // _HOUR for start, end in self.periods)
+
+    @property
+    def total_without_mwh(self) -> float:
+        return max(self.total_mwh - self.energy_mwh, 0.0)
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "periods": [
+                {"starts_at": start.isoformat(), "ends_at": end.isoformat()}
+                for start, end in self.periods
+            ],
+            "energy_mwh": self.energy_mwh,
+            "total_mwh": self.total_mwh,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ZeroPriceHours:
+        return cls(
+            tuple(
+                (stored_instant(period["starts_at"]), stored_instant(period["ends_at"]))
+                for period in data["periods"]
+            ),
+            data["energy_mwh"],
+            data["total_mwh"],
+        )
+
+
+def market_tomorrow(now: datetime) -> date:
+    return now.astimezone(MARKET_ZONE).date() + timedelta(days=1)
+
+
+def tomorrows_zero_prices(now: datetime) -> frozenset[datetime]:
+    """The starts of tomorrow's hours at price zero, while its plan can still be filed."""
+    day = market_tomorrow(now)
+    if newest_priced_day(now) != day or now >= plan_submission_deadline(day):
+        return frozenset()
+    return frozenset(row.starts_at for row in day_ahead_prices(day) if row.price <= 0)
+
+
+def zero_price_hours(plant: Plant, now: datetime) -> ZeroPriceHours | None:
+    """What a licensed plant is asked about: nothing once a stop for the price is planned."""
+    zero_priced = tomorrows_zero_prices(now)
+    if len(zero_priced) < HOURS_WORTH_ASKING or plant.region.timezone != MARKET_ZONE.key:
+        return None
+    day = market_tomorrow(now)
+    if not _licensed(plant, day):
+        return None
+    try:
+        return _forecast_in(zero_priced, plant, day, now)
+    except DamagedStoredDataError as damage:
+        log_fault("plant", plant.pk, day, "zero_price_hours", damage)
+        return None
+
+
+def _licensed(plant: Plant, day: date) -> bool:
+    regime = plant_regime(plant)
+    row = in_force(regime[1], day) if regime else None
+    return row is not None and row.licence_kind == LicenceKind.LICENSED
+
+
+def _forecast_in(
+    zero_priced: frozenset[datetime], plant: Plant, day: date, now: datetime
+) -> ZeroPriceHours | None:
+    chosen = current_forward_days(plant.pk, day, day, known_by=now, slot_until=now).get(day)
+    installed = in_force(plant_capacity(plant)[1], day)
+    if chosen is None or chosen.issue is None or installed is None:
+        return None
+    records = overlay_records(plant.pk, *local_day_bounds(day, MARKET_ZONE.key), now)
+    if any(row.planned and row.kind == IncidentKind.PRICE for row in records):
+        return None
+    normal, _issue, scenario = overlay_method_figure(
+        plant, chosen.issue, 60, now, records, version=chosen.version
+    )
+    result = scenario["result"] if scenario else normal
+    total = day_total(result)
+    producing = tuple(_producing(result["intervals"], zero_priced, installed))
+    if total is None or len(producing) < HOURS_WORTH_ASKING:
+        return None
+    return ZeroPriceHours(
+        _joined([start for start, _energy in producing]),
+        fsum(energy for _start, energy in producing),
+        total,
+    )
+
+
+def _producing(
+    hours: Sequence[Mapping[str, Any]], zero_priced: frozenset[datetime], installed: Row
+) -> Iterator[tuple[datetime, float]]:
+    for hour in hours:
+        start, energy = stored_instant(hour["start"]), hour["energy_mwh"]
+        if start in zero_priced and energy is not None and produced(energy, installed):
+            yield start, energy
+
+
+def _joined(starts: Sequence[datetime]) -> tuple[Period, ...]:
+    periods: list[Period] = []
+    for start in starts:
+        if periods and periods[-1][1] == start:
+            periods[-1] = (periods[-1][0], start + _HOUR)
+        else:
+            periods.append((start, start + _HOUR))
+    return tuple(periods)

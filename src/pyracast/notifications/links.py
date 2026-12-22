@@ -19,6 +19,10 @@ def outages_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/outages/")
 
 
+def stop_hours_url(outages_address: str) -> str:
+    return f"{outages_address}#stop-hours"
+
+
 def reminders_url(region: Region) -> str:
     return workspace_url(region.tenant_id, f"plants/{region.pk}/settings/?view=reminders")
 

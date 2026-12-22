@@ -2287,6 +2287,7 @@ export interface components {
             previous: string | null;
             can_propose: boolean;
             proposal_unavailable_reason: string | null;
+            zero_price_hours?: components["schemas"]["ZeroPriceHoursOutput"];
             results: components["schemas"]["IncidentListOutput"][];
         };
         IncidentRequestInput: {
@@ -4570,6 +4571,11 @@ export interface components {
          * @enum {string}
          */
         WorkspaceRoleEnum: "admin" | "viewer";
+        ZeroPriceHoursOutput: {
+            periods: components["schemas"]["PeriodInput"][];
+            /** Format: double */
+            energy_mwh: number;
+        };
     };
     responses: never;
     parameters: never;
