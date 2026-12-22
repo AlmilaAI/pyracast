@@ -3977,7 +3977,7 @@ export interface components {
             warnings: components["schemas"]["RegistrationWarningEnum"][];
         };
         /**
-         * @description * `dc_capacity_high` - Panel power is over 1,000 MWp.
+         * @description * `dc_capacity_high` - Panel power is very high for this licence.
          *     * `export_limit_above_panels` - The power in the licence or connection agreement is above the panel power.
          * @enum {string}
          */

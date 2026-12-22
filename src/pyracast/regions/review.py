@@ -1,7 +1,8 @@
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from django.db.models import OuterRef, QuerySet, Subquery
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from django.utils.translation import gettext_lazy
 
@@ -10,6 +11,8 @@ from pyracast.json_transforms import KT
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 
 if TYPE_CHECKING:
+    from django_stubs_ext import WithAnnotations
+
     from pyracast.connections.models import SiteBinding
 
 S = RegionStatus
@@ -40,6 +43,14 @@ REVIEW_DECISIONS = (
 )
 
 
+# Every action that returns a decided plant to review.
+RETURNS_TO_REVIEW = (
+    AuditAction.REGION_RESUBMITTED,
+    AuditAction.LOCATION_CHANGE_APPROVED,
+    AuditAction.BINDING_CONFIGURED,
+)
+
+
 def with_review_outcome(regions: QuerySet[Region]) -> QuerySet[Region]:
     """Annotates `reviewed_at` and `review_reason` from the region's latest review decision;
     an approval and a decision recorded before reasons were stored carry no reason."""
@@ -49,6 +60,25 @@ def with_review_outcome(regions: QuerySet[Region]) -> QuerySet[Region]:
     return regions.annotate(
         reviewed_at=Subquery(latest.values("created_at")[:1]),
         review_reason=Subquery(latest.annotate(reason=KT("details__reason")).values("reason")[:1]),
+    )
+
+
+class ReviewStart(TypedDict):
+    review_started_at: datetime
+
+
+def with_review_started_at(
+    regions: QuerySet[Region],
+) -> QuerySet[WithAnnotations[Region, ReviewStart]]:
+    """Annotates `review_started_at` on regions in review: their return to it after the latest
+    decision, or their creation."""
+    returned = AuditEvent.objects.filter(
+        region=OuterRef("pk"),
+        action__in=RETURNS_TO_REVIEW,
+        created_at__gt=OuterRef("reviewed_at"),
+    ).order_by("created_at")
+    return with_review_outcome(regions).annotate(
+        review_started_at=Coalesce(Subquery(returned.values("created_at")[:1]), "created_at")
     )
 
 

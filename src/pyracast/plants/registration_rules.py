@@ -42,7 +42,10 @@ from pyracast.plants.regime import (
 DEFAULT_ROOF_TILT = 10.0
 DEFAULT_GAMMA_PDC = OPEN_BLEND_V2_TRACKER.gamma_pdc
 SHARE_HALF = Decimal("0.500000")
-HIGH_DC_WARNING_MW = 1000.0
+HIGH_DC_MW: Mapping[str, float] = {
+    LicenceKind.LICENSED: 1000.0,
+    LicenceKind.UNLICENSED: 25.0,
+}
 
 CHOOSE_ONE = _("Choose one.")
 WRITE_ONE_SENTENCE = _("Write one sentence.")
@@ -111,7 +114,7 @@ class RegistrationNotKnown(models.TextChoices):
 
 
 class RegistrationWarning(models.TextChoices):
-    DC_CAPACITY_HIGH = "dc_capacity_high", _("Panel power is over 1,000 MWp.")
+    DC_CAPACITY_HIGH = "dc_capacity_high", _("Panel power is very high for this licence.")
     EXPORT_LIMIT_ABOVE_PANELS = (
         "export_limit_above_panels",
         _("The power in the licence or connection agreement is above the panel power."),
@@ -613,7 +616,7 @@ def build_registration(
         not_known.append(RegistrationNotKnown.MARKET_CODE)
 
     warnings: list[RegistrationWarning] = []
-    if dc_mw > HIGH_DC_WARNING_MW:
+    if dc_mw > HIGH_DC_MW[licence_kind]:
         warnings.append(RegistrationWarning.DC_CAPACITY_HIGH)
     if permitted_mw is not None and permitted_mw > dc_mw:
         warnings.append(RegistrationWarning.EXPORT_LIMIT_ABOVE_PANELS)
