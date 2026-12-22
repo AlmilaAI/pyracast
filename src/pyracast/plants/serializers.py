@@ -95,6 +95,7 @@ from pyracast.plants.parameters import (
 from pyracast.plants.plan_comparison import (
     COMPARISON_SIDES,
     PLAN_COMPARISON_STATES,
+    PLAN_MATCH_KINDS,
 )
 from pyracast.plants.production_changes import PRODUCTION_BATCH_LIMIT
 from pyracast.plants.regime_api import (
@@ -886,6 +887,11 @@ class ForecastDayBasisOutput(ForecastBasisOutput):
     )
 
 
+class PlanForecastMatchOutput(serializers.Serializer[dict[str, Any]]):
+    kind = serializers.ChoiceField(choices=PLAN_MATCH_KINDS)
+    forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
+
+
 class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     date = serializers.DateField()
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
@@ -895,9 +901,11 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     compared_intervals = serializers.IntegerField()
     forecast_error_total_mwh = serializers.FloatField(allow_null=True)
     forecast_error_average_mwh = serializers.FloatField(allow_null=True)
+    forecast_error_share = serializers.FloatField(allow_null=True)
     plan_error_total_mwh = serializers.FloatField(allow_null=True)
     plan_error_average_mwh = serializers.FloatField(allow_null=True)
     lower_error = serializers.ChoiceField(choices=COMPARISON_SIDES, allow_null=True)
+    plan_matches_forecast = PlanForecastMatchOutput(allow_null=True)
     hours = PerformanceHour(many=True)
 
 
@@ -921,6 +929,7 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
     all_provisional = serializers.BooleanField()
     forecast_error_total_mwh = serializers.FloatField(allow_null=True)
     forecast_error_average_mwh = serializers.FloatField(allow_null=True)
+    forecast_error_share = serializers.FloatField(allow_null=True)
     plan_error_total_mwh = serializers.FloatField(allow_null=True)
     plan_error_average_mwh = serializers.FloatField(allow_null=True)
     lower_error = serializers.ChoiceField(choices=COMPARISON_SIDES, allow_null=True)

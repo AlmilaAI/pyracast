@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -25,17 +26,20 @@ from pyracast.epias import (
     OfficialKgupDay,
     OfficialKgupHour,
 )
+from pyracast.forecasts.selection import ForecastOption
 from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleHour,
     OfficialScheduleJob,
     OfficialScheduleMapping,
+    OfficialScheduleUnit,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedules import (
     collect_official_schedule,
     discover_official_schedule_mapping,
     official_schedule_hours,
+    production_plant_code,
 )
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import (
@@ -44,10 +48,17 @@ from pyracast.orchestration.kinds import (
     register_actors,
 )
 from pyracast.plants.api import OFFICIAL_PLAN_READ
-from pyracast.plants.models import MeasurementBasis, ProductionObservation
+from pyracast.plants.models import MeasurementBasis, MethodIssueVersion, ProductionObservation
 from pyracast.plants.performance import plant_production_comparison
-from pyracast.plants.plan_comparison import lower_error_hour, lower_error_summary, rounded_decimal
+from pyracast.plants.plan_comparison import (
+    lower_error_hour,
+    lower_error_summary,
+    match_plan_to_forecast,
+    rounded_decimal,
+)
+from pyracast.plants.plan_source import plan_submission_deadline
 from tests.support.domain import NOW
+from tests.support.market_prices import leave_out_prices
 from tests.support.metering import connect
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.official_schedule import single_page_kgup_day
@@ -138,6 +149,7 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     series_reads: SeriesReads,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    leave_out_prices(monkeypatch)
     read = series_reads
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     provider = _SolarScheduleProvider()
@@ -265,9 +277,11 @@ def test_plan_results_only_carry_slim_customer_fields_and_ignore_company_plans(
         "compared_intervals",
         "forecast_error_total_mwh",
         "forecast_error_average_mwh",
+        "forecast_error_share",
         "plan_error_total_mwh",
         "plan_error_average_mwh",
         "lower_error",
+        "plan_matches_forecast",
         "hours",
     }
 
@@ -666,3 +680,239 @@ def test_paired_overflow_keeps_average_finite_and_handles_unrepresentable_total(
     assert answer["lower_error"] == "plan"
     assert [day["forecast_error_total_mwh"] for day in answer["days"]] == [1e308, 1e308]
     assert all(day["lower_error"] == "plan" for day in answer["days"])
+
+
+@pytest.mark.parametrize(
+    ("forecast_by_hour", "plan_by_hour"),
+    [
+        (
+            {10: 10.4, 11: 11.5, 12: 12.49, 13: 13.5, 14: 0.4},
+            {
+                10: Decimal("10"),
+                11: Decimal("12"),
+                12: Decimal("12"),
+                13: Decimal("14"),
+                14: Decimal("0"),
+            },
+        ),
+        (
+            {10: 10.14, 11: 11.25, 12: 12.34, 13: 13.45, 14: 0.04},
+            {
+                10: Decimal("10.1"),
+                11: Decimal("11.3"),
+                12: Decimal("12.3"),
+                13: Decimal("13.5"),
+                14: Decimal("0.0"),
+            },
+        ),
+        (
+            {10: 10.124, 11: 11.235, 12: 12.344, 13: 13.455, 14: 0.004},
+            {
+                10: Decimal("10.12"),
+                11: Decimal("11.24"),
+                12: Decimal("12.34"),
+                13: Decimal("13.46"),
+                14: Decimal("0.00"),
+            },
+        ),
+    ],
+)
+def test_plan_matching_compared_forecast_at_plan_decimals_suppresses_highlights(
+    series_reads: SeriesReads,
+    forecast_by_hour: dict[int, float],
+    plan_by_hour: dict[int, Decimal],
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    read.meter(-1, 0, by_hour={h: 10.0 for h in forecast_by_hour})
+    read.issue(
+        -1,
+        issued_at=datetime.combine(local_day(-2), time(9, 50), MARKET_ZONE),
+        power_mw=0,
+        by_hour=forecast_by_hour,
+    )
+    official_day(read, mapping, -1, energy=plan_by_hour)
+
+    answer = read.read(
+        "performance", start_date=local_day(-1).isoformat(), end_date=local_day(-1).isoformat()
+    )
+    assert answer["plan_state"] == "paired"
+    assert answer["forecast_error_share"] is None
+    assert answer["lower_error"] is None
+    [day] = answer["days"]
+    assert day["forecast_error_share"] is None
+    assert day["plan_matches_forecast"] == {"kind": "compared", "forecast_time": None}
+    assert day["lower_error"] is None
+    assert all(hour["lower_error"] is None for hour in day["hours"])
+    # Both columns keep their values even where the last decimal differs.
+    h11 = next(
+        h
+        for h in day["hours"]
+        if datetime.fromisoformat(h["start"]).astimezone(MARKET_ZONE).hour == 11
+    )
+    assert h11["forecast_energy_mwh"] == pytest.approx(forecast_by_hour[11])
+    assert h11["planned_energy_mwh"] == pytest.approx(float(plan_by_hour[11]))
+
+
+def test_plan_match_rejects_one_hour_difference_too_few_positive_hours_and_equal_error_ties(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+
+    # Day -3: 4+ positive hours match except 1 hour differs -> not the same.
+    read.meter(-3, 0, by_hour={10: 10, 11: 10, 12: 10, 13: 10, 14: 10})
+    read.issue(
+        -3,
+        issued_at=datetime.combine(local_day(-4), time(9, 50), MARKET_ZONE),
+        power_mw=0,
+        by_hour={10: 11, 11: 12, 12: 13, 13: 14, 14: 15},
+    )
+    official_day(
+        read,
+        mapping,
+        -3,
+        energy={
+            10: Decimal("11"),
+            11: Decimal("12"),
+            12: Decimal("13"),
+            13: Decimal("14"),
+            14: Decimal("16"),
+        },
+    )
+
+    # Day -2: only 3 positive plan hours (all match) -> too few positive hours.
+    read.meter(-2, 0, by_hour={10: 10, 11: 10, 12: 10})
+    read.issue(
+        -2,
+        issued_at=datetime.combine(local_day(-3), time(9, 50), MARKET_ZONE),
+        power_mw=0,
+        by_hour={10: 11, 11: 12, 12: 13},
+    )
+    official_day(
+        read,
+        mapping,
+        -2,
+        energy={10: Decimal("11"), 11: Decimal("12"), 12: Decimal("13")},
+    )
+
+    # Day -1: equal absolute error from different values (actual 10, forecast 12, plan 8): tie only.
+    read.meter(-1, 0, by_hour={10: 10, 11: 10, 12: 10, 13: 10})
+    read.issue(
+        -1,
+        issued_at=datetime.combine(local_day(-2), time(9, 50), MARKET_ZONE),
+        power_mw=0,
+        by_hour={10: 12, 11: 12, 12: 12, 13: 12},
+    )
+    official_day(
+        read,
+        mapping,
+        -1,
+        energy={10: Decimal("8"), 11: Decimal("8"), 12: Decimal("8"), 13: Decimal("8")},
+    )
+
+    answer = read.read(
+        "performance", start_date=local_day(-3).isoformat(), end_date=local_day(-1).isoformat()
+    )
+    day_diff, day_three, day_tie = answer["days"]
+    assert day_diff["plan_matches_forecast"] is None
+    assert day_diff["lower_error"] == "forecast"
+    assert day_three["plan_matches_forecast"] is None
+    assert day_tie["plan_matches_forecast"] is None
+    assert day_tie["lower_error"] is None
+
+
+def test_plan_matches_newest_other_pre_1530_forecast_version_and_leaves_no_plan_days_null(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    mapping = OfficialScheduleMapping.objects.create(
+        plant=read.plant,
+        starts_on=local_day(-1),
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        plant_eic=production_plant_code(read.plant.pk),
+    )
+    OfficialScheduleUnit.objects.create(
+        mapping=mapping,
+        organization_id=17,
+        uevcb_id=29,
+        uevcb_eic="40W0123456789ABC",
+    )
+
+    read.meter(-2, 10.0)
+    read.issue(
+        -2, issued_at=datetime.combine(local_day(-3), time(9, 50), MARKET_ZONE), power_mw=12.0
+    )
+
+    # Day -1: Automatic picks 12:50 (closest to actual 15), while plan equals 09:50's pre-15:30
+    # version (even though 09:50 later got a post-15:30 version) and 08:50 also matches.
+    deadline = plan_submission_deadline(local_day(-1))
+    read.meter(-1, 15.0)
+    slot_0850 = datetime.combine(local_day(-2), time(8, 50), MARKET_ZONE)
+    slot_0950 = datetime.combine(local_day(-2), time(9, 50), MARKET_ZONE)
+    slot_1250 = datetime.combine(local_day(-2), time(12, 50), MARKET_ZONE)
+    read.issue(-1, slot_at=slot_0850, issued_at=slot_0850, power_mw=11.0)
+    issue_0950 = read.issue(-1, slot_at=slot_0950, issued_at=slot_0950, power_mw=9.0)
+    assert issue_0950.payloads is not None
+    for number, energy, committed_at in (
+        (1, 11.0, deadline - timedelta(minutes=30)),
+        (2, 20.0, deadline + timedelta(hours=1)),
+    ):
+        payloads = deepcopy(issue_0950.payloads)
+        for row in payloads["60"]["intervals"]:
+            row.update(energy_mwh=energy, partial_energy_mwh=energy, mean_power_mw=energy)
+        MethodIssueVersion.objects.create(
+            issue=issue_0950,
+            plant=read.plant,
+            capacity=issue_0950.capacity,
+            version_number=number,
+            call_fingerprint=str(number) * 64,
+            day_fingerprint=str(number) * 64,
+            incident_revision_ids=[],
+            reason="outage_record",
+            calculated_at=committed_at,
+            committed_at=committed_at,
+            inputs=issue_0950.inputs,
+            diagnostics=issue_0950.diagnostics,
+            payloads=payloads,
+            steps=issue_0950.steps,
+            stages=issue_0950.stages,
+        )
+    read.issue(-1, slot_at=slot_1250, issued_at=slot_1250, power_mw=14.0)
+    official_day(read, mapping, -1, energy={h: Decimal("11.0") for h in range(7, 18)})
+
+    answer = read.read(
+        "performance", start_date=local_day(-2).isoformat(), end_date=local_day(-1).isoformat()
+    )
+    day_no_plan, day_paired = answer["days"]
+    assert answer["plan_state"] == "paired"
+    assert answer["forecast_error_share"] is None
+    assert day_no_plan["plan_state"] == "none"
+    assert day_no_plan["plan_matches_forecast"] is None
+    assert day_no_plan["forecast_error_share"] == pytest.approx(0.2)
+    assert day_paired["plan_state"] == "paired"
+    assert day_paired["plan_matches_forecast"] == {"kind": "other", "forecast_time": "09:50"}
+    assert day_paired["lower_error"] == "forecast"
+
+
+@pytest.mark.parametrize(
+    ("planned", "forecast_hours"),
+    [(Decimal("10.123"), 3), (Decimal("10.1234"), 4)],
+    ids=["an hour without a forecast", "a fourth decimal"],
+)
+def test_plan_is_not_the_same_as_an_incomplete_or_coarser_forecast(
+    planned: Decimal, forecast_hours: int
+) -> None:
+    keys = [(NOW + index * HOUR, NOW + (index + 1) * HOUR) for index in range(4)]
+    earlier = ForecastOption(
+        2,
+        NOW,
+        day_ahead=True,
+        intervals=dict.fromkeys(keys[:forecast_hours], planned),
+        slot_at=NOW,
+    )
+    plan = dict.fromkeys(keys, planned)
+    assert (
+        match_plan_to_forecast(plan, dict.fromkeys(keys, Decimal(9)), (earlier,), MARKET_ZONE)
+        is None
+    )

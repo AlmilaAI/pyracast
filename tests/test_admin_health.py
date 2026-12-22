@@ -25,6 +25,7 @@ COUNTERS = [
     ("paused_market_incidents", "review", "market"),
     ("overdue_market_acquisitions", "delay", "market"),
     ("interrupted_market_acquisitions", "action", "market"),
+    ("missing_market_prices", "action", "market"),
     ("official_schedule_incidents", "action", "official_schedules"),
     ("stopped_official_schedule_incidents", "review", "official_schedules"),
     ("official_schedule_capacity_refused", "action", "plants"),

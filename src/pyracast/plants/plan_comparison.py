@@ -1,20 +1,87 @@
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, localcontext
 from typing import Literal, get_args
+from zoneinfo import ZoneInfo
 
 from pyracast.energy import ENERGY_ROUNDING
 from pyracast.epias import TIMEZONE as MARKET_ZONE
+from pyracast.forecasts.selection import (
+    ForecastOption,
+    IntervalEnergies,
+    IntervalKey,
+    update_time,
+)
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.plan_source import OfficialPlanRead, compatible_plan_hours_by_day
 
 type ComparisonSide = Literal["forecast", "plan"]
 type PlanComparisonState = Literal["none", "paired", "missing", "late"]
+type PlanMatchKind = Literal["compared", "other"]
 COMPARISON_SIDES: tuple[str, ...] = get_args(ComparisonSide.__value__)
 PLAN_COMPARISON_STATES: tuple[str, ...] = get_args(PlanComparisonState.__value__)
+PLAN_MATCH_KINDS: tuple[str, ...] = get_args(PlanMatchKind.__value__)
 
-
+MIN_POSITIVE_PLAN_HOURS = 4
+MAX_PLAN_DECIMALS = 3
+SHARE_QUANTUM = Decimal("0.001")
 _LARGE_DECIMAL = Decimal("1e15")
+
+
+@dataclass(frozen=True, slots=True)
+class PlanForecastMatch:
+    kind: PlanMatchKind
+    forecast_time: str | None = None
+
+
+def error_share(error_total: Decimal | None, actual_total: Decimal) -> Decimal | None:
+    if error_total is None or actual_total <= 0:
+        return None
+    return error_total / actual_total
+
+
+def _decimal_places(value: Decimal) -> int:
+    exponent = value.normalize().as_tuple().exponent
+    if not isinstance(exponent, int) or exponent >= 0:
+        return 0
+    return min(-exponent, MAX_PLAN_DECIMALS)
+
+
+def _plan_equals_forecast(
+    plan: IntervalEnergies,
+    forecast: Mapping[IntervalKey, Decimal | None],
+    *,
+    quantum: Decimal,
+) -> bool:
+    return all(
+        (energy := forecast.get(key)) is not None
+        and rounded_decimal(energy, quantum=quantum) == planned
+        for key, planned in plan.items()
+    )
+
+
+def match_plan_to_forecast(
+    compared_plan: IntervalEnergies,
+    compared_forecast: Mapping[IntervalKey, Decimal | None],
+    newest_first: Iterable[ForecastOption],
+    zone: ZoneInfo,
+) -> PlanForecastMatch | None:
+    if sum(planned > 0 for planned in compared_plan.values()) < MIN_POSITIVE_PLAN_HOURS:
+        return None
+    quantum = Decimal(1).scaleb(-max(_decimal_places(value) for value in compared_plan.values()))
+    if _plan_equals_forecast(compared_plan, compared_forecast, quantum=quantum):
+        return PlanForecastMatch("compared")
+    for option in newest_first:
+        clock = update_time(option, zone)
+        if (
+            clock is not None
+            and option.intervals is not None
+            and _plan_equals_forecast(compared_plan, option.intervals, quantum=quantum)
+        ):
+            return PlanForecastMatch("other", clock.isoformat(timespec="minutes"))
+    return None
 
 
 def rounded_decimal(value: Decimal, *, quantum: Decimal) -> Decimal:

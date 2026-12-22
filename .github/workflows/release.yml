@@ -72,7 +72,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const { describeRun, attemptJobs, runArtifacts } = require('./.github/scripts/run_facts.cjs');
+            const { runFacts } = require('./.github/scripts/run_facts.cjs');
             const repository = context.repo;
             const { data: workflow } = await github.rest.actions.getWorkflow({
               ...repository, workflow_id: 'ci.yml',
@@ -95,19 +95,9 @@ jobs:
               run = data.workflow_runs.find(candidate =>
                 ['push', 'workflow_dispatch'].includes(candidate.event) && candidate.conclusion === 'success') ?? null;
             }
-            let jobs = [];
-            let artifacts = [];
-            const earlierAttempts = [];
-            if (run) {
-              jobs = await attemptJobs(github, repository, run);
-              artifacts = await runArtifacts(github, repository, run);
-              for (let attempt = 1; attempt < run.run_attempt; attempt += 1) {
-                const { data } = await github.rest.actions.getWorkflowRunAttempt({
-                  ...repository, run_id: run.id, attempt_number: attempt,
-                });
-                earlierAttempts.push({ attempt, run_started_at: data.run_started_at });
-              }
-            }
+            const judged = run
+              ? await runFacts(github, repository, run)
+              : { run: null, jobs: [], artifacts: [], earlier_attempts: [] };
             // Unreadable deployments leave the release to deploy.
             let deployments = null;
             try {
@@ -131,10 +121,7 @@ jobs:
               main_sha: main.commit.sha,
               repository: `${repository.owner}/${repository.repo}`,
               workflow_id: workflow.id,
-              run: run && describeRun(run),
-              jobs,
-              artifacts,
-              earlier_attempts: earlierAttempts,
+              ...judged,
               deployments,
             };
             fs.writeFileSync(`${process.env.RUNNER_TEMP}/release-facts.json`, JSON.stringify(facts));
