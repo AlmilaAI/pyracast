@@ -20,17 +20,15 @@
   same-kind answers, then real-time or gap; identical rereads never restore them).
 - Corrections show originals' intervals, values, sources and provisional status (plus quality in the
   API); snapshot IDs, acquisition/availability times, payloads and digests stay private.
-- Production, calibration, outage detection and new forecasts share v4 policy; replay keeps pinned
-  publications and recorded policies (v2/v3).
+- All readers share v4 policy; replay keeps pinned publications and recorded policies (v2/v3).
 
 ## Entering and correcting values
 
 - Saves append actor-named revisions; removals append reversions revealing pre-meter entries, meter
   readings or gaps. Basis or run changes block writes and invalidate proposals
   ([change-requests.md](change-requests.md)).
-- Changes name the current revision and removals name `expected_revert_token`; stale revisions,
-  changed outcomes or mixed applied/new batches fail while applied batches replay. Mean power above
-  ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
+- Changes name the current revision and removals name `expected_revert_token`; stale or mixed
+  batches fail while applied batches replay. Mean power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
   on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
   (1 Wh, half away from zero; `-0` → `0`). Editors prefill at least `hourly_decimals` up to storage
@@ -46,20 +44,21 @@
 
 ## File imports
 
-- Workspace admins upload one CSV or `.xlsx` per plant (read whole); support reviews and downloads
-  refused rows during a visit, or uploads/changes when editing is granted.
+- Workspace admins upload one CSV or `.xlsx` per plant; support reviews during a visit, or uploads
+  when editing is granted.
 - Times are plant-local (offsets distinguish repeated hours); midnight-ending intervals belong to the
   prior day. Semicolon CSV and Excel text accept commas and unambiguous points (`0.250`), refusing
-  `12.345`. Numeric Excel cells use shortest double text; CSV/text keep written decimals. Energy or
-  mean power converts to `numeric(15,6)` MWh.
+  `12.345`. Energy or mean power converts to `numeric(15,6)` MWh.
 - Only a unique capacity match preselects; low-output columns keep their unit; single time columns
   need a start/end choice. Conflicting meter points stop import; EN/TR exports keep status and source;
   mixed statuses fail.
 - Each day uses dated capacity (zero export ceiling stops export imports) and refuses well-covered
-  solar days shifted by ≥1 hour. For panels, valid night readings and daytime negatives within 0.5% of
-  ceiling zero; frozen daylight readings become invalid, allowing for clipping. One held below 0.5% of
-  AC capacity is a standing plant (`standing.py`) and stays valid, unless it lasts a night with
-  over two daylight hours each side (stopped logger).
+  solar days shifted by ≥1 hour. For panels, night readings and daytime negatives within 0.5% of ceiling
+  become zero.
+- `reading_checks.py` marks readings above 110% of the ceiling, lone spikes and frozen daylight values
+  invalid; the review names each kind with its days, and days without production, which stay valid. A
+  value held below 0.5% of AC capacity is a standing plant unless it spans a night (stopped logger).
+  `check_stored_readings` counts earlier uploads by the same rule; `--apply` marks them.
 - Confirmation names the review version. Each day group rechecks configuration, code run, capacity,
   readings and hidden protected rows under the coverage rule; mismatches stop (`revisions_changed`).
   Progress survives requeues; stopping keeps saved days.
@@ -74,7 +73,6 @@
 - The browser writes value `.xlsx` files (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
   Production cells keep storage scale (3 kWh or 6 MWh decimals, half away from zero) and show
   `hourly_decimals`; files with one interval length upload back unchanged. Gaps are skipped.
-- Times are plant-clock date cells; around a clock change their number format names the offset, which
-  the upload reads.
+- Times are plant-clock date cells; around a clock change their number format names the offset.
 - Omit provenance, internal ids and Solcast data.
-- The server writes the refused-rows `.xlsx`: translated headings and reasons, no internal codes.
+- The server writes the refused-rows `.xlsx` with translated reasons.

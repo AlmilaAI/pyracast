@@ -77,7 +77,7 @@ PLAUSIBLE_CAPACITY_FACTOR = 1.25
 
 type ProductionUnit = Literal["MWh", "kWh"]
 type ProductionAction = Literal["set", "revert"]
-type ProductionOrigin = Literal["editor", "change_request"]
+type ProductionOrigin = Literal["editor", "change_request", "reading_check"]
 
 
 @dataclass(frozen=True)
