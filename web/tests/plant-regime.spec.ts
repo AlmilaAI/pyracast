@@ -3446,3 +3446,95 @@ test("Turkish period labels and the balance group overlap warning use approved c
         ),
     ).toBeVisible();
 });
+
+for (const [way, choose] of [
+    [
+        "arrow keys from Aggregator to Other",
+        async (page: Page) => {
+            await page
+                .getByRole("radio", { name: "Aggregator", exact: true })
+                .check();
+            await page.keyboard.press("ArrowDown");
+            await page.keyboard.press("ArrowDown");
+            await expect(
+                page.getByRole("radio", { name: "Other", exact: true }),
+            ).toBeChecked();
+            await page.keyboard.press("ArrowUp");
+            await page.keyboard.press("ArrowUp");
+        },
+    ],
+    [
+        "a mistaken click",
+        async (page: Page) => {
+            await page
+                .getByRole("radio", { name: "Nobody — all used on site" })
+                .check();
+            await page
+                .getByRole("radio", { name: "Aggregator", exact: true })
+                .check();
+        },
+    ],
+] as const)
+    test(`passing over Nobody by ${way} leaves the consumer answer not known`, async ({
+        page,
+    }) => {
+        await page.clock.setFixedTime(new Date("2026-08-01T09:00:00Z"));
+        const state = await setupWorkspace(page, {
+            regime: {
+                revision: 1,
+                rows: [
+                    {
+                        ...unlicensedRow,
+                        first_day: "2026-01-01",
+                        feeds_consumer_at_connection_point: null,
+                        consumption_sites: [],
+                    },
+                ],
+            },
+        });
+        const posted: Record<string, unknown>[] = [];
+        await page.route("**/plants/21/regime/", (route) => {
+            posted.push(route.request().postDataJSON());
+            return route.fulfill({ json: state.getPlant() });
+        });
+        await page.goto(SALES_URL);
+        await page.getByRole("button", { name: "Add dated change" }).click();
+        await expect(
+            page.getByRole("radio", { name: "Not known", exact: true }),
+        ).toBeChecked();
+        await choose(page);
+        await expect(
+            page.getByRole("radio", { name: "Aggregator", exact: true }),
+        ).toBeChecked();
+        await page
+            .getByRole("button", { name: "Save licence and sales" })
+            .click();
+        await expect.poll(() => posted).toHaveLength(1);
+        expect(posted[0]).toMatchObject({ seller: "aggregator" });
+        expect(
+            posted[0]!.feeds_consumer_at_connection_point ?? null,
+        ).toBeNull();
+    });
+
+test("typing the first day of a dated change keeps the seller already chosen", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-08-01T09:00:00Z"));
+    await setupWorkspace(page, {
+        regime: { revision: 1, rows: [licensedRow] },
+    });
+    await page.goto(SALES_URL);
+    await page.getByRole("button", { name: "Add dated change" }).click();
+    await page.getByRole("radio", { name: "Other", exact: true }).check();
+    await page.locator('input[name="seller_other"]').fill("Local buyer");
+    const day = page.getByLabel("Applies from");
+    await day.focus();
+    await page.keyboard.type("01012027");
+    await expect(day).toHaveValue("2027-01-01");
+    await expect(
+        page.getByRole("radio", { name: "Other", exact: true }),
+    ).toBeChecked();
+    await expect(page.locator('input[name="seller_other"]')).toHaveValue(
+        "Local buyer",
+    );
+});
