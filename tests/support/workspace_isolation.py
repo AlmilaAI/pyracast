@@ -2563,9 +2563,8 @@ def point_evidence() -> dict[str, list[tuple[Any, ...]]]:
 
 
 def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[object, ...]]:
-    from pyracast.openmeteo import fetch, satellite
+    from pyracast.openmeteo import fetch
     from pyracast.openmeteo.client import HOSTS, open_client
-    from tests.support.satellite import satellite_provider
 
     calls: list[tuple[object, ...]] = []
 
@@ -2622,6 +2621,14 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
             transport if transport is not None else httpx.MockTransport(answer), **hooks
         ),
     )
+    return calls
+
+
+def _serve_satellites(patch: pytest.MonkeyPatch) -> None:
+    from pyracast.openmeteo import satellite
+    from pyracast.openmeteo.client import open_client
+    from tests.support.satellite import satellite_provider
+
     satellite_transport = satellite_provider(
         lambda _variable, stamp: _sun(stamp - timedelta(hours=1)) * 820
     )
@@ -2632,7 +2639,6 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
             transport if transport is not None else satellite_transport, **hooks
         ),
     )
-    return calls
 
 
 @dataclass
@@ -2657,6 +2663,7 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     def now() -> datetime:
         return clock.now
 
+    _serve_satellites(patch)
     # Model defaults retain the original callable even after the module's clock changes.
     for model in apps.get_models():
         for column in model._meta.concrete_fields:
