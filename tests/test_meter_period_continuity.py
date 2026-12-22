@@ -2567,6 +2567,35 @@ def test_a_forecast_learns_from_stored_hours_while_a_cut_connection_holds_its_co
     assert select_measurements(config, start, end, cut) == ([], [])
 
 
+def test_a_past_forecast_reads_the_meter_as_held_or_removed_at_its_own_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.plants.measurements import meter_configurations_at, pre_exclusion_meter_evidence
+    from tests.support.meter_periods import remove
+
+    system, plant = unconnected(monkeypatch)
+    linked = attach(monkeypatch, plant, system.admin, NOW, Meter(11, 21))
+    start, end = local_day_bounds(SNAPSHOT_DAY, configuration_of_plant(linked.plant).timezone)
+    job = EpiasCollectionJob.objects.get(
+        connection=linked, source_kind=REALTIME, target_date=SNAPSHOT_DAY
+    )
+    reading = snapshot_of(job, SNAPSHOT_DAY, NOW, readings=hourly_readings(["2"]))
+    held, removed = NOW + 2 * HOUR, NOW + 4 * HOUR
+
+    def learned(cutoff: datetime) -> set[int]:
+        evidence = pre_exclusion_meter_evidence(
+            meter_configurations_at(plant, cutoff), start, end, cutoff
+        )
+        return evidence.snapshot_ids | evidence.unpublished_ids
+
+    detach(monkeypatch, plant, system.admin, NOW + HOUR)
+    remove(monkeypatch, plant, system.admin, NOW + 3 * HOUR)
+    assert (learned(held), learned(removed)) == ({reading.pk}, set())
+
+    attach(monkeypatch, plant, system.admin, NOW + 5 * HOUR, Meter(12, 22, OTHER_CODE))
+    assert (learned(held), learned(removed)) == ({reading.pk}, set())
+
+
 def test_a_snapshot_cannot_borrow_another_jobs_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     from pyracast.plants.measurements import select_measurements
 
