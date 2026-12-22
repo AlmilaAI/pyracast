@@ -48,7 +48,7 @@ class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
     last_date = serializers.DateField()
 
 
-def _impact_checker[T: (PlantIncident, Sequence[PlantIncident])](
+def impact_checker[T: (PlantIncident, Sequence[PlantIncident])](
     impact_of: Callable[[Plant, T, datetime], ForecastUpdateImpact],
     *,
     confirm_large_update: bool,
@@ -342,7 +342,7 @@ class IncidentsView(ScopedView[PlantIncident]):
         row, *_further = operations.create_incidents(
             *scope,
             periods=periods,
-            check_impact=_impact_checker(
+            check_impact=impact_checker(
                 created_incidents_impact, confirm_large_update=confirm, holder=receipts
             ),
             **values,
@@ -370,7 +370,7 @@ class IncidentView(ScopedView[PlantIncident]):
             row = operations.save_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],
-                check_impact=_impact_checker(
+                check_impact=impact_checker(
                     incident_impact_for_write, confirm_large_update=confirm, holder=receipts
                 ),
                 **values,
@@ -395,7 +395,7 @@ class ResolveView(ScopedView[PlantIncident]):
             row = operations.finish_incident(
                 *scope,
                 incident_id=kwargs["incident_id"],
-                check_impact=_impact_checker(
+                check_impact=impact_checker(
                     incident_impact_for_write, confirm_large_update=confirm, holder=receipts
                 ),
                 **values,
@@ -421,7 +421,7 @@ class CancelView(ScopedView[PlantIncident]):
                 *scope,
                 incident_id=kwargs["incident_id"],
                 cancel=True,
-                check_impact=_impact_checker(
+                check_impact=impact_checker(
                     incident_impact_for_write, confirm_large_update=confirm, holder=receipts
                 ),
                 **values,

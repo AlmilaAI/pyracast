@@ -254,6 +254,11 @@ class Plant(models.Model):
     calibration_preparation_due_at = models.DateTimeField(null=True, blank=True)
     # When the plant's open full stop is next compared with its readings, null without one.
     next_stop_check_at = models.DateTimeField(null=True, blank=True)
+    # From which moment to look for stops, and when to look.
+    stops_unjudged_since = models.DateTimeField(null=True, blank=True)
+    stop_judgement_due_at = models.DateTimeField(null=True, blank=True)
+    # The first moment whose readings or capacity no judgement of stops has seen yet.
+    stop_evidence_changed_since = models.DateTimeField(null=True, blank=True)
     forecast_interval_minutes = models.SmallIntegerField(
         default=DEFAULT_FORECAST_INTERVAL_MINUTES,
         db_default=DEFAULT_FORECAST_INTERVAL_MINUTES,
@@ -270,6 +275,11 @@ class Plant(models.Model):
                 fields=("forecast_updates_dirty_since",),
                 condition=Q(forecast_updates_dirty_since__isnull=False),
                 name="plant_update_dirty_idx",
+            ),
+            models.Index(
+                fields=("stop_judgement_due_at",),
+                condition=Q(stop_judgement_due_at__isnull=False),
+                name="plant_stop_judgement_idx",
             ),
         )
         constraints = (
@@ -291,6 +301,11 @@ class Plant(models.Model):
             models.CheckConstraint(
                 condition=Q(forecast_interval_minutes__in=FORECAST_INTERVAL_MINUTES),
                 name="%(class)s_forecast_interval_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(stops_unjudged_since__isnull=True, stop_judgement_due_at__isnull=True)
+                | Q(stops_unjudged_since__isnull=False, stop_judgement_due_at__isnull=False),
+                name="%(class)s_stop_judgement_chk",
             ),
         )
 
@@ -694,6 +709,7 @@ class ProductionImport(models.Model):
                 fields=("id", "plant", "measurement_basis"),
                 name="%(class)s_id_plant_basis_uniq",
             ),
+            models.UniqueConstraint(fields=("id", "plant"), name="%(class)s_id_plant_uniq"),
             models.UniqueConstraint(
                 fields=("plant", "import_key"),
                 name="%(class)s_plant_key_uniq",
@@ -789,6 +805,7 @@ class ProductionImportJob(models.Model):
     file_unit = models.CharField(max_length=8, choices=ProductionImportUnit, blank=True, default="")
     interval_minutes = models.PositiveSmallIntegerField(null=True, blank=True)
     answers = models.JSONField(default=dict)
+    sensors_only = models.BooleanField(default=False, db_default=False)
     review_version = models.PositiveIntegerField(default=1)
     review = models.JSONField(default=dict)
     refused_csv_gz = models.BinaryField(null=True, blank=True)
@@ -862,7 +879,7 @@ class ProductionImportJob(models.Model):
             ),
             models.UniqueConstraint(
                 fields=("plant", "file_sha256"),
-                condition=Q(status=ProductionImportJobStatus.SUCCEEDED),
+                condition=Q(status=ProductionImportJobStatus.SUCCEEDED, sensors_only=False),
                 name="%(class)s_plant_sha_uniq",
             ),
             models.UniqueConstraint(
@@ -938,6 +955,60 @@ class ProductionObservation(models.Model):
 
     def __str__(self) -> str:
         return f"Plant {self.plant_id} from {self.starts_at.isoformat()}"
+
+
+class SensorQuantity(models.TextChoices):
+    LIGHT = "light"
+    PANEL_TEMPERATURE = "panel_temperature"
+
+
+class LightPlane(models.TextChoices):
+    PANEL = "panel"
+    HORIZONTAL = "horizontal"
+    UNKNOWN = "unknown"
+
+
+class SensorMark(models.TextChoices):
+    IMPOSSIBLE = "impossible"
+    FROZEN = "frozen"
+    NIGHT_OFFSET = "night_offset"
+    JUMP = "jump"
+
+
+class PlantSensorReading(models.Model):
+    # The unique constraint leads with the plant, so the key needs no index of its own.
+    plant = models.ForeignKey(Plant, on_delete=models.PROTECT, db_index=False)
+    production_import = models.ForeignKey(
+        ProductionImport, on_delete=models.PROTECT, related_name="sensor_readings"
+    )
+    quantity = models.CharField(max_length=20, choices=SensorQuantity)
+    plane = models.CharField(max_length=10, choices=LightPlane, blank=True, default="")
+    starts_at = models.DateTimeField()
+    interval_minutes = models.PositiveSmallIntegerField()
+    value = models.FloatField(db_comment="Light in W/m²; panel temperature in °C.")
+    mark = models.CharField(max_length=12, choices=SensorMark, blank=True, default="")
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "quantity", "starts_at"),
+                name="%(class)s_plant_quantity_start_uniq",
+            ),
+            models.CheckConstraint(
+                condition=Q(interval_minutes__in=(15, 30, 60)), name="%(class)s_interval_chk"
+            ),
+            choices_check("quantity", SensorQuantity),
+            choices_check("plane", LightPlane, blank=True),
+            choices_check("mark", SensorMark, blank=True),
+            models.CheckConstraint(
+                condition=(Q(quantity=SensorQuantity.LIGHT) & ~Q(plane=""))
+                | (Q(quantity=SensorQuantity.PANEL_TEMPERATURE) & Q(plane="")),
+                name="%(class)s_light_plane_chk",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"{self.quantity} at plant {self.plant_id} from {self.starts_at.isoformat()}"
 
 
 class ProductionPlanSource(models.TextChoices):

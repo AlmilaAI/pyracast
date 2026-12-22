@@ -51,6 +51,7 @@ from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
+from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judgements
 from pyracast.notifications.outbox import requested_mail
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
 from pyracast.orchestration.background import (
@@ -74,6 +75,7 @@ from pyracast.orchestration.kinds import (
     REMINDER,
     RETROSPECTIVE_UNIT,
     REVALIDATION,
+    STOP_JUDGEMENT,
     WEATHER_FEED,
     register_actors,
 )
@@ -239,7 +241,10 @@ def dispatch_epias(
 
 
 def _outages(
-    detector: Actor[[int], None], shadow: Actor[[int], None], now: datetime
+    judge: Actor[[int], None],
+    detector: Actor[[int], None],
+    shadow: Actor[[int], None],
+    now: datetime,
 ) -> PhaseOutcome:
     published = 0
     failure = ""
@@ -250,6 +255,7 @@ def _outages(
         log_failure(logger, "open_stop_checks_failed", error)
         close_old_connections()
     for dispatch, actor in (
+        (dispatch_stop_judgements, judge),
         (dispatch_outage_detection, detector),
         (dispatch_outage_shadow, shadow),
     ):
@@ -328,7 +334,13 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
         ),
         (
             "outage_detection",
-            partial(_outages, actors[OUTAGE_DETECTION.actor], actors[OUTAGE_SHADOW.actor], now),
+            partial(
+                _outages,
+                actors[STOP_JUDGEMENT.actor],
+                actors[OUTAGE_DETECTION.actor],
+                actors[OUTAGE_SHADOW.actor],
+                now,
+            ),
         ),
     )
 

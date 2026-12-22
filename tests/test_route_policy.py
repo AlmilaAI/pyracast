@@ -383,17 +383,17 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     assert schema["components"]["schemas"]["LocationRefusal"]["allOf"][0] == {
         "$ref": "#/components/schemas/Error"
     }
-    assert schema["components"]["schemas"]["IncidentConflict"]["properties"].keys() == {
-        "code",
-        "message",
-        "current",
-        "changed_days",
-        "first_date",
-        "last_date",
-    }
+    for name in ("IncidentConflict", "OutageCandidateConflict"):
+        assert schema["components"]["schemas"][name]["properties"].keys() == {
+            "code",
+            "message",
+            "current",
+            "changed_days",
+            "first_date",
+            "last_date",
+        }
     for name in (
         "MarketParticipantConflict",
-        "OutageCandidateConflict",
         "PlantCodeConflict",
         "PlantConflict",
     ):

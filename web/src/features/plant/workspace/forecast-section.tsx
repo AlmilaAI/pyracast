@@ -19,6 +19,7 @@ import {
     useForecastRead,
     type ForecastQuery,
 } from "./forecast-reading";
+import { StopNotice } from "./stop-notice";
 
 type ChosenUpdate = { date: string; id: number; at: string };
 
@@ -274,6 +275,7 @@ function ForecastWithLosses({
             afterSummary={
                 ask && (
                     <>
+                        <StopNotice scope={scope} timezone={timezone} />
                         {losses.data?.zero_price_hours && (
                             <ZeroPriceLine
                                 zeroPrice={losses.data.zero_price_hours}

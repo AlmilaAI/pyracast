@@ -6473,7 +6473,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/ReviewVersionInput"
+                                "$ref": "#/components/schemas/ImportConfirmInput"
                             }
                         }
                     },
@@ -9766,6 +9766,10 @@
                         "type": "string",
                         "maxLength": 512
                     },
+                    "light_column": {
+                        "type": "string",
+                        "maxLength": 512
+                    },
                     "timestamp_edge": {
                         "$ref": "#/components/schemas/TimestampEdgeEnum"
                     },
@@ -9782,6 +9786,20 @@
                 "enum": ["MWh", "kWh", "kW", "MW"],
                 "type": "string",
                 "description": "* `MWh` - MWh\n* `kWh` - kWh\n* `kW` - kW\n* `MW` - MW"
+            },
+            "ImportConfirmInput": {
+                "type": "object",
+                "properties": {
+                    "review_version": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "sensors_only": {
+                        "type": "boolean",
+                        "default": false
+                    }
+                },
+                "required": ["review_version"]
             },
             "IncidentBeforeOutput": {
                 "type": "object",
@@ -11364,6 +11382,10 @@
                     "expected_revision": {
                         "type": "integer",
                         "minimum": 1
+                    },
+                    "confirm_large_update": {
+                        "type": "boolean",
+                        "default": false
                     }
                 },
                 "required": [
@@ -11385,14 +11407,25 @@
                     },
                     "current": {
                         "$ref": "#/components/schemas/OutageCandidate"
+                    },
+                    "changed_days": {
+                        "type": "integer"
+                    },
+                    "first_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "last_date": {
+                        "type": "string",
+                        "format": "date"
                     }
                 },
-                "required": ["code", "current", "message"]
+                "required": ["code", "message"]
             },
             "OutageCandidateKindEnum": {
-                "enum": ["short_stop", "persistent_derating"],
+                "enum": ["short_stop", "persistent_derating", "full_stop"],
                 "type": "string",
-                "description": "* `short_stop` - Short stop\n* `persistent_derating` - Persistent derating"
+                "description": "* `short_stop` - Short stop\n* `persistent_derating` - Persistent derating\n* `full_stop` - Full stop"
             },
             "OutageCandidateLink": {
                 "type": "object",
@@ -13294,6 +13327,9 @@
                     "has_refused_rows": {
                         "type": "boolean"
                     },
+                    "sensors_only": {
+                        "type": "boolean"
+                    },
                     "duplicate_of_existing": {
                         "type": "boolean"
                     },
@@ -13319,6 +13355,7 @@
                     "progress",
                     "review",
                     "review_version",
+                    "sensors_only",
                     "status",
                     "stop_reason",
                     "timezone"
@@ -15168,16 +15205,6 @@
                     }
                 },
                 "required": ["intervals", "token"]
-            },
-            "ReviewVersionInput": {
-                "type": "object",
-                "properties": {
-                    "review_version": {
-                        "type": "integer",
-                        "minimum": 1
-                    }
-                },
-                "required": ["review_version"]
             },
             "SavedProductionDayOutput": {
                 "type": "object",

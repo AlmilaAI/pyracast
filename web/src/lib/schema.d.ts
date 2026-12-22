@@ -2097,6 +2097,7 @@ export interface components {
         ImportAnswersInput: {
             review_version: number;
             column?: string;
+            light_column?: string;
             timestamp_edge?: components["schemas"]["TimestampEdgeEnum"];
             unit?: components["schemas"]["ImportAnswersInputUnitEnum"];
             measurement_basis?: components["schemas"]["MeasurementBasisEnum"];
@@ -2109,6 +2110,11 @@ export interface components {
          * @enum {string}
          */
         ImportAnswersInputUnitEnum: "MWh" | "kWh" | "kW" | "MW";
+        ImportConfirmInput: {
+            review_version: number;
+            /** @default false */
+            sensors_only?: boolean;
+        };
         IncidentBeforeOutput: {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
@@ -2726,18 +2732,27 @@ export interface components {
             /** Format: double */
             available_dc_mw?: number | null;
             expected_revision: number;
+            /** @default false */
+            confirm_large_update?: boolean;
         };
         OutageCandidateConflict: {
             code: components["schemas"]["ErrorCode"];
             message: string;
-            current: components["schemas"]["OutageCandidate"];
+            current?: components["schemas"]["OutageCandidate"];
+            changed_days?: number;
+            /** Format: date */
+            first_date?: string;
+            /** Format: date */
+            last_date?: string;
         };
         /**
          * @description * `short_stop` - Short stop
          *     * `persistent_derating` - Persistent derating
+         *     * `full_stop` - Full stop
          * @enum {string}
          */
-        OutageCandidateKindEnum: "short_stop" | "persistent_derating";
+        OutageCandidateKindEnum:
+            "short_stop" | "persistent_derating" | "full_stop";
         OutageCandidateLink: {
             expected_revision: number;
             incident_id: number;
@@ -3520,6 +3535,7 @@ export interface components {
                 [key: string]: unknown;
             };
             has_refused_rows: boolean;
+            sensors_only: boolean;
             duplicate_of_existing: boolean;
             /** Format: date-time */
             finished_at: string | null;
@@ -4170,9 +4186,6 @@ export interface components {
         RevertOutcomeOutput: {
             intervals: components["schemas"]["RevertIntervalOutput"][];
             token: string;
-        };
-        ReviewVersionInput: {
-            review_version: number;
         };
         SavedProductionDayOutput: {
             /** Format: date */
@@ -9093,7 +9106,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReviewVersionInput"];
+                "application/json": components["schemas"]["ImportConfirmInput"];
             };
         };
         responses: {

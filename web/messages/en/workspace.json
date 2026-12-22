@@ -484,11 +484,13 @@
         "loading": "Checking for possible outages…",
         "kinds": {
             "short_stop": "Possible short stop",
-            "persistent_derating": "Possible sustained underproduction"
+            "persistent_derating": "Possible sustained underproduction",
+            "full_stop": "The plant produced nothing"
         },
         "recordTitles": {
             "short_stop": "Short stop",
-            "persistent_derating": "Sustained underproduction"
+            "persistent_derating": "Sustained underproduction",
+            "full_stop": "Plant stop"
         },
         "priorities": {
             "red": "High priority",
@@ -503,6 +505,13 @@
         "end": "End",
         "endUnknown": "End undetermined",
         "belowExpected": "Production {percent}% below expected.",
+        "endAtLeast": "At least until",
+        "stopQuestion": "No production was measured in daylight. Was this an outage?",
+        "stillStanding": "Leave the end empty if the plant is still down.",
+        "forecastNotice": "The plant produced nothing from {start}. Was this an outage?",
+        "forecastNoticeEnded": "The plant produced nothing from {start} to {end}. Was this an outage?",
+        "answerInOutages": "Answer in Outages",
+        "viewInOutages": "View in Outages",
         "dataStatus": {
             "missing_production": "We need recent production data to find possible outages."
         },

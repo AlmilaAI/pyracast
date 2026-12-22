@@ -17,7 +17,14 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.failures import BACK_OFF
 from pyracast.background.lease import RELEASED, held, holding, owns, release, take
-from pyracast.epias import TIMEZONE, EpiasCall, EpiasDay, EpiasError, canonical_decimal
+from pyracast.epias import (
+    TIMEZONE,
+    EpiasCall,
+    EpiasDay,
+    EpiasError,
+    canonical_decimal,
+    kgup_day_bounds,
+)
 from pyracast.metering import period_store
 from pyracast.metering.acquisition import expire_requirements, reconcile_completed_requirements
 from pyracast.metering.collection_models import (
@@ -540,7 +547,8 @@ def _write_days(
     if snapshots:
         from pyracast.plants.preparation import readings_changed
 
-        readings_changed(job.plant_id, now)
+        first_day = min(snapshot.target_date for snapshot in snapshots)
+        readings_changed(job.plant_id, kgup_day_bounds(first_day)[0], now)
 
 
 def run_epias_job(

@@ -106,6 +106,16 @@ def test_applying_adds_an_invalid_revision_of_the_same_upload_once(
     assert stored() == after
 
 
+def test_marked_readings_have_their_stops_judged_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = judged_plant(monkeypatch)
+    Plant.objects.filter(pk=plant.pk).update(
+        stops_unjudged_since=None, stop_judgement_due_at=None, stop_evidence_changed_since=None
+    )
+    run(system, plant, "--apply")
+    plant.refresh_from_db()
+    assert plant.stops_unjudged_since == plant.stop_evidence_changed_since == SPIKE
+
+
 def test_a_solar_night_is_left_to_the_readers_that_take_it_as_zero(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

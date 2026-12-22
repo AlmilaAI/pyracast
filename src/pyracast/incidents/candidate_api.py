@@ -8,7 +8,7 @@ from rest_framework.response import Response
 
 from pyracast.api.errors import current_on_conflict
 from pyracast.errors import ErrorCode
-from pyracast.incidents.api import IncidentInput, RevisionInput
+from pyracast.incidents.api import IncidentInput, RevisionInput, impact_checker
 from pyracast.incidents.candidates import (
     ConfirmCandidate,
     LinkCandidate,
@@ -19,12 +19,14 @@ from pyracast.incidents.candidates import (
 )
 from pyracast.incidents.detection_state import DetectionDataStatus, detection_status
 from pyracast.incidents.models import OutageCandidate, OutagePriority, OutageReviewStatus
+from pyracast.method_forecasts.forecast_update_impact import created_incidents_impact
 from pyracast.plants.api import ScopedView
 from pyracast.plants.models import Plant
 
 
 class OutageCandidateConfirm(IncidentInput):
     expected_revision = serializers.IntegerField(min_value=1)
+    confirm_large_update = serializers.BooleanField(default=False)
 
 
 class OutageCandidateLink(RevisionInput):
@@ -66,7 +68,10 @@ class OutageCandidateOutput(serializers.ModelSerializer[OutageCandidate]):
 class OutageCandidateConflict(serializers.Serializer[dict[str, Any]]):
     code = serializers.ChoiceField(choices=ErrorCode.choices)
     message = serializers.CharField()
-    current = OutageCandidateOutput()
+    current = OutageCandidateOutput(required=False)
+    changed_days = serializers.IntegerField(required=False)
+    first_date = serializers.DateField(required=False)
+    last_date = serializers.DateField(required=False)
 
 
 class OutageCandidatePage(serializers.Serializer[dict[str, Any]]):
@@ -149,7 +154,12 @@ class OutageCandidateConfirmView(CandidateReviewView):
         data.is_valid(raise_exception=True)
         values = dict(data.validated_data)
         revision = values.pop("expected_revision")
-        return self.apply(kwargs["candidate_id"], revision, ConfirmCandidate(values))
+        check = impact_checker(
+            created_incidents_impact,
+            confirm_large_update=values.pop("confirm_large_update"),
+            holder=[],
+        )
+        return self.apply(kwargs["candidate_id"], revision, ConfirmCandidate(values, check))
 
 
 class OutageCandidateLinkView(CandidateReviewView):
