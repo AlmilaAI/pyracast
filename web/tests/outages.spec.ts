@@ -159,7 +159,7 @@ async function workspace(
         else if (path.endsWith("/outages/") && method === "GET") {
             const openOnly =
                 new URL(route.request().url()).searchParams.get("scope") ===
-                "open_partial";
+                "open_loss";
             if (openOnly) partialReads++;
             else outageReads++;
             const results =

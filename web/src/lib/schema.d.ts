@@ -2216,6 +2216,7 @@ export interface components {
             readonly starts_at: string;
             /** Format: date-time */
             readonly ends_at: string | null;
+            readonly ended_from_production: boolean;
             /** Format: date */
             readonly expected_return_on: string | null;
             readonly effect: components["schemas"]["OutageEffectEnum"];
@@ -2250,6 +2251,7 @@ export interface components {
             readonly starts_at: string;
             /** Format: date-time */
             readonly ends_at: string | null;
+            readonly ended_from_production: boolean;
             /** Format: date */
             readonly expected_return_on: string | null;
             readonly effect: components["schemas"]["OutageEffectEnum"];
@@ -7573,9 +7575,9 @@ export interface operations {
                 page?: number;
                 /**
                  * @description * `all` - all
-                 *     * `open_partial` - open_partial
+                 *     * `open_loss` - open_loss
                  */
-                scope?: "all" | "open_partial";
+                scope?: "all" | "open_loss";
             };
             header?: never;
             path: {

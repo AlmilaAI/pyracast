@@ -28,7 +28,7 @@ from pyracast.plants.models import (
     ProductionImportStopReason as Reason,
 )
 from pyracast.plants.operations import configuration_is_current
-from pyracast.plants.preparation import request_preparation
+from pyracast.plants.preparation import readings_changed
 from pyracast.plants.production_import_reader import MAX_PRODUCTION_IMPORT_BYTES
 from pyracast.regions.models import Region
 
@@ -107,7 +107,7 @@ def finish(
             },
         )
     if written and reason != Reason.TRASHED:
-        request_preparation([job.plant_id])
+        readings_changed([job.plant_id])
 
 
 def stop_if_changed(job: ProductionImportJob, now: datetime) -> bool:

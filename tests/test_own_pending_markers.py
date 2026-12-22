@@ -397,7 +397,7 @@ def _loss_markers(
     }
 
 
-@pytest.mark.parametrize("scope", ["all", "open_partial"])
+@pytest.mark.parametrize("scope", ["all", "open_loss"])
 def test_pending_returns_belong_to_one_membership_and_plant(
     monkeypatch: pytest.MonkeyPatch, scope: str
 ) -> None:
@@ -428,7 +428,7 @@ def test_pending_returns_belong_to_one_membership_and_plant(
     assert _loss_markers(case, _signed_in(case.proposer), scope) == {loss: (None, None)}
 
 
-@pytest.mark.parametrize("scope", ["all", "open_partial"])
+@pytest.mark.parametrize("scope", ["all", "open_loss"])
 def test_pending_returns_keep_a_fixed_number_of_queries(
     monkeypatch: pytest.MonkeyPatch, scope: str
 ) -> None:
@@ -470,4 +470,4 @@ def test_inactive_or_whole_plant_records_hide_pending_returns(
             ends_at=None if end == "cancel" else local_midnight(case.plant, DAY),
         )
     assert _loss_markers(case, client, "all") == {loss: (earlier.pk, None)}
-    assert _loss_markers(case, client, "open_partial") == {}
+    assert _loss_markers(case, client, "open_loss") == {}

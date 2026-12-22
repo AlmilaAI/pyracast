@@ -44,7 +44,9 @@ def end_expired_sessions(cutoff: datetime, limit: int) -> int:
         .order_by("pk")
         .values_list("pk", flat=True)[:limit]
     )
-    return removed + UserSession.objects.filter(pk__in=orphans).delete()[0]
+    if orphans:
+        removed += UserSession.objects.filter(pk__in=orphans).delete()[0]
+    return removed
 
 
 def _skip_locked[M: Model](rows: QuerySet[M]) -> list[Any]:

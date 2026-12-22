@@ -778,7 +778,7 @@ test("the open-loss prompt loads on demand on Forecast while Outages stays separ
     const scripts = scriptBodies(page);
     let reads = 0;
     await mockPlant(page);
-    await page.route("**/plants/21/outages/?scope=open_partial", (route) => {
+    await page.route("**/plants/21/outages/?scope=open_loss", (route) => {
         reads++;
         return route.fulfill({
             json: {

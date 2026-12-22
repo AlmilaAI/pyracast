@@ -39,7 +39,8 @@ from pyracast.incidents.open_losses import (
     OpenLossQuestionState,
     current_open_loss_state,
     evaluate_open_loss_question,
-    is_open_partial,
+    is_open_loss,
+    is_open_stop,
 )
 from pyracast.plants.capacity import (
     capacity_rows,
@@ -69,6 +70,7 @@ def _snapshot(row: PlantIncident) -> dict[str, object]:
         "notes": row.notes,
         "starts_at": row.starts_at.isoformat(),
         "ends_at": row.ends_at.isoformat() if row.ends_at else None,
+        "ended_from_production": row.ended_from_production,
         "expected_return_on": row.expected_return_on.isoformat()
         if row.expected_return_on
         else None,
@@ -283,7 +285,7 @@ FORECAST_AFFECTING_INCIDENT_FIELDS = (
 )
 
 
-def _write(plant: Plant, row: PlantIncident, actor: User) -> PlantIncident:
+def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantIncident:
     previous = (
         PlantIncident.objects.values_list(*FORECAST_AFFECTING_INCIDENT_FIELDS).get(
             pk=row.pk, plant_id=row.plant_id
@@ -297,11 +299,12 @@ def _write(plant: Plant, row: PlantIncident, actor: User) -> PlantIncident:
     inputs_before = live_detection_inputs(plant.pk) if partial else None
     current_fields = tuple(getattr(row, field) for field in FORECAST_AFFECTING_INCIDENT_FIELDS)
     forecast_changed = previous is None or previous != current_fields
+    now = timezone.now()
+    row.production_check_due_at = now if is_open_stop(row) else None
     row.save()
     revision = IncidentRevision.objects.create(
         incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
     )
-    now = timezone.now()
     if forecast_changed:
         Plant.objects.filter(pk=plant.pk).update(
             forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", now),
@@ -400,6 +403,8 @@ def prepare_incident(
         row.declared_configuration = configuration
         row.revision += 1
         row.updated_by = actor
+        if (values.get("ends_at"), values.get("effect")) != (row.ends_at, row.effect):
+            row.ended_from_production = False
     _validate(values, timezone.now())
     _check_expected_return_on(
         plant,
@@ -466,7 +471,7 @@ def create_incident(
 
 
 def prepare_incident_finish(
-    actor: User,
+    actor: User | None,
     plant: Plant,
     *,
     incident_id: int,
@@ -528,6 +533,15 @@ def finish_incident(
         return _write(plant, row, actor)
 
 
+def end_stop_from_production(plant: Plant, row: PlantIncident, resumed_at: datetime) -> None:
+    """The caller holds the locks a person's own correction takes."""
+    ended = prepare_incident_finish(
+        None, plant, incident_id=row.pk, expected_revision=row.revision, ends_at=resumed_at
+    )
+    ended.ended_from_production = True
+    _write(plant, ended, None)
+
+
 @dataclass(frozen=True, slots=True)
 class RecordedOpenLossAnswer:
     incident: PlantIncident
@@ -555,7 +569,7 @@ def record_open_loss_answer(
         row = PlantIncident.objects.select_for_update().get(pk=incident_id, plant=plant)
         if row.revision != expected_revision:
             raise StaleIncidentError(row)
-        if not is_open_partial(row):
+        if not is_open_loss(row):
             raise DomainError(ErrorCode.INCIDENT_CLOSED)
         now = timezone.now()
         current_revision, state = current_open_loss_state(plant, row, now)

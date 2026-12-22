@@ -14,6 +14,7 @@ from django.utils import timezone
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import ItemsFailedError, isolate
 from pyracast.connections.currency import binding_is_current
+from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.availability import reference_intervals
 from pyracast.plants.calibration_runs import (
@@ -223,6 +224,18 @@ def request_preparation(plant_ids: Iterable[int], now: datetime | None = None) -
         )
     )
     transaction.on_commit(partial(_prepare_after_commit, identifiers, now))
+
+
+def readings_changed(plant_ids: Iterable[int], now: datetime | None = None) -> None:
+    """Record in the caller's transaction that these plants hold new production readings."""
+    identifiers = list(plant_ids)
+    request_preparation(identifiers, now)
+    PlantIncident.objects.filter(
+        plant_id__in=identifiers,
+        effect=OutageEffect.PLANT_STOPPED,
+        ends_at__isnull=True,
+        cancelled_at__isnull=True,
+    ).update(production_check_due_at=now or timezone.now())
 
 
 def incidents_changed(plant_id: int) -> None:

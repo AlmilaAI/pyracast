@@ -4207,12 +4207,12 @@
                         "in": "query",
                         "name": "scope",
                         "schema": {
-                            "enum": ["all", "open_partial"],
+                            "enum": ["all", "open_loss"],
                             "type": "string",
                             "default": "all",
                             "minLength": 1
                         },
-                        "description": "* `all` - all\n* `open_partial` - open_partial"
+                        "description": "* `all` - all\n* `open_loss` - open_loss"
                     },
                     {
                         "in": "path",
@@ -10081,6 +10081,10 @@
                         "readOnly": true,
                         "nullable": true
                     },
+                    "ended_from_production": {
+                        "type": "boolean",
+                        "readOnly": true
+                    },
                     "expected_return_on": {
                         "type": "string",
                         "format": "date",
@@ -10170,6 +10174,7 @@
                     "created_at",
                     "declared_configuration_id",
                     "effect",
+                    "ended_from_production",
                     "ends_at",
                     "expected_return_on",
                     "id",
@@ -10225,6 +10230,10 @@
                         "format": "date-time",
                         "readOnly": true,
                         "nullable": true
+                    },
+                    "ended_from_production": {
+                        "type": "boolean",
+                        "readOnly": true
                     },
                     "expected_return_on": {
                         "type": "string",
@@ -10290,6 +10299,7 @@
                     "created_at",
                     "declared_configuration_id",
                     "effect",
+                    "ended_from_production",
                     "ends_at",
                     "expected_return_on",
                     "id",

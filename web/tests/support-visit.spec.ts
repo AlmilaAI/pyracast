@@ -378,7 +378,7 @@ async function serveWorkspaceScreens(page: Page) {
                                 ? {
                                       ...snapshot.outages,
                                       ...(url.searchParams.get("scope") ===
-                                      "open_partial"
+                                      "open_loss"
                                           ? paged(
                                                 snapshot.outages.results.filter(
                                                     (row) =>

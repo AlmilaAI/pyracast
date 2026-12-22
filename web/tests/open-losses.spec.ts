@@ -179,7 +179,7 @@ async function site(
                             : "server_error",
                 },
             });
-        const scoped = url.searchParams.get("scope") === "open_partial";
+        const scoped = url.searchParams.get("scope") === "open_loss";
         const row = {
             ...panel,
             available_dc_mw: small ? 0.4505 : 122,
@@ -1007,7 +1007,7 @@ test("the forecast stays visible while the open record loads or is refused", asy
         data.failed = status;
         const response = page.waitForResponse(
             (r) =>
-                r.url().includes("/outages/?scope=open_partial") &&
+                r.url().includes("/outages/?scope=open_loss") &&
                 r.status() === status,
         );
         await page.reload();
@@ -2171,7 +2171,7 @@ test("an administrator receipt survives metadata edits and failed refreshes and 
             });
         const scoped =
             new URL(route.request().url()).searchParams.get("scope") ===
-            "open_partial";
+            "open_loss";
         const row = {
             ...panel,
             revision,

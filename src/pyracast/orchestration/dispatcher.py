@@ -23,6 +23,7 @@ from pyracast.background.failures import (
 from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
+from pyracast.incidents.stop_checks import check_open_stops
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import (
     WithdrawalProjectionContext,
@@ -240,6 +241,12 @@ def _outages(
 ) -> PhaseOutcome:
     published = 0
     failure = ""
+    try:
+        check_open_stops(now)
+    except Exception as error:
+        failure = type(error).__name__
+        log_failure(logger, "open_stop_checks_failed", error)
+        close_old_connections()
     for dispatch, actor in (
         (dispatch_outage_detection, detector),
         (dispatch_outage_shadow, shadow),
