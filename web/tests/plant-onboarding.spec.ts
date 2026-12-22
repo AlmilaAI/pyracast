@@ -521,7 +521,7 @@ test("an existing location without a plant offers complete setup", async ({
         return route.fulfill({ json: plant });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /Finish adding the plant/ }).click();
+    await page.getByRole("link", { name: /Finish adding the plant/ }).click();
     await expect(
         page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();

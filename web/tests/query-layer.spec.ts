@@ -197,7 +197,7 @@ test("a portfolio of 101 plants over three pages keeps the request budget while 
     );
     const requests = countApiRequests(page);
     await page.goto("/app/");
-    await expect(page.getByRole("button", { name: /Array 100/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Array 100/ })).toBeVisible();
     await expect(page.locator(".plant-row")).toHaveCount(101);
     expect(siteReads).toBe(3);
     await page.clock.runFor(FIVE_MINUTES);

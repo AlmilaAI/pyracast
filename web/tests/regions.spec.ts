@@ -43,7 +43,7 @@ test("renames a plant without changing its location", async ({ page }) => {
         }),
     ).toBeVisible();
     await page.getByRole("button", { name: "All plants" }).click();
-    await expect(page.getByRole("button", { name: /New name/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /New name/ })).toBeVisible();
 });
 
 test("requests a location change and preserves the current location", async ({

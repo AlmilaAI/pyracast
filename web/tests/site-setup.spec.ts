@@ -421,7 +421,7 @@ test("complete setup asks only for the technical details and shows the location 
     await mockApi(page);
     await sites(page, [location]);
     await page.goto("/app/");
-    await page.getByRole("button", { name: /Finish adding the plant/ }).click();
+    await page.getByRole("link", { name: /Finish adding the plant/ }).click();
     await expect(
         page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
