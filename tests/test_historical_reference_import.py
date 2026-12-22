@@ -31,7 +31,7 @@ from pyracast.forecasts.management.commands import import_historical_reference a
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, HistoricalReferenceImport
 from pyracast.forecasts.trust import PROBLEM_MESSAGES, reference_problems
 from pyracast.irradiance import local_day_bounds
-from pyracast.irradiance.solcast_export import load_json_file
+from pyracast.irradiance.solcast_export import read_trusted_file
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
@@ -553,17 +553,12 @@ def test_a_busy_plant_asks_the_command_to_retry(
         call_command("import_historical_reference", **options)
 
 
-def test_the_export_loader_reads_only_inside_its_trusted_root(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_an_export_is_read_only_inside_its_trusted_root(tmp_path: Path) -> None:
     path = power_file(tmp_path)
-    monkeypatch.chdir(tmp_path)
-    data, digest = load_json_file(path)
-    assert digest == sha256(path.read_bytes()).hexdigest()
-    assert isinstance(data, dict)
-    assert len(data["estimated_actuals"]) == 3
+    suffixes = frozenset({".json"})
+    content = read_trusted_file(path, suffixes=suffixes, trusted_root=tmp_path)
+    assert content == path.read_bytes()
     outside = tmp_path / "safe"
     outside.mkdir()
     with pytest.raises(ValueError, match="trusted directory"):
-        load_json_file(path, trusted_root=outside)
+        read_trusted_file(path, suffixes=suffixes, trusted_root=outside)

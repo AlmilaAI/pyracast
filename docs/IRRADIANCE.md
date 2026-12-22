@@ -73,8 +73,6 @@ and `src/pyracast/plants/`.
 - The improvement margin `pyracast.plants.numerics.MIN_IMPROVEMENT` is an operational rule, not a significance
   test. The production diagnostic's median ratio signals a shortfall; it is no fault diagnosis or capacity
   estimate.
-- `scripts/calibrate_irradiance.py` is research only: no database, queue or network, and no product code reads
-  its output. It never refits on its validation or test days.
 
 ## Sources
 - [Solcast Hobby contract](https://docs.solcast.com.au/docs/section/rooftop-sites-hobbyist),
