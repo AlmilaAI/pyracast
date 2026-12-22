@@ -1,56 +1,50 @@
 # Forecast email
 
-Daily recipients and timing (`src/pyracast/notifications/`).
+Who gets the daily forecast, when, and what it says (`src/pyracast/notifications/`).
 
 ## Settings
-- Only plants approved at their current location can send. Saves bind to schedule revision and member
-  set so stale forms cannot restore removed members. Visible lists require the previewed To and Cc.
-  In `src/pyracast/notifications/addressing.py`, any Bcc choice or conflict means Bcc. Plain ASCII
-  addresses compare by lowercase spelling. Plants over the shared limit skip until the list fits.
-- Settings take effect without backfill. Removing a time cancels its regular slots. Disabling email
-  cancels all open mail. Uncertain sends stay uncertain. Claim and handoff recheck approval, recipients
-  and the [console](platform-console.md) limit. Internal recipients need an active platform administrator
-  account with a unique verified primary address. Checks only narrow recipients.
+- Every plant with forecast email on gets one regular email a day at 09:30 local time
+  (`REGULAR_SEND_TIME` in `send_window.py`), and an updated forecast only when the figures change.
+  Settings hold on or off, recipients and language.
+- Only plants approved at their current location send. A save carries the revision and member set it was
+  opened at, so a stale form cannot restore a removed member. A visible list needs its To and Cc
+  reviewed first. In `addressing.py` any Bcc choice or conflict means Bcc. Plain ASCII addresses
+  compare in lowercase.
+- Turning email on never sends a past slot. Turning it off cancels every open email.
+- Approval, recipients and the [console](platform-console.md) limit are checked again before sending, and
+  can only shorten the list. A plant over the limit skips until its list fits. Internal recipients need an
+  active platform administrator account with a unique verified primary address.
+
+## The daily email
+- A local day gets one regular email. One that could not leave at 09:30 leaves as soon as it can the same
+  day; after local midnight it is recorded as missed.
+- It waits up to 15 minutes for the morning forecast job. When that ends without a forecast, the email
+  carries the saved forecast with a note; without any figures it is a plain notice. Waiting spends no
+  attempt and never requests weather.
+- A refused attempt is tried again for about 90 minutes. A worker that stops before transmission gives
+  the email back. Once transmission starts, an [uncertain send](../ARCHITECTURE.md#background-work) is
+  never repeated.
+- An email that arrives late says when it was due. Slots from before a database restore
+  ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.
 
 ## Updated forecasts
-- After a confirmed regular email for tomorrow, compare tomorrow's figure with the latest confirmed
-  email for that day. Complete forecasts always replace unavailable or incomplete notices; incomplete
-  forecasts never replace sent ones.
-- Against a complete forecast, a change must alter the displayed value by at least 3% daily or over
-  8% in a common complete daylight hour outside stops and unknown effects (exact decimal energies,
-  including from zero, summing four quarters per hour). Adding, changing or removing a full stop or
-  unknown effect overlapping tomorrow independently qualifies, even at night. Ignore cosmetic edits
-  and stop on reversion. Suspended updates never count as overdue during downtime.
-- Allow one replacement per location revision before bids and one from 12:30 before plan submission
-  in Turkish market time (`src/pyracast/plants/plan_source.py`), starting transmission by 12:25 or
-  15:25 inclusive. Wait 15 minutes from the last relevant record change regardless of replay speed,
-  clamped to one minute before cutoff. Later changes cannot create, reopen or redirect a send;
-  reassess at the next deadline.
-- Wait for an eligible regular slot until that last dispatch minute; cancellation or failure releases
-  the update. Covering sends or reversions suspend it until another change. A complete regular email
-  prepared after the change and starting transmission by cutoff settles the gate as covered even when
-  confirmed past cutoff. Serialize handoffs, wait for unresolved sends, block ambiguous replacements,
-  recheck identities before transmission and never refund attempts. Send only to still-authorized
-  original recipients, hiding placement conflicts. Name the replaced email, repeat the full forecast,
-  suffix the workbook with the intended clock and never substitute a plain notice.
-- No update goes out for a gate that came due while the plant was suspended. Lock contention retries
-  next cycle without back-off; other sweep failures retry before last safe dispatch when possible.
-  Closed gates are not re-evaluated once settled or when no row is open.
-- Recovery suppresses windows starting by the restore cutoff. Operators inspect deadlines,
-  predecessors and decisions per plant without resend controls. Customer history omits policy
-  skips and suspended updates. Updates have no late flag. Only genuine misses raise missed-mail alarms.
+- After a confirmed email for tomorrow, the current forecast is compared with the last one sent. A change
+  counts from 3% of the day's total or over 8% of any shared daylight hour. A full stop or unknown effect
+  added, changed or removed for tomorrow counts by itself. A complete forecast always replaces an
+  incomplete one or a notice, never the reverse.
+- At most one update goes out before bids close and one before the plan is due, in Turkish market time
+  (`src/pyracast/plants/plan_source.py`): the last start is 12:25 and 15:25. The hidden `10:15 UTC`
+  forecast never counts as a change.
+- An update waits 15 minutes after the last change, but never past the last minute before its cutoff. If
+  the figures return to what was sent, nothing goes out. A change after the cutoff waits for the next one.
+- An update waits while another email of the plant is being handed over. After an uncertain send no
+  replacement goes out.
+- It goes only to recipients of the email it replaces who may still receive it, names that email, repeats
+  the whole forecast and is never a plain notice. The workbook name carries its clock.
+- Plants suspended when a cutoff came due get none for it. Customer history leaves out updates that were
+  not needed; only a genuine miss raises an alarm. Operators see each decision, without a resend control.
 
-## Sending
-- One delivery per slot stays within the plant-local day. Attempts commit before composition; waiting
-  spends none. Transmission starts before local midnight.
-  [Uncertain sends](../ARCHITECTURE.md#background-work) never repeat. Archive mail and regular slots
-  through the [restore cutoff](host-supervision-and-alerting.md#backups) skip unless transmitting.
-  Deletion cancels waiting mail and senders defer purge. Restore resumes future slots only.
-- Late regular handling allows one fixed wait and notes the due time; lag after waiting for an
-  update never renews grace. Within the preparation window, wait for the morning job and viable
-  [forecast updates](forecast-issuance.md) on selected days, including prepared retries except
-  plain notices, ending before final heartbeat lag and never initiating weather requests.
-  Failed status reads log a fault and drop only that status, never hiding figures.
+## Contents
 - Use Forecast's live issued figures at the current location and basis, committed versions and
   known overlays. Keep names, [display units](plant-details.md#display-units) and half-away-from-zero
   rounding consistent across formats. Show tomorrow first, stopped hours as zero and incomplete hours
@@ -63,7 +57,6 @@ Daily recipients and timing (`src/pyracast/notifications/`).
   Open partial losses prompt a counted-state question with an Outages link and expected return day
   when reached, without titles, notes or station numbers; omit damaged prompts.
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
-  answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`.
-  A pre-transmit rebuild failure rolls back before the transmission marker. Overdue retries and
-  later mornings discard the freeze. Address mismatches stop transmission.
+  answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`; an
+  overdue retry composes again. Address mismatches stop transmission.
 - `pyracast preview_forecast_email` emails the administrator's verified primary address and writes nothing.
