@@ -2043,7 +2043,6 @@
                 "Row",
                 "Time",
                 "Raw value",
-                "Reason code",
                 "Reason"
               ],
               [
@@ -2051,7 +2050,6 @@
                 2,
                 "2026-11-09 11:00",
                 "bad",
-                "unreadable_value",
                 "Unreadable value"
               ]
             ]

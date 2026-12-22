@@ -77,4 +77,4 @@
 - Times are plant-clock date cells; around a clock change their number format names the offset, which
   the upload reads.
 - Omit provenance, internal ids and Solcast data.
-- The server writes the refused-rows `.xlsx`: stable reason codes, translated headings and reasons.
+- The server writes the refused-rows `.xlsx`: translated headings and reasons, no internal codes.

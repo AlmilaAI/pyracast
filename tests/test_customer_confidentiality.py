@@ -1061,7 +1061,8 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                 if route.endswith("/refused.xlsx"):
                     sheet = load_workbook(BytesIO(response.content)).worksheets[0]
                     cells = [str(value) for row in sheet.values for value in row]
-                    assert "formula_cell" in cells
+                    assert sheet.max_row > 1
+                    assert "formula_cell" not in cells
                     content = "\n".join([sheet.title, *cells])
                     keys, strings = set(cells), {content}
                 elif route == COMPARISON_EXPORT_ROUTE:

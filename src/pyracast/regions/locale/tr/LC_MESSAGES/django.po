@@ -4067,9 +4067,6 @@ msgctxt "support entry"
 msgid "Reason"
 msgstr "Neden"
 
-msgid "Reason code"
-msgstr "Gerekçe kodu"
-
 msgid "Reason for a location correction (optional)"
 msgstr "Konum düzeltmesinin nedeni (isteğe bağlı)"
 
