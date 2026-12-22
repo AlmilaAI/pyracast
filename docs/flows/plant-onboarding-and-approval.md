@@ -43,6 +43,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 - A licence-and-sales declaration requires documentary evidence or a live market connection. For first
   approval an unrestricted local match also qualifies, even before confirmation. Pending reconnection
   alone is insufficient. Use of the same code by other plants has no effect on approval.
+- The approver checks two things no calculation finds: the panels' direction, and the inverter AC, without
+  which a recorded partial outage does not lower a new plant's forecast at noon.
 - Approval needs no Solcast site. With one, it needs a validation under the account's current key and queues
   the first forecast collection ([solcast-collection](solcast-collection.md)).
 - Reject and suspend need a reason the customer reads. Each decision mails the workspace administrators; a

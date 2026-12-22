@@ -21,6 +21,7 @@ from pyracast.hosted_weather.points import (
 )
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+from pyracast.incidents.capacity_timeline import CapacityTimeline, capacity_timeline
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
@@ -51,6 +52,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
+from pyracast.shared_correction.base_record import InverterAcInService
 
 from .assemble import (
     HistoryCoverageRefusal,
@@ -98,6 +100,16 @@ class Prepared:
     elevations: dict[str, dict[str, float]]
     dropped_meter: int
     meter_sources: tuple[Measurement, ...] = ()
+    in_service: CapacityTimeline | None = None
+
+    @property
+    def inverter_ac(self) -> tuple[InverterAcInService, ...]:
+        if self.in_service is None:
+            return ()
+        return tuple(
+            InverterAcInService(period.starts_at, period.capacity.inverter_ac_mw)
+            for period in self.in_service.periods
+        )
 
 
 def site_changes(region_id: int | OuterRef) -> QuerySet[RegionLocationChangeRequest]:
@@ -440,7 +452,17 @@ def prepare(
         manifest["target_days"] = [day.isoformat() for day in target_days]
     if meter_known_by is not None:
         manifest["meter_known_by"] = meter_known_by.isoformat()
-    return Prepared(inputs, manifest, runs, elevations, dropped, tuple(rows))
+    return Prepared(
+        inputs,
+        manifest,
+        runs,
+        elevations,
+        dropped,
+        tuple(rows),
+        capacity_timeline(
+            capacity_rows(site.capacity), partial_outages(outages), site.plant.timezone
+        ),
+    )
 
 
 @dataclass(frozen=True)

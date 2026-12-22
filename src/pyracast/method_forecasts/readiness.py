@@ -4,12 +4,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from math import isfinite
+from statistics import fmean
 from typing import TYPE_CHECKING, TypedDict, TypeGuard
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.utils import timezone
 
-from pyracast.forecast_method import analog, blend, levels
+from pyracast.forecast_method import blend, levels
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import MarketCodeReadiness, batched_workspace_code_readiness
@@ -61,6 +62,7 @@ class ForecastWaitCode(TextChoices):
     WAITING_FOR_WEATHER_DATA = "waiting_for_weather_data"
     DOWNLOADING_WEATHER_HISTORY = "downloading_weather_history"
     GATHERING_HISTORY = "gathering_history"
+    PRODUCTION_ABOVE_POWER = "production_above_power"
 
 
 class ForecastReasonActor(TextChoices):
@@ -99,7 +101,6 @@ class ProgressBasis(TextChoices):
 class StoredHistoryProgress:
     basis: ProgressBasis
     member_meter_counts: tuple[tuple[int, int], ...]
-    daylight_hours: int | None
     as_of: date
 
 
@@ -110,8 +111,6 @@ class HistoryProgress:
     required_meter_days: int
     meter_hours: int
     required_meter_hours: int
-    daylight_hours: int | None
-    required_daylight_hours: int
     as_of: date
 
 
@@ -128,6 +127,7 @@ class ForecastReason:
     remedy: ProductionDataRemedy | None = None
     after_approval: bool | None = None
     progress: HistoryProgress | None = None
+    mean_level: float | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -147,6 +147,7 @@ class PlantReadinessInput:
     has_facts_in_cell: bool = False
     has_open_weather_history: bool = False
     stored_progress: StoredHistoryProgress | None = None
+    refused_level: float | None = None
 
     @property
     def has_live_forecast(self) -> bool:
@@ -185,8 +186,6 @@ def build_history_progress(stored: StoredHistoryProgress) -> HistoryProgress:
         levels.MIN_METER_DAYS,
         hours,
         levels.MIN_METER_HOURS,
-        stored.daylight_hours,
-        analog.MIN_HISTORY_HOURS,
         stored.as_of,
     )
 
@@ -337,6 +336,14 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
     reasons = list(_layout_reasons(state)) if refusal else []
     if state.region_status in (RegionStatus.SUSPENDED, RegionStatus.REJECTED):
         return tuple(sorted(reasons, key=_action_order))
+    if approved and refusal is None and state.refused_level is not None:
+        return (
+            ForecastReason(
+                ForecastWaitCode.PRODUCTION_ABOVE_POWER,
+                ForecastReasonActor.WORKSPACE_ADMIN,
+                mean_level=state.refused_level,
+            ),
+        )
     if approved and not _approved_waiting(
         refused=refusal is not None,
         computable=refusal is None,
@@ -417,18 +424,24 @@ def _stored_progress(issue: MethodIssue, zone: str) -> StoredHistoryProgress | N
         )
     ):
         return None
-    hours = block.get("daylight_hours" if measured else "covered_daylight_hours")
-    if issue.status == MethodIssueStatus.SHORT_ANALOG_HISTORY:
-        if type(hours) is not int or hours < 0:
-            return None
-    elif hours is not None:
-        return None
     return StoredHistoryProgress(
         ProgressBasis.MEASURED if measured else ProgressBasis.PRELIMINARY,
         tuple((d, h) for d, h in counts),
-        hours,
         local_day(issue.issued_at, zone),
     )
+
+
+def _refused_level(issue: MethodIssue) -> float | None:
+    """The mean level that kept a computed day from being issued."""
+    if issue.status != MethodIssueStatus.FACTS_INCOMPLETE or not isinstance(
+        issue.diagnostics, dict
+    ):
+        return None
+    method = issue.diagnostics.get("method")
+    fitted = method.get("levels") if isinstance(method, dict) else None
+    if not isinstance(fitted, dict) or not fitted:
+        return None
+    return fmean(fitted.values())
 
 
 def _latest_checks(now: datetime, ids: Sequence[int]) -> QuerySet[MethodIssue]:
@@ -564,24 +577,28 @@ def plants_forecast_reasons(
             has_meter_evidence=meter.has_evidence,
             has_open_weather_history=meter.has_evidence and details[pk].downloading,
         )
-    warming = [
+    computed = [
         pk
         for pk, state in states.items()
-        if state.has_meter_evidence
-        and state.has_facts_in_cell
-        and not state.has_ever_issued
-        and not state.has_open_weather_history
+        if state.has_live_forecast
+        or (
+            state.has_meter_evidence
+            and state.has_facts_in_cell
+            and not state.has_open_weather_history
+        )
     ]
-    for issue in _latest_checks(now, warming):
+    for issue in _latest_checks(now, computed):
         pk = issue.plant_id
         info = details[pk]
         if (issue.configuration_id, issue.capacity_id, issue.facts_id) == (
-            windows[pk].configuration_id,
+            info.current_configuration_id,
             info.capacity_pk,
             info.facts_pk,
         ):
             states[pk] = replace(
-                states[pk], stored_progress=_stored_progress(issue, states[pk].timezone_name)
+                states[pk],
+                stored_progress=_stored_progress(issue, states[pk].timezone_name),
+                refused_level=_refused_level(issue),
             )
     result: dict[int, tuple[ForecastReason, ...]] = {pk: () for pk in details}
     for pk, state in states.items():

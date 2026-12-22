@@ -33,6 +33,7 @@ from tests.support.method_issues import (
     FACTS,
     LIVE_SLOT,
     VERSION,
+    accept_any_record,
     enrol_capacity,
     enroll,
     neutral_plant,
@@ -149,14 +150,11 @@ class ReplayPlant:
         )
 
     def issue_with(self, method: Method) -> None:
-        from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 
         self.monkeypatch.setattr(
             "pyracast.forecast_method.method.VERSIONS", MappingProxyType({VERSION: method})
         )
-        self.monkeypatch.setattr(
-            "pyracast.method_forecasts.issue.HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS
-        )
+        accept_any_record(self.monkeypatch)
 
     def candidate_with(self, method: Method) -> None:
         self.monkeypatch.setattr(

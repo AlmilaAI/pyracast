@@ -7,28 +7,28 @@ per plant for today and the following two days.
 - Approved plants need a supported time zone, current-site facts and a layout passing
   `pyracast.plants.layout.layout_refusal` (fixed arrays with declared azimuth or single-axis arrays,
   compatible equipment and valid meter cap; unknown equipment is assumed absent).
-- Before the first live paid issue, `src/pyracast/method_forecasts/readiness.py` explains delays to
-  customers, the console and delivery health. Missing production follows `meter_evidence` in
+- `src/pyracast/method_forecasts/readiness.py` explains a missing forecast to customers, the console and
+  delivery health before the first live paid issue, and whenever the newest check found production above
+  the declared power. Missing production follows `meter_evidence` in
   `weather_history_eligibility.py`; evidence can precede usable hours.
 - Outside live priority, `reconcile` picks the first [eligible altitude](hosted-weather.md) and starts
   history 365 days before approval or plant creation (whichever is later), bounded by production and
   capacity dates. Moves carry the bounded start and need fresh altitude evidence; administrators can
   correct both.
-- Short paired daylight history adds no requests, writes refusals at window end and keeps catch-ups.
-  Refusals record `diagnostics["history_coverage"]` or `diagnostics["history_progress"]`; reads show
-  local check date and counts only when matching current configuration, capacity and facts.
-- `pyracast.forecast_method.method.choose_version` picks `open-blend-v4`. `methodissue_slot_day_uniq`
-  bounds customer-visible (`live`/`retrospective`) rows per plant, slot and day;
-  `methodissue_shadow_slot_day_uniq` separately bounds `origin='shadow'` rows.
+- Fewer than seven counted days add no requests, write refusals at window end and keep catch-ups.
+  Reads show a refusal's counts only when it matches current configuration, capacity and facts.
+- `src/pyracast/method_forecasts/issue.py` picks the version of each target day by its counted days:
+  [`open-blend-v5`](../FORECAST_METHOD.md#short-records) for a short record, else `open-blend-v4`, also
+  where `open-blend-v5` fails and for past-day estimates. A level above the declared power is stored as
+  `facts_incomplete`. One customer-visible and one shadow row per plant, slot and day
+  (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or alarm; refused and warming plants appear under
   [plants_not_forecast_yet](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
-  the job and keep issues; missed checks collapse until local midnight).
-- From `2026-12-20`, `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase
-  `phase='shadow'` job at `10:15 UTC` reading held `00 UTC` runs; without a newer run or
-  same-day baseline it ends `no_new_run` (`no_baseline`). Unpublished shadow issues
-  (`origin='shadow'`, `phase='shadow'`) are distinct from outage-detection shadow scoring
-  (`outage_shadow` / `OutageShadowSample`).
+  it, issues stay; missed checks collapse until local midnight).
+- `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase `phase='shadow'` job at
+  `10:15 UTC` reading held `00 UTC` runs; without a newer run or same-day baseline it ends `no_new_run`
+  (`no_baseline`). Its unpublished issues are unrelated to outage-detection scoring (`outage_shadow`).
 - Every customer reader calls `MethodIssue.objects.customer_visible()`, and a PostgreSQL trigger on
   `notifications_notificationdelivery` forbids linking `origin='shadow'` issues to email.
 - Each admitted point collects all three days via `MorningOpportunity` (spending once; reclaim seals
@@ -45,8 +45,8 @@ per plant for today and the following two days.
   horizons, and keep original cutoffs on replay. Plan comparisons check site-zone daylight; repairs
   use request-point daylight and calculation uses site daylight. Permanent model gaps
   (`src/pyracast/hosted_weather/completeness.py`) never trigger waits.
-- Buyers share leases and rate limits, persist account refusals until resolved in Settings, and
-  compute from held weather; refused requests stop history work while mornings still try fallbacks.
+- Buyers share leases and rate limits and keep account refusals until resolved in Settings; refused
+  requests stop history work while mornings still try fallbacks.
 - Live issues (`origin='live'`) stay immutable for mail and as-issued evaluation readers; later outage or
   capacity changes append `MethodIssueVersion` rows (or `MethodIssueRefusal` rows on permanent refusal) from
   each live call's recorded weather and pre-exclusion meter inputs without calling weather providers, while
@@ -54,25 +54,21 @@ per plant for today and the following two days.
   (`origin='retrospective'`) replace atomically when plant records change. Both pin facts, capacity,
   weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
   and outage revisions known at cutoff. Unpublished winners hidden by exclusions are pinned separately.
-  Replay preserves withdrawal-list presence and restores stopped hours only with verified coverage.
   Claims and outage/capacity writers share `lock_incident_plant`.
-- The dispatcher rotates through marked plants in bounded pages, newest calls first. Each visit resumes
-  only against unchanged evidence. The mark survives interruptions, damaged current inputs and suspension.
-  Approval, configuration activation and restoration wake existing history. The last verified page clears
-  the mark after cleanup. See `src/pyracast/method_forecasts/forecast_update_reconcile.py`.
-- Replay assesses each call over its own evidence window outside write locks. Completion checks revision,
-  issue, version and refusal identities, eligibility, the leased target and weather withdrawals before
-  writing. A moved target costs no attempt. A timeout on the final attempt excludes only that target's
-  siblings until the target changes. A permanent refusal remains attached to the recorded evidence.
-- Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios (with `"15"` omitted on
-  legacy archive rows refused by `pyracast.plants.layout.layout_refusal`, and omitted with `"60"`
-  unchanged when building it fails, logged as `method_quarter_payload_failed` for issues or
-  `archive_quarter_payload_failed` for archive).
+- The dispatcher rotates through marked plants in bounded pages, newest calls first, and resumes only
+  against unchanged evidence. The mark survives interruptions and suspension; the last verified page
+  clears it. Approval, configuration activation and restoration wake existing history. See
+  `src/pyracast/method_forecasts/forecast_update_reconcile.py`.
+- Replay assesses each call over its own evidence window outside write locks; completion checks identities,
+  eligibility, the leased target and weather withdrawals before writing. A moved target costs no attempt. A
+  timeout on the final attempt excludes only that target's siblings until the target changes.
+- Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios. `"15"` is left out when
+  building it fails (`method_quarter_payload_failed`, `archive_quarter_payload_failed`) and on archive
+  rows with a refused layout.
 - `forecast_method_status` inspects morning and shadow slots read-only (`--export-inputs --origin shadow`
   replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores morning and shadow
   issues on common post-lead daylight hours, with excess energy when `--tolerance-percent` is passed. `day_ahead_accuracy`, fresh outage-shadow scoring and enrollment
-  select paid live issues on the current basis (screens, stored shadow decisions, retrospective runs
-  and frozen comparisons keep their recorded basis).
+  select paid live issues on the current basis; other readers keep the recorded one.
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or
   record sets per day and hour, and fails on drift. Run
   `bash deploy/one-off.sh pyracast replay_forecast_method` outside `api`.

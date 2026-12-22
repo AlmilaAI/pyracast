@@ -11,7 +11,7 @@ from django.utils import timezone
 from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.accounts.models import Membership, Tenant, UserLanguagePreference, WorkspaceRole
-from pyracast.forecast_method import analog, blend, levels
+from pyracast.forecast_method import blend, levels
 from pyracast.forecast_method.contract import ChainMatrices, Member
 from pyracast.forecast_method.open_blend import build_world, issue_day, world_hours
 from pyracast.method_forecasts.payloads import day_diagnostics
@@ -324,7 +324,8 @@ def test_issuing_plant_adds_no_meter_queries_to_a_warming_plant(
             issuing.pk: (),
             warming.pk: (ForecastReason(ForecastWaitCode.GATHERING_HISTORY),),
         }
-    with django_assert_num_queries(0):
+    # Its newest check alone: a level above the declared power also stops an issuing plant.
+    with django_assert_num_queries(1):
         assert plants_forecast_reasons([plants[issuing.pk]], now=NOW) == {issuing.pk: ()}
 
 
@@ -423,7 +424,6 @@ def test_method_counts_only_eligible_hours_on_each_member(sparse: bool) -> None:
     assert day_diagnostics(result).get("history_progress") == {
         "stage": result.status,
         "member_meter_counts": [[days, 24 if sparse else 480]] * 2,
-        "daylight_hours": None if sparse else 320,
     }
 
 
@@ -482,7 +482,6 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
 
     sparse: dict[str, object] = {
         "member_meter_counts": [[8, 48], [7, 21], [6, 42]],
-        "daylight_hours": None,
     }
     row = check(0, "short_meter_history", sparse)
     expected = {
@@ -552,11 +551,9 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
     assert _forecast(client, plant)[0]["progress"] == expected | {"meter_days": 25}
     console, operator = verified_admin()
     listing = "/admin/plants/?issue=plants_not_forecast_yet"
-    assert (
-        b"7 of 7 days, 212 of 400 daylight hours, as of 9 November." in console.get(listing).content
-    )
+    assert b"Gathering history: 7 of 7 days, as of 9 November." in console.get(listing).content
     UserLanguagePreference.objects.update_or_create(user=operator, defaults={"language": "tr"})
-    assert "212 / 400 gündüz saati." in console.get(listing).content.decode()
+    assert "7 / 7 gün." in console.get(listing).content.decode()
     UserLanguagePreference.objects.update_or_create(user=operator, defaults={"language": "en"})
     check(20, "short_meter_history", sparse)
     monkeypatch.setattr(blend, "MIN_MEMBERS", 1)
@@ -564,7 +561,6 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
     assert b"Gathering history: 7 of 7 days, as of 9 November." in console.get(listing).content
     monkeypatch.setattr(levels, "MIN_METER_DAYS", 9)
     monkeypatch.setattr(levels, "MIN_METER_HOURS", 50)
-    monkeypatch.setattr(analog, "MIN_HISTORY_HOURS", 500)
     assert _forecast(client, plant)[0]["progress"] == expected | {
         "required_meter_days": 9,
         "meter_days": 8,
@@ -579,9 +575,6 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
         ("short_meter_history", {}),
         ("short_meter_history", {"member_meter_counts": []}),
         ("short_meter_history", {"member_meter_counts": [[1, True]]}),
-        ("short_meter_history", {"member_meter_counts": [[7, 24]], "daylight_hours": 24}),
-        ("short_analog_history", {"member_meter_counts": [[40, 480]], "daylight_hours": None}),
-        ("short_analog_history", {"member_meter_counts": [[40, 480]], "daylight_hours": -1}),
     ]
     check(40, "short_meter_history")
     assert _forecast(client, plant)[0]["progress"] is None

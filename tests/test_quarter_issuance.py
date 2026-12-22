@@ -29,8 +29,6 @@ from pyracast.forecast_method.contract import (
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts import issue
-from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.retrospective import start_retrospective
@@ -58,6 +56,7 @@ from tests.support.incident_calibration import incident
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     HISTORY_FROM,
+    accept_any_record,
     capacity_of,
     enrol_capacity,
     enroll,
@@ -296,7 +295,7 @@ def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shad
     recorded_access(monkeypatch, settings)
     now = morning_ref
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     fake_version(monkeypatch, make_day=_subcap_day)
     for member in Member:
         for offset in (1, 2, 3):

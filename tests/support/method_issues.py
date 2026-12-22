@@ -243,6 +243,15 @@ def _sample_day(
     return DayForecast(day, status, members, hours, diagnostics, stages=sample_stages(len(hours)))
 
 
+def accept_any_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lets a plant with few or no readings be computed, by the version for long records."""
+    from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
+
+    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    monkeypatch.setattr(issue, "record_days", lambda inputs: dict.fromkeys(inputs.target_days, 365))
+
+
 def fake_version(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -257,7 +266,6 @@ def fake_version(
         MethodOutput,
     )
     from pyracast.method_forecasts import issue
-    from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 
     used = (Member.ICON_GLOBAL, Member.GFS)
     recorded: list[MethodInput] = []
@@ -296,5 +304,5 @@ def fake_version(
 
     monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
     monkeypatch.setattr(issue, "forecast", forecast)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     return recorded

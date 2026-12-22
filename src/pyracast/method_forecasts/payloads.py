@@ -207,8 +207,5 @@ def day_diagnostics(day: DayForecast) -> dict[str, object]:
         result["history_progress"] = {
             "stage": day.status,
             "member_meter_counts": [list(pair) for pair in counts],
-            "daylight_hours": day.diagnostics.analog_history_hours
-            if day.status == "short_analog_history"
-            else None,
         }
     return result
