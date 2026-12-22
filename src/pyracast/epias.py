@@ -501,6 +501,14 @@ def _catalog_rows(payload: dict[str, object]) -> list[object]:
     return items
 
 
+def _market_rows(payload: dict[str, object]) -> list[object]:
+    """The rows of a list of the whole market, which is never empty."""
+    rows = _catalog_rows(payload)
+    if not rows:
+        raise EpiasError("epias_request_failed")
+    return rows
+
+
 def _catalog_unit(row: dict[str, object]) -> EpiasScheduleUnit:
     return EpiasScheduleUnit(
         _schedule_id(row.get("id")),
@@ -863,7 +871,7 @@ class EpiasClient:
         )
         with _answer(EpiasCall.PLANT_LIST):
             plants = []
-            for item in _catalog_rows(payload):
+            for item in _market_rows(payload):
                 row = _object(item)
                 if eic := _optional_text(row.get("eic")):
                     plants.append(EpiasPmsPlant(_schedule_id(row.get("id")), eic))
@@ -890,7 +898,7 @@ class EpiasClient:
             "organization-list", _day_query(target_date), deadline, call=EpiasCall.ORGANIZATION_LIST
         )
         with _answer(EpiasCall.ORGANIZATION_LIST):
-            entries = _catalog_rows(payload)
+            entries = _market_rows(payload)
             if len(entries) > MAX_SCHEDULE_ORGANIZATIONS:
                 raise EpiasError("epias_schedule_discovery_budget_exceeded", retryable=False)
             organizations = tuple(

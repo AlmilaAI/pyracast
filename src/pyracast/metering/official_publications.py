@@ -1,4 +1,4 @@
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from typing import Any
 
@@ -19,12 +19,16 @@ from pyracast.metering.official_evidence import Evidence, UnitIdentity, unit_evi
 from pyracast.metering.official_publication_models import OfficialEdition, OfficialResource
 from pyracast.metering.official_subscriptions import streams
 
+UNIT_LISTS = frozenset({EpiasCall.UNITS_BY_PLANT, EpiasCall.UNITS_BY_ORG})
+
 
 @dataclass(frozen=True, slots=True)
 class OfficialPublications:
     provider: EpiasClient
     acquisition: Acquisition
     purpose: str = "catalogue"
+    # Unit lists whose emptiness answers this caller's question instead of being a fault.
+    may_be_empty: frozenset[EpiasCall] = frozenset()
 
     def _catalogue(self, scope: Scope, deadline: float | None) -> list[Any]:
         provider = self.provider
@@ -53,6 +57,9 @@ class OfficialPublications:
     def catalogue(self, scope: Scope, deadline: float | None) -> list[Any]:
         def read() -> Evidence:
             payload = self._catalogue(scope, deadline)
+            call = EpiasCall(scope.product)
+            if not payload and call in UNIT_LISTS - self.may_be_empty:
+                raise EpiasError("epias_request_failed", call=call, received=True)
             return Evidence(payload, self.acquisition.clock.now(), (publication_digest(payload),))
 
         purpose = self.purpose if self.purpose in ("console", "recheck") else "catalogue"
@@ -99,7 +106,9 @@ class OfficialPublications:
     ) -> UnitIdentity:
         eic = resource.uevcb_eic
         if org := resource.last_org_id:
-            units = self.schedule_units(org, day, deadline=deadline)
+            # The unit may have left its organization, which then lists none.
+            last = replace(self, may_be_empty=frozenset({EpiasCall.UNITS_BY_ORG}))
+            units = last.schedule_units(org, day, deadline=deadline)
             matches = [u for u in units if u.eic == eic]
             if len(matches) == 1:
                 return UnitIdentity(org, matches[0].id, eic)
