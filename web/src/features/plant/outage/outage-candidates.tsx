@@ -7,6 +7,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { AppLink } from "@/ui/app-link";
+import { useAnnounce } from "@/ui/live-region";
 import { Notice, Tag } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import {
@@ -209,6 +210,7 @@ export function OutageCandidates({
 }) {
     const t = useTranslations("OutageCandidates");
     const outagesText = useTranslations("Outages");
+    const announce = useAnnounce();
     const title = useId();
     const section = useRef<HTMLElement>(null);
     const [reviewDecision, setReviewDecision] =
@@ -242,6 +244,13 @@ export function OutageCandidates({
         onVisibleChange?.(shown);
     }, [onVisibleChange, shown]);
     useEffect(() => () => onVisibleChange?.(false), [onVisibleChange]);
+    const scanStatus =
+        page?.data_status === "missing_production"
+            ? t("dataStatus.missing_production")
+            : undefined;
+    useEffect(() => {
+        if (scanStatus) announce(scanStatus);
+    }, [announce, scanStatus]);
     useEffect(() => {
         const current =
             reviewId !== null && reviewDecision !== null
@@ -340,9 +349,9 @@ export function OutageCandidates({
             <Resource resource={resource} loading={t("loading")}>
                 {(list) => (
                     <>
-                        {list.data_status === "missing_production" && (
+                        {scanStatus && (
                             <p className="fine">
-                                {t("dataStatus.missing_production")}{" "}
+                                {scanStatus}{" "}
                                 <AppLink
                                     href={routes.plant(
                                         scope.tenant_id,
