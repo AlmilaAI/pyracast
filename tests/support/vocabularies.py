@@ -116,6 +116,7 @@ from pyracast.plants.models import (
     ForecastUpdateState,
     ForecastUpdateStatus,
     IssueVersionReason,
+    LightPlane,
     MeasurementBasis,
     MethodIssue,
     MethodIssueRefusal,
@@ -133,6 +134,7 @@ from pyracast.plants.models import (
     PlantRegime,
     PlantRegimeEvidence,
     PlantRegimeRow,
+    PlantSensorReading,
     PlantSubmission,
     ProductionImport,
     ProductionImportJob,
@@ -140,6 +142,7 @@ from pyracast.plants.models import (
     ProductionObservation,
     ProductionPlanSource,
     PublishedSeries,
+    SensorQuantity,
     WithdrawalIssueImpact,
 )
 from pyracast.plants.operations import create_plant
@@ -716,6 +719,20 @@ def _production_import(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _sensor_reading(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    production_import = _production_import(monkeypatch)
+    assert isinstance(production_import, ProductionImport)
+    return PlantSensorReading.objects.create(
+        plant=production_import.plant,
+        production_import=production_import,
+        quantity=SensorQuantity.LIGHT,
+        plane=LightPlane.UNKNOWN,
+        starts_at=NOW,
+        interval_minutes=15,
+        value=500,
+    )
+
+
 def _import_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return ProductionImportJob.objects.create(
@@ -1271,6 +1288,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(ProductionImportJob, "stop_reason", _import_job, published=False),
     StoredVocabulary(ProductionImport, "unit", _production_import, published=False),
     StoredVocabulary(ProductionImport, "measurement_basis", _production_import),
+    StoredVocabulary(PlantSensorReading, "quantity", _sensor_reading, published=False),
+    StoredVocabulary(PlantSensorReading, "plane", _sensor_reading, published=False),
+    StoredVocabulary(PlantSensorReading, "mark", _sensor_reading, published=False),
     StoredVocabulary(ProductionObservation, "measurement_basis", _observation),
     StoredVocabulary(ProductionObservation, "quality", _observation),
     StoredVocabulary(CalibrationRun, "status", _calibration_run, published=False),

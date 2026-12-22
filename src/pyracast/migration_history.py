@@ -190,5 +190,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("incidents", "0015_planned_stop"),
     ("hosted_weather", "0018_satellite_light_day"),
     ("incidents", "0016_stop_decision"),
-    ("plants", "0041_plant_stop_judgement"),
+    ("plants", "0041_plant_sensor_readings"),
+    ("plants", "0042_plant_stop_judgement"),
 )

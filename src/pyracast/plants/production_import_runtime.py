@@ -4,6 +4,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
 from io import StringIO
+from itertools import batched
 from time import monotonic
 from typing import Any
 from uuid import UUID
@@ -26,6 +27,7 @@ from pyracast.plants.models import (
     Plant,
     ProductionImportJob,
     ProductionObservation,
+    SensorQuantity,
 )
 from pyracast.plants.models import (
     ProductionImportJobStatus as Status,
@@ -34,7 +36,12 @@ from pyracast.plants.models import (
     ProductionImportStopReason as Reason,
 )
 from pyracast.plants.production_import_analysis import Analysis, Refusal, analyse_file
-from pyracast.plants.production_import_jobs import finish, lock_job, stop_if_changed
+from pyracast.plants.production_import_jobs import (
+    finish,
+    lock_job,
+    nothing_to_write,
+    stop_if_changed,
+)
 from pyracast.plants.production_import_reader import FileRefused, read_file
 from pyracast.plants.production_import_writes import (
     chunks,
@@ -42,6 +49,16 @@ from pyracast.plants.production_import_writes import (
     commit_chunk,
     revisions_changed,
 )
+from pyracast.plants.sensor_readings import (
+    LEVEL_HISTORY,
+    SensorReading,
+    SensorSeries,
+    Site,
+    mark_light_jumps,
+)
+from pyracast.plants.sensor_storage import replace_readings, sensor_readings
+
+SENSOR_BATCH = 5000
 
 type Admit = Callable[[int, datetime], bool]
 type Served = Callable[[int, datetime], None]
@@ -115,6 +132,10 @@ def _review(job: ProductionImportJob, result: Analysis) -> dict[str, Any]:
     review = result.review
     if review.get("refusal_code") or review.get("questions"):
         return {}
+    if job.sensors_only:
+        if not result.sensors:
+            review["refusal_code"] = "no_sensor_readings"
+        return nothing_to_write()
     stats: Counter[str] = Counter()
     fingerprints = {}
     days = 0
@@ -185,7 +206,7 @@ def _analyse(job: ProductionImportJob) -> Analysis:
     config = job.configuration
     _, capacities = plant_capacity(job.plant)
     data = bytes(job.file_bytes or b"")
-    return analyse_file(
+    result = analyse_file(
         read_file(data, job.file_format),
         job.answers,
         zone=config.timezone,
@@ -195,6 +216,11 @@ def _analyse(job: ProductionImportJob) -> Analysis:
         capacities=capacities,
         cutoff=job.cutoff_at,
     )
+    if job.sensors_only:
+        result.rows.clear()
+        result.refused.clear()
+        result.count_refusals()
+    return result
 
 
 def _publish(job: ProductionImportJob, token: UUID, result: Analysis) -> None:
@@ -244,9 +270,10 @@ def _write(
                     return
                 commit_chunk(current, chunk, changes)
                 if current.progress["days_done"] == current.progress["days_total"]:
-                    finish(current, Status.SUCCEEDED, now)
-                    return
-                if monotonic() - started >= 60 or not admit(job.pk, now):
+                    if not result.sensors:
+                        finish(current, Status.SUCCEEDED, now)
+                        return
+                elif monotonic() - started >= 60 or not admit(job.pk, now):
                     current.status = Status.QUEUED
                     current.available_at = now
                     release(current)
@@ -259,9 +286,43 @@ def _write(
                 if current := _active(job.pk, token, Status.WRITING):
                     finish(current, Status.STOPPED, timezone.now(), Reason.REVISIONS_CHANGED)
             return
+    _write_sensors(job, token, result.sensors)
+
+
+def _write_sensors(job: ProductionImportJob, token: UUID, sensors: list[SensorSeries]) -> None:
+    """Runs after the last production day; an interrupted run starts over and replaces its rows."""
+    for series in sensors:
+        if series.column.quantity == SensorQuantity.LIGHT:
+            start = series.readings[0].starts_at
+            earlier = [
+                SensorReading(saved.starts_at, saved.value, saved.mark)
+                for saved in sensor_readings(
+                    job.plant_id, SensorQuantity.LIGHT, start - LEVEL_HISTORY, start
+                )
+            ]
+            config = job.configuration
+            site = Site(config.timezone, config.latitude, config.longitude)
+            mark_light_jumps(series, earlier, site)
+    for series in sensors:
+        for batch in batched(series.readings, SENSOR_BATCH, strict=False):
+            with transaction.atomic():
+                current = _active(job.pk, token, Status.WRITING)
+                if not current or not _production_saved(current):
+                    break
+                replace_readings(current, series, batch)
+                current.lease_expires_at = timezone.now() + LEASE
+                current.save()
     with transaction.atomic():
         if current := _active(job.pk, token, Status.WRITING):
-            finish(current, Status.STOPPED, timezone.now(), Reason.REVISIONS_CHANGED)
+            if _production_saved(current):
+                current.progress["sensor_readings"] = sum(len(s.readings) for s in sensors)
+                finish(current, Status.SUCCEEDED, timezone.now())
+            else:
+                finish(current, Status.STOPPED, timezone.now(), Reason.REVISIONS_CHANGED)
+
+
+def _production_saved(job: ProductionImportJob) -> bool:
+    return bool(job.progress["days_done"] == job.progress["days_total"])
 
 
 def deliver_production_import(job_id: int, *, admit_background: Admit, mark_served: Served) -> None:

@@ -7,7 +7,7 @@ from django.db.migrations.operations.base import Operation
 
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
-        ("plants", "0040_plant_next_stop_check_at"),
+        ("plants", "0041_plant_sensor_readings"),
         ("regions", "0013_region_purge_not_before"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

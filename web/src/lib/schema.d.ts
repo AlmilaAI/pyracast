@@ -2097,6 +2097,7 @@ export interface components {
         ImportAnswersInput: {
             review_version: number;
             column?: string;
+            light_column?: string;
             timestamp_edge?: components["schemas"]["TimestampEdgeEnum"];
             unit?: components["schemas"]["ImportAnswersInputUnitEnum"];
             measurement_basis?: components["schemas"]["MeasurementBasisEnum"];
@@ -2109,6 +2110,11 @@ export interface components {
          * @enum {string}
          */
         ImportAnswersInputUnitEnum: "MWh" | "kWh" | "kW" | "MW";
+        ImportConfirmInput: {
+            review_version: number;
+            /** @default false */
+            sensors_only?: boolean;
+        };
         IncidentBeforeOutput: {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
@@ -3528,6 +3534,7 @@ export interface components {
                 [key: string]: unknown;
             };
             has_refused_rows: boolean;
+            sensors_only: boolean;
             duplicate_of_existing: boolean;
             /** Format: date-time */
             finished_at: string | null;
@@ -4178,9 +4185,6 @@ export interface components {
         RevertOutcomeOutput: {
             intervals: components["schemas"]["RevertIntervalOutput"][];
             token: string;
-        };
-        ReviewVersionInput: {
-            review_version: number;
         };
         SavedProductionDayOutput: {
             /** Format: date */
@@ -9096,7 +9100,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReviewVersionInput"];
+                "application/json": components["schemas"]["ImportConfirmInput"];
             };
         };
         responses: {
