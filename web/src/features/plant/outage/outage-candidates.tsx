@@ -72,7 +72,10 @@ function CandidateCard({
         }
     }, [hasLink, canDecide, review]);
     const time = (value: string) => format.time(value, timezone);
-    const drop = dropPercent(candidate.actual_mwh, candidate.expected_mwh);
+    const stopped = candidate.kind === "full_stop";
+    const drop = stopped
+        ? null
+        : dropPercent(candidate.actual_mwh, candidate.expected_mwh);
     const actions = (["confirm", "link", "reject"] as const).filter(
         (action) => action !== "link" || hasLink,
     );
@@ -88,26 +91,28 @@ function CandidateCard({
                     >
                         {t(`kinds.${candidate.kind}`)}
                     </h4>
-                    <div className="tags">
-                        <Tag
-                            tone={
-                                candidate.priority === "red"
-                                    ? "danger"
-                                    : "warning"
-                            }
-                        >
-                            {t(`priorities.${candidate.priority}`)}
-                        </Tag>
-                        <Tag
-                            tone={
-                                candidate.status === "stale"
-                                    ? "warning"
-                                    : "neutral"
-                            }
-                        >
-                            {t(`states.${candidate.status}`)}
-                        </Tag>
-                    </div>
+                    {!stopped && (
+                        <div className="tags">
+                            <Tag
+                                tone={
+                                    candidate.priority === "red"
+                                        ? "danger"
+                                        : "warning"
+                                }
+                            >
+                                {t(`priorities.${candidate.priority}`)}
+                            </Tag>
+                            <Tag
+                                tone={
+                                    candidate.status === "stale"
+                                        ? "warning"
+                                        : "neutral"
+                                }
+                            >
+                                {t(`states.${candidate.status}`)}
+                            </Tag>
+                        </div>
+                    )}
                 </div>
             </div>
             <dl className="candidate-facts">
@@ -115,17 +120,25 @@ function CandidateCard({
                     <dt>{t("start")}</dt>
                     <dd>{time(candidate.starts_at)}</dd>
                 </div>
-                {candidate.status !== "ongoing" && (
+                {stopped && !candidate.ends_at ? (
                     <div>
-                        <dt>{t("end")}</dt>
-                        <dd>
-                            {candidate.ends_at
-                                ? time(candidate.ends_at)
-                                : t("endUnknown")}
-                        </dd>
+                        <dt>{t("endAtLeast")}</dt>
+                        <dd>{time(candidate.observed_through)}</dd>
                     </div>
+                ) : (
+                    candidate.status !== "ongoing" && (
+                        <div>
+                            <dt>{t("end")}</dt>
+                            <dd>
+                                {candidate.ends_at
+                                    ? time(candidate.ends_at)
+                                    : t("endUnknown")}
+                            </dd>
+                        </div>
+                    )
                 )}
             </dl>
+            {stopped && <p>{t("stopQuestion")}</p>}
             {drop !== null && <p>{t("belowExpected", { percent: drop })}</p>}
             {canDecide && !review && (
                 <>
@@ -282,7 +295,9 @@ export function OutageCandidates({
         ]);
         if (
             next.data_status === "pending" &&
-            next.results.some((row) => row.id === reviewId)
+            next.results.some(
+                (row) => row.id === reviewId && row.kind !== "full_stop",
+            )
         )
             closeReview();
     }
@@ -349,7 +364,8 @@ export function OutageCandidates({
                                 timezone={timezone}
                                 canDecide={
                                     direct &&
-                                    list.data_status !== "pending" &&
+                                    (candidate.kind === "full_stop" ||
+                                        list.data_status !== "pending") &&
                                     candidate.review_status === "pending"
                                 }
                                 disabled={locked || reviewId !== null}

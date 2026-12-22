@@ -11390,9 +11390,9 @@
                 "required": ["code", "current", "message"]
             },
             "OutageCandidateKindEnum": {
-                "enum": ["short_stop", "persistent_derating"],
+                "enum": ["short_stop", "persistent_derating", "full_stop"],
                 "type": "string",
-                "description": "* `short_stop` - Short stop\n* `persistent_derating` - Persistent derating"
+                "description": "* `short_stop` - Short stop\n* `persistent_derating` - Persistent derating\n* `full_stop` - Full stop"
             },
             "OutageCandidateLink": {
                 "type": "object",

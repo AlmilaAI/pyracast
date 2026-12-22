@@ -1934,3 +1934,87 @@ test("candidate cards offer plain direct decisions without evidence details and 
         panel.getByRole("link", { name: "Add production data", exact: true }),
     ).toHaveAttribute("href", "/app/w/1/plants/11/production/");
 });
+
+const stopped: Candidate = {
+    ...recovered,
+    id: 3,
+    kind: "full_stop",
+    status: "ongoing",
+    priority: "red",
+    starts_at: "2026-11-09T11:00:00Z",
+    ends_at: null,
+    observed_through: "2026-11-09T14:00:00Z",
+    actual_mwh: 0,
+    expected_mwh: 40,
+    severity: 1,
+};
+
+test("a proven stop leads from the forecast to a question with its hours filled in", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    await serveOutages(page, []);
+    // The detector of partial losses is still catching up; the stop does not wait for it.
+    await serveCandidates(page, () => candidatePage([stopped], "pending"));
+    let sent: Schemas["OutageCandidateConfirm"] | undefined;
+    await page.route("**/plants/21/outage-candidates/3/confirm/", (route) => {
+        sent = route
+            .request()
+            .postDataJSON() as Schemas["OutageCandidateConfirm"];
+        return route.fulfill({
+            json: answer("OutageCandidate", {
+                ...stopped,
+                revision: 2,
+                review_status: "confirmed",
+                incident_id: activeOutage.id,
+                reviewed_at: now.toISOString(),
+            }),
+        });
+    });
+    await openPlant(page);
+    await expect(
+        page.getByText(/^The plant produced nothing from/),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Answer in Outages" }).click();
+
+    const card = article(page, "The plant produced nothing");
+    await expect(
+        card.getByText("No production was measured in daylight."),
+    ).toBeVisible();
+    await expect(card.getByText("At least until")).toBeVisible();
+    await expect(card.getByText(/priority|below expected|Ongoing/)).toHaveCount(
+        0,
+    );
+    await card
+        .getByRole("button", { name: "Record as outage", exact: true })
+        .click();
+    const form = card.getByRole("region", { name: "Record as outage" });
+    await expect(
+        form.getByText("Leave the end empty if the plant is still down."),
+    ).toBeVisible();
+    await form.getByRole("button", { name: "Record outage" }).click();
+    await expect
+        .poll(() => sent)
+        .toMatchObject({
+            effect: "plant_stopped",
+            starts_at: "2026-11-09T11:00:00.000Z",
+            ends_at: "2026-11-09T14:00:00.000Z",
+        });
+});
+
+test("the forecast keeps quiet about an older stop", async ({ page }) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    const older = {
+        ...stopped,
+        starts_at: "2026-10-20T08:00:00Z",
+        observed_through: "2026-10-20T14:00:00Z",
+    };
+    const answered = page.waitForResponse("**/plants/21/outage-candidates/");
+    await serveCandidates(page, () => candidatePage([older]));
+    await openPlant(page);
+    await answered;
+    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByText(/^The plant produced nothing/)).toHaveCount(0);
+});

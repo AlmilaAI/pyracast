@@ -2740,9 +2740,11 @@ export interface components {
         /**
          * @description * `short_stop` - Short stop
          *     * `persistent_derating` - Persistent derating
+         *     * `full_stop` - Full stop
          * @enum {string}
          */
-        OutageCandidateKindEnum: "short_stop" | "persistent_derating";
+        OutageCandidateKindEnum:
+            "short_stop" | "persistent_derating" | "full_stop";
         OutageCandidateLink: {
             expected_revision: number;
             incident_id: number;
