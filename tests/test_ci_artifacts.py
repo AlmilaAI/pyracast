@@ -57,6 +57,27 @@ def upload_behind(producer: dict[str, Any], key: str) -> dict[str, Any]:
     return upload
 
 
+def matrix_uploads_behind(producer: dict[str, Any], keys: list[str]) -> None:
+    (handed,) = [candidate for candidate in producer["steps"] if uses(candidate, UPLOAD)]
+    made = step(producer, "Name the archive and the digest this job made")
+    legs = [leg["image"] for leg in producer["strategy"]["matrix"]["include"]]
+
+    assert keys == legs
+    assert producer["outputs"] == {
+        key: f"${{{{ steps.{made['id']}.outputs.{key} }}}}"
+        for leg in legs
+        for key in (leg, f"{leg}-digest")
+    }
+    assert made["env"] == {
+        "IMAGE": "${{ matrix.image }}",
+        "ARTIFACT": f"${{{{ steps.{handed['id']}.outputs.artifact-id }}}}",
+        "DIGEST": "${{ steps.build.outputs.digest }}",
+    }
+    assert made["run"] == (
+        """printf '%s\\n' "$IMAGE=$ARTIFACT" "$IMAGE-digest=$DIGEST" >> "$GITHUB_OUTPUT\""""
+    )
+
+
 def outputs_read_by_downloads() -> set[tuple[str, str]]:
     read: set[tuple[str, str]] = set()
     for job in ci_jobs().values():
@@ -84,8 +105,8 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
             assert (identifier, "artifact") in read
         elif name.startswith("production-image-"):
             assert (source, identifier) == ("ci.yml", "image_build")
-            (gather,) = downloads(ci_jobs()["images"])
-            assert gather["with"]["pattern"] == "production-image-*"
+            legs = ci_jobs()[identifier]["strategy"]["matrix"]["include"]
+            assert {(identifier, leg["image"]) for leg in legs} <= read
         elif name.startswith("ci-tree-"):
             assert (source, identifier) == ("ci.yml", "same_tree")
             assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
@@ -129,7 +150,7 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
                 assert options["run-id"] == "${{ github.run_id }}"
                 assert options["digest-mismatch"] == "error"
                 continue
-            assert set(options) - {"path"} == {
+            assert set(options) - {"path", "merge-multiple"} == {
                 "artifact-ids",
                 "github-token",
                 "run-id",
@@ -141,11 +162,16 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
             variable = ENV.fullmatch(options["artifact-ids"])
             assert variable, identifier
             references = artifact_references(job, download)
-            for reference in references:
-                match = NEEDS_OUTPUT.fullmatch(reference)
-                assert match, reference
-                assert match["job"] in needed(job), reference
-                upload_behind(jobs[match["job"]], match["key"])
+            assert options.get("merge-multiple", False) is (len(references) > 1)
+            read = [NEEDS_OUTPUT.fullmatch(reference) for reference in references]
+            assert all(match and match["job"] in needed(job) for match in read), references
+            if identifier == "images":
+                matrix_uploads_behind(
+                    jobs["image_build"], [match["key"] for match in read if match]
+                )
+            else:
+                for match in filter(None, read):
+                    upload_behind(jobs[match["job"]], match["key"])
             more = f"(,[0-9]+){{{len(references) - 1}}}" if len(references) > 1 else ""
             guard = step(job, GUARD)
             assert f"[[ ${variable['name']} =~ ^[0-9]+{more}$ ]]" in guard["run"].splitlines()
@@ -219,7 +245,6 @@ def test_only_a_closing_job_gathers_what_the_parts_of_its_matrix_uploaded() -> N
     assert patterns == {
         "python_coverage": "python-part-*",
         "web_coverage": "web-part-*",
-        "images": "production-image-*",
     }
 
     for suite in ("python", "web"):

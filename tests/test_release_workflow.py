@@ -1274,7 +1274,9 @@ def test_each_image_check_runs_once_on_the_five_images_the_run_bound() -> None:
     checks = ci_jobs()["image_checks"]
     load = step(checks, "Load the images this run built")
     guarded = {
-        candidate["if"]: candidate["run"] for candidate in checks["steps"] if "if" in candidate
+        candidate["if"]: candidate["run"]
+        for candidate in checks["steps"]
+        if "if" in candidate and "run" in candidate
     }
 
     assert checks["strategy"]["matrix"] == {"check": list(IMAGE_CHECKS)}
@@ -1297,10 +1299,20 @@ def test_each_image_check_runs_once_on_the_five_images_the_run_bound() -> None:
     assert not (ROOT / "deploy" / "scan-support.sh").exists()
 
 
-def test_a_failed_image_build_or_check_fails_the_run() -> None:
+def test_the_broker_rehearsal_builds_with_the_pinned_builder_of_the_release_images() -> None:
+    jobs = ci_jobs()
+    checks = jobs["image_checks"]
+    builder = step(checks, "Set up the pinned builder of the live release's broker")
+
+    assert builder["if"] == "matrix.check == 'broker-rollback'"
+    assert builder_setups(checks) == builder_setups(jobs["image_build"])
+    assert checks["steps"].index(builder) < step_index(checks, IMAGE_CHECKS["broker-rollback"])
+
+
+def test_a_failed_deployment_check_image_build_or_image_check_fails_the_run() -> None:
     jobs = ci_jobs()
 
-    for identifier in ("image_build", "images", "image_checks"):
+    for identifier in ("deployment", "image_build", "images", "image_checks"):
         job = jobs[identifier]
         assert identifier in needed_jobs(jobs["ci_result"])
         assert "continue-on-error" not in job
@@ -1316,7 +1328,6 @@ def test_ci_builds_each_release_image_once_into_the_archive_the_release_reads() 
     jobs = ci_jobs()
     job = jobs["image_build"]
     build = image_build()
-    digest = step(job, "Record the digest of the built image")
     handed = step(job, "Hand the image archive to the job that binds all five")
 
     assert job["strategy"]["matrix"]["include"] == [
@@ -1333,8 +1344,6 @@ def test_ci_builds_each_release_image_once_into_the_archive_the_release_reads() 
     assert build["provenance"] == "mode=max"
     assert build["sbom"].startswith("generator=docker/buildkit-syft-scanner:stable-1@sha256:")
     assert build["labels"] == "org.opencontainers.image.revision=${{ github.sha }}"
-    assert digest["env"]["DIGEST"] == "${{ steps.build.outputs.digest }}"
-    assert digest["run"] == """printf '%s\\n' "$DIGEST" > "$RUNNER_TEMP/image/$IMAGE.digest\""""
     assert handed["with"] == {
         "name": "production-image-${{ matrix.image }}",
         "path": "${{ runner.temp }}/image/",
@@ -1387,10 +1396,16 @@ def test_deployment_steps_run_after_their_own_prerequisites() -> None:
 def test_one_job_binds_the_five_archives_to_its_run_and_retains_them_for_the_release() -> None:
     images = ci_jobs()["images"]
     retain = job_step(images, "retain")
+    bind = job_step(images, "bind")
 
     assert images["name"] == release_authorization.IMAGE_JOB
     assert images["if"] == AFTER_IMAGES["images"]
-    assert job_step(images, "bind")["run"].splitlines() == [
+    assert bind["env"] == {"BUILT": "${{ toJSON(needs.image_build.outputs) }}"}
+    assert bind["run"].splitlines() == [
+        f"for image in {' '.join(ci_images.IMAGES)}; do",
+        """  jq -er --arg digest "$image-digest" '.[$digest]' <<< "$BUILT" """
+        '> "$RUNNER_TEMP/release-images/$image.digest"',
+        "done",
         "uv run --no-project --python 3.15.2 python deploy/ci_images.py prepare "
         '"$RUNNER_TEMP/release-images" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"',
         'echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"',
