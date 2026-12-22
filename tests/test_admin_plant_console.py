@@ -2199,6 +2199,46 @@ def test_console_add_plant_records_layout_regime_and_equipment(
     assert Plant.objects.get(pk=site_free.plant.pk).name == "Still Editable"
 
 
+def test_console_edit_drops_the_assumed_mark_only_from_a_corrected_power() -> None:
+    from pyracast.plants.capacity import capacity_rows, current_capacity
+
+    tenant = Tenant.objects.create(name="Factory roof")
+    client, _ = verified_admin()
+    created = client.post(
+        f"/admin/workspaces/{tenant.pk}/plants/new/",
+        {
+            "name": "Factory roof",
+            "latitude": "39.2",
+            "longitude": "32.2",
+            "mount_card": "ground_fixed",
+            "direction": "south",
+            "licence_choice": "unlicensed_own_site",
+            "dc_capacity_mw": "1.5",
+            "permitted_power_mw": "1.2",
+            "surplus_to_grid": "yes",
+            "production_start": plant_today().isoformat(),
+            "site_equipment": "none",
+        },
+    )
+    assert created.status_code == 302, created.content
+    region = Region.objects.get(tenant=tenant)
+    plant = Plant.objects.get(region=region)
+    both_assumed = {"inverter_capacity_mw": "assumed", "export_limit_mw": "assumed"}
+
+    def save(**changes: str) -> tuple[int, dict[str, str]]:
+        saved = client.post(
+            f"/admin/plants/{region.pk}/details/", details(client, region, **changes)
+        )
+        assert saved.status_code == 302, saved.content
+        capacity = current_capacity(plant.pk)
+        [row] = capacity_rows(capacity)
+        return capacity.revision, dict(row.provenance)
+
+    assert save(name="Renamed") == (1, both_assumed)
+    assert save(inverter_capacity_mw="1.1") == (2, {"export_limit_mw": "assumed"})
+    assert save(export_limit_mw="0.9") == (3, {})
+
+
 def test_console_review_renders_every_fingerprint_fact_en_and_tr() -> None:
     system = make_system()
     member_client = Client()
