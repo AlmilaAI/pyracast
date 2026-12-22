@@ -38,7 +38,7 @@ pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth
 FAMILIES = (
     Combination("signup", "verified", "unknown", "signed-out", "none"),
     Combination("provider-signup", "verified", "other-account", "signed-out", "google"),
-    Combination("login", "unverified-new", "own-primary", "signed-out", "none"),
+    Combination("provider-login", "unverified-new", "own-primary", "signed-out", "google"),
     Combination("provider-login", "unverified-returning", "own-primary", "signed-out", "microsoft"),
     Combination("verify", "verified", "none", "pending-change", "none"),
     Combination("resend", "verified", "none", "pending-change", "none"),
