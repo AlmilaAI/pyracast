@@ -18,7 +18,7 @@ from pyracast.errors import MESSAGES, ErrorCode
 @pytest.fixture
 def origin() -> Iterator[str]:
     server = maintenance.server("127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         yield f"127.0.0.1:{server.server_address[1]}"

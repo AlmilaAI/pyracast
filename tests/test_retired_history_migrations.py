@@ -8,7 +8,7 @@ from contextlib import contextmanager, suppress
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar, NamedTuple, cast
 
 import psycopg
 import pytest
@@ -33,6 +33,7 @@ from pyracast.metering.directory_models import DirectoryHead
 from pyracast.metering.models import MarketAccount
 from pyracast.migration_history import HISTORY
 from pyracast.schema_catalog import differences, read_catalog, serialized
+from tests.support.shared_databases import drop_database, server_session, shared_database
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -62,15 +63,8 @@ def _new_db_name(label: str) -> str:
     return f"{_db_prefix()}_{label}_{uuid.uuid4().hex[:10]}"
 
 
-def _admin_params() -> dict[str, Any]:
-    params = dict(connections["default"].get_connection_params())
-    params["dbname"] = "postgres"
-    return params
-
-
 def _create_database(name: str, *, template: str | None = None) -> None:
-    with psycopg.connect(**_admin_params(), autocommit=True) as admin:
-        admin.execute("SET statement_timeout = '300s'")
+    with server_session() as admin:
         if template is None:
             admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
         else:
@@ -79,14 +73,6 @@ def _create_database(name: str, *, template: str | None = None) -> None:
                     sql.Identifier(name), sql.Identifier(template)
                 )
             )
-
-
-def _drop_database(name: str) -> None:
-    with psycopg.connect(**_admin_params(), autocommit=True) as admin:
-        admin.execute("SET statement_timeout = '300s'")
-        admin.execute(
-            sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name))
-        )
 
 
 def _register_alias(db_name: str) -> str:
@@ -119,7 +105,7 @@ def _disposable_alias(label: str, *, template: str | None = None) -> Iterator[tu
         yield alias, db_name
     finally:
         _release_alias(alias)
-        _drop_database(db_name)
+        drop_database(db_name)
 
 
 @contextmanager
@@ -204,39 +190,19 @@ def _run_bootstrap_kill(db_name: str, app: str, migration: str) -> subprocess.Co
 
 
 @pytest.fixture(scope="module")
-def migrated_template_db() -> Iterator[str]:
-    db_name = _new_db_name("tpl")
-    _create_database(db_name)
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "django", "migrate", "--noinput", "--verbosity", "0"],
-            cwd=ROOT,
-            env={
-                **os.environ,
-                "DJANGO_SETTINGS_MODULE": "tests.settings",
-                "PGDATABASE": db_name,
-            },
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=300,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        yield db_name
-    finally:
-        _drop_database(db_name)
+def killed_after_0012_template_db(run_directory: Path) -> str:
+    def build() -> str:
+        db_name = _new_db_name("k12")
+        _create_database(db_name)
+        try:
+            killed = _run_bootstrap_kill(db_name, "hosted_weather", "0012_weather_extensions")
+            assert killed.returncode == 137, killed.stdout + killed.stderr
+        except BaseException:
+            drop_database(db_name)
+            raise
+        return db_name
 
-
-@pytest.fixture(scope="module")
-def killed_after_0012_template_db() -> Iterator[str]:
-    db_name = _new_db_name("k12")
-    _create_database(db_name)
-    try:
-        killed = _run_bootstrap_kill(db_name, "hosted_weather", "0012_weather_extensions")
-        assert killed.returncode == 137, killed.stdout + killed.stderr
-        yield db_name
-    finally:
-        _drop_database(db_name)
+    return shared_database(run_directory, "killed_after_0012", build)
 
 
 @contextmanager
@@ -275,12 +241,12 @@ def _capture_pre_migrate() -> Iterator[list[object]]:
     ],
 )
 def test_old_populated_copy_is_refused_across_all_migrate_modes(
-    migrated_template_db: str,
+    migrated_template_database: str,
     removed: list[tuple[str, str]],
     expected_named: str,
     forbidden_named: tuple[str, ...],
 ) -> None:
-    with _disposable_alias("p1", template=migrated_template_db) as (alias, _):
+    with _disposable_alias("p1", template=migrated_template_database) as (alias, _):
         db = connections[alias]
         Tenant.objects.using(alias).create(name="Secret Tenant Co")
         with db.cursor() as cursor:
@@ -330,10 +296,10 @@ def test_old_populated_copy_is_refused_across_all_migrate_modes(
     ],
 )
 def test_uncertain_or_corrupt_partial_state_is_refused(
-    migrated_template_db: str, case: str
+    migrated_template_database: str, case: str
 ) -> None:
     template = (
-        migrated_template_db
+        migrated_template_database
         if case
         in {
             "broken_prefix_missing_parent",
@@ -456,7 +422,7 @@ def test_targeted_migrate_partial_build_is_refused() -> None:
                 assert started == []
                 _assert_migration_lock_released(db)
     finally:
-        _drop_database(db_name)
+        drop_database(db_name)
 
 
 @pytest.mark.parametrize(
@@ -695,9 +661,9 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
 
 
 def test_backward_plans_unapplying_retired_data_migrations_are_refused(
-    migrated_template_db: str,
+    migrated_template_database: str,
 ) -> None:
-    with _disposable_alias("p6r", template=migrated_template_db) as (alias, _):
+    with _disposable_alias("p6r", template=migrated_template_database) as (alias, _):
         db = connections[alias]
         before_ledger = _ledger_keys(db)
         before_catalog = read_catalog(db)
@@ -750,8 +716,8 @@ def test_backward_plans_unapplying_retired_data_migrations_are_refused(
         assert read_catalog(db) == before_catalog
 
 
-def test_non_retired_backward_migrations_stay_reversible(migrated_template_db: str) -> None:
-    with _disposable_alias("p6g", template=migrated_template_db) as (alias, _):
+def test_non_retired_backward_migrations_stay_reversible(migrated_template_database: str) -> None:
+    with _disposable_alias("p6g", template=migrated_template_database) as (alias, _):
         db = connections[alias]
         before_ledger = _ledger_keys(db)
         before_catalog = read_catalog(db)
@@ -831,7 +797,7 @@ def test_empty_disposable_database_plans_targeted_forward_migration() -> None:
 
 
 def test_complete_ledger_populated_database_plans_future_schema_migration_without_probing_tables(
-    migrated_template_db: str, monkeypatch: pytest.MonkeyPatch
+    migrated_template_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class FutureSchemaMigration(Migration):
         dependencies: ClassVar[list[tuple[str, str]]] = [
@@ -847,7 +813,7 @@ def test_complete_ledger_populated_database_plans_future_schema_migration_withou
             "0016_future_schema", "accounts"
         )
 
-    with _disposable_alias("future", template=migrated_template_db) as (alias, _):
+    with _disposable_alias("future", template=migrated_template_database) as (alias, _):
         db = connections[alias]
         Tenant.objects.using(alias).create(name="Populated Workspace")
         monkeypatch.setattr(MigrationLoader, "load_disk", load_with_future)
@@ -871,99 +837,81 @@ def test_complete_ledger_populated_database_plans_future_schema_migration_withou
         )
 
 
-def test_empty_disposable_database_migrates_from_zero() -> None:
-    with _disposable_alias("zero") as (alias, _):
-        db = connections[alias]
-        call_command("migrate", database=alias, interactive=False, verbosity=0)
-        catalog = read_catalog(db)
-        assert differences(catalog, _recorded_catalog()) == []
-        assert serialized(catalog).encode("utf-8") == SNAPSHOT.read_bytes()
+class SeedPoint(NamedTuple):
+    app: str
+    migration: str
+    rows: dict[str, int]
+    holds_history: bool | None
 
 
-@pytest.mark.parametrize(
-    ("app", "migration", "expected_counts", "hold_present"),
-    [
-        pytest.param(
-            "hosted_weather",
-            "0003_weather_history",
-            {
-                "hosted_weather_weatherhistorysettings": 1,
-                "hosted_weather_weatherhistoryhold": 1,
-            },
-            True,
-            id="hosted_weather-0003",
-        ),
-        pytest.param(
-            "hosted_weather",
-            "0012_weather_extensions",
-            {
-                "hosted_weather_weatherhistorysettings": 1,
-                "hosted_weather_weatherhistoryhold": 1,
-                "hosted_weather_weatherarchivefloor": 8,
-            },
-            True,
-            id="hosted_weather-0012",
-        ),
-        pytest.param(
-            "hosted_weather",
-            "0014_weather_accounts",
-            {
-                "hosted_weather_weatherhistorysettings": 1,
-                "hosted_weather_weatherarchivefloor": 8,
-                "hosted_weather_weatherservice": 2,
-                "hosted_weather_weatherterms": 2,
-            },
-            False,
-            id="hosted_weather-0014",
-        ),
-        pytest.param(
-            "metering",
-            "0012_production_admission",
-            {"metering_marketaccount": 1},
-            None,
-            id="metering-0012",
-        ),
-        pytest.param(
-            "metering",
-            "0023_shared_market_directory",
-            {"metering_marketaccount": 1, "metering_directoryhead": 2},
-            None,
-            id="metering-0023",
-        ),
-    ],
+# In the order the plan applies them, so each build resumes the one interrupted before it.
+SEED_POINTS = (
+    SeedPoint("metering", "0012_production_admission", {"metering_marketaccount": 1}, None),
+    SeedPoint(
+        "hosted_weather",
+        "0003_weather_history",
+        {"hosted_weather_weatherhistorysettings": 1, "hosted_weather_weatherhistoryhold": 1},
+        True,
+    ),
+    SeedPoint(
+        "hosted_weather",
+        "0012_weather_extensions",
+        {
+            "hosted_weather_weatherhistorysettings": 1,
+            "hosted_weather_weatherhistoryhold": 1,
+            "hosted_weather_weatherarchivefloor": 8,
+        },
+        True,
+    ),
+    SeedPoint(
+        "hosted_weather",
+        "0014_weather_accounts",
+        {
+            "hosted_weather_weatherhistorysettings": 1,
+            "hosted_weather_weatherarchivefloor": 8,
+            "hosted_weather_weatherservice": 2,
+            "hosted_weather_weatherterms": 2,
+        },
+        False,
+    ),
+    SeedPoint(
+        "metering",
+        "0023_shared_market_directory",
+        {"metering_marketaccount": 1, "metering_directoryhead": 2},
+        None,
+    ),
 )
-def test_interrupted_fresh_bootstrap_after_each_seed_resumes_cleanly(
-    app: str,
-    migration: str,
-    expected_counts: dict[str, int],
-    hold_present: bool | None,
-) -> None:
+
+
+def _assert_interrupted_at(alias: str, point: SeedPoint) -> None:
+    db = connections[alias]
+    assert (point.app, point.migration) in _ledger_keys(db)
+    tables = set(_public_tables(db))
+    if point.holds_history is not None:
+        assert ("hosted_weather_weatherhistoryhold" in tables) is point.holds_history
+    with db.cursor() as cursor:
+        if "django_content_type" in tables:
+            cursor.execute("SELECT count(*) FROM django_content_type")
+            assert cursor.fetchone() == (0,)
+        for table, expected in point.rows.items():
+            cursor.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
+            assert cursor.fetchone() == (expected,), table
+
+
+def test_a_fresh_bootstrap_interrupted_after_every_seed_resumes_cleanly() -> None:
     db_name = _new_db_name("resume")
     _create_database(db_name)
     try:
-        killed = _run_bootstrap_kill(db_name, app, migration)
-        assert killed.returncode == 137, killed.stdout + killed.stderr
+        for point in SEED_POINTS:
+            killed = _run_bootstrap_kill(db_name, point.app, point.migration)
+            assert killed.returncode == 137, (point, killed.stdout + killed.stderr)
+            with _connected_alias(db_name) as alias:
+                _assert_interrupted_at(alias, point)
 
         with _connected_alias(db_name) as alias:
-            db = connections[alias]
-            applied = set(_ledger_keys(db))
-            assert (app, migration) in applied
-            tables = set(_public_tables(db))
-            if hold_present is True:
-                assert "hosted_weather_weatherhistoryhold" in tables
-            elif hold_present is False:
-                assert "hosted_weather_weatherhistoryhold" not in tables
-            with db.cursor() as cursor:
-                if "django_content_type" in tables:
-                    cursor.execute("SELECT count(*) FROM django_content_type")
-                    assert cursor.fetchone() == (0,)
-                for table, expected in expected_counts.items():
-                    cursor.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
-                    assert cursor.fetchone() == (expected,), table
-
             call_command("migrate", database=alias, interactive=False, verbosity=0)
-            catalog = read_catalog(db)
+            catalog = read_catalog(connections[alias])
             assert differences(catalog, _recorded_catalog()) == []
             assert serialized(catalog).encode("utf-8") == SNAPSHOT.read_bytes()
     finally:
-        _drop_database(db_name)
+        drop_database(db_name)

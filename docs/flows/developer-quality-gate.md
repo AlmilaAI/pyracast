@@ -27,9 +27,9 @@
   moves the mocked web server off port 3100 for parallel checkouts.
 - In a run that can be released (a merge queue group, or a push or dispatch of `main`), `Shipped web tests` run
   the mocked browser suite against the production build in parts.
-- A transactional test's teardown empties every table but keeps the content types and permissions while
-  they are as Django created them; any other `post_migrate` receiver turns that off
-  (`tests/database_teardown`).
+- Workers copy one migrated database and plan nested loops only: no test proves a query plan.
+- A transactional teardown empties every table but keeps Django's original content types and
+  permissions; other `post_migrate` receivers turn that off (`tests/database_teardown`).
 - Property tests run the reproducible `gate` profile; pin a counterexample found with `explore` by `@example`.
 - After an API change run `npm --prefix web run api:generate` and commit both generated files. Generation
   fails on any schema warning, so a new view declares its serializer or `@extend_schema`. The allauth routes
