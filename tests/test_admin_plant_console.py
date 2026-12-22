@@ -1,7 +1,9 @@
 import html
 import json
 import re
+from dataclasses import fields, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1974,6 +1976,68 @@ def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -
     ).content.decode()
     assert "After 10-year purchase period" in en2_after
     assert "10 y\u0131ll\u0131k al\u0131m dönemi sonras\u0131" in tr2_after
+
+
+def test_a_saved_licence_and_sales_row_keeps_every_field_it_was_given() -> None:
+    from pyracast.plants.regime import ConsumptionSiteSpec, RegimeRow, _resolve_workspace_row
+
+    site = ConsumptionSiteSpec(
+        name="Factory",
+        contract_power_kw=500.0,
+        same_metering_point=True,
+        subscriber_group="other",
+        subscriber_group_other="Cold store",
+        voltage_level="mv",
+        tariff_time_structure="single",
+        meter_code="M-1",
+    )
+    given: dict[str, Any] = {
+        "entry": 0,
+        "first_day": date(2026, 1, 1),
+        "licence_kind": "licensed",
+        "seller": "other",
+        "licence_power_mwe": 10.0,
+        "licence_power_mwm": 12.0,
+        "connection_power_mw": 9.0,
+        "aggregator_name": "Aggregator",
+        "aggregator_code": "AGG",
+        "seller_other": "Sister company",
+        "imbalance_cost_share_pct": Decimal("12.5000"),
+        "seller_fee_per_mwh": Decimal("1.250000"),
+        "seller_fee_currency": "TRY",
+        "scheme": "other",
+        "scheme_other": "Pilot",
+        "scheme_version": "2",
+        "has_scheme_addition": True,
+        "scheme_addition": "Local parts",
+        "scheme_ends_on": date(2036, 1, 1),
+        "call_letter_reference": "CL-1",
+        "call_letter_date": date(2024, 1, 1),
+        "connection_agreement_date": date(2024, 6, 1),
+        "acceptance_date": date(2025, 6, 1),
+        "purchase_start": date(2025, 7, 1),
+        "grid_level": "transmission",
+        "feeds_consumer_at_connection_point": True,
+        "consumption_sites": (site,),
+        "field_sources": {"seller": "assumed"},
+    }
+    names = {item.name for item in fields(RegimeRow)}
+    assert given.keys() == names
+    row = RegimeRow(**given)
+
+    saved = _resolve_workspace_row(row, (), entry=4)
+
+    assert saved.entry == 4
+    for name in names - {"entry", "consumption_sites", "field_sources"}:
+        assert getattr(saved, name) == given[name], name
+    [saved_site] = saved.consumption_sites
+    assert replace(saved_site, field_sources={}) == site
+    declared = {item.name for item in fields(ConsumptionSiteSpec)} - {"field_sources"}
+    assert saved_site.field_sources == dict.fromkeys(declared, "declared")
+    assert saved.field_sources == dict.fromkeys(
+        names - {"entry", "first_day", "consumption_sites", "field_sources"}, "declared"
+    )
+    assert len(saved.values) == len(names) - 2
 
 
 def test_console_corrects_unlicensed_grid_level_before_and_after_approval() -> None:
