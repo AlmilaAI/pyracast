@@ -25,10 +25,10 @@ from pyracast.method_forecasts import issue as method_issue
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
-from pyracast.notifications import jobs
+from pyracast.notifications import jobs, scheduler, update_assessment
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
-from pyracast.notifications.models import NotificationDeliveryStatus
+from pyracast.notifications.models import NotificationDeliveryStatus, ReminderSchedule
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.update_delivery import assess_delivery
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
@@ -439,3 +439,39 @@ def test_a_late_morning_forecast_that_is_settled_is_mailed(morning: Morning) -> 
     MethodSlotJob.objects.update(status=SlotStatus.SUCCEEDED, finished_at=at("09:50"))
 
     assert day(m, "09:51", "15:29") == ["09:51"]
+
+
+def test_a_change_refused_while_it_is_assessed_opens_no_second_update(transport: Morning) -> None:
+    m = transport
+    row = m.change()
+    m.at(DUE)
+    compare = update_assessment.compare_tomorrow_figure
+
+    def refuse(_message: EmailMessage) -> None:
+        raise PermanentlyNotSentError
+
+    def refused_meanwhile(evidence: update_assessment.Evidence) -> update_assessment.Assessment:
+        m.patch.setattr(update_assessment, "compare_tomorrow_figure", compare)
+        OpeningBackend.reply = refuse
+        assert not process_notification(row.pk, DUE)
+        return compare(evidence)
+
+    m.patch.setattr(update_assessment, "compare_tomorrow_figure", refused_meanwhile)
+    enqueue_due(DUE)
+
+    assert rows() == [("", "sent", ""), ("sale", "failed", "mail_rejected")]
+
+
+def test_a_skipped_mail_stays_skipped_when_email_is_turned_off_meanwhile(morning: Morning) -> None:
+    m = morning
+    row = _skipped_as_provisional(m)
+    _settle(row, at("09:50"))
+
+    def turned_off_meanwhile(*_: object) -> bool:
+        ReminderSchedule.objects.update(enabled=False)
+        return False
+
+    m.patch.setattr(scheduler, "tomorrow_provisional", turned_off_meanwhile)
+
+    assert enqueue_due(at("09:55")) == [Delivery.objects.get().pk]
+    assert rows() == [("", "skipped", "provisional_forecast")]
