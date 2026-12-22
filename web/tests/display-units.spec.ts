@@ -1163,9 +1163,7 @@ for (const { language, width, height } of MATRIX) {
             await dcInput.fill("1.000");
             await expect(page.getByText(crossCheckText)).toHaveCount(0);
             await saveBtn.click();
-            await page
-                .getByRole("button", { name: "1.000 kWp kullan" })
-                .click();
+            await page.getByRole("button", { name: "1000 kWp kullan" }).click();
             await expect(dcInput).toHaveValue("1000");
         } else {
             // V1: English thousands comma 1,000 must be refused (never silently saved as 0.001 MW)
@@ -1176,7 +1174,7 @@ for (const { language, width, height } of MATRIX) {
                 /Check the comma in 1,000: remove it for 1000 kWp/,
             );
             expect(capacityPayloads).toHaveLength(0);
-            await page.getByRole("button", { name: "Use 1,000 kWp" }).click();
+            await page.getByRole("button", { name: "Use 1000 kWp" }).click();
             await expect(dcInput).toHaveValue("1000");
         }
 
