@@ -345,7 +345,10 @@ def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int
     )
     return (
         MeterRequirement.objects.filter(
-            background=False, status="pending", retry_until__isnull=False
+            background=False,
+            status="pending",
+            retry_until__isnull=False,
+            period__collection__status="active",
         )
         .annotate(served_by=ExpressionWrapper(now + wait, output_field=DateTimeField()))
         .filter(retry_until__lt=F("served_by"))

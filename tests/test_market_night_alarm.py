@@ -9,7 +9,9 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
 from pyracast.epias import EpiasDay, EpiasPlant
+from pyracast.metering.collection_models import CollectionState, Fault
 from pyracast.metering.models import (
+    MeterCollection,
     MeterPeriod,
     MeterRequest,
     MeterRequirement,
@@ -68,6 +70,16 @@ class Night:
             self.cycle()
             look()
             self.clock += CYCLE
+
+    def read_plan(self) -> None:
+        request = OfficialRequest.objects.create(
+            product="plant_list",
+            purpose="daily",
+            scope_key="b" * 64,
+            target_date=date(2026, 11, 11),
+            available_at=self.clock,
+        )
+        OfficialAttempt.objects.create(request=request, started_at=self.clock)
 
     def overdue(self) -> int:
         return delivery_health(self.clock).alarms.get("overdue_market_acquisitions", 0)
@@ -139,14 +151,7 @@ def test_a_plan_read_counts_as_a_request_of_the_market_account(night: Night) -> 
     night.clock += timedelta(minutes=6)
     assert night.overdue() == night.waiting()
 
-    request = OfficialRequest.objects.create(
-        product="plant_list",
-        purpose="daily",
-        scope_key="b" * 64,
-        target_date=date(2026, 11, 11),
-        available_at=night.clock,
-    )
-    OfficialAttempt.objects.create(request=request, started_at=night.clock)
+    night.read_plan()
     assert night.overdue() == 0
 
 
@@ -166,3 +171,22 @@ def test_a_served_night_queue_that_no_longer_fits_before_its_end_is_overdue(nigh
     # Two cycles go by without a read.
     night.clock += 2 * CYCLE
     assert night.overdue() == waiting - 1
+
+
+def test_a_paused_feed_takes_no_place_in_the_night_queue(night: Night) -> None:
+    night.serve(2)
+    pending = MeterRequirement.objects.filter(status="pending", background=False)
+    paused = pending.values_list("period__collection_id", flat=True).order_by("-pk")[0]
+    MeterCollection.objects.filter(pk=paused).update(
+        status=CollectionState.BLOCKED_DIRECTORY, block_reason=Fault.OMITTED
+    )
+    served = pending.exclude(period__collection_id=paused).count()
+    assert 0 < served < night.waiting()
+
+    night.clock = NIGHT_ENDS - served * CYCLE
+    pending.update(available_at=night.clock - timedelta(minutes=10))
+    night.read_plan()
+    assert night.overdue() == 0
+
+    night.clock += CYCLE
+    assert night.overdue() == served
