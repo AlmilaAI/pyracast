@@ -546,6 +546,7 @@ def test_light_is_removed_after_its_kept_days(site: StandingPlant) -> None:
     site.measure(MONDAY, range(10, 13))
     site.judge()
     [entry] = [row for row in RETENTION if row.rows == "satellite_light"]
+    assert entry.period == stop_light.LIGHT_KEPT
     assert entry.run(timezone.now() + 148 * DAY) == 0
     assert entry.run(timezone.now() + 151 * DAY) == 2
     assert not SatelliteLightDay.objects.exists()
