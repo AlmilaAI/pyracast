@@ -2180,6 +2180,9 @@ def test_blank_names_publish_without_name_notice_and_a_blank_realtime_name_retir
             content=refresh.published_edition.content, provider_plant_id=91
         )
         assert (entry.name, entry.short_name) == (stored, stored)
+        market.now += RECHECK
+        market.settlement = [row(91, CODE, "Solar") | {"shortName": "S"}, row(92, SECOND, "Second")]
+        assert publish_scope(DirectoryScope.SETTLEMENT)[0]
     assert DirectoryNameNotice.objects.count() == 1
 
     # PostgreSQL enforces non-blank settlement names, non-blank short_name and content scope match.

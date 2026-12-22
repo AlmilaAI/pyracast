@@ -220,6 +220,8 @@ def _publish(head: DirectoryHead, download: Download) -> DirectoryEdition:
                 if (
                     row.id in names
                     and names[row.id] != row.name
+                    # A settlement plant without a name was stored under one of these.
+                    and names[row.id] not in (row.short_name, str(row.id))
                     and names[row.id].strip()
                     and row.name.strip()
                 )
