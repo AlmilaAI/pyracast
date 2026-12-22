@@ -27,6 +27,7 @@ from pyracast.incidents.models import (
 from pyracast.incidents.operations import ImpactCheck, create_incident, lock_incident_plant
 from pyracast.json_transforms import KeyTextTransform
 from pyracast.plants.models import Plant
+from pyracast.plants.stop_checks import on_seen_evidence
 
 if TYPE_CHECKING:
     from pyracast.plants.outage_signals import OutageSignal
@@ -356,8 +357,10 @@ def owed_restart_candidates(plant_id: int) -> QuerySet[OutageCandidate]:
 
 
 def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
-    return OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True).exclude(
-        pk__in=owed_restart_candidates(plant.pk).values("pk")
+    return (
+        OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True)
+        .filter(~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"))
+        .exclude(pk__in=owed_restart_candidates(plant.pk).values("pk"))
     )
 
 

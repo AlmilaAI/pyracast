@@ -733,6 +733,7 @@ erDiagram
         bigint forecast_incident_revision_id "nullable"
         timestamp_with_time_zone next_stop_check_at "nullable"
         timestamp_with_time_zone stop_judgement_due_at "nullable"
+        timestamp_with_time_zone stop_evidence_changed_since "nullable"
         timestamp_with_time_zone stops_unjudged_since "nullable"
     }
     plants_plantcapacity {

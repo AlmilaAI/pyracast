@@ -16,6 +16,7 @@ from pyracast.incidents.candidates import (
     LinkCandidate,
     RejectCandidate,
     review_candidate,
+    sync_signals,
 )
 from pyracast.incidents.models import (
     OutageCandidate,
@@ -26,14 +27,18 @@ from pyracast.incidents.models import (
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.market_price_models import MarketPrice
 from pyracast.method_forecasts import stop_judgement_runtime, stop_light
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.weather_requests import fetch_outage_light
-from pyracast.plants.capacity import Values
+from pyracast.openmeteo.satellite import GHI_VARIABLE
+from pyracast.plants.capacity import Correct, Row, Values, capacity_rows, current_capacity
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
+from pyracast.plants.outage_signals import OutageSignal
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import System, make_system
 from tests.support.outage_scan import record_outage
 from tests.support.production_changes import edit, write
+from tests.support.satellite import satellite_provider
 
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
@@ -44,33 +49,6 @@ PRODUCING_MW = 30.0
 
 # Receives the satellite product and the start of an hour.
 type Sky = Callable[[str, datetime], float | None]
-
-
-def satellites(sky: Sky, requests: list[httpx.Request]) -> httpx.MockTransport:
-    def send(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        params = request.url.params
-        first, last = (
-            datetime.fromisoformat(params[name]).replace(tzinfo=UTC)
-            for name in ("start_hour", "end_hour")
-        )
-        ends = [first + index * HOUR for index in range((last - first) // HOUR + 1)]
-        columns = {
-            f"shortwave_radiation_{model}": [sky(model, end - HOUR) for end in ends]
-            for model in params["models"].split(",")
-        }
-        return httpx.Response(
-            200,
-            json={
-                "latitude": float(params["latitude"]),
-                "longitude": float(params["longitude"]),
-                "utc_offset_seconds": 0,
-                "hourly_units": dict.fromkeys(columns, "W/m²"),
-                "hourly": {"time": [end.strftime("%Y-%m-%dT%H:%M") for end in ends], **columns},
-            },
-        )
-
-    return httpx.MockTransport(send)
 
 
 class StandingPlant:
@@ -108,7 +86,15 @@ class StandingPlant:
         self._monkeypatch.setattr(
             stop_light,
             "fetch_light",
-            partial(fetch_outage_light, transport=satellites(sky, self.requests)),
+            partial(
+                fetch_outage_light,
+                transport=satellite_provider(
+                    lambda variable, stamp: sky(
+                        variable.removeprefix(f"{GHI_VARIABLE}_"), stamp - HOUR
+                    ),
+                    self.requests,
+                ),
+            ),
         )
 
     def clock(self, moment: datetime) -> None:
@@ -172,6 +158,47 @@ class StandingPlant:
             candidate_id=card.pk,
             expected_revision=card.revision,
             decision=decision,
+        )
+
+    def installed(self) -> Row:
+        return capacity_rows(current_capacity(self.plant.pk))[0]
+
+    def correct_capacity(self, row: Row) -> None:
+        save_capacity(
+            Member(self.system.member),
+            self.system.tenant.pk,
+            self.system.region.pk,
+            self.plant.pk,
+            current_capacity(self.plant.pk).revision,
+            Correct(row),
+        )
+
+    def detect(self, *bounds: datetime) -> None:
+        """What the detector of partial losses reports for hours from each pair of bounds."""
+        intervals = [
+            [start.isoformat(), end.isoformat()]
+            for start, end in zip(bounds[::2], bounds[1::2], strict=True)
+        ]
+        first, last = bounds[0], bounds[-1]
+        sync_signals(
+            self.plant.pk,
+            signals=[
+                OutageSignal(
+                    "short_stop",
+                    first,
+                    last,
+                    last,
+                    1.0,
+                    0.0,
+                    30.0,
+                    "recovered",
+                    {"comparison_intervals": intervals},
+                    "test",
+                )
+            ],
+            evaluated_at=timezone.now(),
+            evidence_start=first,
+            evidence_end=last,
         )
 
     def prices(self, day: date, zero: Iterable[int]) -> None:

@@ -349,6 +349,9 @@ class StopDecision(models.Model):
     # When later readings no longer showed the stop.
     withdrawn_at = models.DateTimeField(null=True)
 
+    def __str__(self) -> str:
+        return f"Stop {self.pk} of plant {self.plant_id}: {self.verdict}"
+
     class Meta:
         indexes = (models.Index(fields=("plant", "ends_at"), name="stopdecision_plant_idx"),)
         constraints = (

@@ -4,16 +4,25 @@ from datetime import date, datetime
 from typing import NotRequired, TypedDict, cast
 
 from django.db import DatabaseError
+from django.db.models import Q
 from django.utils import translation
 
 from pyracast.background.failures import log_failure
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.incidents.evidence import IncidentEvidence
-from pyracast.incidents.open_losses import OpenLossPrompt, open_loss_prompts_known_at
+from pyracast.incidents.open_losses import (
+    OpenLossPrompt,
+    StopQuestionKind,
+    open_loss_prompts_known_at,
+)
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import assumed_state_payload
 from pyracast.method_forecasts.issue_basis import forecast_basis_payload
-from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
+from pyracast.notifications.models import (
+    ForecastMailUpdateStatus,
+    NotificationDelivery,
+    NotificationDeliveryStatus,
+)
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import (
@@ -53,8 +62,30 @@ def isolate_open_loss_prompt[T](
         return fallback
 
 
+def _asks_about_stops(delivery: NotificationDelivery) -> bool:
+    """Only one regular mail of a day asks about a stop that nobody recorded."""
+    if delivery.is_update:
+        return False
+    start_of_day, _ = local_day_bounds(slot_days(delivery)[0], delivery.schedule.region.timezone)
+    asked = Q()
+    for question in StopQuestionKind.values:
+        asked |= Q(prepared_message__report_context__open_losses__contains=[{"question": question}])
+    return not NotificationDelivery.objects.filter(
+        asked,
+        schedule=delivery.schedule_id,
+        gate="",
+        scheduled_for__gte=start_of_day,
+        scheduled_for__lt=delivery.scheduled_for,
+        status__in=(
+            NotificationDeliveryStatus.SENDING,
+            NotificationDeliveryStatus.SENT,
+            NotificationDeliveryStatus.UNCERTAIN,
+        ),
+    ).exists()
+
+
 def _load_open_losses(
-    delivery_id: int | None,
+    delivery: NotificationDelivery,
     plant_id: int,
     known_at: datetime,
     timezone: str,
@@ -62,15 +93,16 @@ def _load_open_losses(
 ) -> list[OpenLossPromptData]:
     def load() -> list[OpenLossPromptData]:
         try:
-            return [
-                serialize_open_loss_prompt(prompt)
-                for prompt in open_loss_prompts_known_at(plant_id, known_at, timezone)
-            ]
+            prompts = open_loss_prompts_known_at(plant_id, known_at, timezone)
+            stops = [row for row in prompts if isinstance(row.question, StopQuestionKind)]
+            if stops and not _asks_about_stops(delivery):
+                prompts = tuple(row for row in prompts if row not in stops)
+            return [serialize_open_loss_prompt(prompt) for prompt in prompts]
         except DamagedStoredDataError as damage:
             log_fault("plant", plant_id, tomorrow, "open_losses", damage)
             return []
 
-    return isolate_open_loss_prompt(delivery_id, load, [])
+    return isolate_open_loss_prompt(delivery.pk, load, [])
 
 
 class ReportDay(TypedDict):
@@ -238,7 +270,7 @@ def report_context(
         else display_units_for(None, None)
     )
     losses = (
-        _load_open_losses(delivery.pk, plant.pk, known_at, timezone, tomorrow)
+        _load_open_losses(delivery, plant.pk, known_at, timezone, tomorrow)
         if plant is not None
         else []
     )

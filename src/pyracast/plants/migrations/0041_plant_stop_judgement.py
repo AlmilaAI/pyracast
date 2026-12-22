@@ -20,6 +20,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name="plant",
+            name="stop_evidence_changed_since",
+            field=models.DateTimeField(blank=True, null=True),
+        ),
+        migrations.AddField(
+            model_name="plant",
             name="stops_unjudged_since",
             field=models.DateTimeField(blank=True, null=True),
         ),

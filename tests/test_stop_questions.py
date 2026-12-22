@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from datetime import date, datetime
 from types import SimpleNamespace
@@ -9,12 +9,14 @@ from django.db import transaction
 from django.utils import timezone, translation
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.background.clock import Clock
 from pyracast.hosted_weather.models import SatelliteLightDay, WeatherReceipt
+from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.candidate_retirement import withdraw_unbacked_candidates
 from pyracast.incidents.candidates import (
     ConfirmCandidate,
     RejectCandidate,
-    sync_signals,
+    available_candidates,
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, StopDecision
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
@@ -32,12 +34,10 @@ from pyracast.orchestration.kinds import STOP_JUDGEMENT, register_actors
 from pyracast.plants.capacity import (
     OtherGenerationSpec,
     StorageSpec,
-    capacity_rows,
-    current_capacity,
 )
 from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.measurements import select_production_measurements
 from pyracast.plants.models import Plant
-from pyracast.plants.outage_signals import OutageSignal
 from pyracast.retention import RETENTION
 from tests.support.domain import make_system
 from tests.support.method_issues import enrol_capacity
@@ -53,11 +53,6 @@ def site(monkeypatch: pytest.MonkeyPatch, settings: Any) -> StandingPlant:
     built = StandingPlant(monkeypatch, settings)
     built.clock(built.at(TUESDAY, 3))
     return built
-
-
-def signal(start: datetime, end: datetime, kind: str = "short_stop") -> OutageSignal:
-    evidence = {"comparison_intervals": [[start.isoformat(), end.isoformat()]]}
-    return OutageSignal(kind, start, end, end, 1.0, 0.0, 30.0, "recovered", evidence, "test")  # type: ignore[arg-type]
 
 
 def test_yesterdays_stop_opens_one_question_with_its_hours(site: StandingPlant) -> None:
@@ -229,19 +224,9 @@ def test_worthless_hours_explain_a_stop(site: StandingPlant, free: list[int], ve
 
 
 def test_one_event_is_asked_about_once_by_either_rule(site: StandingPlant) -> None:
-    def detect(first: int, last: int) -> None:
-        span = site.at(MONDAY, first), site.at(MONDAY, last)
-        sync_signals(
-            site.plant.pk,
-            signals=[signal(*span)],
-            evaluated_at=timezone.now(),
-            evidence_start=span[0],
-            evidence_end=span[1],
-        )
-
     site.measure(MONDAY, range(10, 13))
     site.judge()
-    detect(10, 12)
+    site.detect(site.at(MONDAY, 10), site.at(MONDAY, 12))
     assert OutageCandidate.objects.count() == 1
     with transaction.atomic():
         withdraw_unbacked_candidates(
@@ -249,11 +234,110 @@ def test_one_event_is_asked_about_once_by_either_rule(site: StandingPlant) -> No
         )
     assert len(site.questions()) == 1
 
-    detect(14, 16)
-    site.measure(MONDAY, [10, 11, 12, 14, 15])
+
+@pytest.mark.parametrize(("free", "verdict"), [([], "asked"), (range(14, 17), "price")])
+def test_a_proven_stop_replaces_the_card_opened_before_its_light_came(
+    site: StandingPlant, free: Iterable[int], verdict: str
+) -> None:
+    site.prices(MONDAY, free)
+    site.sky(lambda _model, _at: None)
+    site.measure(MONDAY, range(14, 17))
     site.judge()
-    assert site.verdicts() == ["asked", "open_question"]
-    assert len(site.questions()) == 1
+    site.detect(site.at(MONDAY, 14), site.at(MONDAY, 16))
+    [early] = OutageCandidate.objects.all()
+
+    site.sky(site.clear_sky)
+    site.clock(timezone.now() + 6 * HOUR)
+    site.judge()
+    assert site.verdicts() == [verdict]
+    assert [row.pk for row in OutageCandidate.objects.filter(retired_at__isnull=True)] == [
+        row.pk for row in site.questions()
+    ]
+    early.refresh_from_db()
+    assert early.retired_at == timezone.now()
+    site.detect(site.at(MONDAY, 14), site.at(MONDAY, 16))
+    assert OutageCandidate.objects.filter(retired_at__isnull=True).count() == len(site.questions())
+
+
+def test_a_wider_card_for_a_partial_loss_stays_the_only_question(site: StandingPlant) -> None:
+    site.detect(site.at(MONDAY, 10), site.at(MONDAY, 11), site.at(MONDAY, 13), site.at(MONDAY, 14))
+    site.measure(MONDAY, [10])
+    site.judge()
+    assert (site.questions(), site.verdicts()) == ([], ["open_question"])
+
+
+def test_a_question_waits_while_its_readings_are_judged_again(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(14, 17))
+    site.judge()
+    [card] = site.questions()
+
+    def asked() -> tuple[int, int]:
+        mailed = open_loss_prompts_known_at(site.plant.pk, timezone.now(), ISTANBUL)
+        return available_candidates(site.plant).count(), len(mailed)
+
+    assert asked() == (1, 1)
+    site.measure(MONDAY)
+    assert asked() == (0, 0)
+    with pytest.raises(OutageCandidate.DoesNotExist):
+        site.review(card, RejectCandidate("no"))
+    site.judge()
+    assert (asked(), site.questions()) == ((0, 0), [])
+
+    site.measure(MONDAY, range(14, 17))
+    site.judge()
+    assert asked() == (1, 1)
+    # Readings of the day after say nothing about the hours of the question.
+    site.clock(site.at(TUESDAY + DAY, 3))
+    site.measure(TUESDAY)
+    assert available_candidates(site.plant).count() == 1
+
+
+def test_a_battery_recorded_later_takes_the_question_back(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    with_battery = replace(site.installed(), storage=StorageSpec(present=True))
+    site.correct_capacity(with_battery)
+    assert not available_candidates(site.plant).exists()
+    site.judge()
+    assert (site.questions(), site.verdicts()) == ([], ["shared_meter"])
+    site.correct_capacity(replace(with_battery, storage=StorageSpec(present=True, energy_mwh=10)))
+    assert site.marks() == (None, None)
+
+
+def test_a_capacity_saved_during_a_judgement_is_not_overlooked(
+    site: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def save_first(*arguments: Any) -> Any:
+        site.correct_capacity(replace(site.installed(), storage=StorageSpec(present=True)))
+        return select_production_measurements(*arguments)
+
+    site.measure(MONDAY, range(10, 13))
+    with monkeypatch.context() as saving:
+        saving.setattr(stop_judgement_runtime, "select_production_measurements", save_first)
+        site.judge()
+    assert site.verdicts() == []
+    site.judge()
+    assert site.verdicts() == ["shared_meter"]
+
+
+def test_a_refusal_holds_until_production_returns(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(14, 17))
+    site.judge()
+    [card] = site.questions()
+    site.review(card, RejectCandidate("no"))
+    for day in (TUESDAY, WEDNESDAY):
+        site.clock(site.at(day + DAY, 3))
+        site.measure(day, LIT)
+        site.judge()
+    assert [row.pk for row in site.questions()] == [card.pk]
+    [decision] = StopDecision.objects.all()
+    assert (decision.ends_at, decision.still_standing) == (site.at(WEDNESDAY, 17), True)
+
+    thursday = WEDNESDAY + DAY
+    site.clock(site.at(thursday + DAY, 3))
+    site.measure(thursday, range(12, 15))
+    site.judge()
+    assert [row.starts_at for row in site.questions()] == [card.starts_at, site.at(thursday, 12)]
 
 
 @pytest.mark.parametrize(
@@ -266,7 +350,7 @@ def test_one_event_is_asked_about_once_by_either_rule(site: StandingPlant) -> No
 def test_a_meter_with_a_second_source_proves_nothing(
     site: StandingPlant, shared: dict[str, Any]
 ) -> None:
-    installed = capacity_rows(current_capacity(site.plant.pk))[0]
+    installed = site.installed()
     enrol_capacity(site.plant, site.system.admin, timezone.now(), (replace(installed, **shared),))
     site.measure(MONDAY, range(10, 13))
     site.judge()
@@ -274,7 +358,7 @@ def test_a_meter_with_a_second_source_proves_nothing(
 
 
 def test_a_plant_without_ac_capacity_is_measured_by_its_panels(site: StandingPlant) -> None:
-    installed = capacity_rows(current_capacity(site.plant.pk))[0]
+    installed = site.installed()
     unknown = replace(installed, inverter_capacity_mw=None, inverter_station_count=None)
     enrol_capacity(site.plant, site.system.admin, timezone.now(), (unknown,))
     site.measure(MONDAY, range(10, 13))
@@ -339,6 +423,21 @@ def test_light_is_stored_with_its_source_and_paid_for_as_one_request(site: Stand
     receipt = WeatherReceipt.objects.get()
     assert (receipt.status, receipt.purpose) == ("settled", "outage_scan")
     assert receipt.estimated_weight == 3
+
+
+def test_a_day_already_held_is_not_replaced_by_the_answer_for_its_neighbours(
+    site: StandingPlant,
+) -> None:
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    point = rounded_point(configuration.latitude, configuration.longitude)
+    held = MONDAY - 7 * DAY
+    for hour, days in ((3, [held]), (4, [held - DAY, held, held + DAY])):
+        site.clock(site.at(TUESDAY, hour))
+        assert stop_light.fetch_missing_light(point, days, Clock(timezone.now()))
+    assert len(site.requests) == 2
+    rows = SatelliteLightDay.objects.order_by("utc_date")
+    assert [row.fetched_at.hour for row in rows] == [1, 0, 1]
 
 
 def test_a_file_over_many_months_asks_about_its_five_largest_older_stops(

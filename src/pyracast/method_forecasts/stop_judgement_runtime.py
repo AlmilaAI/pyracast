@@ -34,7 +34,7 @@ from pyracast.outage_engine.stops import Output, Reading
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
 from pyracast.plants.forecasting import physical_power_ceiling_mw
 from pyracast.plants.measurements import Measurement, select_production_measurements
-from pyracast.plants.models import Plant, PlantConfiguration, active_plant
+from pyracast.plants.models import Plant, PlantCapacity, PlantConfiguration, active_plant
 from pyracast.plants.standing import produced
 from pyracast.solar import daylight_window, sun_degrees
 
@@ -72,7 +72,7 @@ def _due(now: datetime) -> QuerySet[Plant]:
 
 
 def dispatch_stop_judgements(actor: Actor[[int], None], *, now: datetime) -> int:
-    if morning_forecast_active(now, LEASE) or queue_full(actor, logger):
+    if not _due(now).exists() or morning_forecast_active(now, LEASE) or queue_full(actor, logger):
         return 0
     due = preferred(_due(now), "region__tenant__is_internal")
     with transaction.atomic():
@@ -114,11 +114,14 @@ def deliver_stop_judgement(plant_id: int) -> None:
         return
     light = light_days(point, utc_days)
     hours = {hour: seen for row in light.values() for hour, seen in light_hours(row).items()}
-    measured, today_has_begun = _plant_readings(claim, days, hours, clock.now())
+    capacity = current_capacity(plant_id)
+    measured, today_has_begun = _plant_readings(claim, capacity, days, hours, clock.now())
     claim_unless_contended(
         "stop_judgement",
         plant_id,
-        partial(_publish, claim, measured, today if today_has_begun else None, clock.now()),
+        partial(
+            _publish, claim, capacity, measured, today if today_has_begun else None, clock.now()
+        ),
     )
 
 
@@ -151,10 +154,21 @@ def _look_again(claim: _Claim, at: datetime) -> None:
 
 
 @transaction.atomic
-def _publish(claim: _Claim, measured: PlantReadings, today: date | None, now: datetime) -> None:
+def _publish(
+    claim: _Claim,
+    capacity: PlantCapacity,
+    measured: PlantReadings,
+    today: date | None,
+    now: datetime,
+) -> None:
     region = claim.plant.region
     plant = lock_plant_for_forecast(region.tenant_id, region.pk, claim.plant.pk)
-    if plant is None or plant.stop_judgement_due_at != claim.held_until:
+    if (
+        plant is None
+        or plant.stop_judgement_due_at != claim.held_until
+        or plant.current_configuration_id != claim.configuration.pk
+        or current_capacity(plant.pk) != capacity
+    ):
         return
     decide_stops(plant.pk, measured, now)
     since = due = None
@@ -162,7 +176,9 @@ def _publish(claim: _Claim, measured: PlantReadings, today: date | None, now: da
         since, due = waiting, now + ASK_LIGHT_AGAIN
     elif today is not None:
         since, due = claim.start_of(today), claim.start_of(today + DAY) + LIGHT_DELAY
-    Plant.objects.filter(pk=plant.pk).update(stops_unjudged_since=since, stop_judgement_due_at=due)
+    Plant.objects.filter(pk=plant.pk).update(
+        stops_unjudged_since=since, stop_judgement_due_at=due, stop_evidence_changed_since=None
+    )
 
 
 def _lit_utc_days(claim: _Claim, day: date) -> Iterator[date]:
@@ -173,7 +189,11 @@ def _lit_utc_days(claim: _Claim, day: date) -> Iterator[date]:
 
 
 def _plant_readings(
-    claim: _Claim, days: Sequence[date], light: LightHours, now: datetime
+    claim: _Claim,
+    capacity: PlantCapacity,
+    days: Sequence[date],
+    light: LightHours,
+    now: datetime,
 ) -> tuple[PlantReadings, bool]:
     """The days as an unbroken row of readings, and whether today's have begun to arrive."""
     rows: defaultdict[date, list[Measurement]] = defaultdict(list)
@@ -181,12 +201,12 @@ def _plant_readings(
         claim.plant, claim.configuration, claim.start_of(days[0]), now, now
     ).selection.effective:
         rows[claim.day_of(row.starts_at)].append(row)
-    capacity = capacity_rows(current_capacity(claim.plant.pk))
+    installations = capacity_rows(capacity)
     readings: list[Reading] = []
     energy: dict[datetime, tuple[float, float]] = {}
     shared: set[date] = set()
     for day in days:
-        installed = in_force(capacity, day)
+        installed = in_force(installations, day)
         if installed and (installed.storage.present or installed.other_generation.present):
             shared.add(day)
         for start, end, slot in _slots(rows[day], claim.start_of(day), claim.start_of(day + DAY)):

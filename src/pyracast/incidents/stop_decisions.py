@@ -28,7 +28,7 @@ from pyracast.outage_engine.stops import (
     find_stops,
     silenced,
 )
-from pyracast.plants.stop_checks import request_stop_judgement
+from pyracast.plants.stop_checks import request_stop_judgement, stop_evidence_changed
 
 DAY = timedelta(days=1)
 # Older stops, which a file of past production brings, no longer change a plan.
@@ -49,6 +49,8 @@ class PlantReadings:
 class _Judged:
     stop: Stop
     verdict: StopVerdict
+    # Open cards for partial losses that show nothing but this stop.
+    replaced: Sequence[OutageCandidate] = ()
     decision: StopDecision | None = None
 
 
@@ -82,11 +84,25 @@ def stop_waiting_for_light(plant_id: int, ended_after: datetime) -> datetime | N
 
 def whole_plant_record_changed(plant_id: int, starts_at: datetime, now: datetime) -> None:
     """Judge decided stops again after a person recorded, changed or cancelled their hours."""
-    decided = StopDecision.objects.filter(
-        plant_id=plant_id, withdrawn_at__isnull=True, ends_at__gt=starts_at
+    if (first := _first_decided_after(plant_id, starts_at)) is not None:
+        request_stop_judgement(plant_id, first, now)
+
+
+def capacity_behind_stops_changed(plant_id: int, since: datetime, now: datetime) -> None:
+    """Judge decided stops again after the capacity or another source behind the meter changed."""
+    if (first := _first_decided_after(plant_id, since)) is not None:
+        stop_evidence_changed(plant_id, first, now)
+
+
+def _first_decided_after(plant_id: int, moment: datetime) -> datetime | None:
+    return (
+        StopDecision.objects.filter(
+            plant_id=plant_id, withdrawn_at__isnull=True, ends_at__gt=moment
+        )
+        .order_by("starts_at")
+        .values_list("starts_at", flat=True)
+        .first()
     )
-    if first := decided.order_by("starts_at").first():
-        request_stop_judgement(plant_id, first.starts_at, now)
 
 
 def decide_stops(plant_id: int, measured: PlantReadings, now: datetime) -> None:
@@ -100,11 +116,15 @@ def decide_stops(plant_id: int, measured: PlantReadings, now: datetime) -> None:
     # What a person answered stays as it was asked, whatever the meter says later.
     answered = [row for row in held if _answered(row)]
     unanswered = [row for row in held if not _answered(row)]
-    judged = [
-        item
-        for item in _judge(plant_id, measured, now)
-        if not _touches(item.stop, [(row.starts_at, row.ends_at) for row in answered])
-    ]
+    judged = []
+    for item in _judge(plant_id, measured, now):
+        same_event = [
+            row for row in answered if _touches(item.stop, [(row.starts_at, row.ends_at)])
+        ]
+        for row in same_event:
+            _follow_refused(row, item.stop)
+        if not same_event:
+            judged.append(item)
     for row in unanswered:
         for item in judged:
             if item.decision is None and _touches(item.stop, [(row.starts_at, row.ends_at)]):
@@ -121,6 +141,19 @@ def _answered(row: StopDecision) -> bool:
     return row.candidate is not None and row.candidate.review_status != OutageReviewStatus.PENDING
 
 
+def _follow_refused(row: StopDecision, stop: Stop) -> None:
+    """A refusal speaks for the whole event, so its hours go on for as long as the plant stands."""
+    if (
+        row.candidate is None
+        or row.candidate.review_status != OutageReviewStatus.REJECTED
+        or stop.ends_at <= row.ends_at
+    ):
+        return
+    row.ends_at = stop.ends_at
+    row.still_standing = _stands_still(stop)
+    row.save(update_fields=("ends_at", "still_standing"))
+
+
 def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judged]:
     first, last = measured.readings[0].starts_at, measured.readings[-1].ends_at
     recorded = _recorded_spans(plant_id, first, last, now)
@@ -132,7 +165,12 @@ def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judge
         for stop in (find_stops(measured.readings) if recorded else ())
         if _touches(stop, recorded) and not _touches(stop, asking_more)
     ]
-    refused, asking = _other_cards(plant_id, first, last)
+    refused, open_cards = _partial_loss_cards(plant_id, first, last)
+    asking_wider = [
+        (card.starts_at, card.ends_at or card.observed_through)
+        for card in open_cards
+        if not any(_shows_only(card, stop) for stop in left)
+    ]
 
     def verdict(stop: Stop) -> StopVerdict:
         if stop.proof is not Proof.PROVEN:
@@ -141,14 +179,22 @@ def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judge
             return StopVerdict.SHARED_METER
         if _touches(stop, refused):
             return StopVerdict.ANSWERED
-        if _touches(stop, asking):
+        if _touches(stop, asking_wider):
             return StopVerdict.OPEN_QUESTION
         return StopVerdict.PRICE if _priced_at_zero(stop) else StopVerdict.ASKED
 
     judged = [_Judged(stop, StopVerdict.RECORDED) for stop in explained]
     spans = [stop.span for stop in explained]
-    judged += [_Judged(stop, verdict(stop)) for stop in left if not _touches(stop, spans)]
+    judged += [
+        _Judged(stop, verdict(stop), [card for card in open_cards if _shows_only(card, stop)])
+        for stop in left
+        if not _touches(stop, spans)
+    ]
     return sorted(judged, key=lambda item: item.stop.starts_at)
+
+
+def _stands_still(stop: Stop) -> bool:
+    return stop.until_dusk and not stop.resumed
 
 
 def _overlap(one: Span, other: Span) -> bool:
@@ -175,10 +221,19 @@ def _recorded_spans(plant_id: int, first: datetime, last: datetime, now: datetim
     return [(start, end) for start, end in records if start < end]
 
 
-def _other_cards(plant_id: int, first: datetime, last: datetime) -> tuple[list[Span], list[Span]]:
-    """Hours of the cards for partial losses that a person refused, and of those still open."""
+def _shows_only(card: OutageCandidate, stop: Stop) -> bool:
+    return bool(card.tracked_support) and all(
+        _touches(stop, [(datetime.fromisoformat(start), datetime.fromisoformat(end))])
+        for start, end in card.tracked_support
+    )
+
+
+def _partial_loss_cards(
+    plant_id: int, first: datetime, last: datetime
+) -> tuple[list[Span], list[OutageCandidate]]:
+    """The hours a person refused on cards for partial losses, and the cards still open."""
     refused: list[Span] = []
-    asking: list[Span] = []
+    still_open: list[OutageCandidate] = []
     cards = (
         OutageCandidate.objects.filter(
             plant_id=plant_id,
@@ -189,11 +244,13 @@ def _other_cards(plant_id: int, first: datetime, last: datetime) -> tuple[list[S
         )
         .annotate(through=Coalesce("ends_at", "observed_through"))
         .filter(through__gt=first)
-        .values_list("review_status", "starts_at", "through")
     )
-    for status, start, through in cards:
-        (refused if status == OutageReviewStatus.REJECTED else asking).append((start, through))
-    return refused, asking
+    for card in cards:
+        if card.review_status == OutageReviewStatus.REJECTED:
+            refused.append((card.starts_at, card.ends_at or card.observed_through))
+        else:
+            still_open.append(card)
+    return refused, still_open
 
 
 def _priced_at_zero(stop: Stop) -> bool:
@@ -245,18 +302,19 @@ def _store(plant_id: int, judged: _Judged, measured: PlantReadings, now: datetim
     values: dict[str, object] = {
         "starts_at": stop.starts_at,
         "ends_at": stop.ends_at,
-        "still_standing": stop.until_dusk and not stop.resumed,
+        "still_standing": _stands_still(stop),
         "verdict": verdict,
         "engine_version": ENGINE_VERSION,
         "evidence": {
-            "proven": [stop.proven[0].starts_at.isoformat(), stop.proven[-1].ends_at.isoformat()]
-            if stop.proven
-            else None,
+            "proven": [reading.starts_at.isoformat() for reading in stop.proven],
             "light_wm2": [list(reading.light_wm2) for reading in stop.proven],
             "actual_mwh": round(actual_mwh, 3),
             "expected_mwh": round(expected_mwh, 3),
         },
     }
+    if verdict in (StopVerdict.ASKED, StopVerdict.PRICE):
+        for replaced in judged.replaced:
+            _retire(replaced, now)
     card = row.candidate
     if verdict is StopVerdict.ASKED:
         row.candidate = _ask(plant_id, card, stop, actual_mwh, expected_mwh, now)

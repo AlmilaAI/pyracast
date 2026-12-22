@@ -29,6 +29,7 @@ from pyracast.incidents.models import (
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import Plant
 from pyracast.plants.production import plant_today
+from pyracast.plants.stop_checks import on_seen_evidence
 
 REST_DAYS = timedelta(days=7)
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -297,6 +298,7 @@ def _unrecorded_stop_prompts(
     """The open question about a plant that stood until yesterday's dusk."""
     yesterday = known_at.astimezone(zone).date() - timedelta(days=1)
     starts = StopDecision.objects.filter(
+        on_seen_evidence("ends_at"),
         plant_id=plant_id,
         still_standing=True,
         withdrawn_at__isnull=True,
