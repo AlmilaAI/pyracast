@@ -4,15 +4,15 @@ from datetime import datetime
 from functools import partial
 
 from django.db import transaction
-from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet
+from django.db.models import Exists, F, Max, OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from pyracast.epias import TIMEZONE
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
-    OfficialEdition,
     OfficialInput,
+    OfficialRequest,
     OfficialScheduleBasis,
     OfficialScheduleMapping,
     OfficialScheduleSource,
@@ -197,16 +197,35 @@ def complete_receipts() -> QuerySet[ScheduleReceipt]:
     return ScheduleReceipt.objects.filter(completeness=ScheduleReceiptCompleteness.COMPLETE)
 
 
-def outdated_inputs() -> QuerySet[OfficialInput]:
-    newer = OfficialEdition.objects.filter(
-        scope_key=OuterRef("edition__scope_key"),
-        edition_number__gt=OuterRef("edition__edition_number"),
+def _newest_receipts() -> QuerySet[ScheduleReceipt]:
+    later = complete_receipts().filter(
+        mapping_id=OuterRef("mapping_id"),
+        target_date=OuterRef("target_date"),
+        knowledge__sequence__gt=OuterRef("knowledge__sequence"),
     )
-    return OfficialInput.objects.filter(Exists(newer))
+    return complete_receipts().filter(~Exists(later))
+
+
+def _newer_editions_readable() -> Q:
+    """Reading again needs no call only while every unit's last request has a result."""
+    last_request = OfficialRequest.objects.filter(
+        scope_key=OuterRef("edition__scope_key")
+    ).order_by("-pk")
+    inputs = OfficialInput.objects.filter(receipt=OuterRef("pk")).alias(
+        held=Subquery(last_request.values("result_edition__edition_number")[:1])
+    )
+    return Q(
+        Exists(inputs.filter(held__gt=F("edition__edition_number"))),
+        ~Exists(inputs.filter(held=None)),
+    )
+
+
+def outdated_receipts() -> QuerySet[ScheduleReceipt]:
+    return _newest_receipts().filter(_newer_editions_readable())
 
 
 def current_receipts() -> QuerySet[ScheduleReceipt]:
-    return complete_receipts().filter(~Exists(outdated_inputs().filter(receipt=OuterRef("pk"))))
+    return _newest_receipts().exclude(_newer_editions_readable())
 
 
 def latest_receipts(

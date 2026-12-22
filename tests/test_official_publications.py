@@ -1,7 +1,7 @@
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -38,9 +38,11 @@ from pyracast.metering.models import (
     OfficialRequest,
     OfficialResource,
     OfficialScheduleJob,
+    OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     OfficialSubscription,
 )
+from pyracast.metering.official_acquisition import Scope, demand
 from pyracast.metering.official_publication_runtime import (
     run_official_publication,
     seed_official_requests,
@@ -136,7 +138,7 @@ class Publications(JobProvider):
 
 
 def _job(
-    monkeypatch: pytest.MonkeyPatch, *units: int
+    monkeypatch: pytest.MonkeyPatch, *units: int, starts_on: date = TODAY
 ) -> tuple[System, Plant, Publications, OfficialScheduleJob]:
     system, plant = make_plant(monkeypatch)
     provider = Publications()
@@ -144,12 +146,13 @@ def _job(
     mapping = configure_official_schedule(
         plant.pk,
         actor=system.admin,
-        starts_on=TODAY,
+        starts_on=starts_on,
         ends_before=None,
         units=[provider.known_units[i] for i in units],
     )
     enqueue_official_schedule_jobs(NOW)
-    return system, plant, provider, OfficialScheduleJob.objects.get(mapping=mapping)
+    job = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY)
+    return system, plant, provider, job
 
 
 def test_single_workspace_catalogues_coalesce_and_reuse_across_console_and_worker(
@@ -274,22 +277,29 @@ def test_equal_recheck_reuses_edition_while_correction_reversion_and_conflict_be
     )
 
 
+def _check_again(provider: Publications, at: datetime, value: int) -> bool:
+    """Another workspace's recheck of the same unit and day."""
+    resource = OfficialResource.objects.get()
+    unit = next(unit for unit in (UNIT, MOVED_UNIT) if unit.uevcb_eic == resource.uevcb_eic)
+    provider.values[unit.uevcb_id] = value
+    provider.retrieved_at = at
+    check = demand(Scope.plan(resource, TODAY), at, "recheck", refresh=True)
+    return run_official_publication(check.pk, client=provider, now=at)
+
+
+def _planned(plant: Plant) -> set[Decimal | None]:
+    return {row.planned_mwh for row in official_schedule_hours(plant, *kgup_day_bounds(TODAY))}
+
+
 @pytest.mark.parametrize("stored", [4, 6])
 def test_a_stored_plan_day_adopts_a_newer_shared_edition_without_another_call(
     monkeypatch: pytest.MonkeyPatch, stored: int
 ) -> None:
-    from pyracast.metering.official_acquisition import Scope, demand
-
     _, plant, provider, job = _job(monkeypatch, 0)
     provider.values[841] = stored
     assert run_official_schedule_job(job.pk, now=NOW)
-    scope = Scope.plan(OfficialResource.objects.get(), TODAY)
-    for hours, value in ((2, 9), (4, 6)):
-        at = NOW + hours * HOUR
-        provider.values[841] = value
-        provider.retrieved_at = at
-        check = demand(scope, at, "recheck", refresh=True)
-        assert run_official_publication(check.pk, client=provider, now=at)
+    assert _check_again(provider, NOW + 2 * HOUR, 9)
+    assert _check_again(provider, NOW + 4 * HOUR, 6)
     sent = list(provider.sent)
 
     later = NOW + 5 * HOUR
@@ -300,8 +310,60 @@ def test_a_stored_plan_day_adopts_a_newer_shared_edition_without_another_call(
     job.refresh_from_db()
     assert job.status == "succeeded"
     assert provider.sent == sent
-    start, end = kgup_day_bounds(TODAY)
-    assert {row.planned_mwh for row in official_schedule_hours(plant, start, end)} == {Decimal(6)}
+    assert _planned(plant) == {Decimal(6)}
+
+
+def test_a_stored_plan_day_keeps_its_plan_until_a_failed_shared_check_is_resolved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, plant, provider, job = _job(monkeypatch, 1)
+    assert run_official_schedule_job(job.pk, now=NOW)
+    assert _check_again(provider, NOW + HOUR, 9)
+    provider.failure = "schema"
+    assert not _check_again(provider, NOW + 2 * HOUR, 9)
+    sent = list(provider.sent)
+
+    enqueue_official_schedule_jobs(NOW + 3 * HOUR)
+
+    job.refresh_from_db()
+    assert (job.status, provider.sent) == ("succeeded", sent)
+    assert _planned(plant) == {Decimal(6)}
+    provider.failure = ""
+    assert _check_again(provider, NOW + 4 * HOUR, 9)
+    enqueue_official_schedule_jobs(NOW + 5 * HOUR)
+    assert run_official_schedule_job(job.pk, now=NOW + 5 * HOUR)
+    assert _planned(plant) == {Decimal(9)}
+
+
+def test_an_older_receipt_without_editions_does_not_hide_a_newer_edition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, provider, job = _job(monkeypatch, 0)
+    assert run_official_schedule_job(job.pk, now=NOW)
+    OfficialInput.objects.all().delete()
+    provider.retrieved_at = NOW + HOUR
+    assert request_official_schedule_recheck(system.admin, plant.pk, TODAY, now=NOW + HOUR)
+    assert run_official_schedule_job(job.pk, now=NOW + HOUR)
+    assert _check_again(provider, NOW + 2 * HOUR, 9)
+
+    enqueue_official_schedule_jobs(NOW + 3 * HOUR)
+
+    assert run_official_schedule_job(job.pk, now=NOW + 3 * HOUR)
+    assert _planned(plant) == {Decimal(9)}
+
+
+def test_a_newer_edition_leaves_a_day_its_mapping_no_longer_covers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, provider, job = _job(monkeypatch, 0, starts_on=TODAY - DAY)
+    assert run_official_schedule_job(job.pk, now=NOW)
+    assert _check_again(provider, NOW + HOUR, 9)
+    OfficialScheduleMapping.objects.filter(pk=job.mapping_id).update(ends_before=TODAY)
+
+    enqueue_official_schedule_jobs(NOW + 2 * HOUR)
+
+    job.refresh_from_db()
+    assert job.status == "succeeded"
 
 
 def test_private_capacity_refusal_alarms_only_that_plant_and_clears_on_projection_or_config_change(
