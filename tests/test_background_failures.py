@@ -2,10 +2,19 @@ import logging
 from datetime import timedelta
 from unittest.mock import MagicMock
 
+import dramatiq
 import pytest
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.security import normalize_client_ip
-from pyracast.background.failures import Deferrals, ItemsFailedError, isolate, log_failure
+from pyracast.background import failures
+from pyracast.background.failures import (
+    Deferrals,
+    ItemsFailedError,
+    isolate,
+    log_failure,
+    publish_after,
+)
 from tests.support.domain import NOW
 
 logger = logging.getLogger("pyracast.tests")
@@ -110,6 +119,27 @@ def test_a_failed_back_off_is_logged_and_the_remaining_items_still_run(
     back = MagicMock()
     assert isolate([2, 3], operation, logger=logger, event="e", name=str, back_off=back) == [20, 30]
     back.assert_not_called()
+
+
+def test_a_full_queue_keeps_scheduled_work_waiting_in_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    broker = StubBroker()
+
+    @dramatiq.actor(broker=broker)
+    def deliver(_identifier: int) -> None: ...
+
+    monkeypatch.setattr(failures, "QUEUE_DEPTH_LIMIT", 2)
+    schedule, pending = MagicMock(), MagicMock(return_value=[1, 2])
+
+    def publish() -> int:
+        return publish_after(schedule, pending, deliver, logger=logger, phase="probe")
+
+    assert publish() == 2
+    assert publish() == 0
+    assert schedule.call_count == 2
+    pending.assert_called_once()
+    assert broker.queues[deliver.queue_name].qsize() == 2
 
 
 def test_deferrals_hold_only_items_that_failed_within_the_delay() -> None:
