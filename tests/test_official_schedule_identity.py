@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -716,6 +716,19 @@ def _client_for(read: SeriesReads, viewer: User, role: str) -> Client:
     client = Client()
     client.force_login(viewer)
     return client
+
+
+def _figures(value: object) -> Iterator[float]:
+    """Every number in an answer except the identifiers, which grow with the tests run before."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key != "id" and not str(key).endswith("_id"):
+                yield from _figures(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _figures(item)
+    elif isinstance(value, int | float) and not isinstance(value, bool):
+        yield float(value)
 
 
 def _workbook_contains_number(content: bytes, target: float) -> bool:
@@ -1892,8 +1905,7 @@ def test_contradicted_manual_link_hides_official_plan_and_never_falls_back_to_co
     [day] = body["days"]
     assert day["plan_state"] in ("none", "missing")
     assert all(row["planned_energy_mwh"] is None for row in day["hours"])
-    assert "41" not in str(body)
-    assert "29" not in str(body)
+    assert not {29, 41} & set(_figures(body))
 
     export = client.get(read.path("performance/export"), dates, headers=headers)
     assert export.status_code == 200, export.content
