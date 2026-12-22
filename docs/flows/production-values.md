@@ -76,4 +76,4 @@
   `hourly_decimals`; files with one interval length upload back unchanged. Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset.
 - Omit provenance, internal ids and Solcast data.
-- The server writes the refused-rows `.xlsx`: translated headings and reasons, no internal codes.
+- The server writes the refused-rows `.xlsx` with translated reasons.
