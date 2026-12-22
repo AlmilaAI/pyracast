@@ -1,7 +1,7 @@
 import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -24,7 +24,7 @@ from pyracast.notifications.forecast_updates import (
     safe_forecast_update_waiting,
 )
 from pyracast.notifications.formats import assumed_day, update_moment_text
-from pyracast.notifications.links import outages_url, plant_url
+from pyracast.notifications.links import outages_url
 from pyracast.notifications.mail import message_payload, render_message
 from pyracast.notifications.models import (
     ForecastUpdateGate,
@@ -34,7 +34,7 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.presentation import open_loss_prompts, report_summary
-from pyracast.notifications.reminder_notice import due_line, reminder_footer
+from pyracast.notifications.reminder_notice import due_line, forecast_mail
 from pyracast.notifications.reminder_slot import (
     method_waiting,
     published_days,
@@ -70,23 +70,23 @@ logger = logging.getLogger(__name__)
 
 _WAITING_STATUSES = (NotificationDeliveryStatus.PENDING, NotificationDeliveryStatus.RETRY)
 
-FROZEN_FIELDS = (
-    "snapshot",
-    "method_issue",
-    "today_issue",
-    "method_issue_version",
-    "today_issue_version",
-    "today_overlay_revision_ids",
-    "tomorrow_overlay_revision_ids",
-    "today_served_minutes",
-    "tomorrow_served_minutes",
-    "today_update_status",
-    "tomorrow_update_status",
-    "prepared_at",
-    "forecast_kind",
-    "forecast_complete",
-    "prepared_message",
-)
+_NOT_PREPARED: Mapping[str, object] = {
+    "snapshot": None,
+    "method_issue": None,
+    "today_issue": None,
+    "method_issue_version": None,
+    "today_issue_version": None,
+    "today_overlay_revision_ids": None,
+    "tomorrow_overlay_revision_ids": None,
+    "today_served_minutes": None,
+    "tomorrow_served_minutes": None,
+    "today_update_status": "",
+    "tomorrow_update_status": "",
+    "prepared_at": None,
+    "forecast_kind": "",
+    "forecast_complete": None,
+    "prepared_message": None,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -269,6 +269,16 @@ def _day_identity_matches(
     return served_minutes == stored_served_minutes
 
 
+def _message_kind(
+    delivery: NotificationDelivery, tomorrow_issue: MethodIssue | None, now: datetime
+) -> PreparedMessageKind:
+    if tomorrow_issue is None:
+        return PreparedMessageKind.UNAVAILABLE
+    if tomorrow_issue.reference_at != update_slot(delivery, now):
+        return PreparedMessageKind.SAVED_COMPLETE
+    return PreparedMessageKind.CURRENT
+
+
 def delivery_matches_live(
     delivery: NotificationDelivery, plant: Plant | None, now: datetime
 ) -> bool:
@@ -286,13 +296,7 @@ def delivery_matches_live(
     today_issue = today_sel.issue if today_sel is not None else None
     today_version = today_sel.version if today_sel is not None else None
 
-    if tomorrow_issue is None:
-        expected_kind = PreparedMessageKind.UNAVAILABLE
-    elif tomorrow_issue.reference_at != update_slot(delivery, now):
-        expected_kind = PreparedMessageKind.SAVED_COMPLETE
-    else:
-        expected_kind = PreparedMessageKind.CURRENT
-    if delivery.forecast_kind != expected_kind:
+    if delivery.forecast_kind != _message_kind(delivery, tomorrow_issue, now):
         return False
 
     resolution_hint = (
@@ -448,12 +452,6 @@ def compose(
     selection = days.get(tomorrow)
     issue = selection.issue if selection is not None else None
     issue_version = selection.version if selection is not None else None
-    if issue is None:
-        kind = PreparedMessageKind.UNAVAILABLE
-    elif issue.reference_at != update_slot(delivery, now):
-        kind = PreparedMessageKind.SAVED_COMPLETE
-    else:
-        kind = PreparedMessageKind.CURRENT
     same_day = days.get(today)
     today_issue = same_day.issue if same_day is not None else None
     today_issue_version = same_day.version if same_day is not None else None
@@ -483,7 +481,7 @@ def compose(
         tomorrow_served_minutes=cast(int | None, tomorrow_row["served_minutes"]),
         today_update_status=cast(str, today_row["update_status"]),
         tomorrow_update_status=cast(str, tomorrow_row["update_status"]),
-        kind=kind,
+        kind=_message_kind(delivery, issue, now),
         context=context,
     )
 
@@ -511,14 +509,13 @@ def freeze_outdated(delivery: NotificationDelivery, now: datetime) -> bool:
 
 def discard_freeze(delivery: NotificationDelivery) -> tuple[str, ...]:
     """Only for a delivery known not sent; returns the fields to save."""
-    delivery.snapshot = delivery.method_issue = delivery.today_issue = None
-    delivery.method_issue_version = delivery.today_issue_version = None
-    delivery.today_overlay_revision_ids = delivery.tomorrow_overlay_revision_ids = None
-    delivery.today_served_minutes = delivery.tomorrow_served_minutes = None
-    delivery.today_update_status = delivery.tomorrow_update_status = ""
-    delivery.prepared_message = delivery.forecast_complete = delivery.prepared_at = None
-    delivery.forecast_kind = ""
-    return FROZEN_FIELDS
+    _assign(delivery, _NOT_PREPARED)
+    return tuple(_NOT_PREPARED)
+
+
+def _assign(delivery: NotificationDelivery, values: Mapping[str, object]) -> None:
+    for field, value in values.items():
+        setattr(delivery, field, value)
 
 
 def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) -> bool:
@@ -602,18 +599,12 @@ def _refresh_open_losses(
         if len(kept) == len(frozen_losses):
             return
         updated_context: dict[str, object] = {**context, "open_losses": kept}
-        region = delivery.schedule.region
         with translation.override(delivery.language):
             rendered = render_forecast_bodies(
                 prepared_at=delivery.prepared_at or delivery.scheduled_for,
                 report_context=updated_context,
                 stale=delivery.forecast_kind == PreparedMessageKind.SAVED_COMPLETE,
-                mail=ForecastMail(
-                    footer=reminder_footer(),
-                    plant_url=plant_url(region),
-                    outages_url=outages_url(region),
-                    due_line=cast(str, payload["due_line"]),
-                ),
+                mail=replace(forecast_mail(delivery), due_line=cast(str, payload["due_line"])),
                 subject=cast(str, payload["subject"]),
             )
         updated_payload: dict[str, object] = {
@@ -704,12 +695,6 @@ def _freeze(
     prepared: PreparedForecast,
     prepared_at: datetime,
 ) -> None:
-    has_tomorrow = prepared.issue is not None
-    method_issue = prepared.issue
-    method_issue_version = prepared.issue_version if has_tomorrow else None
-    tomorrow_overlay_revision_ids = prepared.tomorrow_overlay_revision_ids if has_tomorrow else None
-    tomorrow_served_minutes = prepared.tomorrow_served_minutes if has_tomorrow else None
-    tomorrow_update_status = prepared.tomorrow_update_status if has_tomorrow else ""
     context = prepared.context
     loss_prompt = _prepare_loss_prompt(delivery, context)
     if loss_prompt is None:
@@ -748,43 +733,28 @@ def _freeze(
     with translation.override(delivery.language):
         frozen_due_line = due_line(delivery)
     has_today = bool(message.attachments) and prepared.today_issue is not None
-    today_issue = prepared.today_issue if has_today else None
-    today_issue_version = prepared.today_issue_version if has_today else None
-    today_overlay_revision_ids = prepared.today_overlay_revision_ids if has_today else None
-    today_served_minutes = prepared.today_served_minutes if has_today else None
-    today_update_status = prepared.today_update_status if has_today else ""
-    payload: dict[str, object] = dict(message_payload(message))
-    payload["report_context"] = context
-    payload["due_line"] = frozen_due_line
+    values: dict[str, object] = {
+        "snapshot": None,
+        "method_issue": prepared.issue,
+        "today_issue": prepared.today_issue if has_today else None,
+        "method_issue_version": prepared.issue_version,
+        "today_issue_version": prepared.today_issue_version if has_today else None,
+        "today_overlay_revision_ids": prepared.today_overlay_revision_ids if has_today else None,
+        "tomorrow_overlay_revision_ids": prepared.tomorrow_overlay_revision_ids,
+        "today_served_minutes": prepared.today_served_minutes if has_today else None,
+        "tomorrow_served_minutes": prepared.tomorrow_served_minutes,
+        "today_update_status": prepared.today_update_status if has_today else "",
+        "tomorrow_update_status": prepared.tomorrow_update_status,
+        "prepared_at": prepared_at,
+        "forecast_kind": prepared.kind,
+        "forecast_complete": forecast_complete,
+        "prepared_message": {
+            **message_payload(message),
+            "report_context": context,
+            "due_line": frozen_due_line,
+        },
+    }
     NotificationDelivery.objects.filter(_proven_unsent_filter(delivery), pk=delivery.pk).update(
-        snapshot=None,
-        method_issue=method_issue,
-        today_issue=today_issue,
-        method_issue_version=method_issue_version,
-        today_issue_version=today_issue_version,
-        today_overlay_revision_ids=today_overlay_revision_ids,
-        tomorrow_overlay_revision_ids=tomorrow_overlay_revision_ids,
-        today_served_minutes=today_served_minutes,
-        tomorrow_served_minutes=tomorrow_served_minutes,
-        today_update_status=today_update_status,
-        tomorrow_update_status=tomorrow_update_status,
-        prepared_message=payload,
-        forecast_kind=prepared.kind,
-        forecast_complete=forecast_complete,
-        prepared_at=prepared_at,
+        **values
     )
-    delivery.snapshot = None
-    delivery.method_issue = method_issue
-    delivery.today_issue = today_issue
-    delivery.method_issue_version = method_issue_version
-    delivery.today_issue_version = today_issue_version
-    delivery.today_overlay_revision_ids = today_overlay_revision_ids
-    delivery.tomorrow_overlay_revision_ids = tomorrow_overlay_revision_ids
-    delivery.today_served_minutes = today_served_minutes
-    delivery.tomorrow_served_minutes = tomorrow_served_minutes
-    delivery.today_update_status = today_update_status
-    delivery.tomorrow_update_status = tomorrow_update_status
-    delivery.prepared_message = payload
-    delivery.forecast_kind = prepared.kind
-    delivery.forecast_complete = forecast_complete
-    delivery.prepared_at = prepared_at
+    _assign(delivery, values)

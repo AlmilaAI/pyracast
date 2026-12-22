@@ -49,7 +49,6 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import list_refusal, recipient_limit
 from pyracast.notifications.outbox import protected_mail_due
 from pyracast.notifications.preparation import (
-    FROZEN_FIELDS,
     FigureChangedError,
     ProductionDays,
     defer_for_morning_forecast,
@@ -357,23 +356,15 @@ def _freeze_unavailable(
     delivery: NotificationDelivery, now: datetime, *, frozen: bool
 ) -> EmailMultiAlternatives:
     """Freezes the plain notice; a delivery prepared before keeps its day-ahead link and time."""
-    if frozen:
-        delivery.prepared_at = delivery.prepared_at or delivery.scheduled_for
-    else:
-        delivery.snapshot_id, delivery.method_issue_id, delivery.prepared_at = None, None, now
-    delivery.today_issue_id = None
-    delivery.method_issue_version_id = None
-    delivery.today_issue_version_id = None
-    delivery.today_overlay_revision_ids = None
-    delivery.tomorrow_overlay_revision_ids = None
-    delivery.today_served_minutes = None
-    delivery.tomorrow_served_minutes = None
-    delivery.today_update_status = ""
-    delivery.tomorrow_update_status = ""
+    message, payload = build_unavailable_message(delivery)
+    kept = (delivery.snapshot_id, delivery.method_issue_id) if frozen else (None, None)
+    prepared_at = (delivery.prepared_at or delivery.scheduled_for) if frozen else now
+    fields = discard_freeze(delivery)
+    delivery.snapshot_id, delivery.method_issue_id = kept
+    delivery.prepared_at = prepared_at
     delivery.forecast_kind = PreparedMessageKind.UNAVAILABLE
-    delivery.forecast_complete = None
-    message, delivery.prepared_message = build_unavailable_message(delivery)
-    delivery.save(update_fields=FROZEN_FIELDS)
+    delivery.prepared_message = payload
+    delivery.save(update_fields=fields)
     return message
 
 
