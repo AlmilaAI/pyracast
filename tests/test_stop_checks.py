@@ -692,33 +692,55 @@ def test_a_persons_edit_in_progress_wins_and_holds_nothing_up(site: Site) -> Non
     assert not row.ended_from_production
 
 
-@pytest.mark.parametrize("change", ["edit", "readings"])
-def test_what_changes_while_the_readings_are_compared_is_compared_again(
-    site: Site, monkeypatch: pytest.MonkeyPatch, change: str
+def check_interrupted_by(
+    site: Site, monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]
 ) -> None:
-    row = resumed_stop(site)
-
     def interrupted(*args: Any) -> Any:
         reading = read_stop(*args)
         site.clock(timezone.now() + timedelta(seconds=1))
         with only_later_checks():
-            in_threads(
-                lambda: (
-                    site.edit(row, title="Transformer")
-                    if change == "edit"
-                    else site.measure(TUESDAY, {8: PRODUCING_MWH})
-                )
-            )
+            in_threads(change)
         return reading
 
     with monkeypatch.context() as patched:
         patched.setattr(open_stop_runtime, "read_stop", interrupted)
         site.check()
+
+
+@pytest.mark.parametrize("change", ["edit", "readings"])
+def test_what_changes_while_the_readings_are_compared_is_compared_again(
+    site: Site, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    row = resumed_stop(site)
+    check_interrupted_by(
+        site,
+        monkeypatch,
+        lambda: (
+            site.edit(row, title="Transformer")
+            if change == "edit"
+            else site.measure(TUESDAY, {8: PRODUCING_MWH})
+        ),
+    )
     assert_open(row)
     assert site.next_check() == timezone.now()
     site.check()
     row.refresh_from_db()
     assert row.ends_at == site.at(TUESDAY, 9 if change == "edit" else 8)
+
+
+def test_a_stop_a_person_ends_while_the_readings_are_compared_keeps_that_end(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = resumed_stop(site)
+    check_interrupted_by(
+        site, monkeypatch, lambda: finish(site, row, 1, ends_at=site.at(TUESDAY, 15))
+    )
+    assert site.next_check() is not None
+    site.check()
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision) == (site.at(TUESDAY, 15), 2)
+    assert not row.ended_from_production
+    assert site.next_check() is None
 
 
 def finish(site: Site, row: PlantIncident, expected_revision: int, **values: Any) -> PlantIncident:
