@@ -165,6 +165,8 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "reconcile", reconcile)
     outage_actor, shadow_actor = MagicMock(), MagicMock()
     publish_outages, publish_shadow = MagicMock(return_value=0), MagicMock(return_value=0)
+    check_stops = MagicMock()
+    monkeypatch.setattr(command, "check_open_stops", check_stops)
     monkeypatch.setattr(command, "dispatch_outage_detection", publish_outages)
     monkeypatch.setattr(command, "dispatch_outage_shadow", publish_shadow)
     stub_actors(
@@ -211,6 +213,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
             BackgroundKind.PAST_DAY: retrospective_actor,
         }
     )
+    check_stops.assert_called_once_with(moment)
     publish_outages.assert_called_once_with(outage_actor, now=moment)
     publish_shadow.assert_called_once_with(shadow_actor, now=moment)
 
@@ -232,6 +235,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert send_epias.call_args.kwargs == {"now": moment, "admission": second_admission}
     assert reconcile.call_args.kwargs == {"admission": second_admission}
     assert send_background.call_count == 2
+    assert check_stops.call_count == 2
     assert publish_outages.call_count == 2
     assert publish_shadow.call_count == 2
     assert broker.close.call_count == 2
