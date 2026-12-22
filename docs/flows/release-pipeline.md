@@ -9,8 +9,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
 - Release deploys a commit of `main` that passed `CI result`, with its own images and migrations, also after
   `main` moved on. Production never goes back: a commit ends green when a deployed one, or a newer one waiting
-  for `deploy`, contains it. `admit` compares again with the serving commit and the one whose release failed,
-  so unreadable GitHub deployments decide nothing.
+  as `deploy` begins, contains it. A deployed commit goes out again only by a dispatch. `admit` compares again
+  with the serving commit and those whose release failed, so unreadable GitHub deployments decide nothing;
+  unreadable waiting releases stop the job.
 - GitHub runs the newest `release.yml`, so a commit from before a change to it leaves its release to a newer
   one. `deployment_record.cjs` records deployments: GitHub's own would name the newest commit of `main`.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
@@ -27,15 +28,16 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   refuses if `/var/lib/pyracast/release-run` records a reset-helper withdrawal. Stop a release unit with
   `systemctl stop`, never SIGKILL: a migration outliving its killed client keeps its lock.
 - A release under an earlier marker first starts the PostgreSQL container, which a clean shutdown stopped.
-- A Release's `run-name` names the commit it judges; landing tools read it there, because a `workflow_run`
-  head can be newer.
-- A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
-  dispatch of Release always releases; a dispatch of CI alone does not.
-- Checks that refuse a release run before maintenance, leaving the live release untouched; each has
-  its own directory and staged secrets, so a failed one never changes what the live one reads.
+- A Release's `run-name` names the commit it judges; a `workflow_run` head can be newer.
+- Commits since the deployed one that each touch only unshipped paths (`ALLOWLIST` in
+  `deploy/release_scope.py`) do not release. A dispatch of Release always releases; a dispatch
+  of CI alone does not.
+- Checks that refuse a release run before maintenance. Each release has its own directory and staged
+  secrets, so a failed one never changes what the live one reads.
 - A failure before `migrate` restarts the previous release; a later one leaves the site stopped for an
   operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion
-  keeps it serving and the marker in place: the host finishes units and service. Rerunning the live release ends 0 once its units, service and readiness check out.
+  keeps it serving and the marker in place: the host finishes units and service. Rerunning the live release
+  checks them and its readiness.
 - With `PYRACAST_PUBLIC_ORIGIN` set, Release then probes the public origin; a failed probe fails `deploy` after
   the new release serves, without a marker, and records no successful deployment.
 - Under a release's marker, the recovery timer restarts `current` only while no session or upgrade checkpoint

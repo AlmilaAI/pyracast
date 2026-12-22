@@ -19,7 +19,7 @@ const productionDeployments = async ({ github, context }) => {
 
 const unfinishedReleases = async ({ github, context }) => {
   const { data } = await github.rest.actions.listWorkflowRuns({
-    ...context.repo, workflow_id: 'release.yml', branch: 'main', per_page: 50,
+    ...context.repo, workflow_id: 'release.yml', branch: 'main', per_page: 100,
   });
   const releases = [];
   for (const run of data.workflow_runs) {

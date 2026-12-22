@@ -19,7 +19,6 @@ from deploy.release_authorization import (
     UnprovenError,
     decide,
     merge_proof,
-    released_since,
 )
 from tests.support.isolated_git import git as isolated_git
 
@@ -80,7 +79,7 @@ def facts(run_changes: dict[str, Any] | None = None, **changes: Any) -> dict[str
         "release_sha": MAIN,
         "on_main": True,
         "changed_since": [],
-        "deployed_descendant": None,
+        "deployed": None,
         "repository": REPOSITORY,
         "workflow_id": WORKFLOW,
         "run": {
@@ -117,7 +116,6 @@ def authorized(**changes: Any) -> Authorized:
         "ci_run_id": 7001,
         "ci_run_attempt": 2,
         "artifact_id": 91,
-        "ci_started_at": STARTED,
     }
     value.update(changes)
     return Authorized(**value)
@@ -134,7 +132,7 @@ def test_a_commit_of_main_with_a_passing_ci_result_is_authorized(
 def test_a_commit_that_production_already_contains_is_superseded_before_its_images_are_read() -> (
     None
 ):
-    decision = decide(facts(deployed_descendant=OTHER, artifacts=[]))
+    decision = decide(facts(deployed=OTHER, artifacts=[]))
 
     assert decision == Superseded(
         f"{MAIN} is contained in {OTHER}, which already reached production."
@@ -231,9 +229,7 @@ def test_a_later_ci_attempt_leaves_the_images_of_the_authorizing_attempt_in_plac
         jobs=run_jobs(image_attempt=1),
     )
 
-    assert decide(first) == authorized(
-        ci_run_attempt=1, artifact_id=90, ci_started_at=FIRST_ATTEMPT_STARTED
-    )
+    assert decide(first) == authorized(ci_run_attempt=1, artifact_id=90)
 
 
 @pytest.mark.parametrize(
@@ -388,38 +384,6 @@ def deployment(state: str = "success", **changes: Any) -> dict[str, Any]:
     return {"sha": MAIN, "created_at": AFTER_START, "statuses": [status], **changes}
 
 
-def test_the_release_after_the_whole_run_skips_a_commit_released_since_the_run_started() -> None:
-    decision = decide(facts(deployments=[deployment()]))
-
-    assert isinstance(decision, Superseded)
-    assert f"{MAIN} is already released" in decision.reason
-
-
-@pytest.mark.parametrize(
-    "deployments",
-    [
-        None,
-        [deployment("in_progress")],
-        [deployment("queued")],
-        [deployment("pending")],
-        [deployment("failure")],
-        [deployment("error")],
-        [deployment("inactive")],
-        [deployment(statuses=[])],
-        [deployment(created_at=BEFORE_RUN)],
-        [deployment(sha=OLDER)],
-        [deployment(created_at="yesterday")],
-        [deployment(statuses=[{"id": 301, "state": "success"}])],
-        [{"sha": MAIN}],
-        "unreadable",
-    ],
-)
-def test_the_release_after_the_whole_run_deploys_without_a_successful_release_of_this_run(
-    deployments: Any,
-) -> None:
-    assert decide(facts(deployments=deployments)) == authorized()
-
-
 def statuses(*listed: tuple[int, str, str]) -> list[dict[str, Any]]:
     return [{"id": id_, "state": state, "created_at": at} for id_, state, at in listed]
 
@@ -437,58 +401,11 @@ def statuses(*listed: tuple[int, str, str]) -> list[dict[str, Any]]:
     ],
 )
 def test_the_newest_deployment_status_is_chosen_by_time_then_by_id(
-    listed: list[dict[str, Any]], released: bool
+    tmp_path: Path, listed: list[dict[str, Any]], released: bool
 ) -> None:
-    record = deployment(statuses=listed)
+    _, outputs, _ = current_after(tmp_path, [deployment(statuses=listed)])
 
-    assert released_since([record], MAIN, STARTED, {"success"}) is released
-    assert isinstance(decide(facts(deployments=[record])), Superseded) is released
-
-
-def test_a_partial_rerun_of_main_after_a_release_of_its_earlier_images_is_superseded() -> None:
-    for artifacts in ([], [images(1, 90)]):
-        decision = decide(
-            facts(
-                {"run_started_at": RERUN_STARTED}, artifacts=artifacts, deployments=[deployment()]
-            )
-        )
-
-        assert isinstance(decision, Superseded), artifacts
-        assert f"{MAIN} is already released" in decision.reason
-
-
-def test_a_full_rerun_of_main_that_rebuilt_its_images_is_judged_on_its_own() -> None:
-    rebuilt = image_job(2, started_at="2026-11-21T05:21:00Z", completed_at="2026-11-21T05:29:00Z")
-    value = facts(
-        {"run_started_at": RERUN_STARTED},
-        artifacts=[images(1, 90), images(2, 91, created_at="2026-11-21T05:28:00Z")],
-        jobs=[*run_jobs()[:1], rebuilt, *run_jobs()[2:]],
-        deployments=[deployment()],
-    )
-
-    assert decide(value) == authorized(ci_started_at=RERUN_STARTED)
-
-
-def test_a_partial_rerun_measures_earlier_releases_from_the_creation_of_its_run() -> None:
-    value = facts(
-        {"run_started_at": RERUN_STARTED},
-        artifacts=[images(1, 90)],
-        jobs=run_jobs(image_attempt=1),
-    )
-
-    assert decide(value) == authorized(ci_run_attempt=1, artifact_id=90, ci_started_at=STARTED)
-
-
-def test_an_operator_dispatch_releases_a_commit_already_released_from_its_run() -> None:
-    dispatched = facts(event="workflow_dispatch", deployments=[deployment()])
-
-    assert decide(dispatched) == authorized()
-
-
-def test_the_released_check_needs_a_readable_start_of_the_ci_run() -> None:
-    assert not released_since([deployment()], MAIN, None, {"success"})
-    assert not released_since([deployment()], MAIN, "", {"success"})
-    assert released_since([deployment()], MAIN, STARTED, {"success"})
+    assert outputs["current"] == ("false" if released else "true")
 
 
 SONAR = "Sonar quality gate"
@@ -1111,19 +1028,12 @@ RELEASED_FROM_THE_QUEUE = authorized(
     ci_run_id=6001,
     ci_run_attempt=1,
     artifact_id=61,
-    ci_started_at=QUEUE_RUN_CREATED,
     proof=Proof(6001),
 )
 
 
 def test_main_releases_the_images_of_the_merge_queue_run_that_proved_its_skipped_jobs() -> None:
     assert decide(proven_run()) == RELEASED_FROM_THE_QUEUE
-
-
-def test_a_commit_released_from_the_images_of_its_merge_queue_run_is_not_released_again() -> None:
-    decision = decide(proven_run(deployments=[deployment()]))
-
-    assert decision == Superseded(f"{MAIN} is already released from the images of CI run 6001.")
 
 
 def test_main_never_releases_the_images_of_a_rerun_merge_queue_run() -> None:
@@ -1345,7 +1255,6 @@ def test_main_writes_the_authorized_release_for_the_next_jobs(
         "ci_run_id": "7001",
         "ci_run_attempt": "2",
         "artifact_id": "91",
-        "ci_started_at": STARTED,
     }
     assert summary == f"Authorized main commit {head} with image artifact 91 of CI run 7001.\n"
 
@@ -1609,7 +1518,6 @@ def test_main_releases_a_run_whose_skipped_suites_its_merge_queue_run_passed(
         "ci_run_id": "6001",
         "ci_run_attempt": "1",
         "artifact_id": "61",
-        "ci_started_at": QUEUE_RUN_CREATED,
     }
     assert summary == (
         f"Authorized main commit {value['release_sha']} with image artifact 61 of CI run 6001, "
@@ -1758,7 +1666,7 @@ def test_the_first_job_of_a_push_proves_only_the_commit_its_facts_name(
 
 
 def dispatched(sha: str) -> list[str]:
-    return ["current", sha, DEPLOYMENTS, UNFINISHED, "--since", STARTED, "--lookup", "false"]
+    return ["current", sha, DEPLOYMENTS, UNFINISHED, "--lookup", "false"]
 
 
 def test_an_operator_dispatch_always_goes_on_to_deploy(tmp_path: Path) -> None:
@@ -1780,18 +1688,17 @@ def write_json(path: Path, value: object) -> None:
 
 
 def decide_again(
-    tmp_path: Path, root: Path | None = None, sha: str = MAIN, since: str = STARTED
+    tmp_path: Path, root: Path | None = None, sha: str = MAIN
 ) -> tuple[int, dict[str, str], str]:
     files = (str(tmp_path / DEPLOYMENTS), str(tmp_path / UNFINISHED))
-    arguments = ("current", sha, *files, "--since", since, "--lookup", "true")
+    arguments = ("current", sha, *files, "--lookup", "true")
     return run_command(tmp_path, *arguments, root=root)
 
 
-def current_after(
-    tmp_path: Path, records: object, since: str = STARTED
-) -> tuple[int, dict[str, str], str]:
+def current_after(tmp_path: Path, records: object) -> tuple[int, dict[str, str], str]:
     write_json(tmp_path / DEPLOYMENTS, records)
-    return decide_again(tmp_path, since=since)
+    write_json(tmp_path / UNFINISHED, [])
+    return decide_again(tmp_path)
 
 
 def unfinished(
@@ -1822,7 +1729,10 @@ class Main:
         self.deployments.insert(0, deployment(state, sha=sha))
 
     def authorize(self, sha: str, **run: Any) -> tuple[int, dict[str, str], str]:
-        value = for_commit(facts(run or None, deployments=self.deployments), sha)
+        return self.start(sha, facts(run or None))
+
+    def start(self, sha: str, value: dict[str, Any]) -> tuple[int, dict[str, str], str]:
+        value = for_commit(value, sha) | {"deployments": self.deployments}
         return run_main(self.tmp_path, value, self.repository)
 
     def decide_again(self, sha: str) -> tuple[int, dict[str, str], str]:
@@ -1865,6 +1775,22 @@ def test_an_older_commit_whose_run_ends_after_a_newer_deployment_is_never_deploy
     assert main.decide_again(older) == (0, {"current": "false"}, contained)
 
 
+@pytest.mark.parametrize("created", [BEFORE_RUN, AFTER_START])
+@pytest.mark.parametrize("artifacts", [[], [images(2, 91)]])
+def test_a_deployed_commit_is_not_deployed_again_when_its_ci_run_is_run_again(
+    main: Main, created: str, artifacts: list[dict[str, Any]]
+) -> None:
+    commit = main.land()
+    main.deployed(commit)
+    main.deployments[0]["created_at"] = created
+    reached = f"Superseded: {commit} already reached production.\n"
+
+    assert main.start(commit, facts(artifacts=artifacts)) == (0, {"authorized": "false"}, reached)
+    assert main.decide_again(commit) == (0, {"current": "false"}, reached)
+    dispatched = main.start(commit, facts(event="workflow_dispatch"))
+    assert dispatched[1]["authorized"] == "true"
+
+
 @pytest.mark.parametrize("deploy", ["pending", "queued", "waiting", None])
 def test_of_two_waiting_releases_only_the_newest_deploys(main: Main, deploy: str | None) -> None:
     main.deployed(main.land())
@@ -1877,7 +1803,7 @@ def test_of_two_waiting_releases_only_the_newest_deploys(main: Main, deploy: str
         {"current": "false"},
         f"Superseded: {older} is contained in {newer}, whose release waits to deploy both.\n",
     )
-    main.waiting = [unfinished(older, deploy)]
+    main.waiting = [unfinished(older, deploy), unfinished(newer, deploy)]
     assert main.decide_again(newer) == GOES_ON
 
 
@@ -1941,13 +1867,30 @@ def test_a_commit_outside_the_history_of_main_is_refused(main: Main) -> None:
     assert summary == f"Refused: {OTHER} is not a commit of main\n"
 
 
-@pytest.mark.parametrize(
-    "unreadable", [None, {}, [{}], [{"name": 1, "jobs": []}], [unfinished("x")]]
-)
-def test_unreadable_waiting_releases_leave_the_release_to_deploy(
+@pytest.mark.parametrize("unreadable", [None, {}, [{}], [{"name": 1, "jobs": []}]])
+def test_a_release_stops_while_the_waiting_releases_are_unreadable(
     main: Main, unreadable: Any
 ) -> None:
     main.waiting = unreadable
+
+    status, outputs, summary = main.decide_again(main.land())
+
+    assert (status, outputs) == (1, {"current": "false"})
+    assert summary.startswith("Refused: the releases that wait to deploy could not be read")
+
+
+def test_a_deployed_commit_ends_green_while_the_waiting_releases_are_unreadable(
+    main: Main,
+) -> None:
+    older = main.land()
+    main.deployed(main.land())
+    main.waiting = None  # type: ignore[assignment]
+
+    assert main.decide_again(older)[:2] == (0, {"current": "false"})
+
+
+def test_an_unfinished_run_that_names_no_commit_does_not_supersede(main: Main) -> None:
+    main.waiting = [unfinished("x")]
 
     assert main.decide_again(main.land()) == GOES_ON
 
@@ -1974,29 +1917,18 @@ def test_a_deployed_commit_that_git_does_not_know_does_not_supersede(main: Main)
     assert main.decide_again(main.land()) == GOES_ON
 
 
-def test_the_serialized_deploy_skips_a_commit_another_release_deployed_since_its_ci_run(
-    tmp_path: Path,
-) -> None:
-    status, outputs, summary = current_after(tmp_path, [deployment()])
-
-    assert (status, outputs) == (0, {"current": "false"})
-    assert summary == (
-        f"Superseded: {MAIN} was already deployed after its CI run started; "
-        "nothing is transferred.\n"
-    )
-
-
 @pytest.mark.parametrize(
     "records",
     [
         [],
         [deployment(state="in_progress")],
         [deployment(state="failure")],
-        [deployment(created_at=BEFORE_RUN)],
+        [deployment(state="inactive")],
+        [deployment(statuses=[])],
         [deployment(sha=OLDER)],
     ],
 )
-def test_the_serialized_deploy_goes_on_without_a_successful_release_since_the_ci_run(
+def test_the_serialized_deploy_goes_on_without_a_successful_release_of_the_commit(
     tmp_path: Path, records: object
 ) -> None:
     assert current_after(tmp_path, records) == (
@@ -2007,26 +1939,28 @@ def test_the_serialized_deploy_goes_on_without_a_successful_release_since_the_ci
 
 
 @pytest.mark.parametrize(
-    ("records", "since"),
+    "records",
     [
-        ([deployment()], ""),
-        ({"unexpected": "shape"}, STARTED),
-        ([{"sha": MAIN}], STARTED),
-        ([deployment(statuses=[{"state": "success"}])], STARTED),
+        {"unexpected": "shape"},
+        [{"sha": MAIN}],
+        [deployment(statuses=[{"state": "success"}])],
     ],
 )
 def test_the_serialized_deploy_goes_on_and_says_the_deployments_are_unknown_when_unreadable(
-    tmp_path: Path, records: object, since: str
+    tmp_path: Path, records: object
 ) -> None:
-    assert current_after(tmp_path, records, since) == (
+    assert current_after(tmp_path, records) == (
         0,
         {"current": "true", "deployments": "unknown"},
         "",
     )
 
 
-def test_the_serialized_deploy_goes_on_when_the_lookup_wrote_nothing(tmp_path: Path) -> None:
+def test_the_serialized_deploy_goes_on_when_the_deployment_lookup_wrote_nothing(
+    tmp_path: Path,
+) -> None:
     unknown = (0, {"current": "true", "deployments": "unknown"}, "")
+    write_json(tmp_path / UNFINISHED, [])
 
     assert decide_again(tmp_path) == unknown
     (tmp_path / DEPLOYMENTS).write_text("{", encoding="utf-8")
@@ -2087,7 +2021,7 @@ def test_the_release_decision_refuses_any_records_but_the_runner_temp_files(
 ) -> None:
     files = [str(tmp_path / name) for name in requested]
     environ = {"RUNNER_TEMP": str(tmp_path / "runner"), "GITHUB_OUTPUT": str(tmp_path / "output")}
-    arguments = ["current", MAIN, *files, "--since", STARTED, "--lookup", "true"]
+    arguments = ["current", MAIN, *files, "--lookup", "true"]
 
     with pytest.raises(SystemExit) as refused:
         release_authorization.main(arguments, environ)
@@ -2103,7 +2037,7 @@ def test_the_release_decision_refuses_any_records_but_the_runner_temp_files(
         (["authorize", "release-facts.json", PROOF_FILE], "release-facts.json", facts()),
         (["prove", PROOF_FILE], PROOF_FILE, {}),
         (
-            ["current", MAIN, DEPLOYMENTS, UNFINISHED, "--since", STARTED, "--lookup", "true"],
+            ["current", MAIN, DEPLOYMENTS, UNFINISHED, "--lookup", "true"],
             DEPLOYMENTS,
             [deployment()],
         ),

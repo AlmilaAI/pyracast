@@ -34,7 +34,6 @@ jobs:
       ci_run_id: ${{ steps.decision.outputs.ci_run_id }}
       ci_run_attempt: ${{ steps.decision.outputs.ci_run_attempt }}
       artifact_id: ${{ steps.decision.outputs.artifact_id }}
-      ci_started_at: ${{ steps.decision.outputs.ci_started_at }}
       release: ${{ steps.classify.outputs.release }}
     steps:
       # Only the tip of protected main runs here; the commit to release must be in its history.
@@ -215,20 +214,24 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: &find-releases |
+        with: &find-releases
+          retries: 3
+          script: |
             const fs = require('fs');
             const { productionDeployments, unfinishedReleases } = require('./.github/scripts/release_facts.cjs');
-            const deployments = `${process.env.RUNNER_TEMP}/release-deployments.json`;
-            const unfinished = `${process.env.RUNNER_TEMP}/release-unfinished.json`;
-            for (const path of [deployments, unfinished]) fs.rmSync(path, { force: true });
-            fs.writeFileSync(deployments, JSON.stringify(await productionDeployments({ github, context })));
-            fs.writeFileSync(unfinished, JSON.stringify(await unfinishedReleases({ github, context })));
+            const lookups = { deployments: productionDeployments, unfinished: unfinishedReleases };
+            for (const [name, lookup] of Object.entries(lookups)) {
+              const path = `${process.env.RUNNER_TEMP}/release-${name}.json`;
+              fs.rmSync(path, { force: true });
+              try {
+                fs.writeFileSync(path, JSON.stringify(await lookup({ github, context })));
+              } catch (error) {
+                core.warning(`The ${name} lookup failed: ${error.message}`);
+              }
+            }
       - name: Decide before the download whether this release is still needed
         id: before
-        env:
-          CI_STARTED_AT: ${{ needs.authorize.outputs.ci_started_at }}
-        run: &decide-current python3 deploy/release_authorization.py current "$RELEASE_SHA" "$RUNNER_TEMP/release-deployments.json" "$RUNNER_TEMP/release-unfinished.json" --since "$CI_STARTED_AT" --lookup "$RELEASE_LOOKUP"
+        run: &decide-current python3 deploy/release_authorization.py current "$RELEASE_SHA" "$RUNNER_TEMP/release-deployments.json" "$RUNNER_TEMP/release-unfinished.json" --lookup "$RELEASE_LOOKUP"
       - name: Download images from the exact authorized CI run
         id: download
         if: steps.before.outputs.current == 'true'
@@ -266,13 +269,10 @@ jobs:
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: *find-releases
+        with: *find-releases
       - name: Decide whether this release is still needed
         id: current
         if: steps.before.outputs.current == 'true'
-        env:
-          CI_STARTED_AT: ${{ needs.authorize.outputs.ci_started_at }}
         run: *decide-current
       # Images vanish only through the cleanup after a successful deployment of this commit; any
       # other failed download stays a failed release. Unreadable deployments are named as such.
@@ -325,18 +325,17 @@ jobs:
         with:
           version: 0.13.10
           enable-cache: false
-      # The release before this one held this serialized job until its success was recorded.
+      # The release before this one held this serialized job until its success was recorded. The turn
+      # is decided once: were a release that already prepares its images to give way to one that
+      # just began to wait, steady landings would keep every release from its end.
       - name: Find the other releases before the download
         if: github.event_name == 'workflow_run'
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: *find-releases
+        with: *find-releases
       - name: Decide before the download whether this release is still needed
         id: before
-        env:
-          CI_STARTED_AT: ${{ needs.authorize.outputs.ci_started_at }}
         run: *decide-current
       - name: Download images from the exact authorized CI run
         id: download
@@ -399,24 +398,11 @@ jobs:
         env:
           REGISTRY_ACCESS_TOKEN: ${{ steps.google-auth.outputs.access_token }}
         run: bash deploy/oci-images.sh publish "$RUNNER_TEMP/release-images" "$RELEASE_SHA" "$GCP_ARTIFACT_REPOSITORY"
-      - name: Find the other releases
-        if: steps.before.outputs.current == 'true' && github.event_name == 'workflow_run'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: *find-releases
-      - name: Decide whether this release is still needed
-        id: current
-        if: *needed
-        env:
-          CI_STARTED_AT: ${{ needs.authorize.outputs.ci_started_at }}
-        run: *decide-current
       # Recorded before the host changes: a release that never reports its end leaves production in
       # doubt, and the next one then releases whatever changed.
       - name: Record that this commit is being deployed
         id: deployment
-        if: &current steps.current.outputs.current == 'true'
+        if: *needed
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -428,7 +414,7 @@ jobs:
       # stops following it; a lost connection (ssh status 255) follows the same unit again.
       - name: Transfer the verified release and deploy through IAP
         id: transfer
-        if: *current
+        if: *needed
         env:
           # A dispatch or a re-run is the operator's authorization to install over a held maintenance.
           AUTOMATIC_RELEASE: ${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}
@@ -457,13 +443,14 @@ jobs:
             --project="$GCP_PROJECT_ID" --out-file="$local_stage/migration.json"
           start_options=
           if [[ $AUTOMATIC_RELEASE == true ]]; then start_options=--automatic; fi
-          # One try in its own stage; set -e does not hold in a function called in a condition.
+          # One try in its own stage; set -e does not hold in a function called in a condition. Only
+          # the installer's own status has a meaning below.
           deploy_try() {
             local stage="$run_stage-$1" attempt=0 status=0
             stages+=("$stage")
-            "${ssh[@]}" --command="umask 077; sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' && mkdir '$stage/bundle'" || return $?
+            "${ssh[@]}" --command="umask 077; sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' && mkdir '$stage/bundle'" || return 1
             gcloud compute scp "$local_stage/release.tar.gz" "$local_stage/migration.json" "$GCP_INSTANCE:$stage/" \
-              --project="$GCP_PROJECT_ID" --zone="$GCP_ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --quiet || return $?
+              --project="$GCP_PROJECT_ID" --zone="$GCP_ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --quiet || return 1
             "${ssh[@]}" --command="tar -xzf '$stage/release.tar.gz' -C '$stage/bundle' && sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
             while (( status == 255 && attempt < 30 )); do
               attempt=$((attempt + 1))
@@ -484,7 +471,7 @@ jobs:
           fi
           trap - EXIT
           cleanup
-          # 4: production already runs a newer commit, so nothing was installed.
+          # 4: production already runs this commit or a newer one, so nothing was installed.
           if (( status == 4 )); then
             echo "Superseded: production already runs a commit that contains $RELEASE_SHA; nothing was changed." >> "$GITHUB_STEP_SUMMARY"
             exit 0

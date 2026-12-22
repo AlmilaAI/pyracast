@@ -1199,14 +1199,12 @@ FIND_BEFORE_DOWNLOAD = "Find the other releases before the download"
 DECIDE_BEFORE_DOWNLOAD = "Decide before the download whether this release is still needed"
 DECIDE = "Decide whether this release is still needed"
 NEEDED = "steps.before.outputs.current == 'true'"
-CURRENT = "steps.current.outputs.current == 'true'"
 INSTALLED = "steps.transfer.outputs.installed == 'true'"
 CURRENT_WITH_RECORDS = (
     'python3 deploy/release_authorization.py current "$RELEASE_SHA" '
     '"$RUNNER_TEMP/release-deployments.json" "$RUNNER_TEMP/release-unfinished.json" '
-    '--since "$CI_STARTED_AT" --lookup "$RELEASE_LOOKUP"'
+    '--lookup "$RELEASE_LOOKUP"'
 )
-CURRENT_ENVIRONMENT = {"CI_STARTED_AT": "${{ needs.authorize.outputs.ci_started_at }}"}
 
 
 def first_download(job: dict[str, Any]) -> int:
@@ -1233,7 +1231,6 @@ def test_every_image_is_scanned_before_any_cloud_credential_exists() -> None:
     ):
         assert step(scan, name)["if"] == "steps.download.outcome == 'success'", name
     assert step(scan, SCAN)["run"].splitlines() == SCANNED
-    assert current["env"] == CURRENT_ENVIRONMENT
     assert current["run"] == CURRENT_WITH_RECORDS
     assert scan["outputs"] == {"current": "${{ steps.current.outputs.current }}"}
     assert "aquasecurity/trivy-action" not in release_text()
@@ -1253,7 +1250,6 @@ def test_a_release_decides_before_its_download_whether_it_is_still_needed() -> N
         assert find["if"] == AUTOMATIC, identifier
         assert find["continue-on-error"] is True, identifier
         assert decision["id"] == "before", identifier
-        assert decision["env"] == CURRENT_ENVIRONMENT, identifier
         assert decision["run"] == CURRENT_WITH_RECORDS, identifier
         assert steps.index(find) < steps.index(decision) < steps.index(download)
         assert step_index(job, "actions/checkout@") < steps.index(find), identifier
@@ -1263,18 +1259,24 @@ def test_a_release_decides_before_its_download_whether_it_is_still_needed() -> N
 def test_a_contained_release_skips_every_later_step_of_the_deploy_job_and_ends_green() -> None:
     steps = release_jobs()["deploy"]["steps"]
     names = [candidate.get("name") for candidate in steps]
-    before, current = names.index(DECIDE_BEFORE_DOWNLOAD), names.index(DECIDE)
-    transfer = names.index(TRANSFER)
-    conditions = {
-        NEEDED,
-        f"{NEEDED} && {AUTOMATIC}",
+    before, transfer = names.index(DECIDE_BEFORE_DOWNLOAD), names.index(TRANSFER)
+    explained = (
         "failure() && steps.download.outcome == 'failure' && "
-        "steps.before.outputs.deployments == 'unknown'",
-    }
+        "steps.before.outputs.deployments == 'unknown'"
+    )
 
-    assert {candidate["if"] for candidate in steps[before + 1 : current + 1]} == conditions
-    assert {candidate["if"] for candidate in steps[current + 1 : transfer + 1]} == {CURRENT}
+    assert {candidate["if"] for candidate in steps[before + 1 : transfer + 1]} == {
+        NEEDED,
+        explained,
+    }
     assert {candidate["if"] for candidate in steps[transfer + 1 : -1]} == {INSTALLED}
+
+
+def test_a_release_that_took_its_turn_never_gives_way_to_one_that_begins_to_wait() -> None:
+    names = [candidate.get("name") for candidate in release_jobs()["deploy"]["steps"]]
+
+    assert names.count(DECIDE_BEFORE_DOWNLOAD) == names.count(FIND_BEFORE_DOWNLOAD) == 1
+    assert not {DECIDE, FIND_RELEASES} & set(names)
 
 
 def test_a_later_scan_ends_without_failing_when_a_finished_release_removed_its_images() -> None:
@@ -1317,7 +1319,7 @@ def test_a_failed_download_after_an_unreadable_deployment_lookup_says_so_and_fai
 
 def test_an_operator_dispatch_looks_up_no_release_and_fails_at_a_failed_download() -> None:
     jobs = release_jobs()
-    for identifier in ("scan", "deploy"):
+    for identifier, count in (("scan", 2), ("deploy", 1)):
         job = jobs[identifier]
         decisions = [
             candidate
@@ -1331,10 +1333,10 @@ def test_an_operator_dispatch_looks_up_no_release_and_fails_at_a_failed_download
         ]
 
         assert job["env"]["RELEASE_LOOKUP"] == f"${{{{ {AUTOMATIC} }}}}", identifier
-        assert len(decisions) == 2, identifier
+        assert len(decisions) == count, identifier
         for decision in decisions:
             assert decision["run"] == CURRENT_WITH_RECORDS, identifier
-        assert len(finds) == 2, identifier
+        assert len(finds) == count, identifier
         for find in finds:
             assert str(find["if"]).endswith(AUTOMATIC), identifier
     scan, deploy = jobs["scan"], jobs["deploy"]
@@ -1638,19 +1640,6 @@ def test_with_its_reader_setting_the_image_rescan_scans_the_deployed_digests() -
     )
 
 
-def test_the_serialized_deploy_decides_again_just_before_the_transfer() -> None:
-    deploy = release_jobs()["deploy"]
-    steps = deploy["steps"]
-    current = step(deploy, DECIDE)
-
-    assert current["env"] == CURRENT_ENVIRONMENT
-    assert current["run"] == CURRENT_WITH_RECORDS
-    assert [steps.index(step(deploy, FIND_RELEASES)), steps.index(current)] == [
-        steps.index(step(deploy, TRANSFER)) - 3,
-        steps.index(step(deploy, TRANSFER)) - 2,
-    ]
-
-
 def test_the_installer_runs_in_a_transient_unit_that_the_job_only_follows() -> None:
     deploy = release_jobs()["deploy"]
     transfer = step(deploy, TRANSFER)["run"]
@@ -1888,10 +1877,13 @@ def test_a_lost_stage_after_a_lost_connection_tries_the_release_once_more(
 
 
 @pytest.mark.parametrize("failed", ["stage", "scp"])
-def test_a_failed_transfer_starts_no_release_and_fails_the_job(tmp_path: Path, failed: str) -> None:
-    transfer = run_transfer(tmp_path, {failed: [1]}, "true")
+@pytest.mark.parametrize("status", [1, release_record.OVERTAKEN, release_unit.RETRY_RELEASE])
+def test_a_failed_transfer_starts_no_release_and_fails_the_job(
+    tmp_path: Path, failed: str, status: int
+) -> None:
+    transfer = run_transfer(tmp_path, {failed: [status]}, "true")
 
-    assert transfer.result.returncode != 0
+    assert transfer.result.returncode == 1
     assert transfer.started_stages() == []
     assert transfer.cleaned_stages() == [f"{RUN_STAGE}-1"]
 
@@ -3916,7 +3908,6 @@ def test_the_release_collects_the_facts_of_the_ci_run_that_triggered_it() -> Non
         "deployments": "read",
         "pull-requests": "read",
     }
-    assert authorize["outputs"]["ci_started_at"] == "${{ steps.decision.outputs.ci_started_at }}"
     assert "proven" not in authorize["outputs"]
 
 
@@ -3939,13 +3930,12 @@ def test_every_release_reads_the_deployments_and_the_unfinished_releases_with_on
     (script,) = {" ".join(candidate["with"]["script"].split()) for _, candidate in lookups}
     facts = " ".join((ROOT / RELEASE_FACTS).read_text(encoding="utf-8").split())
 
-    assert [identifier for identifier, _ in lookups] == ["scan", "scan", "deploy", "deploy"]
+    assert [identifier for identifier, _ in lookups] == ["scan", "scan", "deploy"]
     for _, candidate in lookups:
         assert candidate["continue-on-error"] is True
         assert candidate["timeout-minutes"] == 1
+        assert candidate["with"]["retries"] == 3
     assert script.index("fs.rmSync(path, { force: true });") < script.index("fs.writeFileSync(")
-    for name in (release_authorization.DEPLOYMENTS_FILE, release_authorization.UNFINISHED_FILE):
-        assert f"`${{process.env.RUNNER_TEMP}}/{name}`" in script
     assert "if (run.status === 'completed' || run.id === context.runId) continue;" in facts
     assert "name: run.display_title," in facts
 
