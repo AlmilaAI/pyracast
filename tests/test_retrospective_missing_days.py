@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from threading import Barrier
 from uuid import uuid4
 
@@ -7,6 +7,7 @@ import pytest
 from django.conf import LazySettings
 from django.core import mail
 from django.db import OperationalError, connections
+from django.db.models import F
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
@@ -32,6 +33,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import (
+    ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
     Plant,
@@ -71,6 +73,7 @@ LAST = date(2026, 12, 1)
 QUALIFYING = [LAST, LAST - STEP, LAST - 2 * STEP]
 # The sixtieth day with production is the day before the first qualifying day.
 PRODUCTION_FROM = QUALIFYING[-1] - 60 * STEP
+OLDER_MORNING = timedelta(hours=1, minutes=10)
 
 
 @pytest.fixture
@@ -394,6 +397,74 @@ def test_a_refused_day_waits_for_new_details(site: Morning) -> None:
     plans_nothing(site)
     count_stations(site.plant, site.system.admin, site.now, 30)
     assert planned_days(site) == QUALIFYING
+
+
+def estimated_at_an_older_morning_time(site: Morning, day: date) -> MethodIssue:
+    return held_issue(
+        site.facts,
+        day=day,
+        slot=day_ahead_slot(day).slot_at + OLDER_MORNING,
+        version=ForecastSeries.OPEN_BLEND_V2,
+    )
+
+
+def test_a_day_estimated_at_an_older_morning_time_is_not_planned(site: Morning) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    estimated_at_an_older_morning_time(site, QUALIFYING[1])
+    assert planned_days(site) == [QUALIFYING[0], QUALIFYING[2]]
+    assert deliver(site) == [(day, "computed", "") for day in (QUALIFYING[0], QUALIFYING[2])]
+    assert estimated_days(site) == QUALIFYING
+    plans_nothing(site)
+
+
+def test_an_outage_replaces_an_estimate_of_an_older_morning_time_without_a_second_one(
+    site: Morning,
+) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    old = [estimated_at_an_older_morning_time(site, day) for day in QUALIFYING]
+    plans_nothing(site)
+    site.now += HOUR
+    starts_at = datetime(2026, 11, 25, 9, tzinfo=UTC)
+    incident(site.system, site.plant, starts_at, starts_at + HOUR)
+    assert planned_days(site) == QUALIFYING
+    assert deliver(site) == [(day, "replaced", "") for day in QUALIFYING]
+    assert estimated_days(site) == QUALIFYING
+    assert not MethodIssue.objects.filter(pk__in=[issue.pk for issue in old]).exists()
+    plans_nothing(site)
+
+
+def test_a_day_refused_at_an_older_morning_time_is_tried_once_at_the_present_one(
+    site: Morning,
+) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    planned_days(site)
+    fake_version(site.monkeypatch, status="missing_hours")
+    deliver(site)
+    RetrospectiveUnit.objects.update(slot_at=F("slot_at") + OLDER_MORNING)
+    assert planned_days(site) == QUALIFYING
+    assert deliver(site) == [(day, "not_computed", "missing_hours") for day in QUALIFYING]
+    plans_nothing(site)
+
+
+def test_an_administrator_can_still_request_a_day_estimated_at_an_older_time(
+    site: Morning,
+) -> None:
+    estimated_at_an_older_morning_time(site, LAST)
+    request = start_retrospective(
+        site.system.admin,
+        site.system.region.pk,
+        LAST,
+        LAST,
+        TIMES,
+        expected_facts=site.facts.pk,
+        expected_capacity=capacity_of(site.plant).pk,
+        now=site.now,
+    )
+    unit = request.units.get()
+    assert (unit.slot_at, unit.status) == (day_ahead_slot(LAST).slot_at, "pending")
 
 
 def test_a_day_held_by_a_live_forecast_is_not_planned(site: Morning) -> None:

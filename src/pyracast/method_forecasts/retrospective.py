@@ -564,13 +564,21 @@ def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
 
 
 def _missing_days(selection: Selection, period: Period) -> list[SlotAssessment]:
-    absent = [
-        item
-        for item in _work(selection, _period_slots(period)[::-1])
-        if item.state == SlotState.ABSENT
-    ]
-    refused = _refused_keys(selection, absent) if absent else set()
-    return [item for item in absent if item.slot not in refused]
+    # Comparison shows the closest of a day's estimates: a second one, at another morning time,
+    # would improve the past by hindsight.
+    estimated = set(
+        MethodIssue.objects.filter(
+            plant=selection.plant,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            target_date__range=(period.first, period.last),
+        ).values_list("target_date", flat=True)
+    )
+    slots = tuple(
+        slot for slot in reversed(_period_slots(period)) if slot.target_date not in estimated
+    )
+    missing = _work(selection, slots)
+    refused = _refused_keys(selection, missing) if missing else set()
+    return [item for item in missing if item.slot not in refused]
 
 
 def _weather_is_in(region: Region) -> bool:
