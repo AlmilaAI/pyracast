@@ -1,19 +1,20 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { ControlField } from "@/ui/form";
-import { shiftDay } from "./model";
+import { shiftDay } from "@/lib/format/time";
 
-export function ProductionDayNav({
+export function DayNav({
     date,
     stepFrom,
-    yesterday,
-    disabled,
+    first,
+    last,
+    disabled = false,
     onSelect,
 }: {
     date: string;
     stepFrom: string;
-    yesterday: string;
-    disabled: boolean;
+    first?: string;
+    last: string;
+    disabled?: boolean;
     onSelect: (day: string) => void;
 }) {
     const t = useTranslations("ProductionHistory");
@@ -23,25 +24,27 @@ export function ProductionDayNav({
                 className="button secondary"
                 type="button"
                 aria-label={t("previous_day")}
-                disabled={disabled}
+                disabled={disabled || (!!first && stepFrom <= first)}
                 onClick={() => onSelect(shiftDay(stepFrom, -1))}
             >
                 ←
             </button>
-            <ControlField label={t("day")}>
+            <div className="field">
                 <input
                     type="date"
+                    aria-label={t("day")}
                     value={date}
-                    max={yesterday}
+                    min={first}
+                    max={last}
                     disabled={disabled}
                     onChange={(event) => onSelect(event.target.value)}
                 />
-            </ControlField>
+            </div>
             <button
                 className="button secondary"
                 type="button"
                 aria-label={t("next_day")}
-                disabled={disabled || stepFrom >= yesterday}
+                disabled={disabled || stepFrom >= last}
                 onClick={() => onSelect(shiftDay(stepFrom, 1))}
             >
                 →
