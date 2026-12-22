@@ -22,7 +22,7 @@ from pyracast.plants.production_changes import ObservationInput, validate_batch
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_mfa_bootstrap import TEST_PASSWORD
 from tests.support.admin_recovery_security import AUTH, RECOVERY, authenticated_account, submit
-from tests.support.domain import NOW, System, declared_start, make_system, plant_today
+from tests.support.domain import NOW, System, declared_start, established_start, make_system
 from tests.support.plant_operations import make_plant, ready_run
 from tests.support.production_files import enter_observations
 from tests.support.workspaces import (
@@ -328,7 +328,7 @@ def test_character_limits_are_written_with_the_language_grouping(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters("PV", production_start=plant_today()),
+        PlantParameters("PV", production_start=established_start()),
         Values(1, 1),
     )
 
