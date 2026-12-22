@@ -312,7 +312,7 @@ def test_a_standstill_the_meter_republished_as_production_ends_nothing(
         job = job_for(connection, configuration, "realtime_generation", TUESDAY, at)
         values: list[str | None] = [energy if 9 <= hour < 16 else "0" for hour in range(24)]
         snapshot_of(job, TUESDAY, at, readings=hourly_readings(values, TUESDAY))
-    readings_changed(site.plant.pk)
+    readings_changed(site.plant.pk, site.at(TUESDAY, 0))
     row.refresh_from_db()
     assert row.ends_at == (site.at(TUESDAY, 9) if ends else None)
 

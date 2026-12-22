@@ -1,0 +1,272 @@
+import logging
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from statistics import fmean
+from typing import cast
+from zoneinfo import ZoneInfo
+
+from django.db import transaction
+from django.db.models import QuerySet
+from django.utils import timezone
+from dramatiq import Actor
+
+from pyracast.accounts.fairness import preferred
+from pyracast.background.claims import claim_unless_contended
+from pyracast.background.clock import Clock
+from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
+from pyracast.background.failures import log_failure, queue_full
+from pyracast.hosted_weather.points import rounded_point
+from pyracast.hosted_weather.satellite_light import LightHours, light_days, light_hours
+from pyracast.incidents.stop_decisions import (
+    DAY,
+    PlantReadings,
+    decide_stops,
+    judged_from,
+    stop_waiting_for_light,
+)
+from pyracast.irradiance import local_day_bounds
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.satellite import HOUR, LIGHT_MODELS
+from pyracast.outage_engine.stops import Output, Reading
+from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
+from pyracast.plants.forecasting import physical_power_ceiling_mw
+from pyracast.plants.measurements import Measurement, select_production_measurements
+from pyracast.plants.models import Plant, PlantCapacity, PlantConfiguration, active_plant
+from pyracast.plants.standing import produced
+from pyracast.solar import daylight_window, sun_degrees
+
+from .runtime import lock_plant_for_forecast
+from .stop_light import LATE_LIGHT, LIGHT_DELAY, LIGHT_KEPT, fetch_missing_light
+from .weather_requests import morning_forecast_active
+
+logger = logging.getLogger(__name__)
+
+DISPATCH_LIMIT = 12
+ASK_LIGHT_AGAIN = timedelta(hours=6)
+PROVIDER_RETRY = timedelta(hours=1)
+
+
+@dataclass(frozen=True, slots=True)
+class _Claim:
+    plant: Plant
+    configuration: PlantConfiguration
+    since: datetime
+    held_until: datetime
+
+    def day_of(self, moment: datetime) -> date:
+        return moment.astimezone(ZoneInfo(self.configuration.timezone)).date()
+
+    def start_of(self, day: date) -> datetime:
+        return local_day_bounds(day, self.configuration.timezone)[0]
+
+
+def _due(now: datetime) -> QuerySet[Plant]:
+    return Plant.objects.filter(
+        active_plant(),
+        current_configuration__isnull=False,
+        stop_judgement_due_at__lte=now,
+    )
+
+
+def dispatch_stop_judgements(actor: Actor[[int], None], *, now: datetime) -> int:
+    if not _due(now).exists() or morning_forecast_active(now, LEASE) or queue_full(actor, logger):
+        return 0
+    due = preferred(_due(now), "region__tenant__is_internal")
+    with transaction.atomic():
+        reserved = list(
+            due.select_for_update(of=("self",), skip_locked=True)
+            .order_by("stop_judgement_due_at", "pk")
+            .values_list("pk", flat=True)[:DISPATCH_LIMIT]
+        )
+        Plant.objects.filter(pk__in=reserved).update(
+            stop_judgement_due_at=now + DISPATCH_RESERVATION
+        )
+    for pk in reserved:
+        actor.send(pk)
+    return len(reserved)
+
+
+def deliver_stop_judgement(plant_id: int) -> None:
+    clock = Clock(timezone.now())
+    claim = claim_unless_contended(
+        "stop_judgement", plant_id, partial(_claim, plant_id, clock.now())
+    )
+    if claim is None:
+        return
+    today = claim.day_of(clock.now())
+    oldest = claim.start_of(today - LIGHT_KEPT + DAY)
+    since = claim.start_of(claim.day_of(max(claim.since, oldest)))
+    first_day = claim.day_of(max(judged_from(plant_id, since), oldest))
+    days = [first_day + index * DAY for index in range((today - first_day).days)]
+    point = rounded_point(claim.configuration.latitude, claim.configuration.longitude)
+    utc_days = sorted({utc_day for day in days for utc_day in _lit_utc_days(claim, day)})
+    try:
+        all_asked = fetch_missing_light(point, utc_days, clock)
+    except OpenMeteoError as error:
+        log_failure(logger, "stop_light_unavailable", error, plant_id=plant_id)
+        _look_again(claim, clock.now() + PROVIDER_RETRY)
+        return
+    if not all_asked:
+        _look_again(claim, clock.now())
+        return
+    light = light_days(point, utc_days)
+    hours = {hour: seen for row in light.values() for hour, seen in light_hours(row).items()}
+    capacity = current_capacity(plant_id)
+    measured, today_has_begun = _plant_readings(claim, capacity, days, hours, clock.now())
+    claim_unless_contended(
+        "stop_judgement",
+        plant_id,
+        partial(
+            _publish, claim, capacity, measured, today if today_has_begun else None, clock.now()
+        ),
+    )
+
+
+@transaction.atomic
+def _claim(plant_id: int, now: datetime) -> _Claim | None:
+    plant = (
+        Plant.objects.select_for_update(of=("self",))
+        .filter(
+            active_plant(),
+            pk=plant_id,
+            current_configuration__isnull=False,
+            stops_unjudged_since__isnull=False,
+        )
+        .select_related("region", "current_configuration")
+        .first()
+    )
+    if plant is None or plant.stops_unjudged_since is None:
+        return None
+    held_until = now + LEASE
+    Plant.objects.filter(pk=plant_id).update(stop_judgement_due_at=held_until)
+    configuration = cast(PlantConfiguration, plant.current_configuration)
+    return _Claim(plant, configuration, plant.stops_unjudged_since, held_until)
+
+
+def _look_again(claim: _Claim, at: datetime) -> None:
+    """Newer readings moved the due time themselves and are not put off."""
+    Plant.objects.filter(pk=claim.plant.pk, stop_judgement_due_at=claim.held_until).update(
+        stop_judgement_due_at=at
+    )
+
+
+@transaction.atomic
+def _publish(
+    claim: _Claim,
+    capacity: PlantCapacity,
+    measured: PlantReadings,
+    today: date | None,
+    now: datetime,
+) -> None:
+    region = claim.plant.region
+    plant = lock_plant_for_forecast(region.tenant_id, region.pk, claim.plant.pk)
+    if (
+        plant is None
+        or plant.stop_judgement_due_at != claim.held_until
+        or plant.current_configuration_id != claim.configuration.pk
+        or current_capacity(plant.pk) != capacity
+    ):
+        return
+    decide_stops(plant.pk, measured, now)
+    since = due = None
+    if waiting := stop_waiting_for_light(plant.pk, now - LATE_LIGHT):
+        since, due = waiting, now + ASK_LIGHT_AGAIN
+    elif today is not None:
+        since, due = claim.start_of(today), claim.start_of(today + DAY) + LIGHT_DELAY
+    Plant.objects.filter(pk=plant.pk).update(
+        stops_unjudged_since=since, stop_judgement_due_at=due, stop_evidence_changed_since=None
+    )
+
+
+def _lit_utc_days(claim: _Claim, day: date) -> Iterator[date]:
+    place = claim.configuration
+    for begin, end in daylight_window(day, place.timezone, place.latitude, place.longitude).windows:
+        yield begin.astimezone(UTC).date()
+        yield end.astimezone(UTC).date()
+
+
+def _plant_readings(
+    claim: _Claim,
+    capacity: PlantCapacity,
+    days: Sequence[date],
+    light: LightHours,
+    now: datetime,
+) -> tuple[PlantReadings, bool]:
+    """The days as an unbroken row of readings, and whether today's have begun to arrive."""
+    rows: defaultdict[date, list[Measurement]] = defaultdict(list)
+    for row in select_production_measurements(
+        claim.plant, claim.configuration, claim.start_of(days[0]), now, now
+    ).selection.effective:
+        rows[claim.day_of(row.starts_at)].append(row)
+    installations = capacity_rows(capacity)
+    readings: list[Reading] = []
+    energy: dict[datetime, tuple[float, float]] = {}
+    shared: set[date] = set()
+    for day in days:
+        installed = in_force(installations, day)
+        if installed and (installed.storage.present or installed.other_generation.present):
+            shared.add(day)
+        for start, end, slot in _slots(rows[day], claim.start_of(day), claim.start_of(day + DAY)):
+            measured_mwh = slot.energy_mwh if slot and slot.quality != "invalid" else None
+            reading = Reading(
+                start,
+                end,
+                day,
+                _output(measured_mwh, (end - start) / HOUR, installed),
+                _light_over(light, start, end),
+                sun_degrees(
+                    claim.configuration.latitude,
+                    claim.configuration.longitude,
+                    start + (end - start) / 2,
+                ),
+            )
+            readings.append(reading)
+            energy[start] = (measured_mwh or 0.0, _possible_mwh(reading, installed))
+    return PlantReadings(readings, energy, frozenset(shared)), claim.day_of(now) in rows
+
+
+def _slots(
+    rows: Sequence[Measurement], start: datetime, end: datetime
+) -> Iterator[tuple[datetime, datetime, Measurement | None]]:
+    """The day's readings in order, with an empty slot for each hour that none of them covers."""
+    for row in (*rows, None):
+        until = end if row is None else row.starts_at
+        while start < until:
+            stop = min(start + HOUR, until)
+            yield start, stop, None
+            start = stop
+        if row is not None and row.starts_at == start:
+            yield start, row.ends_at, row
+            start = row.ends_at
+
+
+def _output(energy_mwh: float | None, hours: float, installed: Row | None) -> Output:
+    if energy_mwh is None or installed is None:
+        return Output.MISSING
+    return Output.PRODUCING if produced(energy_mwh / hours, installed) else Output.STANDING
+
+
+def _light_over(light: LightHours, start: datetime, end: datetime) -> tuple[float | None, ...]:
+    """The least light each satellite saw in the UTC hours that the reading touches."""
+    hour = start.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+    touched = []
+    while hour < end:
+        touched.append(light.get(hour, (None,) * len(LIGHT_MODELS)))
+        hour += HOUR
+    least = []
+    for values in zip(*touched, strict=True):
+        seen = [value for value in values if value is not None]
+        least.append(min(seen) if len(seen) == len(values) else None)
+    return tuple(least)
+
+
+def _possible_mwh(reading: Reading, installed: Row | None) -> float:
+    """What the panels could have made at their rated efficiency in the light of the reading."""
+    if installed is None or not reading.witnesses:
+        return 0.0
+    power_mw = installed.dc_capacity_mw * fmean(reading.witnesses) / 1000
+    hours = (reading.ends_at - reading.starts_at) / HOUR
+    return min(power_mw, physical_power_ceiling_mw(installed)) * hours

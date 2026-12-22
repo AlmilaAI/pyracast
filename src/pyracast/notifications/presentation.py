@@ -9,6 +9,7 @@ from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import (
     OpenLossPrompt,
     OpenLossQuestionKind,
+    StopQuestionKind,
     decode_optional_day,
 )
 from pyracast.irradiance import local_day_bounds
@@ -362,11 +363,13 @@ def _day(
 
 def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
     panels = row["panels_mwp"]
+    question = cast(str, row["question"])
+    questions = StopQuestionKind if question in StopQuestionKind else OpenLossQuestionKind
     return OpenLossPrompt(
         effect=OutageEffect(cast(str, row["effect"])),
         since=date.fromisoformat(cast(str, row["since"])),
         since_clock=cast(str | None, row.get("since_clock")),
-        question=OpenLossQuestionKind(cast(str, row["question"])),
+        question=questions(question),
         panels_mwp=None if panels is None else float(panels),
         stations_out_count=cast(int | None, row["stations_out_count"]),
         expected_return_on=decode_optional_day(row.get("expected_return_on")),

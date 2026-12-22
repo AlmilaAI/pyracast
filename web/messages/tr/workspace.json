@@ -483,11 +483,13 @@
         "loading": "Olası kesintiler kontrol ediliyor…",
         "kinds": {
             "short_stop": "Olası kısa süreli duruş",
-            "persistent_derating": "Olası uzun süreli üretim düşüşü"
+            "persistent_derating": "Olası uzun süreli üretim düşüşü",
+            "full_stop": "Santral üretim yapmadı"
         },
         "recordTitles": {
             "short_stop": "Kısa süreli duruş",
-            "persistent_derating": "Uzun süreli üretim düşüşü"
+            "persistent_derating": "Uzun süreli üretim düşüşü",
+            "full_stop": "Santral duruşu"
         },
         "priorities": {
             "red": "Yüksek öncelik",
@@ -502,6 +504,13 @@
         "end": "Bitiş",
         "endUnknown": "Bitiş belirlenemedi",
         "belowExpected": "Üretim beklenenin %{percent} altında.",
+        "endAtLeast": "En az şu saate kadar",
+        "stopQuestion": "Gün ışığı varken üretim ölçülmedi. Bu bir kesinti miydi?",
+        "stillStanding": "Santral hâlâ duruyorsa bitişi boş bırakın.",
+        "forecastNotice": "Santral {start} sonrasında üretim yapmadı. Bu bir kesinti miydi?",
+        "forecastNoticeEnded": "Santral {start} ile {end} arasında üretim yapmadı. Bu bir kesinti miydi?",
+        "answerInOutages": "Kesintilerde yanıtla",
+        "viewInOutages": "Kesintilerde gör",
         "dataStatus": {
             "missing_production": "Olası kesintileri bulabilmemiz için güncel üretim verisi gerekiyor."
         },

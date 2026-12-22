@@ -32,6 +32,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob, DispatcherStatus, RequestAttempt
+from pyracast.incidents.models import StopDecision
 from pyracast.metering.models import (
     OfficialScheduleHour,
     OfficialScheduleMapping,
@@ -122,6 +123,7 @@ RECORD_MODELS: tuple[type[Model], ...] = (
     Plant,
     PlantConfiguration,
     PlantEvent,
+    StopDecision,
     AuditEvent,
     Region,
     RegionLocationChangeRequest,

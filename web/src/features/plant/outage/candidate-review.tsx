@@ -17,6 +17,11 @@ import {
     TextAreaField,
     type Submitted,
 } from "@/ui/form";
+import {
+    LargeUpdateConfirmNotice,
+    largeUpdateConfirmation,
+    type LargeUpdateConfirmation,
+} from "@/ui/forecast-update-feedback";
 import { usePlantUnits } from "@/ui/plant-units";
 import { thousandsDotText } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
@@ -32,7 +37,13 @@ import {
 type Candidate = components["schemas"]["OutageCandidate"];
 export type CandidateDecision = "confirm" | "link" | "reject";
 type Change =
-    | { decision: "confirm"; values: components["schemas"]["IncidentInput"] }
+    | {
+          decision: "confirm";
+          values: Omit<
+              components["schemas"]["OutageCandidateConfirm"],
+              "expected_revision"
+          >;
+      }
     | { decision: "link"; incident_id: number }
     | { decision: "reject"; reason: string };
 
@@ -147,6 +158,12 @@ export function CandidateReview({
     const [dotIssue, setDotIssue] = useState<ThousandsDotIssue | null>(null);
     const [revision, setRevision] = useState(candidate.revision);
     const [busy, setBusy] = useState(false);
+    // The forecasts this record would change; sending it again confirms them.
+    const [largeUpdate, setLargeUpdate] =
+        useState<LargeUpdateConfirmation | null>(null);
+    const { kind, starts_at, ends_at, observed_through } = snapshot.candidate;
+    const stopped = kind === "full_stop";
+    const stillStanding = stopped && !ends_at;
     const settled = candidate.review_status !== "pending";
     const changed = revision !== candidate.revision;
     const usable = permitted && !settled;
@@ -198,12 +215,15 @@ export function CandidateReview({
                 setDotIssue(null);
                 change = {
                     decision,
-                    values: outageValues(
-                        data,
-                        timezone,
-                        outagesText,
-                        snapshot.inputUnits.scale,
-                    ),
+                    values: {
+                        ...outageValues(
+                            data,
+                            timezone,
+                            outagesText,
+                            snapshot.inputUnits.scale,
+                        ),
+                        ...(largeUpdate && { confirm_large_update: true }),
+                    },
                 };
                 break;
             }
@@ -231,6 +251,9 @@ export function CandidateReview({
             };
         } catch (error) {
             setBusy(false);
+            const impact = largeUpdateConfirmation(error);
+            setLargeUpdate(impact);
+            if (impact) return;
             const current = currentCandidate(error, candidate.id);
             if (current) onCurrent(current);
             if (current || notFound(error) || error instanceof UnconfirmedError)
@@ -278,11 +301,37 @@ export function CandidateReview({
             )}
             {outageNotice && <p className="fine">{outageNotice}</p>}
             <div ref={decisionForm}>
+                {formPermitted && largeUpdate && (
+                    <LargeUpdateConfirmNotice
+                        impact={largeUpdate}
+                        direct
+                        submitLabel={t("submit.confirm")}
+                        pending={busy}
+                        onConfirm={() =>
+                            decisionForm.current
+                                ?.querySelector("form")
+                                ?.requestSubmit()
+                        }
+                        onEditDate={() => {
+                            setLargeUpdate(null);
+                            decisionForm.current
+                                ?.querySelector<HTMLElement>(
+                                    'input[name="starts_at"]',
+                                )
+                                ?.focus();
+                        }}
+                    />
+                )}
                 <ActionForm
                     permitted={formPermitted}
                     success={null}
                     submit={t(`submit.${decision}`)}
-                    variant={decision === "reject" ? "secondary" : "primary"}
+                    variant={
+                        decision === "reject" || largeUpdate
+                            ? "secondary"
+                            : "primary"
+                    }
+                    onEdit={() => setLargeUpdate(null)}
                     onSubmit={submit}
                     actions={backAction}
                 >
@@ -298,11 +347,14 @@ export function CandidateReview({
                             )}
                             <OutageFields
                                 candidate={{
-                                    starts_at: snapshot.candidate.starts_at,
-                                    ends_at: snapshot.candidate.ends_at,
-                                    title: t(
-                                        `recordTitles.${snapshot.candidate.kind}`,
-                                    ),
+                                    starts_at,
+                                    ends_at: stillStanding
+                                        ? observed_through
+                                        : ends_at,
+                                    effect: stopped
+                                        ? "plant_stopped"
+                                        : "unknown",
+                                    title: t(`recordTitles.${kind}`),
                                 }}
                                 timezone={timezone}
                                 ceilings={ceilings}
@@ -317,6 +369,9 @@ export function CandidateReview({
                                     setDotIssue(null);
                                 }}
                             />
+                            {stillStanding && (
+                                <p className="fine">{t("stillStanding")}</p>
+                            )}
                         </>
                     ) : decision === "link" ? (
                         !emptyLink && (

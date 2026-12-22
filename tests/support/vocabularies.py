@@ -44,7 +44,7 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
     OutageReferenceUnresolvedReason,
 )
-from pyracast.incidents.models import OutageCandidate, PlantIncident
+from pyracast.incidents.models import OutageCandidate, PlantIncident, StopDecision
 from pyracast.incidents.operations import record_open_loss_answer, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
@@ -116,6 +116,7 @@ from pyracast.plants.models import (
     ForecastUpdateState,
     ForecastUpdateStatus,
     IssueVersionReason,
+    LightPlane,
     MeasurementBasis,
     MethodIssue,
     MethodIssueRefusal,
@@ -133,6 +134,7 @@ from pyracast.plants.models import (
     PlantRegime,
     PlantRegimeEvidence,
     PlantRegimeRow,
+    PlantSensorReading,
     PlantSubmission,
     ProductionImport,
     ProductionImportJob,
@@ -140,6 +142,7 @@ from pyracast.plants.models import (
     ProductionObservation,
     ProductionPlanSource,
     PublishedSeries,
+    SensorQuantity,
     WithdrawalIssueImpact,
 )
 from pyracast.plants.operations import create_plant
@@ -716,6 +719,20 @@ def _production_import(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _sensor_reading(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    production_import = _production_import(monkeypatch)
+    assert isinstance(production_import, ProductionImport)
+    return PlantSensorReading.objects.create(
+        plant=production_import.plant,
+        production_import=production_import,
+        quantity=SensorQuantity.LIGHT,
+        plane=LightPlane.UNKNOWN,
+        starts_at=NOW,
+        interval_minutes=15,
+        value=500,
+    )
+
+
 def _import_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     system, plant = make_plant(monkeypatch)
     return ProductionImportJob.objects.create(
@@ -1069,6 +1086,20 @@ def _outage_candidate(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _stop_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    _, plant = make_plant(monkeypatch)
+    return StopDecision.objects.create(
+        plant=plant,
+        starts_at=NOW - timedelta(hours=2),
+        ends_at=NOW,
+        still_standing=False,
+        verdict="price",
+        evidence={},
+        engine_version="test-v1",
+        decided_at=NOW,
+    )
+
+
 def _outage_scan(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     _, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
@@ -1257,6 +1288,9 @@ STORED_VOCABULARIES = (
     StoredVocabulary(ProductionImportJob, "stop_reason", _import_job, published=False),
     StoredVocabulary(ProductionImport, "unit", _production_import, published=False),
     StoredVocabulary(ProductionImport, "measurement_basis", _production_import),
+    StoredVocabulary(PlantSensorReading, "quantity", _sensor_reading, published=False),
+    StoredVocabulary(PlantSensorReading, "plane", _sensor_reading, published=False),
+    StoredVocabulary(PlantSensorReading, "mark", _sensor_reading, published=False),
     StoredVocabulary(ProductionObservation, "measurement_basis", _observation),
     StoredVocabulary(ProductionObservation, "quality", _observation),
     StoredVocabulary(CalibrationRun, "status", _calibration_run, published=False),
@@ -1295,6 +1329,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(OutageCandidate, "status", _outage_candidate),
     StoredVocabulary(OutageCandidate, "priority", _outage_candidate),
     StoredVocabulary(OutageCandidate, "review_status", _outage_candidate),
+    StoredVocabulary(StopDecision, "verdict", _stop_decision, published=False),
     StoredVocabulary(OutageDetectionScan, "data_status", _outage_scan),
     StoredVocabulary(
         OutageDetectionScan,
@@ -1900,6 +1935,7 @@ FREE_TEXT = frozenset(
         ("incidents.PlantIncident", "notes"),
         ("incidents.OutageCandidate", "algorithm_version"),
         ("incidents.OutageCandidate", "decision_reason"),
+        ("incidents.StopDecision", "engine_version"),
         ("notifications.OutboundMail", "recipient"),
     }
 )

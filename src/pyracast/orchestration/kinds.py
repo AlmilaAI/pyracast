@@ -32,6 +32,7 @@ from pyracast.method_forecasts.outage_shadow_runtime import deliver_outage_shado
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
 from pyracast.plants.production_import_runtime import deliver_production_import
@@ -135,6 +136,7 @@ PRODUCTION_IMPORT = JobKind(
 WEATHER_FEED = JobKind("deliver_weather_feed", "retrospective", deliver_weather_feed, priority=80)
 OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection, priority=60)
 OUTAGE_SHADOW = JobKind("evaluate_outage_shadow", "outages", deliver_outage_shadow, priority=60)
+STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 MARKET_KINDS = (
     METERING,
     METER_ACQUISITION,
@@ -158,6 +160,7 @@ KINDS = (
     RETROSPECTIVE_UNIT,
     WEATHER_FEED,
     PRODUCTION_IMPORT,
+    STOP_JUDGEMENT,
     OUTAGE_DETECTION,
     OUTAGE_SHADOW,
 )

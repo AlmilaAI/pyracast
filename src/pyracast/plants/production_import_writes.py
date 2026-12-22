@@ -21,6 +21,7 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import (
     PlantConfiguration,
+    ProductionImport,
     ProductionImportJob,
     ProductionObservation,
 )
@@ -346,8 +347,8 @@ def revisions_changed(job: ProductionImportJob, chunk: Chunk) -> bool:
     return rows.exists()
 
 
-def commit_chunk(job: ProductionImportJob, chunk: Chunk, changes: Changes) -> None:
-    if changes.sets and not job.production_import_id:
+def ensure_production_import(job: ProductionImportJob) -> ProductionImport:
+    if job.production_import is None:
         job.production_import = _resolve_production_import(
             job.plant,
             job.actor,
@@ -355,6 +356,12 @@ def commit_chunk(job: ProductionImportJob, chunk: Chunk, changes: Changes) -> No
             ProductionImportMetadata(job.import_key, job.file_sha256, job.file_name, job.file_unit),
             job.interval_minutes,
         )
+    return job.production_import
+
+
+def commit_chunk(job: ProductionImportJob, chunk: Chunk, changes: Changes) -> None:
+    if changes.sets:
+        ensure_production_import(job)
     prepared_reverts: list[PreparedChange] = []
     if changes.reverts:
         prepared_reverts = prepare_production_changes(
