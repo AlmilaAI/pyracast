@@ -154,7 +154,7 @@ def _days_table(sheet: Worksheet) -> tuple[int, tuple[Any, ...], list[tuple[Any,
     ("language", "interval_minutes", "error", "total", "average", "forecast_time"),
     [
         ("tr", 60, "saatlik hata", "toplam", "ortalama", "Tahmin saati"),
-        ("tr", 15, "15 dakikalık hata", "toplam", "ortalama", "Tahmin saati"),
+        ("tr", 15, "15 dakikal\u0131k hata", "toplam", "ortalama", "Tahmin saati"),
         ("en", 60, "hourly error", "total", "average", "Forecast time"),
         ("en", 15, "15-minute error", "total", "average", "Forecast time"),
     ],
