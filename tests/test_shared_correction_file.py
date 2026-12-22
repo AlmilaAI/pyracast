@@ -3,7 +3,6 @@ import json
 from collections.abc import Callable
 from hashlib import sha256
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -18,8 +17,8 @@ from pyracast.shared_correction.correction_file import (
     read_correction,
     shared_correction,
 )
+from tests.support.shared_correction import LABORATORY
 
-LABORATORY = Path(__file__).parent / "fixtures" / "shared_correction" / "laboratory.npz"
 SHIPPED = files("pyracast.shared_correction").joinpath(FILE_NAME)
 
 type Arrays = dict[str, Any]
@@ -79,7 +78,9 @@ def test_the_file_is_read_once_a_process(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(correction_file, "read_correction", counted)
     shared_correction.cache_clear()
 
-    assert shared_correction() is shared_correction()
+    first, second = shared_correction(), shared_correction()
+
+    assert first is second
     assert reads == [FILE_SHA256]
 
 

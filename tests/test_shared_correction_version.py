@@ -30,8 +30,7 @@ from pyracast.shared_correction.version import (
     open_blend_v5,
 )
 from tests.support.open_blend import with_layouts
-from tests.support.shared_correction import AC_MW, DAY, DC_MW, SITE, invented_plant
-from tests.test_shared_correction_file import LABORATORY
+from tests.support.shared_correction import AC_MW, DAY, DC_MW, LABORATORY, SITE, invented_plant
 
 TARGETS = (date(2026, 12, 22), date(2026, 12, 23), date(2026, 12, 24))
 ROOF = PanelArray(1.0, FixedMount(20, 180), -0.0035, 29, 0)
@@ -124,6 +123,7 @@ def test_the_weather_inputs_equal_the_laboratory() -> None:
 
 
 def assert_past_days_equal_v4(inputs: MethodInput) -> set[str]:
+    in_hand = {(run.member, run.day) for run in (*inputs.history, *inputs.runs)}
     record = BaseRecord(inputs)
     first_target = record.world.days.index(inputs.target_days[0])
     last_past = record.world.days.index(inputs.target_days[-1]) - 2
@@ -133,6 +133,7 @@ def assert_past_days_equal_v4(inputs: MethodInput) -> set[str]:
         rebuilt = record.past_mw[record.world.day_index == index]
         statuses.add(day.status)
         if day.status == "issued":
+            assert set(day.members_used) == {member for member, held in in_hand if held == day.day}
             np.testing.assert_array_equal(rebuilt, mw(day), err_msg=str(day.day))
         else:
             assert np.isnan(rebuilt).all(), day.day

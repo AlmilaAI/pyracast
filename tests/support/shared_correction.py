@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -21,6 +22,7 @@ DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 SITE = Site(39, 35, 1000)
 AC_MW, DC_MW = 70.0, 91.0
+LABORATORY = Path(__file__).parents[1] / "fixtures" / "shared_correction" / "laboratory.npz"
 
 
 def invented_plant(
