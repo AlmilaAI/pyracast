@@ -8,8 +8,8 @@ from django.test.utils import CaptureQueriesContext
 
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.method_forecasts.inputs import meter_window, recorded_call
-from pyracast.method_forecasts.issue_basis import safe_forecast_basis
-from pyracast.plants.models import MeasurementBasis
+from pyracast.method_forecasts.issue_basis import ForecastBasis, _safe_basis_with_rows
+from pyracast.plants.models import MeasurementBasis, MethodIssue
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import enrol_capacity
@@ -17,6 +17,11 @@ from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def safe_forecast_basis(issue: MethodIssue) -> ForecastBasis | None:
+    resolved = _safe_basis_with_rows(issue)
+    return None if resolved is None else resolved[0]
 
 
 def test_forecast_basis_uses_the_issue_window_after_corrections(series_reads: SeriesReads) -> None:
