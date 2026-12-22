@@ -3182,7 +3182,7 @@ test("renders quarter-hour production days up to 104 rows in closed hour groups 
     ]);
 });
 
-test("renders quarter-hour forecast days with overlaid bars, swatch legend, open daylight hours, and day-start anchoring", async () => {
+test("renders quarter-hour forecast days with overlaid bars, swatch legend, closed hours, and day-start anchoring", async () => {
     const q = HOUR / 4;
     const makeForecastQuarters = (
         startIso: string,
@@ -3219,7 +3219,7 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, open
     ] of [
         [
             "en",
-            "15-minute values",
+            "Interval values",
             "Without full outage",
             "With full outage",
             "Without full outage (MWh)",
@@ -3227,7 +3227,7 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, open
         ],
         [
             "tr",
-            "15 dakikalık değerler",
+            "Aralık değerleri",
             "Tam kesinti olmadan",
             "Tam kesinti dahil",
             "Tam kesinti olmadan (MWh)",
@@ -3280,7 +3280,7 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, open
             expect(firstIdx).toBeGreaterThan(-1);
             expect(secondIdx).toBeGreaterThan(firstIdx);
         }
-        // Caption and three-column header appear once for the day, never repeated inside each open hour.
+        // Caption and three-column header appear once for the day, never repeated inside each hour.
         expect(body).not.toContain(`<caption>${heading}</caption>`);
         expect(body.split(baseColumn).length - 1).toBe(1);
         expect(body.split(affectedColumn).length - 1).toBe(1);
@@ -3306,12 +3306,7 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, open
                 0.05,
             );
         }
-        // Daylight hours (09:00-10:00 and 10:00-11:00) open by default; 22 night hours closed.
-        const openGroups =
-            body.match(/<details class="hour-group" open>/g) ?? [];
-        const closedGroups = body.match(/<details class="hour-group">/g) ?? [];
-        expect(openGroups).toHaveLength(2);
-        expect(closedGroups).toHaveLength(22);
+        expect(body.match(/<details class="hour-group">/g)).toHaveLength(24);
         // Never nest <details> inside <table>.
         for (const tableHtml of body.match(/<table[\s\S]*?<\/table>/g) ?? []) {
             expect(tableHtml).not.toContain("<details");

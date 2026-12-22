@@ -13,13 +13,14 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
-import { DayFigureNotice, DayTotal } from "./day-total";
+import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
 import {
     dayFigure,
     displayedForecastVersion,
     shownForecastTime,
+    shownUpdateTime,
     type ForecastResult,
     type OutageScenario,
     type ScenarioNames,
@@ -49,7 +50,7 @@ export function ForecastHeading({
               ? t("dayYesterday", { day })
               : format.weekdayDay(date, today);
     return (
-        <div className="section-heading">
+        <div className="section-heading forecast-heading">
             <div>
                 <h2>{t("electrical_generation")}</h2>
                 <p className="fine">{dayLabel}</p>
@@ -86,7 +87,6 @@ export function ForecastSummary({
     const { manage } = useWorkspaceCapabilities();
     const figure = dayFigure(result);
     const affected = dayFigure(scenario?.result);
-    const collected = shownForecastTime(forecast);
     const today = plantDay(plant.timezone);
     const isPast = forecast.date < today;
     const version = displayedForecastVersion(forecast, {
@@ -126,7 +126,8 @@ export function ForecastSummary({
                             build={() =>
                                 forecastExport(plant, forecast.date, rows, {
                                     scenario: scenario?.status ?? null,
-                                    fetchedAt: collected,
+                                    fetchedAt: shownForecastTime(forecast),
+                                    updatedAt: shownUpdateTime(forecast),
                                     file: t("generation_file"),
                                     resolutionMinutes:
                                         result.resolution_minutes,
@@ -135,59 +136,50 @@ export function ForecastSummary({
                         />
                     </div>
                 }
-            >
+            />
+            <DayTotals totals={totals} labelled={names !== null}>
                 {version.time.kind === "as_issued" && (
-                    <p className="fine">
+                    <span className="fine">
                         {t("asIssuedHeading", {
                             when: formatWhen(version.time.at),
                         })}
-                    </p>
+                    </span>
                 )}
-                {version.time.kind === "collected" && (
-                    <p className="fine">
-                        {t("collected_at", {
-                            time: formatWhen(version.time.at),
+                {version.time.kind === "prepared" && (
+                    <span className="fine">
+                        {t("preparedAt", {
+                            when: formatWhen(version.time.at),
                         })}
-                    </p>
+                    </span>
                 )}
-                {(version.time.kind === "updated" || version.updating) && (
-                    <div className="tags">
-                        {version.time.kind === "updated" && (
-                            <Tag tone="success">
-                                {t("updatedAt", {
-                                    when: formatWhen(version.time.at),
-                                })}
-                            </Tag>
-                        )}
-                        {version.updating && (
-                            <Tag tone="neutral">{t("updating")}</Tag>
-                        )}
-                    </div>
+                {version.time.kind === "updated" && (
+                    <Tag tone="success">
+                        {t("updatedAt", { when: formatWhen(version.time.at) })}
+                    </Tag>
                 )}
-                {version.asIssuedToggle && onToggleAsIssued && (
-                    <p className="fine">
-                        <button
-                            type="button"
-                            className="text-button"
-                            onClick={onToggleAsIssued}
-                        >
-                            {version.asIssuedToggle.showingAsIssued
-                                ? t("showCurrent")
-                                : t("showAsIssued", {
-                                      when: formatWhen(
-                                          version.asIssuedToggle.at,
-                                      ),
-                                  })}
-                        </button>
-                    </p>
-                )}
-                {forecast.assumed_state && (
-                    <AssumedPlantState
-                        state={forecast.assumed_state}
-                        forecastDate={forecast.date}
-                    />
-                )}
-            </ForecastHeading>
+                {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
+            </DayTotals>
+            {version.asIssuedToggle && onToggleAsIssued && (
+                <p className="fine">
+                    <button
+                        type="button"
+                        className="text-button"
+                        onClick={onToggleAsIssued}
+                    >
+                        {version.asIssuedToggle.showingAsIssued
+                            ? t("showCurrent")
+                            : t("showAsIssued", {
+                                  when: formatWhen(version.asIssuedToggle.at),
+                              })}
+                    </button>
+                </p>
+            )}
+            {forecast.assumed_state && (
+                <AssumedPlantState
+                    state={forecast.assumed_state}
+                    forecastDate={forecast.date}
+                />
+            )}
             {forecast.freshness === "stale" && (
                 <Notice warning>{freshness("stale")}</Notice>
             )}
@@ -231,17 +223,6 @@ export function ForecastSummary({
                 </Notice>
             )}
             <DayFigureNotice {...figure} />
-            {totals.length > 0 && (
-                <div className="stats forecast-stats">
-                    {totals.map((item) => (
-                        <DayTotal
-                            key={item.label}
-                            label={item.label}
-                            value={item.value}
-                        />
-                    ))}
-                </div>
-            )}
         </>
     );
 }

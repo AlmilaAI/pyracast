@@ -25,7 +25,9 @@ Joining, opening, leaving and leading a workspace; owned by `src/pyracast/accoun
 - An invitation is single-use and expires a fixed time after issue
   (`pyracast.accounts.invitations.INVITATION_LIFETIME`); a new one to the same address supersedes it.
 - Budgets in `src/pyracast/accounts/invitations.py` count mail sent, so cancelled, superseded and accepted
-  invitations count too; a reissue after a failed or uncertain mail skips only the resend budget.
+  invitations count too; a reissue after a failed or uncertain mail skips only the resend budget. An
+  address has a daily budget per workspace, so a second workspace can invite it the same day, and a larger
+  one over all workspaces.
 - The mailer mints the token while composing and stores only its digest. The link carries it in the URL
   fragment, so it never reaches a server log.
 - The mail language is the console's choice, else the inviter's saved language, else the request's.

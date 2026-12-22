@@ -3,14 +3,13 @@ from datetime import datetime, timedelta
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import PermissionDenied
 from django.db import models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
-from pyracast.accounts.authorization import lock_platform_operator, require_platform_admin
+from pyracast.accounts.authorization import lock_platform_operator
 from pyracast.accounts.support import has_live_support_visit
-from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.metering.models import OfficialSubscription
 from pyracast.metering.official_publication_models import (
     CONTROL_REASON_MAX_LENGTH as CONTROL_REASON_MAX_LENGTH,
@@ -41,7 +40,7 @@ def validate_control_reason(reason: str) -> str:
 def locked_market_operator(operator_id: int) -> User:
     operator = lock_platform_operator(operator_id)
     if operator is None:
-        raise PermissionDenied
+        raise ForbiddenError(ErrorCode.PLATFORM_ADMIN_REQUIRED)
     if has_live_support_visit(operator_id):
         raise ConflictError(
             ErrorCode.CONFLICT,
@@ -63,13 +62,6 @@ def audit_market_control(
     )
 
 
-def _operator(actor: User) -> User:
-    require_platform_admin(actor)
-    operator = User.objects.select_for_update(no_key=True).get(pk=actor.pk)
-    require_platform_admin(operator)
-    return operator
-
-
 def _resource(resource_id: int, expected_revision: int, state: str) -> OfficialResource:
     resource = OfficialResource.objects.select_for_update().get(pk=resource_id)
     if resource.revision != expected_revision or resource.state != state:
@@ -87,7 +79,7 @@ def _resource(resource_id: int, expected_revision: int, state: str) -> OfficialR
 def stop_official_resource(
     resource_id: int, *, actor: User, expected_revision: int, reason: str
 ) -> OfficialResource:
-    operator = _operator(actor)
+    operator = locked_market_operator(actor.pk)
     resource = _resource(resource_id, expected_revision, "active")
     reason = validate_control_reason(reason)
     if OfficialSubscription.objects.filter(resource=resource, active=True).exists():
@@ -138,7 +130,7 @@ def reopen_locked_unit(
 def reopen_official_resource(
     resource_id: int, *, actor: User, expected_revision: int, reason: str
 ) -> OfficialResource:
-    operator = _operator(actor)
+    operator = locked_market_operator(actor.pk)
     resource = _resource(resource_id, expected_revision, "stopped")
     reopen_locked_unit(resource, timezone.now(), operator, validate_control_reason(reason))
     return resource
@@ -148,7 +140,7 @@ def reopen_official_resource(
 def recheck_official_incident(
     incident_id: int, *, actor: User, now: datetime | None = None
 ) -> bool:
-    operator = _operator(actor)
+    operator = locked_market_operator(actor.pk)
     now = now or timezone.now()
     incidents = OfficialIncident.objects.filter(pk=incident_id)
     resource_id = incidents.values_list("resource_id", flat=True).get()

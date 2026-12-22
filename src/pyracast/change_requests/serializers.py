@@ -30,7 +30,7 @@ class ProductionRequestInput(ProductionChangesInput):
         child=ProductionChangeRow(), allow_empty=False, max_length=100
     )
     idempotency_key = serializers.UUIDField()
-    reason = serializers.CharField(max_length=500)
+    reason = serializers.CharField(max_length=500, allow_blank=True, default="")
 
 
 class IncidentRequestInput(InputSerializer):

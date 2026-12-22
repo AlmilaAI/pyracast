@@ -8,7 +8,7 @@ from django.db import close_old_connections, connections
 
 from pyracast.accounts.authorization import Member
 from pyracast.metering.models import EpiasCollectionJob
-from pyracast.metering.scheduler import enqueue_connection, enqueue_due_epias_jobs
+from pyracast.metering.scheduler import enqueue_due_epias_jobs, enqueue_initial_backfill
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -64,7 +64,7 @@ def test_initial_history_covers_ninety_completed_market_days_once(
         NOW.date() - timedelta(days=offset) for offset in range(1, 91)
     }
     assert set(jobs.values_list("scheduled_for", flat=True)) == {linked.updated_at}
-    assert enqueue_connection(linked, NOW + timedelta(minutes=1), initial=True) == initial_ids
+    assert enqueue_initial_backfill(linked, NOW + timedelta(minutes=1)) == initial_ids
     enqueue_due_epias_jobs(now=NOW + timedelta(minutes=2))
     assert list(jobs.values_list("pk", flat=True)) == initial_ids
 
@@ -136,7 +136,7 @@ def test_initial_settlement_covers_twelve_complete_months_without_extending_real
         created_at=initial_at - timedelta(days=100), production_start=date(2025, 4, 1)
     )
     linked.refresh_from_db()
-    identifiers = enqueue_connection(linked, initial_at, initial=True)
+    identifiers = enqueue_initial_backfill(linked, initial_at)
     assert len(identifiers) == 102
     assert EpiasCollectionJob.objects.filter(source_kind="realtime_generation").count() == 90
     assert list(
@@ -150,9 +150,7 @@ def test_initial_settlement_covers_twelve_complete_months_without_extending_real
             *((2026, month) for month in range(1, 5)),
         ]
     ]
-    assert (
-        enqueue_connection(linked, initial_at + timedelta(minutes=1), initial=True) == identifiers
-    )
+    assert enqueue_initial_backfill(linked, initial_at + timedelta(minutes=1)) == identifiers
     enqueue_due_epias_jobs(now=initial_at + timedelta(minutes=2))
     assert EpiasCollectionJob.objects.count() == 102
     assert all(

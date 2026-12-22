@@ -1007,6 +1007,22 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
     with patch.object(bg_mod, "live_work_open", side_effect=[False, True]):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
+    # Live work that started after the cycle first asked keeps the update unreserved.
+    admission_before = CycleAdmission(now)
+    assert admission_before.live_work_open(now) is False
+    CollectionJob.objects.update(
+        status=CollectionJobStatus.RUNNING,
+        lease_token=uuid4(),
+        lease_expires_at=now + timedelta(minutes=5),
+    )
+    assert (
+        bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now, admission=admission_before)
+        == 0
+    )
+    assert not ForecastUpdateState.objects.filter(dispatched_at__isnull=False).exists()
+    CollectionJob.objects.update(
+        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
+    )
     with patch.object(
         bg_mod,
         "ready_forward_forecast_updates",

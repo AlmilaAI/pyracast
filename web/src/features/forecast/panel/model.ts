@@ -2,7 +2,6 @@ import type { Forecast } from "@/lib/api";
 import {
     dataIntervalRange,
     groupByElapsedHour,
-    hourHasProduction,
     localDayBoundsMs,
     sumCompleteHour,
 } from "@/lib/intervals";
@@ -63,7 +62,7 @@ type DisplayedForecastTime =
     | { kind: "warning"; at: string; retrying: boolean }
     | { kind: "as_issued"; at: string }
     | { kind: "updated"; at: string }
-    | { kind: "collected"; at: string }
+    | { kind: "prepared"; at: string }
     | { kind: "none" };
 
 type DisplayedForecastVersion = {
@@ -111,9 +110,18 @@ export function displayedForecastVersion(
         updatedAt
     )
         time = { kind: "updated", at: updatedAt };
-    else if (collected && !asIssuedToggle)
-        time = { kind: "collected", at: collected };
+    else if (!asIssuedToggle) {
+        const at = forecast.issue?.issued_at ?? collected;
+        if (at) time = { kind: "prepared", at };
+    }
     return { time, updating, asIssuedToggle };
+}
+
+export function shownUpdateTime({
+    forecast_update: update,
+}: Pick<Forecast, "forecast_update">): string | undefined {
+    const isUpdated = update?.as_issued_available && !update.showing_as_issued;
+    return (isUpdated && update.updated_at) || undefined;
 }
 
 function projectAffectedInterval(row: Interval): Interval {
@@ -174,7 +182,6 @@ export type QuarterHourGroup = {
     rows: Interval[];
     energy_mwh: number | null;
     affected_energy_mwh: number | null;
-    defaultOpen: boolean;
 };
 
 function hasPositiveForecast(row: Interval): boolean {
@@ -304,10 +311,11 @@ export function quarterHourGroups(
             rows: filled,
             energy_mwh: normal.complete ? normal.total : null,
             affected_energy_mwh: affected.complete ? affected.total : null,
-            defaultOpen: hourHasProduction(filled, hasPositiveForecast),
         };
     });
-    const positive = dataIntervalRange(groups, (group) => group.defaultOpen);
+    const positive = dataIntervalRange(groups, (group) =>
+        group.rows.some(hasPositiveForecast),
+    );
     return positive.length
         ? positive
         : dataIntervalRange(groups, (group) =>
@@ -323,4 +331,21 @@ export function chartIntervals(rows: Interval[]): Interval[] {
     return positive.length
         ? positive
         : dataIntervalRange(rows, (row) => row.mean_power_mw != null);
+}
+
+export type ChartScale = { top: number; values: number[]; decimals: number };
+
+// Two or three round values, the highest at or above the tallest bar.
+export function chartScale(peak: number): ChartScale {
+    if (!(peak > 0)) return { top: 1, values: [], decimals: 0 };
+    const third = peak / 3;
+    const exponent = Math.floor(Math.log10(third));
+    const factor = [1, 2, 5].find((step) => step * 10 ** exponent >= third);
+    const step = (factor ?? 10) * 10 ** exponent;
+    const count = Math.min(3, Math.ceil(peak / step));
+    return {
+        top: count * step,
+        values: Array.from({ length: count }, (_, index) => (index + 1) * step),
+        decimals: Math.max(0, -(factor ? exponent : exponent + 1)),
+    };
 }

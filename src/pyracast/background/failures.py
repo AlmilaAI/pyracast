@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from django.db import close_old_connections
+from django.db import OperationalError, close_old_connections, connection
 from dramatiq import Actor
 from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.brokers.stub import StubBroker
@@ -123,6 +123,40 @@ def isolate[T, R](
     if failed:
         raise ItemsFailedError(failed)
     return results
+
+
+def _database_reachable(logger: logging.Logger, phase: str) -> bool:
+    try:
+        connection.ensure_connection()
+    except OperationalError as error:
+        log_failure(logger, f"{phase}_database_unreachable", error)
+        return False
+    return True
+
+
+def run_steps(
+    steps: Iterable[tuple[str, Callable[[], object]]], *, logger: logging.Logger, phase: str
+) -> None:
+    """Run every step although an earlier one failed, then raise the first unexpected error,
+    or ItemsFailedError with the failed items of all steps."""
+    failed_items = 0
+    unexpected: Exception | None = None
+    for name, step in steps:
+        # Without a database every further step would wait for the connection timeout again.
+        if unexpected is not None and not _database_reachable(logger, phase):
+            break
+        try:
+            step()
+        except ItemsFailedError as error:
+            failed_items += error.count
+        except Exception as error:
+            log_failure(logger, f"{phase}_step_failed", error, step=name)
+            close_old_connections()
+            unexpected = unexpected or error
+    if unexpected is not None:
+        raise unexpected
+    if failed_items:
+        raise ItemsFailedError(failed_items)
 
 
 class Deferrals:

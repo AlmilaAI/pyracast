@@ -61,6 +61,7 @@ export type ExportWord =
     | "settlement"
     | "provisional"
     | "manual"
+    | "uploaded"
     | "net_export"
     | "ac_generation"
     | "fixed"

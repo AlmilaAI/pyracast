@@ -1,5 +1,13 @@
-import { test, expect } from "./support/test";
-import { answer, invitationPreview, mockApi } from "./support/workspace";
+import { test, expect, type Page } from "./support/test";
+import {
+    answer,
+    firstAccount,
+    invitationPreview,
+    mockApi,
+    paged,
+    tenantRow,
+    type AccountState,
+} from "./support/workspace";
 import { errorBody } from "./support/errors";
 import type { components } from "../src/lib/schema";
 import enWorkspace from "../messages/en/workspace.json";
@@ -70,6 +78,112 @@ test("an invitee sees the workspace and inviter before signing in and then accep
         ),
     ).toBeNull();
 });
+
+const authApi = "**/api/auth/browser/v1";
+const password = "Test-only-cobalt-79!";
+
+async function signInWithPassword(page: Page) {
+    await page.getByLabel("Email", { exact: true }).fill("solar@example.test");
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page
+        .locator("form")
+        .getByRole("button", { name: "Sign in", exact: true })
+        .click();
+}
+
+async function signInWithGoogle(page: Page, account: AccountState) {
+    await page.route(`${authApi}/auth/provider/redirect`, (route) =>
+        route.fulfill({
+            status: 302,
+            headers: { location: "/app/?social_callback=1" },
+        }),
+    );
+    await page.route(`${authApi}/auth/provider/complete`, (route) => {
+        account.current = firstAccount;
+        return route.fulfill({
+            json: { status: 200, meta: { is_authenticated: true } },
+        });
+    });
+    await page.getByRole("button", { name: "Sign in with Google" }).click();
+}
+
+async function signUp(page: Page, account: AccountState) {
+    await page.route(`${authApi}/auth/signup`, (route) => {
+        expect(route.request().postDataJSON()).toMatchObject({
+            invitation_token: "invite-secret",
+        });
+        return route.fulfill({
+            status: 401,
+            json: {
+                status: 401,
+                data: { flows: [{ id: "verify_email", is_pending: true }] },
+                meta: { is_authenticated: false },
+            },
+        });
+    });
+    await page.route(`${authApi}/auth/email/verify`, (route) => {
+        account.current = firstAccount;
+        return route.fulfill({
+            json: { status: 200, meta: { is_authenticated: true } },
+        });
+    });
+    await page.getByRole("button", { name: "Create account" }).click();
+    await page.getByLabel("Email", { exact: true }).fill("solar@example.test");
+    await page.getByLabel("Password", { exact: true }).fill(password);
+    await page
+        .locator("form")
+        .getByRole("button", { name: "Create account" })
+        .click();
+    await page.getByLabel("Email code").fill("123456");
+    await page.getByRole("button", { name: "Verify email" }).click();
+}
+
+for (const [way, enter] of [
+    ["by a signed-in person", undefined],
+    ["after a password sign-in", signInWithPassword],
+    ["after a Google sign-in", signInWithGoogle],
+    ["after a sign-up", signUp],
+] as const)
+    test(`an invitation accepted ${way} opens the workspace just joined, not the one used before`, async ({
+        page,
+    }) => {
+        const account = await mockApi(page, { anonymous: !!enter });
+        await page.addInitScript(() =>
+            window.localStorage.setItem("pyracast.workspace", "1"),
+        );
+        await page.route(`${authApi}/config`, (route) =>
+            route.fulfill({
+                json: {
+                    status: 200,
+                    data: { socialaccount: { providers: [{ id: "google" }] } },
+                },
+            }),
+        );
+        const rows = [
+            tenantRow({ id: 1, name: "Sunfield Energy", role: "admin" }),
+        ];
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({ json: paged(rows) }),
+        );
+        await page.route("**/api/invitations/accept/", (route) => {
+            rows.push(
+                tenantRow({ id: 2, name: "Second Solar", role: "viewer" }),
+            );
+            return route.fulfill({
+                json: answer("InvitationAcceptanceOutput", {
+                    tenant_id: 2,
+                    role: "viewer",
+                }),
+            });
+        });
+        await page.goto("/app/invitation/#token=invite-secret");
+        await enter?.(page, account);
+        await page.getByRole("button", { name: "Accept invitation" }).click();
+        await expect(
+            page.getByRole("heading", { name: "Plants", exact: true }),
+        ).toBeVisible();
+        await expect(page).toHaveURL("/app/w/2/");
+    });
 
 for (const anonymous of [true, false])
     test(`an unusable invitation link is explained ${anonymous ? "before sign-in" : "to a signed-in account"} and can be dismissed`, async ({

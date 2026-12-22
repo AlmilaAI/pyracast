@@ -314,15 +314,16 @@
         "words": {
             "mixed": "Different statuses",
             "settlement": "UEVM",
-            "provisional": "Real-time",
-            "manual": "Entered",
+            "provisional": "Provisional",
+            "manual": "Typed in",
             "net_export": "Energy delivered to the grid",
             "ac_generation": "Inverter output",
             "fixed": "Fixed",
             "tracking": "Single-axis tracking",
             "dual_axis": "Dual-axis tracking",
             "other": "Other",
-            "multiple_arrays": "Multiple arrays"
+            "multiple_arrays": "Multiple arrays",
+            "uploaded": "Uploaded file"
         },
         "files": {
             "outages": "outages",
@@ -344,6 +345,7 @@
         },
         "microsoftHint": "Use your Outlook, Microsoft 365, work or school account.",
         "emailDivider": "or with email",
+        "providersUnread": "Other ways to sign in could not be loaded. Trying again.",
         "completeSignup": "Complete your account",
         "signupHint": "If you already have a Pyracast account, sign in and connect this one under Account → Connected accounts.",
         "connectFailed": "This account could not be connected. Try again.",

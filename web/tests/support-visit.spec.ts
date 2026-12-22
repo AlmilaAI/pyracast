@@ -13,6 +13,7 @@ import { paste } from "./support/coordinate-pastes";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { withFont } from "./support/font";
+import { serveImport } from "./support/plant-screens";
 import {
     focusWindow,
     readsApplied,
@@ -2049,6 +2050,36 @@ async function editingVisit(
         toggle: strip.getByRole("switch", { name: Support.editing }),
     };
 }
+
+test("a visit that cannot answer a customer's upload still reads the day beside it", async ({
+    page,
+}) => {
+    const session = await visitPage(page);
+    await serveWorkspaceScreens(page);
+    await serveImport(page);
+    session.setEditing(true);
+    await page.goto(`${site}production/?date=2026-11-09`);
+    const values = page.getByRole("table", {
+        name: "Actual production values",
+    });
+    await expect(values).toBeVisible();
+    await page.locator("#production-import input").setInputFiles({
+        name: "meter.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from("Start,End,MWh\n"),
+    });
+    const review = page.getByRole("heading", {
+        name: "Review file",
+        exact: true,
+    });
+    await expect(review).toBeVisible();
+    await expect(values).toHaveCount(0);
+
+    session.setEditing(false);
+    await page.reload();
+    await expect(review).toBeVisible();
+    await expect(values).toBeVisible();
+});
 
 test("a support visit can paste coordinates in Location and submit them after enabling editing", async ({
     page,

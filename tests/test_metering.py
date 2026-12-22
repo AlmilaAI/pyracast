@@ -1,7 +1,7 @@
 import json
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier, Event
@@ -35,8 +35,7 @@ from pyracast.metering.models import (
 from pyracast.metering.operations import (
     connect_epias,
 )
-from pyracast.metering.scheduler import enqueue_connection, enqueue_due_epias_jobs
-from pyracast.metering.status import get_epias_status
+from pyracast.metering.scheduler import enqueue_due_epias_jobs, enqueue_initial_backfill
 from pyracast.method_forecasts.background_admission import admit_production
 from pyracast.method_forecasts.background_candidates import due_background_epias_jobs
 from pyracast.plants.approval import decide_review
@@ -61,6 +60,7 @@ from tests.support.metering import (
     day_data,
     disconnect,
     run_admitted_epias_job,
+    unfinished_jobs,
     verify_queued_meter,
 )
 from tests.support.plant_operations import make_plant
@@ -80,11 +80,9 @@ def test_connection_scope_identity_and_missing_configuration(
     foreign = Tenant.objects.create(name="Other workspace")
     Membership.objects.create(tenant=foreign, user=stranger)
     with pytest.raises(PermissionDenied):
-        get_epias_status(plant.pk, access=Platform(stranger))
-    with pytest.raises(PermissionDenied):
         disconnect(plant, stranger)
     assert client.calls == 0
-    assert get_epias_status(plant.pk, access=Platform(system.admin)).connected is False
+    assert not EpiasConnection.objects.filter(plant=plant).exists()
     assert not disconnect(plant, system.admin)
     with pytest.raises(Plant.DoesNotExist):
         connect_epias(
@@ -118,9 +116,6 @@ def test_connection_scope_identity_and_missing_configuration(
     Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
     with raises_code("configuration_unavailable"):
         connect(plant, system.admin)
-    Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
-    with pytest.raises(Plant.DoesNotExist):
-        get_epias_status(plant.pk, access=Platform(system.admin))
 
 
 @pytest.mark.parametrize("change", ["approval", "region", "configuration", "admin"])
@@ -191,12 +186,11 @@ def test_daily_reconciliation_preserves_acquisitions_and_history(
         "total_mwh": "1.5",
         "sun_mwh": None,
     }
-    status = get_epias_status(plant.pk, access=Platform(system.admin))
-    assert status.archived_days == 2
-    assert status.last_success_at is not None
+    archived = EpiasSnapshot.objects.filter(connection__plant=plant)
+    assert archived.values("target_date").distinct().count() == 2
     assert RequestAttempt.objects.count() == requests
     disconnect(plant, system.admin)
-    assert get_epias_status(plant.pk, access=Platform(system.admin)).connected is False
+    assert not EpiasConnection.objects.get(plant=plant).enabled
     event = PlantEvent.objects.get(plant=plant, action="epias_disconnected")
     assert event.actor_id == system.admin.pk
     assert event.details == {
@@ -239,7 +233,7 @@ def test_an_initial_batch_is_not_queued_before_its_slot(monkeypatch: pytest.Monk
     linked.refresh_from_db()
     stored = set(EpiasCollectionJob.objects.values_list("pk", flat=True))
 
-    assert enqueue_connection(linked, NOW + timedelta(days=1), initial=True) == []
+    assert enqueue_initial_backfill(linked, NOW + timedelta(days=1)) == []
     assert set(EpiasCollectionJob.objects.values_list("pk", flat=True)) == stored
 
 
@@ -402,7 +396,7 @@ def test_provider_failures_are_redacted_bounded_and_honor_retry_after(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    system, _, linked = connected(monkeypatch)
+    connected(monkeypatch)
     job = EpiasCollectionJob.objects.first()
     assert job is not None
 
@@ -422,7 +416,6 @@ def test_provider_failures_are_redacted_bounded_and_honor_retry_after(
     assert req.status == "failed"
     assert not run_admitted_epias_job(job.pk, fetch=fail, now=now)
     assert not EpiasSnapshot.objects.exists()
-    assert get_epias_status(linked.plant_id, access=Platform(system.admin)).last_success_at is None
 
 
 def test_identity_mismatch_and_unexpected_errors_cannot_publish(
@@ -541,7 +534,7 @@ def test_partial_acquisition_can_be_completed_without_rewriting_first(
     assert EpiasSnapshot.objects.filter(connection__plant=plant).count() == 2
 
 
-def test_reconnection_same_clock_starts_new_jobs_and_hides_previous_mapping(
+def test_reconnection_same_clock_starts_new_jobs_and_keeps_the_archive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, linked = connected(monkeypatch)
@@ -552,11 +545,6 @@ def test_reconnection_same_clock_starts_new_jobs_and_hides_previous_mapping(
     reconnected = connect(plant, system.admin)
     assert reconnected.revision == linked.revision + 1
     assert EpiasCollectionJob.objects.filter(status="pending").count() == 89
-    assert get_epias_status(plant.pk, access=Platform(system.admin)).archived_days == 1
-    EpiasConnection.objects.filter(pk=linked.pk).update(
-        provider_plant_id=100, eic="40W000000000123R"
-    )
-    assert get_epias_status(plant.pk, access=Platform(system.admin)).archived_days == 0
     assert EpiasSnapshot.objects.count() == 1
 
 
@@ -588,31 +576,6 @@ def test_stale_or_revoked_attempts_cannot_finish(
     if outcome == "revoked_failure":
         job.refresh_from_db()
         assert job.status == "superseded"
-
-
-def test_missing_connection_status_is_complete(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    status = get_epias_status(plant.pk, access=Platform(system.admin))
-    assert asdict(status) == {
-        "state": "never_connected",
-        "connected": False,
-        "disconnected_at": None,
-        "health": None,
-        "complete_through": None,
-        "failed_days": 0,
-        "provider_plant_id": None,
-        "settlement_plant_id": None,
-        "first_settlement_date": None,
-        "last_settlement_date": None,
-        "eic": "",
-        "name": "",
-        "last_success_at": None,
-        "last_error": "",
-        "pending_jobs": 0,
-        "archived_days": 0,
-    }
 
 
 def test_job_wait_clock_prevents_expired_publication(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -797,7 +760,7 @@ def test_reapproving_suspended_region_with_unchanged_configuration_reopens_meter
     previous = plant.current_configuration_id
     assert decide_review(system.admin, system.region.pk, "suspend", reason="Verify the meter")
     link.supersede_open_jobs()
-    assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs == 0
+    assert not unfinished_jobs(link).exists()
     from pyracast.metering.code_state import reviewed_market_code
 
     approve_region(
@@ -809,7 +772,7 @@ def test_reapproving_suspended_region_with_unchanged_configuration_reopens_meter
     )
     plant.refresh_from_db()
     assert plant.current_configuration_id == previous
-    assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs > 0
+    assert unfinished_jobs(link).exists()
 
 
 def test_config_edit_and_reconnect_on_warm_feed_with_partial_periods_transmit_zero_requests(

@@ -3,7 +3,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { useApiQuery, useRefresh, type Loaded } from "@/lib/api/query";
-import { plantDay } from "@/lib/format/time";
+import { plantDay, shiftDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import type { PlantAddress } from "@/lib/routes";
 import {
@@ -21,7 +21,6 @@ import type { ComparisonDayData, Performance } from "./comparison-figures";
 import { ComparisonPeriod } from "./comparison-period";
 import { ErrorCard } from "./comparison-scores";
 import { DailyComparison } from "./daily-comparison";
-import { shiftDay } from "./date-bounds";
 import { ForecastTimeControl } from "./forecast-time";
 
 export function ForecastPerformance({

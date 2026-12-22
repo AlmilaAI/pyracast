@@ -299,7 +299,7 @@ for (const [language, without, included, unknown] of [
         await openPlant(page);
         for (const name of [without, included])
             await expect(
-                page.locator(".stat").getByText(name, { exact: true }),
+                page.locator(".day-total").getByText(name, { exact: true }),
             ).toBeVisible();
         const notice = page.getByRole("status").filter({ hasText: unknown });
         await expect(notice.getByRole("link")).toHaveAttribute(

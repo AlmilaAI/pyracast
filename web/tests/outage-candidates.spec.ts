@@ -2110,7 +2110,7 @@ test("the forecast keeps quiet about an older stop", async ({ page }) => {
     await serveCandidates(page, () => candidatePage([older]));
     await openPlant(page);
     await answered;
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await expect(page.getByText(/^The plant produced nothing/)).toHaveCount(0);
 });
 

@@ -28,7 +28,7 @@ export function ZeroPriceLine({
         format.clock(at, timezone),
     );
     return (
-        <Notice>
+        <Notice warning>
             {t("zeroPriceTomorrow", {
                 hours,
                 energy: format.summaryQuantity(zeroPrice.energy_mwh, units),
@@ -36,7 +36,7 @@ export function ZeroPriceLine({
             <AppLink
                 href={`${routes.plant(scope.tenant_id, scope.region_id, "outages")}${stopHoursFragment(zeroPrice.periods, timezone)}`}
             >
-                {t("enterStopHours")}
+                {t("addPlannedOutage")}
             </AppLink>
         </Notice>
     );

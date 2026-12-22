@@ -488,7 +488,7 @@ test("forecast tab renders measured progress, either-source, connecting and unsu
         ),
     ).toBeVisible();
 
-    await page.getByLabel("Forecast date").fill("2026-12-14");
+    await page.getByLabel("Day", { exact: true }).fill("2026-12-14");
     await expect(
         panel.getByText("Connecting the EIC code.", { exact: true }),
     ).toBeVisible();
