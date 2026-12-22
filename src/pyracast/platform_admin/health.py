@@ -579,8 +579,10 @@ def summarize_health(report: HealthReport) -> HealthSummary:
     categories = {item.category for item in checks}
     if "action" in categories:
         return HealthSummary(_("Action needed"), "attention", tuple(checks), report.checked_at)
-    if "delay" in categories:
-        return HealthSummary(_("Provider delay"), "delay", tuple(checks), report.checked_at)
+    delays = {item.key for item in checks if item.category == "delay"}
+    if delays:
+        title = _("Provider delay") if delays == {"provider_cooldowns"} else _("Work is late")
+        return HealthSummary(title, "delay", tuple(checks), report.checked_at)
     if "review" in categories:
         return HealthSummary(_("Outcomes need review"), "review", tuple(checks), report.checked_at)
     return HealthSummary(_("Healthy"), "healthy", (), report.checked_at)

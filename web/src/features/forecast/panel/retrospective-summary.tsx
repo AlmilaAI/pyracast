@@ -4,7 +4,7 @@ import type { components } from "@/lib/schema";
 import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { Tag } from "@/ui/ui";
-import { DayFigureNotice, DayTotal } from "./day-total";
+import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { ForecastHeading } from "./forecast-summary";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
@@ -43,17 +43,27 @@ export function RetrospectiveSummary({
                         />
                     </div>
                 }
+            />
+            <DayTotals
+                totals={
+                    figure.energy == null
+                        ? []
+                        : [
+                              {
+                                  label: t("estimated_energy"),
+                                  value: figure.energy,
+                              },
+                          ]
+                }
             >
-                <div className="tags">
-                    <Tag tone="neutral">{t("calculated_afterwards")}</Tag>
-                </div>
-                {value.assumed_state && (
-                    <AssumedPlantState
-                        state={value.assumed_state}
-                        forecastDate={date}
-                    />
-                )}
-            </ForecastHeading>
+                <Tag tone="neutral">{t("calculated_afterwards")}</Tag>
+            </DayTotals>
+            {value.assumed_state && (
+                <AssumedPlantState
+                    state={value.assumed_state}
+                    forecastDate={date}
+                />
+            )}
             <LatestUsableProductionNotice
                 forecastDate={date}
                 latestUsableDay={
@@ -62,14 +72,6 @@ export function RetrospectiveSummary({
                 productionFromFiles={productionFromFiles}
             />
             <DayFigureNotice {...figure} />
-            {figure.energy != null && (
-                <div className="stats forecast-stats">
-                    <DayTotal
-                        label={t("estimated_energy")}
-                        value={figure.energy}
-                    />
-                </div>
-            )}
         </>
     );
 }

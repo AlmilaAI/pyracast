@@ -3,7 +3,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { useApiQuery, useRefresh, type Loaded } from "@/lib/api/query";
-import { plantDay } from "@/lib/format/time";
+import { plantDay, shiftDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import type { PlantAddress } from "@/lib/routes";
 import {
@@ -17,11 +17,14 @@ import { Notice, ReadFailed } from "@/ui/ui";
 import { useShownDays } from "@/features/plant/shown-days";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import { ComparisonExport } from "./comparison-export";
-import type { ComparisonDayData, Performance } from "./comparison-figures";
+import {
+    provisionalRange,
+    type ComparisonDayData,
+    type Performance,
+} from "./comparison-figures";
 import { ComparisonPeriod } from "./comparison-period";
 import { ErrorCard } from "./comparison-scores";
 import { DailyComparison } from "./daily-comparison";
-import { shiftDay } from "./date-bounds";
 import { ForecastTimeControl } from "./forecast-time";
 
 export function ForecastPerformance({
@@ -190,6 +193,7 @@ export function ForecastPerformance({
                 )}
             </ComparisonPeriod>
             <PerformanceResults
+                scope={scope}
                 resource={resource}
                 forecastInterval={forecastInterval}
                 policyMatches={policyMatches}
@@ -209,6 +213,7 @@ export function ForecastPerformance({
 }
 
 function PerformanceResults({
+    scope,
     resource,
     forecastInterval,
     policyMatches,
@@ -218,6 +223,7 @@ function PerformanceResults({
     onChooseDay,
     onCloseDay,
 }: {
+    scope: PlantScope;
     resource: Loaded<Performance>;
     forecastInterval: number;
     policyMatches: boolean;
@@ -253,6 +259,7 @@ function PerformanceResults({
                 <PlantUnits value={data.display_units}>
                     <ComparisonResults
                         key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`}
+                        scope={scope}
                         data={data}
                         selectedDay={selectedDay}
                         onChooseDay={onChooseDay}
@@ -265,11 +272,13 @@ function PerformanceResults({
 }
 
 function ComparisonResults({
+    scope,
     data,
     selectedDay,
     onChooseDay,
     onCloseDay,
 }: {
+    scope: PlantScope;
     data: Performance;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
@@ -285,6 +294,7 @@ function ComparisonResults({
         return (
             <div className="comparison-results">
                 <ComparisonDay
+                    scope={scope}
                     day={single}
                     intervalMinutes={data.comparison_interval_minutes}
                     timezone={timezone}
@@ -342,9 +352,16 @@ function ComparisonResults({
                   requested: data.requested_days,
                   hours: data.compared_intervals,
               });
-    const coverageText = data.all_provisional
-        ? t("coverage_provisional", { coverage: baseCoverage })
-        : baseCoverage;
+    const provisional = provisionalRange(days);
+    const coverageText =
+        provisional.kind === "all"
+            ? t("coverage_provisional", { coverage: baseCoverage })
+            : provisional.kind === "since"
+              ? t("coverage_provisional_since", {
+                    coverage: baseCoverage,
+                    date: format.day(provisional.date),
+                })
+              : baseCoverage;
 
     return (
         <div
@@ -370,7 +387,11 @@ function ComparisonResults({
                 )}
             </div>
             <DailyComparison
+                scope={scope}
                 data={data}
+                markProvisional={
+                    data.compared_days === 0 || provisional.kind === "scattered"
+                }
                 caption={dates}
                 selectedDay={selectedDay}
                 onChooseDay={onChooseDay}

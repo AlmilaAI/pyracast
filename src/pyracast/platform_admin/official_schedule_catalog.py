@@ -10,7 +10,7 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.eic import is_eic
-from pyracast.epias import MAX_MARKET_ID, EpiasClient, EpiasScheduleUnit
+from pyracast.epias import MAX_MARKET_ID, EpiasCall, EpiasClient, EpiasScheduleUnit
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.market_admission import manual_request
 from pyracast.metering.official_acquisition import Acquisition
@@ -56,7 +56,10 @@ def _read_catalog(
 ) -> ScheduleCatalog:
     with manual_request(actor_id) as (token, clock):
         provider = OfficialPublications(
-            client or get_epias_client(), Acquisition(clock, token, repair=True), "console"
+            client or get_epias_client(),
+            Acquisition(clock, token, repair=True),
+            "console",
+            may_be_empty=frozenset({EpiasCall.UNITS_BY_ORG}),
         )
         units = provider.schedule_units(
             organization_id, effective_date, deadline=monotonic() + CATALOG_SECONDS

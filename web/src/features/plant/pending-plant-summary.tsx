@@ -99,7 +99,7 @@ export function PendingPlantSummary({
                 ? onboarding(
                       `mountCard.${mount === "fixed" ? (placement === "roof" ? "roof" : "ground_fixed") : "tracker"}`,
                   )
-                : layout(`mount.${mount}`);
+                : capitalizeValue(layout(`mount.${mount}`), locale);
         if (a0.mount === "other")
             return `${onboarding("mountCard.other")}${a0.other_description ? `: ${a0.other_description}` : ""}`;
         if (isEastWest)

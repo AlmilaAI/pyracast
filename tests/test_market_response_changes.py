@@ -35,7 +35,6 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_runtime import (
-    reserve_official_schedule_jobs,
     run_official_schedule_job,
 )
 from pyracast.metering.official_schedule_scheduler import (
@@ -51,6 +50,7 @@ from pyracast.metering.official_schedules import (
     OfficialScheduleUnitInput,
     configure_official_schedule,
 )
+from pyracast.metering.requirements import schedule_night
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
@@ -68,7 +68,7 @@ from pyracast.platform_admin.health import summarize_health
 from pyracast.regions.models import Region
 from pyracast.trash import purge_expired
 from tests.support.domain import NOW, System
-from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.epias import PASSWORD, TICKET, USERNAME, Answer, hours_of, meter_rows, pages
 from tests.support.metering import (
     NEXT_NIGHT,
     connect,
@@ -80,6 +80,7 @@ from tests.support.metering import (
 from tests.support.metering_settlement import link_settlement
 from tests.support.method_issues import capacity_of
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule_dispatch import reserve_official_schedule_jobs
 from tests.support.official_schedule_jobs import (
     MIDNIGHT,
     TODAY,
@@ -95,57 +96,13 @@ NIGHT_2 = NEXT_NIGHT + timedelta(days=1)
 NIGHT_3 = NEXT_NIGHT + timedelta(days=2)
 FIRST_REQUEST = MIDNIGHT + timedelta(minutes=5)
 LAG = timedelta(minutes=5)
-Answer = Callable[[httpx.Request], httpx.Response]
 SECOND_UNIT = OfficialScheduleUnitInput(31, 842, "40W000000000842X")
-
-
-def hours_of(day: date, *, minute: int = 0) -> list[datetime]:
-    start = datetime.combine(day, datetime.min.time(), TIMEZONE)
-    return [start + timedelta(hours=hour, minutes=minute) for hour in range(24)]
-
-
-def meter_rows(
-    day: date,
-    *,
-    settlement: bool = False,
-    end_day: date | None = None,
-    minute: int = 0,
-    **changes: object,
-) -> list[dict[str, object]]:
-    stamps = [
-        stamp
-        for offset in range(((end_day or day) - day).days + 1)
-        for stamp in hours_of(day + timedelta(days=offset), minute=minute)
-    ]
-    return [
-        {
-            "date": stamp.isoformat(),
-            "hour": stamp.hour if settlement else f"{stamp.hour:02}:00",
-            "total": 1.5,
-            **changes,
-        }
-        for stamp in stamps
-    ]
 
 
 def energy_renamed(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     return [
         {("toplam" if key == "total" else key): value for key, value in row.items()} for row in rows
     ]
-
-
-def pages(rows: list[dict[str, object]], *, total_key: str = "total") -> Answer:
-    def answer(request: httpx.Request) -> httpx.Response:
-        number = json.loads(request.content)["page"]["number"]
-        return httpx.Response(
-            200,
-            json={
-                "items": rows[(number - 1) * 100 : number * 100],
-                "page": {"number": number, "size": 100, total_key: len(rows)},
-            },
-        )
-
-    return answer
 
 
 class Market:
@@ -236,6 +193,48 @@ def test_a_changed_realtime_answer_fails_the_job_at_once_and_alarms_for_its_regi
     assert "market_response_changed" in report.alarms
     regions = listed(check("market_response_changed"), Window(NEXT_NIGHT, LAG))
     assert list(regions.values_list("pk", flat=True)) == [job.plant.region_id]
+
+
+@pytest.mark.parametrize("night_reading", [0, -0.003])
+def test_a_small_negative_night_hour_keeps_the_other_hours(
+    monkeypatch: pytest.MonkeyPatch, night_reading: float
+) -> None:
+    job = nightly_job(monkeypatch)
+    rows = meter_rows(job.target_date)
+    rows[2]["total"] = night_reading
+    market = use_market(monkeypatch, pages(rows))
+    for half_hours in range(4):
+        now = NEXT_NIGHT + half_hours * timedelta(minutes=30)
+        assert job.requirement
+        schedule_night(job.requirement.period.collection_id, now)
+        enqueue_due_epias_jobs(now=now)
+        run_admitted_epias_job(job.pk, now=now)
+    job.refresh_from_db()
+    assert job.requirement
+    assert (job.requirement.status, job.requirement.last_error) == ("completed", "")
+    assert len(market.requests) == 1
+    snapshot = EpiasSnapshot.objects.get(job=job)
+    assert snapshot.complete
+    assert Decimal(snapshot.readings[2]["total_mwh"]) == 0
+    assert snapshot.raw_payload["items"][2]["total"] == night_reading
+
+
+def test_a_larger_negative_hour_is_missing_and_leaves_the_other_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = nightly_job(monkeypatch)
+    rows = meter_rows(job.target_date)
+    rows[2]["total"] = -0.6
+    use_market(monkeypatch, pages(rows))
+    run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    snapshot = EpiasSnapshot.objects.get(job=job)
+    totals = [row["total_mwh"] for row in snapshot.readings]
+    assert totals == ["1.5"] * 2 + [None] + ["1.5"] * 21
+    assert not snapshot.complete
+    assert snapshot.meter_publication is not None
+    edition = snapshot.meter_publication.edition
+    assert edition.readings[2]["total_mwh"] == "-0.6"
+    assert edition.raw_items[2]["total"] == -0.6
 
 
 def settlement_link(monkeypatch: pytest.MonkeyPatch) -> EpiasConnection:
@@ -423,7 +422,7 @@ def test_a_restore_hold_leaves_an_unresolved_public_incident_intact(
 
 
 @pytest.mark.parametrize("status", [404, 400])
-def test_a_refused_realtime_request_keeps_its_provider_failure_without_alarm(
+def test_a_refused_realtime_request_is_asked_again_and_keeps_its_cause_without_alarm(
     monkeypatch: pytest.MonkeyPatch, status: int
 ) -> None:
     job = nightly_job(monkeypatch)
@@ -431,7 +430,7 @@ def test_a_refused_realtime_request_keeps_its_provider_failure_without_alarm(
     assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
     job.refresh_from_db()
     assert job.requirement
-    assert (job.requirement.status, job.requirement.last_error) == ("failed", "http_4xx")
+    assert (job.requirement.status, job.requirement.last_error) == ("pending", "http_4xx")
     assert (job.requirement.last_call, job.requirement.last_call_status) == (
         "realtime_generation",
         str(status),

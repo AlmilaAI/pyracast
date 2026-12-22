@@ -109,7 +109,7 @@ async function member(page: Page, language = "en") {
 async function openPlant(page: Page, tab: string) {
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: tab, exact: true }).click();
 }
@@ -126,7 +126,7 @@ function outagePage(results: Mock<OutageRow>[], reason: string | null = null) {
 
 function draft(page: Page) {
     return page.getByRole("region", {
-        name: "Change request",
+        name: "Correction not sent yet",
         exact: true,
     });
 }
@@ -168,11 +168,11 @@ test("the correction reason is named by its label and carries no help text", asy
     await expect(
         page
             .locator(".production-row-editor")
-            .getByRole("textbox", { name: "Reason for correction" }),
+            .getByRole("textbox", { name: "Reason (optional)" }),
     ).toHaveCount(0);
     await page.getByRole("button", { name: "Add to change request" }).click();
     const reason = draft(page).getByRole("textbox", {
-        name: "Reason for correction",
+        name: "Reason (optional)",
         exact: true,
     });
     await expect(reason).toHaveAccessibleDescription("");
@@ -243,7 +243,7 @@ test("member submits a native production correction, sent again after a refusal 
     await openPlant(page, "Production");
     await stage(page, "08:00", "0,75");
     const staged = draft(page);
-    await staged.getByLabel("Reason for correction").fill("Checked meter");
+    await staged.getByLabel("Reason (optional)").fill("Checked meter");
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({
         path: testInfo.outputPath("production-proposal-320.png"),
@@ -260,7 +260,7 @@ test("member submits a native production correction, sent again after a refusal 
             "This could not be saved right now. Try again in a moment.",
         ),
     ).toBeVisible();
-    await expect(staged.getByLabel("Reason for correction")).toHaveValue(
+    await expect(staged.getByLabel("Reason (optional)")).toHaveValue(
         "Checked meter",
     );
     await staged
@@ -304,7 +304,7 @@ test("member submits a native production correction, sent again after a refusal 
         .getByRole("button", { name: /^Remove entered value for/ })
         .click();
     await draft(page)
-        .getByLabel("Reason for correction")
+        .getByLabel("Reason (optional)")
         .fill("Restore the automatic reading");
     await draft(page)
         .getByRole("button", { name: "Send for approval", exact: true })
@@ -531,7 +531,7 @@ test("a member's staged revert shows the post-undo value and source in the edito
             items.nth(index).getByText(consequence, { exact: true }),
         ).toBeVisible();
     }
-    await draft(page).getByLabel("Reason for correction").fill("Checked meter");
+    await draft(page).getByLabel("Reason (optional)").fill("Checked meter");
     await draft(page)
         .getByRole("button", { name: "Send for approval", exact: true })
         .click();
@@ -591,7 +591,7 @@ test("a server error shows its reference", async ({ page }) => {
     await openPlant(page, "Production");
     await stage(page, "08:00", "0,75");
     const staged = draft(page);
-    await staged.getByLabel("Reason for correction").fill("Checked meter");
+    await staged.getByLabel("Reason (optional)").fill("Checked meter");
     await staged
         .getByRole("button", { name: "Send for approval", exact: true })
         .click();
@@ -2457,7 +2457,7 @@ test("review cards show the period, item count and outage title", async ({
     await page.goto("/app/");
     await page.getByRole("button", { name: "Inbox", exact: true }).click();
     const cards = page.locator(".inbox-card");
-    await expect(cards.nth(0)).toContainText("2 intervals");
+    await expect(cards.nth(0)).toContainText("2 values");
     await expect(
         cards.nth(0).locator('time[datetime="2026-11-09T05:00:00Z"]'),
     ).toHaveCount(1);
@@ -2591,12 +2591,15 @@ test("a member stages several intervals of one day and sends them as one request
     await expect(
         page
             .getByRole("status")
-            .filter({ hasText: /^Added 08:00.08:30 to the change request\.$/ }),
+            .filter({ hasText: /^08:00.08:30 added to the request\.$/ }),
     ).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Edit 08:00" }),
+        page.getByRole("heading", { name: "Correction not sent yet" }),
     ).toBeFocused();
     await stage(page, "08:30", "0,6");
+    await expect(
+        page.getByRole("button", { name: "Edit 08:30" }),
+    ).toBeFocused();
     await page.getByRole("button", { name: "Edit 09:00" }).click();
     await page
         .getByRole("button", { name: /^Remove entered value for 09:00/ })
@@ -2617,7 +2620,7 @@ test("a member stages several intervals of one day and sends them as one request
     await expect(staged.getByRole("listitem")).toHaveCount(3);
     await expect(
         page.getByRole("status").filter({
-            hasText: /^Removed 09:30.10:00 from the change request\.$/,
+            hasText: /^09:30.10:00 removed from the request\.$/,
         }),
     ).toBeVisible();
     await staged
@@ -2631,10 +2634,10 @@ test("a member stages several intervals of one day and sends them as one request
         .click();
     await expect(
         page.getByRole("status").filter({
-            hasText: /^Updated 08:30.09:00 in the change request\.$/,
+            hasText: /^08:30.09:00 updated in the request\.$/,
         }),
     ).toBeVisible();
-    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    await staged.getByLabel("Reason (optional)").fill("Meter read on site");
     await staged
         .getByRole("button", { name: "Send for approval", exact: true })
         .click();
@@ -2718,7 +2721,7 @@ test("a refused request keeps the draft and names the concerned interval", async
     await stage(page, "08:00", "5");
     await stage(page, "08:30", "6");
     const staged = draft(page);
-    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    await staged.getByLabel("Reason (optional)").fill("Meter read on site");
     const send = staged.getByRole("button", {
         name: "Send for approval",
         exact: true,
@@ -2750,7 +2753,7 @@ test("a refused request keeps the draft and names the concerned interval", async
         "You have too many pending submissions for this plant.",
     );
     await expect(staged.getByRole("listitem")).toHaveCount(2);
-    await expect(staged.getByLabel("Reason for correction")).toHaveValue(
+    await expect(staged.getByLabel("Reason (optional)")).toHaveValue(
         "Meter read on site",
     );
 
@@ -3110,22 +3113,12 @@ test("a reason of only spaces is refused at its field and a refused reason is sh
     await openPlant(page, "Production");
     await stage(page, "08:00", "0,5");
     const staged = draft(page);
-    const reason = staged.getByLabel("Reason for correction");
+    const reason = staged.getByLabel("Reason (optional)");
     const send = staged.getByRole("button", {
         name: "Send for approval",
         exact: true,
     });
 
-    await reason.fill("   ");
-    await send.click();
-    await expect(reason).toBeFocused();
-    await expect(reason).toHaveAttribute("aria-invalid", "true");
-    await expect(reason).toHaveAccessibleDescription(
-        /Enter a reason for this correction\./,
-    );
-    expect(submissions).toHaveLength(0);
-
-    await reason.fill("Meter read on site");
     await expect(reason).not.toHaveAttribute("aria-invalid", "true");
     await send.click();
     await expect(staged.getByRole("alert")).toContainText(
@@ -3138,7 +3131,7 @@ test("a reason of only spaces is refused at its field and a refused reason is sh
     expect(submissions).toHaveLength(1);
 });
 
-test("a reason of only spaces is refused at its field in Turkish", async ({
+test("a correction is sent without a reason, from the panel above the hours", async ({
     page,
 }) => {
     await member(page, "tr");
@@ -3160,21 +3153,26 @@ test("a reason of only spaces is refused at its field in Turkish", async ({
         .getByRole("button", { name: "Değişiklik talebine ekle", exact: true })
         .click();
     const staged = page.getByRole("region", {
-        name: "Değişiklik talebi",
+        name: "Gönderilmemiş düzeltme",
         exact: true,
     });
-    const reason = staged.getByLabel("Düzeltme gerekçesi");
-
-    await reason.fill("  ");
+    await expect(
+        staged.getByRole("heading", { name: "Gönderilmemiş düzeltme" }),
+    ).toBeFocused();
+    const hour = page.getByRole("row", { name: /08:00.08:30/ });
+    await expect(hour).toContainText("Gönderilmedi");
+    const [panelBox, hourBox] = await Promise.all([
+        staged.boundingBox(),
+        hour.boundingBox(),
+    ]);
+    expect(panelBox!.y + panelBox!.height).toBeLessThanOrEqual(hourBox!.y);
+    await expect(
+        staged.getByLabel("Gerekçe (isteğe bağlı)"),
+    ).not.toHaveAttribute("required");
     await staged
         .getByRole("button", { name: "Onaya gönder", exact: true })
         .click();
-    await expect(reason).toBeFocused();
-    await expect(reason).toHaveAttribute("aria-invalid", "true");
-    await expect(reason).toHaveAccessibleDescription(
-        /Bu düzeltme için gerekçe girin\./,
-    );
-    expect(submissions).toHaveLength(0);
+    await expect.poll(() => submissions).toMatchObject([{ reason: "" }]);
 });
 
 test("Back with a staged draft asks before the earlier day loads, and after Stay the draft stays sendable", async ({
@@ -3189,7 +3187,7 @@ test("Back with a staged draft asks before the earlier day loads, and after Stay
     await expect(day).toHaveValue("2026-11-08");
     await stage(page, "08:00", "0,5");
     const staged = draft(page);
-    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    await staged.getByLabel("Reason (optional)").fill("Meter read on site");
     await page.evaluate(() => Object.assign(window, { pyracastMarker: true }));
     const asked = new Promise<string>((resolve) =>
         page.once("dialog", (dialog) => {
@@ -3276,7 +3274,7 @@ test("a draft stays with its day when a link shows another day", async ({
     const day = page.getByLabel("Day", { exact: true });
     await stage(page, "08:00", "0,5");
     const staged = draft(page);
-    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    await staged.getByLabel("Reason (optional)").fill("Meter read on site");
     expect(await leavingIsConfirmed(page)).toBe(true);
 
     await showDay(page, "2026-11-07");
@@ -3302,9 +3300,7 @@ test("a draft stays with its day when a link shows another day", async ({
     ).toBeEnabled();
     expect(await leavingIsConfirmed(page)).toBe(false);
     await stage(page, "08:00", "0,6");
-    await expect(draft(page).getByLabel("Reason for correction")).toHaveValue(
-        "",
-    );
+    await expect(draft(page).getByLabel("Reason (optional)")).toHaveValue("");
 });
 
 // A member whose clock runs, so reads become stale and polls and focus reads happen.
@@ -3433,7 +3429,7 @@ test("a draft holding an interval that comes to wait for the member's own reques
     await stage(page, "08:00", "0,5");
     await stage(page, "08:30", "0,6");
     const staged = draft(page);
-    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    await staged.getByLabel("Reason (optional)").fill("Meter read on site");
     pending = 7;
     await readOnFocus(page);
 
@@ -3486,7 +3482,7 @@ test("while a request is being sent nothing can be staged, edited or removed", a
     await openPlant(page, "Production");
     await stage(page, "08:00", "5");
     const staged = draft(page);
-    await staged.getByLabel("Reason for correction").fill("Meter read on site");
+    await staged.getByLabel("Reason (optional)").fill("Meter read on site");
     await staged
         .getByRole("button", { name: "Send for approval", exact: true })
         .click();
@@ -3504,7 +3500,7 @@ test("while a request is being sent nothing can be staged, edited or removed", a
         /^Discard change request$/,
     ])
         await expect(staged.getByRole("button", { name })).toBeDisabled();
-    await expect(staged.getByLabel("Reason for correction")).toBeDisabled();
+    await expect(staged.getByLabel("Reason (optional)")).toBeDisabled();
 
     answer();
     await expect(staged.getByRole("listitem").nth(0)).toContainText(
@@ -3719,7 +3715,7 @@ test("a staged revert is marked stale when settlement changes the post-undo outc
     ).toBeVisible();
     settled = true;
     await draft(page)
-        .getByLabel("Reason for correction")
+        .getByLabel("Reason (optional)")
         .fill("Restore meter value");
     await draft(page)
         .getByRole("button", { name: "Send for approval", exact: true })
@@ -3907,7 +3903,7 @@ test("staging both half-hour removals under one meter hour previews the restored
     meterEnergy = 6;
     meterToken = "v1:meter-6";
     await draft(page)
-        .getByLabel("Reason for correction")
+        .getByLabel("Reason (optional)")
         .fill("Restore meter hour");
     await draft(page)
         .getByRole("button", { name: "Send for approval", exact: true })
@@ -4342,7 +4338,7 @@ test("viewer stages four quarter removals over a provider hour after batch previ
     await expect(
         panel.getByRole("button", { name: "Send for approval", exact: true }),
     ).toBeEnabled();
-    await panel.getByLabel("Reason for correction").fill("Restore meter hour");
+    await panel.getByLabel("Reason (optional)").fill("Restore meter hour");
     await panel
         .getByRole("button", { name: "Send for approval", exact: true })
         .click();
@@ -4563,7 +4559,7 @@ test("viewer grouped removal handles three quarters with a gap and server-refuse
         okPanel.getByRole("button", { name: "Send for approval", exact: true }),
     ).toBeEnabled();
     await okPanel
-        .getByLabel("Reason for correction")
+        .getByLabel("Reason (optional)")
         .fill("Restore meter hour after gap");
     await okPanel
         .getByRole("button", { name: "Send for approval", exact: true })

@@ -190,6 +190,17 @@ def test_five_wrong_passwords_lock_the_address_for_ten_minutes(clock: Clock) -> 
     assert login(client, user.email, PASSWORD).status_code == 200
 
 
+def test_the_failures_of_an_address_count_together_on_every_host(clock: Clock) -> None:
+    user = member()
+    first, second = (
+        Client(enforce_csrf_checks=True, HTTP_HOST=host) for host in ("testserver", "localhost")
+    )
+    for client in (first, first, first, second, second):
+        assert error_codes(login(client, user.email, WRONG)) == ["email_password_mismatch"]
+    for client in (first, second):
+        assert error_codes(login(client, user.email, PASSWORD)) == ["too_many_login_attempts"]
+
+
 def test_ten_failures_from_one_address_lock_every_login_from_it(clock: Clock) -> None:
     user = member()
     client = Client(enforce_csrf_checks=True)
@@ -381,11 +392,11 @@ def test_a_pending_second_factor_stage_expires_after_fifteen_minutes(
     assert response.status_code == status
 
 
-def test_an_unverified_address_is_verified_before_the_second_factor_is_asked(
+def test_an_administrators_unverified_address_is_verified_before_the_second_factor_is_asked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = time.time()
-    user = User.objects.create_user(
+    user = User.objects.create_superuser(
         username="member", email="member@example.com", password=PASSWORD
     )
     EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=False)

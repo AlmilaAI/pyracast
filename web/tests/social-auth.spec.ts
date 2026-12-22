@@ -1047,7 +1047,9 @@ test("a provider sign-in started at a dated forecast opens that forecast through
     await page.goto(datedForecast);
     const navigations = sentNavigations(page);
     await continueWithGoogle(page);
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-25",
+    );
     await expect(page).toHaveURL(datedForecast);
     expect(navigations).toEqual([
         "document /api/auth/browser/v1/auth/provider/redirect",
@@ -1055,6 +1057,18 @@ test("a provider sign-in started at a dated forecast opens that forecast through
         "document /app/w/1/plants/11/forecast/",
     ]);
     expect(await storedReturn(page)).toBeNull();
+});
+
+test("a provider sign-in started at the account page returns to it", async ({
+    page,
+}) => {
+    await offerGoogleSignIn(page);
+    await page.goto("/app/account/");
+    await continueWithGoogle(page);
+    await expect(
+        page.getByRole("heading", { name: "Connected accounts" }),
+    ).toBeVisible();
+    await expect(page).toHaveURL("/app/account/");
 });
 
 test("a provider sign-in with an invitation kept in the tab opens the invitation", async ({
@@ -1127,7 +1141,9 @@ test("a provider sign-in that needs the second factor opens the forecast it star
     await continueWithGoogle(page);
     await page.getByLabel("Authenticator code or recovery code").fill("123456");
     await page.getByRole("button", { name: "Verify code" }).click();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-25",
+    );
     await expect(page).toHaveURL(datedForecast);
 });
 
@@ -1148,7 +1164,9 @@ test("a second provider return in the same tab opens the workspace", async ({
     const account = await offerGoogleSignIn(page);
     await page.goto(datedForecast);
     await continueWithGoogle(page);
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-25",
+    );
     account.current = null;
     await page.goto("/app/?social_callback=1");
     await expect(portfolio(page)).toBeVisible();
@@ -1158,7 +1176,9 @@ test("a second provider return in the same tab opens the workspace", async ({
 for (const [name, address] of [
     ["on another origin", "https://elsewhere.example/app/w/1/"],
     ["without a scheme", "//elsewhere.example/app/w/1/"],
+    ["with a script scheme", "javascript:location='/app/w/1/'"],
     ["in the console", "/admin/"],
+    ["leaving the account page", "/app/account/../../admin/"],
     ["leaving the workspaces", "/app/w/../admin/"],
     ["with a backslash", "/app/w/1/\\plants/"],
     ["over 2,000 characters", `/app/w/1/?view=${"a".repeat(2_000)}`],
@@ -1261,7 +1281,9 @@ test("a provider return shows the launch card while its sign-in completes", asyn
         page.getByRole("button", { name: "Sign in with Google" }),
     ).toHaveCount(0);
     release.resolve();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-25",
+    );
 });
 
 test("a provider sign-in whose session read fails stays at the start address with the callback error", async ({
@@ -1462,4 +1484,90 @@ test("a provider return replaces its address with the one the sign-in started at
     await continueWithGoogle(page);
     await expect.poll(() => sent).toEqual(["/app/w/1/plants/11/forecast/"]);
     expect(await storedReturn(page)).toBeNull();
+});
+
+const configPath = "**/api/auth/browser/v1/config";
+const googleOffered = {
+    json: {
+        status: 200,
+        data: { socialaccount: { providers: [{ id: "google" }] } },
+    },
+};
+const optionsUnavailable = {
+    status: 503,
+    json: errorBody("maintenance", "Try again shortly."),
+};
+
+for (const [language, line, button] of [
+    [
+        "en",
+        "Other ways to sign in could not be loaded. Trying again.",
+        "Sign in with Google",
+    ],
+    [
+        "tr",
+        "Diğer giriş yolları yüklenemedi. Yeniden deneniyor.",
+        "Google ile giriş yap",
+    ],
+] as const)
+    test(`a failed read of the sign-in options is said and tried again (${language})`, async ({
+        page,
+    }) => {
+        const account = await mockApi(page, { anonymous: true });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        let down = true;
+        await page.route(configPath, (route) =>
+            route.fulfill(down ? optionsUnavailable : googleOffered),
+        );
+        await page.goto("/app/");
+        const missing = page.getByRole("status").filter({ hasText: line });
+        await expect(missing).toBeVisible();
+        down = false;
+        await page.clock.runFor(30_000);
+        await expect(page.getByRole("button", { name: button })).toBeVisible();
+        await expect(missing).toHaveCount(0);
+    });
+
+test("an unanswered read of the sign-in options holds no password sign-in back", async ({
+    page,
+}) => {
+    await mockApi(page, { anonymous: true });
+    const asked = Promise.withResolvers<void>();
+    await page.route(configPath, () => asked.resolve());
+    await page.goto("/app/");
+    await asked.promise;
+    await page.getByLabel("Email", { exact: true }).fill("solar@example.test");
+    await page
+        .getByLabel("Password", { exact: true })
+        .fill("Test-only-cobalt-79!");
+    await page
+        .locator("form")
+        .getByRole("button", { name: "Sign in", exact: true })
+        .click();
+    await expect(portfolio(page)).toBeVisible();
+});
+
+test("the account page says that the accounts to connect could not be loaded and tries again", async ({
+    page,
+}) => {
+    await mockApi(page);
+    let down = true;
+    await page.route(configPath, (route) =>
+        route.fulfill(down ? optionsUnavailable : googleOffered),
+    );
+    await page.goto("/app/account/");
+    const accounts = page.getByRole("region", { name: "Connected accounts" });
+    await expect(accounts.getByRole("status")).toHaveText(
+        "Other ways to sign in could not be loaded. Trying again.",
+    );
+    down = false;
+    await page.clock.runFor(30_000);
+    await expect(
+        accounts.getByRole("button", { name: "Connect an account" }),
+    ).toBeVisible();
+    await expect(accounts.getByRole("status")).toHaveCount(0);
 });

@@ -37,6 +37,9 @@ SourceKind = Literal["realtime_generation", "settlement_injection"]
 Transport = Literal["timeout", "network", "too_large", "slow_body"]
 CREDENTIALS_MISSING = "epias_credentials_missing"
 CREDENTIALS_REJECTED = "epias_credentials_rejected"
+# A wrong password must not lock the account: at most 15 sign-ins a day.
+SIGN_IN_PAUSE_SECONDS = 15 * 60
+LONGEST_SIGN_IN_PAUSE_SECONDS = 2 * 60 * 60
 
 
 class EpiasCall(StrEnum):
@@ -421,7 +424,23 @@ def _optional_text(value: object) -> str | None:
     return value if value.strip() else None
 
 
+def _label(row: dict[str, object], key: str) -> str:
+    value = row.get(key, False)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise EpiasError("invalid_epias_schema")
+    return value
+
+
 def _energy(value: object) -> Decimal | None:
+    energy = _signed_energy(value)
+    if energy is not None and energy < 0:
+        raise EpiasError("invalid_epias_energy")
+    return energy
+
+
+def _signed_energy(value: object) -> Decimal | None:
     if value is None:
         return None
     if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
@@ -429,7 +448,7 @@ def _energy(value: object) -> Decimal | None:
     result = Decimal(str(value))
     # Readers decode stored totals with float(). Underflow would turn production into zero.
     numeric = float(result)
-    if not isfinite(numeric) or result < 0 or (result != 0 and numeric == 0):
+    if not isfinite(numeric) or (result != 0 and numeric == 0):
         raise EpiasError("invalid_epias_energy")
     return result
 
@@ -476,8 +495,8 @@ def _reading(
     return EpiasReading(
         start,
         start.strftime("%H:%M"),
-        _energy(row.get("total")),
-        _energy(row.get("sun")),
+        _signed_energy(row.get("total")),
+        _signed_energy(row.get("sun")),
         "total" in row,
         "sun" in row,
         plant.id if identity_key in row else None,
@@ -499,6 +518,14 @@ def _catalog_rows(payload: dict[str, object]) -> list[object]:
     if page is not None and _integer(_object(page).get("total")) != len(items):
         raise EpiasError("invalid_epias_pagination")
     return items
+
+
+def _market_rows(payload: dict[str, object]) -> list[object]:
+    """The rows of a list of the whole market, which is never empty."""
+    rows = _catalog_rows(payload)
+    if not rows:
+        raise EpiasError("epias_request_failed")
+    return rows
 
 
 def _catalog_unit(row: dict[str, object]) -> EpiasScheduleUnit:
@@ -681,7 +708,8 @@ class EpiasClient:
         self._ticket = ""
         self._ticket_expires = 0.0
         self._ticket_lock = Lock()
-        self._rejected = False
+        self._sign_in_pause = 0
+        self._sign_in_after = 0.0
         self._observer = observer
 
     def _request(
@@ -728,7 +756,11 @@ class EpiasClient:
         if response.status_code in (401, 403):
             self._ticket = ""
             if url == AUTH_URL:
-                self._rejected = True
+                self._sign_in_pause = min(
+                    max(2 * self._sign_in_pause, SIGN_IN_PAUSE_SECONDS),
+                    LONGEST_SIGN_IN_PAUSE_SECONDS,
+                )
+                self._sign_in_after = time.monotonic() + self._sign_in_pause
                 raise EpiasCredentialsError(
                     CREDENTIALS_REJECTED, call=call, http_status=response.status_code
                 )
@@ -747,7 +779,7 @@ class EpiasClient:
 
     def _tgt(self, deadline: float | None) -> str:
         with self._ticket_lock:
-            if self._rejected:
+            if time.monotonic() < self._sign_in_after:
                 raise EpiasCredentialsError(CREDENTIALS_REJECTED, call=EpiasCall.SIGN_IN)
             if self._ticket and time.monotonic() < self._ticket_expires:
                 return self._ticket
@@ -765,6 +797,7 @@ class EpiasClient:
                 raise EpiasError("invalid_epias_ticket", call=EpiasCall.SIGN_IN)
             if self._observer is not None:
                 self._observer.signed_in()
+            self._sign_in_pause = 0
             self._ticket = ticket
             self._ticket_expires = time.monotonic() + 7140
             return ticket
@@ -863,7 +896,7 @@ class EpiasClient:
         )
         with _answer(EpiasCall.PLANT_LIST):
             plants = []
-            for item in _catalog_rows(payload):
+            for item in _market_rows(payload):
                 row = _object(item)
                 if eic := _optional_text(row.get("eic")):
                     plants.append(EpiasPmsPlant(_schedule_id(row.get("id")), eic))
@@ -890,7 +923,7 @@ class EpiasClient:
             "organization-list", _day_query(target_date), deadline, call=EpiasCall.ORGANIZATION_LIST
         )
         with _answer(EpiasCall.ORGANIZATION_LIST):
-            entries = _catalog_rows(payload)
+            entries = _market_rows(payload)
             if len(entries) > MAX_SCHEDULE_ORGANIZATIONS:
                 raise EpiasError("epias_schedule_discovery_budget_exceeded", retryable=False)
             organizations = tuple(
@@ -1040,15 +1073,11 @@ class EpiasClient:
                 _check_directory_page(_object(payload["page"]), len(items))
             for item in items:
                 row = _object(item)
-                eic = row.get("eic")
-                name = row.get("name")
                 plant = EpiasPlant(
                     _integer(row.get("id")),
-                    _text(eic) if eic is not None else None,
-                    name
-                    if call == EpiasCall.REALTIME_DIRECTORY and isinstance(name, str)
-                    else _text(name),
-                    _text(row.get("shortName")),
+                    _optional_text(row.get("eic")),
+                    _label(row, "name"),
+                    _label(row, "shortName"),
                 )
                 if not 1 <= plant.id <= MAX_MARKET_ID or plant.id in ids:
                     raise EpiasError("invalid_epias_plant")

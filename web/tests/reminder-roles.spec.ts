@@ -42,8 +42,6 @@ const UNAVAILABLE = "The service is unavailable.";
 const NO_ADDRESS_SHOWN = "No address will appear in To or Cc.";
 const DIGEST = /^[0-9a-f]{64}$/;
 const OTHER_DIGEST = "0".repeat(64);
-const HIDDEN_TODAY =
-    "All recipients are hidden. You can put the workspace administrator in To and members in Cc.";
 const ONCE_SAVED = "You can choose a role once this address is saved.";
 const DEPARTURE =
     "All recipients were hidden again because a member left or an account was deleted. The other choices are kept.";
@@ -951,7 +949,7 @@ test("returning to the reminders while the read after a save is held shows the l
         hidden: true,
     });
     await openReminders(page);
-    await expect(line(page, HIDDEN_TODAY)).toBeVisible();
+    await expect(savedView(page)).toHaveCount(0);
     await hideBox(page).uncheck();
     await review(page);
     const following = answerLater("GET");
@@ -968,7 +966,7 @@ test("returning to the reminders while the read after a save is held shows the l
         await expect(saveButton(page)).toHaveCount(0);
         await expect(typedFields(page)).toHaveCount(0);
         await expect(hideBox(page)).toHaveCount(0);
-        await expect(line(page, HIDDEN_TODAY)).toHaveCount(0);
+        await expect(savedView(page)).toHaveCount(0);
         const answered = answerTo(page, await following.request);
         following.release();
         await answered;
@@ -982,14 +980,12 @@ test("returning to the reminders while the read after a save is held shows the l
         "Cc",
         MEMBER,
     ]);
-    await expect(line(page, HIDDEN_TODAY)).toHaveCount(0);
+    await expect(savedView(page)).toBeVisible();
 });
 
 test("leaving the reminders while a hidden save is held asks first, and after Stay its answer shows the saved placement", async ({
     page,
 }) => {
-    const SUMMARY =
-        "Unless you choose otherwise, the workspace administrator is in To, other members are in Cc (in To while nobody else is), and other addresses are in Bcc.";
     const { answerLater } = await reminderApi(page, {
         recipients: [OUTSIDE],
         members: TEAM,
@@ -997,7 +993,7 @@ test("leaving the reminders while a hidden save is held asks first, and after St
         hidden: false,
     });
     await openReminders(page);
-    await expect(line(page, SUMMARY)).toBeVisible();
+    await expect(savedView(page)).toBeVisible();
     await hideBox(page).check();
     const write = answerLater("PUT");
     try {
@@ -1018,8 +1014,7 @@ test("leaving the reminders while a hidden save is held asks first, and after St
         const answered = answerTo(page, held);
         write.release();
         await answered;
-        await expect(line(page, HIDDEN_TODAY)).toBeVisible();
-        await expect(line(page, SUMMARY)).toHaveCount(0);
+        await expect(savedView(page)).toHaveCount(0);
         await expect(hideBox(page)).toBeChecked();
     } finally {
         write.release();
@@ -1143,7 +1138,7 @@ for (const touched of [false, true]) {
             hidden: true,
         });
         await openReminders(page);
-        await expect(line(page, HIDDEN_TODAY)).toBeVisible();
+        await expect(savedView(page)).toHaveCount(0);
         if (touched) await mailLanguage(page).selectOption("tr");
         await saveElsewhere(page, {
             ...SAVED,
@@ -1158,7 +1153,7 @@ for (const touched of [false, true]) {
             `${OUTSIDE}${OUTSIDE_MARK}`,
         ]);
         await expect(hideBox(page)).not.toBeChecked();
-        await expect(line(page, HIDDEN_TODAY)).toHaveCount(0);
+        await expect(savedView(page)).toBeVisible();
         await expect(page.getByText(/All recipients are hidden/)).toHaveCount(
             0,
         );
@@ -1410,7 +1405,7 @@ test("a hidden result is saved with one PUT, without a preview or a review, and 
     expect(previews).toEqual([]);
     expect(writes).toHaveLength(1);
     await expect(dialog(page)).toHaveCount(0);
-    await expect(line(page, HIDDEN_TODAY)).toBeVisible();
+    await expect(savedView(page)).toHaveCount(0);
 });
 
 test("a confirmed visible save moves focus to the outcome line after the dialog has closed", async ({
@@ -2327,9 +2322,7 @@ test("a draft is saved against the read it was started on, so a save over a late
     await include.check();
     await saveElsewhere(page, { ...HIDDEN, include_workspace_members: false });
     await refetch(page);
-    await expect(
-        line(savedView(page), "1 recipient (at most 5)"),
-    ).toBeVisible();
+    await expect(line(page, "Recipients (1 of at most 5)")).toBeVisible();
     await expect(include).toBeChecked();
     const following = answerLater("GET");
     try {
@@ -2572,9 +2565,9 @@ test("the review, the outside mark, a dropped choice, a review without To or Cc 
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
-    await expect(page.getByLabel("Tahmin tarihi")).toBeVisible();
+    await expect(page.getByLabel("Gün", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Ayarlar", exact: true }).click();
     await page
         .getByRole("button", { name: "Tahmin e-postası", exact: true })
@@ -2964,13 +2957,13 @@ test("a hidden schedule shows the ordinary summary and keeps the stored choices"
     await hideBox(page).check();
     await saveButton(page).click();
     await expect(line(page, SAVED_LINE)).toBeFocused();
-    await expect(line(savedView(page), HIDDEN_TODAY)).toBeVisible();
+    await expect(savedView(page)).toHaveCount(0);
     await expect(line(savedView(page), DEPARTURE)).toHaveCount(0);
     await expect(hideBox(page)).toBeChecked();
     await expect(page.getByRole("radio")).toHaveCount(0);
     await hideBox(page).uncheck();
     await expect(radio(page, MEMBER, "Bcc")).toBeChecked();
-    await expect(line(savedView(page), HIDDEN_TODAY)).toBeVisible();
+    await expect(savedView(page)).toHaveCount(0);
     const { body } = await saveVisible(page);
     expect(body).toMatchObject({ hide_recipients: false });
     expect(body).not.toHaveProperty("member_roles");

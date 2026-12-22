@@ -34,18 +34,22 @@ test("refresh and Back keep the workspace and the forecast date", async ({
     await mockMembers(page);
     await page.goto("/app/");
     await expect(page).toHaveURL("/app/w/1/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
-    await page.getByLabel("Forecast date").fill("2026-11-21");
+    await page.getByLabel("Day", { exact: true }).fill("2026-11-21");
     await expect(page).toHaveURL(
         "/app/w/1/plants/11/forecast/?date=2026-11-21",
     );
     await page.reload();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-21");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-21",
+    );
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(page).toHaveURL("/app/w/1/plants/11/production/");
     await page.goBack();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-21");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-21",
+    );
     await page.getByRole("button", { name: /All plants/ }).click();
     await expect(page).toHaveURL("/app/w/1/");
     await page.getByRole("button", { name: "Members", exact: true }).click();
@@ -129,9 +133,7 @@ test("the workspace lives in the address and survives a reload", async ({
         }),
     );
     await page.goto("/app/w/2/");
-    await expect(
-        page.getByRole("button", { name: /West array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /West array/ })).toBeVisible();
     await expect(
         page.getByRole("combobox", { name: "Workspace", exact: true }),
     ).toHaveValue("2");
@@ -139,18 +141,14 @@ test("the workspace lives in the address and survives a reload", async ({
         .getByRole("combobox", { name: "Workspace", exact: true })
         .selectOption("1");
     await expect(page).toHaveURL("/app/w/1/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     await page.reload();
     await expect(
         page.getByRole("combobox", { name: "Workspace", exact: true }),
     ).toHaveValue("1");
     await page.goBack();
     await expect(page).toHaveURL("/app/w/2/");
-    await expect(
-        page.getByRole("button", { name: /West array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /West array/ })).toBeVisible();
 });
 
 test("an unknown workspace in the address shows no other workspace's plants", async ({
@@ -161,9 +159,7 @@ test("an unknown workspace in the address shows no other workspace's plants", as
     await expect(
         page.getByText("You do not have access to this workspace."),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: /East array/ })).toHaveCount(
-        0,
-    );
+    await expect(page.getByRole("link", { name: /East array/ })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Open console" })).toHaveCount(
         0,
     );
@@ -357,7 +353,7 @@ test("the document keeps its title while the workspace changes address", async (
     };
     await titledFromStart("/app/w/1/");
     await expect(page).toHaveTitle("Plants · Sunfield Energy | Pyracast");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await expect(page).toHaveURL(/\/plants\/\d+\/forecast\/$/);
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(page).toHaveURL(/\/plants\/\d+\/settings\/$/);
@@ -400,9 +396,7 @@ test("the workspace document carries no message catalog", async ({ page }) => {
     await mockApi(page);
     const html = await (await page.goto("/app/w/1/"))!.text();
     expect(html).not.toContain("The language could not be saved. Try again.");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
 });
 
 test("plant sections carry their own document title", async ({ page }) => {
@@ -445,9 +439,7 @@ test("a plant screen that fails to render keeps the workspace around its error",
     await expect(page.getByRole("main")).toHaveCount(1);
     await page.getByRole("button", { name: /Plants/ }).click();
     await expect(page).toHaveURL("/app/w/1/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
 });
 
 test("account settings have their own address", async ({ page }) => {
@@ -554,9 +546,7 @@ test("a sign-out or another account never shows the previous account's cached pl
         });
     });
     await page.goto("/app/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(
         page.locator("form").getByRole("button", { name: "Sign in" }),
@@ -572,16 +562,12 @@ test("a sign-out or another account never shows the previous account's cached pl
     await page.locator("form").getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByText("Loading plants")).toBeVisible();
     expect(account.current?.user).toBe(secondUser);
-    await expect(page.getByRole("button", { name: /East array/ })).toHaveCount(
-        0,
-    );
+    await expect(page.getByRole("link", { name: /East array/ })).toHaveCount(0);
     releaseSites();
     await expect(
-        page.getByRole("button", { name: /Second account array/ }),
+        page.getByRole("link", { name: /Second account array/ }),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: /East array/ })).toHaveCount(
-        0,
-    );
+    await expect(page.getByRole("link", { name: /East array/ })).toHaveCount(0);
 });
 
 test("a tab adopts another account signed in in a second tab at its focus read and keeps none of the first account's data", async ({
@@ -643,12 +629,10 @@ test("a tab adopts another account signed in in a second tab at its focus read a
     await page.goto("/app/w/1/members/");
     await expect(page.getByText(user.email).first()).toBeVisible();
     await page.getByRole("button", { name: /Plants/ }).click();
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     await second.goto("/app/");
     await expect(
-        second.getByRole("button", { name: /East array/ }),
+        second.getByRole("link", { name: /East array/ }),
     ).toBeVisible();
     await second.getByRole("button", { name: "Sign out" }).click();
     await expect(
@@ -664,7 +648,7 @@ test("a tab adopts another account signed in in a second tab at its focus read a
         .getByRole("button", { name: "Sign in" })
         .click();
     await expect(
-        second.getByRole("button", { name: /Second account array/ }),
+        second.getByRole("link", { name: /Second account array/ }),
     ).toBeVisible();
     expect(account.current?.user).toBe(secondUser);
     await page.bringToFront();
@@ -672,11 +656,9 @@ test("a tab adopts another account signed in in a second tab at its focus read a
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await readRequested;
     await expect(
-        page.getByRole("button", { name: /Second account array/ }),
+        page.getByRole("link", { name: /Second account array/ }),
     ).toBeVisible();
-    await expect(page.getByRole("button", { name: /East array/ })).toHaveCount(
-        0,
-    );
+    await expect(page.getByRole("link", { name: /East array/ })).toHaveCount(0);
     await page.getByRole("button", { name: "Members", exact: true }).click();
     await expect(page).toHaveURL("/app/w/1/members/");
     await expect(page.getByText(secondUser.email).first()).toBeVisible();

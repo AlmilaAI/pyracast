@@ -3,6 +3,7 @@ import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import { forecastIssue } from "./support/forecast-series";
 import { nativeProductionHistory } from "./support/native-production";
+import { sitesPoll } from "./support/sites-poll";
 import { expect, instant, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -202,7 +203,7 @@ async function setupPlantApi(
         getPlant?: () => Mock<Schemas["PlantOutput"]>;
     } = {},
 ) {
-    let sitesReads = 0;
+    const pollSites = sitesPoll(page);
     await page.addInitScript((lang) => {
         document.cookie = `pyracast_lang=${lang}; path=/`;
     }, language);
@@ -227,7 +228,6 @@ async function setupPlantApi(
         }),
     );
     await page.route("**/api/tenants/1/sites/", (route) => {
-        sitesReads += 1;
         const p = resolvePlant();
         return route.fulfill({
             json: answer(
@@ -251,18 +251,7 @@ async function setupPlantApi(
             json: answer("PaginatedPlantOutputList", paged([p])),
         });
     });
-    return {
-        sitesReads: () => sitesReads,
-    };
-}
-
-async function triggerPoll(page: Page, getCount: () => number) {
-    const before = getCount();
-    await page.clock.fastForward(60_000);
-    await page.evaluate(() => {
-        window.dispatchEvent(new Event("visibilitychange"));
-    });
-    await expect.poll(getCount).toBeGreaterThan(before);
+    return { pollSites };
 }
 
 const MATRIX = [
@@ -297,14 +286,14 @@ for (const { language, width, height } of MATRIX) {
         await page.goto("/app/w/1/");
         await expect(page.getByText("800\u00a0kWp")).toBeVisible();
         await expectNoHorizontalOverflow(page);
-        await page.getByRole("button", { name: /Roof 800 kW/ }).click();
+        await page.getByRole("link", { name: /Roof 800 kW/ }).click();
 
         await expect(
             page.getByText(tr ? "3.457\u00a0kWh" : "3,457\u00a0kWh"),
         ).toBeVisible();
         await expect(
             page.getByText(
-                tr ? "Gün içi üretim" : "Production through the day",
+                tr ? "Saatlik üretim (kWh)" : "Hourly production (kWh)",
             ),
         ).toBeVisible();
         const table = page.getByRole("table", {
@@ -332,7 +321,7 @@ for (const { language, width, height } of MATRIX) {
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
 
-    test(`P7 30 kW unlicensed roof at 390 px renders peak chart bars at full height for normal and outage scenarios (${language}, D11)`, async ({
+    test(`P7 30 kW unlicensed roof at 390 px draws the peak bar against a round scale with and without an outage (${language}, D11)`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
@@ -358,7 +347,7 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(
             page.getByText(
-                tr ? "Gün içi üretim" : "Production through the day",
+                tr ? "Saatlik üretim (kWh)" : "Hourly production (kWh)",
             ),
         ).toBeVisible();
         await expectNoHorizontalOverflow(page);
@@ -372,7 +361,12 @@ for (const language of ["en", "tr"] as const) {
                 ),
             );
         });
-        expect(normalMaxHeight).toBe(100);
+        expect(normalMaxHeight).toBeCloseTo(81.2, 1);
+        await expect(page.locator(".chart-values > span")).toHaveText([
+            "30",
+            "20",
+            "10",
+        ]);
 
         scenario = true;
         await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-12");
@@ -389,7 +383,7 @@ for (const language of ["en", "tr"] as const) {
                 ),
             );
         });
-        expect(scenarioMaxHeight).toBe(100);
+        expect(scenarioMaxHeight).toBeCloseTo(81.2, 1);
     });
 }
 
@@ -501,7 +495,7 @@ for (const { language, width, height } of MATRIX) {
         await expect(rangeCard).toContainText("8");
         const dailySection = page.locator("section.comparison-list");
         await expect(dailySection).toContainText(
-            tr ? "Günler (kWh)" : "Days (kWh)",
+            tr ? "Ortalama saatlik hata (kWh)" : "Average hourly error (kWh)",
         );
         await expect(dailySection).not.toContainText("MWh");
         await expect(rangeCard).not.toContainText(/\bkW\b/);
@@ -515,7 +509,7 @@ for (const { language, width, height } of MATRIX) {
         await expect(page.getByText("−4").first()).toBeVisible();
 
         const backButton = page.getByRole("button", {
-            name: tr ? "← Günler" : "← Days",
+            name: tr ? "Günlere dön" : "Back to days",
         });
         if (await backButton.isVisible()) await backButton.click();
 
@@ -1116,12 +1110,12 @@ for (const { language, width, height } of MATRIX) {
         await page
             .getByRole("button", {
                 name: tr
-                    ? /Veriş sınırı 600 kW · Panel gücü 800 kWp/
-                    : /Export limit 600 kW · Panel capacity 800 kWp/,
+                    ? /Şebekeye veriş sınırı 600 kW · Panel gücü \(DC\) 800 kWp/
+                    : /Export limit 600 kW · Panel power \(DC\) 800 kWp/,
             })
             .click();
         const dcInput = page.getByLabel(
-            tr ? "Panel kurulu gücü (kWp)" : "Panel capacity (kWp)",
+            tr ? "Panel gücü (DC, kWp)" : "Panel power (DC, kWp)",
         );
         await expect(
             page.getByLabel(
@@ -1145,8 +1139,8 @@ for (const { language, width, height } of MATRIX) {
             exact: true,
         });
         const crossCheckText = tr
-            ? "Veriş sınırı panel gücünü aşıyor. İki değeri kontrol edin."
-            : "Export limit exceeds panel capacity. Check both values.";
+            ? "Şebekeye veriş sınırı panel gücünü aşıyor. İki değeri kontrol edin."
+            : "Export limit exceeds panel power. Check both values.";
 
         // V3: pending 1.200 must not trigger contradictory limit-above-panels warning
         await dcInput.fill("1.200");
@@ -1182,8 +1176,8 @@ for (const { language, width, height } of MATRIX) {
         await expect(
             page.getByText(
                 tr
-                    ? "Veriş sınırı 600\u00a0kW · Panel gücü 1.000\u00a0kWp"
-                    : "Export limit 600\u00a0kW · Panel capacity 1,000\u00a0kWp",
+                    ? "Şebekeye veriş sınırı 600\u00a0kW · Panel gücü (DC) 1.000\u00a0kWp"
+                    : "Export limit 600\u00a0kW · Panel power (DC) 1,000\u00a0kWp",
             ),
         ).toBeVisible();
         expect(capacityPayloads).toEqual([
@@ -1375,7 +1369,7 @@ test("P11b mid-edit regime switch keeps open production editor bound to MWh incl
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -1432,7 +1426,7 @@ test("P11b mid-edit regime switch keeps open production editor bound to MWh incl
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await expect(
         page.getByText(
@@ -1463,7 +1457,7 @@ test("P11b mid-edit regime switch keeps open Settings power edit bound to MW (D1
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -1487,7 +1481,7 @@ test("P11b mid-edit regime switch keeps open Settings power edit bound to MW (D1
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await expect(
         page.getByText(
@@ -1507,7 +1501,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -1635,7 +1629,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 2 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await expect(page.getByText("Loading…")).toBeVisible();
     await expect(page.getByText("460")).toHaveCount(0);
@@ -1655,7 +1649,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
         display_units: unlicensed30KwUnits,
         capacity: { ...ROOF_30_PLANT.capacity!, revision: 5 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
     await expect(page.getByText("Loading…")).toBeVisible();
     releaseRefresh();
     await expect(page.getByText("Comparison failed.")).toBeVisible();
@@ -1670,7 +1664,7 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -1705,7 +1699,7 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await page
         .getByRole("button", { name: "Correct this day's change" })
@@ -2007,7 +2001,7 @@ test("P11b staged member production proposal stays bound to MWh across a mid-edi
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         role: "viewer",
         getPlant: () => livePlant,
@@ -2097,7 +2091,7 @@ test("P11b staged member production proposal stays bound to MWh across a mid-edi
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await expect(
         page.getByText(
@@ -2602,7 +2596,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
     await page.clock.install({ time: instant });
     let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
     const submitted: unknown[] = [];
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -2652,7 +2646,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
 
     // Background plant poll changes tier from 800 kW (0 dec) to 30 kW (1 dec) within kWh
     livePlant = { ...ROOF_800_PLANT, display_units: unlicensed30KwUnits };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
     await expect(input).toHaveValue("123.456");
     await page.getByLabel("Status").selectOption("curtailed");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -2669,7 +2663,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
 
     // Browser step check on 800 kW (whole kWh only)
     livePlant = ROOF_800_PLANT;
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     await input.fill("123.45");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -2693,7 +2687,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
     // Browser step check on 30 kW (1 decimal)
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     livePlant = { ...ROOF_800_PLANT, display_units: unlicensed30KwUnits };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     await input.fill("24.45");
     await page.getByRole("button", { name: "Save", exact: true }).click();

@@ -80,6 +80,7 @@ export function SettingsSection({
 }) {
     const t = useTranslations("PlantWorkspace");
     const exportFile = useTranslations("ExportFile");
+    const label = useLabel();
     const { manage: canManage, write: canWrite } = useWorkspaceCapabilities();
     const editable = canManage && !region.edit_blocked_reason;
     const intervalEditable = canWrite && !region.edit_blocked_reason;
@@ -111,12 +112,28 @@ export function SettingsSection({
             >
                 {view === "configuration" ? (
                     <>
+                        {canManage && region.edit_blocked_reason && (
+                            <Notice>
+                                {label(
+                                    "PlantEditBlock",
+                                    region.edit_blocked_reason,
+                                )}
+                            </Notice>
+                        )}
+                        {plant.parameters && (
+                            <CapacityList
+                                {...commonProps}
+                                productionStart={
+                                    plant.parameters.production_start
+                                }
+                                timezone={timezone}
+                                permitted={editable}
+                                canEnterInverterCapacity={canWrite}
+                            />
+                        )}
                         <PlantConfiguration
                             {...commonProps}
                             region={region}
-                            blocked={
-                                canManage ? region.edit_blocked_reason : null
-                            }
                             editable={editable}
                             showForecastInterval={!intervalEditable}
                             timezone={timezone}
@@ -131,35 +148,30 @@ export function SettingsSection({
                             />
                         )}
                         {editable && (
-                            <PlantCode scope={scope} plantName={plant.name} />
-                        )}
-                        {plant.parameters && (
-                            <CapacityList
-                                {...commonProps}
-                                productionStart={
-                                    plant.parameters.production_start
-                                }
-                                timezone={timezone}
-                                permitted={editable}
-                                canEnterInverterCapacity={canWrite}
+                            <PlantCode
+                                scope={scope}
+                                plantName={plant.name}
+                                onlyWhenUsed={isUnlicensed(plant)}
                             />
                         )}
-                        <ExportDownload
-                            label={t("downloadPlant")}
-                            build={() =>
-                                plantExport(
-                                    {
-                                        ...plant,
-                                        timezone,
-                                        displayUnits: plant.display_units,
-                                    },
-                                    region,
-                                    plant.parameters,
-                                    plant.capacity,
-                                    exportFile("files.technical_details"),
-                                )
-                            }
-                        />
+                        <div className="plant-download">
+                            <ExportDownload
+                                label={t("downloadPlant")}
+                                build={() =>
+                                    plantExport(
+                                        {
+                                            ...plant,
+                                            timezone,
+                                            displayUnits: plant.display_units,
+                                        },
+                                        region,
+                                        plant.parameters,
+                                        plant.capacity,
+                                        exportFile("files.technical_details"),
+                                    )
+                                }
+                            />
+                        </div>
                     </>
                 ) : view === "sales" ? (
                     <RegimeSection
@@ -178,7 +190,7 @@ export function SettingsSection({
             </fieldset>
             {canManage && view === "configuration" && (
                 <section className="panel">
-                    <h2>{t("deletion")}</h2>
+                    <h2 className="sr-only">{t("deletion")}</h2>
                     <MoveToRecycleBin
                         name={plant.name}
                         scope={scope}
@@ -187,6 +199,14 @@ export function SettingsSection({
                 </section>
             )}
         </>
+    );
+}
+
+function isUnlicensed(plant: Plant) {
+    const rows = plant.regime?.rows ?? [];
+    return (
+        rows.find((row) => row.state === "current")?.licence_kind ===
+            "unlicensed" && !rows.some((row) => row.licence_kind === "licensed")
     );
 }
 
@@ -351,7 +371,6 @@ function PlantConfiguration({
     plant,
     region,
     scope,
-    blocked,
     editable,
     showForecastInterval,
     timezone,
@@ -361,7 +380,6 @@ function PlantConfiguration({
     plant: Plant;
     region: Site;
     scope: PlantScope;
-    blocked: Site["edit_blocked_reason"];
     editable: boolean;
     showForecastInterval: boolean;
     timezone: string;
@@ -369,7 +387,6 @@ function PlantConfiguration({
     onChanged: () => Promise<unknown>;
 }) {
     const t = useTranslations("PlantWorkspace");
-    const label = useLabel();
     const intervalValue =
         plant.forecast_interval_minutes === 15
             ? t("forecastIntervalQuarter")
@@ -379,7 +396,6 @@ function PlantConfiguration({
     return (
         <section className="panel">
             <h2 className="sr-only">{t("technicalDetails")}</h2>
-            {blocked && <Notice>{label("PlantEditBlock", blocked)}</Notice>}
             {plant.parameters ? (
                 editable ? (
                     <TechnicalDetails
@@ -683,14 +699,18 @@ function RecordedDetails({
     const rows = [
         [t("plantName"), plant.name],
         [t("productionStart"), format.longDay(parameters.production_start)],
-        [
-            t("eicCode"),
-            code
-                ? code.registered_name
-                    ? `${code.registered_name} · ${code.code}`
-                    : code.code
-                : t("notSet"),
-        ],
+        ...(code || !isUnlicensed(plant)
+            ? [
+                  [
+                      t("eicCode"),
+                      code
+                          ? code.registered_name
+                              ? `${code.registered_name} · ${code.code}`
+                              : code.code
+                          : t("notSet"),
+                  ],
+              ]
+            : []),
         [
             t("measurementPoint"),
             t(

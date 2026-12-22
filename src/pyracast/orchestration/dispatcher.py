@@ -20,6 +20,7 @@ from pyracast.background.failures import (
     publish_after_scheduling,
     published_count,
     queue_full,
+    run_steps,
 )
 from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
@@ -135,18 +136,16 @@ def _collection(
 
 
 def _retention() -> PhaseOutcome:
-    # Item failures of one step do not skip the others; a step that fails as a whole outranks
-    # them because its items are already logged one by one.
     now = timezone.now()
-    failed = 0
-    steps: list[Callable[[datetime], object]] = [purge_expired, warn_before_purge]
-    for step in (*steps, *(entry.run for entry in RETENTION)):
-        try:
-            step(now)
-        except ItemsFailedError as error:
-            failed += error.count
-    if failed:
-        raise ItemsFailedError(failed)
+    run_steps(
+        (
+            ("trash", partial(purge_expired, now)),
+            ("purge_warnings", partial(warn_before_purge, now)),
+            *((entry.rows, partial(entry.run, now)) for entry in RETENTION),
+        ),
+        logger=logger,
+        phase="retention",
+    )
     return PhaseOutcome()
 
 

@@ -42,21 +42,21 @@ function countApiRequests(page: Page) {
 
 async function openPlant(page: Page, section?: string) {
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     if (section)
         await page.getByRole("button", { name: section, exact: true }).click();
 }
 
 const generation = (page: Page) =>
-    page.locator(".stat", { hasText: "Daily total" });
+    page.locator(".day-total", { hasText: "Daily total" });
 
 async function expectChart(page: Page) {
     await expect(generation(page)).toContainText("237.77 MWh");
     const columns = page
-        .getByRole("img", { name: "Production through the day", exact: true })
+        .getByRole("img", { name: "Hourly production (MWh)", exact: true })
         .locator(".chart-column");
     await expect(columns).toHaveCount(1);
-    await expect(columns.first()).toHaveAttribute("title", /237\.77\sMW$/);
+    await expect(columns.first()).toHaveAttribute("title", /237\.773\sMWh$/);
 }
 
 test("a failing second forecast poll keeps the chart on screen", async ({
@@ -197,8 +197,8 @@ test("a portfolio of 101 plants over three pages keeps the request budget while 
     );
     const requests = countApiRequests(page);
     await page.goto("/app/");
-    await expect(page.getByRole("button", { name: /Array 100/ })).toBeVisible();
-    await expect(page.locator(".region-card")).toHaveCount(101);
+    await expect(page.getByRole("link", { name: /Array 100/ })).toBeVisible();
+    await expect(page.locator(".plant-row")).toHaveCount(101);
     expect(siteReads).toBe(3);
     await page.clock.runFor(FIVE_MINUTES);
     await pollRead;

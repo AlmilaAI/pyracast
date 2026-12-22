@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.db.models.functions import Coalesce
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
@@ -22,6 +22,7 @@ from pyracast.incidents.models import (
 from pyracast.metering.market_prices import day_ahead_prices
 from pyracast.outage_engine.stops import (
     ENGINE_VERSION,
+    Output,
     Proof,
     Reading,
     Span,
@@ -54,6 +55,17 @@ class ProvenStop:
     decided_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class FalseZeros:
+    """A run of zeros of which a person said that the plant was running all the while."""
+
+    # The hours of the question that was answered; they never change.
+    asked: Span
+    until: datetime
+    # No production has been judged since, so later zeros belong to the run too.
+    going_on: bool
+
+
 @dataclass(slots=True)
 class _Judged:
     stop: Stop
@@ -67,7 +79,10 @@ def judged_from(plant_id: int, day_start: datetime) -> datetime:
     """The start of the earliest stop that may go on at `day_start`, over the night before it."""
     going_on = (
         StopDecision.objects.filter(
-            plant_id=plant_id, withdrawn_at__isnull=True, ends_at__gt=day_start - DAY
+            Q(ends_at__gt=day_start - DAY)
+            | Q(still_standing=True, candidate__review_status=OutageReviewStatus.REJECTED),
+            plant_id=plant_id,
+            withdrawn_at__isnull=True,
         )
         .order_by("starts_at")
         .values_list("starts_at", flat=True)
@@ -108,6 +123,7 @@ def proven_stops(
         .exclude(verdict__in=(*UNPROVEN_VERDICTS, StopVerdict.SHARED_METER))
         # A stop that a record explains may never have been proven itself.
         .exclude(evidence__proven=[])
+        .exclude(_refused_by(known_at))
         .order_by("starts_at", "pk")
     )
     return [
@@ -118,6 +134,60 @@ def proven_stops(
         )
         for row in rows
     ]
+
+
+def _refused_by(known_at: datetime) -> Q:
+    return Q(
+        candidate__review_status=OutageReviewStatus.REJECTED, candidate__reviewed_at__lte=known_at
+    )
+
+
+def false_zeros(
+    plant_id: int, start: datetime, end: datetime, known_at: datetime
+) -> list[FalseZeros]:
+    """The runs of zeros between two moments that a person had explained by `known_at`."""
+    rows = (
+        StopDecision.objects.filter(
+            _refused_by(known_at), plant_id=plant_id, starts_at__lt=end, ends_at__gt=start
+        )
+        .select_related("candidate")
+        .order_by("starts_at", "pk")
+    )
+    return [
+        FalseZeros(
+            (row.candidate.starts_at, row.candidate.observed_through),
+            row.ends_at,
+            row.still_standing,
+        )
+        for row in rows
+        if row.candidate is not None
+    ]
+
+
+def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
+    """Plants whose meter still sends zeros although a person said that they are running."""
+    recorded = PlantIncident.objects.filter(
+        Q(ends_at__isnull=True) | Q(ends_at__gte=OuterRef("ends_at")),
+        plant_id=OuterRef("plant_id"),
+        effect__in=WHOLE_PLANT_EFFECTS,
+        planned=False,
+        cancelled_at__isnull=True,
+    )
+    return (
+        StopDecision.objects.filter(
+            ~Exists(recorded),
+            still_standing=True,
+            withdrawn_at__isnull=True,
+            candidate__review_status=OutageReviewStatus.REJECTED,
+        )
+        .values_list("plant_id", flat=True)
+        .distinct()
+    )
+
+
+def stop_refused(card: OutageCandidate) -> None:
+    """The plant was running: the run of zeros goes on until a judgement finds production."""
+    StopDecision.objects.filter(candidate=card).update(still_standing=True)
 
 
 def whole_plant_record_changed(plant_id: int, starts_at: datetime, now: datetime) -> None:
@@ -154,15 +224,15 @@ def decide_stops(plant_id: int, measured: PlantReadings, now: datetime) -> None:
     # What a person answered stays as it was asked, whatever the meter says later.
     answered = [row for row in held if _answered(row)]
     unanswered = [row for row in held if not _answered(row)]
-    judged = []
-    for item in _judge(plant_id, measured, now):
-        same_event = [
-            row for row in answered if _touches(item.stop, [(row.starts_at, row.ends_at)])
-        ]
-        for row in same_event:
-            _follow_refused(row, item.stop)
-        if not same_event:
-            judged.append(item)
+    found = _judge(plant_id, measured, now)
+    for row in answered:
+        if _refused(row):
+            _follow_refused(row, [item.stop for item in found], measured.readings)
+    judged = [
+        item
+        for item in found
+        if not _touches(item.stop, [(row.starts_at, row.ends_at) for row in answered])
+    ]
     for row in unanswered:
         for item in judged:
             if item.decision is None and _touches(item.stop, [(row.starts_at, row.ends_at)]):
@@ -179,17 +249,30 @@ def _answered(row: StopDecision) -> bool:
     return row.candidate is not None and row.candidate.review_status != OutageReviewStatus.PENDING
 
 
-def _follow_refused(row: StopDecision, stop: Stop) -> None:
-    """A refusal speaks for the whole event, so its hours go on for as long as the plant stands."""
-    if (
-        row.candidate is None
-        or row.candidate.review_status != OutageReviewStatus.REJECTED
-        or stop.ends_at <= row.ends_at
-    ):
-        return
-    row.ends_at = stop.ends_at
-    row.still_standing = _stands_still(stop)
-    row.save(update_fields=("ends_at", "still_standing"))
+def _refused(row: StopDecision) -> bool:
+    return row.candidate is not None and row.candidate.review_status == OutageReviewStatus.REJECTED
+
+
+def _follow_refused(row: StopDecision, stops: Iterable[Stop], readings: Sequence[Reading]) -> None:
+    """A refusal speaks for the whole run of zeros, over silence and dim days, until production."""
+    producing = [reading.starts_at for reading in readings if reading.output is Output.PRODUCING]
+    ends_at = row.ends_at
+    # The end of the last zeros that still belong to the run; a late file may have replaced some.
+    last_zero = row.starts_at
+    for stop in stops:
+        if stop.ends_at <= row.starts_at:
+            continue
+        if _touches(stop, [(row.starts_at, ends_at)]) or not any(
+            last_zero <= start < stop.starts_at for start in producing
+        ):
+            last_zero = stop.ends_at
+            ends_at = max(ends_at, last_zero)
+    back = next((start for start in producing if start >= last_zero), None)
+    if back is not None:
+        ends_at = max(ends_at, back)
+    if (row.ends_at, row.still_standing) != (ends_at, back is None):
+        row.ends_at, row.still_standing = ends_at, back is None
+        row.save(update_fields=("ends_at", "still_standing"))
 
 
 def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judged]:

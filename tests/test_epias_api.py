@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.contrib.auth.models import User
@@ -8,7 +8,6 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts import support
-from pyracast.accounts.authorization import Platform, platform_accounts
 from pyracast.accounts.models import Membership, SupportClosing, Tenant
 from pyracast.epias import EpiasClient
 from pyracast.metering.code_state import plant_code_state
@@ -20,7 +19,6 @@ from pyracast.metering.models import (
     EpiasSnapshot,
     EpiasSourceKind,
 )
-from pyracast.metering.status import get_epias_status
 from pyracast.plants.models import Plant, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
@@ -49,10 +47,9 @@ def test_production_source_reports_connection_without_exposing_the_saved_archive
     )
     assert client.get(url).json() == {"update_failed": False}
 
-    console, operator = verified_admin()
+    console, _ = verified_admin()
     snapshot = archive_source(connection, "realtime_generation", {0: "0", 1: None})
     assert not ProductionObservation.objects.exists()
-    assert get_epias_status(plant.pk, access=Platform(operator)).archived_days == 1
     assert client.get(url).json() == {"update_failed": False}
 
     response = console.post(
@@ -64,7 +61,6 @@ def test_production_source_reports_connection_without_exposing_the_saved_archive
     )
     assert response.status_code == 302, response.content
     assert client.get(url).json() == {"update_failed": False}
-    assert get_epias_status(plant.pk, access=Platform(operator)).archived_days == 1
     assert EpiasSnapshot.objects.filter(pk=snapshot.pk).exists()
 
 
@@ -93,18 +89,6 @@ def test_production_source_is_scoped_before_provider_access(
     plant = Plant.objects.get(pk=plant_data["id"])
     Region.objects.filter(pk=plant.region_id).update(deleted_at=timezone.now())
     assert client.get(source).status_code == 404
-
-
-def test_connection_status_reports_archived_settlement_dates() -> None:
-    connection = connected_source()
-    archive_source(connection, "realtime_generation", {8: "20"})
-    archive_source(connection, "settlement_injection", {8: "19"})
-    status = get_epias_status(
-        connection.plant_id,
-        access=Platform(platform_accounts().get()),
-    )
-    assert status.first_settlement_date == date(2020, 1, 1)
-    assert status.last_settlement_date == date(2020, 1, 1)
 
 
 @dataclass(frozen=True)

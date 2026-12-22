@@ -123,7 +123,9 @@ test("visible and hidden tabs never reload by themselves, ignore unreadable sign
     await expect(
         page.getByRole("heading", { level: 1, name: "East array" }),
     ).toBeVisible();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-11");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-11",
+    );
     await markDocument(page);
 
     for (const unreadable of [
@@ -181,7 +183,9 @@ test("visible and hidden tabs never reload by themselves, ignore unreadable sign
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(
         address,
     );
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-11");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-11",
+    );
     await markDocument(page);
 
     const beforeAfterReload = countRequests();
@@ -204,7 +208,9 @@ test("after a newer release the next in-app navigation loads a full document wit
     await expect(
         page.getByRole("heading", { level: 1, name: "East array" }),
     ).toBeVisible();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-11");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-11",
+    );
     await markDocument(page);
 
     await setVisibility(page, "visible");
@@ -214,14 +220,16 @@ test("after a newer release the next in-app navigation loads a full document wit
     // Next in-app navigation loads the target as a full document and keeps its query string.
     reply = { passthrough: true };
     const loadedForecast = page.waitForEvent("load");
-    await page.getByLabel("Forecast date").fill("2026-11-12");
+    await page.getByLabel("Day", { exact: true }).fill("2026-11-12");
     await loadedForecast;
 
     expect(await isMarked(page)).toBe(false);
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(
         "/app/w/1/plants/11/forecast/?date=2026-11-12",
     );
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-12");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-12",
+    );
     await expect(releaseRegion(page)).toBeHidden();
 
     // After loading the matching release, subsequent in-app navigation stays soft (no second reload).
@@ -453,9 +461,7 @@ test("waits while a modal dialog is open, then shows and announces the notice on
     }));
 
     await page.goto("/app/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     await recordAnnouncements(page);
 
     await page
@@ -534,9 +540,7 @@ test("aborts a hanging version check after ten seconds and supersedes an outstan
     });
 
     await page.goto("/app/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     await markDocument(page);
 
     // Request 1 starts while hidden and hangs on an old response.

@@ -512,6 +512,8 @@ def select_production_measurements(
     start: datetime,
     end: datetime,
     cutoff: datetime,
+    *,
+    marks_outage: Callable[[IncidentEvidence], bool] | None = None,
 ) -> ProductionMeasurements:
     if configuration is None:
         all_heads = list(
@@ -573,9 +575,14 @@ def select_production_measurements(
         cutoff,
         configuration.timezone,
     )
+    marked = (
+        outages
+        if marks_outage is None
+        else replace(outages, incidents=tuple(filter(marks_outage, outages.incidents)))
+    )
     return ProductionMeasurements(
         active_heads,
-        _combine(start, end, manual, providers, outages),
+        _combine(start, end, manual, providers, marked),
         tuple(eligible_manual),
         outages,
         tuple(other_basis_rows),

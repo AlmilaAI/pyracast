@@ -54,7 +54,7 @@ from tests.support.lock_order import (
     lock_order,
 )
 from tests.support.market_directory import publish
-from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected, disconnect
+from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected, disconnect, night_jobs
 from tests.support.morning import Morning
 from tests.support.morning import morning as morning
 from tests.support.notification_groups import group, member
@@ -1307,10 +1307,49 @@ def test_idle_market_sweep_takes_no_private_locks_and_recovers_an_omitted_projec
     )
 
 
+def test_a_delivery_lost_right_after_its_answer_does_not_wait_for_the_sweep_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.clock import Clock
+    from pyracast.epias import EpiasCall
+    from pyracast.metering import acquisition
+    from pyracast.metering.models import EpiasCollectionJob, MeterRequirement
+    from pyracast.metering.periods import store_answer
+    from pyracast.metering.scheduler import JUST_ANSWERED, SWEEP_TURNS, enqueue_due_epias_jobs
+    from tests.support.metering import day_data
+
+    _, _, link = connected(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(connection=link).latest("target_date")
+    assert job.requirement_id
+    requirement = MeterRequirement.objects.select_related("period").get(pk=job.requirement_id)
+    job.delete()
+    clock = Clock(NOW)
+    claim = acquisition.claim_requirement(requirement.pk, clock, admit=lambda *_: True)
+    assert claim
+    acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
+    stored = store_answer(
+        claim.request.pk, claim.token, clock.now(), day_data(PROVIDER_PLANT, job.target_date)
+    )
+    monkeypatch.setattr(acquisition, "reconcile_collection_projections", lambda *_: None)
+    assert acquisition._settle_stored(claim, clock, stored)
+    delivered = EpiasCollectionJob.objects.filter(connection=link, target_date=job.target_date)
+    assert not delivered.exists()
+
+    own_turn = requirement.period.collection_id % SWEEP_TURNS
+    other_turn = (own_turn + 1) % SWEEP_TURNS
+    enqueue_due_epias_jobs(now=NOW + timedelta(seconds=30), turn=other_turn)
+    assert delivered.count() == 1
+    delivered.delete()
+    later = NOW + JUST_ANSWERED + timedelta(minutes=1)
+    enqueue_due_epias_jobs(now=later, turn=other_turn)
+    assert not delivered.exists()
+    enqueue_due_epias_jobs(now=later, turn=own_turn)
+    assert delivered.count() == 1
+
+
 def test_nightly_market_locks_end_before_the_first_private_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.metering.scheduler import enqueue_connection
     from tests.support.metering import NEXT_NIGHT
 
     _, _, link = connected(monkeypatch)
@@ -1328,7 +1367,7 @@ def test_nightly_market_locks_end_before_the_first_private_lock(
         return execute(sql, *args)
 
     with connection.execute_wrapper(inspect):
-        assert enqueue_connection(link, NEXT_NIGHT)
+        assert night_jobs(link, NEXT_NIGHT)
     assert [table for table, _ in locks] == ["metering_metercollection", "regions_region"]
     assert locks[0][1] < locks[1][1]
 

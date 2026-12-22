@@ -208,9 +208,7 @@ test("a first load that is signed in stays the document it loaded as", async ({
     await serveSession(page, await mockApi(page));
     await page.goto(address);
     await expect(plants(page)).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     expect(await navigationType(page)).toBe("navigate");
 });
 
@@ -282,7 +280,7 @@ async function stagedCorrection(page: Page) {
         });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Edit 08:00" }).click();
     const editor = page.locator(".production-row-editor");
@@ -291,7 +289,10 @@ async function stagedCorrection(page: Page) {
         .getByRole("button", { name: "Add to change request", exact: true })
         .click();
     await expect(
-        page.getByRole("region", { name: "Change request", exact: true }),
+        page.getByRole("region", {
+            name: "Correction not sent yet",
+            exact: true,
+        }),
     ).toBeVisible();
     await markDocument(page);
     return { questions, account };
@@ -331,7 +332,7 @@ test("a restored document hides a staged correction before it reloads and does n
         window.sessionStorage.getItem("shownAtUnload"),
     );
     expect(shown).not.toBeNull();
-    expect(shown).not.toContain("Change request");
+    expect(shown).not.toContain("Correction not sent yet");
     expect(shown).not.toContain("East array");
 });
 

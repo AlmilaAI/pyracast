@@ -353,7 +353,7 @@ async function workspace(
         await route.fulfill({ json: data });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /Outage plant/ }).click();
+    await page.getByRole("link", { name: /Outage plant/ }).click();
     return {
         reads: () => outageReads,
         partialReads: () => partialReads,
@@ -410,10 +410,14 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     await expect(page.getByText("Full outage", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
-        page.locator(".stat").getByText("Without full outage", { exact: true }),
+        page
+            .locator(".day-total")
+            .getByText("Without full outage", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".stat").getByText("With full outage", { exact: true }),
+        page
+            .locator(".day-total")
+            .getByText("With full outage", { exact: true }),
     ).toBeVisible();
     await expect(page.locator("section.panel").getByRole("status")).toHaveCount(
         0,
@@ -446,10 +450,12 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     });
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
-        page.locator(".stat").getByText("Daily total", { exact: true }),
+        page.locator(".day-total").getByText("Daily total", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".stat").getByText("With full outage", { exact: true }),
+        page
+            .locator(".day-total")
+            .getByText("With full outage", { exact: true }),
     ).toHaveCount(0);
 });
 
@@ -729,7 +735,7 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
         "href",
         `/app/w/1/plants/11/outages/#outage-${state.incident()!.id}`,
     );
-    await expect(page.locator(".stat")).toHaveCount(0);
+    await expect(page.locator(".day-total")).toHaveCount(0);
     await expect(page.getByText(/full outage/i)).toHaveCount(0);
     await expect(page.getByRole("table").getByRole("columnheader")).toHaveText([
         "Time",
@@ -768,7 +774,7 @@ test("a record of stations out shows no second figure and no notice on the forec
     ).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
-        page.locator(".stat").getByText("Daily total", { exact: true }),
+        page.locator(".day-total").getByText("Daily total", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(/with (full )?outage/i)).toHaveCount(0);
     await expect(page.locator("section.panel").getByRole("status")).toHaveCount(
@@ -1287,7 +1293,7 @@ async function memberOutages(
 
 async function openOutages(page: Page) {
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Outages", exact: true }).click();
 }
 

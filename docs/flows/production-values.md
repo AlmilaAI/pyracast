@@ -13,13 +13,14 @@
 - Only `net_export` with EPİAŞ enabled uses provider readings ([epias-collection.md](epias-collection.md)),
   applying cutoff, matching snapshot/job and delivery floor (latest of production start,
   subscription floor and replacement); issues and replays pin equal-timestamp evidence.
-  Shared-code peers never alter readings, entries or training. Settlement (UEVM) outranks real-time;
-  outages mark overlapping valid readings, a planned one only those without production.
+  Shared-code peers never alter readings, entries or training. Settlement (UEVM) outranks real-time.
+- Outages mark overlapping valid readings, a planned one only those without production; the production
+  page leaves out partial losses.
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else
   latest partial with readings (including zeros). Editions combine only on withdrawn hours (eligible
   same-kind answers, then real-time or gap; identical rereads never restore them).
-- Corrections show originals' intervals, values, sources and provisional status (plus quality in the
-  API); snapshot IDs, acquisition/availability times, payloads and digests stay private.
+- Corrections show originals' intervals, values, sources and provisional status; snapshot IDs, times,
+  payloads and digests stay private.
 - All readers share one policy; replays keep the recorded one.
 
 ## Entering and correcting values
@@ -37,25 +38,26 @@
 - Edits, removals, previews, proposals and imports never leave a pre-meter (`code_run == 0`) or
   provider reading partially masked (`production_partial_hour_coverage`). Where single removal would
   break an hour's coverage, admins and viewers remove all its entries together after a preview.
-- Native reads return stored intervals and gaps, inferring an empty day's cadence from recent data.
-  Grid reads sum complete finer intervals and refuse finer grids than effective rows.
+- Native reads return stored intervals and gaps, inferring an empty day's cadence from recent data;
+  grid reads sum complete finer intervals and refuse finer grids.
 
 ## File imports
 
 - Workspace admins upload one CSV or `.xlsx` per plant; support only reviews it during a visit
   unless editing is granted.
-- Times are plant-local (offsets distinguish repeated hours); midnight-ending intervals belong to the
-  prior day. Semicolon CSV and Excel text accept commas and unambiguous points (`0.250`), refusing
-  `12.345`. Energy or mean power converts to MWh.
-- Only a unique capacity match preselects; low-output columns keep their unit; single time columns
-  need a start/end choice. Conflicting meter points stop import; EN/TR exports keep status and source;
-  mixed statuses fail.
-- Each day uses dated capacity (zero export ceiling stops export imports) and refuses well-covered
-  solar days shifted by ≥1 hour. For panels, night readings and daytime negatives within 0.5% of ceiling
-  become zero. The 110% and spike checks below are for panels alone.
-- `reading_checks.py` marks readings above 110% of the ceiling, lone spikes and frozen daylight values
-  invalid; the review names their days, and valid days without production. A value held below 0.5% of
-  AC capacity is a standing plant unless it spans a night.
+- Times are plant-local (offsets distinguish repeated hours), in one column or a date beside its hour;
+  midnight-ending intervals belong to the prior day. Text such as `1,234` is refused unless other
+  cells of its column prove the decimal mark.
+- Only a unique capacity match preselects; single time columns need a start/end choice. Conflicting
+  meter points stop import.
+- `production_import_clock.py` compares each month's clearest days with clear-sky output of the
+  panels in force. Months shifted by about an hour are refused; with an unstated panel direction, a
+  shift that a one-sided roof could cause only warns.
+- Each day uses dated capacity (zero export ceiling stops export imports). For panels, night readings
+  and daytime negatives within 0.5% of ceiling become zero.
+- Readings that `reading_checks.py` faults (for panels above 110% of the ceiling or lone spikes; frozen
+  daylight values) are refused, never masking a meter. A value held below 0.5% of AC capacity is a
+  standing plant unless it spans a night.
   `check_stored_readings` counts earlier uploads; `--apply` marks them.
 - Confirmation names the review version. Each day group rechecks configuration, code run, capacity,
   readings and hidden protected rows under the coverage rule; mismatches stop (`revisions_changed`).
@@ -73,7 +75,8 @@
 
 - The browser writes value `.xlsx` files (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
   Production cells keep storage scale (3 kWh or 6 MWh decimals, half away from zero) and show
-  `hourly_decimals`; files upload back unchanged. Gaps are skipped.
+  `hourly_decimals`; files upload back unchanged.
+  Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset.
 - Omit provenance, internal ids and Solcast data.
-- The server writes the refused-rows `.xlsx` with row numbers and translated reasons.
+- The server writes the refused-rows `.xlsx` with translated reasons.

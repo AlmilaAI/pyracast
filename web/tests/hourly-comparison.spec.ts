@@ -12,34 +12,35 @@ const address = `${plantPath}/production/?view=comparison&start=2026-11-09&end=2
 const labels = {
     en: {
         hourly: "Hours (MWh)",
-        days: "Days (MWh)",
+        days: "Average hourly error (MWh)",
         time: "Forecast time",
         missing: "No value.",
         excel: "Download Excel",
         provisional: "Provisional",
         difference: "Difference",
-        smallNumbers: "Small numbers: forecast − actual.",
+        smallNumbers:
+            "Small numbers: difference from the actual. Bold: closer.",
         outage: "Outage",
         lowerError: "lower error",
         first: "11 Nov 2026",
         second: "10 Nov 2026",
-        back: "← Days",
+        back: "Back to days",
         previous: "Previous day",
     },
     tr: {
         hourly: "Saatler (MWh)",
-        days: "Günler (MWh)",
+        days: "Ortalama saatlik hata (MWh)",
         time: "Tahmin saati",
         missing: "Değer yok.",
         excel: "Excel indir",
         provisional: "Geçici",
         difference: "Fark",
-        smallNumbers: "Küçük sayılar: tahmin − gerçekleşen.",
+        smallNumbers: "Küçük sayılar: gerçekleşenden fark. Kalın: daha yakın.",
         outage: "Kesinti",
         lowerError: "daha az hata",
         first: "11 Kasım 2026",
         second: "10 Kasım 2026",
-        back: "← Günler",
+        back: "Günlere dön",
         previous: "Önceki gün",
     },
 };
@@ -139,7 +140,9 @@ for (const language of ["en", "tr"] as const) {
             await expect(table.locator("tbody tr")).toHaveCount(3);
             expect(requests).toHaveLength(before);
             await expect(earlier).toHaveAttribute("aria-current", "true");
-            await expect(page.locator(".comparison-day-nav")).toHaveCount(0);
+            await expect(
+                page.locator(".comparison-day .archive-date-nav"),
+            ).toHaveCount(0);
             const download = page.getByRole("button", {
                 name: words.excel,
                 exact: true,
@@ -308,7 +311,7 @@ for (const language of ["en", "tr"] as const) {
             ).toBe(0);
         };
 
-        await checkTable(".comparison-list-table", 3);
+        await checkTable(".comparison-list-table", 2);
         await page
             .locator(".comparison-list-table tbody button")
             .first()

@@ -16,7 +16,7 @@ from pyracast.hosted_weather.models import WeatherGridChange
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.jobs import _current
 from pyracast.metering.models import EpiasCollectionJob
-from pyracast.metering.scheduler import enqueue_connection
+from pyracast.metering.scheduler import enqueue_initial_backfill
 from pyracast.method_forecasts import runtime
 from pyracast.method_forecasts.fetching import RunCheck, RunOutcome
 from pyracast.method_forecasts.gate import gate_run
@@ -34,7 +34,7 @@ from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker, recent_forecast, weather_issue
 from tests.support.domain import System
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
-from tests.support.metering import NEXT_NIGHT, connect, connected
+from tests.support.metering import NEXT_NIGHT, connect, connected, night_jobs
 from tests.support.method_issues import capacity_of, enroll, neutral_plant, pending_slot
 from tests.support.retrospective import held_issue
 from tests.support.trash_operations import sibling, sibling_plant
@@ -152,8 +152,8 @@ def test_the_nightly_meter_is_scheduled_inside_its_window(
         type(meter).objects.filter(pk=meter.pk).update(updated_at=NEXT_NIGHT)
         meter.updated_at = NEXT_NIGHT
     if initial:
-        enqueue_connection(meter, NEXT_NIGHT, initial=True)
-    ids = enqueue_connection(meter, NEXT_NIGHT)
+        enqueue_initial_backfill(meter, NEXT_NIGHT)
+    ids = night_jobs(meter, NEXT_NIGHT)
     assert ids
     job = EpiasCollectionJob.objects.get(
         pk__in=ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)
@@ -165,7 +165,7 @@ def test_the_nightly_meter_can_be_claimed_inside_its_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, _, meter = connected(monkeypatch)
-    ids = enqueue_connection(meter, NEXT_NIGHT)
+    ids = night_jobs(meter, NEXT_NIGHT)
     job = EpiasCollectionJob.objects.get(
         pk__in=ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)
     )
@@ -645,7 +645,7 @@ def test_morning_and_meter_paths_do_not_read_the_customer_schedule(
     plant.refresh_from_db()
     meter = connect(plant, system.admin)
     at = REFERENCE.replace(hour=6)
-    job_ids = enqueue_connection(meter, NEXT_NIGHT)
+    job_ids = night_jobs(meter, NEXT_NIGHT)
     job = EpiasCollectionJob.objects.get(
         pk__in=job_ids, target_date=NEXT_NIGHT.date() - timedelta(days=1)
     )
@@ -667,7 +667,7 @@ def test_morning_and_meter_paths_do_not_read_the_customer_schedule(
         assert update_slot(delivery, delivery.scheduled_for) == REFERENCE
         computable_period(plant, at)
         in_update_window(at)
-        enqueue_connection(meter, NEXT_NIGHT)
+        night_jobs(meter, NEXT_NIGHT)
         _current(job)
 
     assert not [

@@ -13,6 +13,7 @@ from pyracast.incidents.candidate_api import (
     OutageCandidateLinkView,
     OutageCandidateRejectView,
     OutageCandidatesView,
+    OutageCandidateTakeBackView,
 )
 from pyracast.plants.api import (
     CapacityView,
@@ -61,6 +62,10 @@ urlpatterns = [
     path(
         "<int:plant_id>/outage-candidates/<int:candidate_id>/reject/",
         OutageCandidateRejectView.as_view(),
+    ),
+    path(
+        "<int:plant_id>/outage-candidates/<int:candidate_id>/take-back/",
+        OutageCandidateTakeBackView.as_view(),
     ),
     path("<int:plant_id>/outages/", IncidentsView.as_view()),
     path("<int:plant_id>/outages/<int:incident_id>/", IncidentView.as_view()),

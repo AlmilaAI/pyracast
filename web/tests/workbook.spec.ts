@@ -100,13 +100,23 @@ for (const name of ["hourly", "quarter", "clock-change"])
                 await readFile(`${samples}/production.json`, "utf8"),
             );
             const day = days[name]!;
+            const uploaded = fileTexts(language).text({
+                kind: "word",
+                word: "uploaded",
+            });
             const rows = await expectSample(
                 production(day),
                 language,
                 `production-${name}`,
             );
             expect(rows.slice(1).map((row) => row[4])).toEqual(
-                day.readings.flatMap((reading) => reading?.source ?? []),
+                day.readings.flatMap((reading) =>
+                    reading
+                        ? reading.source === "meter"
+                            ? uploaded
+                            : reading.source
+                        : [],
+                ),
             );
         });
 

@@ -34,7 +34,7 @@
         "resendCode": "E-posta kodunu tekrar gönder",
         "resendIn": "{seconds} sn sonra kodu tekrar gönder",
         "resendWait": "Yeni bir kod istemeden önce bir dakika bekleyin.",
-        "resendLimit": "Daha fazla kod gönderilemez. Yeni bir kod almak için yeniden giriş yapın.",
+        "resendLimit": "Daha fazla kod gönderilemez. Yeni bir kod almak için şifrenizi sıfırlayın.",
         "tooManyAttempts": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin veya şifrenizi sıfırlayın.",
         "tooManyRequests": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
         "codeRequested": "Yeni kod için e-postanızı kontrol edin.",
@@ -61,7 +61,7 @@
         "leaveFailed": "Bu adım sonlandırılamadı",
         "ended": {
             "title": "Bu adım sona erdi",
-            "code": "Bu kod artık geçerli değil. Yeni bir kod almak için baştan başlayın.",
+            "code": "Bu kod artık geçerli değil. Yeni bir kod almak için baştan başlayın, sonra Şifremi unuttum seçeneğini kullanın.",
             "step": "Bu adım artık tamamlanamaz. Giriş ekranından baştan başlayın.",
             "action": "Baştan başla"
         },
@@ -220,7 +220,7 @@
         "firstPlant": "İlk santralinizi ekleyin",
         "noPlants": "Henüz santral yok.",
         "differentSearch": "Farklı bir ad veya durum deneyin.",
-        "addDetails": "Konumunu ve teknik bilgilerini girin.",
+        "addDetails": "5 kısa adım. Konumu, panel gücünü ve lisansı ya da bağlantı anlaşmasını hazır bulundurun.",
         "members": "Üyeler",
         "inbox": "Gelen kutusu",
         "inboxCount": "{count, number}",
@@ -241,7 +241,6 @@
         "emailChangeCancelled": "Adres değişikliği iptal edildi.",
         "emailChanged": "Adresiniz artık {email}.",
         "shownOf": "{total, number} santralden {shown, number} tanesi gösteriliyor",
-        "attentionReason": "İşlem gerekiyor: {reason}",
         "awaitingSetup": "Yönetici tamamlayacak",
         "forecastEmail": "Tahmin e-postası: {state}"
     },
@@ -302,7 +301,7 @@
             "latitude": "Enlem (°)",
             "longitude": "Boylam (°)",
             "time_zone": "Saat dilimi",
-            "panel_capacity_mwp": "Panel kurulu gücü ({unit})",
+            "panel_capacity_mwp": "Panel gücü (DC, {unit})",
             "inverter_capacity_mw": "İnverter gücü ({unit})",
             "export_limit_mw": "Şebekeye veriş sınırı ({unit})",
             "meter_point": "Ölçüm noktası",
@@ -314,15 +313,16 @@
         "words": {
             "mixed": "Farklı durumlar",
             "settlement": "UEVM",
-            "provisional": "Gerçek zamanlı",
-            "manual": "Girilen",
+            "provisional": "Geçici",
+            "manual": "Elle girilen",
             "net_export": "Şebekeye verilen enerji",
             "ac_generation": "İnverter çıkışındaki üretim",
             "fixed": "Sabit",
             "tracking": "Tek eksenli takip",
             "dual_axis": "Çift eksenli takip",
             "other": "Diğer",
-            "multiple_arrays": "Çoklu dizi"
+            "multiple_arrays": "Çoklu dizi",
+            "uploaded": "Yüklenen dosya"
         },
         "files": {
             "outages": "kesintiler",
@@ -344,6 +344,7 @@
         },
         "microsoftHint": "Outlook, Microsoft 365, iş veya okul hesabınızı kullanın.",
         "emailDivider": "veya e-posta ile",
+        "providersUnread": "Diğer giriş yolları yüklenemedi. Yeniden deneniyor.",
         "completeSignup": "Hesabınızı tamamlayın",
         "signupHint": "Pyracast hesabınız varsa giriş yapın ve bu hesabı Hesap → Bağlı hesaplar bölümünden bağlayın.",
         "connectFailed": "Bu hesap bağlanamadı. Tekrar deneyin.",
@@ -430,7 +431,7 @@
         "NotificationDeliveryError": {
             "missed_schedule": "Gönderim saati geçtiği için gönderilmedi.",
             "delivery_deadline_exceeded": "E-posta zamanında gönderilemedi.",
-            "cancelled_by_settings_change": "Tahmin e-postası kapatıldığı veya bu gönderim saati kaldırıldığı için iptal edildi.",
+            "cancelled_by_settings_change": "Tahmin e-postası ayarları değiştiği için iptal edildi.",
             "schedule_or_authority_changed": "Tahmin e-postası ayarları veya erişim değiştiği için iptal edildi.",
             "no_recipients": "Gönderilecek alıcı kalmadığı için gönderilmedi.",
             "invalid_recipient": "Kayıtlı bir alıcı adresi geçersiz olduğu için gönderilmedi.",
@@ -448,7 +449,7 @@
             "mail_preparation_failed": "Pyracast e-postayı gönderemedi.",
             "mail_outcome_uncertain": "Ulaşıp ulaşmadığını bir alıcıya sorun.",
             "restored": "Kurtarma sonrasında e-postanın ulaşıp ulaşmadığı doğrulanamadı",
-            "provisional_forecast": "Tahmin henüz geçici olduğu için gönderilmedi."
+            "provisional_forecast": "Tahmin e-postası 14 günlük üretimden sonra başlar."
         },
         "PreparedMessageKind": {
             "current": "Tahmin",

@@ -75,7 +75,7 @@ test("a customer manages one plant site through the real API", async ({
     );
     expect(forbidden).toBe(403);
 
-    await page.getByRole("button", { name: /Site/ }).click();
+    await page.getByRole("link", { name: /Site/ }).click();
     await expect(
         page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
@@ -115,14 +115,14 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByRole("heading", { name: "Browser plant" }),
     ).toBeVisible();
-    await expect(page.getByLabel("Forecast date")).toHaveValue(
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
         process.env.BROWSER_DATE!,
     );
     await expect(
         page.getByRole("heading", { name: "Production forecast" }),
     ).toBeVisible();
     await expect(
-        page.getByRole("img", { name: "Production through the day" }),
+        page.getByRole("img", { name: "Hourly production (MWh)" }),
     ).toBeVisible();
     await page.screenshot({
         path: testInfo.outputPath("generation-desktop.png"),
@@ -188,11 +188,11 @@ test("a customer manages one plant site through the real API", async ({
     expect(hourlyForecast.resolution_minutes).toBe(60);
     const hourlyDaylight = hourlyForecast.daylight;
     const dailyTotal = page
-        .locator(".stat")
+        .locator(".day-total")
         .filter({ hasText: /^Daily total/ })
         .locator("strong");
     await expectShownTotal(dailyTotal, hourlyDaylight.energy_mwh);
-    await expect(page.locator(".stat")).toHaveCount(1);
+    await expect(page.locator(".day-total")).toHaveCount(1);
     async function expectFullForecastFile() {
         const download = page.waitForEvent("download");
         await page
@@ -250,21 +250,25 @@ test("a customer manages one plant site through the real API", async ({
     ).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
-        page.locator(".stat").getByText("Without full outage", { exact: true }),
+        page
+            .locator(".day-total")
+            .getByText("Without full outage", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".stat").getByText("With full outage", { exact: true }),
+        page
+            .locator(".day-total")
+            .getByText("With full outage", { exact: true }),
     ).toBeVisible();
     await expectShownTotal(
         page
-            .locator(".stat")
+            .locator(".day-total")
             .filter({ hasText: /^Without full outage/ })
             .locator("strong"),
         hourlyDaylight.energy_mwh,
     );
     await expect(
         page
-            .locator(".stat")
+            .locator(".day-total")
             .filter({ hasText: /^With full outage/ })
             .locator("strong"),
     ).toHaveText("0.00 MWh");
@@ -356,26 +360,31 @@ test("a customer manages one plant site through the real API", async ({
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
-        page.locator(".stat").getByText("Daily total", { exact: true }),
+        page.locator(".day-total").getByText("Daily total", { exact: true }),
     ).toBeVisible();
     await expect(
-        page.locator(".stat").getByText("With full outage", { exact: true }),
+        page
+            .locator(".day-total")
+            .getByText("With full outage", { exact: true }),
     ).toHaveCount(0);
     await expectFullForecastFile();
-    await page.getByLabel("Forecast date").fill(process.env.BROWSER_TODAY!);
+    await page
+        .getByLabel("Day", { exact: true })
+        .fill(process.env.BROWSER_TODAY!);
     await expectTableRows(
         process.env.BROWSER_TODAY!,
         "Hourly values",
         expectedTodayRows,
     );
-    const todayHeading = page.locator(".section-heading").filter({
-        has: page.getByText(
+    await expect(
+        page.getByText(
             shownDay(process.env.BROWSER_TODAY!, process.env.BROWSER_TODAY),
             { exact: true },
         ),
-    });
-    const forecastTime = todayHeading.getByText(/^Forecast made at /);
-    const updatedTag = todayHeading.locator(".tag", { hasText: /^Updated / });
+    ).toBeVisible();
+    const dayTotals = page.locator(".day-totals");
+    const forecastTime = dayTotals.getByText(/^Prepared /);
+    const updatedTag = dayTotals.locator(".tag", { hasText: /^Updated / });
     await expect(forecastTime.or(updatedTag)).toHaveCount(1);
     await expect(forecastTime.or(updatedTag)).toBeVisible();
     await expect(page.getByText(/^Model: /)).toHaveCount(0);
@@ -383,7 +392,9 @@ test("a customer manages one plant site through the real API", async ({
         page.getByText("No forecast for this day.", { exact: true }),
     ).toHaveCount(0);
     await expect(page.getByText("configuration_unavailable")).toHaveCount(0);
-    await page.getByLabel("Forecast date").fill(process.env.BROWSER_DATE!);
+    await page
+        .getByLabel("Day", { exact: true })
+        .fill(process.env.BROWSER_DATE!);
     await expectTableRows(
         process.env.BROWSER_DATE!,
         "Hourly values",
@@ -391,6 +402,7 @@ test("a customer manages one plant site through the real API", async ({
     );
 
     await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(page).toHaveURL(/\/production\//);
     await expect(page.getByLabel("EPİAŞ plant ID")).toHaveCount(0);
     await expect(
         page.getByRole("button", {
@@ -431,6 +443,9 @@ test("a customer manages one plant site through the real API", async ({
             }),
         ).toHaveCount(0);
     }
+    await page
+        .getByRole("button", { name: "Enter values by hand", exact: true })
+        .click();
     await saveProduction("1.25");
     await expect(editedHour).toContainText("1.25");
     await saveProduction("2.5");
@@ -492,6 +507,7 @@ test("a customer manages one plant site through the real API", async ({
     await page.setViewportSize({ width: 1440, height: 1100 });
     await page.reload();
     await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(page).toHaveURL(/\/production\//);
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_HISTORY_DATE!);
@@ -567,8 +583,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByLabel("Email address 1", { exact: true }),
     ).toHaveValue("member@example.com");
-    await expect(reminders.getByText("On", { exact: true })).toBeVisible();
-    await expect(savedReminders).toContainText("1 recipient (at most 5)");
+    await expect(reminders).toContainText("Recipients (1 of at most 5)");
     await expect(savedReminders).toContainText("Bcc: 1 recipient");
     await page
         .getByLabel("Email address 1", { exact: true })
@@ -584,7 +599,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByLabel("Email address 2", { exact: true }),
     ).toHaveValue("forecast-two@example.test");
-    await expect(savedReminders).toContainText("2 recipients (at most 5)");
+    await expect(reminders).toContainText("Recipients (2 of at most 5)");
     await expect(savedReminders).toContainText("Bcc: 2 recipients");
     await expect(
         savedReminders.getByText(
@@ -632,7 +647,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByRole("button", { name: "← All plants", exact: true })
         .click();
-    await page.getByRole("button", { name: /Browser plant/ }).click();
+    await page.getByRole("link", { name: /Browser plant/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -651,9 +666,9 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByRole("heading", { name: "Plants", exact: true }),
     ).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: /Browser plant/ }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Browser plant/ })).toHaveCount(
+        0,
+    );
     await page
         .getByRole("button", { name: "Deleted plants", exact: true })
         .click();
@@ -672,8 +687,9 @@ test("a customer manages one plant site through the real API", async ({
         .getByRole("navigation", { name: "Main navigation" })
         .getByRole("button", { name: "Plants", exact: true })
         .click();
-    await page.getByRole("button", { name: /Browser plant/ }).click();
+    await page.getByRole("link", { name: /Browser plant/ }).click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(page).toHaveURL(/\/production\//);
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_HISTORY_DATE!);
@@ -682,7 +698,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
-    await page.getByRole("radio", { name: "On land, fixed" }).check();
+    await page.getByRole("radio", { name: "On the ground, fixed" }).check();
     await page.getByLabel("Production start date").fill("2024-12-31");
     await page.getByLabel("Inverter capacity (MW AC, optional)").fill("100");
     const configurationSaved = page.waitForResponse(
@@ -695,7 +711,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await page.reload();
     await expect(
-        page.getByRole("radio", { name: "On land, fixed" }),
+        page.getByRole("radio", { name: "On the ground, fixed" }),
     ).toBeChecked();
     await expect(page.getByLabel("Production start date")).toHaveValue(
         "2024-12-31",
@@ -755,6 +771,7 @@ test("a customer manages one plant site through the real API", async ({
         grid_level: "transmission",
     });
     await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(page).toHaveURL(/\/production\//);
     await page.getByRole("button", { name: "Comparison", exact: true }).click();
     await expect(
         page.getByRole("heading", { name: "Comparison", exact: true }),

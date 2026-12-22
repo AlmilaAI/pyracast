@@ -1328,22 +1328,6 @@
                 null
               ],
               [
-                "Unit",
-                "MWh",
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Forecast time",
-                "Automatic",
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Coverage",
                 "0 days · 0 hours",
                 null,
@@ -1352,7 +1336,7 @@
                 null
               ],
               [
-                "Pyracast — Total (MWh)",
+                "Pyracast hourly error, total (MWh)",
                 null,
                 null,
                 null,
@@ -1360,7 +1344,7 @@
                 null
               ],
               [
-                "Pyracast — Average (MWh)",
+                "Pyracast hourly error, average (MWh)",
                 null,
                 null,
                 null,
@@ -1379,7 +1363,7 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Pyracast error (MWh)",
+                "Pyracast hourly error, total (MWh)",
                 "Provisional",
                 "Status"
               ],
@@ -3793,22 +3777,6 @@
                 null
               ],
               [
-                "Unit",
-                "MWh",
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Forecast time",
-                "Automatic",
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Coverage",
                 "0 days · 0 hours",
                 null,
@@ -3817,7 +3785,7 @@
                 null
               ],
               [
-                "Pyracast — Total (MWh)",
+                "Pyracast hourly error, total (MWh)",
                 null,
                 null,
                 null,
@@ -3825,7 +3793,7 @@
                 null
               ],
               [
-                "Pyracast — Average (MWh)",
+                "Pyracast hourly error, average (MWh)",
                 null,
                 null,
                 null,
@@ -3844,7 +3812,7 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Pyracast error (MWh)",
+                "Pyracast hourly error, total (MWh)",
                 "Provisional",
                 "Status"
               ],
@@ -4843,7 +4811,6 @@
             "changes": "This field is required.",
             "configuration_id": "This field is required.",
             "idempotency_key": "This field is required.",
-            "reason": "This field is required.",
             "unit": "This field is required."
           },
           "message": "Check the highlighted values and try again."
@@ -4886,6 +4853,16 @@
         }
       ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/reject/": [
+        400,
+        {
+          "code": "invalid_request",
+          "fields": {
+            "expected_revision": "This field is required."
+          },
+          "message": "Check the highlighted values and try again."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/take-back/": [
         400,
         {
           "code": "invalid_request",
@@ -5332,7 +5309,6 @@
             "changes": "This field is required.",
             "configuration_id": "This field is required.",
             "idempotency_key": "This field is required.",
-            "reason": "This field is required.",
             "unit": "This field is required."
           },
           "message": "Check the highlighted values and try again."
@@ -5360,6 +5336,13 @@
         }
       ],
       "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/reject/": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
+        }
+      ],
+      "POST api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/outage-candidates/<int:candidate_id>/take-back/": [
         403,
         {
           "code": "workspace_admin_required",

@@ -30,7 +30,7 @@ test("mock contract: signs in with CSRF, selects region, and signs out", async (
     await page.locator("form").getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("heading", { name: "Plants" })).toBeVisible();
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
         page.getByText("No forecast for this day.", { exact: true }),
@@ -137,7 +137,7 @@ test("one plant request saves location and technical details before approval", a
     await expect(
         page.locator(".plant-identity .tag", { hasText: "In review" }),
     ).toBeVisible();
-    await expect(page.getByLabel("Forecast date")).toHaveCount(0);
+    await expect(page.getByLabel("Day", { exact: true })).toHaveCount(0);
     for (const removed of [
         "Next steps",
         "Pyracast checks the plant details and connects its data source.",
@@ -148,7 +148,9 @@ test("one plant request saves location and technical details before approval", a
     await page
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
-    await expect(page.getByText(/Panel capacity 130\u00a0MWp/)).toBeVisible();
+    await expect(
+        page.getByText(/Panel power \(DC\) 130\u00a0MWp/),
+    ).toBeVisible();
     await expect(page.getByText("Capacity and mounting guide")).toHaveCount(0);
     expect(writes).toBe(1);
 });
@@ -179,7 +181,7 @@ test("technical details validate, save and clear inverter capacity", async ({
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Upload production file" }).click();
@@ -188,7 +190,7 @@ test("technical details validate, save and clear inverter capacity", async ({
     await page
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
-    await page.getByRole("radio", { name: "On land, fixed" }).check();
+    await page.getByRole("radio", { name: "On the ground, fixed" }).check();
     const inverter = page.getByLabel("Inverter capacity (MW AC, optional)");
     await inverter.fill("4,2.5");
     await page.getByRole("button", { name: "Save technical details" }).click();
@@ -211,7 +213,7 @@ test("technical details validate, save and clear inverter capacity", async ({
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
     await expect(inverter).toHaveValue("4.25");
-    await page.getByRole("radio", { name: "On land, sun-tracking" }).check();
+    await page.getByRole("radio", { name: "On the ground, tracking" }).check();
     await inverter.fill("");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(2);
@@ -239,7 +241,7 @@ test("a day without plant configuration shows the empty forecast", async ({
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
         page.getByText("No forecast for this day.", { exact: true }),
@@ -314,7 +316,7 @@ test("an open plant forecast refreshes after new data arrives", async ({
     ).toBeVisible();
     available = true;
     await page.clock.fastForward(30_000);
-    await expect(page.locator(".stat strong")).toHaveText("7.00 MWh");
+    await expect(page.locator(".day-total strong")).toHaveText("7.00 MWh");
 });
 
 async function holdNavigation(page: Page, section: string) {
@@ -371,14 +373,16 @@ test("the displayed forecast keeps its date while another section loads", async 
     await button("Production").click();
     await production.requested;
     await button("Forecast").click();
-    await page.getByLabel("Forecast date").fill("2026-03-26");
+    await page.getByLabel("Day", { exact: true }).fill("2026-03-26");
     await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-26$/);
     await production.release();
     await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-26$/);
     await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-03-26");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-03-26",
+    );
     // No product event marks a discarded answer as handled, so a further change probes the base after it.
-    await page.getByLabel("Forecast date").fill("2026-03-25");
+    await page.getByLabel("Day", { exact: true }).fill("2026-03-25");
     await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-25$/);
     await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
 });
@@ -430,24 +434,31 @@ test("Back and Forward restore Actual production when Comparison was still loadi
     await expect(actual).toHaveAttribute("aria-current", "page");
 });
 
-test("a second day step taken while the first loads continues from the day being navigated to", async ({
-    page,
-}) => {
-    const button = await openPlant(page, "production/?date=2026-03-25");
-    const day = page.getByLabel("Day", { exact: true });
-    await expect(day).toHaveValue("2026-03-25");
-    const production = await holdNavigation(page, "production");
-    await button("Previous day").click();
-    await production.requested;
-    await button("Previous day").click();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-23$/);
-    await production.release();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-23$/);
-    await expect(day).toHaveValue("2026-03-23");
-    await button("Next day").click();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-24$/);
-    await expect(day).toHaveValue("2026-03-24");
-});
+for (const section of ["forecast", "production"])
+    test(`a second ${section} day step taken while the first loads continues from the day being navigated to`, async ({
+        page,
+    }) => {
+        const button = await openPlant(page, `${section}/?date=2026-03-25`);
+        const day = page.getByLabel("Day", { exact: true });
+        await expect(day).toHaveValue("2026-03-25");
+        const navigation = await holdNavigation(page, section);
+        await button("Previous day").click();
+        await navigation.requested;
+        await button("Previous day").click();
+        await expect(page).toHaveURL(
+            new RegExp(`/${section}/\\?date=2026-03-23$`),
+        );
+        await navigation.release();
+        await expect(page).toHaveURL(
+            new RegExp(`/${section}/\\?date=2026-03-23$`),
+        );
+        await expect(day).toHaveValue("2026-03-23");
+        await button("Next day").click();
+        await expect(page).toHaveURL(
+            new RegExp(`/${section}/\\?date=2026-03-24$`),
+        );
+        await expect(day).toHaveValue("2026-03-24");
+    });
 
 test("Back while section changes load leaves the restored section in charge of its controls", async ({
     page,
@@ -500,7 +511,7 @@ test("a superseded section change that fails loads its own section in full", asy
     );
     await button("Production").click();
     await requested;
-    await page.getByLabel("Forecast date").fill("2026-03-27");
+    await page.getByLabel("Day", { exact: true }).fill("2026-03-27");
     await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-27$/);
     await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
     fail();
@@ -621,7 +632,7 @@ test("forecast crops edge zeros, retains gaps and downloads the full day", async
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     const table = page.getByRole("table");
     await expect(table.getByRole("row")).toHaveCount(4);
@@ -682,7 +693,7 @@ test("all-zero forecasts keep known zero values visible", async ({ page }) => {
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
         page.getByRole("table").getByRole("cell", {
@@ -699,7 +710,7 @@ test("mock contract: saves cached forecast reminders without provider queries", 
     await mockApi(page);
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Forecast email" }).click();
@@ -809,12 +820,12 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
         fullPage: true,
     });
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await expect(page.getByText(/^Forecast made at /)).toBeVisible();
+    await expect(page.getByText(/^Prepared /)).toBeVisible();
     await expect(page.getByText(/synthetic fixture/)).toHaveCount(0);
     await expect(
         page.getByRole("cell", {
@@ -870,7 +881,7 @@ test("comparison hides the Excel download while a selected range is loading", as
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Comparison", exact: true }).click();
@@ -952,7 +963,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Comparison", exact: true }).click();
@@ -970,10 +981,10 @@ test("the forecast comparison shows its metrics, days not compared and the selec
         page
             .locator(".comparison-score")
             .filter({
-                hasText: "Hourly error (MWh)",
+                hasText: "Hourly error",
             })
             .first(),
-    ).toContainText(/Hourly error \(MWh\).*1\.50/s);
+    ).toContainText(/Hourly error.*1\.50\sMWh/s);
     await expect(
         page
             .locator("section")
@@ -1004,7 +1015,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     ).toBeVisible();
     await expect(
         page.getByRole("heading", {
-            name: "Days (MWh)",
+            name: "Average hourly error (MWh)",
             exact: true,
         }),
     ).toBeVisible();
@@ -1068,7 +1079,7 @@ test.describe("recycle bin restore in Europe/Istanbul", () => {
         });
         await page.goto("/app/");
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .click();
         await page
             .getByRole("button", { name: "Settings", exact: true })
@@ -1135,7 +1146,7 @@ test.describe("recycle bin restore in Europe/Istanbul", () => {
             .getByRole("button", { name: "Plants", exact: true })
             .click();
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .click();
         await expect(
             page.getByRole("heading", { name: plant.name, exact: true }),
@@ -1386,7 +1397,7 @@ test("a failed portfolio refresh keeps the plant cards until access is denied", 
               : route.fallback(),
     );
     await page.goto("/app/");
-    const card = page.getByRole("button", { name: /East array/ });
+    const card = page.getByRole("link", { name: /East array/ });
     await expect(card).toBeVisible();
     outcome = "busy";
     await page.clock.fastForward(30_000);

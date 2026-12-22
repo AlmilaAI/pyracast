@@ -25,7 +25,12 @@ from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, MorningOpportunity
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.hosted_weather.selection import summaries, summary
-from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.models import (
+    IncidentRevision,
+    OutageCandidate,
+    OutageCandidateKind,
+    OutageReviewStatus,
+)
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.capacity import capacity_rows, latest_capacity
@@ -174,6 +179,14 @@ class Scope:
                 ),
                 latest_cap_revision=Subquery(latest_cap.values("revision")[:1]),
                 newer_inc_id=Subquery(newer_inc.values("pk")[:1]),
+                newer_stop_answer=Exists(
+                    OutageCandidate.objects.filter(
+                        plant_id=self.plant_id,
+                        kind=OutageCandidateKind.FULL_STOP,
+                        review_status=OutageReviewStatus.REJECTED,
+                        reviewed_at__gt=lease.job.slot_at,
+                    )
+                ),
             ).get(pk=self.job_id)
             if owns(verified, lease.token, SlotStatus.RUNNING, now) and (
                 verified.withdrawn or verified.current_facts_id != lease.facts.pk
@@ -594,7 +607,8 @@ def _wake_forecast_updates_if_behind(
     behind_configuration = any(
         row.configuration_id != job.plant.current_configuration_id for row in live_rows
     )
-    if behind_cap or behind_inc or behind_configuration:
+    behind_answer = getattr(job, "newer_stop_answer", False)
+    if behind_cap or behind_inc or behind_configuration or behind_answer:
         Plant.objects.filter(pk=plant_id, forecast_updates_dirty_since__isnull=True).update(
             forecast_updates_dirty_since=now
         )

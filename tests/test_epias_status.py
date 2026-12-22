@@ -1,17 +1,13 @@
 from datetime import UTC, date, datetime, time, timedelta
-from typing import cast
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
-from django.core.exceptions import PermissionDenied
 
-from pyracast.accounts.authorization import Member, Platform, platform_accounts
+from pyracast.accounts.authorization import Member
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.metering.status import (
-    EpiasStatus,
     connection_reading_days,
-    get_epias_status,
     production_source,
 )
 from pyracast.plants.models import Plant
@@ -30,9 +26,6 @@ class Source:
         self.member = User.objects.get(pk=client.session["_auth_user_id"])
         self.plant = Plant.objects.get(pk=plant["id"])
         self.connection: EpiasConnection | None = None
-
-    def read(self) -> EpiasStatus:
-        return get_epias_status(self.plant.pk, access=Platform(platform_accounts().get()))
 
     def connect(self) -> EpiasConnection:
         assert PLANT.eic is not None
@@ -85,69 +78,6 @@ class Source:
                 complete=complete,
             )
         return job
-
-
-def status(payload: EpiasStatus) -> tuple[object, ...]:
-    return (
-        payload.state,
-        payload.health,
-        payload.complete_through.isoformat() if payload.complete_through else None,
-        payload.failed_days,
-        payload.disconnected_at,
-    )
-
-
-def test_a_workspace_member_cannot_read_detailed_meter_status() -> None:
-    source = Source()
-    source.connect()
-    with pytest.raises(PermissionDenied):
-        get_epias_status(source.plant.pk, access=cast(Platform, Member(source.member)))
-
-
-def test_a_plant_without_a_production_source_was_never_connected() -> None:
-    source = Source()
-
-    assert status(source.read()) == ("never_connected", None, None, 0, None)
-
-
-def test_a_connection_is_collecting_until_its_first_batch_ends_and_then_up_to_date() -> None:
-    source = Source()
-    source.connect()
-    assert status(source.read()) == ("connected", "collecting", None, 0, None)
-
-    source.job(date(2026, 11, 7), "succeeded", NIGHT_BEFORE, complete=True)
-    source.job(date(2026, 11, 8), "succeeded", NIGHT_BEFORE, complete=False)
-    newest = source.job(date(2026, 11, 9), "pending", LAST_NIGHT)
-    assert status(source.read()) == ("connected", "collecting", "2026-11-07", 0, None)
-
-    EpiasCollectionJob.objects.filter(pk=newest.pk).update(status="succeeded")
-    assert status(source.read()) == ("connected", "up_to_date", "2026-11-07", 0, None)
-
-
-def test_the_newest_batch_decides_between_waiting_and_attention() -> None:
-    source = Source()
-    source.connect()
-    source.job(date(2026, 11, 6), "failed", NIGHT_BEFORE)
-    waiting = source.job(date(2026, 11, 9), "awaiting_publication", LAST_NIGHT)
-    source.job(date(2026, 11, 8), "succeeded", LAST_NIGHT, complete=True)
-    assert status(source.read()) == ("connected", "waiting_for_publication", "2026-11-08", 0, None)
-
-    EpiasCollectionJob.objects.filter(pk=waiting.pk).update(status="failed")
-    source.job(date(2026, 11, 7), "failed", LAST_NIGHT)
-    assert status(source.read()) == ("connected", "needs_attention", "2026-11-08", 2, None)
-
-
-def test_a_disconnected_source_says_when_it_was_disconnected() -> None:
-    source = Source()
-    connection = source.connect()
-    source.job(date(2026, 11, 8), "succeeded", LAST_NIGHT, complete=True)
-    connection.enabled = False
-    connection.save(update_fields=("enabled", "updated_at"))
-
-    payload = source.read()
-
-    assert status(payload)[:4] == ("disconnected", None, "2026-11-08", 0)
-    assert payload.disconnected_at == connection.updated_at
 
 
 def test_a_connected_source_waits_for_a_current_configuration() -> None:

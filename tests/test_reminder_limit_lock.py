@@ -13,7 +13,7 @@ from pyracast.notifications import jobs
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
 from pyracast.notifications.operations import configure_reminders
-from pyracast.notifications.preparation import prepare_delivery
+from pyracast.notifications.preparation import ProductionDays, prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from tests.support.budgets import captured_statements
 from tests.support.domain import NOW
@@ -44,10 +44,12 @@ def test_a_delivery_in_preparation_holds_back_no_other_workspace(
     (delivery_id,) = enqueue_due(SLOT)
     preparing, release = Event(), Event()
 
-    def slow_preparation(delivery: NotificationDelivery, now: datetime) -> None:
+    def slow_preparation(
+        delivery: NotificationDelivery, now: datetime, production: ProductionDays
+    ) -> None:
         preparing.set()
         assert release.wait(10)
-        prepare_delivery(delivery, now)
+        prepare_delivery(delivery, now, production)
 
     monkeypatch.setattr(jobs, "prepare_delivery", slow_preparation)
 

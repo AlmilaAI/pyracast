@@ -40,18 +40,18 @@ async function openForecast(
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
-    return page.locator("section.panel .section-heading .fine");
+    return page.locator(
+        "section.panel :is(.section-heading, .day-totals) .fine",
+    );
 }
 
-test("a current forecast shows only its forecast time under the heading", async ({
-    page,
-}) => {
+test("a current forecast shows only when it was prepared", async ({ page }) => {
     const lines = await openForecast(page, { freshness: "fresh" });
     await expect(lines).toHaveText([
         "Saturday 14 November",
-        `Forecast made at ${shown}`,
+        `Prepared ${shown}`,
     ]);
     await expect(page.locator("section.panel .tag")).toHaveCount(0);
 });
@@ -65,7 +65,7 @@ test("a forecast whose newer data did not come shows a warning notice", async ({
     });
     await expect(lines).toHaveText([
         "Saturday 14 November",
-        `Forecast made at ${shown}`,
+        `Prepared ${shown}`,
     ]);
     await expect(page.locator("section.panel .notice.warning")).toHaveText([
         "No newer forecast could be made; the one shown is older.",

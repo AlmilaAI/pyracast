@@ -14,8 +14,6 @@ from pyracast.incidents.open_losses import (
     decode_optional_day,
 )
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts.assumed_state import AssumedState
-from pyracast.method_forecasts.issue_basis import ForecastBasis
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, FORECAST_INTERVAL_MINUTES
@@ -47,8 +45,6 @@ class ReportDay:
     quarter_intervals: tuple[ReportInterval, ...] = ()
     outage_status: str | None = None
     outage_unknown: bool = False
-    assumed_state: AssumedState | None = None
-    forecast_basis: ForecastBasis | None = None
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
     update_status: str = ""
     update_as_of: datetime | None = None
@@ -325,8 +321,6 @@ def _day(
     *,
     slot_at: str | None,
     outage_status: str | None,
-    state: dict[str, Any] | None,
-    basis: dict[str, Any] | None,
     report_interval: int,
     timezone: str,
     update_status: str = "",
@@ -342,22 +336,6 @@ def _day(
             timezone=timezone,
         ),
         slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
-        assumed_state=AssumedState(
-            **{**state, "since": date.fromisoformat(state["since"]) if state["since"] else None}
-        )
-        if state
-        else None,
-        forecast_basis=ForecastBasis(
-            **{
-                **basis,
-                **{
-                    key: date.fromisoformat(basis[key]) if basis[key] else None
-                    for key in ("history_from", "history_through")
-                },
-            }
-        )
-        if basis
-        else None,
         update_status=update_status,
         update_as_of=datetime.fromisoformat(update_as_of) if update_as_of else None,
     )
@@ -399,8 +377,6 @@ def present_report(
             cast(dict[str, object] | None, row["outage"]),
             slot_at=cast(str | None, row["slot_at"]),
             outage_status=cast(str | None, row.get("outage_status")),
-            state=cast(dict[str, Any] | None, row["assumed_state"]),
-            basis=cast(dict[str, Any] | None, row["forecast_basis"]),
             report_interval=report_interval,
             timezone=timezone,
             update_status=cast(str, row.get("update_status") or ""),

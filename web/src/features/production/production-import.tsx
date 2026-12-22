@@ -30,6 +30,7 @@ type Unit = NonNullable<Answers["unit"]>;
 type Column = {
     column: string;
     fits_capacity: boolean;
+    refusal_code?: "no_unit_fits" | "formula_column";
     non_empty?: number;
     samples?: string[];
     inferred_unit?: Unit;
@@ -103,6 +104,7 @@ type Review = {
         | "sun_check_skipped"
     )[];
     offset_minutes?: number;
+    offset_periods?: { first_day: string; last_day: string }[];
     file_basis?: Job["measurement_basis"];
     refusal_code?: string;
     interval_lengths?: number[];
@@ -139,6 +141,23 @@ function namedDays(
         days: first_days.map((day) => format.longDay(day)).join(", "),
         more: days - first_days.length,
     });
+}
+
+/** How far the file's times are from daylight, and in which months if not in all. */
+function timeShift(
+    { offset_minutes, offset_periods }: Review,
+    format: ReturnType<typeof useFormat>,
+) {
+    return {
+        minutes: Math.abs(offset_minutes ?? 0),
+        periods:
+            offset_periods
+                ?.map(
+                    ({ first_day, last_day }) =>
+                        `${format.longDay(first_day)} – ${format.longDay(last_day)}`,
+                )
+                .join(", ") ?? "none",
+    };
 }
 
 function ImportStatus({
@@ -194,6 +213,8 @@ function ImportStatus({
         case "refused": {
             const code = review.refusal_code;
             switch (code) {
+                case "no_times":
+                case "formula_column":
                 case "no_sensor_readings":
                 case "no_valid_rows":
                 case "no_unit_fits":
@@ -207,9 +228,7 @@ function ImportStatus({
                           })
                         : t(code);
                 case "sun_offset_exceeded":
-                    return t(code, {
-                        minutes: Math.abs(review.offset_minutes ?? 0),
-                    });
+                    return t(code, timeShift(review, format));
                 case "wrong_meter_basis":
                     return review.file_basis
                         ? t(code, {
@@ -351,6 +370,7 @@ function ReviewImport({
             </dl>
             <FoundSensors sensors={sensors} />
             {job.sensors_only && <div>{t("sensors.saved")}</div>}
+            {!!review.samples?.length && <h4>{t("samples")}</h4>}
             {review.samples?.map((sample) => (
                 <div key={sample.start} className="import-sample">
                     <span>
@@ -368,9 +388,7 @@ function ReviewImport({
                 key === "sun_offset_warning" ||
                 key === "timestamp_edge_sun_mismatch" ? (
                     <p className="notice" key={key}>
-                        {t(key, {
-                            minutes: Math.abs(review.offset_minutes ?? 0),
-                        })}
+                        {t(key, timeShift(review, format))}
                     </p>
                 ) : null,
             )}
@@ -428,7 +446,9 @@ function ReviewImport({
                         >
                             <option value="">—</option>
                             {columns.map((c) => (
-                                <option key={c.column}>{c.column}</option>
+                                <option key={c.column} value={c.column}>
+                                    {c.column}
+                                </option>
                             ))}
                         </select>
                     </label>
@@ -446,7 +466,9 @@ function ReviewImport({
                         >
                             <option value="">—</option>
                             {review.light_options?.map((option) => (
-                                <option key={option}>{option}</option>
+                                <option key={option} value={option}>
+                                    {option}
+                                </option>
                             ))}
                         </select>
                     </label>
@@ -457,8 +479,12 @@ function ReviewImport({
                         {column.samples?.join(" · ")}
                     </p>
                 )}
-                {impossible && <p role="alert">{t("no_unit_fits")}</p>}
-                {edge && column && (
+                {impossible && (
+                    <p role="alert">
+                        {t(column.refusal_code ?? "no_unit_fits")}
+                    </p>
+                )}
+                {edge && column && !impossible && (
                     <fieldset disabled={locked}>
                         <legend>{t("edge")}</legend>
                         {(["start", "end"] as const).map((key) => (
@@ -620,6 +646,7 @@ export function ProductionImport({
     footerAction,
     primaryUpload = false,
     historyLoading = false,
+    editing,
 }: {
     scope: PlantScope;
     current: boolean;
@@ -629,6 +656,7 @@ export function ProductionImport({
     footerAction?: ReactNode;
     primaryUpload?: boolean;
     historyLoading?: boolean;
+    editing: boolean;
 }) {
     const plant = useExportPlant();
     const t = useTranslations("ProductionImport");
@@ -643,6 +671,8 @@ export function ProductionImport({
     const { active, latest } = reading.data ?? {};
     const job = active ?? (String(latest?.id) === hidden ? null : latest);
     const reviewing = job?.status === "review";
+    // A value being typed stays in view, and so does the day for a reader who cannot answer the review.
+    const dayShown = !reviewing || editing || !write;
     const previous = useRef<number | null>(null);
     const changed = useEffectEvent(onChanged);
     const reload = useEffectEvent(() => reading.retry());
@@ -878,9 +908,7 @@ export function ProductionImport({
                     </div>
                 )
             )}
-            {(reviewing || running) && (
-                <div className="notice">{t("editWarning")}</div>
-            )}
+            {running && <div className="notice">{t("editWarning")}</div>}
             {showUpload && (
                 <>
                     <button
@@ -914,9 +942,9 @@ export function ProductionImport({
     return (
         <>
             {topActive && importBlock}
-            {summary}
+            {dayShown && summary}
             {!topActive && primaryUpload && importBlock}
-            {children}
+            {dayShown && children}
             {(footerAction || inFooter) && (
                 <div className="production-footer">
                     {footerAction}

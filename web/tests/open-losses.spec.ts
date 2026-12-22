@@ -5,6 +5,7 @@ import {
     publishedForecast,
 } from "./support/forecast-series";
 import { sessionAnswer } from "./support/session";
+import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -133,6 +134,7 @@ async function site(
         stopped: false,
         fullStop: false,
         missing: false,
+        zeroPrice: false,
         today: false,
         closed: false,
         endedFromProduction: false,
@@ -226,6 +228,17 @@ async function site(
                 proposal_unavailable_reason: data.limit
                     ? "pending_request_limit"
                     : null,
+                ...(data.zeroPrice && {
+                    zero_price_hours: {
+                        periods: [
+                            {
+                                starts_at: "2026-12-15T06:00:00Z",
+                                ends_at: "2026-12-15T09:00:00Z",
+                            },
+                        ],
+                        energy_mwh: 41.2,
+                    },
+                }),
             },
         });
     });
@@ -987,8 +1000,72 @@ test("forecast state follows the displayed figure, date and plant units", async 
     ).toHaveCount(0);
     await expect(group(page).getByRole("button")).toHaveCount(1);
     await page.goto(forecast + "?date=2026-12-13");
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-12-13");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-12-13",
+    );
     await expect(group(page)).toHaveCount(0);
+});
+
+test("tomorrow's hours come before the questions about past stops and losses", async ({
+    page,
+}) => {
+    const data = await site(page);
+    data.zeroPrice = true;
+    await page.route("**/plants/21/outage-candidates/", (route) =>
+        route.fulfill({
+            json: {
+                ...paged([
+                    {
+                        id: 3,
+                        revision: 1,
+                        kind: "full_stop",
+                        review_status: "pending",
+                        starts_at: "2026-12-13T07:00:00Z",
+                        ends_at: null,
+                        observed_through: "2026-12-13T11:00:00Z",
+                    },
+                ]),
+                data_status: "available",
+                evaluated_at: null,
+                processed_through: null,
+            },
+        }),
+    );
+    const tops = async (parts: Locator[]) => {
+        const found: number[] = [];
+        for (const part of parts) {
+            await expect(part).toBeVisible();
+            found.push((await part.boundingBox())!.y);
+        }
+        return found;
+    };
+    const zeroPrice = page
+        .locator(".notice.warning")
+        .filter({ hasText: "The price is zero tomorrow 09:00–12:00" });
+    const stop = page.getByText(/^No production since/);
+
+    await page.goto(forecast);
+    await expect(group(page)).toBeVisible();
+    const shown = await tops([
+        page.getByText("Tomorrow, Tuesday 15 December"),
+        page.locator(".day-total"),
+        zeroPrice,
+        page.getByRole("img", { name: "Hourly production (MWh)" }),
+        page.getByRole("table", { name: "Hourly values" }),
+        stop,
+        group(page),
+    ]);
+    expect(shown).toEqual(shown.toSorted((a, b) => a - b));
+
+    data.missing = true;
+    await page.reload();
+    await expect(group(page)).toBeVisible();
+    const missing = await tops([
+        page.getByText("No forecast for this day."),
+        stop,
+        group(page),
+    ]);
+    expect(missing).toEqual(missing.toSorted((a, b) => a - b));
 });
 
 test("the forecast stays visible while the open record loads or is refused", async ({
@@ -1000,7 +1077,7 @@ test("the forecast stays visible while the open record loads or is refused", asy
     await page.goto(forecast, { waitUntil: "domcontentloaded" });
     const line = page.getByText(englishLine);
     await expect(line).toBeVisible();
-    const stat = page.locator(".panel .stat").first();
+    const stat = page.locator(".day-total").first();
     const position = await stat.boundingBox();
     await expect(group(page)).toHaveCount(0);
     await expect(page.getByText("Loading section…")).toHaveCount(0);
@@ -1008,10 +1085,9 @@ test("the forecast stays visible while the open record loads or is refused", asy
     await expect(group(page)).toBeVisible();
     expect(await stat.boundingBox()).toEqual(position);
     const top = (await group(page).boundingBox())!.y;
-    expect(top).toBeGreaterThan(position!.y);
-    expect(top).toBeLessThan(
+    expect(top).toBeGreaterThan(
         (await page
-            .getByRole("img", { name: "Production through the day" })
+            .getByRole("table", { name: "Hourly values" })
             .boundingBox())!.y,
     );
     for (const status of [500, 403]) {
@@ -1382,7 +1458,7 @@ for (const screen of ["forecast", "outages"] as const) {
             await expect(error).toBeFocused();
             await expect(error).toHaveCount(1);
             const chart = page.getByRole("img", {
-                name: "Production through the day",
+                name: "Hourly production (MWh)",
             });
             const top = () =>
                 chart.evaluate((n) => n.getBoundingClientRect().top + scrollY);

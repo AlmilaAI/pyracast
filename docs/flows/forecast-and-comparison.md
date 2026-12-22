@@ -49,9 +49,9 @@
   differences) and leave scored sums; partial unknown-effect days compare normally, full stops report
   `full_outage`. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
   yesterday; multi-day ranges with no comparison and one reason (or only missing production) show one notice.
-- Without a plan (`plan_state="none"`), the error card shows only average error with unit and
-  `forecast_error_share` (scored error sum over measured production, 1 decimal; null at zero production). No
-  percentage appears with a plan.
+- Without a plan (`plan_state="none"`), the error card shows only average error and
+  `forecast_error_share` (scored error sum over measured production; null at zero production), never shown
+  with a plan.
 - With an official KGÜP link (`src/pyracast/metering/official_schedules.py`) and matching basis/code, Automatic
   and pre-15:30 times pair on non-outage daylight hours (`plan_state="paired"`), setting `lower_error` on shown
   rounded values (`src/pyracast/plants/plan_comparison.py`). Paired days set `plan_matches_forecast` when every
@@ -62,5 +62,7 @@
   columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
+- The day list shows the average error of each day's card; quarters sit inside their hours. Phones
+  (`< 1200 px`) open one day at a time; wider screens show both.
 - Company plans stay immutable; operator/lab reads keep their 12:00 cutoff in
   `src/pyracast/method_forecasts/as_issued_reads.py`.

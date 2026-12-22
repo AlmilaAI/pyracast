@@ -48,12 +48,12 @@ test("the console opens one visit and leave returns to the workspace", async ({
     await expect(
         page.getByRole("region", { name: "Support visit" }),
     ).toBeVisible();
-    await page.getByRole("button", { name: /Visit forecast plant/ }).click();
+    await page.getByRole("link", { name: /Visit forecast plant/ }).click();
     await expect(page).toHaveURL(/\/forecast\//);
-    await expect(page.getByLabel("Forecast date")).toHaveValue(
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
         process.env.BROWSER_DATE!,
     );
-    await expect(page.locator(".forecast-stats strong")).toHaveText(
+    await expect(page.locator(".day-total strong")).toHaveText(
         process.env.BROWSER_FORECAST_TOTAL!,
     );
     const status = page.waitForResponse(
@@ -101,7 +101,7 @@ test("the console opens one visit and leave returns to the workspace", async ({
     const strip = page.getByRole("region", { name: "Support visit" });
     const editing = strip.getByRole("switch", { name: "Editing" });
     await expect(editing).toHaveAttribute("aria-checked", "false");
-    await page.getByRole("button", { name: /Visit forecast plant/ }).click();
+    await page.getByRole("link", { name: /Visit forecast plant/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })

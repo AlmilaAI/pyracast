@@ -216,11 +216,11 @@ def test_altitude_discovery_filters_unavailable_and_unsuitable_runs_before_locki
     locks = [query["sql"] for query in advisory if "FOR UPDATE" in query["sql"]]
     assert len(locks) == 3
     assert all("NOWAIT" in sql for sql in locks)
-    waiting(joined=3)
+    waiting(joined=1)
     valid = run(17)
     seed_hosted_runs([valid], legacy=True)
     with CaptureQueriesContext(connection) as usable:
         selected = proposed_facts(plant, AS_OF.date(), as_of=AS_OF, mode=Mode.PAID)
-    _no_arrays(usable, reads=4)
+    _no_arrays(usable, reads=2)
     assert selected.source_run_id == valid.pk
     assert weather.requests == []

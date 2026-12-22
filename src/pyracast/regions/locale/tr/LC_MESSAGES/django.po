@@ -310,8 +310,8 @@ msgstr "Tamamlanmasına yaklaşık %(days)s gün kaldı"
 msgid "About %(duration)s left"
 msgstr "Yaklaşık %(duration)s kaldı"
 
-msgid "Above plant capacity"
-msgstr "Santral kapasitesinin üstünde"
+msgid "Above the plant's capacity"
+msgstr "Santralin kurulu gücünün üstünde"
 
 msgid "Accepted"
 msgstr "Kabul edildi"
@@ -523,6 +523,9 @@ msgstr "Başka bir santralin hesabı yapılıyor."
 
 msgid "Answer"
 msgstr "Yanıt"
+
+msgid "Answer about a stop taken back"
+msgstr "Duruş yanıtı geri alındı"
 
 msgid "Any status"
 msgstr "Tüm durumlar"
@@ -1332,8 +1335,8 @@ msgstr "Veri toplama"
 msgid "Data viewed"
 msgstr "Görüntülenen veriler"
 
-msgid "Date before plant capacity"
-msgstr "Santral kapasitesi öncesi tarih"
+msgid "Date before the capacity record"
+msgstr "Kurulu güç kaydından önceki tarih"
 
 msgid "Day"
 msgstr "Gün"
@@ -1912,6 +1915,9 @@ msgstr "Bir santral bulun ve açın."
 
 msgid "Find market units"
 msgstr "Piyasa birimlerini bul"
+
+msgid "Find the missing production readings"
+msgstr "Eksik üretim verisini bulun"
 
 msgid "Finished"
 msgstr "Tamamlandı"
@@ -3284,6 +3290,9 @@ msgstr ""
 "Bir veya daha fazla paylaşılan sayaç akışında çözülmemiş sağlayıcı hatası "
 "var."
 
+msgid "One value far above its neighbours"
+msgstr "Komşularından çok yüksek tek değer"
+
 msgid "Only Pyracast can do this."
 msgstr "Bunu yalnızca Pyracast yapabilir."
 
@@ -4621,6 +4630,9 @@ msgstr ""
 "Yalnızca boş kapasitede çalışır, ortak hava verisi toplamayı açmaz veya "
 "ilerletmez, çalışma alanı e-postalarını yalnızca platform yöneticilerine "
 "gönderir ve olağan toplamlardan ayrı tutulur."
+
+msgid "Same value repeated for hours"
+msgstr "Saatlerce tekrarlanan aynı değer"
 
 msgid ""
 "Satellite irradiance access is unavailable or blocked. Check the weather "
@@ -6503,6 +6515,9 @@ msgstr "Geri çekilen hava gözlemi"
 
 msgid "Without a verified mapping"
 msgstr "Doğrulanmış eşlemesi olmayan"
+
+msgid "Work is late"
+msgstr "İşler gecikti"
 
 msgid "Workers"
 msgstr "Arka plan işleri"

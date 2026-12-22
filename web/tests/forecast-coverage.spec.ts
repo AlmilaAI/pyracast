@@ -43,12 +43,12 @@ test("partial generation explains hidden missing hours", async ({ page }) => {
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(page.getByRole("main").getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await expect(page.locator("section.panel .stat")).toHaveCount(0);
+    await expect(page.locator("section.panel .day-total")).toHaveCount(0);
     await expect(
         page.getByRole("checkbox", { name: "Show full day" }),
     ).toHaveCount(0);
@@ -101,10 +101,10 @@ for (const width of [320, 390]) {
         );
         await page.goto("/app/");
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .click();
         await expect(
-            page.getByText("Forecast made at 11 Nov, 08:00", {
+            page.getByText("Prepared 11 Nov, 08:15", {
                 exact: true,
             }),
         ).toBeVisible();
@@ -149,7 +149,7 @@ test("the outage file writes both scenarios per interval without provenance", as
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     const downloadPromise = page.waitForEvent("download");
     await page
@@ -203,12 +203,12 @@ test("the forecast shows its figure without a production shortfall notice on a p
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
 
     await expect(
         page.getByRole("img", {
-            name: "Production through the day",
+            name: "Hourly production (MWh)",
             exact: true,
         }),
     ).toBeVisible();

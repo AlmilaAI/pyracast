@@ -1397,7 +1397,7 @@ async function stagedCorrection(page: Page) {
         });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Edit 08:00" }).click();
     const editor = page.locator(".production-row-editor");
@@ -1406,7 +1406,10 @@ async function stagedCorrection(page: Page) {
         .getByRole("button", { name: "Add to change request", exact: true })
         .click();
     await expect(
-        page.getByRole("region", { name: "Change request", exact: true }),
+        page.getByRole("region", {
+            name: "Correction not sent yet",
+            exact: true,
+        }),
     ).toBeVisible();
     return account;
 }

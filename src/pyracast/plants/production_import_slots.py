@@ -14,6 +14,7 @@ from pyracast.plants.production_import_reader import (
 )
 
 MINUTE = timedelta(minutes=1)
+QUARTER = 15 * MINUTE
 # Fewer steps in a day can be what is left of a finer day with gaps.
 SURE_STEPS = 3
 
@@ -38,9 +39,39 @@ def read_slots(
     table: Table, zone: ZoneInfo, first: int, last: int | None, edge: str
 ) -> list[Slot | str]:
     """The interval of each row, or the reason its time cannot be read."""
+    if table.holds_formulas(first) or (last is not None and table.holds_formulas(last)):
+        raise FileRefused("formula_column")
+    if not any(reads_as_time(record.text(first), zone) for record in table.rows):
+        raise FileRefused("no_times")
     if last is None:
         return _inferred_slots(table, zone, first, edge)
     return _written_slots(table, zone, first, last)
+
+
+def refuse_unsupported_steps(slots: Sequence[Slot], zone: ZoneInfo) -> None:
+    """Refuse days of 5, 10 or 20 minutes, which their quarter-hours alone would hide."""
+    days: dict[date, set[datetime]] = defaultdict(set)
+    for slot in slots:
+        days[slot.starts_at.astimezone(zone).date()].add(slot.stamp)
+    if refused := [day for day, stamps in days.items() if _keeps_unsupported_step(stamps)]:
+        raise FileRefused("unsupported_interval", refused)
+
+
+def _keeps_unsupported_step(stamps: set[datetime]) -> bool:
+    found = Counter(b - a for a, b in pairwise(sorted(stamps)))
+    if not found:
+        return False
+    usual = max(found, key=lambda step: (found[step], not step % QUARTER))
+    return bool(usual % QUARTER) and found[usual] >= SURE_STEPS
+
+
+def reads_as_time(text: str, zone: ZoneInfo) -> bool:
+    """Whether a cell names a time, even one that no single moment of the plant has."""
+    try:
+        timestamp(text, zone)
+    except RowRefusedError as exc:
+        return str(exc) in {"timezone_mismatch", "ambiguous_local_time"}
+    return True
 
 
 def _written_slots(table: Table, zone: ZoneInfo, first: int, last: int) -> list[Slot | str]:

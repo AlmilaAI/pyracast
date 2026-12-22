@@ -25,9 +25,10 @@ from pyracast.incidents.models import (
     StopDecision,
 )
 from pyracast.incidents.operations import create_incident, lock_incident_plant
+from pyracast.incidents.stop_decisions import stop_refused
 from pyracast.json_transforms import KeyTextTransform
 from pyracast.plants.models import Plant
-from pyracast.plants.stop_checks import on_seen_evidence
+from pyracast.plants.stop_checks import on_seen_evidence, request_stop_judgement
 
 if TYPE_CHECKING:
     from pyracast.plants.outage_signals import OutageSignal
@@ -480,4 +481,54 @@ def review_candidate(
             "revision",
         )
     )
+    if row.kind == OutageCandidateKind.FULL_STOP and isinstance(decision, RejectCandidate):
+        stop_refused(row)
+        request_stop_judgement(plant.pk, row.starts_at, row.reviewed_at)
+        _learn_again(plant.pk, row.reviewed_at)
     return row
+
+
+@transaction.atomic
+def take_back_refusal(
+    access: WorkspaceAccess,
+    tenant_id: int,
+    region_id: int,
+    plant_id: int,
+    *,
+    candidate_id: int,
+    expected_revision: int,
+) -> OutageCandidate:
+    """Ask about a full stop again after a person said that the plant was running."""
+    authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN)
+    plant = lock_incident_plant(tenant_id, region_id, plant_id)
+    row = (
+        available_candidates(plant)
+        .select_for_update()
+        .get(pk=candidate_id, kind=OutageCandidateKind.FULL_STOP)
+    )
+    if row.revision != expected_revision or row.review_status != OutageReviewStatus.REJECTED:
+        raise StaleCandidateError(row)
+    row.review_status = OutageReviewStatus.PENDING
+    row.decision_reason = ""
+    row.reviewed_at = row.reviewed_by = None
+    row.revision += 1
+    row.save(
+        update_fields=(
+            "decision_reason",
+            "review_status",
+            "reviewed_at",
+            "reviewed_by",
+            "revision",
+        )
+    )
+    now = timezone.now()
+    request_stop_judgement(plant.pk, row.starts_at, now)
+    _learn_again(plant.pk, now)
+    return row
+
+
+def _learn_again(plant_id: int, now: datetime) -> None:
+    """The forecasts that read the hours of an answered question are computed again."""
+    Plant.objects.filter(pk=plant_id).update(
+        forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", now)
+    )

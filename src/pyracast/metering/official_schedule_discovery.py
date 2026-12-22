@@ -1,18 +1,16 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import partial
 from uuid import UUID
 
 from django.db import transaction
 from django.db.models import Case, Exists, F, OuterRef, Q, QuerySet, Value, When
 from django.utils import timezone
-from dramatiq import Actor
 
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
-from pyracast.background.failures import BACK_OFF, log_failure, publish_after
+from pyracast.background.failures import BACK_OFF, log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import TIMEZONE, EpiasCredentialsError, EpiasError
@@ -24,7 +22,6 @@ from pyracast.metering.market_admission import (
     provider_cooldown,
     refused_call,
     request_scope,
-    reserve_ids,
 )
 from pyracast.metering.market_priority import (
     ExtraLiveDue,
@@ -39,7 +36,6 @@ from pyracast.metering.models import (
     OfficialScheduleMapping,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_knowledge import reconcile_official_schedule_availability
 from pyracast.metering.official_schedule_scheduler import removed_under, verified_by
 from pyracast.plants.models import active_plant
 from pyracast.regions.models import approved_at_current_revision
@@ -47,6 +43,7 @@ from pyracast.regions.models import approved_at_current_revision
 DISCOVERY_ACTOR = "discover_first_kgup"
 DISCOVERY_BATCH = 12
 DISCOVERY_RETRY = timedelta(hours=1)
+DISCOVERY_RETURN = timedelta(days=1)
 logger = logging.getLogger(__name__)
 
 
@@ -88,21 +85,30 @@ def enqueue_discovery(now: datetime) -> None:
         .filter(Q(connection_revision__isnull=True) | verified_by(OuterRef("pk")))
     )
     revoked = OfficialScheduleMapping.objects.filter(removed_under(OuterRef("pk")))
+    returning = Q(
+        status=EpiasJobStatus.FAILED,
+        last_error=OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
+        available_at__lte=now,
+    )
+    restartable = ScheduleDiscoveryJob.objects.filter(
+        Q(status=EpiasJobStatus.SUPERSEDED) | returning
+    )
     identifiers = (
         _revisions()
         .filter(
             Q(official_schedule_discovery__isnull=True)
-            | Q(official_schedule_discovery__status=EpiasJobStatus.SUPERSEDED)
+            | Q(official_schedule_discovery__in=restartable)
         )
         .filter(~Exists(existing), ~Exists(revoked))
         .order_by("pk")
         .values_list("pk", flat=True)[:DISCOVERY_BATCH]
     )
     revisions = list(identifiers)
-    rate_limited = Q(last_error=OfficialScheduleDiscoveryError.PROVIDER_FAILURE)
-    ScheduleDiscoveryJob.objects.filter(
-        connection_revision_id__in=revisions, status=EpiasJobStatus.SUPERSEDED
-    ).update(
+    rate_limited = Q(
+        status=EpiasJobStatus.SUPERSEDED,
+        last_error=OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
+    )
+    restartable.filter(connection_revision_id__in=revisions).update(
         status=EpiasJobStatus.PENDING,
         available_at=Case(When(rate_limited, then=F("available_at")), default=Value(now)),
         dispatched_at=None,
@@ -127,6 +133,12 @@ def _save_outcome(
     job.status = status
     job.last_error = reason
     job.save()
+
+
+def _fail(job: ScheduleDiscoveryJob, now: datetime, reason: OfficialScheduleDiscoveryError) -> None:
+    if reason == OfficialScheduleDiscoveryError.PROVIDER_FAILURE:
+        job.available_at = now + DISCOVERY_RETURN
+    _save_outcome(job, EpiasJobStatus.FAILED, reason)
 
 
 def _claim(
@@ -167,7 +179,7 @@ def _claim_private(job_id: int, now: datetime, token: UUID) -> DiscoveryLease | 
     elif active.filter(verified_by(revision.pk)).exists():
         _save_outcome(job, EpiasJobStatus.SUCCEEDED)
     elif PROVIDER_JOB.exhausted(job.attempts):
-        _save_outcome(job, EpiasJobStatus.FAILED, OfficialScheduleDiscoveryError.PROVIDER_FAILURE)
+        _fail(job, now, OfficialScheduleDiscoveryError.PROVIDER_FAILURE)
     else:
         take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
         job.lease_token = token
@@ -244,7 +256,7 @@ def _finish_private(
         )
         _save_outcome(job, EpiasJobStatus.PENDING, reason)
     else:
-        _save_outcome(job, EpiasJobStatus.FAILED, reason)
+        _fail(job, now, reason)
     return False
 
 
@@ -320,21 +332,6 @@ def actionable_discovery_jobs(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
         ~Exists(covered),
         connection_revision__in=_revisions(),
         connection_revision__connection__plant__region__tenant__is_internal=False,
-    )
-
-
-def _reserve(now: datetime) -> list[int]:
-    return reserve_ids(DISCOVERY_ACTOR, now)
-
-
-def dispatch_official_schedule_discovery(actor: Actor[[int], None], *, now: datetime) -> int:
-    reconcile_official_schedule_availability()
-    return publish_after(
-        partial(enqueue_discovery, now),
-        partial(_reserve, now),
-        actor,
-        logger=logger,
-        phase="official_schedule_discovery",
     )
 
 
