@@ -21,6 +21,10 @@ updates:
       # Pika 1.5 deprecates BlockingConnection, which Dramatiq calls; lift once a Dramatiq release no longer does.
       - dependency-name: pika
         versions: ['>=1.5']
+      # fido2 2.3 deprecates the default allauth builds its passkey server with; lift once an allauth release passes
+      # verify_top_origin.
+      - dependency-name: fido2
+        versions: ['>=2.3']
   - package-ecosystem: github-actions
     directory: /
     multi-ecosystem-group: dependencies
@@ -71,3 +75,6 @@ updates:
       # Upgrade with the OpenAPI generator when its TypeScript peer range permits it.
       - dependency-name: typescript
         versions: ['>=6']
+      # knip 6.53 and later lock a beta of @emnapi through oxc-resolver; lift once a knip release locks a stable one.
+      - dependency-name: knip
+        versions: ['>=6.53']
