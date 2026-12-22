@@ -376,7 +376,7 @@ def _replay(
     return previous
 
 
-def _refuse_overlap(plant: Plant, row: PlantIncident, field: str) -> None:
+def _refuse_overlap(plant: Plant, row: PlantIncident) -> None:
     """A plan and an observation may cover the same hours: neither is evidence of the other."""
     if row.effect not in WHOLE_PLANT_EFFECTS:
         return
@@ -389,7 +389,7 @@ def _refuse_overlap(plant: Plant, row: PlantIncident, field: str) -> None:
     if row.ends_at is not None:
         others = others.filter(starts_at__lt=row.ends_at)
     if others.filter(Q(ends_at__isnull=True) | Q(ends_at__gt=row.starts_at)).exists():
-        raise DomainError(ErrorCode.INCIDENT_OVERLAP, field=field)
+        raise DomainError(ErrorCode.INCIDENT_OVERLAP, field="starts_at")
 
 
 def prepare_incident(
@@ -400,6 +400,7 @@ def prepare_incident(
     expected_revision: int | None = None,
     values: dict[str, Any],
     lock: bool = True,
+    stated_at: datetime | None = None,
 ) -> PlantIncident:
     values = normalize_incident_values(values)
     previous_revision: int | None = None
@@ -444,17 +445,19 @@ def prepare_incident(
         previous_revision=previous_revision,
         previous_expected=previous_expected,
     )
-    same_period = (row.starts_at, row.ends_at) == (values["starts_at"], values["ends_at"])
     for name, value in values.items():
         setattr(row, name, value)
     row.planned = (
         row.effect == OutageEffect.PLANT_STOPPED
         and row.ends_at is not None
-        and (row.ends_at > now or (row.planned and same_period))
+        and (row.planned or row.ends_at > (stated_at or now))
     )
-    _refuse_overlap(plant, row, "starts_at")
+    _refuse_overlap(plant, row)
     _check_partial(plant, row)
     return row
+
+
+type ImpactCheck = Callable[[Plant, PlantIncident], None]
 
 
 def save_incident(
@@ -467,7 +470,8 @@ def save_incident(
     expected_revision: int | None = None,
     **values: Any,
 ) -> PlantIncident:
-    check_impact: Callable[[Plant, PlantIncident], None] | None = values.pop("check_impact", None)
+    check_impact: ImpactCheck | None = values.pop("check_impact", None)
+    stated_at: datetime | None = values.pop("stated_at", None)
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
@@ -477,10 +481,28 @@ def save_incident(
             incident_id=incident_id,
             expected_revision=expected_revision,
             values=values,
+            stated_at=stated_at,
         )
         if check_impact is not None:
             check_impact(plant, row)
         return _write(plant, row, actor)
+
+
+def _create(
+    actor: User,
+    plant: Plant,
+    key: UUID | None,
+    values: dict[str, Any],
+    check_impact: ImpactCheck | None,
+) -> PlantIncident:
+    previous = _replay(actor, plant, key, values)
+    if previous is not None:
+        return previous
+    row = prepare_incident(actor, plant, values=values)
+    row.idempotency_key = key
+    if check_impact is not None:
+        check_impact(plant, row)
+    return _write(plant, row, actor)
 
 
 def create_incident(
@@ -490,20 +512,13 @@ def create_incident(
     plant_id: int,
     *,
     idempotency_key: UUID | None = None,
-    check_impact: Callable[[Plant, PlantIncident], None] | None = None,
+    check_impact: ImpactCheck | None = None,
     **values: Any,
 ) -> PlantIncident:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
-        previous = _replay(actor, plant, idempotency_key, values)
-        if previous is not None:
-            return previous
-        row = prepare_incident(actor, plant, values=values)
-        row.idempotency_key = idempotency_key
-        if check_impact is not None:
-            check_impact(plant, row)
-        return _write(plant, row, actor)
+        return _create(actor, plant, idempotency_key, values, check_impact)
 
 
 def create_incidents(
@@ -514,33 +529,28 @@ def create_incidents(
     *,
     periods: Sequence[tuple[datetime, datetime | None]],
     idempotency_key: UUID | None = None,
-    check_impact: Callable[[Plant, PlantIncident], None] | None = None,
+    check_impact: ImpactCheck | None = None,
     **values: Any,
 ) -> list[PlantIncident]:
     """One record per period, all or none; a repeated key answers with the same records."""
     with transaction.atomic():
-        if (
-            idempotency_key is not None
-            and PlantIncident.objects.filter(
-                plant_id=plant_id,
-                plant__region__tenant_id=tenant_id,
-                idempotency_key=_period_key(idempotency_key, len(periods)),
-            ).exists()
-        ):
+        actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
+        plant = lock_incident_plant(tenant_id, region_id, plant_id)
+        keys = [_period_key(idempotency_key, index) for index in range(len(periods) + 1)]
+        recorded = PlantIncident.objects.filter(
+            plant=plant, created_by=actor, idempotency_key__in=keys
+        ).count()
+        if recorded not in (0, len(periods)):
             raise ConflictError(ErrorCode.IDEMPOTENCY_KEY_REUSED)
         return [
-            create_incident(
-                access,
-                tenant_id,
-                region_id,
-                plant_id,
-                idempotency_key=_period_key(idempotency_key, index),
-                check_impact=check_impact,
-                **values,
-                starts_at=starts_at,
-                ends_at=ends_at,
+            _create(
+                actor,
+                plant,
+                key,
+                {**values, "starts_at": starts_at, "ends_at": ends_at},
+                check_impact,
             )
-            for index, (starts_at, ends_at) in enumerate(periods)
+            for key, (starts_at, ends_at) in zip(keys, periods, strict=False)
         ]
 
 
@@ -578,8 +588,7 @@ def prepare_incident_finish(
         _validate_end(row.starts_at, ends_at)
         if ends_at > now:
             raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
-        row.ends_at, row.planned = ends_at, False
-        _refuse_overlap(plant, row, "ends_at")
+        row.ends_at = ends_at
         _check_partial(plant, row)
     row.expected_return_on = None
     row.revision += 1
@@ -597,7 +606,7 @@ def finish_incident(
     expected_revision: int,
     ends_at: datetime | None = None,
     cancel: bool = False,
-    check_impact: Callable[[Plant, PlantIncident], None] | None = None,
+    check_impact: ImpactCheck | None = None,
 ) -> PlantIncident:
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
