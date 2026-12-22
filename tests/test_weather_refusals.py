@@ -56,6 +56,11 @@ from tests.support.workspace_isolation import database_fingerprint, rows_as_json
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
+def written_forms(moment: datetime) -> tuple[str, str]:
+    # A bare clock time also matches rows the real clock stamps, such as the applied migrations.
+    return moment.strftime("%Y-%m-%dT%H:%M:%S"), moment.strftime("%Y-%m-%d %H:%M:%S")
+
+
 @pytest.mark.parametrize("kind", ["single_run", "fixed_24h"])
 def test_a_refused_diagnostic_only_stops_diagnostics_on_that_endpoint(
     morning: Morning, kind: str
@@ -153,7 +158,7 @@ def test_gate_w_satellite_429_keeps_spending_without_the_expired_scan_time(
     assert receipt.http_status == 429
     assert all(getattr(receipt, field) is None for field in RECEIPT_TIMES)
     retained = str(rows_as_json(frozenset(database_fingerprint())))
-    for marker in ("39.123456", "35.654321", str(scan.time()), str(deadline.time())):
+    for marker in ("39.123456", "35.654321", *written_forms(scan), *written_forms(deadline)):
         assert marker not in retained
         assert marker not in caplog.text
     assert WeatherService.objects.get(mode="paid").rate_limited_until is None
@@ -282,6 +287,6 @@ def test_gate_w_satellite_backfill_minimizes_receipt_and_incident_across_erasure
     assert receipt.http_status == status_code
     assert all(getattr(receipt, field) is None for field in RECEIPT_TIMES)
     retained = str(rows_as_json(frozenset(database_fingerprint())))
-    for marker in ("39.246813", "35.135791", str(scan_time.time()), str(deadline.time())):
+    for marker in ("39.246813", "35.135791", *written_forms(scan_time), *written_forms(deadline)):
         assert marker not in retained
         assert marker not in caplog.text
