@@ -3167,7 +3167,9 @@ def _market_answer(
         )
         return httpx.Response(200, json={"items": units}), "directory"
     if endpoint == "uevcb-list-by-power-plant-id":
-        return httpx.Response(200, json={"items": []}), "directory"
+        # No organization lists this unit, so a link search ends unmatched.
+        unlinked = {"id": 788, "eic": "40W000000000788C", "name": "Solar 788"}
+        return httpx.Response(200, json={"items": [unlinked]}), "directory"
     if endpoint == "organization-list":
         return (
             httpx.Response(200, json={"items": [{"organizationId": 17}, {"organizationId": 31}]}),
