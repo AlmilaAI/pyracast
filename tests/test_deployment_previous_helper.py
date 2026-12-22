@@ -28,12 +28,6 @@ DEPLOY = ROOT / "deploy"
 # A released helper that serves beside a newer installer; the hosted Python job fetches this one
 # revision.
 RELEASED_MAIN = "c6d7f69b8148880c71afe63e0102724ceca50ca6"
-# The drain order of a helper from before the gateway showed the maintenance notice.
-GATEWAY_STOP_ORDER = (
-    ("660", ("dispatcher",)),
-    ("660", ("worker", "notifications")),
-    ("100", ("gateway", "api", "web")),
-)
 HELPER_FILES = (
     "__init__.py",
     "reset_database.py",
@@ -155,54 +149,18 @@ def function_body(name: str) -> str:
     return script[start : script.index("\n}\n", start) + 1]
 
 
-def stop_path() -> str:
-    return function_body("stop_application")
-
-
-def stopped(lines: str) -> set[str]:
-    return {
+def left_running() -> set[str]:
+    """The services the installer's stop path leaves up after a failure in the maintenance."""
+    stopped = {
         service
         for match in re.finditer(
-            r'"\$\{compose\[@\]\}" stop -t \d+ ([a-z ]+) \|\| stopped=0', lines
+            r'"\$\{compose\[@\]\}" stop -t \d+ ([a-z ]+) \|\| stopped=0',
+            function_body("stop_application"),
         )
         for service in match[1].split()
     }
-
-
-def long_running_services() -> set[str]:
     services = yaml.safe_load((DEPLOY / "compose.yaml").read_text(encoding="utf-8"))["services"]
-    return {name for name, service in services.items() if "profiles" not in service}
-
-
-def left_running() -> dict[str, set[str]]:
-    body = stop_path()
-    branch = body.index("if (( notice == 1 )); then")
-    otherwise = body.index("else", branch)
-    end = body.index("fi\n", otherwise)
-    common = stopped(body[:branch])
-    return {
-        "notice": long_running_services() - common - stopped(body[branch:otherwise]),
-        "stopped": long_running_services() - common - stopped(body[otherwise:end]),
-    }
-
-
-def gateway_application() -> frozenset[str]:
-    return frozenset(service for _, group in GATEWAY_STOP_ORDER for service in group)
-
-
-def notice_check() -> str:
-    match = re.search(r"python3 -I -c '([^']+)' /opt/pyracast/current", installer())
-    assert match is not None
-    return match[1]
-
-
-def helper_keeps_notice(release: Path) -> bool:
-    result = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", "-c", notice_check(), str(release)],
-        capture_output=True,
-        check=False,
-    )
-    return result.returncode == 0
+    return {name for name, service in services.items() if "profiles" not in service} - stopped
 
 
 def helper_sources(commit: str) -> dict[str, str] | None:
@@ -355,7 +313,6 @@ def maintenance_after(state: Path, scenario: str) -> tuple[Maintenance, str | No
 
 
 def run_helper(root: Path, state: Path, arguments: str) -> subprocess.CompletedProcess[str]:
-    running = left_running()["notice" if helper_keeps_notice(root) else "stopped"]
     return subprocess.run(  # noqa: S603
         [
             sys.executable,
@@ -364,7 +321,7 @@ def run_helper(root: Path, state: Path, arguments: str) -> subprocess.CompletedP
             MODEL,
             str(root),
             str(state),
-            json.dumps(sorted(running)),
+            json.dumps(sorted(left_running())),
             str(state / "host.json"),
             *arguments.split(),
         ],
@@ -395,40 +352,11 @@ def broker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeCommands:
     return commands
 
 
-def test_the_stop_path_keeps_the_notice_only_for_a_helper_that_runs_beside_it() -> None:
+def test_a_failed_release_leaves_the_notice_and_no_application_service_up() -> None:
     running = left_running()
 
-    assert {"gateway", "maintenance"} <= running["notice"]
-    assert running["notice"] & reset_database.APPLICATION_SERVICES == set()
-    assert running["stopped"] == {"postgres", "rabbitmq"}
-    assert running["notice"] & gateway_application() == {"gateway"}
-    assert running["stopped"] & gateway_application() == set()
-
-
-def test_the_stop_path_asks_the_helper_before_it_chooses_the_gateway_state() -> None:
-    cleanup = function_body("cleanup")
-
-    assert "if [[ -z $previous ]] || helper_keeps_notice; then notice=1; fi" in cleanup
-    assert cleanup.index("notice=1; fi") < cleanup.index("      stop_application\n")
-    assert "if (( notice == 1 )); then" in stop_path()
-
-
-def test_the_installer_asks_the_previous_helper_whether_the_notice_may_stay(
-    tmp_path: Path,
-) -> None:
-    current = tmp_path / "current"
-    shutil.copytree(DEPLOY, current / "deploy", ignore=shutil.ignore_patterns("__pycache__"))
-    legacy = tmp_path / "legacy" / "deploy"
-    legacy.mkdir(parents=True)
-    (legacy / "reset_database.py").write_text(
-        f"STOP_ORDER = {GATEWAY_STOP_ORDER!r}\n"
-        "APPLICATION_SERVICES = frozenset(s for _, group in STOP_ORDER for s in group)\n",
-        encoding="utf-8",
-    )
-
-    assert helper_keeps_notice(current)
-    assert not helper_keeps_notice(legacy.parent)
-    assert not helper_keeps_notice(tmp_path / "missing")
+    assert running == {"gateway", "maintenance", *reset_database.SUPPORT_SERVICES}
+    assert running & reset_database.APPLICATION_SERVICES == set()
 
 
 @pytest.mark.parametrize("helper", ["current", "released"])

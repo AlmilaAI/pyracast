@@ -1,6 +1,5 @@
 import logging
 import time
-from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
@@ -465,8 +464,6 @@ def forecast_update_summary(now: datetime) -> dict[str, Any]:
         plant__region__tenant__is_internal=False,
     )
     open_states = states.filter(status__in=_OPEN_STATUSES)
-    failed_states = states.filter(status=ForecastUpdateStatus.FAILED)
-    refused_states = states.filter(status=ForecastUpdateStatus.REFUSED)
 
     has_live = MethodIssue.objects.filter(
         plant_id=OuterRef("pk"),
@@ -484,11 +481,9 @@ def forecast_update_summary(now: datetime) -> dict[str, Any]:
     )
 
     due_count = open_states.count()
-    forward_due_count = open_states.filter(lane=ForecastUpdateLane.FORWARD).count()
-    background_due_count = open_states.filter(lane=ForecastUpdateLane.BACKGROUND).count()
     dirty_plants_count = dirty_plants.count()
-    failed_count = failed_states.count()
-    refused_count = refused_states.count()
+    failed_count = states.filter(status=ForecastUpdateStatus.FAILED).count()
+    refused_count = states.filter(status=ForecastUpdateStatus.REFUSED).count()
 
     oldest_state = open_states.select_related("plant__region__tenant").order_by("due_since").first()
     oldest_dirty_plant = (
@@ -523,22 +518,6 @@ def forecast_update_summary(now: datetime) -> dict[str, Any]:
             "lane": "sweep",
         }
 
-    failed_counter = Counter(
-        reason or "unknown" for reason in failed_states.values_list("last_error", flat=True)
-    )
-    refused_counter: Counter[str] = Counter()
-    for state in refused_states.only("plant_id", "target_call_fingerprint", "last_error"):
-        reason = (
-            MethodIssueRefusal.objects.filter(
-                plant_id=state.plant_id,
-                call_fingerprint=state.target_call_fingerprint,
-            )
-            .order_by("-recorded_at", "-pk")
-            .values_list("reason", flat=True)
-            .first()
-        )
-        refused_counter[reason or state.last_error or "unknown"] += 1
-
     recent_issues = [
         {
             "plant_id": row.plant_id,
@@ -558,19 +537,9 @@ def forecast_update_summary(now: datetime) -> dict[str, Any]:
 
     return {
         "due_count": due_count,
-        "forward_due_count": forward_due_count,
-        "background_due_count": background_due_count,
         "dirty_plants_count": dirty_plants_count,
         "failed_count": failed_count,
         "refused_count": refused_count,
-        "oldest_due_at": oldest_due["at"] if oldest_due is not None else None,
         "oldest_due": oldest_due,
-        "failed_reasons": [
-            {"reason": reason, "count": count} for reason, count in failed_counter.most_common()
-        ],
-        "refused_reasons": [
-            {"reason": reason, "count": count} for reason, count in refused_counter.most_common()
-        ],
         "recent_issues": recent_issues,
-        "overdue_regions": len(overdue_forecast_update_region_ids(now)),
     }

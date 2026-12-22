@@ -182,7 +182,7 @@ def test_kgup_dispatch_failure_preserves_production_publications(
     with pytest.raises(ItemsFailedError) as failed:
         metering()
     assert (failed.value.count, failed.value.published) == (2, 1)
-    nightly.assert_called_once_with(now=NOW)
+    nightly.assert_called_once_with(now=NOW, turn=None)
     discovery.assert_called_once_with(NOW)
 
 

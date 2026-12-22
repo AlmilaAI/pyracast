@@ -27,7 +27,7 @@ from pyracast.regions.models import (
 )
 from pyracast.update_clock import QUALIFIED_ZONES
 
-from .background_admission import quiet_for_planning
+from .background_admission import QuietCheck, quiet_for_planning
 from .weather_extension_budget import ordinary_commitments
 from .weather_history_eligibility import HistorySite, history_site
 from .weather_history_state import PointFields, active_feeds, lock_history_plant
@@ -147,7 +147,9 @@ def admit_plant(plant: Plant, now: datetime, *, nowait: bool = False) -> None:
         admit_extension_spans(result.point, result.spans, now, nowait=nowait)
 
 
-def discover_weather_extensions(now: datetime) -> None:
+def discover_weather_extensions(
+    now: datetime, *, is_quiet: QuietCheck = quiet_for_planning
+) -> None:
     feed = active_feeds().filter(
         latitude=coordinate_decimal_sql(OuterRef("region__latitude")),
         longitude=coordinate_decimal_sql(OuterRef("region__longitude")),
@@ -181,16 +183,18 @@ def discover_weather_extensions(now: datetime) -> None:
     batch = list(candidates.filter(pk__gt=last)[:BATCH])
     if last and len(batch) < BATCH:
         batch.extend(candidates.filter(pk__lte=last)[: BATCH - len(batch)])
+    if (
+        not batch
+        or ordinary_commitments(
+            None, max(now, timezone.now()), WeatherHistorySettings.objects.get(pk=1)
+        ).ready
+    ):
+        return
 
     def ready() -> Iterator[tuple[int, int, int, datetime]]:
         for pk, tenant, region in batch:
             sampled = max(now, timezone.now())
-            if (
-                not quiet_for_planning(sampled)
-                or ordinary_commitments(
-                    None, sampled, WeatherHistorySettings.objects.get(pk=1)
-                ).ready
-            ):
+            if not is_quiet(sampled):
                 break
             yield pk, tenant, region, sampled
             WeatherDiscoveryCursor.objects.update_or_create(pk=1, defaults={"last_key": pk})

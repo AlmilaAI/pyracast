@@ -2,16 +2,21 @@ import logging
 import re
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 from django.core.management import CommandError, call_command
 from django.db import OperationalError
 from django.db.models import Q
+from django.utils import timezone
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.failures import ItemsFailedError, PhaseOutcome
 from pyracast.forecasts import runtime, scheduler
 from pyracast.forecasts.scheduler import CollectionSchedulingError
+from pyracast.metering import scheduler as meter_scheduler
+from pyracast.metering.models import EpiasSourceKind, MeterCollection
 from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration import dispatcher as command
 from pyracast.retention import Retention
@@ -140,6 +145,40 @@ def test_dispatch_loop_recovers_after_a_failed_cycle(
     assert cycles == ["finished", "finished"]
     assert collection.call_count == 2
     broker.close.assert_called_once()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_every_meter_feed_is_swept_at_once_after_a_start_and_then_within_ten_cycles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    feeds = {
+        MeterCollection.objects.create(
+            source_kind=EpiasSourceKind.REALTIME_GENERATION,
+            eic=f"40W{number:012d}A",
+            provider_plant_id=number,
+            opened_at=NOW,
+        ).pk
+        for number in range(1, 13)
+    }
+    cycles: list[set[int]] = []
+    stop_file = tmp_path / "stop"
+
+    def metering_only(*args: Any, **turn: Any) -> list[command.Phase]:
+        cycles.append(set())
+        if len(cycles) == 21:
+            stop_file.touch()
+        return [phase for phase in phases(*args, **turn) if phase[0] == "metering"]
+
+    phases = command.phases
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    monkeypatch.setattr(command, "make_broker", StubBroker)
+    monkeypatch.setattr(command, "phases", metering_only)
+    monkeypatch.setattr(meter_scheduler, "reconcile_projections", lambda pk, _: cycles[-1].add(pk))
+    call_command("dispatch", loop=True, poll_seconds=0.001, stop_file=stop_file)
+
+    assert cycles[0] == feeds
+    assert all(set().union(*cycles[first : first + 10]) == feeds for first in range(1, 12))
+    assert max(map(len, cycles[1:])) == 2
 
 
 def mock_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
