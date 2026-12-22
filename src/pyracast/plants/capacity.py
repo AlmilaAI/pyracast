@@ -16,7 +16,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.authorization import Platform, WorkspaceAccess
-from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.method import OPEN_BLEND_V2_MOUNT, OPEN_BLEND_V2_TRACKER
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
@@ -466,6 +466,8 @@ def check_rows(
         raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field=day_field)
     if ordered[0].first_day < production_start:
         raise DomainError(ErrorCode.INVALID_REQUEST, BEFORE_PRODUCTION, field=day_field)
+    if ordered[-1].first_day == date.max:
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field=day_field)
     for row in ordered:
         export_limit = row.export_limit_mw
         if export_limit is not None and (

@@ -219,7 +219,7 @@ def check_partial_outage(
 ) -> None:
     """The record's own rules: whole plant hours from the first capacity row, a panel total below
     the panels of its first day, and stations named within one station count."""
-    for field, moment in (("starts_at", outage.starts_at), ("ends_at", outage.ends_at)):
+    for field, moment in (("starts_at", outage.starts_at), ("ends_at", outage.back_at)):
         if moment is not None and not is_whole_plant_hour(moment, zone):
             raise _refuse(WHOLE_HOUR, field)
     first = local_day(outage.starts_at, zone)

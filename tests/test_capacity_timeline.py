@@ -1,5 +1,7 @@
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -73,6 +75,22 @@ def test_a_repeated_clock_hour_is_two_hours_of_the_timeline() -> None:
     assert timeline.at(second_two_oclock).capacity.dc_mw == 108
 
 
+def test_a_loss_between_the_two_passes_of_a_clock_hour_keeps_both_ends() -> None:
+    berlin = ZoneInfo("Europe/Berlin")
+    first = datetime(2026, 10, 25, 2, tzinfo=berlin)
+    timeline = capacity_timeline(
+        (SITE,), [stations(first, first.replace(fold=1), 1)], "Europe/Berlin"
+    )
+    passes = [first.astimezone(UTC) + hour * HOUR for hour in (-1, 0, 1)]
+    assert [timeline.at(moment).capacity.dc_mw for moment in passes] == [120, 108, 120]
+
+
+def test_a_capacity_row_near_the_last_date_is_read_by_whole_days() -> None:
+    far = Row(2, date.max - DAY, 100, 150, 10)
+    facts = capacity_in_service((SITE, far), [], ZONE)
+    assert [fact.first_day for fact in facts] == [FIRST, far.first_day]
+
+
 def test_whole_plant_outages_mark_their_hours_and_keep_the_panels() -> None:
     timeline = capacity_timeline(
         (SITE,), [stations(at(0), None, 1)], ZONE, [(at(9.5), at(11)), (at(20), None)]
@@ -107,6 +125,11 @@ def test_an_inferred_return_belongs_only_to_the_systems_own_record() -> None:
     assert by_hour([inferred], [14, 15]) == [108, 120]
     with pytest.raises(ValueError, match="system's own record"):
         PartialOutage(at(0), None, frozenset({3}), None, inferred_return_at=at(15))
+    with pytest.raises(ValueError, match="after the start"):
+        replace(inferred, inferred_return_at=at(0))
+    with pytest.raises(DomainError) as refused:
+        check_partial_outages((SITE,), replace(inferred, inferred_return_at=at(15.5)), (), ZONE)
+    assert refused.value.field == "ends_at"
 
 
 RECOUNTED = (SITE, Row(2, MONDAY, 100, 120, 9))

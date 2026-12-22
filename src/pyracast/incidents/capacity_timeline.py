@@ -1,7 +1,7 @@
 from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from math import isfinite
 
 from pyracast.irradiance import local_day_bounds
@@ -29,8 +29,12 @@ class PartialOutage:
     inferred_return_at: datetime | None = None
 
     def __post_init__(self) -> None:
-        if self.inferred_return_at is not None and not self.recorded_by_system:
+        if self.inferred_return_at is None:
+            return
+        if not self.recorded_by_system:
             raise ValueError("Only the system's own record may carry an inferred return.")
+        if self.inferred_return_at.astimezone(UTC) <= self.starts_at.astimezone(UTC):
+            raise ValueError("An inferred return comes after the start of the outage.")
 
     @property
     def back_at(self) -> datetime | None:
@@ -110,7 +114,12 @@ class CapacityTimeline:
     def change_days(self) -> list[date]:
         """A change after midnight reaches the readers of whole days on the next day."""
         days = {period.capacity.day for period in self.periods}
-        return sorted(days | {day + DAY for day in days})
+        after_midnight = {
+            period.capacity.day
+            for period in self.periods
+            if period.starts_at > local_day_bounds(period.capacity.day, self.zone)[0]
+        }
+        return sorted(days | {day + DAY for day in after_midnight})
 
 
 def capacity_timeline(
@@ -123,7 +132,13 @@ def capacity_timeline(
     losses, outages = tuple(losses), tuple(whole_plant_outages)
     row_starts = [local_day_bounds(row.first_day, zone)[0] for row in rows]
     spans = [*((loss.starts_at, loss.back_at) for loss in losses), *outages]
-    edges = {edge for span in spans for edge in span if edge is not None and edge > row_starts[0]}
+    # In UTC the two passes of a repeated clock hour stay two edges.
+    edges = {
+        edge.astimezone(UTC)
+        for span in spans
+        for edge in span
+        if edge is not None and edge > row_starts[0]
+    }
     return CapacityTimeline(
         zone,
         tuple(
