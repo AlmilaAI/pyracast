@@ -9402,6 +9402,10 @@
                         ],
                         "nullable": true
                     },
+                    "provisional_record_days": {
+                        "type": "integer",
+                        "nullable": true
+                    },
                     "updated_at": {
                         "type": "string",
                         "format": "date-time",
@@ -11778,6 +11782,10 @@
                     "provisional_production": {
                         "$ref": "#/components/schemas/ProvisionalProductionEnum"
                     },
+                    "provisional_record_days": {
+                        "type": "integer",
+                        "nullable": true
+                    },
                     "plan_state": {
                         "$ref": "#/components/schemas/PlanComparisonStateEnum"
                     },
@@ -11849,6 +11857,7 @@
                     "plan_matches_forecast",
                     "plan_state",
                     "provisional_production",
+                    "provisional_record_days",
                     "reason"
                 ]
             },
@@ -12397,6 +12406,10 @@
                                 "$ref": "#/components/schemas/AssumedStateOutput"
                             }
                         ],
+                        "nullable": true
+                    },
+                    "provisional_record_days": {
+                        "type": "integer",
                         "nullable": true
                     },
                     "forecast_update": {

@@ -21,6 +21,7 @@ from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.trash import trash_region
 from tests.support.domain import System
 from tests.support.incident_calibration import incident
+from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, issue, prepared_message
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
@@ -65,6 +66,18 @@ def test_an_equal_name_in_another_workspace_leaves_the_entire_message_unchanged(
     together = prepared_message(delivery.pk)
     assert together == alone
     _assert_mail_names(alone, plant="Electrical plant", subject="Electrical plant")
+
+
+def test_the_record_behind_a_settled_forecast_leaves_the_entire_message_unchanged(
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
+    stable_workbook: None,
+) -> None:
+    _system, _plant, delivery, facts = method_email
+    row = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    before = prepared_message(delivery.pk)
+    stored_again(row, version="open-blend-v5", diagnostics={"method": {"record_days": 20}})
+    assert prepared_message(delivery.pk) == before
+    assert json.loads(before)["attachment_base64"]
 
 
 def test_a_binned_plant_cannot_make_an_active_name_ambiguous(

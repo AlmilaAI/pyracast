@@ -1209,12 +1209,14 @@ class ForecastSeries(models.TextChoices):
     OPEN_BLEND_V2 = "open-blend-v2", "Open Blend v2"
     OPEN_BLEND_V3 = "open-blend-v3", "Open Blend v3"
     OPEN_BLEND_V4 = "open-blend-v4", "Open Blend v4"
+    OPEN_BLEND_V5 = "open-blend-v5", "Open Blend v5"
 
 
 METHOD_SERIES = (
     ForecastSeries.OPEN_BLEND_V2,
     ForecastSeries.OPEN_BLEND_V3,
     ForecastSeries.OPEN_BLEND_V4,
+    ForecastSeries.OPEN_BLEND_V5,
 )
 
 

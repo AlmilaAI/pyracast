@@ -1925,6 +1925,7 @@ export interface components {
             assumed_state: components["schemas"]["AssumedStateOutput"] | null;
             forecast_basis:
                 components["schemas"]["ForecastDayBasisOutput"] | null;
+            provisional_record_days?: number | null;
             /** Format: date-time */
             updated_at: string | null;
             daylight_windows?:
@@ -2950,6 +2951,7 @@ export interface components {
             /** Format: date-time */
             forecast_slot_at: string | null;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
+            provisional_record_days: number | null;
             plan_state: components["schemas"]["PlanComparisonStateEnum"];
             compared_intervals: number;
             /** Format: double */
@@ -3210,6 +3212,7 @@ export interface components {
             forecast_basis:
                 components["schemas"]["ForecastDayBasisOutput"] | null;
             assumed_state?: components["schemas"]["AssumedStateOutput"] | null;
+            provisional_record_days?: number | null;
             forecast_update: components["schemas"]["ForecastUpdateOutput"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;

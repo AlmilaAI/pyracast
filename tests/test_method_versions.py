@@ -346,7 +346,7 @@ def test_open_blend_v4_selection_and_legacy_v2_v3_preservation(
     )
 
 
-def test_open_blend_v4_version_series_and_slot_uniqueness_constraints(
+def test_method_version_series_and_slot_uniqueness_constraints(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
@@ -356,7 +356,12 @@ def test_open_blend_v4_version_series_and_slot_uniqueness_constraints(
     capacity = capacity_of(plant)
     target = SLOT.date() + timedelta(days=1)
 
-    for version, offset in (("open-blend-v2", 0), ("open-blend-v3", 1), ("open-blend-v4", 2)):
+    for version, offset in (
+        ("open-blend-v2", 0),
+        ("open-blend-v3", 1),
+        ("open-blend-v4", 2),
+        ("open-blend-v5", 3),
+    ):
         MethodIssue.objects.create(
             plant=plant,
             configuration=configuration,
@@ -377,14 +382,15 @@ def test_open_blend_v4_version_series_and_slot_uniqueness_constraints(
             inputs={},
             diagnostics={},
         )
-    PublishedSeries.objects.create(
-        plant=plant,
-        series="open-blend-v4",
-        first_day=target,
-        recorded_at=SLOT,
-        actor=system.admin,
-        reason="Publish v4",
-    )
+    for offset, series in enumerate(("open-blend-v4", "open-blend-v5")):
+        PublishedSeries.objects.create(
+            plant=plant,
+            series=series,
+            first_day=target + timedelta(days=offset),
+            recorded_at=SLOT + timedelta(minutes=offset),
+            actor=system.admin,
+            reason=f"Publish {series}",
+        )
 
     with pytest.raises(IntegrityError) as bad_version, transaction.atomic():
         MethodIssue.objects.create(
@@ -394,7 +400,7 @@ def test_open_blend_v4_version_series_and_slot_uniqueness_constraints(
             capacity=capacity,
             version="open-blend-v9",
             origin=MethodIssueOrigin.LIVE,
-            target_date=target + timedelta(days=3),
+            target_date=target + timedelta(days=4),
             slot_at=SLOT,
             reference_at=SLOT,
             cutoff_at=SLOT + timedelta(days=1),

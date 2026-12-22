@@ -479,13 +479,13 @@ for (const language of ["en", "tr"] as const) {
         // Coverage line includes partial days + Provisional suffix, and list omits redundant row tags.
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr
-                ? "2 günden 1 gün · 5 saat · Geçici"
-                : "1 of 2 days · 5 hours · Provisional",
+                ? "2 günden 1 gün · 5 saat · Geçici üretim"
+                : "1 of 2 days · 5 hours · Provisional production",
         );
         await expect(
             page
                 .locator(".comparison-list-table tbody tr th")
-                .getByText(tr ? "Geçici" : "Provisional"),
+                .getByText(tr ? "Geçici üretim" : "Provisional production"),
         ).toHaveCount(0);
 
         // Missing-KGÜP day row shows forecast error and — in KGÜP column.

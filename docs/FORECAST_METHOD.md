@@ -72,8 +72,8 @@ holds the calculation; when and from which data a forecast is issued is in
   computed the day is still issued without them.
 
 ## Versions under evaluation
-`src/pyracast/shared_correction/` holds two versions that only the replay runs; nothing they give is stored or
-shown.
+`src/pyracast/shared_correction/` holds two versions that the morning does not issue. `open-blend-v5` can be
+stored, and a late record recomputes such a day with it; only the replay runs `open-blend-v5-shared`.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models. Up to that many days both runs are the same.
