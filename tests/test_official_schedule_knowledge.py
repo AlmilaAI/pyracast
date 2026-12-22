@@ -9,7 +9,7 @@ from django.utils import timezone
 from openpyxl import load_workbook
 
 from pyracast.db import read_snapshot
-from pyracast.epias import EpiasError, OfficialKgupDay, kgup_day_bounds
+from pyracast.epias import EpiasCall, EpiasError, OfficialKgupDay, kgup_day_bounds
 from pyracast.metering.models import (
     EpiasJobStatus,
     OfficialScheduleJob,
@@ -398,9 +398,18 @@ def test_attestation_must_name_this_product_date_and_every_page(
     for missing in ((), (replace(complete, hours=()),)):
         with pytest.raises(EpiasError, match="epias_official_schedule_partial"):
             validate(*missing)
+    first_hour, *later_hours = complete.hours
+    for refused, code in (
+        (replace(complete, uevcb_id=complete.uevcb_id + 1), "epias_schedule_identity_mismatch"),
+        (replace(complete, hours=()), "epias_official_schedule_partial"),
+        (replace(complete, hours=tuple(later_hours)), "epias_official_schedule_partial"),
+    ):
+        with pytest.raises(EpiasError, match=code) as refusal:
+            validate(refused)
+        assert (refusal.value.call, refusal.value.received) == (EpiasCall.PLAN, True)
     bad_energy = replace(
         complete,
-        hours=(replace(complete.hours[0], planned_mwh=Decimal("-1")), *complete.hours[1:]),
+        hours=(replace(first_hour, planned_mwh=Decimal("-1")), *later_hours),
     )
     with pytest.raises(EpiasError, match="invalid_epias_energy"):
         validate(bad_energy)

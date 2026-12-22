@@ -530,9 +530,7 @@ def _record_transient_failure(
 def _computed_days(call_issues: list[MethodIssue], prepared: Prepared) -> dict[int, DayForecast]:
     """The day of each issue by the version it was issued with."""
     by_version = {
-        version: {
-            day.day: day for day in issue.compute_version(version, prepared.inputs, prepared).days
-        }
+        version: {day.day: day for day in issue.compute_version(version, prepared.inputs, prepared)}
         for version in sorted({row.version for row in call_issues})
     }
     computed = {}

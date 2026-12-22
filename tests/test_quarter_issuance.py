@@ -29,8 +29,6 @@ from pyracast.forecast_method.contract import (
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts import issue
-from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.retrospective import start_retrospective
@@ -58,6 +56,7 @@ from tests.support.incident_calibration import incident
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     HISTORY_FROM,
+    accept_any_record,
     capacity_of,
     enrol_capacity,
     enroll,
@@ -296,7 +295,7 @@ def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shad
     recorded_access(monkeypatch, settings)
     now = morning_ref
     monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     fake_version(monkeypatch, make_day=_subcap_day)
     for member in Member:
         for offset in (1, 2, 3):
@@ -1000,3 +999,60 @@ def test_figures_isolates_missing_dated_facts_and_mismatched_cap(
     assert set(payloads) == {"60"}
     assert set(outage_scenarios) == {"60"}
     assert any("method_quarter_payload_failed" in r.getMessage() for r in caplog.records)
+
+
+def test_quarters_keep_to_the_inverter_ac_that_an_outage_leaves(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.forecast_method.contract import DatedFacts, DatedLayout, PlantFacts, Site
+    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.method_forecasts.payloads import figures
+    from pyracast.shared_correction.base_record import InverterAcInService
+
+    _, plant = neutral_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    day = date(2026, 12, 11)
+    start, _ = local_day_bounds(day, configuration.timezone)
+    noon = start + timedelta(hours=12)
+    forecast_day = DayForecast(
+        day=day,
+        status="issued",
+        members_used=(Member.ICON_GLOBAL, Member.GFS),
+        hours=tuple(
+            HourForecast(start + timedelta(hours=h), 5.0 if 8 <= h < 17 else 0.0, "blend")
+            for h in range(24)
+        ),
+        diagnostics=DayDiagnostics({}, {}, 45.0, 400, 30),
+        stages=None,
+    )
+    plant_facts = PlantFacts(
+        Site(configuration.latitude, configuration.longitude, 1000.0),
+        configuration.timezone,
+        (DatedFacts(HISTORY_FROM, 92.0, 55.0),),
+        (DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),),
+    )
+
+    def quarter_powers(*inverter_ac: InverterAcInService) -> list[float]:
+        payloads: Any = figures(
+            forecast_day,
+            plant_facts,
+            Row(1, HISTORY_FROM, 55.0, 92.0),
+            configuration,
+            "open-blend-v5",
+            start,
+            start,
+            label=start,
+            inverter_ac=inverter_ac,
+        )["payloads"]
+        energies = [item["energy_mwh"] for item in payloads["15"]["intervals"]]
+        for hour, item in enumerate(payloads["60"]["intervals"]):
+            assert sum(energies[4 * hour : 4 * hour + 4]) == pytest.approx(item["energy_mwh"])
+        return [4 * energy for energy in energies]
+
+    whole = quarter_powers()
+    assert max(whole[:48]) > 5.0
+    assert max(whole[48:]) > 5.0
+    until_noon = quarter_powers(InverterAcInService(start, 5.0), InverterAcInService(noon, None))
+    assert max(until_noon[:48]) <= 5.0
+    assert until_noon[48:] == whole[48:]

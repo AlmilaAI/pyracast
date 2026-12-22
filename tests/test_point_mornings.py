@@ -19,8 +19,6 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
     WeatherService,
 )
-from pyracast.method_forecasts import issue
-from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
 from pyracast.method_forecasts.retrospective_throttle import live_priority
@@ -33,7 +31,13 @@ from pyracast.plants.approval import decide_review
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, Plant
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.late_morning import LATE, SECOND, plant_at_the_same_point
-from tests.support.method_issues import enroll, neutral_plant, recorded_access, weather_transport
+from tests.support.method_issues import (
+    accept_any_record,
+    enroll,
+    neutral_plant,
+    recorded_access,
+    weather_transport,
+)
 from tests.support.morning import (
     CATCH_UP,
     DAY,
@@ -282,7 +286,7 @@ def test_morning_outage_budget_belongs_to_the_point(
         if n == 0:
             scenario.hold_previous()
             morning_version(scenario)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     now: datetime
     monkeypatch.setattr(timezone, "now", lambda: now)
     received = weather_transport(monkeypatch, lambda _: httpx.Response(503))

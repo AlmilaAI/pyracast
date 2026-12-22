@@ -169,6 +169,14 @@ def _corrected_day(
     return replace(base, hours=hours, diagnostics=diagnostics)
 
 
+def record_days(inputs: MethodInput) -> dict[date, int]:
+    """Counted days of the plant's own record behind each target day."""
+    record = BaseRecord(inputs)
+    return {
+        day: record.base.record_days(record.world.days.index(day)) for day in inputs.target_days
+    }
+
+
 def open_blend_v5(
     inputs: MethodInput, inverter_ac: Sequence[InverterAcInService] = ()
 ) -> MethodOutput:

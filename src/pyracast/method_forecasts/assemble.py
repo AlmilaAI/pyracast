@@ -243,11 +243,10 @@ class HistoryThresholds:
     min_day_hours: int
     min_meter_days: int
     min_meter_hours: int
-    min_history_hours: int
     min_members: int
 
 
-ZERO_HISTORY_THRESHOLDS = HistoryThresholds(0, 0, 0, 0, 0, 0)
+ZERO_HISTORY_THRESHOLDS = HistoryThresholds(0, 0, 0, 0, 0)
 
 
 def _weather_complete(hour: WeatherHour) -> bool:
@@ -259,9 +258,7 @@ def _weather_complete(hour: WeatherHour) -> bool:
 
 @dataclass(frozen=True)
 class HistoryCoverageRefusal:
-    status: Literal["short_meter_history", "short_analog_history"]
     member_meter_counts: tuple[tuple[int, int], ...]
-    covered_daylight_hours: int | None = None
 
 
 def _covered_counts(
@@ -293,9 +290,6 @@ def history_refusal(
     max_cutoff = max(target_days) - timedelta(days=thresholds.meter_lag_days)
     history_end = min(max_cutoff + DAY, live_days[0])
     covered_by_member: dict[Member, dict[date, int]] = {member: {} for member in Member}
-    covered_hours_by_day: dict[date, dict[datetime, set[Member]]] = defaultdict(
-        lambda: defaultdict(set)
-    )
     if meter_hours and first < history_end:
         index = CoverageIndex(row for row in rows if row.available_at <= as_of)
         days = index.history_days(first, history_end, plant.timezone)
@@ -314,36 +308,19 @@ def history_refusal(
                     covered = frozenset(t for t in measured if any(row.usable(t) for row in fixed))
                 if covered:
                     covered_by_member[member][day] = len(covered)
-                    for start in covered:
-                        covered_hours_by_day[day][start].add(member)
     refusals: dict[date, HistoryCoverageRefusal] = {}
     for day in target_days:
         cutoff = day - timedelta(days=thresholds.meter_lag_days)
-        counts = {
-            member: _covered_counts(days, cutoff, thresholds)
-            for member, days in covered_by_member.items()
-        }
-        ready_members = {
-            member
-            for member, (d, h) in counts.items()
-            if d >= thresholds.min_meter_days and h >= thresholds.min_meter_hours
-        }
-        if len(ready_members) < thresholds.min_members:
-            refusals[day] = HistoryCoverageRefusal("short_meter_history", tuple(counts.values()))
-            continue
-        analog_hours = sum(
-            1
-            for hist_day, hours in covered_hours_by_day.items()
-            if hist_day <= cutoff
-            for members in hours.values()
-            if len(members & ready_members) >= thresholds.min_members
+        counts = tuple(
+            _covered_counts(days, cutoff, thresholds) for days in covered_by_member.values()
         )
-        if analog_hours < thresholds.min_history_hours:
-            refusals[day] = HistoryCoverageRefusal(
-                "short_analog_history", tuple(counts.values()), analog_hours
-            )
-            continue
-        return None
+        ready = sum(
+            days >= thresholds.min_meter_days and hours >= thresholds.min_meter_hours
+            for days, hours in counts
+        )
+        if ready >= thresholds.min_members:
+            return None
+        refusals[day] = HistoryCoverageRefusal(counts)
     return refusals
 
 

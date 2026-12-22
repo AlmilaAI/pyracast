@@ -7,9 +7,8 @@ from collections import Counter
 from collections.abc import Collection, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime, time, timedelta
-from decimal import Decimal
 from functools import partial
-from typing import Any, cast
+from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
@@ -25,10 +24,8 @@ from pyracast.epias import (
     EpiasCredentialsError,
     EpiasDay,
     EpiasError,
-    EpiasPlant,
     EpiasReading,
     SendEvent,
-    SourceKind,
     canonical_decimal,
     response_changed,
 )
@@ -348,38 +345,6 @@ def reconcile_pending_meter_publications(now: datetime) -> int:
         back_off=lambda _: None,
     )
     return published
-
-
-def period_data(receipt: MeterReceipt, plant: EpiasPlant) -> EpiasDay:
-    request = receipt.request
-    edition = receipt.edition
-    rows = edition.readings if edition else receipt.candidate_readings
-    if rows is None:
-        raise ValueError("Receipt has no period data")
-    items = edition.raw_items if edition else receipt.candidate_raw_items
-    readings = tuple(
-        EpiasReading(
-            datetime.fromisoformat(row["period_start"]).astimezone(TIMEZONE),
-            row["hour"],
-            Decimal(row["total_mwh"]) if row["total_mwh"] is not None else None,
-            Decimal(row["sun_mwh"]) if row["sun_mwh"] is not None else None,
-            row["total_present"],
-            row["sun_present"],
-            row["echoed_identifier"],
-        )
-        for row in rows
-    )
-    return EpiasDay(
-        plant,
-        request.wire_start_day,
-        readings,
-        receipt.acquired_at,
-        json.dumps({"items": items}),
-        request.endpoint,
-        cast(SourceKind, request.product),
-        request.wire_end_day if request.product == EpiasSourceKind.SETTLEMENT_INJECTION else None,
-        supplied_revision=receipt.supplied_revision,
-    )
 
 
 def withdraw_meter_edition(

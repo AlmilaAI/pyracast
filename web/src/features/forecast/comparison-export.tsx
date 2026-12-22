@@ -5,11 +5,10 @@ import { apiUrl } from "@/lib/api/client";
 import { displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
 import { XLSX } from "@/lib/export-file";
-import { saveFile } from "@/ui/export-download";
+import { saveFile } from "@/lib/save-file";
 import { useExportPlant } from "@/ui/export-plant";
 import { exportStem } from "@/lib/identity";
 import type { components } from "@/lib/schema";
-import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
 const exportPath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/export/";
@@ -35,7 +34,6 @@ export function ComparisonExport({
     const error = state.status === "failed" ? state.message : undefined;
     const preparing = state.status === "preparing";
     const running = useRef(false);
-    const { download: allowed } = useWorkspaceCapabilities();
 
     async function download() {
         if (running.current || unavailable) return;
@@ -71,7 +69,6 @@ export function ComparisonExport({
         }
     }
 
-    if (!allowed) return null;
     return (
         <>
             <button

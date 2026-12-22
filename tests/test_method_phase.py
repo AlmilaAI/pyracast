@@ -26,7 +26,7 @@ from pyracast.trash import trash_region
 from tests.support.budgets import assert_scale_invariant
 from tests.support.domain import NOW, System
 from tests.support.method_issues import LIVE_SLOT as SLOT
-from tests.support.method_issues import enroll, neutral_plant
+from tests.support.method_issues import accept_any_record, enroll, neutral_plant
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -257,8 +257,7 @@ def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_w
     from pyracast.hosted_weather.contracts import feed_contract_sha256
     from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
     from pyracast.hosted_weather.points import coordinate_decimal
-    from pyracast.method_forecasts import issue, scheduler
-    from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
+    from pyracast.method_forecasts import scheduler
     from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
     from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
     from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -345,7 +344,7 @@ def test_shadow_dispatch_limits_to_one_prioritizes_ordinary_and_yields_to_live_w
     late_morning_plant = enrolled_plant(ordinary_sys, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch, weather)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     fake_version(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: shadow_at)
     live_broker, live_dispatch = method_phase()

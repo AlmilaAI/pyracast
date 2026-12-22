@@ -447,7 +447,8 @@
             "mail_sender_forbidden": "Pyracast could not send the email. Write to Pyracast: {contact}",
             "mail_preparation_failed": "Pyracast could not send the email.",
             "mail_outcome_uncertain": "Ask a recipient whether it arrived.",
-            "restored": "Delivery could not be confirmed after recovery"
+            "restored": "Delivery could not be confirmed after recovery",
+            "provisional_forecast": "Not sent because the forecast is still provisional."
         },
         "PreparedMessageKind": {
             "current": "Forecast",

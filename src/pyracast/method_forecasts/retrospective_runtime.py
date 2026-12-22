@@ -147,11 +147,15 @@ def compute_retrospective(
             return RetrospectiveResult([], None, RetrospectiveRefusalReason.INVALID_EVIDENCE)
         return RetrospectiveResult([], None, MethodIssueStatus.METHOD_ERROR)
     rows = issue.compute_rows(
-        site, chosen.configuration, prepared, elapsed, retry_database_errors=True
+        site,
+        chosen.configuration,
+        prepared,
+        elapsed,
+        retry_database_errors=True,
+        origin=MethodIssueOrigin.RETROSPECTIVE,
     )
     reason = None
     for row in rows:
-        row.origin = MethodIssueOrigin.RETROSPECTIVE
         row.cutoff_at = issue.site_cutoff(row.target_date, site.plant)
         row.diagnostics["configuration_assumed"] = chosen.assumed
         if row.status != MethodIssueStatus.ISSUED:

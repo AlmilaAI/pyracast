@@ -37,7 +37,13 @@ from tests.support.domain import System
 from tests.support.invariants import stored_again
 from tests.support.meter_periods import Meter
 from tests.support.metering import connect, disconnect
-from tests.support.method_issues import LIVE_SLOT, capacity_of, enroll, neutral_plant
+from tests.support.method_issues import (
+    LIVE_SLOT,
+    accept_any_record,
+    capacity_of,
+    enroll,
+    neutral_plant,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -102,6 +108,7 @@ def archived(monkeypatch: pytest.MonkeyPatch) -> Archived:
             ),
         )
 
+    accept_any_record(monkeypatch)
     monkeypatch.setattr(issue, "forecast", model)
     monkeypatch.setattr(timezone, "now", lambda: LIVE_SLOT)
     site = WeatherSite(
