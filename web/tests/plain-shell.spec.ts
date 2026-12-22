@@ -563,6 +563,9 @@ test("pending invitations stays visible with retry when refresh fails after invi
     await expect(
         page.getByRole("heading", { name: "Invitations", level: 2 }),
     ).toHaveCount(0);
+    await expect(
+        page.getByRole("heading", { name: "Market registration" }),
+    ).toHaveCount(0);
 
     await page
         .getByLabel("Email address", { exact: true })
