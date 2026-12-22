@@ -1,12 +1,13 @@
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import numpy as np
 
 from pyracast.forecast_method import quarters as quarter_math
-from pyracast.forecast_method.contract import DatedFacts, DatedLayout, FloatArray, Site
+from pyracast.forecast_method.contract import DatedFacts, DatedLayout, FloatArray, Site, TimeArray
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import Daylight, TimeWindows
 
@@ -42,6 +43,30 @@ def copy_hourly_day_totals(
     if hourly_daylight["complete"] is True and quarter_daylight["complete"] is True:
         quarter_daylight["energy_mwh"] = hourly_daylight["energy_mwh"]
     quarter_daylight["partial_energy_mwh"] = hourly_daylight["partial_energy_mwh"]
+
+
+def capped_quarter_energies(
+    site: Site,
+    facts: DatedFacts,
+    layout: DatedLayout,
+    hour_starts: TimeArray,
+    hourly_energy_mwh: FloatArray,
+    hourly_cap_mw: FloatArray,
+) -> FloatArray:
+    """`hourly_cap_mw` lowers the export limit in the hours it is below it."""
+    # Rounding can leave an hour's energy a hair above its cap.
+    limits = np.minimum(facts.export_limit_mw, np.maximum(hourly_cap_mw, hourly_energy_mwh))
+    quarters = np.empty((len(hour_starts), 4), dtype=np.float64)
+    for limit in np.unique(limits):
+        hours = limits == limit
+        quarters[hours] = quarter_math.quarter_energies(
+            site,
+            replace(facts, export_limit_mw=float(limit)),
+            layout,
+            hour_starts[hours],
+            hourly_energy_mwh[hours],
+        )
+    return quarters
 
 
 def quarter_payload(
@@ -83,13 +108,15 @@ def quarter_payload(
     if cursor != end_utc:
         raise ValueError("Hourly intervals must cover the full local day.")
 
-    allocated = quarter_math.quarter_energies(
+    if hourly_cap_mw is None:
+        hourly_cap_mw = np.full(len(rows), facts.export_limit_mw)
+    allocated = capped_quarter_energies(
         site,
         facts,
         layout,
         np.array(complete_starts, dtype="datetime64[s]"),
         np.array(complete_energies, dtype=np.float64),
-        None if hourly_cap_mw is None else hourly_cap_mw[list(complete_positions)],
+        hourly_cap_mw[list(complete_positions)],
     )
 
     quarter_intervals: list[PowerInterval] = []
