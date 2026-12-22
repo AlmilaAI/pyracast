@@ -12,12 +12,13 @@ from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.method_outlook import (
     Issue,
+    forecast_record_days,
+    is_provisional,
     overlay_method_figure,
     past_method_issue,
     retrospective_value,
 )
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
-from pyracast.plants.provisional_forecast import forecast_record_days, is_provisional
 
 # Days are compared at the forecast screen's default resolution, so they compare its figures.
 RESOLUTION_MINUTES = DEFAULT_FORECAST_INTERVAL_MINUTES

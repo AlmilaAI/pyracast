@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
-from pyracast.forecasts.faults import decoding, finite_numbers
+from pyracast.forecasts.faults import DamagedStoredDataError, decoding, finite_numbers, log_fault
 from pyracast.forecasts.selection import ForecastSelection, day_total
 from pyracast.plants.capacity import Row
 from pyracast.plants.display_units import DisplayUnits, plant_display_units
@@ -28,9 +28,17 @@ from pyracast.plants.intervals import (
     select_interval_payload,
 )
 from pyracast.plants.issued_forecasts import capacity_for_source, issue_is_stale
-from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant, PlantConfiguration
+from pyracast.plants.models import (
+    ForecastSeries,
+    MethodIssue,
+    MethodIssueVersion,
+    Plant,
+    PlantConfiguration,
+)
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
+
+SETTLED_RECORD_DAYS = 14
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +86,29 @@ def issue_figure_source(
         outage_scenarios=None,
         version_id=version.pk,
     )
+
+
+def forecast_record_days(
+    issue: MethodIssue, version: MethodIssueVersion | None = None
+) -> int | None:
+    """Days of the plant's own production behind the shown figures, where the forecast method
+    can issue from a short record."""
+    if issue.version != ForecastSeries.OPEN_BLEND_V5:
+        return None
+    diagnostics = issue.diagnostics if version is None else version.diagnostics
+    try:
+        with decoding("method_issue", issue.pk):
+            days = diagnostics["method"]["record_days"]
+            if type(days) is not int or days < 0:
+                raise ValueError("A stored forecast needs a count of record days.")
+            return days
+    except DamagedStoredDataError as damage:
+        log_fault("plant", issue.plant_id, issue.target_date, "record_days", damage)
+        return None
+
+
+def is_provisional(record_days: int | None) -> bool:
+    return record_days is not None and record_days < SETTLED_RECORD_DAYS
 
 
 def display_changed(

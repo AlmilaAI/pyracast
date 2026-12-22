@@ -1242,7 +1242,8 @@
               "plan_matches_forecast": null,
               "plan_state": "none",
               "provisional_production": "none",
-              "reason": "production_not_in_yet"
+              "reason": "production_not_in_yet",
+              "provisional_record_days": null
             }
           ],
           "display_units": {
@@ -3705,7 +3706,8 @@
               "plan_matches_forecast": null,
               "plan_state": "none",
               "provisional_production": "none",
-              "reason": "production_not_in_yet"
+              "reason": "production_not_in_yet",
+              "provisional_record_days": null
             }
           ],
           "display_units": {

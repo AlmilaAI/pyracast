@@ -239,6 +239,8 @@ def test_the_estimate_exposes_only_its_public_figures(
         "simulated": True,
         "configuration_assumed": None,
         "latest_usable_production_day": None,
+        "provisional": False,
+        "record_days": None,
     }
     assert set(value["daylight"]) == DAYLIGHT
     assert all(set(window) == {"start", "end"} for window in value["daylight"]["windows"])

@@ -21,13 +21,13 @@ from pyracast.plants.issued_forecasts import (
     Issued,
     capacity_rows_for_source,
 )
+from pyracast.plants.method_outlook import forecast_record_days, is_provisional
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueVersion,
 )
-from pyracast.plants.provisional_forecast import forecast_record_days, is_provisional
 
 type LimitKind = Literal["export_limit", "inverter_capacity"]
 

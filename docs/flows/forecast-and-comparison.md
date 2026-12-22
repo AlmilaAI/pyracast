@@ -7,7 +7,7 @@
   `METER_LAG_DAYS + 3` days on file-upload plants, with the upload link for writers, never in emails);
   retrospective estimates flag later settings.
 - Figures of `open-blend-v5` resting on fewer than 14 counted days of production are marked provisional on every
-  page (`src/pyracast/plants/provisional_forecast.py`).
+  page (`src/pyracast/plants/method_outlook.py`).
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location), without provider calls.
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
