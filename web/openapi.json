@@ -8746,6 +8746,17 @@
                             }
                         ]
                     },
+                    "incident_kind": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/IncidentKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "incident_title": {
                         "type": "string",
                         "nullable": true
@@ -8810,6 +8821,7 @@
                     "id",
                     "incident",
                     "incident_action",
+                    "incident_kind",
                     "incident_title",
                     "item_count",
                     "kind",
@@ -8921,6 +8933,17 @@
                             }
                         ]
                     },
+                    "incident_kind": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/IncidentKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "incident_title": {
                         "type": "string",
                         "nullable": true
@@ -8944,6 +8967,7 @@
                     "former_member",
                     "id",
                     "incident_action",
+                    "incident_kind",
                     "incident_title",
                     "item_count",
                     "kind",
