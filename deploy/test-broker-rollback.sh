@@ -4,7 +4,7 @@ umask 077
 [[ $# == 2 ]] || { echo 'Usage: test-broker-rollback.sh BACKEND_IMAGE RABBITMQ_IMAGE' >&2; exit 2; }
 # The base of the broker the live release runs; a failed release returns to that broker on the data
 # the built broker wrote, and RabbitMQ does not guarantee downgrades.
-previous_base=rabbitmq:4.4.1@sha256:183272aa2ff82718cabeef343de8d9a900931ea65fda4e563fed2a6d9efde578
+previous_base=rabbitmq:4.4.1@sha256:081a2fa04e33290157429b45fd6ec58ac4ed4007d7851fdc33d9d18f626699d7
 built=$2
 export BACKEND_IMAGE=$1 WEB_IMAGE=unused GATEWAY_IMAGE=unused POSTGRES_IMAGE=unused RABBITMQ_IMAGE=$built
 export SITE_ADDRESS=localhost ACME_EMAIL=rollback@example.com
