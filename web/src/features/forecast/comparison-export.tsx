@@ -4,13 +4,13 @@ import type { PlantScope } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
+import { XLSX } from "@/lib/export-file";
+import { saveFile } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { exportStem } from "@/lib/identity";
 import type { components } from "@/lib/schema";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
-const XLSX =
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const exportPath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/export/";
 const filenamePattern =
@@ -55,16 +55,11 @@ export function ComparisonExport({
                 XLSX,
                 language,
             );
-            const object = URL.createObjectURL(blob);
-            const link = document.createElement("a");
-            link.href = object;
-            link.download =
+            saveFile(
+                blob,
                 filenamePattern.exec(disposition ?? "")?.[2] ??
-                `${exportStem(plant)}-${data.start_date}-${data.end_date}-${t("file")}.xlsx`;
-            document.body.append(link);
-            link.click();
-            link.remove();
-            setTimeout(() => URL.revokeObjectURL(object), 1000);
+                    `${exportStem(plant)}-${data.start_date}-${data.end_date}-${t("file")}.xlsx`,
+            );
             setState({ status: "started" });
         } catch (error) {
             setState({

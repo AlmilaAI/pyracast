@@ -40,8 +40,6 @@ def stable(value: Any) -> Any:
 
 
 def body(response: Any) -> Any:
-    if response.get("Content-Type", "").startswith("text/csv"):
-        return b"".join(response).decode("utf-8-sig")
     if response.get("Content-Type") == XLSX_MIME:
         return [
             [sheet.title, [list(row) for row in sheet.iter_rows(values_only=True)]]

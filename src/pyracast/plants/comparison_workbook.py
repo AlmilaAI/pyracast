@@ -29,8 +29,8 @@ XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 _DATE = "yyyy-mm-dd"
 _MOMENT = "yyyy-mm-dd hh:mm"
-_HEADER_FONT = Font(bold=True, color="FFFFFF")
-_HEADER_FILL = PatternFill("solid", fgColor="09383A")
+HEADER_FONT = Font(bold=True, color="FFFFFF")
+HEADER_FILL = PatternFill("solid", fgColor="09383A")
 _LABEL_FONT = Font(bold=True)
 _WRAP = Alignment(wrap_text=True, vertical="center")
 
@@ -291,8 +291,8 @@ def _sheet(
     for index, (title, width, _format) in enumerate(columns, 1):
         sheet.column_dimensions[get_column_letter(index)].width = width
         header = sheet.cell(header_row, index, title)
-        header.font = _HEADER_FONT
-        header.fill = _HEADER_FILL
+        header.font = HEADER_FONT
+        header.fill = HEADER_FILL
         header.alignment = _WRAP
     sheet.row_dimensions[header_row].height = 29
     for row_index, row in enumerate(rows, header_row + 1):

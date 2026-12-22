@@ -287,7 +287,7 @@ class PerformanceView(ScopedView[Plant]):
         return Response(PerformanceOutput(comparison_payload(result)).data)
 
 
-class ComparisonDownloadNegotiation(DefaultContentNegotiation):
+class WorkbookNegotiation(DefaultContentNegotiation):
     def get_accept_list(self, request: Request) -> list[str]:
         # The file is an HttpResponse. DRF renders validation and access errors as JSON.
         return [
@@ -297,7 +297,7 @@ class ComparisonDownloadNegotiation(DefaultContentNegotiation):
 
 
 class PerformanceExportView(ScopedView[Plant]):
-    content_negotiation_class = ComparisonDownloadNegotiation
+    content_negotiation_class = WorkbookNegotiation
 
     @extend_schema(parameters=[PerformanceQuery], responses={(200, XLSX_MIME): OpenApiTypes.BINARY})
     def get(self, request: Request, **_kwargs: Any) -> HttpResponse:

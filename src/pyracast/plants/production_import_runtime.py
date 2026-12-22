@@ -35,7 +35,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_import_analysis import Analysis, Refusal, analyse_file
 from pyracast.plants.production_import_jobs import finish, lock_job, stop_if_changed
-from pyracast.plants.production_import_reader import FileRefused, formula_like, read_file
+from pyracast.plants.production_import_reader import FileRefused, read_file
 from pyracast.plants.production_import_writes import (
     chunks,
     classify,
@@ -90,10 +90,6 @@ def claim_import(
     return token
 
 
-def _guarded(value: str) -> str:
-    return "'" + value if formula_like(value) else value
-
-
 def _refused_csv(rows: list[Refusal]) -> bytes | None:
     if not rows:
         return None
@@ -102,10 +98,10 @@ def _refused_csv(rows: list[Refusal]) -> bytes | None:
     for r in rows:
         writer.writerow(
             (
-                _guarded(r.record.sheet),
+                r.record.sheet,
                 r.record.number,
-                _guarded(r.stamp),
-                _guarded(r.value),
+                r.stamp,
+                r.value,
                 r.reason,
             )
         )

@@ -30,6 +30,7 @@ Choose evidence at the changed boundary:
   and restart/redelivery cases; mocks cannot prove database behavior.
 - Provider adapters: captured or documented fixtures, timeouts and quota accounting;
   identify separately whether authorized live requests were tested.
+- A new field in a customer answer: `tests/test_customer_confidentiality.py`.
 - Calculations: read `docs/IRRADIANCE.md` and `docs/FORECAST_METHOD.md`; check units,
   missing intervals, timezone boundaries and numerical invariants using independent
   reference values.
