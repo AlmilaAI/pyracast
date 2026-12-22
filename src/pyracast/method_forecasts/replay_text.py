@@ -1,8 +1,10 @@
+from collections.abc import Sequence
 from datetime import date
+from textwrap import wrap
 
 from .as_issued_scores import VARIANTS, DailyErrors, DayScore, Variant
+from .replay_hours import GROUPS, HourlyComparison, HourlyFigures, HourlyReport
 from .replay_scores import (
-    GROUPS,
     DayInputs,
     DayReplay,
     GroupComparison,
@@ -171,6 +173,71 @@ def _group_lines(title: str, comparison: GroupComparison) -> list[str]:
     return lines
 
 
+def _hourly_row(label: str, a: float, b: float, change: float, *, signed: bool) -> str:
+    sign = "+" if signed else ""
+    return f" {label:<18} {a:>{sign}10.3f} {b:>{sign}10.3f} {change:>+10.3f}"
+
+
+def _hourly_figure_lines(a: HourlyFigures, b: HourlyFigures, change: HourlyFigures) -> list[str]:
+    return [
+        _hourly_row(
+            "mean |error| MW",
+            a.mean_absolute_error_mw,
+            b.mean_absolute_error_mw,
+            change.mean_absolute_error_mw,
+            signed=False,
+        ),
+        _hourly_row(
+            "mean error MW",
+            a.mean_error_mw,
+            b.mean_error_mw,
+            change.mean_error_mw,
+            signed=True,
+        ),
+        _hourly_row(
+            "beyond limit MWh",
+            a.beyond_tolerance_mwh,
+            b.beyond_tolerance_mwh,
+            change.beyond_tolerance_mwh,
+            signed=False,
+        ),
+    ]
+
+
+def _hourly_group_lines(
+    title: str, comparison: HourlyComparison, unpaired_days: Sequence[date]
+) -> list[str]:
+    lines = [f"{title}: {comparison.paired_hours} paired hours, {comparison.missing_hours} missing"]
+    if comparison.a and comparison.b and comparison.b_less_a:
+        lines += _hourly_figure_lines(comparison.a, comparison.b, comparison.b_less_a)
+    if unpaired_days:
+        names = " ".join(day.isoformat() for day in unpaired_days)
+        lines += wrap(
+            f"Unpaired days: {names}",
+            78,
+            initial_indent=" ",
+            subsequent_indent="  ",
+            break_on_hyphens=False,
+        )
+    return lines
+
+
+def _hourly_lines(hourly: HourlyReport, key: str) -> list[str]:
+    return [
+        f"Hour by hour, limit {hourly.tolerance_percent:g} % of each version's own forecast",
+        f" {'':<18} {'A':>10} {'B':>10} {'B less A':>10}",
+        *(
+            line
+            for group in GROUPS
+            for line in _hourly_group_lines(
+                _GROUP_TITLES[group],
+                hourly.summary[group].variants[key],
+                hourly.summary[group].unpaired_days,
+            )
+        ),
+    ]
+
+
 def _section(report: ReplayReport, variant: Variant, mismatched: set[date]) -> list[str]:
     header = f"{'day':<10} {'in':<3} {'A|err|':>7} {'B|err|':>7} {'change':>7}"
     return [
@@ -183,6 +250,7 @@ def _section(report: ReplayReport, variant: Variant, mismatched: set[date]) -> l
             for group in GROUPS
             for line in _group_lines(_GROUP_TITLES[group], report.summary[group][variant.key])
         ),
+        *_hourly_lines(report.hourly, variant.key),
     ]
 
 

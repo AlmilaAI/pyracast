@@ -1,6 +1,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any, cast
 
 from pyracast.forecast_method.candidates import replay_forecast
@@ -34,7 +35,7 @@ from .as_issued_reads import (
     day_evidence,
     span_truth,
 )
-from .as_issued_scores import CountedIssue, score_day
+from .as_issued_scores import CountedIssue, DayEvidence, score_day
 from .inputs import (
     Prepared,
     RecordedCall,
@@ -47,12 +48,12 @@ from .inputs import (
 )
 from .issue import checked_output
 from .payloads import hourly_power, power_payload, recorded_steps
+from .replay_hours import ReplayedHours, hourly_report, pair_hours
 from .replay_scores import (
     ArmDay,
     DayInputs,
     DayReplay,
     Mismatch,
-    PairedScore,
     ReplayArm,
     ReplayCheck,
     ReplayReport,
@@ -113,6 +114,14 @@ class _Span:
     facts: PlantMethodFacts | None
     capacity: PlantCapacity | None
     records_capacity: PlantCapacity | None
+    tolerance_percent: Decimal
+
+
+@dataclass(frozen=True)
+class _ReplayedDay:
+    scores: DayReplay
+    hours: ReplayedHours
+    mismatch: Mismatch | None = None
 
 
 def _day_output(day: DayForecast, site: WeatherSite, rows: Sequence[Row]) -> DayOutput:
@@ -167,26 +176,46 @@ def _revision(capacity: PlantCapacity | None) -> int | None:
     return None if capacity is None else capacity.revision
 
 
-def _arm_day(span: _Span, day: date, issue: CountedIssue | None, arm: _Arm) -> ArmDay:
-    score = (
-        None
-        if arm.figure is None
-        else score_day(day_evidence(span.truth, day, issue, by_hour_start(arm.figure)))
-    )
+def _evidence(span: _Span, day: date, issue: CountedIssue | None, arm: _Arm) -> DayEvidence | None:
+    if arm.figure is None:
+        return None
+    return day_evidence(span.truth, day, issue, by_hour_start(arm.figure))
+
+
+def _arm_day(arm: _Arm, evidence: DayEvidence | None) -> ArmDay:
     return ArmDay(
         arm.status,
         arm.error,
         _revision(arm.capacity),
         arm.capacity_known_at,
         arm.outages_known_at,
-        score,
+        None if evidence is None else score_day(evidence),
     )
 
 
-def _paired(a: ArmDay, b: ArmDay, *, mismatched: bool = False) -> dict[str, PairedScore | None]:
-    if mismatched or a.score is None or b.score is None:
-        return unpaired()
-    return pair_day(a.score, b.score)
+def _replayed_day(
+    span: _Span,
+    day: date,
+    issue: CountedIssue | None,
+    inputs: DayInputs,
+    a: _Arm,
+    b: _Arm,
+    *,
+    mismatch: Mismatch | None = None,
+) -> _ReplayedDay:
+    evidence_a, evidence_b = _evidence(span, day, issue, a), _evidence(span, day, issue, b)
+    day_a, day_b = _arm_day(a, evidence_a), _arm_day(b, evidence_b)
+    pairs, hours = unpaired(), None
+    if mismatch is None:
+        if day_a.score is not None and day_b.score is not None:
+            pairs = pair_day(day_a.score, day_b.score)
+        if evidence_a is not None and evidence_b is not None:
+            hours = pair_hours(evidence_a, evidence_b, span.tolerance_percent)
+    return _ReplayedDay(
+        DayReplay(day, inputs, day_a, day_b, pairs),
+        ReplayedHours(day, inputs.kind, hours),
+        mismatch,
+    )
 
 
 def _ids(records: Sequence[IncidentEvidence]) -> list[int]:
@@ -262,20 +291,22 @@ def _b_not_run(span: _Span, a: _Arm) -> _Arm:
 
 def _damaged_day(
     span: _Span, day: date, counted: MethodIssue, row: MethodIssue, fault: str
-) -> tuple[DayReplay, Mismatch]:
-    issue = counted_issue(counted)
+) -> _ReplayedDay:
     stored = issued_hourly_forecast(counted, context=_CONTEXT)
     slot = row.reference_at
     failed = _Arm(_METHOD_ERROR, fault, row.capacity, slot, slot, stored)
-    a = _arm_day(span, day, issue, failed)
-    b = _arm_day(span, day, issue, _b_not_run(span, failed))
-    replay = DayReplay(day, _recorded_inputs(row, None, None, day), a, b, unpaired())
-    return replay, Mismatch(row.pk, day, None, None, fault)
+    return _replayed_day(
+        span,
+        day,
+        counted_issue(counted),
+        _recorded_inputs(row, None, None, day),
+        failed,
+        _b_not_run(span, failed),
+        mismatch=Mismatch(row.pk, day, None, None, fault),
+    )
 
 
-def _recorded_day(
-    span: _Span, day: date, counted: MethodIssue
-) -> tuple[DayReplay, Mismatch | None]:
+def _recorded_day(span: _Span, day: date, counted: MethodIssue) -> _ReplayedDay:
     row = span.recorded[counted.pk]
     row.facts.plant = span.plant
     try:
@@ -285,24 +316,23 @@ def _recorded_day(
             inputs_equal = recorded_inputs_match(row, prepared)
     except DamagedStoredDataError as damaged:
         return _damaged_day(span, day, counted, row, damaged.fault)
-    issue = counted_issue(counted)
     stored = issued_hourly_forecast(counted, context=_CONTEXT)
     output = run_arm(row.version, prepared, call.site)
     produced = output.days.get(day)
     output_equal = produced is not None and output_reproduced(row.steps, stored, produced)
     replayed = _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
-    a = _arm_day(span, day, issue, replace(replayed, figure=stored))
-    b = _arm_day(span, day, issue, _recorded_b(span, row, call, prepared, day))
     equal = inputs_equal and output_equal
-    replay = DayReplay(
+    return _replayed_day(
+        span,
         day,
+        counted_issue(counted),
         _recorded_inputs(row, call, prepared, day),
-        a,
-        b,
-        _paired(a, b, mismatched=not equal),
+        replace(replayed, figure=stored),
+        _recorded_b(span, row, call, prepared, day),
+        mismatch=(
+            None if equal else Mismatch(row.pk, day, inputs_equal, output_equal, output.error)
+        ),
     )
-    mismatch = None if equal else Mismatch(row.pk, day, inputs_equal, output_equal, output.error)
-    return replay, mismatch
 
 
 def _stand_in_arm(
@@ -388,25 +418,23 @@ def _reason(span: _Span, slot: datetime) -> StandInReason:
     return "missed"
 
 
-def _stand_in_day(span: _Span, day: date) -> DayReplay:
+def _stand_in_day(span: _Span, day: date) -> _ReplayedDay:
     slot = day_ahead_slot(day).slot_at
     chosen = _stand_in_configuration(span, slot)
     if isinstance(chosen, MethodIssueStatus):
         refusal = _Arm(chosen, None, span.capacity, span.now, slot)
-        a = _arm_day(span, day, None, refusal)
-        b = _arm_day(span, day, None, _b_not_run(span, refusal))
-        return DayReplay(day, _stand_in_inputs(span, slot, {}), a, b, unpaired())
+        inputs = _stand_in_inputs(span, slot, {})
+        return _replayed_day(span, day, None, inputs, refusal, _b_not_run(span, refusal))
     facts, capacity = cast(PlantMethodFacts, span.facts), cast(PlantCapacity, span.capacity)
     site = past_weather_site(
         span.plant, facts, capacity, slot, Mode.PAID, chosen.configuration.measurement_basis
     )
-    arm, prepared = _stand_in_arm(
+    a, prepared = _stand_in_arm(
         span, site, day, None, capacity_known_at=span.now, outages_known_at=slot
     )
-    a = _arm_day(span, day, None, arm)
-    b = _arm_day(span, day, None, _stand_in_b(span, site, day, slot, arm, prepared))
+    b = _stand_in_b(span, site, day, slot, a, prepared)
     runs = {} if prepared is None else prepared.target_runs[day.isoformat()]
-    return DayReplay(day, _stand_in_inputs(span, slot, runs), a, b, _paired(a, b))
+    return _replayed_day(span, day, None, _stand_in_inputs(span, slot, runs), a, b)
 
 
 def _stand_in_inputs(
@@ -453,7 +481,12 @@ def arm_a_versions(plant: Plant, first: date, last: date, now: datetime) -> set[
 
 
 def _read_span(
-    plant: Plant, first: date, last: date, now: datetime, arms: ReplayArms
+    plant: Plant,
+    first: date,
+    last: date,
+    now: datetime,
+    arms: ReplayArms,
+    tolerance_percent: Decimal,
 ) -> tuple[_Span, list[date]]:
     days = _span_days(first, last)
     counted = day_ahead_issues(
@@ -478,27 +511,30 @@ def _read_span(
         facts=latest_facts(plant, now),
         capacity=latest_capacity(plant.pk, as_of=now),
         records_capacity=None if known_at is None else latest_capacity(plant.pk, as_of=known_at),
+        tolerance_percent=tolerance_percent,
     )
     return span, days
 
 
 def replay_report(
-    plant: Plant, first: date, last: date, now: datetime, arms: ReplayArms
+    plant: Plant,
+    first: date,
+    last: date,
+    now: datetime,
+    arms: ReplayArms,
+    *,
+    tolerance_percent: Decimal,
 ) -> ReplayReport:
     """Call inside `read_snapshot()`; truth is read as known at `now`, as the as-issued report
     reads it. Days are replayed one after another and keep only their scores."""
-    span, days = _read_span(plant, first, last, now, arms)
-    replays: list[DayReplay] = []
-    mismatches: list[Mismatch] = []
-    for day in days:
-        counted = span.counted.get(day)
-        if counted is None:
-            replays.append(_stand_in_day(span, day))
-            continue
-        replay, mismatch = _recorded_day(span, day, counted)
-        replays.append(replay)
-        if mismatch is not None:
-            mismatches.append(mismatch)
+    span, days = _read_span(plant, first, last, now, arms, tolerance_percent)
+    replayed = [
+        _stand_in_day(span, day) if counted is None else _recorded_day(span, day, counted)
+        for day in days
+        for counted in (span.counted.get(day),)
+    ]
+    scores = tuple(day.scores for day in replayed)
+    mismatches = tuple(day.mismatch for day in replayed if day.mismatch is not None)
     recorded = len(span.counted)
     recorded_versions = {row.version for row in span.recorded.values()}
     arm_a_version = "/".join(
@@ -515,7 +551,8 @@ def replay_report(
             "a": ReplayArm(arm_a_version, None),
             "b": ReplayArm(arm_b_version, arms.records_known_at),
         },
-        days=tuple(replays),
-        replay_check=ReplayCheck(recorded, recorded - len(mismatches), tuple(mismatches)),
-        summary=compare_groups(replays),
+        days=scores,
+        replay_check=ReplayCheck(recorded, recorded - len(mismatches), mismatches),
+        summary=compare_groups(scores),
+        hourly=hourly_report([day.hours for day in replayed], tolerance_percent),
     )

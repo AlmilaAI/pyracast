@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
 from pyracast.method_forecasts.as_issued_scores import VARIANTS, DayScore, Series, VariantScore
@@ -154,6 +155,8 @@ def test_groups_are_summarised_apart_and_a_variant_without_hours_pairs_no_day() 
 
 
 def test_the_text_prints_each_group_with_its_plan_subset_and_marks_unpaired_days() -> None:
+    from pyracast.method_forecasts.hourly_errors import HourlyErrors
+    from pyracast.method_forecasts.replay_hours import PairedHours, ReplayedHours, hourly_report
     from pyracast.method_forecasts.replay_scores import (
         Mismatch,
         ReplayArm,
@@ -164,6 +167,19 @@ def test_the_text_prints_each_group_with_its_plan_subset_and_marks_unpaired_days
     from pyracast.method_forecasts.replay_text import report_text
 
     days = comparison_days()
+    hours = PairedHours(
+        HourlyErrors(4, Decimal(6), Decimal(-2), Decimal("3.5")),
+        HourlyErrors(4, Decimal(5), Decimal(1), Decimal(3)),
+        missing=1,
+    )
+    paired = dict.fromkeys((item.key for item in VARIANTS), hours)
+    hourly = hourly_report(
+        [
+            ReplayedHours(item.day, item.inputs.kind, None if offset == 2 else paired)
+            for offset, item in enumerate(days[:3])
+        ],
+        Decimal(8),
+    )
     report = ReplayReport(
         plant_id=12,
         first_day=days[0].day,
@@ -177,6 +193,7 @@ def test_the_text_prints_each_group_with_its_plan_subset_and_marks_unpaired_days
         days=tuple(days),
         replay_check=ReplayCheck(4, 3, (Mismatch(2, days[2].day, True, False, None),)),
         summary=compare_groups(days),
+        hourly=hourly,
     )
 
     lines = report_text(report).splitlines()
@@ -207,5 +224,17 @@ def test_the_text_prints_each_group_with_its_plan_subset_and_marks_unpaired_days
     assert recorded[11] == " Unpaired days: 1"
     stand_in = section[section.index("Stand-in: 1 paired day") :]
     assert stand_in[1] == " A daily MAE 30.00 MWh (-)"
+    block = section[section.index("Hour by hour, limit 8 % of each version's own forecast") :]
+    assert block[1:9] == [
+        "                             A          B   B less A",
+        "Recorded: 8 paired hours, 2 missing",
+        " mean |error| MW         1.500      1.250     -0.250",
+        " mean error MW          -0.500     +0.250     +0.750",
+        " beyond limit MWh        7.000      6.000     -1.000",
+        f" Unpaired days: {days[2].day.isoformat()}",
+        "Stand-in: 0 paired hours, 0 missing",
+        "",
+    ]
+    assert max(map(len, block)) <= 80
     screened = lines[lines.index("Settlement meter, daylight hours without outages") :]
     assert "Stand-in: no paired day" in screened
