@@ -2,11 +2,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.plants import production_import_runtime as runtime
 from pyracast.plants.models import (
     PlantSensorReading,
@@ -104,6 +106,7 @@ def test_sensor_readings_are_saved_with_the_production_of_their_file(
     assert uploads.light() == [(0, 400), (1, 410), (2, 420), (3, 430)]
     row = PlantSensorReading.objects.filter(quantity="panel_temperature").earliest("starts_at")
     assert (row.value, row.plane, row.interval_minutes) == (20, "", 15)
+    assert str(row) == f"panel_temperature at plant {uploads.plant.pk} from {NOON.isoformat()}"
     assert set(PlantSensorReading.objects.values_list("production_import", flat=True)) == {
         job.production_import_id
     }
@@ -178,7 +181,10 @@ def test_a_fuller_file_can_add_its_sensors_and_keep_saved_production(
     assert (job.status, job.progress["written"]) == ("succeeded", 0)
     assert uploads.production() == saved
     assert uploads.light() == [(0, 400), (1, 410)]
-    # The production of the same file can still be uploaded on its own.
+    # Its sensors can be added again, and its production can still be uploaded.
+    again = uploads.confirm(uploads.review(different), sensors_only=True)
+    assert (again.status, uploads.light()) == ("succeeded", [(0, 400), (1, 410)])
+    assert uploads.production() == saved
     job = uploads.confirm(uploads.review(different))
     assert job.progress["written"] == 2
 
@@ -244,6 +250,29 @@ def test_the_light_choice_must_name_an_offered_column(monkeypatch: pytest.Monkey
         assert response.status_code == status
     assert uploads.confirm(uploads.deliver(job.pk)).status == "succeeded"
     assert uploads.light() == [(0, 200), (1, 21), (2, 22), (3, 23)]
+
+
+def test_a_member_without_the_right_cannot_add_sensor_readings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uploads = Uploads(monkeypatch)
+    job = uploads.review(FOUR)
+    viewer = User.objects.create_user(username="viewer", email="viewer@example.com")
+    Membership.objects.create(tenant=uploads.system.tenant, user=viewer, role=WorkspaceRole.VIEWER)
+    uploads.client.force_login(viewer)
+    uploads.upload(FOUR, 403)
+    for action, choice in (
+        ("answers", {"light_column": "Isinim (W/m2)"}),
+        ("confirm", {"sensors_only": True}),
+    ):
+        response = uploads.client.post(
+            f"{uploads.root}{job.pk}/{action}/",
+            {"review_version": 1, **choice},
+            content_type="application/json",
+        )
+        assert response.status_code == 403
+    assert uploads.deliver(job.pk).status == "review"
+    assert not PlantSensorReading.objects.exists()
 
 
 def test_sensor_readings_stay_with_their_plant_and_its_administrator(

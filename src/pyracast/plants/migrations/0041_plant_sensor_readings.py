@@ -131,8 +131,8 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="productionimportjob",
             constraint=models.UniqueConstraint(
-                condition=models.Q(("status", "succeeded")),
-                fields=("plant", "file_sha256", "sensors_only"),
+                condition=models.Q(("sensors_only", False), ("status", "succeeded")),
+                fields=("plant", "file_sha256"),
                 name="productionimportjob_plant_sha_uniq",
             ),
         ),
