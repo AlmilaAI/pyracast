@@ -1700,6 +1700,42 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
     ]
 
 
+@pytest.mark.parametrize(("level", "status"), [(1.05, "issued"), (1.06, "facts_incomplete")])
+def test_replay_refuses_a_new_base_day_above_the_declared_power(
+    replay: ReplayPlant, level: float, status: str
+) -> None:
+    from types import MappingProxyType
+
+    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.method_forecasts import replay_versions
+    from pyracast.shared_correction.version import NewBaseDiagnostics
+    from tests.support.forecast_replay import hourly_method
+
+    def at_level(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
+        return tuple(
+            replace(
+                day,
+                diagnostics=NewBaseDiagnostics(
+                    **vars(day.diagnostics) | {"levels": dict.fromkeys(day.members_used, level)}
+                ),
+            )
+            for day in days
+        )
+
+    def new_base(inputs: MethodInput, _inverter_ac: object) -> MethodOutput:
+        return hourly_method("open-blend-v5", None, reshape=at_level)(inputs)
+
+    recorded_morning(replay)
+    replay.monkeypatch.setattr(
+        replay_versions, "_NEW_BASE", MappingProxyType({"open-blend-v5": new_base})
+    )
+    replay.at(READ_AT)
+
+    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v5")
+
+    assert document["days"][0]["b"]["status"] == status
+
+
 def test_replay_refuses_candidate_v4_on_v4_only_and_stand_in_only_spans(
     replay: ReplayPlant,
 ) -> None:

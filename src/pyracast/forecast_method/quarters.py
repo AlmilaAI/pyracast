@@ -253,17 +253,23 @@ def quarter_energies(
     layout: DatedLayout,
     hour_starts: TimeArray,
     hourly_energy_mwh: FloatArray,
+    hourly_cap_mw: FloatArray | None = None,
 ) -> FloatArray:
+    """`hourly_cap_mw` lowers the export limit in the hours it is below it."""
     _validate_inputs(facts, layout, hour_starts, hourly_energy_mwh)
+    limit = float(facts.export_limit_mw)
+    caps = np.full(len(hour_starts), limit)
+    if hourly_cap_mw is not None:
+        # Rounding can leave an hour's energy a hair above its cap.
+        caps = np.minimum(limit, np.maximum(hourly_cap_mw, hourly_energy_mwh))
     if len(hour_starts) == 0:
         return np.empty((0, 4), dtype=np.float64)
 
     lit, raw_active, ghi_active = _clear_sky_shape(site, facts, layout, hour_starts)
     weights = _normalize_weights(raw_active, ghi_active, lit)
-    cap = float(facts.export_limit_mw)
     result = np.empty((len(hour_starts), 4), dtype=np.float64)
     for index in range(len(hour_starts)):
         result[index] = _allocate_hour(
-            float(hourly_energy_mwh[index]), weights[index], lit[index], cap
+            float(hourly_energy_mwh[index]), weights[index], lit[index], float(caps[index])
         )
     return result

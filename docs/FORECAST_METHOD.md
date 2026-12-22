@@ -1,10 +1,8 @@
 # The forecast method
 
-The forecast calculation: a plant's hourly generation estimated from several Open-Meteo weather models and
-fitted to its own meter readings, delivered at 60 minutes by default or at 15 minutes when the plant chooses it
-(hourly without quarters). `src/pyracast/forecast_method/`
-holds the calculation; when and from which data a forecast is issued is in
-[flows/forecast-issuance.md](flows/forecast-issuance.md).
+A plant's hourly generation, estimated from several Open-Meteo weather models and fitted to its own meter
+readings. `src/pyracast/forecast_method/` holds the calculation; when and from which data a forecast is issued
+is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 
 ## Conventions
 - The method is a pure calculation: it imports no other part of Pyracast, reads no clock and gives the same
@@ -27,7 +25,7 @@ holds the calculation; when and from which data a forecast is issued is in
   minutes), the method calculates hourly, delivery follows the plant's interval, and market periods follow the
   published contract.
 - The DC per day is the capacity in service: the capacity rows scaled by the recorded partial outages of that
-  day (`pyracast.incidents.capacity_in_service`), carried by the input builder, not by the method. Meter
+  day (`pyracast.incidents.capacity_in_service`). Meter
   hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
   are left out, of a planned one only those without production. The power cap per day comes from `pyracast.plants.layout.method_cap_mw` —
   `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (using `export_limit_mw` when inverter

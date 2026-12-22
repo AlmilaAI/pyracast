@@ -1,11 +1,12 @@
 import json
 import logging
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import cast
 
+import numpy as np
 from django.core.serializers.json import DjangoJSONEncoder
 
 from pyracast.background.failures import log_failure
@@ -25,6 +26,7 @@ from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.quarter_forecast import quarter_payload
+from pyracast.shared_correction.base_record import InverterAcInService, cap_in_service
 from pyracast.solar import Daylight, daylight_energy_windows, daylight_window
 
 from .gate import HOUR
@@ -88,7 +90,9 @@ def figures(
     issued_at: datetime,
     *,
     label: datetime,
+    inverter_ac: Sequence[InverterAcInService] = (),
 ) -> dict[str, object]:
+    """`inverter_ac` is what lowered the power cap of the day's hours, if anything did."""
     steps = hourly_power(day)
     daylight = _daylight(day.day, plant)
     start, end = local_day_bounds(day.day, plant.timezone)
@@ -158,6 +162,14 @@ def figures(
             energy_windows=hourly_energy_windows,
             limit_mw=limit_mw,
             factor=1.0,
+            hourly_cap_mw=cap_in_service(
+                np.full(len(steps), facts.export_limit_mw),
+                np.array(
+                    [step.start.astimezone(UTC).replace(tzinfo=None) for step in steps],
+                    "datetime64[s]",
+                ),
+                inverter_ac,
+            ),
             provenance_extra=None,
         )
         quarter_steps = issue_power_intervals(quarter_result, 15)

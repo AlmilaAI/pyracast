@@ -61,7 +61,7 @@ def forecast(version: str, inputs: MethodInput) -> MethodOutput:
     return method.forecast(version, inputs)
 
 
-def _refused_by_level(day: DayForecast) -> DayForecast:
+def _refused_above_level(day: DayForecast) -> DayForecast:
     known = day.diagnostics
     if (
         day.status != "issued"
@@ -73,6 +73,10 @@ def _refused_by_level(day: DayForecast) -> DayForecast:
     return replace(day, status="facts_incomplete", hours=(), stages=None)
 
 
+def refused_by_level(output: MethodOutput) -> MethodOutput:
+    return replace(output, days=tuple(map(_refused_above_level, output.days)))
+
+
 def compute_version(version: str, inputs: MethodInput, prepared: Prepared) -> MethodOutput:
     """`inputs` are those of `prepared`, or a part or a variant of them."""
     if version != OPEN_BLEND_V5:
@@ -80,7 +84,7 @@ def compute_version(version: str, inputs: MethodInput, prepared: Prepared) -> Me
     output = checked_output(
         open_blend_v5(inputs, prepared.inverter_ac), version, inputs.target_days
     )
-    return replace(output, days=tuple(map(_refused_by_level, output.days)))
+    return refused_by_level(output)
 
 
 def site_cutoff(day: date, plant: PlantFacts) -> datetime:
@@ -262,6 +266,7 @@ def recorded_day_payloads(
         site.slot,
         issued_at,
         label=label,
+        inverter_ac=prepared.inverter_ac if version == OPEN_BLEND_V5 else (),
     )
 
 
@@ -336,16 +341,23 @@ class _Issuance:
 
     def short_record_rows(self) -> list[MethodIssue]:
         """The days that need the version for short records; none where it fails, so the usual
-        version answers for them. After a database error the call is tried again instead."""
-        days: tuple[date, ...] = ()
+        version answers for them."""
         try:
             days = _short_record_days(self.prepared.inputs)
             return self.rows(OPEN_BLEND_V5, days) if days else []
-        except OperationalError as error:
-            return self.failed_rows(OPEN_BLEND_V5, days, error)
+        except OperationalError:
+            raise
         except Exception as error:
             self.log_failure(OPEN_BLEND_V5, error)
             return []
+
+    def usual_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
+        try:
+            return self.rows(version, days)
+        except OperationalError:
+            raise
+        except Exception as error:
+            return self.failed_rows(version, days, error)
 
 
 def compute_rows(
@@ -359,21 +371,21 @@ def compute_rows(
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
     """The version is chosen for each target day by the record behind it; an estimate of a past
-    day always takes the usual version."""
+    day always takes the usual version. A database error fails every day of the call, whichever
+    version met it, so that the whole call is tried again."""
     issuance = _Issuance(
         site, configuration, prepared, elapsed, site.slot if label is None else label, origin
     )
     past = origin == MethodIssueOrigin.RETROSPECTIVE
-    rows = [] if past else issuance.short_record_rows()
-    done = {row.target_date for row in rows}
-    days = tuple(day for day in prepared.inputs.target_days if day not in done)
-    if not days:
-        return rows
-    version = choose_version(prepared.inputs.plant.layouts_by_date)
+    usual = choose_version(prepared.inputs.plant.layouts_by_date)
+    target_days = prepared.inputs.target_days
     try:
-        rows += issuance.rows(version, days)
-    except Exception as error:
-        if retry_database_errors and isinstance(error, OperationalError):
+        rows = [] if past else issuance.short_record_rows()
+        done = {row.target_date for row in rows}
+        if days := tuple(day for day in target_days if day not in done):
+            rows += issuance.usual_rows(usual, days)
+    except OperationalError as error:
+        if retry_database_errors:
             raise
-        rows += issuance.failed_rows(version, days, error)
+        return issuance.failed_rows(usual, target_days, error)
     return sorted(rows, key=lambda row: row.target_date)

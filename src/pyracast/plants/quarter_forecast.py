@@ -6,7 +6,7 @@ from typing import Any, cast
 import numpy as np
 
 from pyracast.forecast_method import quarters as quarter_math
-from pyracast.forecast_method.contract import DatedFacts, DatedLayout, Site
+from pyracast.forecast_method.contract import DatedFacts, DatedLayout, FloatArray, Site
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.solar import Daylight, TimeWindows
 
@@ -56,6 +56,7 @@ def quarter_payload(
     energy_windows: TimeWindows,
     limit_mw: float | None,
     factor: float,
+    hourly_cap_mw: FloatArray | None = None,
     provenance_extra: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
@@ -88,6 +89,7 @@ def quarter_payload(
         layout,
         np.array(complete_starts, dtype="datetime64[s]"),
         np.array(complete_energies, dtype=np.float64),
+        None if hourly_cap_mw is None else hourly_cap_mw[list(complete_positions)],
     )
 
     quarter_intervals: list[PowerInterval] = []

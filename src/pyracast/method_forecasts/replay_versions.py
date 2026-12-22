@@ -11,6 +11,7 @@ from pyracast.shared_correction.version import (
 )
 
 from .inputs import Prepared
+from .issue import refused_by_level
 
 # These lower the cap in a recorded partial outage; the others take the method input alone.
 _NEW_BASE = MappingProxyType(
@@ -27,7 +28,7 @@ def replayable_versions() -> frozenset[str]:
 
 def replay_forecast(version: str, prepared: Prepared) -> MethodOutput:
     if version in _NEW_BASE:
-        return _NEW_BASE[version](prepared.inputs, prepared.inverter_ac)
+        return refused_by_level(_NEW_BASE[version](prepared.inputs, prepared.inverter_ac))
     return candidates.replay_forecast(version, prepared.inputs)
 
 
