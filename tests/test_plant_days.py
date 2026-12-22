@@ -92,6 +92,7 @@ FORECAST_BASIS = {
 FORECAST_DAY = {
     "forecast_basis",
     "assumed_state",
+    "provisional_record_days",
     "date",
     "timezone",
     "daylight_windows",
@@ -179,6 +180,7 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
     ]
     return {
         "date": read["date"],
+        "provisional_record_days": read["provisional_record_days"],
         "timezone": read["timezone"],
         "daylight_windows": [
             {"starts_at": window["start"], "ends_at": window["end"]} for window in windows
@@ -516,6 +518,7 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         "daylight_windows": None,
         "issue": None,
         "assumed_state": None,
+        "provisional_record_days": None,
         "forecast_basis": None,
         "rule": None,
         "total_mwh": None,

@@ -6,6 +6,7 @@ import { useCodeLabel } from "@/ui/vocabulary";
 import type { ComparisonDayData } from "./comparison-figures";
 import { ErrorCard } from "./comparison-scores";
 import { HourlyComparison } from "./hourly-comparison";
+import { ProvisionalForecastNotice } from "./provisional-forecast";
 
 type DayNavigation = {
     previous: boolean;
@@ -100,6 +101,9 @@ export function ComparisonDay({
                     </time>
                 )}
             </div>
+            <ProvisionalForecastNotice
+                recordDays={day.provisional_record_days}
+            />
             {reasonText &&
                 (single ? (
                     <Notice>{reasonText}</Notice>

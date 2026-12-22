@@ -1,5 +1,4 @@
 from datetime import datetime
-from email.utils import parseaddr
 from typing import Any, cast
 
 from allauth.account.models import EmailAddress
@@ -11,7 +10,7 @@ from pyracast.accounts.addresses import is_plain
 from pyracast.accounts.authorization import is_platform_admin
 from pyracast.accounts.models import Language
 from pyracast.mail.errors import SendCancelledError
-from pyracast.mail.send import send
+from pyracast.mail.send import send, sending_domain
 from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.forecast_updates import safe_forecast_update_waiting
 from pyracast.notifications.mail import render_message
@@ -108,8 +107,9 @@ class Command(BaseCommand):
             stale=forecast.kind == PreparedMessageKind.SAVED_COMPLETE,
         )
         message.to = [address]
-        domain = parseaddr(message.from_email)[1].rpartition("@")[2]
-        message.extra_headers["Message-ID"] = f"<preview.{delivery.message_token}@{domain}>"
+        message.extra_headers["Message-ID"] = (
+            f"<preview.{delivery.message_token}@{sending_domain()}>"
+        )
 
         def before_send() -> bool:
             try:

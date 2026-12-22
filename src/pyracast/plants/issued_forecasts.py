@@ -59,6 +59,7 @@ _COMPARISON_FIGURE_FIELDS = (
     "issued_at",
     "payloads",
     "outage_scenarios",
+    "diagnostics",
 )
 
 
@@ -232,6 +233,7 @@ def _version_summary_rows(
                 "committed_at",
                 "payloads",
                 "steps",
+                "diagnostics",
             )
             .annotate(pinned_rows=capacity_rows_subquery(OuterRef("capacity_id")))
             .order_by("issue_id", "-version_number")

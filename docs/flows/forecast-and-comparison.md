@@ -6,8 +6,10 @@
 - Forecast and saved days give basis and `latest_usable_production_day` (Forecast shows it only past
   `METER_LAG_DAYS + 3` days on file-upload plants, with the upload link for writers, never in emails);
   retrospective estimates flag later settings.
+- Figures of `open-blend-v5` resting on fewer than 14 counted days of production are marked provisional on every
+  page (`src/pyracast/plants/method_outlook.py`).
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
-  daylight; today and later at current location) in one read-only snapshot, without provider calls.
+  daylight; today and later at current location), without provider calls.
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
   notices measured days); missing past days stay unavailable.
 - Today and later keep `live_selection` over all live options (intraday and same-day too) and show update state
@@ -36,15 +38,14 @@
   forecast visible. Damaged stored data is logged: discovery omits the rows; decoding answers 400
   `calculation_out_of_range`.
 - Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`; `15`/`60` can
-  be asked), fall back from `15` to `60` when absent, and render quarter days with gapless charts, overlaid
-  outage bars, open hour-grouped tables and per-quarter downloads.
+  be asked), fall back from `15` to `60` when absent, and show quarter days in hour-grouped tables with
+  per-quarter downloads.
 
 ## Comparison
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
   workbooks (`src/pyracast/plants/comparison_workbook.py`; `Days`/`Günler` and `Hours`/`Saatler` or
   `15 minutes`/`15 dakika` sheets, `Decimal` cells). Screens and exports report only interval energy errors
-  (`MWh`/`kWh`, never `MW`/`kW` or ×4; no daily error, basis lines or modelled costs); every role and support
-  visits see the same read-only figures.
+  (`MWh`/`kWh`, never `MW`/`kW`; no daily error or modelled costs), the same for every role.
 - Intervals in full stops or unknown-effect outages stay visible (`outage=true`, `scored=false`, empty
   differences) and leave scored sums; partial unknown-effect days compare normally, full stops report
   `full_outage`. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
@@ -62,7 +63,6 @@
   15:30"`) without KGÜP columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
-- Phones (`< 1200 px`) show range card, coverage and openable day rows, step days with `‹`/`›` and restore focus
-  on return; desktop (`>= 1200 px`) splits list and day.
+- Phones (`< 1200 px`) open one day at a time from the list; wider screens show list and day side by side.
 - Company plans stay immutable; operator/lab reads keep their 12:00 cutoff in
   `src/pyracast/method_forecasts/as_issued_reads.py`.

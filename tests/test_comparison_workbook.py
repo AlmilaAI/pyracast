@@ -93,6 +93,7 @@ def _synthetic_result(
         reason=None,
         forecast_slot_at=forecast_slot_at,
         provisional_production="none",
+        provisional_record_days=None,
         plan_state="none",
         compared_intervals=len(scored),
         forecast_error_total_mwh=fc_total,
