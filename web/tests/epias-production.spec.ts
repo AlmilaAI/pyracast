@@ -171,8 +171,6 @@ async function productionApi(page: Page, viewer = false) {
                 start_date: date,
                 end_date: date,
                 resolution_minutes: 60,
-                available_start_date: "2026-01-01",
-                available_end_date: date,
                 days: [
                     {
                         date,
@@ -188,9 +186,6 @@ async function productionApi(page: Page, viewer = false) {
                                         0,
                                     )
                                   : null,
-                        missing_count: intervals.filter(
-                            (row) => row.effective == null,
-                        ).length,
                     },
                 ],
                 intervals,
@@ -2136,23 +2131,13 @@ test("production history shows other-basis observations under their basis name i
                 plant_id: 21,
                 configuration_id: 32,
                 timezone: region.timezone,
-                available_start_date: date,
-                available_end_date: date,
                 start_date: date,
                 end_date: date,
                 resolution_minutes: 60,
                 native_intervals: true,
-                slot_scope: "full_day",
-                daylight_policy: "solar",
                 days: [
                     {
                         date,
-                        available_count: 3,
-                        recorded_count: 2,
-                        missing_count: 1,
-                        sunrise: at("07:00"),
-                        sunset: at("17:00"),
-                        daylight_status: "normal",
                         daylight_windows: [
                             { starts_at: at("07:00"), ends_at: at("17:00") },
                         ],
@@ -2570,28 +2555,17 @@ function basisSwitchHistory(
             }
         );
     });
-    const recorded = intervals.filter((r) => r.observation).length;
     return {
         plant_id: 21,
         configuration_id: configurationId,
         timezone: region.timezone,
-        available_start_date: date,
-        available_end_date: date,
         start_date: date,
         end_date: date,
         resolution_minutes: 60,
         native_intervals: true,
-        slot_scope: "full_day",
-        daylight_policy: "solar",
         days: [
             {
                 date,
-                available_count: intervals.length,
-                recorded_count: recorded,
-                missing_count: intervals.length - recorded,
-                sunrise: at("08:00"),
-                sunset: completeDaylight ? at("10:00") : at("17:00"),
-                daylight_status: "normal",
                 daylight_windows: [
                     {
                         starts_at: at("08:00"),
@@ -3181,23 +3155,13 @@ test("plant with megawatt display units shows a 15-minute import in megawatt fig
                 plant_id: 21,
                 configuration_id: 32,
                 timezone: region.timezone,
-                available_start_date: date,
-                available_end_date: date,
                 start_date: date,
                 end_date: date,
                 resolution_minutes: 60,
                 native_intervals: true,
-                slot_scope: "full_day",
-                daylight_policy: "solar",
                 days: [
                     {
                         date,
-                        available_count: intervals.length,
-                        recorded_count: 4,
-                        missing_count: intervals.length - 4,
-                        sunrise: at("08:00"),
-                        sunset: at("09:00"),
-                        daylight_status: "normal",
                         daylight_windows: [
                             { starts_at: at("08:00"), ends_at: at("09:00") },
                         ],
@@ -3419,28 +3383,17 @@ function quarterHourFixture(
             },
         ];
     }).flat();
-    const recorded = intervals.filter((item) => item.observation).length;
     return {
         plant_id: 21,
         configuration_id: 32,
         timezone: region.timezone,
-        available_start_date: date,
-        available_end_date: date,
         start_date: date,
         end_date: date,
         resolution_minutes: 60,
         native_intervals: true,
-        slot_scope: "full_day",
-        daylight_policy: "solar",
         days: [
             {
                 date,
-                available_count: intervals.length,
-                recorded_count: recorded,
-                missing_count: intervals.length - recorded,
-                sunrise: at("08:00"),
-                sunset: at(daylightEnd),
-                daylight_status: "normal",
                 daylight_windows: [
                     { starts_at: at("08:00"), ends_at: at(daylightEnd) },
                 ],
@@ -3635,9 +3588,6 @@ test("15-minute rows open under their read-only hour without any re-import banne
             intervals,
             days: day.days.map((d) => ({
                 ...d,
-                available_count: intervals.length,
-                recorded_count: intervals.length,
-                missing_count: 0,
                 complete: false,
                 total_mwh: null,
             })),
@@ -3842,23 +3792,13 @@ test("row holding another basis labels missing current values and the editor fie
                 plant_id: 21,
                 configuration_id: 32,
                 timezone: region.timezone,
-                available_start_date: date,
-                available_end_date: date,
                 start_date: date,
                 end_date: date,
                 resolution_minutes: 60,
                 native_intervals: true,
-                slot_scope: "full_day",
-                daylight_policy: "solar",
                 days: [
                     {
                         date,
-                        available_count: 24,
-                        recorded_count: 1,
-                        missing_count: 23,
-                        sunrise: at("09:00"),
-                        sunset: at("11:00"),
-                        daylight_status: "normal",
                         daylight_windows: [
                             { starts_at: at("09:00"), ends_at: at("11:00") },
                         ],
@@ -4204,9 +4144,6 @@ test("expands quarter-hour rows under read-only hours, prefills stored precision
                 days: [
                     {
                         date,
-                        available_count: quarters.length,
-                        recorded_count: quarters.length - 1,
-                        missing_count: 1,
                         complete: false,
                         total_mwh: null,
                         daylight_windows: [
@@ -4536,9 +4473,6 @@ test("admin grouped removal handles gaps, mixed lengths, real counts, and server
                 days: [
                     {
                         date,
-                        available_count: 10,
-                        recorded_count: 9,
-                        missing_count: h08Restored ? 0 : 1,
                         complete: h08Restored,
                         total_mwh: h08Restored ? 8.4 : null,
                         daylight_windows: [
@@ -4752,9 +4686,6 @@ test("admin grouped removal confirmation hides quarter fields and names count, h
                 days: [
                     {
                         date,
-                        available_count: 4,
-                        recorded_count: 4,
-                        missing_count: 0,
                         complete: true,
                         total_mwh: 0.18,
                         daylight_windows: [
@@ -4905,9 +4836,6 @@ test("coverage refusal on single quarter removal omits Reload current values at 
                 days: [
                     {
                         date,
-                        available_count: 4,
-                        recorded_count: 4,
-                        missing_count: 0,
                         complete: true,
                         total_mwh: 1.0,
                         daylight_windows: [
@@ -5064,9 +4992,6 @@ test("hour meter reading appears once on the hour row and closed hour cells alig
                 days: [
                     {
                         date,
-                        available_count: 8,
-                        recorded_count: 8,
-                        missing_count: 0,
                         complete: true,
                         total_mwh: 0.36,
                         daylight_windows: [
@@ -5173,8 +5098,6 @@ for (const language of ["en", "tr"] as const) {
                     plant_id: 11,
                     configuration_id: 31,
                     timezone: "Europe/Istanbul",
-                    available_start_date: measuredZero ? day : null,
-                    available_end_date: measuredZero ? day : null,
                     start_date: day,
                     end_date: day,
                     resolution_minutes: 60,
@@ -5339,8 +5262,6 @@ test("quarter-hour production table renders outage, curtailed, provisional, inco
                 plant_id: 11,
                 configuration_id: 31,
                 timezone: "Europe/Istanbul",
-                available_start_date: "2026-11-09",
-                available_end_date: "2026-11-09",
                 start_date: "2026-11-09",
                 end_date: "2026-11-09",
                 resolution_minutes: 15,
@@ -5429,9 +5350,6 @@ test("direct grouped removal handles preview error, commit refusal, unconfirmed 
                 days: [
                     {
                         date,
-                        available_count: restored ? 1 : 4,
-                        recorded_count: restored ? 1 : 4,
-                        missing_count: 0,
                         complete: true,
                         total_mwh: restored ? 1.8 : 1.0,
                         daylight_windows: [
@@ -5687,9 +5605,6 @@ test("production editor validates invalid energy, confirms decimal comma and ref
                 days: [
                     {
                         date,
-                        available_count: 1,
-                        recorded_count: 1,
-                        missing_count: 0,
                         complete: true,
                         total_mwh: 1.0,
                         daylight_windows: [
@@ -5795,9 +5710,6 @@ test("viewer staging validates ambiguous comma, invalid energy and excess decima
                 days: [
                     {
                         date,
-                        available_count: 1,
-                        recorded_count: 1,
-                        missing_count: 0,
                         complete: true,
                         total_mwh: 1.0,
                         daylight_windows: [

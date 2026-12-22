@@ -1,5 +1,5 @@
 import logging
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from typing import Any
@@ -17,19 +17,16 @@ from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.availability import (
     actual_power_intervals,
-    available_date_bounds,
-    interval_is_covered,
     reference_intervals,
 )
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
-from pyracast.plants.numerics import MODEL_VERSION, PowerInterval
+from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, System, declared_start
-from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
 from tests.support.production_files import enter_observations
@@ -39,29 +36,25 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 8)
 
 
-def test_reference_coverage_does_not_restrict_entered_days(
+def test_the_last_seven_days_open_and_take_values_whatever_the_reference_covers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    for offset in range(7):
-        saved_actuals(system, DAY - timedelta(days=offset))
+    older = DAY - timedelta(days=9)
+    saved_actuals(system, older)
     result = production_history(plant)
     assert result["start_date"] == date(2026, 11, 2)
     assert result["end_date"] == DAY
     assert len(result["intervals"]) == 168
-    assert sum(day["available_count"] for day in result["days"]) == 168
-    older = DAY - timedelta(days=9)
-    days = production_history(plant, start_date=older, end_date=DAY)["days"]
-    assert sum(day["available_count"] for day in days) == 168
-    valid, _ = local_day_bounds(DAY, system.binding.timezone)
-    invalid, _ = local_day_bounds(older, system.binding.timezone)
+    uncovered, _ = local_day_bounds(DAY, system.binding.timezone)
+    covered, _ = local_day_bounds(older, system.binding.timezone)
     assert (
         upload(
             system,
             plant,
             [
                 ObservationInput(stamp, stamp + timedelta(hours=1), Decimal(1))
-                for stamp in [valid, invalid]
+                for stamp in [covered, uncovered]
             ],
         )["created"]
         == 2
@@ -90,7 +83,6 @@ def test_history_reads_where_astral_misses_an_event(monkeypatch: pytest.MonkeyPa
     _, plant = pacific_plant(monkeypatch)
     result = production_history(plant, start_date=date(2026, 11, 2), end_date=DAY)
     assert len(result["intervals"]) == 7 * 24
-    assert sum(day["available_count"] for day in result["days"]) == 24
 
 
 def test_history_saves_where_astral_misses_an_event(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,17 +100,14 @@ def test_history_saves_where_astral_misses_an_event(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.parametrize("power", [None, -1])
-def test_reference_holes_disable_only_affected_slots(
+def test_reference_holes_drop_only_their_own_intervals(
     monkeypatch: pytest.MonkeyPatch, power: Any
 ) -> None:
     system, plant = make_plant(monkeypatch)
     source = saved_actuals(system, DAY)
     source.normalized_intervals[1]["power_kw"] = power
     stored_again(source)
-    result = production_history(plant, start_date=DAY, end_date=DAY)
-    assert result["days"][0]["available_count"] == 23
-    half = production_history(plant, start_date=DAY, end_date=DAY, resolution_minutes=30)
-    assert half["days"][0]["available_count"] == 47
+    assert len(reference_intervals(plant.configurations.get(), DAY, NOW)) == 47
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     assert (
         upload(system, plant, [ObservationInput(start, start + timedelta(hours=1), Decimal(0))])[
@@ -129,26 +118,17 @@ def test_reference_holes_disable_only_affected_slots(
 
 
 @pytest.mark.parametrize("power", [True, "bad", 10**400], ids=["boolean", "text", "beyond-a-float"])
-def test_a_reference_power_that_is_not_a_number_refuses_the_production_read(
+def test_a_reference_power_that_is_not_a_number_refuses_the_reference_alone(
     monkeypatch: pytest.MonkeyPatch, power: Any
 ) -> None:
     system, plant = make_plant(monkeypatch)
     source = saved_actuals(system, DAY)
     source.normalized_intervals[1]["power_kw"] = power
     stored_again(source)
-    with raises_code("calculation_out_of_range"):
-        production_history(plant, start_date=DAY, end_date=DAY)
-
-
-def test_partial_oldest_day_and_missing_interval_are_unavailable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    source = saved_actuals(system, DAY)
-    source.normalized_intervals = source.normalized_intervals[1:]
-    stored_again(source)
-    days = production_history(plant, start_date=DAY, end_date=DAY)["days"]
-    assert days[0]["available_count"] == 23
+    with pytest.raises(DamagedStoredDataError) as damage:
+        select_archived_actual_source(system.binding, DAY, NOW)
+    assert damage.value.identity == source.pk
+    assert len(production_history(plant, start_date=DAY, end_date=DAY)["intervals"]) == 24
 
 
 def test_mixed_resolution_preserves_observations_after_revision_and_reference_loss(
@@ -236,21 +216,24 @@ def test_mixed_resolution_preserves_observations_after_revision_and_reference_lo
         )
 
 
-def test_forecasts_future_publication_and_wrong_binding_never_enable_entry(
+def test_forecasts_and_future_publications_are_no_reference(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
     snapshot_for(system, DAY)
-    result = production_history(plant)
-    assert result["available_start_date"] is None
-    assert not any(day["available_count"] for day in result["days"])
+    configuration = plant.configurations.get()
+    assert reference_intervals(configuration, DAY, NOW) == ()
     source = saved_actuals(system, DAY)
     source.available_at = NOW + timedelta(seconds=1)
     stored_again(source)
-    result = production_history(plant, start_date=DAY, end_date=DAY)
-    assert result["days"][0]["available_count"] == 0
+    assert reference_intervals(configuration, DAY, NOW) == ()
     source.available_at = NOW
     stored_again(source)
+    assert len(reference_intervals(configuration, DAY, NOW)) == 48
+
+
+def test_a_suspended_region_refuses_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
     result = production_history(plant, start_date=DAY, end_date=DAY)
     assert all(
@@ -269,7 +252,6 @@ def test_history_preserves_dst_interval_bounds(
     saved_actuals(system, day)
     result = production_history(plant, start_date=day, end_date=day, resolution_minutes=30)
     assert len(result["intervals"]) == count
-    assert result["days"][0]["available_count"] == count
     assert len({row["starts_at"] for row in result["intervals"]}) == count
 
 
@@ -282,7 +264,6 @@ def test_history_api_validates_bounds_and_tenant_scope(monkeypatch: pytest.Monke
     )
     response = client.get(url)
     assert response.status_code == 200
-    assert response.json()["available_start_date"] is None
     for query in (
         {"start_date": "2026-11-01"},
         {"end_date": "2026-11-01"},
@@ -306,7 +287,7 @@ def test_history_api_validates_bounds_and_tenant_scope(monkeypatch: pytest.Monke
     )
 
 
-def test_a_damaged_saved_day_refuses_the_production_read_with_one_warning(
+def test_a_damaged_reference_day_leaves_the_production_page_readable(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -321,14 +302,12 @@ def test_a_damaged_saved_day_refuses_the_production_read_with_one_warning(
     )
     with caplog.at_level(logging.WARNING, logger="pyracast.forecasts.faults"):
         response = client.get(url, {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()})
-    assert response.status_code == 400, response.content
-    assert response.json()["code"] == "calculation_out_of_range"
-    [warning] = [r.getMessage() for r in caplog.records if r.name == "pyracast.forecasts.faults"]
-    assert (
-        f"plant {plant.pk} day={DAY.isoformat()} step=production "
-        f"record=forecast_snapshot:{source.pk} error=ValueError"
-    ) in warning
-    assert "08.11.2026" not in warning
+    assert response.status_code == 200, response.content
+    assert len(response.json()["intervals"]) == 24
+    assert not [r for r in caplog.records if r.name == "pyracast.forecasts.faults"]
+    with pytest.raises(DamagedStoredDataError) as damage:
+        select_archived_actual_source(system.binding, DAY, NOW)
+    assert damage.value.identity == source.pk
 
 
 def test_configless_history_and_source_interval_validation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -339,10 +318,6 @@ def test_configless_history_and_source_interval_validation(monkeypatch: pytest.M
     assert result["configuration_id"] is None
     assert all(
         row["edit_unavailable_reason"] == "configuration_unavailable" for row in result["intervals"]
-    )
-    start = datetime(2026, 11, 8, tzinfo=UTC)
-    assert not interval_is_covered(
-        (PowerInterval(start, start + timedelta(hours=1), None),), start, start + timedelta(hours=1)
     )
     configuration = plant.configurations.get()
     assert reference_intervals(configuration, DAY, NOW) == ()
@@ -380,17 +355,8 @@ def test_invalid_actual_bounds_refuse_the_snapshot_instead_of_an_older_one(
         with pytest.raises(DamagedStoredDataError) as damage:
             read()
         assert (damage.value.kind, damage.value.identity) == ("forecast_snapshot", latest.pk)
-    with raises_code("calculation_out_of_range"):
-        production_history(plant, start_date=DAY, end_date=DAY)
     latest.refresh_from_db()
     assert latest.normalized_intervals[0] == first
-
-
-@pytest.mark.parametrize("power", [None, float("nan"), -1.0])
-def test_incomplete_or_invalid_power_never_covers_interval(power: float | None) -> None:
-    start = datetime(2026, 11, 8, tzinfo=UTC)
-    end = start + timedelta(hours=1)
-    assert not interval_is_covered((PowerInterval(start, end, power),), start, end)
 
 
 @pytest.mark.parametrize(
@@ -412,15 +378,6 @@ def test_invalid_source_intervals_are_damage_of_their_snapshot(
     with pytest.raises(DamagedStoredDataError) as damage:
         actual_power_intervals(source, configuration, model_version=MODEL_VERSION)
     assert (damage.value.identity, damage.value.fault) == (source.pk, fault)
-
-
-def test_current_incomplete_day_does_not_become_available(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
-    configuration = plant.configurations.get()
-    source = saved_actuals(system, NOW.date())
-    source.collected_at = source.available_at = NOW
-    stored_again(source)
-    assert available_date_bounds(configuration, NOW) == (None, None)
 
 
 def _seed_observations(
