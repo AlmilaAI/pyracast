@@ -36,7 +36,6 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import configuration_is_current
-from pyracast.plants.serializers import ObservationOutput
 from pyracast.solar import DAYLIGHT_POLICY, TimeWindows, daylight_window
 
 
@@ -126,6 +125,22 @@ def _provider(row: Measurement) -> dict[str, Any]:
         "quality": row.quality,
         "source_kind": snapshot.source_kind,
         "provisional": snapshot.source_kind == "realtime_generation",
+    }
+
+
+def _observation(row: ProductionObservation) -> dict[str, Any]:
+    return {
+        "id": row.pk,
+        "configuration_id": row.configuration_id,
+        "measurement_basis": row.measurement_basis,
+        "starts_at": row.starts_at,
+        "ends_at": row.ends_at,
+        "energy_mwh": float(row.energy_mwh),
+        "quality": row.quality,
+        "source": row.source,
+        "created_at": row.created_at,
+        "supersedes_id": row.supersedes_id,
+        "is_reverted": row.is_reverted,
     }
 
 
@@ -322,14 +337,6 @@ def production_history(
         selected = select_production_measurements(plant, configuration, range_start, range_end, now)
     heads = selected.heads
     observations = [row for row in heads if not row.is_reverted]
-    encoded = {row["id"]: row for row in ObservationOutput(observations, many=True).data}
-    other_basis = list(
-        zip(
-            selected.other_basis_heads,
-            ObservationOutput(selected.other_basis_heads, many=True).data,
-            strict=True,
-        )
-    )
     providers, effective = selected.selection.providers, selected.selection.effective
     if not native_intervals and _has_coarser_rows(effective, resolution_minutes):
         raise ValidationError({"resolution_minutes": [UNEXPECTED]})
@@ -432,10 +439,10 @@ def production_history(
                 {
                     "starts_at": cursor,
                     "ends_at": end,
-                    "observation": encoded[exact.pk] if exact else None,
+                    "observation": _observation(exact) if exact else None,
                     "other_basis_observations": [
-                        data
-                        for row, data in other_basis
+                        _observation(row)
+                        for row in selected.other_basis_heads
                         if row.starts_at < end and row.ends_at > cursor
                     ],
                     "revision_id": head.pk if head else None,
