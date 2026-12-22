@@ -38,14 +38,11 @@
 - Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals (never crossing
   midnight); removals skip alignment for legacy off-grid entries.
 - Edits, removals, previews, proposals and imports never leave a pre-meter (`code_run == 0`) or
-  provider reading partially masked (`production_partial_hour_coverage`). When single removal breaks
-  coverage in an hour with multiple removable entries, admins and viewers get grouped removal for
-  all of them by actual count (any lengths, even with gaps), previewing restored values first.
-- Native reads return stored 15-minute intervals and gaps, inferring an empty day's cadence from a
-  bounded lookback of newest snapshot days and manual heads (default 60). Grid reads accept 15, 30
-  or 60 minutes (default 60), sum complete finer intervals without splitting and refuse finer grids
-  than effective rows. Quarter-hour days group under closed read-only hour rows; hourly plants
-  render flat.
+  provider reading partially masked (`production_partial_hour_coverage`). Where single removal would
+  break an hour's coverage, admins and viewers remove all its entries together after a preview.
+- Native reads return stored 15-minute intervals and gaps, inferring an empty day's cadence from
+  recent data (default 60). Grid reads accept 15, 30 or 60 minutes (default 60), sum complete finer
+  intervals without splitting and refuse finer grids than effective rows.
 
 ## File imports
 
@@ -74,10 +71,10 @@
 
 ## Download
 
-- The browser writes `.xlsx` (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
+- The browser writes value `.xlsx` files (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
   Production cells keep storage scale (3 kWh or 6 MWh decimals, half away from zero) and show
   `hourly_decimals`; files with one interval length upload back unchanged. Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset, which
   the upload reads.
 - Omit provenance, internal ids and Solcast data.
-- Refused-rows downloads include stable reason codes and translated headings and reasons.
+- The server writes the refused-rows `.xlsx`: stable reason codes, translated headings and reasons.

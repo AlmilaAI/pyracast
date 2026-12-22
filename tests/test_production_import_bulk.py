@@ -19,7 +19,7 @@ from django.core.management import get_commands
 from django.db import connection
 from django.test import Client
 from django.utils import timezone
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
 from pyracast.accounts.models import OutboundMail
 from pyracast.api.permissions import ADMIN, PLANT, ROUTE_POLICIES, Access, Policy, Throttle
@@ -308,10 +308,11 @@ def test_conflicts_and_formulas_are_downloadable_but_never_written(
     review = screen.deliver().review
     assert review["refused_by_reason"] == {"conflicting_duplicate": 2, "formula_cell": 1}
     assert screen.finish().progress["written"] == 1
-    response: Any = screen.client.get(screen.job + "refused.csv")
+    response: Any = screen.client.get(screen.job + "refused.xlsx")
     assert response.status_code == 200
     assert "no-store" in response["Cache-Control"]
-    assert b"'=1+1" in b"".join(response.streaming_content)
+    rows = load_workbook(BytesIO(response.content)).worksheets[0].iter_rows(values_only=True)
+    assert "=1+1" in [row[3] for row in rows]
     screen.upload(history([(STAMP, 12)]).replace(b"MW", b"inverter_ac MW"))
     assert screen.deliver().review["refusal_code"] == "wrong_meter_basis"
 
@@ -322,11 +323,11 @@ def test_imports_are_scoped_to_the_admins_plant(monkeypatch: pytest.MonkeyPatch)
     for name in ("meter.xls", "meter.txt"):
         screen.upload(b"invalid", name, 400)
     job = screen.upload(history([(STAMP, 20)]))
-    for path in ("", "refused.csv", "confirm/", "answers/", "cancel/"):
+    for path in ("", "refused.xlsx", "confirm/", "answers/", "cancel/"):
         url = other.root + str(job["id"]) + "/" + path
         response = (
             other.client.get(url)
-            if path in ("", "refused.csv")
+            if path in ("", "refused.xlsx")
             else other.client.post(url, {"review_version": 1}, content_type="application/json")
         )
         assert response.status_code == 404
@@ -339,7 +340,7 @@ def test_only_import_mutations_consume_the_write_budget() -> None:
     detail = root + "<int:job_id>/"
     write_policy = Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)
     assert ROUTE_POLICIES.get(root) == {"GET": ADMIN, "POST": write_policy}
-    for path in ("", "refused.csv"):
+    for path in ("", "refused.xlsx"):
         assert ROUTE_POLICIES[detail + path] == {"GET": ADMIN}
     for path in ("answers/", "confirm/", "cancel/"):
         assert ROUTE_POLICIES[detail + path] == {"POST": write_policy}

@@ -1,10 +1,13 @@
 from datetime import timedelta
+from io import BytesIO
 from typing import Any
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
+from openpyxl import load_workbook
 
+from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.plants.models import PlantEvent, ProductionImportJob, ProductionObservation
 from pyracast.plants.production_import_runtime import claim_import, deliver_production_import
 from tests.support.domain import NOW
@@ -48,7 +51,7 @@ def test_the_status_line_resumes_the_open_file_and_keeps_the_last_result(
     assert send(client, root, b"another file", 409)["code"] == "production_import_in_progress"
     assert client.get(root).json() == {"active": first, "latest": None}
     detail = f"{root}{first['id']}/"
-    assert client.get(detail + "refused.csv", HTTP_ACCEPT="text/csv").status_code == 404
+    assert client.get(detail + "refused.xlsx", HTTP_ACCEPT=XLSX_MIME).status_code == 404
     deliver(first["id"])
     active = client.get(root).json()["active"]
     assert active["status"] == "review"
@@ -111,9 +114,10 @@ def test_all_refused_rows_still_have_a_download(monkeypatch: pytest.MonkeyPatch)
     deliver(job["id"])
     latest = client.get(root).json()["latest"]
     assert latest["stop_reason"] == "no_valid_rows"
-    assert latest["has_refused_csv"] is True
-    response: Any = client.get(f"{root}{job['id']}/refused.csv", HTTP_ACCEPT="text/csv")
-    assert b"'=1+1,formula_cell" in b"".join(response.streaming_content)
+    assert latest["has_refused_rows"] is True
+    response: Any = client.get(f"{root}{job['id']}/refused.xlsx", HTTP_ACCEPT=XLSX_MIME)
+    cell = load_workbook(BytesIO(response.content)).worksheets[0]["D2"]
+    assert (cell.value, cell.data_type) == ("=1+1", "s")
     assert not ProductionObservation.objects.exists()
 
 
@@ -137,7 +141,7 @@ def test_single_time_column_without_numeric_samples_can_reach_refusals(
     refused = client.get(path).json()
     assert refused["stop_reason"] == "no_valid_rows"
     assert refused["review"]["refused_by_reason"] == {"formula_cell": 1, "unreadable_value": 1}
-    assert refused["has_refused_csv"] is True
+    assert refused["has_refused_rows"] is True
     assert not ProductionObservation.objects.exists()
 
 
@@ -518,9 +522,17 @@ def test_refused_download_uses_the_readers_language(monkeypatch: pytest.MonkeyPa
     job = send(client, root, HISTORY.replace(b",10\n", b",=1+1\n"))
     deliver(job["id"])
     for language, header, reason in (
-        ("tr", "Sayfa,Sat\u0131r,Zaman,Ham değer,Gerekçe kodu,Gerekçe", "Formül hücresi"),
-        ("en", "Sheet,Row,Time,Raw value,Reason code,Reason", "Formula cell"),
+        (
+            "tr",
+            ("Sayfa", "Sat\u0131r", "Zaman", "Ham değer", "Gerekçe kodu", "Gerekçe"),
+            "Formül hücresi",
+        ),
+        ("en", ("Sheet", "Row", "Time", "Raw value", "Reason code", "Reason"), "Formula cell"),
     ):
-        response: Any = client.get(f"{root}{job['id']}/refused.csv", HTTP_ACCEPT_LANGUAGE=language)
-        lines = b"".join(response.streaming_content).decode("utf-8-sig").splitlines()
-        assert lines == [header, f"CSV,2,2026-11-01 11:00,'=1+1,formula_cell,{reason}"]
+        response: Any = client.get(f"{root}{job['id']}/refused.xlsx", HTTP_ACCEPT_LANGUAGE=language)
+        assert response["Content-Type"] == XLSX_MIME
+        sheet = load_workbook(BytesIO(response.content)).worksheets[0]
+        assert list(sheet.iter_rows(values_only=True)) == [
+            header,
+            ("CSV", 2, "2026-11-01 11:00", "=1+1", "formula_cell", reason),
+        ]
