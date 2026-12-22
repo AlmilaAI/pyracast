@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from html import unescape
 from re import findall
@@ -1409,6 +1409,33 @@ def test_market_controls_show_public_names_and_preserve_incidents_when_stopped(
     incident.save(update_fields=("resolved_at",))
     assert client.post(check).status_code == 409
     assert delivery_health(NOW + timedelta(hours=1)).counts["open_market_incidents"] == 0
+
+
+@pytest.mark.parametrize(
+    ("language", "line"),
+    [
+        ("en", "Months still missing</dt><dd>Aug 2026, Sep 2026</dd>"),
+        ("tr", "Hâlâ gelmeyen aylar</dt><dd>Ağu 2026, Eyl 2026</dd>"),
+    ],
+)
+def test_market_collection_names_settlement_months_still_missing_a_month_later(
+    monkeypatch: pytest.MonkeyPatch, language: str, line: str
+) -> None:
+    from pyracast.metering.models import MeterCollection, MeterPeriod
+    from tests.support.metering_settlement import link_settlement
+
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    link = link_settlement(monkeypatch)
+    feed = MeterCollection.objects.get(eic=link.eic, source_kind="settlement_injection")
+    periods = MeterPeriod.objects.filter(collection=feed)
+    periods.update(coverage_state="empty")
+    for month, state in ((7, "complete"), (8, "partial")):
+        periods.filter(period_start=date(2026, month, 1)).update(coverage_state=state)
+    client, _ = verified_admin()
+
+    body = client.get("/admin/market-collection/", headers={"Accept-Language": language})
+
+    assert line in body.content.decode()
 
 
 def test_market_collection_refuses_active_subscriptions_visits_and_workspace_roles(

@@ -2816,6 +2816,9 @@ msgstr "Nokta başına aylık onarım çağrı sınırı"
 msgid "Monthly repair limit reached"
 msgstr "Aylık onarım sınırına ulaşıldı"
 
+msgid "Months still missing"
+msgstr "Hâlâ gelmeyen aylar"
+
 msgid "Morning weather data late"
 msgstr "Sabah hava verisi geç geliyor"
 

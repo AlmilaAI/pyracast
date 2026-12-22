@@ -463,6 +463,9 @@ def withdraw_proposal(
             connection.reconnect_required = False
             connection.disconnect_cause = DisconnectCause.CODE_REMOVED
             connection.save(update_fields=("reconnect_required", "disconnect_cause", "updated_at"))
+            connection.record_event(
+                PlantEventAction.EPIAS_DISCONNECTED, by, DisconnectCause.CODE_REMOVED
+            )
         record_plant_event(
             plant_id=plant.pk,
             actor=by.person,

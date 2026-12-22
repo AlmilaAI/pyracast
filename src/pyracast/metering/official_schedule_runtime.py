@@ -46,7 +46,7 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedule_knowledge import complete_receipts
+from pyracast.metering.official_schedule_knowledge import complete_receipts, current_receipts
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import (
     PUBLICATION_GAPS,
@@ -89,10 +89,10 @@ def _available(job: OfficialScheduleJob) -> bool:
 
 
 def _stored(job: OfficialScheduleJob) -> bool:
-    snapshots = complete_receipts().filter(mapping_id=job.mapping_id, target_date=job.target_date)
-    if job.recheck_requested_at is not None:
-        snapshots = snapshots.filter(recheck_requested_at=job.recheck_requested_at)
-    return snapshots.exists()
+    day = Q(mapping_id=job.mapping_id, target_date=job.target_date)
+    if job.recheck_requested_at is None:
+        return current_receipts().filter(day).exists()
+    return complete_receipts().filter(day, recheck_requested_at=job.recheck_requested_at).exists()
 
 
 def _save_outcome(
@@ -419,9 +419,7 @@ def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
 
 def actionable_official_collection_jobs(now: datetime) -> QuerySet[OfficialScheduleJob]:
     mappings = preferred_schedule_mappings(eligible_collection_mappings(), OuterRef("target_date"))
-    archived = complete_receipts().filter(
-        mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
-    )
+    day = Q(mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date"))
     due_jobs = (
         due_official_collections(now)
         .filter(mapping__plant__region__tenant__is_internal=False)
@@ -429,9 +427,11 @@ def actionable_official_collection_jobs(now: datetime) -> QuerySet[OfficialSched
         .exclude(jobs_blocked_by_mapping_change(Q(retry_until__isnull=False)))
     )
     return due_jobs.exclude(
-        Q(recheck_requested_at__isnull=True) & Exists(archived)
+        Q(recheck_requested_at__isnull=True) & Exists(current_receipts().filter(day))
         | Q(recheck_requested_at__isnull=False)
-        & Exists(archived.filter(recheck_requested_at=OuterRef("recheck_requested_at")))
+        & Exists(
+            complete_receipts().filter(day, recheck_requested_at=OuterRef("recheck_requested_at"))
+        )
     )
 
 
