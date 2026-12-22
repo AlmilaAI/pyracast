@@ -437,6 +437,33 @@ def test_a_spike_beside_a_gap_is_not_judged() -> None:
     assert findings(without_next) == {}
 
 
+@pytest.mark.parametrize("negative_mw", [-1, -0.02])
+def test_a_rise_among_refused_negatives_stays_no_reading_of_the_plant(negative_mw: float) -> None:
+    text = production_file(held(10, 15, -10) | {12: negative_mw}, minutes=60)
+    result = analyse(text, PLANT_14_MW_AC, timestamp_edge="start")
+    assert result.review["findings"] == {}
+    assert min(row.energy_mwh for row in result.rows) == 0
+
+
+def test_refused_negatives_are_no_neighbours_of_a_spike() -> None:
+    assert findings(production_file(held(10, 15, -5) | {12: 2}, minutes=60)) == {}
+
+
+@pytest.mark.parametrize(
+    ("dawn_mw", "spikes"),
+    [
+        pytest.param({6: 6, 7: 0, 8: 0}, 1, id="spike above the zeroed night"),
+        pytest.param({6: 8, 7: 2, 8: 2}, 0, id="calm only before the night is zeroed"),
+    ],
+)
+def test_dawn_is_compared_with_the_night_as_it_is_stored(
+    dawn_mw: dict[int, float], spikes: int
+) -> None:
+    found = findings(production_file({4: 2, 5: 2} | dawn_mw, minutes=60))
+    assert found["night_output"] == (2, ["2026-05-01"])
+    assert found.get("spike", (0, []))[0] == spikes
+
+
 def test_output_at_night_reads_as_zero_and_is_named() -> None:
     result = analyse(
         production_file({2: 5, 26: 0.05, 50: -0.2}, minutes=60),
@@ -457,5 +484,6 @@ def test_a_day_of_zeros_stays_valid_and_is_named() -> None:
         "no_production": {"count": 1, "days": 1, "first_days": ["2026-05-02"]}
     }
     assert {row.quality for row in result.rows} == {"valid"}
-    partly = "\n".join(r for r in text.splitlines() if not r.startswith("2026-05-02 12:"))
-    assert findings(partly) == {}
+    for minutes in (15, 60):
+        zeros = production_file(held(24, 48, 0), minutes=minutes).splitlines()
+        assert findings("\n".join(r for r in zeros if "05-02 12:00" not in r)) == {}

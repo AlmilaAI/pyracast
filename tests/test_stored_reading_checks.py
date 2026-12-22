@@ -17,6 +17,8 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.production_changes import ObservationInput
+from pyracast.plants.reading_checks import DayConditions
+from pyracast.plants.stored_reading_checks import StoredReading, _batches
 from tests.support.domain import System
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, write
@@ -102,6 +104,39 @@ def test_applying_adds_an_invalid_revision_of_the_same_upload_once(
     after = stored()
     assert f"Plant {plant.pk}: 0 values marked invalid." in run(system, plant, "--apply")
     assert stored() == after
+
+
+def test_a_solar_night_is_left_to_the_readers_that_take_it_as_zero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = judged_plant(monkeypatch)
+    night = FIRST + timedelta(hours=2)
+    with monkeypatch.context() as earlier:
+        earlier.setattr(DayConditions, "is_dark", lambda *_: False)
+        earlier.setattr(reading_checks, "MOST_SOLAR_CAPACITY_FACTOR", inf)
+        import_file(
+            system,
+            plant,
+            [ObservationInput(night, night + timedelta(hours=1), Decimal(115), source="logger")],
+        )
+    assert ProductionObservation.objects.get(starts_at=night, is_current=True).energy_mwh == 115
+    assert "above_capacity" not in run(system, plant)
+
+
+def test_a_batch_never_spans_more_local_days_than_one_save_allows() -> None:
+    zone = ZoneInfo("Europe/Berlin")
+    readings = [
+        StoredReading(
+            ProductionObservation(starts_at=start, ends_at=start + timedelta(minutes=15)),
+            start.date(),
+        )
+        for start in (
+            datetime(2026, 3, 1, 23, 45, tzinfo=zone),
+            datetime(2026, 3, 31, 23, 45, tzinfo=zone),
+            datetime(2026, 4, 1, tzinfo=zone),
+        )
+    ]
+    assert list(_batches(readings)) == [readings[:2], readings[2:]]
 
 
 def test_only_a_platform_administrator_checks_stored_readings(

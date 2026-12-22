@@ -35,6 +35,7 @@ from pyracast.plants.reading_checks import (
     MINUTE,
     DayConditions,
     day_conditions,
+    held_by_logger,
     judge_readings,
     mean_power_mw,
     produced_nothing,
@@ -374,38 +375,51 @@ def _clean(
             review["warnings"].append("timestamp_edge_sun_mismatch")
     else:
         review["warnings"].append("sun_check_skipped")
-    judgement = judge_readings(days, conditions, minutes)
+    held = held_by_logger(days, conditions, minutes)
+    found: dict[str, list[date]] = defaultdict(list)
+    cleaned = {
+        day: _without_negatives_and_night_output(result, rows, conditions[day], found)
+        for day, rows in days.items()
+    }
+    judgement = judge_readings(cleaned, conditions, minutes, held)
     review["standing_still"] = judgement.standing_still
     if judgement.plateau:
         review["warnings"].append("plateau")
-    found: dict[str, list[date]] = defaultdict(list)
-    for day, rows in days.items():
-        condition = conditions[day]
-        allowed = condition.ceiling_mw * minutes / 60
-        kept = []
+    for day, rows in cleaned.items():
         for row in rows:
-            solar_night = condition.solar_only and condition.is_dark(row)
-            if solar_night and row.quality == "valid" and row.energy_mwh != 0:
-                power = mean_power_mw(row)
-                if power > 0 and not within_standing_power(power, condition.capacity):
-                    found["night_output"].append(day)
-                row.energy_mwh = ZERO_ENERGY_MWH
-                review["night_zeroed"] += 1
-            elif fault := judgement.faults.get(row.starts_at):
+            if fault := judgement.faults.get(row.starts_at):
                 row.quality = "invalid"
                 found[fault].append(day)
-            elif float(row.energy_mwh) < -0.005 * allowed:
-                result.refused.append(row.refusal("below_zero"))
-                continue
-            elif row.energy_mwh < 0:
-                row.energy_mwh = ZERO_ENERGY_MWH
-                review["daylight_rest_zeroed"] += 1
-            kept.append(row)
-        if produced_nothing(kept, condition):
+        if produced_nothing(rows, conditions[day]):
             found["no_production"].append(day)
-        result.rows.extend(kept)
+        result.rows.extend(rows)
     review["findings"] = {kind: _finding(dates) for kind, dates in found.items()}
     result.count_refusals()
+
+
+def _without_negatives_and_night_output(
+    result: Analysis, rows: list[Reading], condition: DayConditions, found: dict[str, list[date]]
+) -> list[Reading]:
+    """Zero solar nights and small negatives, and refuse the larger negatives."""
+    review = result.review
+    allowed = condition.ceiling_mw * review["interval_minutes"] / 60
+    kept = []
+    for row in rows:
+        solar_night = condition.solar_only and condition.is_dark(row)
+        if solar_night and row.quality == "valid" and row.energy_mwh != 0:
+            power = mean_power_mw(row)
+            if power > 0 and not within_standing_power(power, condition.capacity):
+                found["night_output"].append(row.day)
+            row.energy_mwh = ZERO_ENERGY_MWH
+            review["night_zeroed"] += 1
+        elif float(row.energy_mwh) < -0.005 * allowed:
+            result.refused.append(row.refusal("below_zero"))
+            continue
+        elif row.energy_mwh < 0:
+            row.energy_mwh = ZERO_ENERGY_MWH
+            review["daylight_rest_zeroed"] += 1
+        kept.append(row)
+    return kept
 
 
 def _finding(dates: list[date]) -> dict[str, Any]:

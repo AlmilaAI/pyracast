@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -88,17 +88,19 @@ def mean_power_mw(row: MeterReading) -> float:
 
 
 def judge_readings[R: MeterReading](
-    days: Mapping[date, Sequence[R]], conditions: Mapping[date, DayConditions], minutes: int
+    days: Mapping[date, Sequence[R]],
+    conditions: Mapping[date, DayConditions],
+    minutes: int,
+    held: Set[datetime],
 ) -> Judgement:
     """Find valid readings that a plant cannot have produced; readings are ordered by time."""
     judgement = Judgement()
-    valid = [row for rows in days.values() for row in rows if row.quality == "valid"]
+    valid = _valid(days)
     for row in valid:
         if _above_capacity(row, conditions[row.day]):
             judgement.faults[row.starts_at] = Fault.ABOVE_CAPACITY
     for row in _spikes(valid, conditions):
         judgement.faults.setdefault(row.starts_at, Fault.SPIKE)
-    held = _held_by_logger(valid, conditions, minutes)
     for day, rows in days.items():
         possible = [
             row
@@ -116,14 +118,28 @@ def produced_nothing(rows: Sequence[MeterReading], conditions: DayConditions) ->
     """Whether zero readings cover all the daylight of a day."""
     lit = [row for row in rows if not conditions.is_dark(row)]
     daylight = sum((end - begin for begin, end in conditions.daylight), timedelta())
+    covered = sum(
+        (
+            max(min(row.ends_at, end) - max(row.starts_at, begin), timedelta())
+            for row in lit
+            for begin, end in conditions.daylight
+        ),
+        timedelta(),
+    )
     return (
         bool(lit)
         and all(row.quality == "valid" and row.energy_mwh == 0 for row in lit)
-        and sum((row.ends_at - row.starts_at for row in lit), timedelta()) >= daylight
+        and covered >= daylight
     )
 
 
+def _valid[R: MeterReading](days: Mapping[date, Sequence[R]]) -> list[R]:
+    return [row for rows in days.values() for row in rows if row.quality == "valid"]
+
+
 def _above_capacity(row: MeterReading, conditions: DayConditions) -> bool:
+    if conditions.solar_only and conditions.is_dark(row):
+        return False
     # A battery or another source adds to what the panels deliver.
     factor = MOST_SOLAR_CAPACITY_FACTOR if conditions.solar_only else PLAUSIBLE_CAPACITY_FACTOR
     return mean_power_mw(row) > factor * conditions.ceiling_mw
@@ -156,15 +172,18 @@ def _constant_runs[R: MeterReading](rows: Iterable[R], minutes: int) -> Iterator
         yield [row for _, row in items]
 
 
-def _held_by_logger(
-    valid: Iterable[MeterReading], conditions: Mapping[date, DayConditions], minutes: int
+def held_by_logger(
+    days: Mapping[date, Sequence[MeterReading]],
+    conditions: Mapping[date, DayConditions],
+    minutes: int,
 ) -> set[datetime]:
     """Starts of readings that one value holds through a night and the daylight on both sides.
 
-    A night alone proves nothing: some meters repeat their last value until morning.
+    A night alone proves nothing: some meters repeat their last value until morning. The night
+    must still hold what the meter wrote, before it is read as zero.
     """
     held: set[datetime] = set()
-    for run in _constant_runs(valid, minutes):
+    for run in _constant_runs(_valid(days), minutes):
         lit = Counter(
             row.day
             for row in run
@@ -183,7 +202,7 @@ def _judge_repeats(
     minutes: int,
     conditions: DayConditions,
     window: tuple[datetime, datetime],
-    held_by_logger: set[datetime],
+    held: Set[datetime],
     judgement: Judgement,
 ) -> None:
     begin, end = window
@@ -201,9 +220,7 @@ def _judge_repeats(
             if conditions.power_limit_mw
             else (energy < 0.98 * peak or power < 0.45 * capacity.dc_capacity_mw)
         )
-        standing = (
-            within_standing_power(power, capacity) and group[0].starts_at not in held_by_logger
-        )
+        standing = within_standing_power(power, capacity) and group[0].starts_at not in held
         if frozen and standing:
             judgement.standing_still += len(group)
         elif frozen:

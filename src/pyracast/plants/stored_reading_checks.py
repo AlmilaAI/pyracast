@@ -27,9 +27,15 @@ from pyracast.plants.production_changes import (
     lock_production_configuration,
     prepare_production_changes,
 )
-from pyracast.plants.reading_checks import MINUTE, Fault, day_conditions, judge_readings
+from pyracast.plants.reading_checks import (
+    MINUTE,
+    Fault,
+    day_conditions,
+    held_by_logger,
+    judge_readings,
+)
 
-BATCH_SPAN = timedelta(days=30)
+MOST_BATCH_DAYS = 31
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,17 +92,16 @@ def faulty_uploads(configuration: PlantConfiguration) -> list[FaultyReading]:
             day: capacity for day in readings if (capacity := in_force(capacities, day)) is not None
         }
         days = {day: readings[day] for day in dated}
-        faults = judge_readings(
-            days,
-            day_conditions(
-                configuration,
-                dated,
-                configuration.timezone,
-                configuration.latitude,
-                configuration.longitude,
-            ),
-            length // MINUTE,
-        ).faults
+        conditions = day_conditions(
+            configuration,
+            dated,
+            configuration.timezone,
+            configuration.latitude,
+            configuration.longitude,
+        )
+        minutes = length // MINUTE
+        held = held_by_logger(days, conditions, minutes)
+        faults = judge_readings(days, conditions, minutes, held).faults
         faulty += [
             (row, faults[row.starts_at])
             for rows in days.values()
@@ -110,13 +115,12 @@ def _batches(rows: list[StoredReading]) -> Iterator[list[StoredReading]]:
     batch: list[StoredReading] = []
     for row in rows:
         if batch and (
-            len(batch) == PRODUCTION_BATCH_LIMIT or row.ends_at - batch[0].starts_at > BATCH_SPAN
+            len(batch) == PRODUCTION_BATCH_LIMIT or (row.day - batch[0].day).days >= MOST_BATCH_DAYS
         ):
             yield batch
             batch = []
         batch.append(row)
-    if batch:
-        yield batch
+    yield batch
 
 
 @transaction.atomic
