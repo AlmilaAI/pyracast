@@ -78,6 +78,19 @@ def test_yesterdays_stop_opens_one_question_with_its_hours(site: StandingPlant) 
     assert [row.revision for row in site.questions()] == [1]
 
 
+def test_the_next_healthy_day_leaves_an_open_question_as_it_was(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    [asked] = site.questions()
+    site.clock(site.at(WEDNESDAY, 3))
+    site.measure(TUESDAY)
+    assert site.marks()[0] is not None
+    site.judge()
+    assert site.marks() == (None, None)
+    [card] = site.questions()
+    assert (card.pk, card.revision, card.evaluated_at) == (asked.pk, 1, asked.evaluated_at)
+
+
 def test_a_healthy_day_asks_nothing_and_missing_readings_are_no_stop(site: StandingPlant) -> None:
     site.measure(MONDAY, missing=range(10, 13))
     site.judge()
