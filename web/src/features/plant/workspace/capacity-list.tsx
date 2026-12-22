@@ -842,16 +842,12 @@ function CapacityEditor({
                             }
                         />
                         <CapacityValueFields
-                            exportFirst
                             values={values}
                             units={inputUnits}
                             initialValues={initialValues}
                             confirmedDecimals={confirmedDecimals}
                             dotIssues={dotIssues}
                             exportLimitReadOnly={exportLimitReadOnly}
-                            requirePositiveExportLimit={
-                                !lockedZeroExportLimit && !unknownExportLimit
-                            }
                             exportLimitUnknown={unknownExportLimit}
                             onChange={(field, value) => {
                                 setDotIssues((prev) => ({
