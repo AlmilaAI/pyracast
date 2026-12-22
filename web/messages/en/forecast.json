@@ -210,6 +210,7 @@
         "group_applies_none_interval": "No value remains for {interval}."
     },
     "ProductionImport": {
+        "file": "refused-rows",
         "choose": "Upload production file",
         "hint": "CSV or Excel (.xlsx), up to 7 MB.",
         "old": "Old .xls files are not supported. Save the file as .xlsx or CSV and try again.",
@@ -281,7 +282,7 @@
             "update": "Update review",
             "confirm": "Confirm upload",
             "cancel": "Cancel",
-            "download": "Download refused rows (CSV)",
+            "download": "Download refused rows (Excel)",
             "dismiss": "Dismiss",
             "stop": "Stop",
             "keep": "Keep uploading"

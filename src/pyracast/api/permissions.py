@@ -157,7 +157,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "production/imports/<int:job_id>/cancel/": {
         "POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)
     },
-    PLANT + "production/imports/<int:job_id>/refused.csv": {"GET": ADMIN},
+    PLANT + "production/imports/<int:job_id>/refused.xlsx": {"GET": ADMIN},
     PLANT + "regime/": {"POST": ADMIN},
 }
 

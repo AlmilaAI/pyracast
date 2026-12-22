@@ -198,7 +198,7 @@ def test_empty_oversized_and_nonnumeric_inputs_fail_before_planning() -> None:
         timestamp("1850-01-01 12:00", ZoneInfo("Europe/Istanbul"))
 
 
-def test_refused_csv_guards_invisible_prefixes_and_full_width_formula_starts() -> None:
+def test_formula_detection_sees_invisible_prefixes_and_full_width_formula_starts() -> None:
     from pyracast.plants.production_import_reader import formula_like
 
     assert all(

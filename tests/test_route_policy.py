@@ -132,7 +132,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "production/imports/<int:job_id>/answers/": {"POST": (ADMIN, IMPORT)},
     PLANT + "production/imports/<int:job_id>/confirm/": {"POST": (ADMIN, IMPORT)},
     PLANT + "production/imports/<int:job_id>/cancel/": {"POST": (ADMIN, IMPORT)},
-    PLANT + "production/imports/<int:job_id>/refused.csv": {"GET": (ADMIN, None)},
+    PLANT + "production/imports/<int:job_id>/refused.xlsx": {"GET": (ADMIN, None)},
     PLANT + "regime/": {"POST": (ADMIN, None)},
 }
 ROLES = ("anonymous", "outsider", "platform_admin", "viewer", "workspace_admin")
@@ -216,7 +216,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "production/imports/<int:job_id>/answers/": {"POST": INVALID},
     PLANT + "production/imports/<int:job_id>/confirm/": {"POST": INVALID},
     PLANT + "production/imports/<int:job_id>/cancel/": {"POST": NOT_FOUND},
-    PLANT + "production/imports/<int:job_id>/refused.csv": {"GET": NOT_FOUND},
+    PLANT + "production/imports/<int:job_id>/refused.xlsx": {"GET": NOT_FOUND},
     PLANT + "regime/": {"POST": INVALID},
 }
 
