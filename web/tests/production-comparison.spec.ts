@@ -989,7 +989,7 @@ test("a long Turkish date range and its editor fit a narrow phone", async ({
     ).toBe(320);
 });
 
-test("the forecast time select matches the date width and fills its row on a phone", async ({
+test("the forecast time select stands beside the date and fills its row on a phone", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
@@ -1009,15 +1009,15 @@ test("the forecast time select matches the date width and fills its row on a pho
     });
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${plantPath}/forecast/?date=2026-11-11`);
-    const date = page.getByLabel("Forecast date", { exact: true });
+    const date = page.getByLabel("Day", { exact: true });
     const select = page.getByLabel("Forecast time", { exact: true });
     await expect(select).toBeVisible();
-    expect((await select.boundingBox())!.width).toBeCloseTo(
-        (await date.boundingBox())!.width,
+    expect((await select.boundingBox())!.y).toBeCloseTo(
+        (await date.boundingBox())!.y,
         0,
     );
     await page.setViewportSize({ width: 390, height: 844 });
-    const row = await page.locator(".plant-forecast-controls").boundingBox();
+    const row = await page.locator(".forecast-controls").boundingBox();
     expect((await select.boundingBox())!.width).toBeCloseTo(row!.width, 0);
 });
 
@@ -1483,8 +1483,8 @@ test("a stopped whole plant shows capacity once on Forecast", async ({
     await expect(
         page.getByText(/Inverter capacity:|History from:/),
     ).toHaveCount(0);
-    await expect(page.locator(".stats .stat")).toHaveCount(2);
-    await expect(page.locator(".stats .stat span")).toHaveText([
+    await expect(page.locator(".day-total")).toHaveCount(2);
+    await expect(page.locator(".day-total > span")).toHaveText([
         "With full outage",
         "Without full outage",
     ]);

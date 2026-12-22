@@ -596,10 +596,10 @@ for (const direction of [
         // 1. Populate browser cache with initial interval forecast.
         await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-11");
         const initialHeading =
-            direction.from === 15 ? "15-minute values" : "Hourly values";
-        await expect(page.locator(".interval-section > h3")).toHaveText(
-            initialHeading,
-        );
+            direction.from === 15
+                ? "15-minute production (MWh)"
+                : "Hourly production (MWh)";
+        await expect(page.locator(".chart-title")).toHaveText(initialHeading);
         await expect(
             page.getByRole("button", { name: "Download Excel", exact: true }),
         ).toBeVisible();
@@ -653,10 +653,10 @@ for (const direction of [
             .getByRole("button", { name: "Try again", exact: true })
             .click();
         const nextHeading =
-            direction.to === 15 ? "15-minute values" : "Hourly values";
-        await expect(page.locator(".interval-section > h3")).toHaveText(
-            nextHeading,
-        );
+            direction.to === 15
+                ? "15-minute production (MWh)"
+                : "Hourly production (MWh)";
+        await expect(page.locator(".chart-title")).toHaveText(nextHeading);
         const download = page.waitForEvent("download");
         await page
             .getByRole("button", { name: "Download Excel", exact: true })
@@ -746,8 +746,8 @@ test("an open historical forecast refreshes without polling when /sites/ reports
 
     // Open a historical date (poll: false on /forecast/).
     await page.goto("/app/w/1/plants/11/forecast/?date=2026-10-01");
-    await expect(page.locator(".interval-section > h3")).toHaveText(
-        "Hourly values",
+    await expect(page.locator(".chart-title")).toHaveText(
+        "Hourly production (MWh)",
     );
     expect(forecastReads).toHaveLength(1);
 
@@ -764,15 +764,15 @@ test("an open historical forecast refreshes without polling when /sites/ reports
     await sitesPoll;
     expect(sitesReads.length).toBeGreaterThan(readsBefore);
     expect(sitesReads.at(-1)).toBe(15);
-    await expect(page.locator(".interval-section > h3")).toHaveText(
-        "15-minute values",
+    await expect(page.locator(".chart-title")).toHaveText(
+        "15-minute production (MWh)",
     );
     expect(forecastReads).toHaveLength(2);
     expect(forecastReads.every((r) => r.resolution === null)).toBe(true);
 
     // Navigating to a pre-QI day whose issue lacks "15" still renders as a genuine hourly fallback.
-    await page.getByLabel("Forecast date").fill("2026-09-30");
-    await expect(page.locator(".interval-section > h3")).toHaveText(
-        "Hourly values",
+    await page.getByLabel("Day", { exact: true }).fill("2026-09-30");
+    await expect(page.locator(".chart-title")).toHaveText(
+        "Hourly production (MWh)",
     );
 });
