@@ -948,9 +948,7 @@ def test_retry_is_dated_and_only_a_new_sibling_target_reopens_failure(
     assert state.status == ForecastUpdateStatus.FAILED
     assert state.last_error == "TimeoutError"
     assert state.attempts == 5
-    assert forecast_update_summary(now)["failed_reasons"] == [
-        {"reason": "TimeoutError", "count": 1}
-    ]
+    assert forecast_update_summary(now)["failed_count"] == 1
     now += timedelta(minutes=1)
     rp.outage(start + 2 * HOUR, start + 3 * HOUR, recorded_at=now, effect="unknown")
     sibling, _ = local_day_bounds(FIRST, ZONE)

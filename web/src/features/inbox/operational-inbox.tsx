@@ -18,7 +18,6 @@ import {
 } from "@/lib/format/time";
 import { isPartial, type Effect } from "@/lib/outages";
 import { useFormat } from "@/lib/format/use-format";
-import { routes } from "@/lib/routes";
 import {
     groupByLocalHour,
     hourTotalMwh,
@@ -37,7 +36,6 @@ import {
     WriteFailure,
     formText,
 } from "@/ui/form";
-import { AppLink } from "@/ui/app-link";
 import { usePageTitle } from "@/ui/page-title";
 import { useGroupRemovalText, useRevertOutcomeText } from "@/ui/revert-outcome";
 import type { DisplayUnits } from "@/ui/plant-units";
@@ -72,33 +70,6 @@ function useRequestTitle() {
                 ? `${t(item.incident_action)} · ${item.incident_title}`
                 : t(item.incident_action)
             : label("ChangeRequestKind", item.kind);
-}
-
-export function OwnPendingRequests({
-    tenantId,
-    plantId,
-}: {
-    tenantId: number;
-    plantId: number;
-}) {
-    const t = useTranslations("ChangeRequests");
-    const items = useApiQuery(
-        "/api/tenants/{tenant_id}/change-requests/",
-        {
-            path: { tenant_id: tenantId },
-            query: { scope: "pending", plant_id: plantId },
-        },
-        { poll: cadence.background },
-    );
-    const count = items.data?.count ?? 0;
-    if (!count) return null;
-    return (
-        <Notice>
-            <AppLink href={routes.inbox(tenantId)}>
-                {t("pendingContext", { count })}
-            </AppLink>
-        </Notice>
-    );
 }
 
 function firstPending(tenantId: number) {

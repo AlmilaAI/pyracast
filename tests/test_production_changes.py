@@ -3079,7 +3079,7 @@ def test_effective_energy_mwh_tiles_subintervals_and_guards_overflow() -> None:
         "kWh",
         zone,
         end + timedelta(hours=1),
-    ) == (start, end, Decimal("0.031793"), "valid", "meter")
+    ) == (start, end, Decimal("0.0317925"), Decimal("0.031793"), "valid", "meter")
     with pytest.raises(ValidationError):
         normalize_observation(
             ObservationInput(start, end, Decimal("1"), "valid", "meter"),

@@ -182,18 +182,6 @@ def _assess_days(
     }
 
 
-def forecast_update_waiting(
-    delivery: NotificationDelivery,
-    plant: Plant,
-    days: Mapping[date, Chosen | Issued],
-    now: datetime,
-) -> bool:
-    if not may_wait(delivery, now):
-        return False
-    effective_deadline = min(delivery.preparation_deadline, wait_cutoff(delivery))
-    return any(state.waits for state in _assess_days(plant, days, now, effective_deadline).values())
-
-
 def forecast_update_statuses(
     plant: Plant,
     days: Mapping[date, Chosen | Issued],
