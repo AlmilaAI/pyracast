@@ -61,6 +61,7 @@ _SETTLED_STATUSES = (
 
 
 RECONCILE_SECONDS = 1.0
+RECONCILE_LOCK_MILLISECONDS = 1
 CALLS_PER_VISIT = 32
 PLANTS_PER_CYCLE = 8
 RECONCILE_SCOPE = "forecast_update_reconcile"
@@ -86,8 +87,8 @@ def _bounded(deadline: float) -> Iterator[None]:
             left = _remaining(deadline)
             execute(
                 "SELECT set_config('statement_timeout', %s, true), "
-                "set_config('lock_timeout', '1ms', true)",
-                (str(left),),
+                "set_config('lock_timeout', %s, true)",
+                (str(left), str(RECONCILE_LOCK_MILLISECONDS)),
                 False,
                 context,
             )

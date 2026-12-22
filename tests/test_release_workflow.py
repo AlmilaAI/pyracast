@@ -513,7 +513,7 @@ def test_matrices_keep_every_concrete_part_independent() -> None:
 def test_each_part_count_is_written_once_in_its_matrix() -> None:
     text = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
     jobs = ci_jobs()
-    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 20
+    assert len(jobs["python_part"]["strategy"]["matrix"]["part"]) == 14
     for suite in ("python", "web"):
         part = jobs[f"{suite}_part"]
         parts = part["strategy"]["matrix"]["part"]

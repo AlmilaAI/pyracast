@@ -285,11 +285,16 @@ def without(inputs: dict[str, Any], *keys: str) -> dict[str, Any]:
 
 @contextmanager
 def without_reconcile_time_budget(seconds: float = 300.0) -> Iterator[None]:
-    """Hold the reconcile wall-clock budget out so tests depend on paging, not runner speed."""
+    """Hold the reconcile wall-clock limits out so tests depend on paging, not runner speed.
+
+    PostgreSQL's own vacuum can lock a table for a few milliseconds at any moment; the reconcile
+    then leaves the plant for its next cycle, which a test that runs one cycle never reaches.
+    """
     from pyracast.method_forecasts import forecast_update_reconcile as reconcile_mod
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(reconcile_mod, "RECONCILE_SECONDS", seconds)
+        mp.setattr(reconcile_mod, "RECONCILE_LOCK_MILLISECONDS", 10_000)
         mp.setattr(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: 0.0))
         yield
 

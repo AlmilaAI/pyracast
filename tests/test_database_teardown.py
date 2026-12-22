@@ -1,6 +1,8 @@
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 from django.apps import apps
 from django.contrib.auth import get_permission_codename
@@ -8,7 +10,7 @@ from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
 from django.core.management import call_command, get_commands, load_command_class
 from django.core.management.color import no_style
-from django.db import connection
+from django.db import OperationalError, connection
 from django.db.models.signals import post_migrate
 from psycopg import sql
 
@@ -16,6 +18,8 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.plants.models import Plant
 from pyracast.regions.operations import submit_region
+from tests.database_teardown.management.commands.flush import emptied_tables, tables_with_storage
+from tests.support.shared_databases import drop_shared_databases, shared_database
 from tests.support.workspaces import administered_workspace
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -214,3 +218,56 @@ def test_transactional_teardown_flushes_through_the_database_teardown_command() 
     assert type(load_command_class(app, "flush")).__module__ == (
         "tests.database_teardown.management.commands.flush"
     )
+
+
+def test_a_teardown_flush_returns_the_storage_of_the_tables_it_empties() -> None:
+    teardown_flush()
+    store_workspace_rows()
+    assert Tenant._meta.db_table in tables_with_storage(connection)
+
+    teardown_flush()
+
+    assert not set(tables_with_storage(connection)) & emptied_tables("default")
+
+
+def test_a_teardown_flush_waits_for_a_transaction_another_connection_left_open() -> None:
+    teardown_flush()
+    with psycopg.connect(**connection.get_connection_params()) as writer:
+        writer.execute(
+            sql.SQL("INSERT INTO {} (name) VALUES ('Unfinished')").format(
+                sql.Identifier(Tenant._meta.db_table)
+            )
+        )
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = '100ms'")
+            with pytest.raises(OperationalError, match="lock timeout"):
+                teardown_flush()
+            cursor.execute("RESET lock_timeout")
+        writer.commit()
+
+    teardown_flush()
+
+    assert tables_with_rows() == REFERENCE_TABLES
+
+
+def test_a_shared_database_is_built_once_and_dropped_with_the_run(tmp_path: Path) -> None:
+    name = f"{connection.settings_dict['NAME']}_shared"
+    built: list[str] = []
+
+    def build() -> str:
+        with connection.cursor() as cursor:
+            cursor.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+        built.append(name)
+        return name
+
+    try:
+        assert [shared_database(tmp_path, "probe", build) for _ in range(2)] == [name, name]
+        assert built == [name]
+        left_open = psycopg.connect(**connection.get_connection_params() | {"dbname": name})
+    finally:
+        drop_shared_databases(tmp_path)
+    left_open.close()
+
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", [name])
+        assert cursor.fetchone() is None

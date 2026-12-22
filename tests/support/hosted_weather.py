@@ -1,10 +1,13 @@
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Never, cast
 
 import httpx
+from django.contrib.postgres.fields import ArrayField
 
 from pyracast.hosted_weather.contracts import evidence_values
 from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability, HostedRunEvidence
@@ -46,6 +49,28 @@ def recorded_history(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json=answer)
 
 
+@lru_cache(maxsize=4096)
+def array_literal(values: tuple[float | None, ...]) -> str:
+    return "{" + ",".join("NULL" if value is None else str(value) for value in values) + "}"
+
+
+@contextmanager
+def arrays_as_literals(runs: list[HostedRun]) -> Iterator[None]:
+    """Write the arrays as text made once per series; psycopg converts every number of each row."""
+    names = [
+        field.attname for field in HostedRun._meta.concrete_fields if isinstance(field, ArrayField)
+    ]
+    arrays = [(run, name, getattr(run, name)) for run in runs for name in names]
+    try:
+        for run, name, values in arrays:
+            if values is not None:
+                setattr(run, name, array_literal(tuple(values)))
+        yield
+    finally:
+        for run, name, values in arrays:
+            setattr(run, name, values)
+
+
 def seed_hosted_runs(
     rows: Iterable[HostedRun],
     *,
@@ -54,7 +79,10 @@ def seed_hosted_runs(
     legacy: bool = False,
 ) -> None:
     runs = list(rows)
-    HostedRun.objects.bulk_create(runs, batch_size=batch_size, ignore_conflicts=ignore_conflicts)
+    with arrays_as_literals(runs):
+        HostedRun.objects.bulk_create(
+            runs, batch_size=batch_size, ignore_conflicts=ignore_conflicts
+        )
     if ignore_conflicts:
         runs = list(
             HostedRun.objects.filter(

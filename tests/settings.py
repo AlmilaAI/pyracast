@@ -47,6 +47,10 @@ PYRACAST_SIGNUP_MINIMUM_ANSWER_SECONDS = 0.0
 PYRACAST_FIXTURE_PROVIDER = True
 SESSION_COOKIE_NAME = "sessionid"
 CSRF_COOKIE_NAME = "csrftoken"
-# auth_cache shares this OPTIONS dict; test sessions skip the WAL flush wait on commit.
+# auth_cache shares this OPTIONS dict; test sessions skip the WAL flush wait on commit. On tables of
+# a few rows, planning a join takes longer than running it, so only nested loops are considered.
 _session = cast("dict[str, object]", DATABASES["default"]["OPTIONS"])
-_session["options"] = f"{_session['options']} -c synchronous_commit=off"
+_session["options"] = (
+    f"{_session['options']} -c synchronous_commit=off"
+    " -c enable_hashjoin=off -c enable_mergejoin=off -c max_parallel_workers_per_gather=0"
+)
