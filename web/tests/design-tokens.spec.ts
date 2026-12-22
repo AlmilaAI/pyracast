@@ -427,6 +427,12 @@ test("every brand shade is the kit's colour or follows the token rule, and each 
     }
 });
 
+test("the text of a plain notice reads on its grey", () => {
+    expect(
+        contrast(tokens["--ink"]!, tokens["--neutral-53"]!),
+    ).toBeGreaterThanOrEqual(4.5);
+});
+
 async function sourceFiles() {
     const entries = await readdir(path.join(web, "src"), {
         recursive: true,

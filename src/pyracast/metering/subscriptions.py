@@ -2,6 +2,7 @@ from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
 from typing import cast
 from zoneinfo import ZoneInfo
 
@@ -37,6 +38,7 @@ from pyracast.metering.models import (
     MeterWithdrawal,
 )
 from pyracast.metering.operations import locked_metering_plant
+from pyracast.metering.plausibility import unread_negative_hours
 from pyracast.metering.requirements import (
     FeedIdentity,
     admitted_requirement,
@@ -391,8 +393,28 @@ def snapshot_hours_from_readings(
     return frozenset(hours)
 
 
+def _hours_read(
+    config: PlantConfiguration, readings: Sequence[Mapping[str, object]]
+) -> Sequence[Mapping[str, object]]:
+    """The stored hours this plant reads; its projection leaves the others missing."""
+    unread = unread_negative_hours(
+        config,
+        (
+            (datetime.fromisoformat(str(row["period_start"])), Decimal(str(row["total_mwh"])))
+            for row in readings
+            if row.get("total_mwh") is not None
+        ),
+    )
+    if not unread:
+        return readings
+    return [
+        row for row in readings if datetime.fromisoformat(str(row["period_start"])) not in unread
+    ]
+
+
 def _period_candidates(
     feed: MeterCollection,
+    config: PlantConfiguration,
     period: MeterPeriod,
     start_utc: datetime,
     now: datetime,
@@ -439,7 +461,13 @@ def _period_candidates(
             "edition__readings",
         )
     )
-    return candidate_receipts_from_rows(rows, start_utc)
+    return candidate_receipts_from_rows(
+        (
+            (receipt, edition, publication, acquired_at, recorded_at, _hours_read(config, readings))
+            for receipt, edition, publication, acquired_at, recorded_at, readings in rows
+        ),
+        start_utc,
+    )
 
 
 def _period_primary_candidate(
@@ -551,7 +579,7 @@ def period_fallback_days(
 ) -> dict[int, frozenset[date]]:
     start_utc = private_start(sub, config, replacement_at=replacement_at)
     feed = sub.collection
-    candidates, by_edition = _period_candidates(feed, period, start_utc, now)
+    candidates, by_edition = _period_candidates(feed, config, period, start_utc, now)
     if not candidates:
         return {}
     private_snaps = _private_period_snapshots(sub, link, config, period, now)

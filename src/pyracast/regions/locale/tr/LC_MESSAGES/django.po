@@ -3290,6 +3290,9 @@ msgstr ""
 "Bir veya daha fazla paylaşılan sayaç akışında çözülmemiş sağlayıcı hatası "
 "var."
 
+msgid "One value far above its neighbours"
+msgstr "Komşularından çok yüksek tek değer"
+
 msgid "Only Pyracast can do this."
 msgstr "Bunu yalnızca Pyracast yapabilir."
 
@@ -4627,6 +4630,9 @@ msgstr ""
 "Yalnızca boş kapasitede çalışır, ortak hava verisi toplamayı açmaz veya "
 "ilerletmez, çalışma alanı e-postalarını yalnızca platform yöneticilerine "
 "gönderir ve olağan toplamlardan ayrı tutulur."
+
+msgid "Same value repeated for hours"
+msgstr "Saatlerce tekrarlanan aynı değer"
 
 msgid ""
 "Satellite irradiance access is unavailable or blocked. Check the weather "

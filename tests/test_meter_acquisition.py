@@ -2157,7 +2157,7 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
         claim = original_claim(identifier, clock, admit=admit, extra_live_due=extra_live_due)
         if claim is not None:
             head = DirectoryHead.objects.get(scope=DirectoryScope.REALTIME)
-            _publish(head, _validated(DirectoryScope.REALTIME, (reassigned,), t7))
+            _publish(head, _validated((reassigned,), t7))
         return claim
 
     with monkeypatch.context() as mid:
@@ -2334,8 +2334,8 @@ def test_directory_omission_pauses_checks_and_requests_bounded_recheck_until_rec
     # A shortened valid directory answer at 01:00 omits the plant's ID while settlement stays fresh.
     rt_head, _ = DirectoryHead.objects.get_or_create(scope=DirectoryScope.REALTIME)
     st_head, _ = DirectoryHead.objects.get_or_create(scope=DirectoryScope.SETTLEMENT)
-    _publish(rt_head, _validated(DirectoryScope.REALTIME, (UNRELATED,), t_0100))
-    _publish(st_head, _validated(DirectoryScope.SETTLEMENT, (UNRELATED,), t_0100))
+    _publish(rt_head, _validated((UNRELATED,), t_0100))
+    _publish(st_head, _validated((UNRELATED,), t_0100))
     reconcile_market_directory(t_0100)
 
     feed.refresh_from_db()
@@ -2388,7 +2388,7 @@ def test_directory_omission_pauses_checks_and_requests_bounded_recheck_until_rec
     # feed and continues yesterday's preserved pending check without loss.
     t_recover = current_time + NEGATIVE_RECHECK
     monkeypatch.setattr(timezone, "now", lambda: t_recover)
-    _publish(rt_head, _validated(DirectoryScope.REALTIME, (matched_row, UNRELATED), t_recover))
+    _publish(rt_head, _validated((matched_row, UNRELATED), t_recover))
     reconcile_market_directory(t_recover)
     feed.refresh_from_db()
     yesterday_req.refresh_from_db()
@@ -2536,7 +2536,7 @@ def test_blank_directory_key_pauses_and_rechecks_until_verified(
     monkeypatch.setattr(timezone, "now", lambda: t_contra)
     reassigned = EpiasPlant(feed.provider_plant_id, OTHER_CODE, "Other", "OTH")
     rt_head = DirectoryHead.objects.get(scope=DirectoryScope.REALTIME)
-    _publish(rt_head, _validated(DirectoryScope.REALTIME, (reassigned, UNRELATED), t_contra))
+    _publish(rt_head, _validated((reassigned, UNRELATED), t_contra))
     reconcile_market_directory(t_contra)
     feed.refresh_from_db()
     assert (feed.status, feed.block_reason) == ("blocked_directory", "directory_contradiction")

@@ -302,7 +302,7 @@ def test_sensor_readings_stay_with_their_plant_and_its_administrator(
         )
 
 
-def test_a_production_spike_is_marked_without_losing_the_light_beside_it(
+def test_a_production_spike_is_refused_without_losing_the_light_beside_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     uploads = Uploads(monkeypatch)
@@ -313,7 +313,6 @@ def test_a_production_spike_is_marked_without_losing_the_light_beside_it(
     assert [quality for *_, quality, _ in uploads.production()] == [
         "valid",
         "valid",
-        "invalid",
         "valid",
         "valid",
     ]
