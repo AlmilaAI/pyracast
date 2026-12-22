@@ -24,9 +24,11 @@
         <p>{{ incident.resource.get_state_display }} · {{ incident.resource.stopped_by }} · {{ incident.resource.stopped_at|date:"j M Y H:i" }} · #{{ incident.resource.revision }} · {{ incident.resource.stop_reason }}</p>
       {% endif %}
       {% if not incident.rechecking and not incident.last_recheck_requested_at or not incident.rechecking and incident.last_recheck_requested_at <= recheck_before %}
-        <form action="{% url 'admin:workspace_check_official_incident' incident.pk %}" method="post">
-          {% csrf_token %}<button class="btn" type="submit">{% translate "Check again" %}</button>
-        </form>
+        {% if can_change_market %}
+          <form action="{% url 'admin:workspace_check_official_incident' incident.pk %}" method="post">
+            {% csrf_token %}<button class="btn" type="submit">{% translate "Check again" %}</button>
+          </form>
+        {% endif %}
       {% else %}
         <p>{% translate "A recheck was already requested recently for this incident." %}</p>
       {% endif %}
@@ -46,7 +48,7 @@
       {% endif %}
       {% if unit.active_plant_count %}
         <p>{% blocktranslate count count=unit.active_plant_count %}In use by {{ count }} plant{% plural %}In use by {{ count }} plants{% endblocktranslate %}</p>
-      {% else %}
+      {% elif can_change_market %}
         {% if unit.state == "active" %}
           {% url 'admin:workspace_stop_official_unit' unit.pk as target %}
           {% translate "Reason for stopping" as reason %}

@@ -609,8 +609,11 @@ def check_official_incident(request: HttpRequest, incident_id: int) -> HttpRespo
         queued = recheck_official_incident(incident_id, actor=cast(User, request.user))
     except ObjectDoesNotExist as error:
         raise Http404 from error
-    if queued:
-        messages.success(request, _("Scheduled a recheck for this incident."))
+    except ValidationError as refusal:
+        messages.error(request, " ".join(refusal.messages))
     else:
-        messages.info(request, _("A recheck was already requested recently for this incident."))
+        if queued:
+            messages.success(request, _("Scheduled a recheck for this incident."))
+        else:
+            messages.info(request, _("A recheck was already requested recently for this incident."))
     return redirect(reverse("admin:workspace_operations", fragment="official_schedules-title"))

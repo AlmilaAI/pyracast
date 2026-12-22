@@ -914,6 +914,71 @@ def test_only_confirmed_operators_can_stop_and_reopen_and_resolution_needs_new_e
     assert OfficialIncident.objects.get().status == "open"
 
 
+def test_a_support_visit_refuses_stop_reopen_and_check_of_an_official_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.contrib.admin.models import LogEntry
+
+    from pyracast.epias import EpiasError
+    from pyracast.metering.models import (
+        OfficialIncident,
+        OfficialRequest,
+        OfficialResource,
+        OfficialScheduleJob,
+    )
+    from pyracast.metering.official_schedule_runtime import run_official_schedule_job
+    from pyracast.metering.official_schedules import revoke_official_schedule
+    from tests.support.domain import NOW as AT
+    from tests.support.official_schedule_jobs import TODAY as DAY_OF_PLAN
+    from tests.support.support_visits import operator_in_visit
+
+    system, plant = make_plant(monkeypatch)
+    provider = JobProvider()
+    monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: provider)
+    mapping = manual_mapping(system, plant)
+    job = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=DAY_OF_PLAN, available_at=AT
+    )
+    provider.error = EpiasError("invalid_epias_schema", received=True)
+    assert not run_official_schedule_job(job.pk, now=AT)
+    incident = OfficialIncident.objects.get()
+    assert revoke_official_schedule(mapping.pk, actor=system.admin)
+    active = OfficialResource.objects.get()
+    stopped = OfficialResource.objects.create(
+        uevcb_eic="40W000000000999Z",
+        opened_at=NOW,
+        state="stopped",
+        stopped_at=NOW,
+        stopped_by=system.admin,
+        stop_reason="End of service",
+    )
+    controls = (
+        reverse("admin:workspace_stop_official_unit", args=(active.pk,)),
+        reverse("admin:workspace_reopen_official_unit", args=(stopped.pk,)),
+        reverse("admin:workspace_check_official_incident", args=(incident.pk,)),
+    )
+    visitor, visit = operator_in_visit(system.tenant)
+    entries = LogEntry.objects.filter(user=visit.user).count()
+    page = visitor.get("/admin/operations/").content.decode()
+    refusal = "End the active support visit before changing shared market collection."
+
+    for control in controls:
+        assert control not in page
+        response = visitor.post(
+            control,
+            {"expected_revision": 1, "reason": "Maintenance"},
+            headers={"Accept-Language": "en"},
+            follow=True,
+        )
+        assert refusal in response.content.decode()
+
+    active.refresh_from_db()
+    stopped.refresh_from_db()
+    assert (active.state, stopped.state) == ("active", "stopped")
+    assert not OfficialRequest.objects.filter(purpose="recheck").exists()
+    assert LogEntry.objects.filter(user=visit.user).count() == entries
+
+
 @pytest.mark.parametrize(
     ("language", "empty_error", "long_error"),
     [
