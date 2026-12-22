@@ -138,5 +138,14 @@ const config = (phase: string): NextConfig => ({
         ]);
     },
 });
-const withNextIntl = createNextIntlPlugin();
+const withNextIntl = createNextIntlPlugin({
+    experimental: {
+        messages: {
+            path: "./messages",
+            format: "json",
+            locales: "infer",
+            precompile: true,
+        },
+    },
+});
 export default (phase: string) => withNextIntl(config(phase));
