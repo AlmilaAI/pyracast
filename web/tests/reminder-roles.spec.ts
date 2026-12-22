@@ -3687,3 +3687,71 @@ test("the mock refuses each malformed request with the status, code and member t
     expect(repeated.status).toBe(200);
     expect(repeated.json.addresses.members[1].role).toBe("bcc");
 });
+
+for (const language of ["tr", "en"] as const) {
+    test(`recipient role control wraps into two rows of two without clipping at 390 px in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        await page.setViewportSize({ width: 390, height: 844 });
+        await reminderApi(page, {
+            hidden: false,
+            includeMembers: true,
+            recipients: [OUTSIDE],
+            members: TEAM,
+        });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    ...sessionIdentity({ user, tag: "tag-a" }),
+                    language,
+                },
+            }),
+        );
+        await page.goto("/app/w/1/plants/11/settings/?view=reminders");
+        const roleGroup = page.getByRole("group", {
+            name: tr
+                ? `${ADMIN} e-postayı nasıl alır`
+                : `How ${ADMIN} receives the email`,
+            exact: true,
+        });
+        await expect(roleGroup).toBeVisible();
+        const labels = roleGroup.locator("label");
+        await expect(labels).toHaveCount(4);
+        const boxes = await labels.evaluateAll((items) =>
+            items.map((el) => {
+                const rect = el.getBoundingClientRect();
+                return {
+                    top: Math.round(rect.top),
+                    left: Math.round(rect.left),
+                    right: Math.round(rect.right),
+                    clipped: el.scrollWidth > el.clientWidth,
+                };
+            }),
+        );
+        // Two rows of two: items 0 & 1 share top row; items 2 & 3 share second row; none clipped.
+        expect(boxes[0]!.top).toBe(boxes[1]!.top);
+        expect(boxes[2]!.top).toBe(boxes[3]!.top);
+        expect(boxes[2]!.top).toBeGreaterThan(boxes[0]!.top);
+        expect(boxes.every((box) => !box.clipped)).toBe(true);
+        await page.setViewportSize({ width: 1280, height: 844 });
+        const overflowing = await labels.evaluateAll(
+            (items) =>
+                items.filter((item) => {
+                    const segment = item.getBoundingClientRect();
+                    const content = document.createRange();
+                    content.selectNodeContents(item);
+                    const text = content.getBoundingClientRect();
+                    return (
+                        text.left < segment.left || text.right > segment.right
+                    );
+                }).length,
+        );
+        expect(overflowing).toBe(0);
+        await page.setViewportSize({ width: 390, height: 844 });
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(390);
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+}
