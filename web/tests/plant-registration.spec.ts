@@ -975,7 +975,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
         await page
             .getByRole("button", {
-                name: tr ? "1.200 kWp kullan" : "Use 1,200 kWp",
+                name: tr ? "1200 kWp kullan" : "Use 1200 kWp",
             })
             .click();
         await expect(dcInput).toHaveValue("1200");
@@ -1734,7 +1734,6 @@ test("a stored power with two readings returns to its step and sends the one cho
     await page.reload();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("Step 4 of 5")).toBeVisible();
-    await page.getByRole("button", { name: "Continue" }).click();
     await expect(
         page.getByText(
             "Check the comma in 1,125: remove it for 1125 MW, or confirm 1.125 MW.",
