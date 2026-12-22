@@ -17,6 +17,7 @@ from pyracast.plants.method_outlook import (
     retrospective_value,
 )
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
+from pyracast.plants.provisional_forecast import forecast_record_days, is_provisional
 
 # Days are compared at the forecast screen's default resolution, so they compare its figures.
 RESOLUTION_MINUTES = DEFAULT_FORECAST_INTERVAL_MINUTES
@@ -35,6 +36,7 @@ class Figure:
     committed_at: datetime | None = None
     has_outage_overlay: bool = False
     has_unknown_outage: bool = False
+    provisional_record_days: int | None = None
 
 
 def comparison_figure(
@@ -50,6 +52,8 @@ def comparison_figure(
     require_resolution(resolution_minutes)
     active_version = version if issue.origin == MethodIssueOrigin.LIVE else None
     committed_at = active_version.committed_at if active_version is not None else issue.issued_at
+    record_days = forecast_record_days(issue, active_version)
+    provisional_record_days = record_days if is_provisional(record_days) else None
     try:
         public_issue: Issue | None = None
         scenario: dict[str, Any] | None = None
@@ -95,6 +99,7 @@ def comparison_figure(
                 committed_at=committed_at,
                 has_outage_overlay=True,
                 has_unknown_outage=has_unknown,
+                provisional_record_days=provisional_record_days,
             )
 
         total = day_total(result)
@@ -113,6 +118,7 @@ def comparison_figure(
         resolution_minutes=cast(int, result["resolution_minutes"]),
         forecast_version_id=None if active_version is None else active_version.pk,
         committed_at=committed_at,
+        provisional_record_days=provisional_record_days,
     )
 
 

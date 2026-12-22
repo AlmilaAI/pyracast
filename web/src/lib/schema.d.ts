@@ -1902,6 +1902,8 @@ export interface components {
             meter_days: number | null;
             simulated: boolean;
             configuration_assumed: boolean | null;
+            provisional: boolean;
+            record_days: number | null;
             /** Format: date */
             latest_usable_production_day?: string | null;
         };
@@ -2949,6 +2951,7 @@ export interface components {
             /** Format: date-time */
             forecast_slot_at: string | null;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
+            provisional_record_days: number | null;
             plan_state: components["schemas"]["PlanComparisonStateEnum"];
             compared_intervals: number;
             /** Format: double */

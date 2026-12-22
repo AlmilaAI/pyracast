@@ -86,6 +86,8 @@ FORECAST_BASIS = {
     "history_through",
     "meter_days",
     "configuration_assumed",
+    "provisional",
+    "record_days",
     "simulated",
     "latest_usable_production_day",
 }

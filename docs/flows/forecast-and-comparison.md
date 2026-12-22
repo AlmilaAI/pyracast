@@ -6,6 +6,8 @@
 - Forecast and saved days give basis and `latest_usable_production_day` (Forecast shows it only past
   `METER_LAG_DAYS + 3` days on file-upload plants, with the upload link for writers, never in emails);
   retrospective estimates flag later settings.
+- A day of `open-blend-v5` with fewer than 14 counted days of production behind the shown figures reads as a
+  provisional forecast on Forecast, Comparison and saved days (`src/pyracast/plants/provisional_forecast.py`).
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location) in one read-only snapshot, without provider calls.
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history

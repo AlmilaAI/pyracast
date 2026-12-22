@@ -106,6 +106,7 @@ export function missingPerformanceDay(
         reason,
         forecast_slot_at: null,
         provisional_production: "none",
+        provisional_record_days: null,
         plan_state: "none",
         compared_intervals: 0,
         forecast_error_total_mwh: null,

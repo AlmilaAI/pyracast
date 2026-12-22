@@ -880,6 +880,8 @@ class ForecastBasisOutput(serializers.Serializer[dict[str, Any]]):
     meter_days = serializers.IntegerField(allow_null=True)
     simulated = serializers.BooleanField()
     configuration_assumed = serializers.BooleanField(allow_null=True)
+    provisional = serializers.BooleanField()
+    record_days = serializers.IntegerField(allow_null=True)
 
 
 class ForecastDayBasisOutput(ForecastBasisOutput):
@@ -898,6 +900,7 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
     forecast_slot_at = serializers.DateTimeField(allow_null=True)
     provisional_production = serializers.ChoiceField(choices=("none", "some", "all"))
+    provisional_record_days = serializers.IntegerField(allow_null=True)
     plan_state = serializers.ChoiceField(choices=PLAN_COMPARISON_STATES)
     compared_intervals = serializers.IntegerField()
     forecast_error_total_mwh = serializers.FloatField(allow_null=True)

@@ -11,6 +11,7 @@ import { routes } from "@/lib/routes";
 import { Notice, Tag } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
+import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
 import { DayFigureNotice, DayTotal } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
@@ -197,6 +198,11 @@ export function ForecastSummary({
                 }
                 productionFromFiles={productionFromFiles}
             />
+            {forecast.forecast_basis?.provisional && (
+                <ProvisionalForecastNotice
+                    recordDays={forecast.forecast_basis.record_days}
+                />
+            )}
             {version.time.kind === "warning" && (
                 <Notice warning>
                     {t(

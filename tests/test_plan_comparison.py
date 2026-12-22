@@ -273,6 +273,7 @@ def test_plan_results_only_carry_slim_customer_fields_and_ignore_company_plans(
         "reason",
         "forecast_slot_at",
         "provisional_production",
+        "provisional_record_days",
         "plan_state",
         "compared_intervals",
         "forecast_error_total_mwh",
