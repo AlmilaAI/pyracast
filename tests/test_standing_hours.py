@@ -8,10 +8,14 @@ import pytest
 from django.conf import LazySettings
 from django.utils import timezone
 
-from pyracast.incidents.candidates import RejectCandidate
-from pyracast.incidents.models import StopDecision, StopVerdict
+from pyracast.accounts.authorization import Member
+from pyracast.incidents.candidates import RejectCandidate, review_candidate, take_back_refusal
+from pyracast.incidents.models import OutageCandidate, StopDecision, StopVerdict
 from pyracast.method_forecasts import stop_judgement_runtime
 from pyracast.method_forecasts.assemble import HistoryThresholds
+from pyracast.method_forecasts.forecast_update_observation import observe
+from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.inputs import (
     Prepared,
     WeatherSite,
@@ -24,7 +28,12 @@ from pyracast.method_forecasts.inputs import (
 from pyracast.method_forecasts.latest_production import latest_usable_production_day
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import OtherGenerationSpec, StorageSpec, capacity_rows
-from pyracast.plants.models import Plant, PlantMethodFacts
+from pyracast.plants.models import (
+    ForecastUpdateState,
+    MethodIssueVersion,
+    Plant,
+    PlantMethodFacts,
+)
 from tests.support.domain import make_system
 from tests.support.forecast_replay import (
     FIRST,
@@ -35,10 +44,11 @@ from tests.support.forecast_replay import (
     replay_plant,
     rewrite,
     without,
+    without_reconcile_time_budget,
 )
 from tests.support.method_issues import LIVE_SLOT, capacity_of, enrol_capacity
 from tests.support.production_changes import edit, write
-from tests.support.stop_questions import DAY, LIT, StandingPlant
+from tests.support.stop_questions import DAY, LIT, RUNNING, StandingPlant, asked_stop
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -256,6 +266,83 @@ def test_a_corrected_reading_is_learnt_although_its_question_was_refused(
     assert left_out(site, MONDAY) == hours(MONDAY, *kept_out)
 
 
+def unlearnt(site: StandingPlant, *days: date) -> list[LocalHour]:
+    return [hour for hour in left_out(site, *days) if hour[1] in LIT]
+
+
+def test_the_zeros_of_a_running_plant_teach_nothing_until_it_is_measured_again(
+    site: StandingPlant,
+) -> None:
+    thursday = WEDNESDAY + DAY
+    site.measure(MONDAY, LIT)
+    site.judge()
+    assert unlearnt(site, MONDAY) == []
+    site.clock(site.at(TUESDAY, 12))
+    site.measure(TUESDAY, LIT, missing=range(12, 24))
+    [card] = site.questions()
+    site.review(card, RUNNING)
+    assert unlearnt(site, MONDAY, TUESDAY) == [*hours(MONDAY, *LIT), *hours(TUESDAY, *LIT)]
+
+    next_day(site, TUESDAY, LIT)
+    next_day(site, WEDNESDAY, LIT)
+    next_day(site, thursday)
+    assert unlearnt(site, MONDAY, TUESDAY, WEDNESDAY, thursday) == [
+        (day, hour) for day in (MONDAY, TUESDAY, WEDNESDAY) for hour in LIT
+    ]
+    assert [row.pk for row in site.questions()] == [card.pk]
+
+
+def test_an_answer_taken_back_asks_again_and_the_zeros_count(site: StandingPlant) -> None:
+    site.measure(MONDAY, LIT)
+    site.judge()
+    [card] = site.questions()
+    site.review(card, RUNNING)
+    next_day(site, TUESDAY, LIT)
+    assert len(unlearnt(site, MONDAY, TUESDAY)) == 2 * len(LIT)
+    assert site.take_back(card).review_status == "pending"
+    assert unlearnt(site, MONDAY, TUESDAY) == []
+    site.judge()
+    [again] = site.questions()
+    assert (again.pk, again.observed_through) == (card.pk, site.at(TUESDAY, 17))
+
+
+def test_true_readings_that_arrive_late_are_learnt(site: StandingPlant) -> None:
+    site.measure(MONDAY, LIT)
+    site.judge()
+    site.review(site.questions()[0], RUNNING)
+    next_day(site, TUESDAY, LIT)
+    site.measure(MONDAY)
+    site.judge()
+    assert unlearnt(site, MONDAY, TUESDAY) == hours(TUESDAY, *LIT)
+    site.measure(TUESDAY)
+    site.judge()
+    assert unlearnt(site, MONDAY, TUESDAY) == []
+
+
+def test_a_stop_after_a_day_of_production_is_not_covered_by_the_answer(
+    site: StandingPlant,
+) -> None:
+    thursday = WEDNESDAY + DAY
+    site.measure(MONDAY, LIT)
+    site.judge()
+    site.review(site.questions()[0], RUNNING)
+    next_day(site, TUESDAY)
+    next_day(site, WEDNESDAY, LIT)
+    assert [row.review_status for row in site.questions()] == ["rejected", "pending"]
+    assert unlearnt(site, MONDAY, TUESDAY, WEDNESDAY) == hours(MONDAY, *LIT)
+    next_day(site, thursday)
+    assert unlearnt(site, WEDNESDAY, thursday) == hours(WEDNESDAY, *LIT)
+
+
+def test_false_zeros_no_longer_hold_the_zeros_of_an_older_stop(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(9, 11))
+    site.judge()
+    next_day(site, TUESDAY, LIT)
+    assert unlearnt(site, MONDAY, TUESDAY) == []
+    site.review(site.questions()[1], RUNNING)
+    assert unlearnt(site, MONDAY, TUESDAY) == [*hours(MONDAY, 9, 10), *hours(TUESDAY, *LIT)]
+
+
 def test_an_open_stop_judged_again_after_the_cutoff_still_holds_the_older_zeros(
     site: StandingPlant,
 ) -> None:
@@ -471,3 +558,95 @@ def test_a_day_that_stood_is_not_the_last_production_day(issuing: ReplayPlant) -
     assert latest_usable_production_day(issue, rows=rows) == STOOD - DAY
     older = rewrite(issue, inputs=without(issue.inputs, "stood_hours"))
     assert latest_usable_production_day(older, rows=rows) == STOOD
+
+
+def recompute(rp: ReplayPlant, now: datetime) -> None:
+    rp.at(now)
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(now)
+    for state in ForecastUpdateState.objects.order_by("pk"):
+        deliver_forecast_update(state.pk, bypass_admission=True)
+
+
+def newest_hours(rp: ReplayPlant, day: date) -> set[datetime]:
+    """The hours of the day that the newest calculation of tomorrow's forecast learnt from."""
+    version = MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).latest("version_number")
+    assert version.committed_at == timezone.now()
+    return history_hours(rp.issued_calls[-1], day)
+
+
+def test_an_answer_and_its_withdrawal_recompute_tomorrow(issuing: ReplayPlant) -> None:
+    measured(issuing, STOOD, range(9, 12), 15)
+    measured(issuing, STOOD, range(12, 16), 0)
+    measured(issuing, RETURNED, range(9, 16), 0)
+    card = asked_stop(issuing.plant, local_hour(STOOD, 12), local_hour(STOOD, 16))
+    issuing.morning()
+    zeros = {local_hour(STOOD, hour) for hour in range(12, 16)}
+    zeros_later = {local_hour(RETURNED, hour) for hour in range(9, 16)}
+    assert zeros <= history_hours(issuing.issued_calls[-1], STOOD)
+    recompute(issuing, LIVE_SLOT + timedelta(hours=1))
+    assert not MethodIssueVersion.objects.exists()
+
+    scope = (
+        Member(issuing.system.member),
+        issuing.system.tenant.pk,
+        issuing.system.region.pk,
+        issuing.plant.pk,
+    )
+    issuing.at(LIVE_SLOT + timedelta(hours=2))
+    review_candidate(*scope, candidate_id=card.pk, expected_revision=1, decision=RUNNING)
+    recompute(issuing, LIVE_SLOT + timedelta(hours=2, minutes=1))
+    assert newest_hours(issuing, STOOD) == {local_hour(STOOD, hour) for hour in range(9, 12)}
+    assert not newest_hours(issuing, RETURNED) & zeros_later
+    written = MethodIssueVersion.objects.count()
+    recompute(issuing, LIVE_SLOT + timedelta(hours=2, minutes=2))
+    assert MethodIssueVersion.objects.count() == written
+
+    issuing.at(LIVE_SLOT + timedelta(hours=3))
+    take_back_refusal(*scope, candidate_id=card.pk, expected_revision=2)
+    recompute(issuing, LIVE_SLOT + timedelta(hours=3, minutes=1))
+    assert zeros <= newest_hours(issuing, STOOD)
+    assert zeros_later <= newest_hours(issuing, RETURNED)
+
+
+def test_an_answer_given_while_the_plant_is_scanned_is_not_overlooked(
+    issuing: ReplayPlant,
+) -> None:
+    issuing.at(BEFORE_SLOT)
+    card = asked_stop(issuing.plant, local_hour(STOOD, 12), local_hour(STOOD, 16))
+    plant = issuing.plant
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=BEFORE_SLOT)
+    plant.refresh_from_db()
+    seen = observe(plant, LIVE_SLOT)
+    review_candidate(
+        Member(issuing.system.member),
+        issuing.system.tenant.pk,
+        issuing.system.region.pk,
+        plant.pk,
+        candidate_id=card.pk,
+        expected_revision=1,
+        decision=RUNNING,
+    )
+    plant.refresh_from_db()
+    assert plant.forecast_updates_dirty_since == BEFORE_SLOT
+    assert observe(plant, LIVE_SLOT).identity != seen.identity
+
+
+def test_an_issue_is_replayed_with_the_false_zeros_it_left_out(issuing: ReplayPlant) -> None:
+    measured(issuing, STOOD, range(9, 12), 15)
+    measured(issuing, STOOD, range(12, 16), 0)
+    card = asked_stop(issuing.plant, local_hour(STOOD, 12), local_hour(STOOD, 16))
+    OutageCandidate.objects.filter(pk=card.pk).update(
+        review_status="rejected", reviewed_at=BEFORE_SLOT, reviewed_by=issuing.system.member
+    )
+    issuing.morning()
+    issue = issuing.issue_on(FIRST)
+    OutageCandidate.objects.filter(pk=card.pk).update(
+        review_status="pending", reviewed_at=None, reviewed_by=None
+    )
+    replayed = prepare_recorded_issue(issue)
+    assert recorded_inputs_match(issue, replayed)
+    assert replayed.manifest["false_zeros"] == issue.inputs["false_zeros"]
+    assert history_hours(replayed.inputs, STOOD) == {
+        local_hour(STOOD, hour) for hour in range(9, 12)
+    }
