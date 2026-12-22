@@ -60,8 +60,8 @@ Daily recipients and timing (`src/pyracast/notifications/`).
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
   production is behind, both emails repeat Forecast's latest usable production warning without an
   import link; a failed production read logs a fault and omits the warning without delaying the email.
-  Open partial losses prompt a counted-state question with an Outages link and expected return day
-  when reached, without titles, notes or station numbers; omit damaged prompts.
+  Open partial losses and full outages prompt a recorded-state question with an Outages link and expected
+  return day when reached, without titles, notes or station numbers; omit damaged prompts.
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
   answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`.
   A pre-transmit rebuild failure rolls back before the transmission marker. Overdue retries and

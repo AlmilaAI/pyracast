@@ -299,12 +299,13 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
     inputs_before = live_detection_inputs(plant.pk) if partial else None
     current_fields = tuple(getattr(row, field) for field in FORECAST_AFFECTING_INCIDENT_FIELDS)
     forecast_changed = previous is None or previous != current_fields
-    now = timezone.now()
-    row.production_check_due_at = now if is_open_stop(row) else None
     row.save()
     revision = IncidentRevision.objects.create(
         incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
     )
+    now = timezone.now()
+    if is_open_stop(row):
+        Plant.objects.filter(pk=plant.pk).update(next_stop_check_at=now)
     if forecast_changed:
         Plant.objects.filter(pk=plant.pk).update(
             forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", now),

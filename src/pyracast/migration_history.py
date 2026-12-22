@@ -182,5 +182,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("incidents", "0011_outage_reference_state"),
     ("incidents", "0012_open_loss_answer"),
     ("incidents", "0013_expected_return_on"),
+    ("plants", "0040_plant_next_stop_check_at"),
     ("incidents", "0014_stop_ended_from_production"),
 )

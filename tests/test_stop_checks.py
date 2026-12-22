@@ -10,16 +10,20 @@ import pytest
 from django.db import connections, transaction
 from django.test import Client
 from django.utils import timezone
+from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.failures import ItemsFailedError
-from pyracast.incidents import stop_checks
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import open_loss_states_for_incidents
 from pyracast.incidents.operations import finish_incident, record_open_loss_answer, save_incident
-from pyracast.incidents.stop_checks import check_open_stops
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts import open_stop_runtime
+from pyracast.method_forecasts.open_stop_runtime import check_open_stops
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import (
     OtherGenerationSpec,
     StorageSpec,
@@ -91,6 +95,9 @@ class Site:
 
     def measure(self, day: date, hours: dict[int, float], **options: Any) -> None:
         write(self.system, self.plant, self.readings(day, hours, **options))
+
+    def next_check(self) -> datetime | None:
+        return Plant.objects.get(pk=self.plant.pk).next_stop_check_at
 
     def check(self) -> None:
         check_open_stops(timezone.now())
@@ -175,9 +182,10 @@ def test_resumed_production_ends_the_stop_at_its_first_hour(site: Site) -> None:
     listed = site.client().get(site.url()).json()["results"][0]
     assert (listed["status"], listed["ended_from_production"]) == ("resolved", True)
 
-    site.measure(WEDNESDAY, {8: PRODUCING_MWH})
     site.check()
-    assert IncidentRevision.objects.filter(incident=row).count() == 2
+    assert site.next_check() is None
+    site.measure(WEDNESDAY, {8: PRODUCING_MWH})
+    assert site.next_check() is None
 
 
 @pytest.mark.parametrize(
@@ -204,7 +212,7 @@ def test_anything_less_than_two_daylight_hours_keeps_the_stop(
     site.check()
 
     assert_open(row)
-    assert PlantIncident.objects.get(pk=row.pk).production_check_due_at is None
+    assert site.next_check() == site.at(WEDNESDAY + timedelta(days=1), 9)
 
 
 def test_production_just_above_two_percent_ends_the_stop(site: Site) -> None:
@@ -435,7 +443,7 @@ def test_only_a_full_stop_is_compared_with_the_readings(site: Site, effect: str)
     row = record_outage(site.system, site.plant, midnight, None, effect, panels_mw=panels)
     site.clock(site.at(WEDNESDAY, 9))
     site.measure(TUESDAY, day_hours(9, 16, PRODUCING_MWH))
-    assert PlantIncident.objects.get(pk=row.pk).production_check_due_at is None
+    assert site.next_check() is None
     site.check()
     assert_open(row)
 
@@ -537,7 +545,7 @@ def test_a_failed_check_waits_and_leaves_the_other_plants(
         def fail(*_args: object) -> None:
             raise ValueError("damaged")
 
-        broken.setattr(stop_checks, "read_stop", fail)
+        broken.setattr(open_stop_runtime, "read_stop", fail)
         with pytest.raises(ItemsFailedError):
             site.check()
     site.check()
@@ -553,7 +561,7 @@ def test_a_trashed_plant_waits_for_its_restoration(site: Site) -> None:
     trash_region(Member(site.system.member), site.system.tenant.pk, site.system.region.pk)
     site.check()
     assert_open(row)
-    assert PlantIncident.objects.get(pk=row.pk).production_check_due_at is not None
+    assert site.next_check() == timezone.now()
 
 
 def test_a_persons_answer_does_not_outweigh_later_readings(site: Site) -> None:
@@ -596,3 +604,62 @@ def test_a_reverted_correction_counts_as_the_reading_it_restores(site: Site) -> 
     )
     site.check()
     assert_open(row)
+
+
+def test_a_failing_check_neither_stops_the_cycle_nor_goes_unseen(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    resumed_stop(site)
+
+    def fail(_now: datetime) -> None:
+        raise ValueError("damaged")
+
+    monkeypatch.setattr(dispatcher, "check_open_stops", fail)
+    broker = StubBroker()
+    outcomes = {
+        name: operation() for name, operation in phases(register_actors(broker), timezone.now())
+    }
+    broker.close()
+    assert outcomes["outage_detection"].error == "ValueError"
+    assert not outcomes["notifications"].error
+    assert list(outcomes).index("notifications") < list(outcomes).index("outage_detection")
+
+
+def test_the_dispatcher_ends_the_stop_in_its_own_cycle(site: Site) -> None:
+    row = resumed_stop(site)
+    broker = StubBroker()
+    for _name, operation in phases(register_actors(broker), timezone.now()):
+        operation()
+    broker.close()
+    row.refresh_from_db()
+    assert row.ends_at == site.at(TUESDAY, 9)
+
+
+def test_a_loss_of_some_units_that_became_a_full_stop_counts_from_that_statement(
+    site: Site,
+) -> None:
+    midnight = local_day_bounds(MONDAY, site.zone)[0]
+    site.clock(site.at(MONDAY, 9))
+    row = record_outage(site.system, site.plant, midnight, None, "reduced_capacity", panels_mw=60)
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(8, 16, PRODUCING_MWH))
+    site.edit(row, effect="plant_stopped", available_dc_mw=None)
+    site.check()
+    assert_open(row)
+    site.clock(site.at(WEDNESDAY, 9))
+    site.measure(TUESDAY, day_hours(9, 12, PRODUCING_MWH))
+    site.check()
+    row.refresh_from_db()
+    assert row.ends_at == site.at(TUESDAY, 10)
+
+
+def test_a_stop_yet_to_begin_is_neither_asked_about_nor_ended(site: Site) -> None:
+    row = site.stop(site.at(MONDAY, 10))
+    starts_at = site.at(WEDNESDAY, 10)
+    PlantIncident.objects.filter(pk=row.pk).update(starts_at=starts_at)
+    site.clock(site.at(TUESDAY, 9))
+    site.check()
+    row.refresh_from_db()
+    assert row.ends_at is None
+    states = open_loss_states_for_incidents(site.plant, [row], timezone.now())
+    assert states == {}

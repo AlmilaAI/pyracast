@@ -17,11 +17,6 @@ class Migration(migrations.Migration):
             name="ended_from_production",
             field=models.BooleanField(db_default=False, default=False),
         ),
-        migrations.AddField(
-            model_name="plantincident",
-            name="production_check_due_at",
-            field=models.DateTimeField(null=True),
-        ),
         migrations.AlterField(
             model_name="plantincident",
             name="updated_by",
@@ -60,21 +55,6 @@ class Migration(migrations.Migration):
                     _connector="OR",
                 ),
                 name="plantincident_ended_from_production_chk",
-            ),
-        ),
-        migrations.AddConstraint(
-            model_name="plantincident",
-            constraint=models.CheckConstraint(
-                condition=models.Q(
-                    ("production_check_due_at__isnull", True),
-                    models.Q(
-                        ("cancelled_at__isnull", True),
-                        ("effect", "plant_stopped"),
-                        ("ends_at__isnull", True),
-                    ),
-                    _connector="OR",
-                ),
-                name="plantincident_production_check_chk",
             ),
         ),
     ]

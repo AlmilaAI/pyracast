@@ -67,8 +67,6 @@ class PlantIncident(models.Model):
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField(null=True)
     ended_from_production = models.BooleanField(default=False, db_default=False)
-    # A durable request to compare an open full stop with the readings, null when none is open.
-    production_check_due_at = models.DateTimeField(null=True)
     expected_return_on = models.DateField(null=True)
     effect = models.CharField(max_length=20, choices=OutageEffect)
     # Station numbers within the station count of the capacity row, ascending and distinct.
@@ -118,15 +116,6 @@ class PlantIncident(models.Model):
                 condition=Q(ended_from_production=False)
                 | Q(ends_at__isnull=False, effect=OutageEffect.PLANT_STOPPED),
                 name="%(class)s_ended_from_production_chk",
-            ),
-            models.CheckConstraint(
-                condition=Q(production_check_due_at__isnull=True)
-                | Q(
-                    cancelled_at__isnull=True,
-                    ends_at__isnull=True,
-                    effect=OutageEffect.PLANT_STOPPED,
-                ),
-                name="%(class)s_production_check_chk",
             ),
         )
 

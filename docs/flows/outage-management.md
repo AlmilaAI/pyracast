@@ -11,13 +11,20 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   total; every station out is refused. Capacity edits keep station records within one count and panel totals
   under the row's panels. Training per effect: [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the
   second figure: [forecast-and-comparison.md](forecast-and-comparison.md).
+- An open full outage is compared with the plant's readings in the dispatcher cycle after either changes
+  (`open_stop_runtime.py`). It ends by itself at the first of two consecutive complete daylight hours above 2 % of
+  AC capacity that follow a measured standstill or the moment it was recorded; the card says the end comes
+  from production data. Edited or invalid values, and meters that also carry a battery or another source, end
+  nothing. After a person reopens it, only later hours count. A measured standstill rests the question below;
+  without either, the plant is asked.
 - Every write adds an immutable revision; reads as of a past time see the revision known then.
 - Forecast (today onward) shows active open-loss questions in their own section (filtered before paging);
   Outages gathers all pages, orders active-question cards first, and places a short question (`Still so?` or
   `Is it back in service?`) and buttons inside an administrator's outage card (viewers see only
-  `Propose return`; cards keep edit and cancel without duplicating return or link). While resting, Forecast
-  hides the question and the card shows no next-ask day, keeping `Back in service` / `Propose return` from
-  the day after start (plant time). An open return form stays mounted while its revision stays eligible.
+  `Propose return`; cards keep edit and cancel without duplicating return or link). A full outage asks
+  `Has production resumed?` and takes a day and hour. While resting, Forecast hides the question and the
+  card shows no next-ask day, keeping the return action (a partial loss from the day after start, plant
+  time). An open return form stays mounted while its revision stays eligible.
 - For administrators (or editing support visits), “Still so” and “Not yet” append an `OpenLossAnswer`
   (`POST .../still-open/`) without writing a revision or changing forecasts. The question rests seven plant
   days (or until an earlier expected return day), returning at plant midnight. The focused receipt confirms
@@ -28,7 +35,7 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   support visits get one refusal (`403 support_read_only`) at the support-strip editing switch.
 - An open partial outage (or its create/edit proposal) may carry an optional expected return day after its
   start day; closed, full and unknown-effect records hold none, and return or cancellation clears it.
-  Forecasts ignore it and nothing auto-closes. On that day, Forecast opens with the full state sentence
+  Forecasts ignore it and it closes nothing. On that day, Forecast opens with the full state sentence
   before asking if it is back, while Outages asks `Is it back in service?` inside the card; both prefill
   the return form without submitting and offer administrators “Not yet” (consuming the passed day and resting
   seven plant days; stale edits or proposals carrying it fail). A new expected day after “Not yet” ends the
@@ -40,7 +47,7 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   resting). Pending open edits or cancellations block new proposals and show their approval link; when
   another change waits too, Outages labels each link inside the card. Decisions or withdrawals reveal
   remaining pending proposals on refresh.
-- Recording a return uses “First day back in service” and shows one receipt; a viewer's focuses beside its
+- Recording a partial loss's return uses “First day back in service” and shows one receipt; a viewer's focuses beside its
   approval link (naming the record if the first refresh omits it). Returns default to plant today unless the
   expected-return question prefills its day; a partial loss starting today first ends tomorrow.
 - Outage and capacity changes mark affected approved plants for [replay](forecast-issuance.md). Admin writes

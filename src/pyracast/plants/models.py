@@ -252,6 +252,8 @@ class Plant(models.Model):
     next_calibration_check_at = models.DateTimeField(null=True, db_index=True)
     # A durable request for calibration preparation: due from this time, null when none is open.
     calibration_preparation_due_at = models.DateTimeField(null=True, blank=True)
+    # When the plant's open full stop is next compared with its readings, null without one.
+    next_stop_check_at = models.DateTimeField(null=True, blank=True)
     forecast_interval_minutes = models.SmallIntegerField(
         default=DEFAULT_FORECAST_INTERVAL_MINUTES,
         db_default=DEFAULT_FORECAST_INTERVAL_MINUTES,

@@ -23,7 +23,6 @@ from pyracast.background.failures import (
 from pyracast.forecasts.models import DispatcherStatus
 from pyracast.forecasts.revalidation import dispatch_revalidations
 from pyracast.forecasts.runtime import dispatch_collections
-from pyracast.incidents.stop_checks import check_open_stops
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import (
     WithdrawalProjectionContext,
@@ -46,6 +45,7 @@ from pyracast.method_forecasts.background_admission import (
     background_projections_allowed,
 )
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
+from pyracast.method_forecasts.open_stop_runtime import check_open_stops
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
 from pyracast.method_forecasts.projection_priority import projection_priorities
