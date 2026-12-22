@@ -102,7 +102,7 @@ class Publications(JobProvider):
         deadline: float | None = None,
         *,
         call: EpiasCall,
-        pms: bool = False,
+        base: str = "",
         evidence: list[Any] | None = None,
     ) -> dict[str, object]:
         assert body
