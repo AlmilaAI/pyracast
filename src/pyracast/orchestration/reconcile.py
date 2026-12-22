@@ -41,7 +41,6 @@ def _prune_when_quiet(now: datetime, admission: CycleAdmission | None) -> None:
 
 
 def _database_reachable() -> bool:
-    close_old_connections()
     try:
         connection.ensure_connection()
     except OperationalError as error:
@@ -65,17 +64,18 @@ def reconcile(now: datetime, *, admission: CycleAdmission | None = None) -> Phas
     failed_items = 0
     unexpected: Exception | None = None
     for name, step, invalidates in steps:
+        # Without a database every further step would wait for the connection timeout again.
+        if unexpected is not None and not _database_reachable():
+            break
         try:
             _run_step(step, admission, invalidates=invalidates)
         except ItemsFailedError as error:
             failed_items += error.count
         except Exception as error:
             log_failure(logger, "reconcile_step_failed", error, step=name)
+            close_old_connections()
             if unexpected is None:
                 unexpected = error
-            # Every further step would wait for the connection timeout again.
-            if not _database_reachable():
-                break
     if unexpected is not None:
         raise unexpected
     if failed_items:

@@ -135,3 +135,18 @@ def test_an_unreachable_database_is_waited_for_once(
     assert "terminating connection" in str(failed.value)
     assert _ran(steps) == ["reconcile_weather_availability"]
     connect.assert_called_once_with()
+
+
+def test_a_connection_lost_in_the_last_step_is_not_waited_for(
+    steps: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connect = MagicMock(side_effect=OperationalError("connection timeout expired"))
+    steps.prune_old_morning_opportunities.side_effect = _lose_connection
+
+    with monkeypatch.context() as unreachable:
+        unreachable.setattr(connection, "connect", connect)
+        with pytest.raises(OperationalError):
+            reconcile.reconcile(QUIET_NOW)
+
+    assert _ran(steps) == list(STEPS)
+    connect.assert_not_called()
