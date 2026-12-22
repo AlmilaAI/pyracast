@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import type { PowerUnit } from "./registration-draft";
 
 export function PowerUnitSwitch({
@@ -54,6 +54,7 @@ export function NumberWithUnit({
     hint,
     warning,
     error,
+    readings,
 }: {
     name: string;
     label: string;
@@ -64,6 +65,7 @@ export function NumberWithUnit({
     hint?: string;
     warning?: string;
     error?: string;
+    readings?: ReactNode;
 }) {
     const id = useId();
     const describedBy =
@@ -119,6 +121,7 @@ export function NumberWithUnit({
                     {error}
                 </span>
             )}
+            {readings}
         </div>
     );
 }
@@ -133,6 +136,7 @@ export function PowerAnswer({
     equivalent,
     warning,
     error,
+    readings,
 }: {
     legend: string;
     unit: PowerUnit;
@@ -143,6 +147,7 @@ export function PowerAnswer({
     equivalent?: string;
     warning?: string;
     error?: string;
+    readings?: ReactNode;
 }) {
     const t = useTranslations("PlantOnboarding");
     const id = useId();
@@ -230,6 +235,7 @@ export function PowerAnswer({
                                 {error}
                             </span>
                         )}
+                        {readings}
                     </div>
                 )}
                 <label

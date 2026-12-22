@@ -90,25 +90,60 @@ export function useEquivalentHint(
     return eq ? `= ${format.recordedQuantity(eq.value, eq.unit)}` : undefined;
 }
 
-export function ThousandsDotWarning({
+type ThousandsDotProps = {
+    issue: ThousandsDotIssue;
+    unit: string;
+    decimals?: number;
+    allowDecimal?: boolean;
+    onUseWhole?: (whole: string) => void;
+    onConfirm: (typed: string, decimal: number) => void;
+};
+
+export function ThousandsDotChoices({
     issue,
     unit,
     decimals,
     allowDecimal = true,
     onUseWhole,
     onConfirm,
-}: {
-    issue: ThousandsDotIssue;
-    unit: string;
-    decimals?: number;
-    allowDecimal?: boolean;
-    onUseWhole?: (whole: string) => void;
-    onConfirm: (typed: string) => void;
-}) {
+}: ThousandsDotProps) {
     const t = useTranslations("PlantConfiguration");
     const format = useFormat();
-    const isSingle =
-        issue.kind === "single_dot" || issue.kind === "single_comma";
+    if (issue.kind === "multi_dot" || issue.kind === "multi_comma") return null;
+    return (
+        <div className="button-group">
+            {onUseWhole && (
+                <button
+                    className="button secondary"
+                    type="button"
+                    onClick={() => onUseWhole(issue.whole)}
+                >
+                    {t("confirmWholeValue", {
+                        whole: formatWholeChoice(issue.whole, format, decimals),
+                        unit,
+                    })}
+                </button>
+            )}
+            {allowDecimal && (
+                <button
+                    className="button secondary"
+                    type="button"
+                    onClick={() => onConfirm(issue.typed, issue.decimal)}
+                >
+                    {t("confirmDecimalValue", {
+                        decimal: formatChoice(issue.decimal, format, decimals),
+                        unit,
+                    })}
+                </button>
+            )}
+        </div>
+    );
+}
+
+export function ThousandsDotWarning(props: ThousandsDotProps) {
+    const { issue, unit, decimals, allowDecimal } = props;
+    const t = useTranslations("PlantConfiguration");
+    const format = useFormat();
     return (
         <div className="field-dot-warning">
             <Notice error>
@@ -121,42 +156,7 @@ export function ThousandsDotWarning({
                     allowDecimal,
                 )}
             </Notice>
-            {isSingle && (
-                <div className="button-group">
-                    {onUseWhole && (
-                        <button
-                            className="button secondary"
-                            type="button"
-                            onClick={() => onUseWhole(issue.whole)}
-                        >
-                            {t("confirmWholeValue", {
-                                whole: formatWholeChoice(
-                                    issue.whole,
-                                    format,
-                                    decimals,
-                                ),
-                                unit,
-                            })}
-                        </button>
-                    )}
-                    {allowDecimal && (
-                        <button
-                            className="button secondary"
-                            type="button"
-                            onClick={() => onConfirm(issue.typed)}
-                        >
-                            {t("confirmDecimalValue", {
-                                decimal: formatChoice(
-                                    issue.decimal,
-                                    format,
-                                    decimals,
-                                ),
-                                unit,
-                            })}
-                        </button>
-                    )}
-                </div>
-            )}
+            <ThousandsDotChoices {...props} />
         </div>
     );
 }

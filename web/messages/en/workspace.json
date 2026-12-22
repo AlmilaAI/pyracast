@@ -96,7 +96,6 @@
         "chooseOne": "Choose one.",
         "writeOneSentence": "Write one sentence.",
         "positiveNumberRequired": "Enter a value above 0.",
-        "kwThousandsDot": "Write {value} without the dot, or choose MW.",
         "chooseProductionStart": "Choose the production start date.",
         "productionStartNotFuture": "Choose today or an earlier day.",
         "invalidTilt": "Enter a tilt angle from 0 to 90.",
@@ -148,7 +147,6 @@
         "otherMountForecastNotice": "No forecast for this mounting yet. Pyracast will read your description.",
         "zeroExportLimitForecastNotice": "No forecast yet when no surplus goes to the grid.",
         "reviewFooter": "After approval, forecasts wait for enough production and weather history.",
-        "kwThousandsDots": "Write {value} without dots.",
         "changeAgreementPower": "Change the agreement power",
         "changeSurplusAnswer": "Change the surplus answer"
     },

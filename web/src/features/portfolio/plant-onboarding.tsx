@@ -1,5 +1,5 @@
 "use client";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import {
     useCallback,
     useEffect,
@@ -30,6 +30,10 @@ import {
     UnconfirmedTitle,
     useWriteErrorMessage,
 } from "@/ui/form";
+import {
+    ThousandsDotChoices,
+    thousandsDotText,
+} from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -39,7 +43,8 @@ import { ChoiceCards } from "./choice-cards";
 import { CoordinateField } from "./coordinate-field";
 import { checkEic, normalizeEic } from "./eic";
 import {
-    kwThousandsDotHint,
+    ambiguousPower,
+    decimalPowerText,
     onboardingSteps,
     otherUnitPower,
     powerToMw,
@@ -195,13 +200,18 @@ function buildPlantBody(
     answers: DraftAnswers,
     powerUnit: PowerUnit,
     overrides: DraftOverride[],
+    locale: string,
 ): PlantBody | null {
     if (!answers.mount_card || !answers.licence_choice) return null;
-    const dcMw = powerToMw(answers.dc_capacity_text, powerUnit);
+    const dcMw = powerToMw(answers.dc_capacity_text, powerUnit, locale);
     if (dcMw === undefined || Number.isNaN(dcMw)) return null;
     let permittedMw: number | null = null;
     if (answers.permitted_power_mode === "enter") {
-        const parsed = powerToMw(answers.permitted_power_text, powerUnit);
+        const parsed = powerToMw(
+            answers.permitted_power_text,
+            powerUnit,
+            locale,
+        );
         if (parsed === undefined || Number.isNaN(parsed)) return null;
         permittedMw = parsed;
     } else if (answers.permitted_power_mode !== "not_sure") {
@@ -248,6 +258,7 @@ export function PlantOnboarding({
     onOpen,
 }: WizardProps & { existing?: Site }) {
     const t = useTranslations("PlantOnboarding");
+    const locale = useLocale();
     const offerHeadingId = useId();
     const deadlineId = useId();
     const dashboard = useTranslations("Dashboard");
@@ -363,6 +374,13 @@ export function PlantOnboarding({
         };
     }, []);
 
+    const plantBody = useMemo(
+        () => buildPlantBody(answers, powerUnit, overrides, locale),
+        [answers, powerUnit, overrides, locale],
+    );
+    // A power typed in one language can have two readings in the other, so a stored draft or a language
+    // change may leave the review without a plant to show.
+    if (steps[step] === "review" && !plantBody) setStep(steps.indexOf("size"));
     const currentStep: OnboardingStep = steps[step] ?? steps[0]!;
     const rejected = existing?.status === "rejected";
     const savesDetails = !!existing && existing.status !== "pending";
@@ -482,11 +500,6 @@ export function PlantOnboarding({
         };
     }, [existing, answers.latitude, answers.longitude]);
 
-    const plantBody = useMemo(
-        () => buildPlantBody(answers, powerUnit, overrides),
-        [answers, powerUnit, overrides],
-    );
-
     const previewBody = useMemo<PreviewBody | null>(() => {
         if (!parsedLocation || !plantBody) return null;
         return {
@@ -555,6 +568,7 @@ export function PlantOnboarding({
                     ...(lastPreview ? { previous: lastPreview } : {}),
                 };
 
+    const dcUnit = powerUnit === "kW" ? "kWp" : "MWp";
     const checking = status.kind === "checking";
     const saving = status.kind === "saving";
     const busy =
@@ -846,26 +860,48 @@ export function PlantOnboarding({
         return true;
     }
 
-    function powerFieldError(text: string): string | undefined {
-        const mw = powerToMw(text, powerUnit);
-        if (mw !== undefined && !Number.isNaN(mw)) return undefined;
-        const hint = kwThousandsDotHint(text, powerUnit);
-        return hint
-            ? t(hint.multipleDots ? "kwThousandsDots" : "kwThousandsDot", {
-                  value: hint.digits,
-              })
-            : t("positiveNumberRequired");
+    function powerFieldError(text: string, unit: string): string | undefined {
+        const ambiguity = ambiguousPower(text, powerUnit, locale);
+        if (ambiguity) return thousandsDotText(ambiguity, unit, format, config);
+        const mw = powerToMw(text, powerUnit, locale);
+        return mw === undefined || Number.isNaN(mw)
+            ? t("positiveNumberRequired")
+            : undefined;
+    }
+
+    function powerReadings(
+        field: "dc_capacity_mw" | "permitted_power_mw",
+        answer: "dc_capacity_text" | "permitted_power_text",
+        unit: string,
+    ) {
+        const ambiguity = ambiguousPower(answers[answer], powerUnit, locale);
+        if (!ambiguity || !fieldErrors[field]) return null;
+        const choose = (text: string) => {
+            updateAnswers({ [answer]: text });
+            focusFormField(field);
+        };
+        return (
+            <ThousandsDotChoices
+                issue={ambiguity}
+                unit={unit}
+                onUseWhole={choose}
+                onConfirm={(_typed, decimal) =>
+                    choose(decimalPowerText(decimal, powerUnit, locale))
+                }
+            />
+        );
     }
 
     function validateSize(): boolean {
         const errors: FieldErrorMap = {};
-        const dcError = powerFieldError(answers.dc_capacity_text);
+        const dcError = powerFieldError(answers.dc_capacity_text, dcUnit);
         if (dcError) errors.dc_capacity_mw = dcError;
         if (!answers.permitted_power_mode) {
             errors.permitted_power_mw = t("chooseOne");
         } else if (answers.permitted_power_mode === "enter") {
             const permittedError = powerFieldError(
                 answers.permitted_power_text,
+                powerUnit,
             );
             if (permittedError) errors.permitted_power_mw = permittedError;
         }
@@ -1047,18 +1083,18 @@ export function PlantOnboarding({
         if (open.current) onOpen(row.id);
     }
 
-    const dcMw = powerToMw(answers.dc_capacity_text, powerUnit);
+    const dcMw = powerToMw(answers.dc_capacity_text, powerUnit, locale);
     const permittedMw =
         answers.permitted_power_mode === "enter"
-            ? powerToMw(answers.permitted_power_text, powerUnit)
+            ? powerToMw(answers.permitted_power_text, powerUnit, locale)
             : undefined;
-    const dcOther = otherUnitPower(answers.dc_capacity_text, powerUnit);
+    const dcOther = otherUnitPower(answers.dc_capacity_text, powerUnit, locale);
     const dcEquivalent = dcOther
         ? `= ${format.recorded(dcOther.value)}\u00a0${dcOther.unit}p`
         : undefined;
     const permittedOther =
         answers.permitted_power_mode === "enter"
-            ? otherUnitPower(answers.permitted_power_text, powerUnit)
+            ? otherUnitPower(answers.permitted_power_text, powerUnit, locale)
             : null;
     const permittedEquivalent = permittedOther
         ? `= ${format.recorded(permittedOther.value)}\u00a0${permittedOther.unit}`
@@ -1462,7 +1498,7 @@ export function PlantOnboarding({
                                 <NumberWithUnit
                                     name="dc_capacity_mw"
                                     label={t("dcPowerLabel")}
-                                    unit={powerUnit === "kW" ? "kWp" : "MWp"}
+                                    unit={dcUnit}
                                     value={answers.dc_capacity_text}
                                     onChange={(dc_capacity_text) =>
                                         updateAnswers({ dc_capacity_text })
@@ -1471,6 +1507,11 @@ export function PlantOnboarding({
                                     hint={t("dcPowerHint")}
                                     warning={dcHighWarning}
                                     error={fieldErrors.dc_capacity_mw}
+                                    readings={powerReadings(
+                                        "dc_capacity_mw",
+                                        "dc_capacity_text",
+                                        dcUnit,
+                                    )}
                                 />
                                 <PowerAnswer
                                     legend={
@@ -1496,6 +1537,11 @@ export function PlantOnboarding({
                                     equivalent={permittedEquivalent}
                                     warning={permittedAboveWarning}
                                     error={fieldErrors.permitted_power_mw}
+                                    readings={powerReadings(
+                                        "permitted_power_mw",
+                                        "permitted_power_text",
+                                        powerUnit,
+                                    )}
                                 />
                                 {answers.licence_choice ===
                                     "unlicensed_own_site" && (

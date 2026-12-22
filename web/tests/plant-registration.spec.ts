@@ -893,7 +893,7 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
     });
 
-    test(`kW thousands-dot refusal, surplus No vs Not sure neutral copy, and Something else mount refusal (${language})`, async ({
+    test(`a power with two readings asks which one is meant, surplus No vs Not sure neutral copy, and Something else mount refusal (${language})`, async ({
         page,
     }) => {
         await setupRegistrationMock(page, { language });
@@ -931,7 +931,8 @@ for (const language of ["en", "tr"] as const) {
         const dcInput = page.getByLabel(
             tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
         );
-        await dcInput.fill("1.200");
+        const typed = tr ? "1.200" : "1,200";
+        await dcInput.fill(typed);
         await page
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
             .check();
@@ -956,17 +957,37 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Noktasız 1200 yazın ya da MW seçin."
-                    : "Write 1200 without the dot, or choose MW.",
+                    ? "1.200 içindeki noktayı kontrol edin: 1200 kWp için noktayı kaldırın ya da 1,2 kWp olarak onaylayın."
+                    : "Check the comma in 1,200: remove it for 1200 kWp, or confirm 1.2 kWp.",
             ),
         ).toBeVisible();
+        await expect(dcInput).toBeFocused();
+        await page
+            .getByRole("button", {
+                name: tr ? "1,2 kWp kullan" : "Use 1.2 kWp",
+            })
+            .click();
+        await expect(dcInput).toHaveValue(tr ? "1,2" : "1.2");
+        await expect(dcInput).toBeFocused();
+        await dcInput.fill(typed);
+        await page
+            .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            .click();
+        await page
+            .getByRole("button", {
+                name: tr ? "1.200 kWp kullan" : "Use 1,200 kWp",
+            })
+            .click();
+        await expect(dcInput).toHaveValue("1200");
         await dcInput.fill("1.200.000");
         await page
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await expect(
             page.getByText(
-                tr ? "Noktasız 1200000 yazın." : "Write 1200000 without dots.",
+                tr
+                    ? "1.200.000 içindeki noktaları kaldırın (1200000 yazın)."
+                    : "Remove the dots from 1.200.000 (write 1200000).",
                 { exact: true },
             ),
         ).toBeVisible();
@@ -1671,6 +1692,65 @@ test("a missing market code has one Add action after sending", async ({
     await expect(
         page.getByRole("button", { name: "Add: EIC code" }),
     ).toHaveText("Add");
+});
+
+test("a stored power with two readings returns to its step and sends the one chosen", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("39.1");
+    await page.getByLabel("Longitude (°)").fill("33.1");
+    await page.getByLabel("Plant name", { exact: true }).fill("Two Readings");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/^Licensed/).check();
+    await page.getByLabel(/The plant's own company/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    const panels = page.getByLabel("Total panel power (DC)");
+    await panels.fill("1,300.5");
+    await page.getByLabel("Enter power (MW)").check();
+    const licence = page.getByLabel("Electrical power in the licence (MW)");
+    await licence.fill("1.1");
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Step 5 of 5")).toBeVisible();
+    await expect(page.getByText("1,300.5\u00a0MWp")).toBeVisible();
+
+    await page.evaluate(() => {
+        for (const [key, text] of Object.entries(localStorage))
+            if (key.startsWith("pyracast.plantDraft."))
+                localStorage.setItem(
+                    key,
+                    String(text)
+                        .replace('"1,300.5"', '"1.3"')
+                        .replace('"1.1"', '"1,125"'),
+                );
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByText("Step 4 of 5")).toBeVisible();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(
+        page.getByText(
+            "Check the comma in 1,125: remove it for 1125 MW, or confirm 1.125 MW.",
+        ),
+    ).toBeVisible();
+    await expect(licence).toBeFocused();
+    await page.getByRole("button", { name: "Use 1.125 MW" }).click();
+    await expect(licence).toHaveValue("1.125");
+    await expect(licence).toBeFocused();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect.poll(() => calls.createdPayloads.length).toBe(1);
+    expect(calls.createdPayloads[0]).toMatchObject({
+        dc_capacity_mw: 1.3,
+        permitted_power_mw: 1.125,
+    });
 });
 
 test("pending mounting and power refusals both identify their date", async ({
@@ -3251,15 +3331,15 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Noktasız 1200 yazın ya da MW seçin."
-                    : "Write 1200 without the dot, or choose MW.",
+                    ? "1.200 içindeki noktayı kontrol edin: 1200 kWp için noktayı kaldırın ya da 1,2 kWp olarak onaylayın."
+                    : "Check the dot in 1.200: remove it for 1200 kWp, or confirm 1.2 kWp.",
             ),
         ).toBeVisible();
         await expect(
             page.getByText(
                 tr
-                    ? "Noktasız 2500 yazın ya da MW seçin."
-                    : "Write 2500 without the dot, or choose MW.",
+                    ? "2.500 içindeki noktayı kontrol edin: 2500 kW için noktayı kaldırın ya da 2,5 kW olarak onaylayın."
+                    : "Check the dot in 2.500: remove it for 2500 kW, or confirm 2.5 kW.",
             ),
         ).toBeVisible();
     });

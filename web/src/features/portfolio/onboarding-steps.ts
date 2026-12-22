@@ -1,3 +1,8 @@
+import {
+    ambiguousThousandsDot,
+    formatEditableDecimal,
+    type ThousandsDotIssue,
+} from "@/lib/format/number";
 import { decimalValue } from "./decimal";
 import type { PowerUnit } from "./registration-draft";
 
@@ -55,37 +60,47 @@ export function unplacedFields(
     );
 }
 
-// In kW mode, a dot followed by exact three digits (e.g. "1.200") is a Turkish thousands separator
-// and is refused rather than silently misread as 1.2 kW.
-const KW_THOUSANDS_DOT = /\.\d{3}$/;
-const KW_THOUSANDS_INTEGER = /^[1-9]\d*(?:\.\d{3})+$/;
-
-export function kwThousandsDotHint(
+export function ambiguousPower(
     text: string,
     unit: PowerUnit,
-): { digits: string; multipleDots: boolean } | null {
-    if (unit !== "kW") return null;
-    const trimmed = text.trim();
-    if (!KW_THOUSANDS_INTEGER.test(trimmed)) return null;
-    return {
-        digits: trimmed.replaceAll(".", ""),
-        multipleDots: trimmed.indexOf(".") !== trimmed.lastIndexOf("."),
-    };
+    locale: string,
+): ThousandsDotIssue | null {
+    return ambiguousThousandsDot(
+        text,
+        unit === "kW" ? 1000 : 1,
+        undefined,
+        null,
+        locale,
+    );
 }
 
-function parsePowerInput(text: string, unit: PowerUnit): number | undefined {
-    const trimmed = text.trim();
-    if (!trimmed) return undefined;
-    if (unit === "kW" && KW_THOUSANDS_DOT.test(trimmed)) return Number.NaN;
-    const parsed = decimalValue(trimmed);
-    if (parsed === undefined || Number.isNaN(parsed) || parsed <= 0) {
-        return Number.NaN;
-    }
-    return parsed;
+// The draft keeps only the typed text, so a chosen decimal is written in a form with one reading:
+// "24.525" kW becomes "24,525" in Turkish and "24.5250" in English.
+export function decimalPowerText(
+    decimal: number,
+    unit: PowerUnit,
+    locale: string,
+): string {
+    const text = formatEditableDecimal(locale, decimal);
+    return ambiguousPower(text, unit, locale) ? `${text}0` : text;
 }
 
-export function powerToMw(text: string, unit: PowerUnit): number | undefined {
-    const parsed = parsePowerInput(text, unit);
+function parsePowerInput(
+    text: string,
+    unit: PowerUnit,
+    locale: string,
+): number | undefined {
+    if (ambiguousPower(text, unit, locale)) return Number.NaN;
+    const parsed = decimalValue(text);
+    return parsed !== undefined && parsed <= 0 ? Number.NaN : parsed;
+}
+
+export function powerToMw(
+    text: string,
+    unit: PowerUnit,
+    locale: string,
+): number | undefined {
+    const parsed = parsePowerInput(text, unit, locale);
     if (parsed === undefined || Number.isNaN(parsed)) return parsed;
     return unit === "kW" ? Number((parsed / 1000).toPrecision(12)) : parsed;
 }
@@ -93,8 +108,9 @@ export function powerToMw(text: string, unit: PowerUnit): number | undefined {
 export function otherUnitPower(
     text: string,
     unit: PowerUnit,
+    locale: string,
 ): { value: number; unit: PowerUnit } | null {
-    const parsed = parsePowerInput(text, unit);
+    const parsed = parsePowerInput(text, unit, locale);
     if (parsed === undefined || Number.isNaN(parsed)) return null;
     return unit === "kW"
         ? { value: Number((parsed / 1000).toPrecision(12)), unit: "MW" }
