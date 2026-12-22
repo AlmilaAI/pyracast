@@ -16,7 +16,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.zones import ISTANBUL_ZONE
-from tests.support.domain import make_system, plant_today
+from tests.support.domain import established_start, make_system, plant_today
 from tests.support.plant_operations import make_plant
 from tests.support.provisional_measurements import DAY
 from tests.support.workspaces import invitation_token
@@ -42,7 +42,7 @@ def test_outage_rules_answer_their_own_codes_and_fields() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="PV"),
+        PlantParameters(production_start=established_start(), name="PV"),
         Values(1, 1),
     )
     client = signed_in(system.member)
@@ -264,7 +264,7 @@ def test_outage_operations_key_each_invalid_value_by_field() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="PV"),
+        PlantParameters(production_start=established_start(), name="PV"),
         Values(1, 1),
     )
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)

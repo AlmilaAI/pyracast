@@ -23,7 +23,7 @@ from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
-from tests.support.domain import make_system, plant_today
+from tests.support.domain import established_start, make_system
 from tests.support.trash_operations import sibling
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -35,7 +35,7 @@ def test_incident_api_revision_and_historical_evidence() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="PV"),
+        PlantParameters(production_start=established_start(), name="PV"),
         Values(10, 10),
     )
     client = Client()
@@ -106,7 +106,7 @@ def test_validation_and_overlap() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="PV"),
+        PlantParameters(production_start=established_start(), name="PV"),
         Values(10, 10),
     )
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
@@ -152,7 +152,7 @@ def test_concurrent_overlaps_are_serialized() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="PV"),
+        PlantParameters(production_start=established_start(), name="PV"),
         Values(10, 10),
     )
     barrier = Barrier(2)
@@ -192,7 +192,7 @@ def test_incident_updates_and_validation() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="PV"),
+        PlantParameters(production_start=established_start(), name="PV"),
         Values(10, 10),
     )
     client = Client()
@@ -291,7 +291,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="PV"),
+        PlantParameters(production_start=established_start(), name="PV"),
         Values(10, 10),
     )
     client = Client()
@@ -309,7 +309,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
     first_revision = IncidentRevision.objects.get(incident_id=initial["id"])
     revised = revise_plant(
         *scope,
-        PlantParameters(production_start=plant_today() - timedelta(days=1), name="PV"),
+        PlantParameters(production_start=established_start() - timedelta(days=1), name="PV"),
     )
     detail = f"{url}{initial['id']}/"
     accepted = client.put(
@@ -331,7 +331,7 @@ def test_active_incident_reconfirmation_uses_current_configuration() -> None:
     assert resolved.status_code == 200
     revise_plant(
         *scope,
-        PlantParameters(production_start=plant_today() - timedelta(days=2), name="PV"),
+        PlantParameters(production_start=established_start() - timedelta(days=2), name="PV"),
     )
     corrected = client.put(
         detail,
@@ -353,7 +353,7 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="PV"),
+        PlantParameters(production_start=established_start(), name="PV"),
         Values(10, 10),
     )
     other_region, _ = sibling(system)
@@ -361,7 +361,7 @@ def test_incident_history_survives_restore_and_is_purged_with_plant() -> None:
         Member(system.member),
         system.tenant.pk,
         other_region.pk,
-        PlantParameters(production_start=plant_today(), name="Other"),
+        PlantParameters(production_start=established_start(), name="Other"),
         Values(10, 10),
     )
     parent = (Member(system.member), system.tenant.pk, system.region.pk)
@@ -405,7 +405,7 @@ def test_active_incident_update_requires_current_configuration() -> None:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="PV"),
+        PlantParameters(production_start=established_start(), name="PV"),
         Values(10, 10),
     )
     parent = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
