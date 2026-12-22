@@ -29,6 +29,7 @@ from pyracast.change_requests.policy import (
     is_unread,
     outage_proposal_refusal,
     own_pending,
+    pending_on,
     request_for,
     visible_requests,
 )
@@ -40,7 +41,7 @@ from pyracast.change_requests.preparation import (
     review_context,
 )
 from pyracast.errors import MESSAGES, DomainError, ErrorCode
-from pyracast.incidents.models import IncidentRevision, OpenLossAnswer, OutageEffect
+from pyracast.incidents.models import IncidentKind, IncidentRevision, OpenLossAnswer, OutageEffect
 from pyracast.incidents.operations import StaleIncidentError, lock_incident_plant
 from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
 from pyracast.plants.display_units import plant_display_units
@@ -57,6 +58,17 @@ def inbox(
     if plant_id is not None:
         rows = rows.filter(plant_id=plant_id)
     return _with_triage(rows).order_by("-created_at", "-pk")
+
+
+def price_stop_proposed(plant_id: int, start: datetime, end: datetime) -> bool:
+    return IncidentChange.objects.filter(
+        request__in=pending_on(plant_id),
+        action__in=INCIDENT_EDITS,
+        kind=IncidentKind.PRICE,
+        effect=OutageEffect.PLANT_STOPPED,
+        starts_at__lt=end,
+        ends_at__gt=start,
+    ).exists()
 
 
 def _with_triage(rows: QuerySet[ChangeRequest]) -> QuerySet[ChangeRequest]:

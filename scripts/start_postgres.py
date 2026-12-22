@@ -26,6 +26,10 @@ NON_DURABLE_OPTIONS = (
     "synchronous_commit=off",
     "-c",
     "full_page_writes=off",
+    # An automatic analyze that runs while a test loads its rows records the table as empty, and
+    # joins over it then exceed the statement timeout.
+    "-c",
+    "autovacuum=off",
 )
 
 
@@ -194,7 +198,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument(
         "--non-durable",
         action="store_true",
-        help="turn off fsync, synchronous_commit and full_page_writes; needs --ephemeral",
+        help="turn off fsync, synchronous_commit, full_page_writes and autovacuum; "
+        "needs --ephemeral",
     )
     parser.add_argument(
         "--port",

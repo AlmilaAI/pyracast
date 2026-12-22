@@ -2938,6 +2938,7 @@ def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
             (OutboundMailKind.PLANT_APPROVED, event),
             (OutboundMailKind.PLANT_REJECTED, event),
             (OutboundMailKind.PLANT_SUSPENDED, event),
+            (OutboundMailKind.ZERO_PRICE_HOURS, site),
             (OutboundMailKind.WORKSPACE_INVITATION, None),
             (OutboundMailKind.PASSWORD_CHANGED, None),
         ]:
@@ -2955,7 +2956,7 @@ def test_workspace_snapshot_follows_mail_subjects_and_not_shared_addresses(
                 tenant_id=system.tenant.pk if notice else None,
                 plant=site if notice else None,
                 audit_event=event if notice else None,
-                context={"subject_id": str(change.pk)} if subject is change else {},
+                context={} if notice or subject is None else {"subject_id": str(subject.pk)},
             )
             if system is a and (subject or invited):
                 expected.add(intent.pk)

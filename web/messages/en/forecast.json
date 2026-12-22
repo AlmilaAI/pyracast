@@ -1,5 +1,7 @@
 {
     "Forecast": {
+        "zeroPriceTomorrow": "The price is zero tomorrow at {hours}. {energy} is expected in these hours.",
+        "enterStopHours": "Enter stop hours",
         "electrical_generation": "Production forecast",
         "calculated_afterwards": "Calculated afterwards",
         "dayTomorrow": "Tomorrow, {day}",

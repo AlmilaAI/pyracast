@@ -471,6 +471,7 @@
         "editPlan": "Planlı kesintiyi düzenle",
         "plannedReason": "Neden",
         "addPeriod": "Başka saat ekle",
+        "proposeSeparately": "Bir öneri tek aralık içerir. Şu saatleri ayrı önerin: {hours}.",
         "removePeriod": "Kaldır",
         "startLine": "Başlangıç: {time}",
         "planEndPassed": "Bu bitiş saati geçti. Daha sonraki bir bitiş saati seçin.",

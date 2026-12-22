@@ -3,6 +3,7 @@ import { useTranslations } from "next-intl";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Forecast, PlantScope } from "@/lib/api";
 import { LossQuestions } from "../loss-questions";
+import { ZeroPriceLine } from "../zero-price-line";
 import type { ReturnOutcome } from "../outage/loss-placement";
 import { cadence, useApiList, type Loaded } from "@/lib/api/query";
 import type { PlantAddress } from "@/lib/routes";
@@ -275,6 +276,13 @@ function ForecastWithLosses({
                 ask && (
                     <>
                         <StopNotice scope={scope} timezone={timezone} />
+                        {losses.data?.zero_price_hours && (
+                            <ZeroPriceLine
+                                zeroPrice={losses.data.zero_price_hours}
+                                scope={scope}
+                                timezone={timezone}
+                            />
+                        )}
                         <LossQuestions
                             surface="forecast"
                             resource={losses}

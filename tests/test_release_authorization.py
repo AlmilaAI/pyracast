@@ -2081,11 +2081,11 @@ ATTACKS = {
     "a re-run": (queued_pull(pull_run(run_attempt=2)), f"{RUN} was run again"),
     "jobs that ended after the group started": (
         queued_pull(pull_run(jobs=[*pull_jobs()[1:], pull_jobs()[0] | {"completed_at": LATER}])),
-        f"{RUN} was not complete when the merge queue run started",
+        f"{RUN} was not complete when the run that reuses it started",
     ),
     "a run older than 12 hours": (
         queued_pull(pull_run(created_at="2026-11-20T16:29:59Z")),
-        f"{RUN} was created more than 12 hours before the merge queue run",
+        f"{RUN} was created more than 12 hours before the run that reuses it",
     ),
     "another tree": (
         queued_pull(pull_run(artifacts=tree_marker(name=f"ci-tree-{OTHER}"))),
@@ -2226,6 +2226,300 @@ def test_a_group_runs_in_full_after_any_doubt_about_its_pull_request_run(
     with pytest.raises(UnprovenError) as refused:
         prove_group(repository, facts, head)
     assert reason in str(refused.value)
+
+
+REPEAT = 5101
+REPEAT_CREATED = "2026-11-21T04:22:00Z"
+REPEAT_ENDED = "2026-11-21T04:26:00Z"
+REPEATED = f"CI run {REPEAT} of pull request #{PULL_REQUEST}"
+UNNAMED = "names no single run it reused"
+REPEAT_SKIPPED = (
+    *REUSED_SUITES,
+    IMAGE_JOB,
+    "Build image (${{ matrix.image }})",
+    "Image checks (${{ matrix.check }})",
+    SHIPPED_SKIPPED,
+)
+
+
+def repeat_artifact(artifact: int, name: str, **changes: Any) -> dict[str, Any]:
+    return pull_artifact(artifact, name, created_at=REPEAT_CREATED) | changes
+
+
+def repeat_run(
+    *records: dict[str, Any],
+    tree: str = TREE,
+    conclusions: dict[str, str] | None = None,
+    **run: Any,
+) -> dict[str, Any]:
+    names = (
+        dict.fromkeys((TREE_CHECK, MERGE_PROOF, SONAR, "CI result"), "success")
+        | dict.fromkeys((*REPEAT_SKIPPED, TREE_STOP), "skipped")
+        | (conclusions or {})
+    )
+    jobs = [
+        queue_job(name, conclusion, started_at=REPEAT_CREATED, completed_at=REPEAT_ENDED)
+        for name, conclusion in names.items()
+    ]
+    artifacts = [
+        repeat_artifact(71, f"ci-tree-{tree}"),
+        *(records or (repeat_artifact(72, "reused-run-5001"),)),
+    ]
+    return pull_run(REPEAT, jobs, artifacts, **{"created_at": REPEAT_CREATED} | run)
+
+
+def with_repeat(pull: dict[str, Any], repeat: dict[str, Any] | None = None) -> dict[str, Any]:
+    return pull | {"runs": [repeat or repeat_run(), *pull["runs"]]}
+
+
+# The full run of a repeated tree tested an older head, and no run is younger than its own jobs.
+OF_THE_FULL_RUN = {
+    name: attack
+    for name, attack in ATTACKS.items()
+    if name not in {"an older head", "a run created after the group"}
+}
+
+
+@pytest.mark.parametrize("merged", [False, True], ids=["queued", "landed"])
+def test_a_proof_follows_a_repeated_tree_to_its_full_run(merged: bool) -> None:
+    pulls: list[int] = [] if merged else [PULL_REQUEST]
+    full = pull_run(
+        head_sha=OTHER,
+        pulls=pulls,
+        artifacts=[artifact | {"head_sha": OTHER} for artifact in pull_run()["artifacts"]],
+    )
+    pull = with_repeat(queued_pull(full, merged=merged), repeat_run(pulls=pulls))
+    facts = queue_facts(runs=[reusing_queue_run(pull)])
+
+    proof = merge_proof(facts, PRODUCT_PATHS, MAIN, TREE)
+
+    assert proof == Proof(6001, 5001)
+    reports = release_authorization.coverage_artifacts(
+        release_authorization.covering_run(facts, proof)
+    )
+    assert reports == (52, 53)
+    released = decide(proven_run(proof=facts) | {"tree": TREE})
+    assert isinstance(released, Authorized)
+    assert (released.ci_run_id, released.artifact_id) == (6001, 61)
+
+
+@pytest.mark.parametrize(("pull", "reason"), OF_THE_FULL_RUN.values(), ids=OF_THE_FULL_RUN.keys())
+def test_a_repeated_tree_is_no_proof_after_any_doubt_about_its_full_run(
+    pull: dict[str, Any], reason: str
+) -> None:
+    facts = queue_facts(runs=[reusing_queue_run(with_repeat(pull))])
+
+    with pytest.raises(UnprovenError) as refused:
+        merge_proof(facts, PRODUCT_PATHS, MAIN, TREE)
+    assert reason in str(refused.value) or (reason == UNTESTED and UNNAMED in str(refused.value))
+
+
+REPEAT_FAILED = f"{REPEATED} did not pass every job"
+RECORD_FORGERIES: dict[str, dict[str, Any]] = {
+    "expired": {"expired": True},
+    "of another head": {"head_sha": OTHER},
+    "uploaded after the first job": {"created_at": "2026-11-21T04:26:01Z"},
+}
+REPEAT_ATTACKS = {
+    "failed": (repeat_run(conclusion="failure"), REPEAT_FAILED),
+    "still at work": (repeat_run(status="in_progress", conclusion=None), REPEAT_FAILED),
+    "run again": (repeat_run(run_attempt=2), f"{REPEATED} was run again"),
+    "of another pull request": (repeat_run(pulls=[83]), "belongs to other pull requests"),
+    "without Sonar": (repeat_run(conclusions={SONAR: "skipped"}), REPEAT_FAILED),
+    "without its tree check": (repeat_run(conclusions={TREE_CHECK: "skipped"}), REPEAT_FAILED),
+    "with a failed job": (repeat_run(conclusions={"Static checks": "failure"}), REPEAT_FAILED),
+    "on another tree": (repeat_run(tree=OTHER), f"{REPEATED} tested another tree"),
+    "of another branch": (repeat_run(head_branch="pr/other"), UNNAMED),
+    "started before the full run ended": (
+        repeat_run(created_at="2026-11-21T04:19:59Z"),
+        f"{RUN} was not complete",
+    ),
+    "naming no run": (repeat_run(repeat_artifact(72, "coverage")), REPEAT_FAILED),
+    "naming itself": (repeat_run(repeat_artifact(72, f"reused-run-{REPEAT}")), REPEAT_FAILED),
+    "naming a run nobody read": (repeat_run(repeat_artifact(72, "reused-run-4001")), UNNAMED),
+    "naming two runs": (
+        repeat_run(repeat_artifact(72, "reused-run-5001"), repeat_artifact(73, "reused-run-4001")),
+        UNNAMED,
+    ),
+    "whose first job was skipped": (
+        repeat_run(conclusions={MERGE_PROOF: "skipped"}),
+        f"Expected one live reused-run-5001 artifact from {MERGE_PROOF}",
+    ),
+    **{
+        f"whose record is {name}": (
+            repeat_run(repeat_artifact(72, "reused-run-5001", **change)),
+            f"Expected one live reused-run-5001 artifact from {MERGE_PROOF}",
+        )
+        for name, change in RECORD_FORGERIES.items()
+    },
+}
+
+
+@pytest.mark.parametrize(("repeat", "reason"), REPEAT_ATTACKS.values(), ids=REPEAT_ATTACKS.keys())
+def test_a_doubtful_run_of_a_repeated_tree_is_no_proof(repeat: dict[str, Any], reason: str) -> None:
+    facts = queue_facts(runs=[reusing_queue_run(with_repeat(queued_pull(), repeat))])
+
+    with pytest.raises(UnprovenError) as refused:
+        merge_proof(facts, PRODUCT_PATHS, MAIN, TREE)
+    assert reason in str(refused.value)
+
+
+def test_a_run_that_reused_a_repeated_tree_is_never_the_full_run() -> None:
+    third = repeat_run(
+        repeat_artifact(72, f"reused-run-{REPEAT}"), created_at="2026-11-21T04:27:00Z", id=5102
+    )
+    pull = with_repeat(with_repeat(queued_pull()), third)
+
+    with pytest.raises(UnprovenError, match=REPEAT_FAILED):
+        merge_proof(queue_facts(runs=[reusing_queue_run(pull)]), PRODUCT_PATHS, MAIN, TREE)
+
+
+HEAD_RUN = 5201
+RUNNING_HEAD: dict[str, Any] = {
+    "created_at": QUEUE_RUN_CREATED,
+    "status": "in_progress",
+    "conclusion": None,
+}
+
+
+def head_facts(pull: dict[str, Any], **run: Any) -> dict[str, Any]:
+    head = pull_run(
+        HEAD_RUN,
+        jobs=[],
+        artifacts=[],
+        **RUNNING_HEAD | run,
+    )
+    return queue_facts(runs=[head | {"pull_request": pull}], landings=[], main_runs=[])
+
+
+@pytest.fixture
+def merge_of_the_head(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setattr(release_authorization, "commit_tree", lambda _root, _sha: TREE)
+    return tmp_path
+
+
+def prove_head(root: Path, facts: object) -> Reuse:
+    return release_authorization.prove_head(root, facts, MAIN, str(HEAD_RUN))
+
+
+@pytest.mark.parametrize(
+    "pull",
+    [queued_pull(), with_repeat(queued_pull())],
+    ids=["the full run", "a run that reused it"],
+)
+def test_a_new_head_with_a_proven_tree_reuses_the_full_run(
+    merge_of_the_head: Path, pull: dict[str, Any]
+) -> None:
+    running = pull_run(HEAD_RUN, created_at=QUEUE_RUN_CREATED, status="in_progress")
+    pull["runs"].append(running)
+
+    assert prove_head(merge_of_the_head, head_facts(pull)) == Reuse(PULL_REQUEST, 5001, 52, 53)
+
+
+def test_a_run_the_next_push_cancelled_says_nothing_about_its_tree(
+    merge_of_the_head: Path,
+) -> None:
+    stopped = {"Static checks": "cancelled", "CI result": "failure"}
+    cancelled = pull_run(5002, jobs=pull_jobs(**stopped), conclusion="cancelled")
+    pull = queued_pull(pull_run(), cancelled)
+
+    assert prove_head(merge_of_the_head, head_facts(pull)).run == 5001
+
+    cancelled["jobs"] = pull_jobs(**stopped | {"Dependency audit": "failure"})
+    with pytest.raises(UnprovenError, match=r"CI run 5002 .* did not pass every job"):
+        prove_head(merge_of_the_head, head_facts(pull))
+
+
+NO_EARLIER_RUN = f"No earlier CI run of pull request #{PULL_REQUEST} tested this tree"
+OF_AN_EARLIER_RUN = {name: attack for name, attack in ATTACKS.items() if name != "an older head"}
+
+
+@pytest.mark.parametrize(
+    ("pull", "reason"), OF_AN_EARLIER_RUN.values(), ids=OF_AN_EARLIER_RUN.keys()
+)
+def test_a_new_head_runs_in_full_after_any_doubt_about_the_earlier_run(
+    merge_of_the_head: Path, pull: dict[str, Any], reason: str
+) -> None:
+    with pytest.raises(UnprovenError) as refused:
+        prove_head(merge_of_the_head, head_facts(pull))
+    assert reason in str(refused.value) or str(refused.value).startswith("No earlier CI run of")
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"id": HEAD_RUN + 1}, "is not a pull request run of this repository"),
+        ({"head_repository": FORK}, "is not a pull request run of this repository"),
+        ({"event": "push"}, "is not a pull request run of this repository"),
+        ({"run_attempt": 2}, f"Run {HEAD_RUN} was run again"),
+    ],
+    ids=["another run", "a fork", "another event", "a re-run"],
+)
+def test_only_the_first_attempt_of_a_pull_request_run_of_this_repository_reuses_a_run(
+    merge_of_the_head: Path, change: dict[str, Any], reason: str
+) -> None:
+    with pytest.raises(UnprovenError, match=reason):
+        prove_head(merge_of_the_head, head_facts(queued_pull(), **change))
+
+
+@pytest.mark.parametrize("position", [1, 2], ids=["Python", "web"])
+def test_a_new_head_without_live_coverage_for_sonar_runs_in_full(
+    merge_of_the_head: Path, position: int
+) -> None:
+    pull = queued_pull()
+    pull["runs"][0]["artifacts"][position]["expired"] = True
+
+    with pytest.raises(UnprovenError, match="Expected one live"):
+        prove_head(merge_of_the_head, head_facts(pull))
+
+
+@pytest.mark.parametrize(
+    ("facts", "reason"),
+    [
+        ({"error": "Server Error"}, "unavailable: Server Error"),
+        (None, "unavailable"),
+        (head_facts(queued_pull()) | {"sha": OTHER}, "facts name"),
+        (head_facts({}), "malformed"),
+        (head_facts(queued_pull() | {"runs": None}), "malformed"),
+        (head_facts(queued_pull() | {"runs": []}), NO_EARLIER_RUN),
+    ],
+    ids=["lookup failed", "no facts", "another commit", "no pull request", "no runs", "no marker"],
+)
+def test_a_new_head_runs_in_full_when_its_facts_are_unreadable(
+    merge_of_the_head: Path, facts: object, reason: str
+) -> None:
+    with pytest.raises(UnprovenError, match=reason):
+        prove_head(merge_of_the_head, facts)
+
+
+def test_the_first_job_of_a_pull_request_compares_the_tree_git_reads(
+    tmp_path: Path, repository: Path
+) -> None:
+    head = commit(repository, "deploy/x.sh")
+    tree = git(repository, "rev-parse", "HEAD^{tree}")
+    earlier = pull_run(artifacts=tree_marker(name=f"ci-tree-{tree}"))
+    event = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_RUN_ID": str(HEAD_RUN)}
+
+    def first_job(sha: str) -> tuple[int, dict[str, str], str]:
+        proof = write_proof(tmp_path, head_facts(queued_pull(earlier)) | {"sha": sha})
+        return run_command(tmp_path, "prove", str(proof), root=repository, sha=sha, event=event)
+
+    status, outputs, summary = first_job(head)
+    assert (status, outputs) == (
+        0,
+        {"proven": "true", "run": "5001", "coverage": "52", "web-coverage": "53"},
+    )
+    assert summary == (
+        "CI run 5001 of pull request #82 passed its jobs on this tree. "
+        "This run only checks the tree and runs Sonar.\n"
+    )
+    (tmp_path / "output").unlink()
+
+    status, outputs, summary = first_job(commit(repository, "src/b.py"))
+    assert (status, outputs) == (0, {"proven": "false"})
+    assert summary.endswith(
+        "Every job runs: CI run 5001 of pull request #82 tested another tree.\n"
+    )
 
 
 def test_a_group_of_several_pull_requests_whose_tree_nobody_tested_runs_in_full(

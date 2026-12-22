@@ -28,6 +28,7 @@ from pyracast.notifications.formats import assumed_day, update_moment_text
 from pyracast.notifications.links import outages_url, plant_url
 from pyracast.notifications.mail import message_payload, render_message
 from pyracast.notifications.models import (
+    ForecastUpdateGate,
     NotificationDelivery,
     NotificationDeliveryStatus,
     PreparedMessageFormat,
@@ -54,6 +55,7 @@ from pyracast.notifications.report_data import (
     serialize_open_loss_prompt,
 )
 from pyracast.notifications.send_window import may_wait, next_check, overdue
+from pyracast.notifications.zero_price_question import question_for_update
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.intervals import (
@@ -463,6 +465,8 @@ def compose(
             raise FigureChangedError
         if latest_day is not None:
             context["latest_usable_production_day"] = latest_day
+    if plant is not None and (question := question_for_update(delivery, plant, now)):
+        context["zero_price_hours"] = question.as_dict()
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     return PreparedForecast(
         issue=issue,
@@ -478,6 +482,20 @@ def compose(
         kind=kind,
         context=context,
     )
+
+
+def _message_matches_live(
+    delivery: NotificationDelivery, plant: Plant | None, now: datetime
+) -> bool:
+    return delivery_matches_live(delivery, plant, now) and _question_holds(delivery, plant, now)
+
+
+def _question_holds(delivery: NotificationDelivery, plant: Plant | None, now: datetime) -> bool:
+    if plant is None or delivery.gate != ForecastUpdateGate.PLAN:
+        return True
+    frozen = cast(Mapping[str, Any], delivery.prepared_message or {}).get("report_context") or {}
+    question = question_for_update(delivery, plant, now)
+    return frozen.get("zero_price_hours") == (question and question.as_dict())
 
 
 def freeze_outdated(delivery: NotificationDelivery, now: datetime) -> bool:
@@ -637,7 +655,7 @@ def prepare_delivery(delivery: NotificationDelivery, now: datetime) -> None:
         _freeze(delivery, compose(delivery, now), now)
     elif delivery.prepared_message.get("format") != PreparedMessageFormat.PLAIN:
         plant = report_plant(delivery)
-        if delivery_matches_live(delivery, plant, now):
+        if _message_matches_live(delivery, plant, now):
             _refresh_open_losses(delivery, delivery.prepared_message, now)
         else:
             resolution_minutes = _frozen_resolution_minutes(delivery.prepared_message)
@@ -653,7 +671,7 @@ def revalidate_before_transmit(delivery: NotificationDelivery, now: datetime) ->
     if not is_proven_unsent(delivery):
         return False
     plant = report_plant(delivery)
-    if delivery_matches_live(delivery, plant, now):
+    if _message_matches_live(delivery, plant, now):
         return False
     delivery.refresh_from_db(fields=("prepared_message",))
     if (
