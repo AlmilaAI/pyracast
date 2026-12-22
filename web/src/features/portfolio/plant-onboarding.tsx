@@ -331,7 +331,7 @@ export function PlantOnboarding({
 
     const draftCopy = useDraftCopy(draft, {
         restored: initialDraft,
-        active: entered && status.kind !== "saved",
+        active: entered && status.kind !== "saving" && status.kind !== "saved",
         scope: draftScope,
         sessionTag,
         policy: draftPolicy,

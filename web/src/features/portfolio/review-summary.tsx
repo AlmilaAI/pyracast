@@ -167,7 +167,7 @@ type OpenEditor = (
     | { kind: "tilt"; position: number; text: string }
     | { kind: "direction"; position: number; word: CompassWord }
     | { kind: "share"; firstPercent: string }
-) & { edited?: true; error?: string };
+) & { edited?: true; error?: string; refusals?: number };
 
 type InlineEditor = { kind: "none" } | OpenEditor;
 
@@ -277,6 +277,7 @@ export function ReviewSummary({
         editor.kind === "tilt" || editor.kind === "direction"
             ? editor.position
             : null;
+    const refusals = editor.kind === "none" ? undefined : editor.refusals;
     useEffect(() => {
         if (editor.kind === "tilt") tiltInputRef.current?.focus();
         else if (editor.kind === "direction")
@@ -285,7 +286,7 @@ export function ReviewSummary({
         else if (focusRow) {
             changeButtonRefs.current.get(focusRow.key)?.focus();
         }
-    }, [editor.kind, editorPosition, focusRow]);
+    }, [editor.kind, editorPosition, refusals, focusRow]);
 
     const mountTitle = (card: DraftAnswers["mount_card"]): string =>
         card ? t(`mountCard.${card}`) : "";
@@ -324,7 +325,11 @@ export function ReviewSummary({
         if (editor.kind === "none") return overrides;
         const edited = editedOverrides(editor, overrides);
         if (typeof edited === "string") {
-            setEditor({ ...editor, error: t(edited) });
+            setEditor({
+                ...editor,
+                error: t(edited),
+                refusals: (editor.refusals ?? 0) + 1,
+            });
             return null;
         }
         const rowKey = editorRow(editor);
@@ -334,27 +339,23 @@ export function ReviewSummary({
         return edited;
     }
 
-    useImperativeHandle(ref, () => ({
-        saveOpenEditor() {
-            const saved = saveOpenEditor();
-            if (!saved)
-                (tiltInputRef.current ?? shareInputRef.current)?.focus();
-            return saved;
-        },
-    }));
+    useImperativeHandle(ref, () => ({ saveOpenEditor }));
 
-    function openEditor(next: OpenEditor) {
+    function openEditor(next: OpenEditor): boolean {
         const edited = editor.kind !== "none" && editor.edited;
-        if (!edited || saveOpenEditor()) setEditor(next);
+        if (edited && !saveOpenEditor()) return false;
+        setEditor(next);
+        return true;
     }
 
     const openDirectionFromNotice = (array: PreviewArray) => {
         const pendingAz = pendingOverrideFor(array.position)?.azimuth;
-        openEditor({
+        const opened = openEditor({
             kind: "direction",
             position: array.position,
             word: azimuthToCompassWord(pendingAz ?? array.azimuth),
         });
+        if (!opened) return;
         directionRowRef.current?.scrollIntoView({
             behavior: "smooth",
             block: "center",

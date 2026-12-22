@@ -4111,7 +4111,12 @@ test("a typed tilt stays when another answer is opened and when sending fails", 
         .getByRole("button", { name: /Change.*tilt/i })
         .first()
         .click();
-    await page.locator('input[name="override_tilt"]').fill("18");
+    const tilt = page.locator('input[name="override_tilt"]');
+    await tilt.fill("95");
+    await page.getByRole("button", { name: /Change.*share/i }).click();
+    await expect(tilt).toBeFocused();
+    await expect(tilt).toHaveValue("95");
+    await tilt.fill("18");
     await page.getByRole("button", { name: /Change.*share/i }).click();
     await expect(page.locator('input[name="override_share"]')).toBeFocused();
     const review = page.locator(".onboarding");
@@ -4190,11 +4195,45 @@ test("sending one plant keeps the plant being registered in another tab", async 
     await expect.poll(() => asksBeforeLeaving(page)).toBe(true);
     expect(await asksBeforeLeaving(other)).toBe(false);
 
+    await page.getByRole("button", { name: /Change.*tilt/i }).click();
+    await page.locator('input[name="override_tilt"]').fill("18");
     await send.click();
     await expect(send).toHaveCount(0);
 
     await other.reload();
     await expect(
         other.getByText("You started adding a plant: Plant B."),
+    ).toBeVisible();
+});
+
+test("discarding a draft another tab replaced keeps the newer one", async ({
+    page,
+    context,
+}) => {
+    const other = await context.newPage();
+    for (const tab of [page, other]) await setupRegistrationMock(tab);
+    const type = async (name: string) => {
+        await other.getByLabel("Latitude (°)").fill("38.5");
+        await other.getByLabel("Longitude (°)").fill("32.5");
+        await other.getByLabel("Plant name", { exact: true }).fill(name);
+    };
+    await other.goto("/app/w/1/");
+    await other.getByRole("button", { name: "Add plant" }).click();
+    await type("Plant A");
+
+    await page.goto("/app/w/1/");
+    await expect(
+        page.getByText("You started adding a plant: Plant A."),
+    ).toBeVisible();
+    await type("Plant B");
+    await page.getByRole("button", { name: "Discard" }).click();
+    await expect(
+        page.getByText("You started adding a plant: Plant B."),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Discard" }).click();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(
+        page.getByText("You started adding a plant: Plant B."),
     ).toBeVisible();
 });
