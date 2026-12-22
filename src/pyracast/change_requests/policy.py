@@ -89,8 +89,12 @@ def can_withdraw(request: ChangeRequest, authority: Authority) -> bool:
     return is_author(request, authority) and request.status == ChangeRequestStatus.PENDING
 
 
+def pending_on(plant_id: int) -> QuerySet[ChangeRequest]:
+    return ChangeRequest.objects.filter(PENDING, plant_id=plant_id)
+
+
 def own_pending(authority: Authority, plant_id: int) -> QuerySet[ChangeRequest]:
-    return ChangeRequest.objects.filter(authored_by(authority), PENDING, plant_id=plant_id)
+    return pending_on(plant_id).filter(authored_by(authority))
 
 
 def pending_limit_reached(authority: Authority, plant: Plant) -> bool:

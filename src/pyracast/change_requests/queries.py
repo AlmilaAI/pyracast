@@ -29,6 +29,7 @@ from pyracast.change_requests.policy import (
     is_unread,
     outage_proposal_refusal,
     own_pending,
+    pending_on,
     request_for,
     visible_requests,
 )
@@ -61,8 +62,7 @@ def inbox(
 
 def price_stop_proposed(plant_id: int, start: datetime, end: datetime) -> bool:
     return IncidentChange.objects.filter(
-        request__plant_id=plant_id,
-        request__status=ChangeRequestStatus.PENDING,
+        request__in=pending_on(plant_id),
         action__in=INCIDENT_EDITS,
         kind=IncidentKind.PRICE,
         effect=OutageEffect.PLANT_STOPPED,
