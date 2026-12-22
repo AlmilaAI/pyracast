@@ -325,7 +325,7 @@
         "stopQuestion": "Yükleme durdurulsun mu?",
         "stopEffect": "Kaydedilen günler kalır.",
         "samples": "Örnekler: dosyadaki → kaydedilecek",
-        "no_times": "Bu dosyada tarih ve saat bulunamadı. Üretim dosyanızı seçtiğinizden emin olun."
+        "no_times": "Bu dosyada tarih ve saat okunamadı. Üretim dosyanızı seçtiğinizden emin olun; tarih ve saat aynı sütunda, 31.12.2026 13:00 biçiminde olmalı."
     },
     "DataSource": {
         "forecast_time": "Tahmin saati",

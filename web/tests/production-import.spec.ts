@@ -1171,7 +1171,7 @@ test("upload validation, conflict reporting and terminal import statuses render 
         "Upload cancelled.",
         "the file has no light or panel temperature readings.",
         "3 May 2026 and 1 more day. Put the whole day on one interval",
-        "No dates and times were found in this file. Make sure you chose your production file.",
+        "No date and time could be read in this file.",
     ];
     const statusLine = panel.locator("#import-status");
     for (const expected of expectedTexts) {

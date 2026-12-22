@@ -325,7 +325,7 @@
         "stopQuestion": "Stop the upload?",
         "stopEffect": "Days already saved stay.",
         "samples": "Examples: in the file → to be saved",
-        "no_times": "No dates and times were found in this file. Make sure you chose your production file."
+        "no_times": "No date and time could be read in this file. Make sure you chose your production file, with date and time in one column, as 31.12.2026 13:00."
     },
     "DataSource": {
         "forecast_time": "Forecast time",
