@@ -114,6 +114,7 @@ def close_update(row: NotificationDelivery) -> None:
 
 def defer_before_marker(row: NotificationDelivery, available_at: datetime) -> None:
     release(row)
+    row.interrupted_attempts = 0
     row.available_at = available_at
     row.status = Status.FAILED if delivery_closed(row, available_at) else Status.RETRY
     row.save()

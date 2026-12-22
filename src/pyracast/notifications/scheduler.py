@@ -204,11 +204,16 @@ def _reopen(delivery: NotificationDelivery, now: datetime) -> int | None:
         return None
     with transaction.atomic():
         Tenant.objects.select_for_update().get(pk=schedule.region.tenant_id)
-        Region.objects.select_for_update().filter(pk=schedule.region_id).first()
+        region = Region.objects.select_for_update().filter(pk=schedule.region_id).first()
+        current = ReminderSchedule.objects.filter(pk=schedule.pk, enabled=True).first()
         if (
-            not revision_can_notify(schedule.region_id, delivery.region_revision)
-            or not ReminderSchedule.objects.filter(pk=schedule.pk, enabled=True).exists()
+            region is None
+            or current is None
+            or region.approved_revision != delivery.region_revision
         ):
+            return None
+        current.region = region
+        if delivery.scheduled_for not in due_slots(current, now):
             return None
         reopened = NotificationDelivery.objects.filter(
             SKIPPED_AS_PROVISIONAL, pk=delivery.pk

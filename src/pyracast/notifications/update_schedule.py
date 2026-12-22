@@ -225,13 +225,15 @@ def enqueue_updates(
     if candidates and active_windows:
         query |= (
             approved_at_current_revision("schedule__region__")
-            & (Q(method_issue__target_date=day) | Q(method_issue__isnull=True))
+            & (
+                Q(target_date=day)
+                | Q(gate="", scheduled_for__gte=now - timedelta(days=2))
+                & (Q(method_issue__target_date=day) | Q(method_issue__isnull=True))
+            )
             & Q(
                 MAY_HAVE_ARRIVED,
                 schedule_id__in=candidates,
-                gate="",
                 snapshot_id__isnull=True,
-                scheduled_for__gte=now - timedelta(days=2),
                 region_revision=F("schedule__region__approved_revision"),
                 schedule__region_id__in=Plant.objects.active().values("region_id"),
             )
@@ -253,8 +255,8 @@ def enqueue_updates(
         )
         .order_by("pk")
     )
-    _close_expired_rows([row for row in rows if row.gate], now)
-    eligible_ids = {row.schedule_id for row in rows if not row.gate}
+    _close_expired_rows([row for row in rows if row.status in WAITING], now)
+    eligible_ids = {row.schedule_id for row in rows if row.status not in WAITING}
     if not eligible_ids:
         return []
     eligible = [candidates[pk] for pk in sorted(eligible_ids)]

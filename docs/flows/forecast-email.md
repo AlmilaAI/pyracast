@@ -22,8 +22,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, the regular email
   is skipped as `provisional_forecast`; the same one leaves if tomorrow settles by 15:25.
 - An email proven unsent is tried again, at most ten minutes apart, until its window closes, also when the
-  sender account is refused. A refused message ends it, and so does a worker that dies from the eighth try
-  on. An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
+  sender account is refused. A refused message ends it, and so do eight workers in a row that die on it.
+  An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
 - An email that arrives late says when it was due. Slots from before a database restore
   ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.
 

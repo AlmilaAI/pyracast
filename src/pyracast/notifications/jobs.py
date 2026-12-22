@@ -154,10 +154,11 @@ def _recover_interrupted(delivery: NotificationDelivery, now: datetime) -> None:
             NotificationDeliveryError.INTERRUPTED_SEND,
         )
     else:
-        # A mail whose preparation kills its worker must not go on doing so until the window closes.
+        # A mail that kills every worker must not go on doing so until the window closes.
+        delivery.interrupted_attempts += 1
         delivery.status = (
             NotificationDeliveryStatus.FAILED
-            if MAIL.exhausted(delivery.attempts) or delivery_closed(delivery, now)
+            if MAIL.exhausted(delivery.interrupted_attempts) or delivery_closed(delivery, now)
             else NotificationDeliveryStatus.RETRY
         )
         delivery.last_error = NotificationDeliveryError.INTERRUPTED_CONNECTION
@@ -610,6 +611,7 @@ def _record_outcome(
             status = NotificationDeliveryStatus.FAILED
         delivery.status, delivery.last_error = status, error_code
         delivery.available_at = available_at
+        delivery.interrupted_attempts = 0
         delivery.sent_at = timezone.now() if status == NotificationDeliveryStatus.SENT else None
         if delivery.is_update and status == NotificationDeliveryStatus.RETRY:
             delivery.transmit_started_at = None

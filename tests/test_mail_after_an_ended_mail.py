@@ -34,7 +34,7 @@ from pyracast.notifications.update_delivery import assess_delivery
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
 from pyracast.orchestration import restore_hold
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.models import ForecastUpdateState, MethodIssue
+from pyracast.plants.models import ForecastUpdateState, MethodIssue, Plant
 from tests.support.forecast_replay import (
     DAY,
     HOUR,
@@ -170,6 +170,27 @@ def test_each_change_of_the_outage_records_is_mailed_once(morning: Morning) -> N
     assert rows() == [("", "sent", ""), *[("sale", "sent", "")] * 2, *[("plan", "sent", "")] * 2]
 
 
+@pytest.mark.parametrize("cause", ["panels_out", "weather"])
+def test_a_partial_loss_after_an_update_is_mailed_before_the_same_gate(
+    morning: Morning, cause: str
+) -> None:
+    m = morning
+    m.publish(SLOT - HOUR)
+    m.sent()
+    row = m.publish(at("13:00"), 45)
+    assert day(m, "13:00", "13:15") == ["13:15"]
+    loss = (m.outage(at("13:40"), effect="reduced_capacity"),) if cause == "panels_out" else ()
+    lowered_version(row, at("13:45"), 3, outages=loss)
+    Plant.objects.update(forecast_updates_dirty_since=None)
+
+    left = day(m, "13:45", "15:29")
+
+    assert len(left) == (1 if cause == "panels_out" else 0)
+    if left:
+        assert "replaces the 13:15 email." in str(mail.outbox[-1].body)
+        assert "65.61 MWh" in str(mail.outbox[-1].body)
+
+
 def test_a_stop_undone_before_its_further_update_leaves_sends_nothing(morning: Morning) -> None:
     m = morning
     m.publish(SLOT - HOUR)
@@ -275,6 +296,85 @@ def test_a_late_refusal_never_sends_what_a_later_update_replaces(
     left = cycles(m.at, recorded, SALE, 5 * MINUTE)
     assert len(left) == (0 if followed == "sent" else 1)
     assert (" 0.00 MWh" in str(OpeningBackend.sent[-1].body)) is (followed != "not")
+
+
+def test_a_stop_is_mailed_after_an_update_whose_morning_mail_was_refused_late(
+    transport: Morning,
+) -> None:
+    m = transport
+    m.publish(SLOT - HOUR)
+    row = m.regular()
+    claim = jobs._claim(row.pk, Clock(SLOT))
+    assert claim is not None
+    message = jobs._prepare(claim, Clock(SLOT))
+    assert message is not None
+    assert jobs._mark_transmit(row.pk, claim.token, SLOT, message, {}, None)
+    late = SLOT + jobs.LEASE_DURATION + SECOND
+    assert not process_notification(row.pk, late)
+    m.publish(at("10:00"), 45)
+    assert day(m, "10:00", "10:15") == ["10:15"]
+    jobs._record_outcome(
+        row.pk,
+        claim.token,
+        NotificationDeliveryStatus.FAILED,
+        MailFailure.REJECTED,
+        at("10:20"),
+    )
+    m.outage(at("13:00"))
+
+    assert day(m, "13:00", "15:29") == ["13:30"]
+
+    assert rows()[0] == ("", "failed", "mail_rejected")
+    assert "replaces the 10:15 email." in str(OpeningBackend.sent[-1].body)
+
+
+def test_an_update_no_longer_needed_after_eight_refusals_raises_no_alarm(
+    transport: Morning,
+) -> None:
+    m = transport
+    row = m.change()
+    Delivery.objects.filter(pk=row.pk).update(attempts=8)
+    m.publish(DUE - MINUTE, 50)
+
+    assert cycles(m.at, DUE, DUE) == []
+
+    row.refresh_from_db()
+    assert row.update_decision_reason == "no_longer_material"
+    Delivery.objects.filter(pk=row.pk).update(status="retry")
+    assert delivery_health(DUE).counts["failed_notifications"] == 0
+
+
+def test_a_worker_that_dies_after_seven_refusals_leaves_the_mail_to_the_next(
+    transport: Morning,
+) -> None:
+    m = transport
+    m.publish(SLOT - HOUR)
+    row = m.regular()
+
+    def refuse() -> None:
+        raise NotSentError
+
+    def die() -> None:
+        raise _WorkerDiedError
+
+    OpeningBackend.action = refuse
+    for _ in range(7):
+        assert not process_notification(row.pk, row.available_at)
+        row.refresh_from_db()
+    assert (row.status, row.attempts) == ("retry", 7)
+    OpeningBackend.action = die
+    with pytest.raises(_WorkerDiedError):
+        process_notification(row.pk, row.available_at)
+    OpeningBackend.action = None
+    ended = row.available_at + jobs.LEASE_DURATION + SECOND
+    assert not process_notification(row.pk, ended)
+    row.refresh_from_db()
+    assert (row.status, row.attempts, row.interrupted_attempts) == ("retry", 8, 1)
+
+    assert process_notification(row.pk, ended)
+
+    row.refresh_from_db()
+    assert (row.status, row.interrupted_attempts) == ("sent", 0)
 
 
 @pytest.mark.parametrize("trouble", ["short_refusal", "revoked", "long_refusal"])
@@ -463,13 +563,16 @@ def test_a_change_refused_while_it_is_assessed_opens_no_second_update(transport:
     assert rows() == [("", "sent", ""), ("sale", "failed", "mail_rejected")]
 
 
-def test_a_skipped_mail_stays_skipped_when_email_is_turned_off_meanwhile(morning: Morning) -> None:
+@pytest.mark.parametrize("change", [{"enabled": False}, {"effective_from": SLOT + MINUTE}])
+def test_a_skipped_mail_stays_skipped_when_email_is_turned_off_meanwhile(
+    morning: Morning, change: dict[str, object]
+) -> None:
     m = morning
     row = _skipped_as_provisional(m)
     _settle(row, at("09:50"))
 
     def turned_off_meanwhile(*_: object) -> bool:
-        ReminderSchedule.objects.update(enabled=False)
+        ReminderSchedule.objects.update(**change)
         return False
 
     m.patch.setattr(scheduler, "tomorrow_provisional", turned_off_meanwhile)

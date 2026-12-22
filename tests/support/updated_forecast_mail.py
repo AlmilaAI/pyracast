@@ -3,11 +3,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 import pytest
+from django.db.models import F
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
-from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.jobs import process_notification
@@ -251,7 +252,13 @@ def morning(monkeypatch: pytest.MonkeyPatch) -> Morning:
     return mail_plant(monkeypatch)
 
 
-def lowered_version(row: MethodIssue, at: datetime, number: int = 1) -> MethodIssueVersion:
+def lowered_version(
+    row: MethodIssue,
+    at: datetime,
+    number: int = 1,
+    *,
+    outages: tuple[PlantIncident, ...] = (),
+) -> MethodIssueVersion:
     assert row.payloads
     payloads = deepcopy(row.payloads)
     for payload in payloads.values():
@@ -266,7 +273,11 @@ def lowered_version(row: MethodIssue, at: datetime, number: int = 1) -> MethodIs
         version_number=number,
         call_fingerprint=f"{number:064x}",
         day_fingerprint=f"{number + 100:064x}",
-        incident_revision_ids=[],
+        incident_revision_ids=list(
+            IncidentRevision.objects.filter(incident__in=outages, revision=F("incident__revision"))
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        ),
         reason=IssueVersionReason.CAPACITY_RECORD,
         calculated_at=at - SECOND,
         committed_at=at,

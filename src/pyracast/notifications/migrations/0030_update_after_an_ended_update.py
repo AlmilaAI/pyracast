@@ -12,6 +12,11 @@ class Migration(migrations.Migration):
     ]
 
     operations: ClassVar[list[Operation]] = [
+        migrations.AddField(
+            model_name="notificationdelivery",
+            name="interrupted_attempts",
+            field=models.PositiveSmallIntegerField(db_default=0, default=0),
+        ),
         migrations.RemoveConstraint(
             model_name="notificationdelivery",
             name="notificationdelivery_update_gate_uniq",

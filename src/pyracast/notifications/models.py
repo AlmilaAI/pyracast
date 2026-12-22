@@ -292,6 +292,8 @@ class NotificationDelivery(models.Model):
     )
     available_at = models.DateTimeField()
     attempts = models.PositiveIntegerField(default=0)
+    # Attempts in a row whose worker died before the transmit marker.
+    interrupted_attempts = models.PositiveSmallIntegerField(default=0, db_default=0)
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
     language = models.CharField(max_length=2, choices=Language, default=Language.EN)

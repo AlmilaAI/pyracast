@@ -5,7 +5,7 @@ from decimal import Decimal
 from django.db.models import Q
 
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
-from pyracast.incidents.models import WHOLE_PLANT_EFFECTS, IncidentRevision
+from pyracast.incidents.models import PARTIAL_EFFECTS, WHOLE_PLANT_EFFECTS, IncidentRevision
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.forecast_update_scope import (
     FORECAST_UPDATE_MAX_ATTEMPTS,
@@ -13,6 +13,7 @@ from pyracast.method_forecasts.forecast_update_scope import (
     call_key_for_issue,
     change_introducing_time,
 )
+from pyracast.method_forecasts.inputs import pinned_ids
 from pyracast.method_forecasts.issued_days import (
     ForwardIdentity,
     PinnedDay,
@@ -110,11 +111,11 @@ def day_deliveries(schedule: ReminderSchedule, day: date) -> Q:
 
 
 def last_email(schedule: ReminderSchedule, day: date, at: datetime) -> Delivery | None:
-    """The last email about the day that left or may have left; an update needs a regular one."""
+    """The last email about the day that left or may have left."""
     start, end = local_day_bounds(day - DAY, schedule.region.timezone)
     if schedule.region.approved_revision is None:
         return None
-    emails = (
+    return (
         Delivery.objects.filter(
             MAY_HAVE_ARRIVED,
             schedule=schedule,
@@ -135,11 +136,8 @@ def last_email(schedule: ReminderSchedule, day: date, at: datetime) -> Delivery 
             )
         )
         .order_by("-transmit_started_at", "-pk")
+        .first()
     )
-    last = emails.first()
-    if last is None or (last.is_update and not emails.filter(gate="").exists()):
-        return None
-    return last
 
 
 def _overlay_key(plant_id: int, day: date, zone: str, at: datetime) -> tuple[int, ...]:
@@ -334,6 +332,29 @@ def derive_source_changed_at(
     return max((t for t in times if t <= evidence.at), default=evidence.at)
 
 
+def _partial_losses(
+    plant_id: int, day: PinnedDay, start: datetime, end: datetime
+) -> frozenset[tuple[object, ...]]:
+    """The partial outages of the day that its stored figure was calculated with."""
+    pins = (
+        day.version.incident_revision_ids
+        if day.version is not None
+        else day.issue.inputs.get("incident_revision_ids", [])
+    )
+    return frozenset(
+        (
+            row.incident_id,
+            row.effect,
+            row.stations_out,
+            row.available_dc_mw,
+            max(start, row.starts_at),
+            min(end, row.ends_at or end),
+        )
+        for row in pinned_incidents(plant_id, pinned_ids(pins))
+        if row.cancelled_at is None and row.effect in PARTIAL_EFFECTS and row.overlaps(start, end)
+    )
+
+
 def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
     key, anchor, plant = evidence.key, evidence.anchor, evidence.plant
     if key.issue_id is None:
@@ -374,7 +395,15 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
         for item in overlay_record_signature(previous, *bounds)
         ^ overlay_record_signature(live, *bounds)
     }
-    if anchor.gate == key.gate and not changed:
+    if (
+        anchor.gate == key.gate
+        and not changed
+        and (
+            prior is None
+            or _partial_losses(plant.pk, prior, *bounds)
+            == _partial_losses(plant.pk, current, *bounds)
+        )
+    ):
         # A gate gets one update for the weather; a further one needs another outage record.
         return Assessment(key)
     return Assessment(key, derive_source_changed_at(evidence, current, baseline, changed))
