@@ -928,7 +928,6 @@ PIPELINE_PATHS = [
     "web/.gitignore",
     "web/.prettierignore",
     "web/coverage-floor.json",
-    "web/bundle-budget.json",
     "web/audit-exceptions.json",
     "web/eslint.config.mjs",
     "web/tsconfig.json",
@@ -947,6 +946,7 @@ PRODUCT_AND_DOCUMENT_PATHS = [
     "web/tests/workspace.spec.ts",
     "web/next.config.ts",
     "web/messages/en/core.json",
+    "web/bundle-budget.json",
     "docs/DEPLOYMENT.md",
     "README.md",
     "deployment/notes.md",
@@ -2330,6 +2330,12 @@ def test_the_first_job_of_a_group_hands_the_reused_reports_to_sonar(
         "CI run 5001 of pull request #82 passed its jobs on this tree. This run builds and checks "
         "the release images, tests the shipped web and runs Sonar.\n"
     )
+
+
+def test_a_group_that_records_new_bundle_sizes_reuses_a_run(repository: Path) -> None:
+    head, facts = group_from(repository, "web/bundle-budget.json")
+
+    assert prove_group(repository, facts, head).run == 5001
 
 
 def test_the_first_job_of_an_unproven_group_names_no_reports(

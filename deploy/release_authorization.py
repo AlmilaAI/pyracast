@@ -59,7 +59,8 @@ TREE_MARKER_PREFIX = "ci-tree-"
 REUSED_RUN_PREFIX = "reused-run-"
 # What the workflows execute or read to reach a verdict, beyond product and test code. A commit is
 # proven only when the pipeline that judged its merge queue run is the one main last ran
-# successfully.
+# successfully. The recorded bundle sizes (web/bundle-budget.json) are data, not pipeline: they
+# follow the screens, and a run reused on the same tree has judged them already.
 PIPELINE_DIRECTORIES = (".github/", "deploy/", "infra/", "scripts/", "web/eslint/", "web/testing/")
 PIPELINE_FILES = frozenset(
     {
@@ -77,7 +78,6 @@ PIPELINE_FILES = frozenset(
         "web/.prettierignore",
         "web/Dockerfile",
         "web/audit-exceptions.json",
-        "web/bundle-budget.json",
         "web/coverage-floor.json",
         "web/eslint.config.mjs",
         "web/package-lock.json",

@@ -1,16 +1,15 @@
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from math import isfinite
 from zoneinfo import ZoneInfo
 
 from .as_issued_scores import VARIANTS, Meter, Variant
+from .hourly_errors import HourlyErrors, round4
 
 MARKET_ZONE = ZoneInfo("Europe/Istanbul")
-_FOUR_PLACES = Decimal("0.0001")
-_ZERO = Decimal("0")
 _HUNDRED = Decimal("100")
 
 
@@ -90,13 +89,8 @@ class IntradayAccuracyReport:
 
 @dataclass(slots=True)
 class _Accumulator:
-    pairs: int = 0
-    morning_abs: Decimal = _ZERO
-    shadow_abs: Decimal = _ZERO
-    morning_err: Decimal = _ZERO
-    shadow_err: Decimal = _ZERO
-    morning_excess: Decimal = _ZERO
-    shadow_excess: Decimal = _ZERO
+    morning: HourlyErrors = field(default_factory=HourlyErrors)
+    shadow: HourlyErrors = field(default_factory=HourlyErrors)
 
     def add(
         self,
@@ -105,18 +99,8 @@ class _Accumulator:
         meter: Decimal,
         tolerance_share: Decimal | None,
     ) -> None:
-        m_err = morning - meter
-        s_err = shadow - meter
-        m_abs = abs(m_err)
-        s_abs = abs(s_err)
-        self.pairs += 1
-        self.morning_abs += m_abs
-        self.shadow_abs += s_abs
-        self.morning_err += m_err
-        self.shadow_err += s_err
-        if tolerance_share is not None:
-            self.morning_excess += max(_ZERO, m_abs - tolerance_share * morning)
-            self.shadow_excess += max(_ZERO, s_abs - tolerance_share * shadow)
+        self.morning.add(morning, meter, tolerance_share)
+        self.shadow.add(shadow, meter, tolerance_share)
 
     def bucket(
         self,
@@ -128,16 +112,11 @@ class _Accumulator:
         target_hour: int | None,
         has_tolerance: bool,
     ) -> IntradayBucket:
-        count = Decimal(self.pairs)
-        morning_mae = self.morning_abs / count
-        shadow_mae = self.shadow_abs / count
-        delta_mae = shadow_mae - morning_mae
-        morning_bias = self.morning_err / count
-        shadow_bias = self.shadow_err / count
+        morning, shadow = self.morning, self.shadow
         if has_tolerance:
-            morning_ex: float | None = _round4(self.morning_excess)
-            shadow_ex: float | None = _round4(self.shadow_excess)
-            delta_ex: float | None = _round4(self.shadow_excess - self.morning_excess)
+            morning_ex: float | None = round4(morning.beyond_tolerance)
+            shadow_ex: float | None = round4(shadow.beyond_tolerance)
+            delta_ex: float | None = round4(shadow.beyond_tolerance - morning.beyond_tolerance)
         else:
             morning_ex = None
             shadow_ex = None
@@ -148,20 +127,16 @@ class _Accumulator:
             horizon=horizon,
             lead_hours=lead_hours,
             target_hour=target_hour,
-            pairs=self.pairs,
-            morning_mae_mw=_round4(morning_mae),
-            shadow_mae_mw=_round4(shadow_mae),
-            delta_mae_mw=_round4(delta_mae),
-            morning_bias_mw=_round4(morning_bias),
-            shadow_bias_mw=_round4(shadow_bias),
+            pairs=morning.hours,
+            morning_mae_mw=round4(morning.mean_absolute),
+            shadow_mae_mw=round4(shadow.mean_absolute),
+            delta_mae_mw=round4(shadow.mean_absolute - morning.mean_absolute),
+            morning_bias_mw=round4(morning.mean_signed),
+            shadow_bias_mw=round4(shadow.mean_signed),
             morning_excess_mwh=morning_ex,
             shadow_excess_mwh=shadow_ex,
             delta_excess_mwh=delta_ex,
         )
-
-
-def _round4(value: Decimal) -> float:
-    return float(value.quantize(_FOUR_PLACES, rounding=ROUND_HALF_UP))
 
 
 def _horizon(slot_at: datetime, target_date: date) -> str:
