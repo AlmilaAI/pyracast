@@ -6,7 +6,10 @@ import sys
 from importlib.resources import files
 from pathlib import Path
 
+import pytest
+
 PACKAGE = "pyracast.forecast_method"
+CORRECTION = "pyracast.shared_correction"
 CLOCK = {
     "datetime.datetime.now",
     "datetime.datetime.today",
@@ -15,28 +18,28 @@ CLOCK = {
 }
 
 
-def _pure_import(module: str) -> bool:
-    return module.split(".")[0] in (sys.stdlib_module_names - {"time"}) | {"numpy"} or (
-        module == PACKAGE or module.startswith(f"{PACKAGE}.")
+def _pure_import(module: str, package: str) -> bool:
+    return module.split(".")[0] in (sys.stdlib_module_names - {"time"}) | {"numpy"} or any(
+        module == allowed or module.startswith(f"{allowed}.") for allowed in {PACKAGE, package}
     )
 
 
-def _imported_names(tree: ast.AST) -> dict[str, str]:
+def _imported_names(tree: ast.AST, package: str = PACKAGE) -> dict[str, str]:
     names = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                assert _pure_import(alias.name), alias.name
+                assert _pure_import(alias.name, package), alias.name
                 binding = alias.name.split(".")[0]
                 names[alias.asname or binding] = alias.name if alias.asname else binding
         elif isinstance(node, ast.ImportFrom):
             assert node.level <= 1, node.level
             module = node.module or ""
             if node.level == 1:
-                module = f"{PACKAGE}.{module}".rstrip(".")
+                module = f"{package}.{module}".rstrip(".")
             for alias in node.names:
                 qualified = f"{module}.{alias.name}"
-                assert _pure_import(qualified), qualified
+                assert _pure_import(qualified, package), qualified
                 names[alias.asname or alias.name] = qualified
     return names
 
@@ -49,21 +52,24 @@ def _qualified_name(node: ast.expr, names: dict[str, str]) -> str:
     return ""
 
 
-def test_forecast_calculations_import_only_numerics_and_read_no_clock() -> None:
-    package = importlib.import_module(PACKAGE)
-    root = Path(package.__path__[0])
+@pytest.mark.parametrize("package", [PACKAGE, CORRECTION])
+def test_forecast_calculations_import_only_numerics_and_read_no_clock(package: str) -> None:
+    root = Path(importlib.import_module(package).__path__[0])
     for source in root.rglob("*.py"):
         tree = ast.parse(source.read_text("utf-8"), filename=str(source))
-        names = _imported_names(tree)
+        names = _imported_names(tree, package)
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 assert _qualified_name(node.func, names) not in CLOCK, (source.name, node.lineno)
 
 
-def test_importing_every_calculation_module_loads_no_frameworks(tmp_path: Path) -> None:
+@pytest.mark.parametrize("package", [PACKAGE, CORRECTION])
+def test_importing_every_calculation_module_loads_no_frameworks(
+    package: str, tmp_path: Path
+) -> None:
     environment = os.environ.copy()
     environment.pop("PYTHONPATH", None)
-    result = subprocess.run(
+    result = subprocess.run(  # noqa: S603 -- fixed source and package names of this module.
         [
             sys.executable,
             "-I",
@@ -73,12 +79,12 @@ import importlib
 import pkgutil
 import sys
 
-import pyracast.forecast_method as package
-
+package = importlib.import_module(sys.argv[1])
 for module in pkgutil.walk_packages(package.__path__, f"{package.__name__}."):
     importlib.import_module(module.name)
 print(*sorted({"django", "pandas", "pvlib"} & sys.modules.keys()))
 """,
+            package,
         ],
         cwd=tmp_path,
         env=environment,
