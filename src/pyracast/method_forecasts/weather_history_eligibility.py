@@ -65,7 +65,6 @@ class HistorySite:
 class MeterEvidence:
     expected: frozenset[date]
     connection_revision: int | None
-    source_identity: tuple[int, int | None, str] | None
     observation_id: int | None
     incident_revisions: tuple[int, ...]
     has_live_observation: bool = False
@@ -253,12 +252,11 @@ def batched_meter_evidence(
         observation, live = observations.get(pk, (None, False))
         link = links[pk][0] if pk in links else None
         result[pk] = MeterEvidence(
-            frozenset(days.get(link.pk, ())) if link else frozenset(),
-            link.revision if link else None,
-            (link.provider_plant_id, link.settlement_plant_id, link.eic) if link else None,
-            observation,
-            (),
-            live,
+            expected=frozenset(days.get(link.pk, ())) if link else frozenset(),
+            connection_revision=link.revision if link else None,
+            observation_id=observation,
+            incident_revisions=(),
+            has_live_observation=live,
         )
     return result
 
