@@ -402,6 +402,7 @@ CUSTOMER_FIELDS = {
     "pending_review_count",
     "period_end",
     "period_start",
+    "periods",
     "comparison_interval_minutes",
     "planned",
     "planned_energy_mwh",
@@ -552,6 +553,7 @@ CUSTOMER_FIELDS = {
     "review_version",
     "stop_reason",
     "timestamp_edge",
+    "zero_price_hours",
 }
 PRIVATE_VALUES = (
     "987654.321",
