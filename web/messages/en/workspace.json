@@ -870,6 +870,7 @@
         "sharedNote": "Applies to the whole company.",
         "organizationId": "Market organization ID",
         "companyName": "Registered company name",
+        "detailsSaved": "Company details are saved.",
         "saveParticipant": "Save",
         "balanceGroups": "Balance group periods",
         "noBalanceGroups": "No balance group periods recorded.",

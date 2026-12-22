@@ -870,6 +870,7 @@
         "sharedNote": "Tüm şirket için geçerlidir.",
         "organizationId": "Piyasa organizasyon numarası",
         "companyName": "Kayıtlı şirket adı",
+        "detailsSaved": "Şirket bilgileri kaydedildi.",
         "saveParticipant": "Kaydet",
         "balanceGroups": "Dengeden sorumlu grup dönemleri",
         "noBalanceGroups": "Kayıtlı dengeden sorumlu grup dönemi yok.",

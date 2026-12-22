@@ -2627,15 +2627,19 @@ test("a period refused after the company details were stored is sent again alone
     await section.getByLabel("Last day (optional)").fill("2026-06-15");
     await save.click();
     await expect(section.getByRole("alert")).toContainText("Try later.");
+    await expect(section.getByText("Company details are saved.")).toBeVisible();
     await expect(section.getByLabel("Starts on")).toHaveValue("2026-06-15");
     await save.click();
-    await expect(section.getByText("Saved.")).toBeVisible();
+    await expect(section.getByText("Saved.", { exact: true })).toBeVisible();
+    await expect(section.getByText("Company details are saved.")).toHaveCount(
+        0,
+    );
     expect(puts).toBe(1);
     expect(posted.map((body) => body.expected_revision)).toEqual([2, 2]);
     expect(posted[1]).toMatchObject({ ends_before: "2026-06-16" });
 });
 
-test("dated editor previews effective-date unlicensed grid level on backdated add", async ({
+test("a backdated unlicensed change leaves the grid level to the server", async ({
     page,
 }) => {
     const janDist: MockRegimeRow = {
@@ -2692,10 +2696,6 @@ test("dated editor previews effective-date unlicensed grid level on backdated ad
     await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
 
     await page.getByLabel("Applies from").fill("2026-03-01");
-
-    await page.getByLabel("Applies from").fill("2026-08-01");
-
-    await page.getByLabel("Applies from").fill("2026-03-01");
     await page
         .getByRole("radio", { name: "Incumbent supplier", exact: true })
         .check();
@@ -2710,7 +2710,7 @@ test("dated editor previews effective-date unlicensed grid level on backdated ad
     await expect(marchCard).toContainText("Assumed");
 });
 
-test("dated editor previews inherited unlicensed grid level when correcting licensed row to unlicensed", async ({
+test("correcting a licensed row to unlicensed leaves the grid level to the server", async ({
     page,
 }) => {
     const janUnlicensed: MockRegimeRow = {

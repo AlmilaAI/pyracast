@@ -480,24 +480,28 @@ function ParticipantForm({
     ) {
         if (busy) return;
         forget();
-        let before = identity?.base;
+        const before = identity?.base;
+        let detailsStored = false;
         const own = submission();
         setSending(own);
         try {
             await write((next) => {
-                before = undefined;
+                detailsStored = true;
                 onUpdate(next);
             });
             own.confirm();
             setReceipt(done);
         } catch (error) {
+            if (detailsStored) setReceipt(t("detailsSaved"));
             if (liftedInPlace(error)) return;
             const current = conflictParticipant(error);
             if (current) adopt(current);
             refuse(
                 error,
                 error instanceof ApiError ? error.fields : {},
-                current && before ? identityDiff(before, current) : [],
+                current && before && !detailsStored
+                    ? identityDiff(before, current)
+                    : [],
             );
         } finally {
             setSending(null);
