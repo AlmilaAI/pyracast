@@ -175,7 +175,7 @@ def _group_lines(title: str, comparison: GroupComparison) -> list[str]:
 
 def _hourly_row(label: str, a: float, b: float, change: float, *, signed: bool) -> str:
     sign = "+" if signed else ""
-    return f" {label:<18} {a:>{sign}10.3f} {b:>{sign}10.3f} {change:>+10.3f}"
+    return f" {label:<18} {a:>{sign}10.4f} {b:>{sign}10.4f} {change:>+10.4f}"
 
 
 def _hourly_figure_lines(a: HourlyFigures, b: HourlyFigures, change: HourlyFigures) -> list[str]:

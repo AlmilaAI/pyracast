@@ -169,7 +169,7 @@ def test_the_text_prints_each_group_with_its_plan_subset_and_marks_unpaired_days
     days = comparison_days()
     hours = PairedHours(
         HourlyErrors(4, Decimal(6), Decimal(-2), Decimal("3.5")),
-        HourlyErrors(4, Decimal(5), Decimal(1), Decimal(3)),
+        HourlyErrors(4, Decimal("5.00584"), Decimal(1), Decimal(3)),
         missing=1,
     )
     paired = dict.fromkeys((item.key for item in VARIANTS), hours)
@@ -228,9 +228,9 @@ def test_the_text_prints_each_group_with_its_plan_subset_and_marks_unpaired_days
     assert block[1:9] == [
         "                             A          B   B less A",
         "Recorded: 8 paired hours, 2 missing",
-        " mean |error| MW         1.500      1.250     -0.250",
-        " mean error MW          -0.500     +0.250     +0.750",
-        " beyond limit MWh        7.000      6.000     -1.000",
+        " mean |error| MW        1.5000     1.2515    -0.2485",
+        " mean error MW         -0.5000    +0.2500    +0.7500",
+        " beyond limit MWh       7.0000     6.0000    -1.0000",
         f" Unpaired days: {days[2].day.isoformat()}",
         "Stand-in: 0 paired hours, 0 missing",
         "",
