@@ -116,12 +116,18 @@ export function NumberWithUnit({
                     {warning}
                 </span>
             )}
-            {error && (
-                <span className="field-error" id={`${id}-error`} role="alert">
-                    {error}
-                </span>
-            )}
-            {readings}
+            {error &&
+                (readings ? (
+                    <div id={`${id}-error`}>{readings}</div>
+                ) : (
+                    <span
+                        className="field-error"
+                        id={`${id}-error`}
+                        role="alert"
+                    >
+                        {error}
+                    </span>
+                ))}
         </div>
     );
 }
@@ -226,16 +232,18 @@ export function PowerAnswer({
                                 {warning}
                             </span>
                         )}
-                        {error && (
-                            <span
-                                className="field-error"
-                                id={`${id}-error`}
-                                role="alert"
-                            >
-                                {error}
-                            </span>
-                        )}
-                        {readings}
+                        {error &&
+                            (readings ? (
+                                <div id={`${id}-error`}>{readings}</div>
+                            ) : (
+                                <span
+                                    className="field-error"
+                                    id={`${id}-error`}
+                                    role="alert"
+                                >
+                                    {error}
+                                </span>
+                            ))}
                     </div>
                 )}
                 <label

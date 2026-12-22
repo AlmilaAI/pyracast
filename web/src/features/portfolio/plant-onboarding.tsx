@@ -24,7 +24,7 @@ import {
     useWriteErrorMessage,
 } from "@/ui/form";
 import {
-    ThousandsDotChoices,
+    ThousandsDotWarning,
     thousandsDotText,
 } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
@@ -671,7 +671,7 @@ export function PlantOnboarding({
             focusFormField(field);
         };
         return (
-            <ThousandsDotChoices
+            <ThousandsDotWarning
                 issue={ambiguity}
                 unit={unit}
                 onUseWhole={choose}
