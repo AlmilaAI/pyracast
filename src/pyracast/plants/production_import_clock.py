@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from itertools import groupby
 from statistics import median
-from typing import Protocol
 
 import numpy as np
 
@@ -16,12 +15,13 @@ from pyracast.plants.capacity import CapacityArray, Row
 from pyracast.plants.intervals import runs
 from pyracast.plants.layout import panel_mount
 from pyracast.plants.reading_checks import HOUR, DayConditions, MeterReading, mean_power_mw
+from pyracast.plants.sensor_readings import Site as PlantSite
 
 MINUTE = timedelta(minutes=1)
 WARNED_MINUTES = 45
 # A clock that is wrong by an hour reads as 50 to 70 minutes.
 REFUSED_MINUTES = 50
-# More than the seasons move the output of a one-sided roof, less than a clock change.
+# More than the seasons move the output of most one-sided roofs, less than a clock change.
 CLOCK_CHANGE_MINUTES = 45
 JUDGED_DAYS = 3
 JUDGED_DAYS_OF_A_MONTH = 5
@@ -34,13 +34,6 @@ _STEPS = 144
 _AIR_TEMPERATURE_C = 12.0
 
 type Panels = tuple[tuple[float, Mount], ...]
-
-
-class Coordinates(Protocol):
-    @property
-    def latitude(self) -> float: ...
-    @property
-    def longitude(self) -> float: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +59,7 @@ class _Day:
 
 
 def time_shift[R: MeterReading](
-    days: Mapping[date, Sequence[R]], conditions: Mapping[date, DayConditions], site: Coordinates
+    days: Mapping[date, Sequence[R]], conditions: Mapping[date, DayConditions], site: PlantSite
 ) -> TimeShift | None:
     """None when too few days show when the plant produced."""
     if not all(conditions[day].solar_only for day in days):
@@ -74,16 +67,40 @@ def time_shift[R: MeterReading](
     judged = _judged_days(days, conditions, site)
     if len(judged) < JUDGED_DAYS:
         return None
-    best = float(np.quantile([d.brightness for d in judged], 0.9))
-    clear = [d for d in judged if d.brightness >= CLEAR_SHARE * best]
-    if len(clear) < JUDGED_DAYS:
+    offsets = _clearest_offsets(judged)
+    if len(offsets) < JUDGED_DAYS:
         return _shift([(d, _outside_any_weather(d)) for d in judged])
-    offsets = [(d, d.middle - d.clear_middle) for d in clear]
     seasons = _shifted_seasons(offsets)
     if not seasons:
         return _shift(offsets)
     shift = _shift([item for season in seasons for item in season])
     return replace(shift, periods=tuple(_months_of(season, days) for season in seasons))
+
+
+def _clearest_offsets(judged: Sequence[_Day]) -> list[tuple[_Day, float]]:
+    """Offsets of the clear days; a month without enough of them gives its brightest days."""
+    clear = _clear_brightness(judged)
+    offsets = []
+    for _, found in groupby(judged, key=_month):
+        month = list(found)
+        least = clear
+        if sum(d.brightness >= clear for d in month) < JUDGED_DAYS_OF_A_MONTH <= len(month):
+            # Snow, shade or panels of unknown tilt can dim a whole season, and so can clouds.
+            least = min(clear, _clear_brightness(month))
+        offsets += [
+            (d, d.middle - d.clear_middle if d.brightness >= clear else _outside_any_weather(d))
+            for d in month
+            if d.brightness >= least
+        ]
+    return offsets
+
+
+def _clear_brightness(days: Sequence[_Day]) -> float:
+    return CLEAR_SHARE * float(np.quantile([d.brightness for d in days], 0.9))
+
+
+def _month(judged: _Day) -> tuple[int, int]:
+    return judged.day.year, judged.day.month
 
 
 def _shift(offsets: Sequence[tuple[_Day, float]]) -> TimeShift:
@@ -112,7 +129,7 @@ def _shifted_seasons(
     """Runs of months that a clock change sets apart from the other months of the file."""
     months = [
         month
-        for _, found in groupby(offsets, key=lambda item: (item[0].day.year, item[0].day.month))
+        for _, found in groupby(offsets, key=lambda item: _month(item[0]))
         if len(month := list(found)) >= JUDGED_DAYS_OF_A_MONTH
     ]
     seasons = list(runs(months, lambda before, month: _side(before) == _side(month)))
@@ -142,7 +159,7 @@ def _side(month: Sequence[tuple[_Day, float]]) -> int:
 
 
 def _judged_days[R: MeterReading](
-    days: Mapping[date, Sequence[R]], conditions: Mapping[date, DayConditions], site: Coordinates
+    days: Mapping[date, Sequence[R]], conditions: Mapping[date, DayConditions], site: PlantSite
 ) -> list[_Day]:
     middles = {
         day: middle
@@ -207,10 +224,10 @@ def _direction_assumed(array: CapacityArray) -> bool:
 
 
 def _clear_days(
-    light: Sequence[tuple[datetime, datetime]], panels: Panels, coordinates: Coordinates
+    light: Sequence[tuple[datetime, datetime]], panels: Panels, plant: PlantSite
 ) -> tuple[FloatArray, FloatArray]:
     """Middle of each day's output under a clear sky, and that output in any one unit."""
-    site = Site(coordinates.latitude, coordinates.longitude, 0.0)
+    site = Site(plant.latitude, plant.longitude, 0.0)
     begins = np.array([b.astimezone(UTC).replace(tzinfo=None) for b, _ in light], "datetime64[s]")
     seconds = np.array([(end - begin).total_seconds() for begin, end in light])
     passed = (np.arange(_STEPS) + 0.5) / _STEPS * seconds[:, None]

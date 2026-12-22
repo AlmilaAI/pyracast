@@ -50,9 +50,9 @@
   cells of its column prove the decimal mark.
 - Only a unique capacity match preselects; single time columns need a start/end choice. Conflicting
   meter points stop import.
-- `production_import_clock.py` compares clear days with clear-sky output of the panels in force. Months
-  shifted by about an hour are refused; with an unstated panel direction, a shift that a one-sided
-  roof could cause only warns.
+- `production_import_clock.py` compares each month's clearest days with clear-sky output of the
+  panels in force. Months shifted by about an hour are refused; with an unstated panel direction, a
+  shift that a one-sided roof could cause only warns.
 - Each day uses dated capacity (zero export ceiling stops export imports). For panels, night readings
   and daytime negatives within 0.5% of ceiling become zero.
 - Readings that `reading_checks.py` faults (for panels above 110% of the ceiling or lone spikes; frozen

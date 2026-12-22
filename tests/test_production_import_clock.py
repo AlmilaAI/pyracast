@@ -56,6 +56,8 @@ def reviewed(
     logger: str = "Europe/Istanbul",
     stated: tuple[CapacityArray, ...] | None = None,
     edge: str = "start",
+    dim_months: tuple[int, ...] = (),
+    months_an_hour_ahead: tuple[int, ...] = (),
 ) -> Analysis:
     """The true hourly output of a 10 MW plant, its hours named by the clock of its logger."""
     first, last = period
@@ -68,7 +70,11 @@ def reviewed(
             for panel in built
             for i in range(4)
         )
+        if start.astimezone(ZONE).month in dim_months:
+            light *= 0.5
         written = start.astimezone(ZoneInfo(logger))
+        if written.month in months_an_hour_ahead:
+            written += timedelta(hours=1)
         lines.append(f"{written:%Y-%m-%d %H:%M},{min(10000.0, 10 * light / 4):.1f}")
     return analysed(lines, built if stated is None else stated, edge)
 
@@ -105,6 +111,27 @@ def test_the_months_of_a_logger_that_keeps_winter_time_are_named() -> None:
     assert -70 < result.review["offset_minutes"] < -50
     assert result.review["offset_periods"] == WINTER
     assert result.rows == []
+
+
+def test_a_dim_season_is_judged_like_the_others() -> None:
+    """Snow and shade can halve the winter of a plant."""
+    winter = (11, 12, 1, 2, 3)
+    late = reviewed(SOUTH, YEAR, logger="Europe/Athens", dim_months=winter).review
+    assert (late["refusal_code"], late["offset_periods"]) == ("sun_offset_exceeded", WINTER)
+    for built in (SOUTH, (panels(270, 30),)):
+        review = reviewed(built, YEAR, dim_months=winter).review
+        assert "refusal_code" not in review
+        assert not WARNINGS & set(review["warnings"])
+
+
+def test_a_logger_in_summer_time_is_named_before_the_direction_is_stated() -> None:
+    """A tilted plant is brighter in winter than the flat panels it is compared with."""
+    stated = (panels(180, 30, assumed=True),)
+    correct = reviewed(SOUTH, YEAR, stated=stated).review
+    assert not WARNINGS & set(correct["warnings"])
+    summer = reviewed(SOUTH, YEAR, stated=stated, months_an_hour_ahead=(5, 6, 7, 8)).review
+    assert "sun_offset_warning" in summer["warnings"]
+    assert [period["first_day"][:7] for period in summer["offset_periods"]] == ["2025-05"]
 
 
 def test_a_file_that_is_wrong_from_end_to_end_names_no_months() -> None:
