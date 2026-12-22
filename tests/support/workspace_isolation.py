@@ -3122,7 +3122,7 @@ def _market_answer(
             else:
                 listing = {90567: "40W000000000788C"}
         else:
-            listing = {}
+            listing = {90567: "40W000000000788C"}
         items = [
             {
                 "id": i,

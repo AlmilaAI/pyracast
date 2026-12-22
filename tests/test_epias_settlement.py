@@ -7,7 +7,7 @@ from typing import cast
 import httpx
 import pytest
 
-from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient, EpiasError, EpiasPlant
+from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient, EpiasError, EpiasPlant, EpiasReading
 from tests.support.epias import PASSWORD, PLANT, TICKET, USERNAME
 
 SETTLEMENT = EpiasPlant(5011621, PLANT.eic, PLANT.name, PLANT.short_name)
@@ -91,19 +91,7 @@ def test_settlement_resolution_never_guesses_eic(mode: str) -> None:
             assert client.resolve_settlement_plant(cast(str, PLANT.eic)) is None
 
 
-@pytest.mark.parametrize(
-    "changes",
-    [
-        {"hour": "0"},
-        {"hour": True},
-        {"hour": 24},
-        {"powerplantId": 3154},
-        {"total": -1},
-        {"total": 10**309},
-        {"sun": -1},
-    ],
-)
-def test_settlement_rejects_invalid_hour_identity_and_energy(changes: dict[str, object]) -> None:
+def settlement_hour(changes: dict[str, object]) -> EpiasReading:
     value = {
         "items": [{"date": "2026-09-01T00:00:00+03:00", "hour": 0, "total": 0, **changes}],
         "page": {"number": 1, "size": 100, "total": 1},
@@ -116,13 +104,28 @@ def test_settlement_rejects_invalid_hour_identity_and_energy(changes: dict[str, 
             else httpx.Response(200, json=value)
         )
 
-    with (
-        httpx.Client(transport=httpx.MockTransport(handler)) as transport,
-        pytest.raises(EpiasError),
-    ):
-        EpiasClient(transport, username=USERNAME, password=PASSWORD).fetch_settlement(
-            SETTLEMENT, DAY, DAY
-        )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as transport:
+        client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
+        return client.fetch_settlement(SETTLEMENT, DAY, DAY).readings[0]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"hour": "0"},
+        {"hour": True},
+        {"hour": 24},
+        {"powerplantId": 3154},
+        {"total": 10**309},
+    ],
+)
+def test_settlement_rejects_invalid_hour_identity_and_energy(changes: dict[str, object]) -> None:
+    with pytest.raises(EpiasError):
+        settlement_hour(changes)
+
+
+def test_settlement_keeps_a_negative_hour_as_the_market_gave_it() -> None:
+    assert settlement_hour({"total": -0.003}).total == Decimal("-0.003")
 
 
 def test_month_pages_preserve_missing_values_and_zero_without_inventing_rows() -> None:
