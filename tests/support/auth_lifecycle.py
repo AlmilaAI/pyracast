@@ -2,6 +2,7 @@ import base64
 import hmac
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -9,7 +10,9 @@ from typing import Any
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core import mail
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 
 from tests.support.outbox import deliver_mail
 
@@ -53,6 +56,21 @@ def member() -> User:
 def submit(client: Client, path: str, data: dict[str, Any]) -> Any:
     token = client.get("/api/session/").json()["csrf_token"]
     return client.post(AUTH + path, data, content_type="application/json", HTTP_X_CSRFTOKEN=token)
+
+
+def _measured(send: Callable[[], Any]) -> tuple[int, Any, int]:
+    with CaptureQueriesContext(connection) as statements:
+        response = send()
+    return response.status_code, response.json(), len(statements)
+
+
+def measured(client: Client, path: str, data: dict[str, Any]) -> tuple[int, Any, int]:
+    """The answer's status and body, and the database statements the request took."""
+    return _measured(lambda: submit(client, path, data))
+
+
+def measured_session(client: Client) -> tuple[int, Any, int]:
+    return _measured(lambda: client.get(AUTH + "auth/session"))
 
 
 def mailed_code() -> str:

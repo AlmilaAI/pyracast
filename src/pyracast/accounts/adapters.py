@@ -66,9 +66,7 @@ def stored_context(context: dict[str, Any]) -> dict[str, str]:
     }
 
 
-LOGIN_LIMITED_MESSAGE = gettext_lazy(
-    "Too many sign-in attempts, or an email code was sent a moment ago. Try again in a few minutes."
-)
+LOGIN_LIMITED_MESSAGE = gettext_lazy("Too many sign-in attempts. Try again in a few minutes.")
 
 
 # Set only while a step acts on the confirmation its request already judged: allauth's gate inside
@@ -101,7 +99,6 @@ class AccountAdapter(DefaultAccountAdapter):
         return super().is_reauthentication_required(app=app, **kwargs)
 
     def validation_error(self, code: str, *args: Any) -> ValidationError:
-        # allauth also answers a sign-in within the confirm_email window with this code.
         if code == "too_many_login_attempts":
             return ValidationError(LOGIN_LIMITED_MESSAGE, code=code)
         return super().validation_error(code, *args)

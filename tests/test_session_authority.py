@@ -71,15 +71,6 @@ def by_password(_monkeypatch: pytest.MonkeyPatch, _now: float) -> tuple[Client, 
     return client, user
 
 
-def by_mailed_code(_monkeypatch: pytest.MonkeyPatch, _now: float) -> tuple[Client, User]:
-    user = member()
-    EmailAddress.objects.filter(user=user).update(verified=False)
-    client = browser()
-    assert submit(client, LOGIN, {"email": user.email, "password": PASSWORD}).status_code == 401
-    assert submit(client, "auth/email/verify", {"key": mailed_code()}).status_code == 200
-    return client, user
-
-
 def by_second_factor(monkeypatch: pytest.MonkeyPatch, now: float) -> tuple[Client, User]:
     user = member()
     secret = with_totp(user)
@@ -118,7 +109,6 @@ def by_signup_verification(_monkeypatch: pytest.MonkeyPatch, _now: float) -> tup
 
 SIGN_INS: dict[str, SignIn] = {
     "password": by_password,
-    "mailed-code": by_mailed_code,
     "second-factor": by_second_factor,
     "provider": by_provider,
     "provider-signup": by_provider_signup,
