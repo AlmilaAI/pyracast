@@ -1,9 +1,6 @@
 import { expect, test } from "@playwright/test";
-import {
-    clampDate,
-    dateBounds,
-    shiftDay,
-} from "../src/features/forecast/date-bounds";
+import { clampDate, dateBounds } from "../src/features/forecast/date-bounds";
+import { shiftDay } from "../src/lib/format/time";
 import { test as browserTest } from "./support/test";
 import { mockPublishedForecast, plantPath } from "./support/forecast-series";
 
@@ -31,7 +28,7 @@ browserTest(
         });
         await page.goto(`${plantPath}/forecast/?date=2026-11-14`);
         await expect
-            .soft(page.getByLabel("Forecast date"))
+            .soft(page.getByLabel("Day", { exact: true }))
             .toHaveAttribute("max", "2026-11-13");
         await expect
             .soft(
@@ -42,6 +39,31 @@ browserTest(
             )
             .toBeVisible();
         expect(reads).toEqual([]);
+    },
+);
+
+browserTest(
+    "the arrows step one day and stop at the first and last forecast day",
+    async ({ page }) => {
+        await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
+        await mockPublishedForecast(page, "en");
+        await page.goto(`${plantPath}/forecast/`);
+        const day = page.getByLabel("Day", { exact: true });
+        const previous = page.getByRole("button", { name: "Previous day" });
+        const next = page.getByRole("button", { name: "Next day" });
+        await expect(day).toHaveValue("2026-11-11");
+        await next.click();
+        await expect(day).toHaveValue("2026-11-12");
+        await expect(page).toHaveURL(/date=2026-11-12$/);
+        await expect(next).toBeDisabled();
+        await previous.click();
+        await expect(day).toHaveValue("2026-11-11");
+        await expect(next).toBeEnabled();
+
+        await day.fill("2025-11-10");
+        await expect(next).toBeEnabled();
+        await day.fill("2025-11-09");
+        await expect(previous).toBeDisabled();
     },
 );
 

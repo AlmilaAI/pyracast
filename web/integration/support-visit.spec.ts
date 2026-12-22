@@ -50,10 +50,10 @@ test("the console opens one visit and leave returns to the workspace", async ({
     ).toBeVisible();
     await page.getByRole("button", { name: /Visit forecast plant/ }).click();
     await expect(page).toHaveURL(/\/forecast\//);
-    await expect(page.getByLabel("Forecast date")).toHaveValue(
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
         process.env.BROWSER_DATE!,
     );
-    await expect(page.locator(".forecast-stats strong")).toHaveText(
+    await expect(page.locator(".day-total strong")).toHaveText(
         process.env.BROWSER_FORECAST_TOTAL!,
     );
     const status = page.waitForResponse(

@@ -104,7 +104,7 @@ for (const width of [320, 390]) {
             .getByRole("button", { name: /East array|Antalya solar park/ })
             .click();
         await expect(
-            page.getByText("Forecast made at 11 Nov, 08:00", {
+            page.getByText("Prepared 11 Nov, 08:15", {
                 exact: true,
             }),
         ).toBeVisible();
@@ -208,7 +208,7 @@ test("the forecast shows its figure without a production shortfall notice on a p
 
     await expect(
         page.getByRole("img", {
-            name: "Production through the day",
+            name: "Hourly production (MWh)",
             exact: true,
         }),
     ).toBeVisible();

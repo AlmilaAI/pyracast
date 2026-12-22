@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import {
     chartIntervals,
+    chartScale,
     displayedForecastVersion,
+    exportedForecastTime,
     quarterHourGroups,
     scenarioIntervals,
     shownForecastTime,
@@ -56,6 +58,46 @@ test("the chart shows the generation hours", () => {
     const night = [interval(5, 0), interval(6, 0), interval(7, null)];
     expect(chartIntervals(night)).toEqual(night.slice(0, 2));
     expect(chartIntervals([])).toEqual([]);
+});
+
+test("the chart's scale has two or three round values and holds the tallest bar", () => {
+    expect(chartScale(11.798)).toEqual({
+        top: 15,
+        values: [5, 10, 15],
+        decimals: 0,
+    });
+    expect(chartScale(2140)).toEqual({
+        top: 3000,
+        values: [1000, 2000, 3000],
+        decimals: 0,
+    });
+    expect(chartScale(0.6)).toMatchObject({ decimals: 1 });
+    expect(chartScale(0)).toEqual({ top: 1, values: [], decimals: 0 });
+    for (let peak = 0.001; peak < 100_000; peak *= 1.07) {
+        const { top, values } = chartScale(peak);
+        expect(top * (1 + 1e-9)).toBeGreaterThanOrEqual(peak);
+        expect(top).toBeLessThan(peak * 2);
+        expect([2, 3]).toContain(values.length);
+    }
+});
+
+test("a download is named by the version it holds", () => {
+    const slotAt = "2026-11-20T05:40:00Z";
+    const updatedAt = "2026-11-20T08:42:00Z";
+    const name = (showing: boolean, updated: string | null = updatedAt) =>
+        exportedForecastTime({
+            issue: { slot_at: slotAt, issued_at: "2026-11-20T05:45:00Z" },
+            selection: null,
+            forecast_update: {
+                state: "updated",
+                updated_at: updated,
+                as_issued_available: updated !== null,
+                showing_as_issued: showing,
+            },
+        });
+    expect(name(false)).toBe(updatedAt);
+    expect(name(true)).toBe(slotAt);
+    expect(name(false, null)).toBe(slotAt);
 });
 
 test("the published issue gives its update time when no forecast time is offered", () => {

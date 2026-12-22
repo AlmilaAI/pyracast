@@ -96,9 +96,10 @@ test("labelled controls are reachable by their visible labels", async ({
     );
     await page.goto("/app/w/1/");
     await page.getByRole("button", { name: /East array/ }).click();
-    await expect(
-        page.getByLabel("Forecast date", { exact: true }),
-    ).toHaveAttribute("type", "date");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveAttribute(
+        "type",
+        "date",
+    );
     await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
     await scan(page, ".forecast-controls");
     await page.getByRole("button", { name: "Production", exact: true }).click();

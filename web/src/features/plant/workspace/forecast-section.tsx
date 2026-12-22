@@ -12,7 +12,7 @@ import { clampDate, dateBounds } from "@/features/forecast/date-bounds";
 import { ForecastTimeControl } from "@/features/forecast/forecast-time";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { ControlField } from "@/ui/form";
+import { DayNav } from "@/ui/day-nav";
 import { Notice } from "@/ui/ui";
 import {
     PlantForecast,
@@ -58,16 +58,17 @@ export function ForecastSection({
     const today = plantDay(timezone);
     const bounds = dateBounds(today);
     const inRange = clampDate(date, bounds) === date;
-    const offersBest = date < today;
+    const isPast = date < today;
+    const chosen = isPast ? forecast : undefined;
     const read: ForecastQuery = {
         scope,
         date,
         forecastInterval,
         poll: date >= plantDay(timezone, -1) ? cadence.live : false,
     };
-    const forecastId = typeof forecast === "number" ? forecast : undefined;
-    const best = offersBest && forecast === "best";
-    const viewKey = `${date}|${forecast ?? ""}|${configurationId ?? ""}|${forecastInterval}`;
+    const forecastId = typeof chosen === "number" ? chosen : undefined;
+    const best = chosen === "best";
+    const viewKey = `${date}|${chosen ?? ""}|${configurationId ?? ""}|${forecastInterval}`;
     const [asIssuedTarget, setAsIssuedTarget] = useState<{
         viewKey: string;
         issueKey: string;
@@ -79,7 +80,7 @@ export function ForecastSection({
         (field) => field === "forecast_id" || field === "selection_mode",
     );
     const recovering =
-        forecast !== undefined && !refused && !!shown.error && !shown.data;
+        chosen !== undefined && !refused && !!shown.error && !shown.data;
     const automatic = useForecastRead(
         { ...read, poll: false },
         inRange && recovering,
@@ -127,10 +128,9 @@ export function ForecastSection({
         shown.data !== undefined &&
         (!offered || confirmed?.at !== optionTime(offered));
     const forgetChoice =
-        forecast !== undefined &&
+        chosen !== undefined &&
         (refused ||
             timeChanged ||
-            (forecast === "best" && !offersBest) ||
             ((shown.data !== undefined ||
                 (recovering && automatic.data !== undefined)) &&
                 (options?.length ?? 0) < 2));
@@ -139,8 +139,9 @@ export function ForecastSection({
             automatic.discard();
     });
     useEffect(() => {
-        if (!navigationPending && forgetChoice) chooseAutomatic();
-    }, [date, forecast, forgetChoice, navigationPending]);
+        if (!navigationPending && (forgetChoice || forecast !== chosen))
+            chooseAutomatic();
+    }, [date, forecast, chosen, forgetChoice, navigationPending]);
     const [lastOptions, setLastOptions] = useState({ date, options });
     if (
         answer &&
@@ -154,7 +155,7 @@ export function ForecastSection({
             ? lastOptions.options
             : options) ?? [];
     const choices = [
-        ...(offersBest ? [{ value: "best", label: choice("best") }] : []),
+        { value: "best", label: choice("best") },
         ...times.map((option) => ({
             value: String(option.forecast_id),
             label: format.updateTime(optionTime(option), timezone, today),
@@ -176,32 +177,27 @@ export function ForecastSection({
     }
     return (
         <>
-            <div className="forecast-controls plant-forecast-controls">
-                <ControlField label={t("forecastDate")}>
-                    <input
-                        type="date"
-                        value={date}
-                        min={bounds.min}
-                        max={bounds.max}
-                        onChange={(event) => {
-                            const next = event.target.value;
-                            show({
-                                date: next,
-                                forecast:
-                                    next && next < today && best
-                                        ? "best"
-                                        : undefined,
-                            });
-                        }}
-                    />
-                </ControlField>
-                {times.length >= 2 && (
+            <div className="forecast-controls">
+                <DayNav
+                    date={date}
+                    stepFrom={clampDate(date, bounds)}
+                    first={bounds.min}
+                    last={bounds.max}
+                    onSelect={(next) =>
+                        show({
+                            date: next,
+                            forecast:
+                                next && next < today && best
+                                    ? "best"
+                                    : undefined,
+                        })
+                    }
+                />
+                {isPast && times.length >= 2 && (
                     <ForecastTimeControl
                         choices={choices}
                         value={
-                            forecast === undefined
-                                ? undefined
-                                : String(forecast)
+                            chosen === undefined ? undefined : String(chosen)
                         }
                         onChoose={chooseTime}
                     />
@@ -272,17 +268,20 @@ function ForecastWithLosses({
             resource={resource}
             productionFromFiles={productionFromFiles}
             onToggleAsIssued={onToggleAsIssued}
-            afterSummary={
+            afterTotal={
+                ask &&
+                losses.data?.zero_price_hours && (
+                    <ZeroPriceLine
+                        zeroPrice={losses.data.zero_price_hours}
+                        scope={scope}
+                        timezone={timezone}
+                    />
+                )
+            }
+            afterHours={
                 ask && (
                     <>
                         <StopNotice scope={scope} timezone={timezone} />
-                        {losses.data?.zero_price_hours && (
-                            <ZeroPriceLine
-                                zeroPrice={losses.data.zero_price_hours}
-                                scope={scope}
-                                timezone={timezone}
-                            />
-                        )}
                         <LossQuestions
                             surface="forecast"
                             resource={losses}

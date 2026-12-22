@@ -1047,7 +1047,9 @@ test("a provider sign-in started at a dated forecast opens that forecast through
     await page.goto(datedForecast);
     const navigations = sentNavigations(page);
     await continueWithGoogle(page);
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-25",
+    );
     await expect(page).toHaveURL(datedForecast);
     expect(navigations).toEqual([
         "document /api/auth/browser/v1/auth/provider/redirect",
@@ -1127,7 +1129,9 @@ test("a provider sign-in that needs the second factor opens the forecast it star
     await continueWithGoogle(page);
     await page.getByLabel("Authenticator code or recovery code").fill("123456");
     await page.getByRole("button", { name: "Verify code" }).click();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-25",
+    );
     await expect(page).toHaveURL(datedForecast);
 });
 
@@ -1148,7 +1152,9 @@ test("a second provider return in the same tab opens the workspace", async ({
     const account = await offerGoogleSignIn(page);
     await page.goto(datedForecast);
     await continueWithGoogle(page);
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-25",
+    );
     account.current = null;
     await page.goto("/app/?social_callback=1");
     await expect(portfolio(page)).toBeVisible();
@@ -1261,7 +1267,9 @@ test("a provider return shows the launch card while its sign-in completes", asyn
         page.getByRole("button", { name: "Sign in with Google" }),
     ).toHaveCount(0);
     release.resolve();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-25");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-25",
+    );
 });
 
 test("a provider sign-in whose session read fails stays at the start address with the callback error", async ({

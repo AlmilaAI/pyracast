@@ -163,11 +163,7 @@ test("an issued forecast in Turkish stays readable on mobile with only the time 
     await expect(
         panel(page).getByRole("heading", { name: "Üretim tahmini" }),
     ).toBeVisible();
-    await expect(
-        panel(page)
-            .locator("p")
-            .getByText(/ tahmini$/),
-    ).toBeVisible();
+    await expect(panel(page).getByText(/^Hazırlandı /)).toBeVisible();
     await expect(panel(page).locator(".tag")).toHaveCount(0);
     const table = page.getByRole("table", { name: "Saatlik değerler" });
     await expect(table.getByRole("columnheader")).toHaveText([
@@ -212,7 +208,7 @@ for (const language of ["en", "tr"] as const) {
                 language === "en" ? "Source & quality" : "Kaynak ve kalite",
             ),
         ).toHaveCount(0);
-        await expect(panel(page).locator(".stat")).toHaveCount(1);
+        await expect(panel(page).locator(".day-total")).toHaveCount(1);
     });
 }
 
@@ -225,8 +221,8 @@ test("an issued forecast uses its update time in the file name", async ({
             name: "Production forecast",
         }),
     ).toBeVisible();
-    await expect(panel(page).getByText(/^Forecast made at /)).toHaveText(
-        "Forecast made at 13 Nov, 21:00",
+    await expect(panel(page).getByText(/^Prepared /)).toHaveText(
+        "Prepared 13 Nov, 21:10",
     );
     await expect(panel(page).getByText(/^Satellite data: /)).toHaveCount(0);
     await expect(panel(page).locator(".tag")).toHaveCount(0);
@@ -289,7 +285,7 @@ test("generation intervals show energy without redundant visible power columns",
     ).toHaveCount(0);
     await expect(
         page.getByRole("img", {
-            name: "Production through the day",
+            name: "Hourly production (MWh)",
             exact: true,
         }),
     ).toBeVisible();
@@ -318,7 +314,7 @@ for (const scenario of ["outage"] as const) {
         await expect(page.getByText(/Green: normal capacity/)).toHaveCount(0);
         await expect(
             page.getByRole("img", {
-                name: "Production through the day",
+                name: "Hourly production (MWh)",
                 exact: true,
             }),
         ).toBeVisible();

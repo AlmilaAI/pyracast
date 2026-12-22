@@ -37,7 +37,7 @@ const NEXT_DAY_TIMES = new Map([
 const plantTime = (value: string) => PLANT_TIMES.get(value) ?? value;
 const nextDayTime = (value: string) => NEXT_DAY_TIMES.get(value) ?? value;
 
-async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
+async function openDay(page: Page, start = "2026-11-14T20:59:40Z") {
     await page.clock.install({ time: new Date(start) });
     await page.clock.setFixedTime(start);
     await mockApi(page);
@@ -48,17 +48,6 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
         const date = url.searchParams.get("date");
         const chosen = Number(url.searchParams.get("forecast_id")) || null;
         const past = date === "2026-11-14" && day.ended;
-        if (past && chosen === 2)
-            return route.fulfill({
-                status: 400,
-                json: {
-                    code: "invalid_request",
-                    message: "Check the highlighted values and try again.",
-                    fields: {
-                        forecast_id: "Choose one of this day's forecast times.",
-                    },
-                },
-            });
         const energy = past ? 230 : 237.773;
         const shownAt = past
             ? savedAt
@@ -72,7 +61,7 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
                 freshness: past ? "archived" : "fresh",
                 issue: {
                     slot_at: shownAt,
-                    issued_at: past ? savedAt : laterAt,
+                    issued_at: shownAt,
                 },
                 selection: {
                     mode: chosen ? "manual" : "auto",
@@ -113,16 +102,16 @@ async function openToday(page: Page, start = "2026-11-14T20:59:40Z") {
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
     const requested = forecastRead(page);
-    await page.getByLabel("Forecast date").fill("2026-11-14");
+    await page.getByLabel("Day", { exact: true }).fill("2026-11-14");
     await requested;
     const panel = page.locator("section.panel");
     return {
         day,
         panel,
-        generation: page.locator(".stat", { hasText: "Daily total" }),
+        generation: page.locator(".day-total", { hasText: "Daily total" }),
         controls: page.locator(".forecast-controls"),
         times: page.getByLabel("Forecast time"),
-        dataLine: panel.getByText(/^Forecast made at /),
+        dataLine: panel.getByText(/^Prepared /),
     };
 }
 
@@ -135,24 +124,17 @@ async function endTheDay(page: Page, day: { ended: boolean }) {
 test("after midnight the day keeps a forecast saved before its sunrise", async ({
     page,
 }) => {
-    const { day, panel, generation, controls, times, dataLine } =
-        await openToday(page);
+    const { day, panel, generation, times, dataLine } = await openDay(page);
     await expect(generation).toContainText("237.77 MWh");
-    await expect(times).toHaveValue("");
-    await expect(times.locator("option")).toHaveText([
-        "Automatic",
-        plantTime(laterAt),
-        plantTime(savedAt),
-    ]);
-    await expect(controls.locator(".tag")).toHaveCount(0);
-    await expect(dataLine).toHaveText(`Forecast made at ${plantTime(laterAt)}`);
+    await expect(times).toHaveCount(0);
+    await expect(dataLine).toHaveText(`Prepared ${plantTime(laterAt)}`);
 
     await endTheDay(page, day);
-    await expect(dataLine).toHaveText(
-        `Forecast made at ${nextDayTime(savedAt)}`,
-    );
+    await expect(dataLine).toHaveText(`Prepared ${nextDayTime(savedAt)}`);
     await expect(times).toHaveCount(0);
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-14");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-14",
+    );
     await expect(generation).toContainText("230");
     await expect(
         panel.getByRole("heading", { name: "Production forecast" }),
@@ -166,9 +148,9 @@ test("after midnight the day keeps a forecast saved before its sunrise", async (
 test("a publication that reuses the chosen id at another time returns to Automatic", async ({
     page,
 }) => {
-    const { day, times, dataLine } = await openToday(
+    const { day, times, dataLine } = await openDay(
         page,
-        "2026-11-14T19:00:00Z",
+        "2026-11-15T09:00:00Z",
     );
     const chosen = forecastRead(page);
     await times.selectOption("2");
@@ -177,11 +159,11 @@ test("a publication that reuses the chosen id at another time returns to Automat
     );
     await expect(times).toHaveValue("2");
     await expect(times.locator("option:checked")).toHaveText(
-        plantTime(laterAt),
+        nextDayTime(laterAt),
     );
-    await expect(dataLine).toHaveText(`Forecast made at ${plantTime(laterAt)}`);
+    await expect(dataLine).toHaveText(`Prepared ${nextDayTime(laterAt)}`);
 
-    const methodDataLine = `Forecast made at ${plantTime(methodAt)}`;
+    const methodDataLine = `Prepared ${nextDayTime(methodAt)}`;
     const display = await page.evaluateHandle((line) => {
         const observed = { showedOtherTimeForChoice: false };
         const observer = new MutationObserver(() => {
@@ -223,39 +205,4 @@ test("a publication that reuses the chosen id at another time returns to Automat
     expect(await display.jsonValue()).toEqual({
         showedOtherTimeForChoice: false,
     });
-});
-
-test("a time chosen today that is refused after midnight shows the automatic forecast", async ({
-    page,
-}) => {
-    const { day, panel, generation, controls, times, dataLine } =
-        await openToday(page);
-    const chosen = forecastRead(page);
-    await times.selectOption("2");
-    await chosen;
-    await expect(times).toHaveValue("2");
-    await expect(times.locator("option:checked")).toHaveText(
-        plantTime(laterAt),
-    );
-    await expect(page).toHaveURL(/forecast=2/);
-    await expect(generation).toContainText("237.77 MWh");
-
-    await endTheDay(page, day);
-    await expect(generation).toContainText("230");
-    await expect(dataLine).toHaveText(
-        `Forecast made at ${nextDayTime(savedAt)}`,
-    );
-    await expect(times).toHaveCount(0);
-    await expect
-        .poll(() => new URL(page.url()).searchParams.has("forecast"))
-        .toBe(false);
-    await expect(controls.locator(".tag")).toHaveCount(0);
-    const next = new URL((await pollOnce(page)).url());
-    expect(next.searchParams.get("resolution_minutes")).toBeNull();
-    expect(next.searchParams.has("forecast_id")).toBe(false);
-    await expect(times).toHaveCount(0);
-    await expect(panel).not.toContainText("237.77");
-    await expect(
-        page.getByRole("table", { name: "Hourly values" }),
-    ).not.toContainText("237.77");
 });
