@@ -50,6 +50,7 @@ from pyracast.metering.official_schedules import (
     OfficialScheduleUnitInput,
     configure_official_schedule,
 )
+from pyracast.metering.requirements import schedule_night
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
@@ -238,6 +239,48 @@ def test_a_changed_realtime_answer_fails_the_job_at_once_and_alarms_for_its_regi
     assert list(regions.values_list("pk", flat=True)) == [job.plant.region_id]
 
 
+@pytest.mark.parametrize("night_reading", [0, -0.003])
+def test_a_small_negative_night_hour_keeps_the_other_hours(
+    monkeypatch: pytest.MonkeyPatch, night_reading: float
+) -> None:
+    job = nightly_job(monkeypatch)
+    rows = meter_rows(job.target_date)
+    rows[2]["total"] = night_reading
+    market = use_market(monkeypatch, pages(rows))
+    for half_hours in range(4):
+        now = NEXT_NIGHT + half_hours * timedelta(minutes=30)
+        assert job.requirement
+        schedule_night(job.requirement.period.collection_id, now)
+        enqueue_due_epias_jobs(now=now)
+        run_admitted_epias_job(job.pk, now=now)
+    job.refresh_from_db()
+    assert job.requirement
+    assert (job.requirement.status, job.requirement.last_error) == ("completed", "")
+    assert len(market.requests) == 1
+    snapshot = EpiasSnapshot.objects.get(job=job)
+    assert snapshot.complete
+    assert Decimal(snapshot.readings[2]["total_mwh"]) == 0
+    assert snapshot.raw_payload["items"][2]["total"] == night_reading
+
+
+def test_a_larger_negative_hour_is_missing_and_leaves_the_other_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    job = nightly_job(monkeypatch)
+    rows = meter_rows(job.target_date)
+    rows[2]["total"] = -0.6
+    use_market(monkeypatch, pages(rows))
+    run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
+    snapshot = EpiasSnapshot.objects.get(job=job)
+    totals = [row["total_mwh"] for row in snapshot.readings]
+    assert totals == ["1.5"] * 2 + [None] + ["1.5"] * 21
+    assert not snapshot.complete
+    assert snapshot.meter_publication is not None
+    edition = snapshot.meter_publication.edition
+    assert edition.readings[2]["total_mwh"] == "-0.6"
+    assert edition.raw_items[2]["total"] == -0.6
+
+
 def settlement_link(monkeypatch: pytest.MonkeyPatch) -> EpiasConnection:
     linked = link_settlement(monkeypatch)
     monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
@@ -423,7 +466,7 @@ def test_a_restore_hold_leaves_an_unresolved_public_incident_intact(
 
 
 @pytest.mark.parametrize("status", [404, 400])
-def test_a_refused_realtime_request_keeps_its_provider_failure_without_alarm(
+def test_a_refused_realtime_request_is_asked_again_and_keeps_its_cause_without_alarm(
     monkeypatch: pytest.MonkeyPatch, status: int
 ) -> None:
     job = nightly_job(monkeypatch)
@@ -431,7 +474,7 @@ def test_a_refused_realtime_request_keeps_its_provider_failure_without_alarm(
     assert not run_admitted_epias_job(job.pk, now=NEXT_NIGHT)
     job.refresh_from_db()
     assert job.requirement
-    assert (job.requirement.status, job.requirement.last_error) == ("failed", "http_4xx")
+    assert (job.requirement.status, job.requirement.last_error) == ("pending", "http_4xx")
     assert (job.requirement.last_call, job.requirement.last_call_status) == (
         "realtime_generation",
         str(status),

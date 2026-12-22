@@ -3280,7 +3280,8 @@ def copied_history(
                 if provider is not None:
                     patch.setattr(provider, "_ticket", provider._ticket)
                     patch.setattr(provider, "_ticket_expires", provider._ticket_expires)
-                    patch.setattr(provider, "_rejected", provider._rejected)
+                    patch.setattr(provider, "_sign_in_pause", provider._sign_in_pause)
+                    patch.setattr(provider, "_sign_in_after", provider._sign_in_after)
                 for space in applicants:
                     patch.setattr(space, "responses", space.responses.copy())
                     patch.setattr(space.client, "cookies", deepcopy(space.client.cookies))

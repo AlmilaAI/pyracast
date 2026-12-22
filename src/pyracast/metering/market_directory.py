@@ -126,9 +126,7 @@ class Download:
     keyed_count: int
 
 
-def _validated(
-    scope: DirectoryScope, plants: tuple[EpiasPlant, ...], acquired_at: datetime
-) -> Download:
+def _validated(plants: tuple[EpiasPlant, ...], acquired_at: datetime) -> Download:
     if not plants:
         raise EpiasError(EpiasJobError.PARTIAL_DATA)
     ordered = tuple(sorted(plants, key=lambda plant: plant.id))
@@ -139,8 +137,6 @@ def _validated(
             len(eic) > 100
             or len(plant.name) > 300
             or len(plant.short_name) > 300
-            or not plant.short_name.strip()
-            or (scope == DirectoryScope.SETTLEMENT and not plant.name.strip())
             or any(INVALID_TEXT.search(value) for value in (eic, plant.name, plant.short_name))
         ):
             raise EpiasError("invalid_epias_schema", received=True)
@@ -153,6 +149,11 @@ def _validated(
         ensure_ascii=False,
     )
     return Download(acquired_at, ordered, hashlib.sha256(canonical.encode()).hexdigest(), keyed)
+
+
+def _named(row: EpiasPlant, *names: str) -> str:
+    """The first name that is not blank; the table takes no row without one."""
+    return next((name for name in names if name.strip()), str(row.id))
 
 
 def _store_content(scope: str, download: Download) -> DirectoryContent:
@@ -173,8 +174,10 @@ def _store_content(scope: str, download: Download) -> DirectoryContent:
                     provider_plant_id=row.id,
                     eic=row.eic or "",
                     match_eic=directory_match_key(row.eic),
-                    name=row.name,
-                    short_name=row.short_name,
+                    name=row.name
+                    if scope == DirectoryScope.REALTIME
+                    else _named(row, row.name, row.short_name),
+                    short_name=_named(row, row.short_name, row.name),
                 )
                 for row in download.plants
             ],
@@ -383,7 +386,6 @@ def run_market_directory_refresh(
             )
             acquired_at = timezone.now()
             download = _validated(
-                claim.scope,
                 read(deadline=clock.started + LAST_REQUEST_START.total_seconds()),
                 acquired_at,
             )

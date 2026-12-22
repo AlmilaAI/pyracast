@@ -2,7 +2,7 @@ import hashlib
 import json
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import TypedDict, cast
@@ -48,7 +48,7 @@ from pyracast.metering.models import (
     MeterWithdrawal,
 )
 from pyracast.metering.period_store import Receipt
-from pyracast.metering.plausibility import refuse_implausible_energy
+from pyracast.metering.plausibility import refuse_implausible_energy, without_negative_hours
 from pyracast.metering.requirements import (
     FeedIdentity,
     admitted_requirement,
@@ -432,7 +432,10 @@ def _write_days(
     *,
     only_days: Collection[date] | None = None,
 ) -> None:
-    data = receipt.data
+    data = replace(
+        receipt.data,
+        readings=without_negative_hours(job.configuration, receipt.data.readings),
+    )
     sub = cast(MeterSubscription, job.subscription)
     start = private_start(sub, job.configuration)
     daily = _daily_production(data, json.loads(data.raw_payload), start)
