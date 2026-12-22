@@ -89,6 +89,7 @@ PURGED = frozenset(
         "plants.PlantRegime",
         "plants.PlantRegimeEvidence",
         "plants.PlantRegimeRow",
+        "plants.PlantSensorReading",
         "plants.PlantSubmission",
         "plants.ProductionImportJob",
         "plants.ProductionImport",
