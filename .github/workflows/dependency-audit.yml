@@ -15,12 +15,14 @@ jobs:
     steps:
       - name: Check out the source
         id: checkout
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up uv
         id: uv
         if: &after-checkout ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        timeout-minutes: 3
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.10
@@ -35,12 +37,14 @@ jobs:
       - name: Set up Node.js
         id: node
         if: ${{ !cancelled() && steps.node_release.outcome == 'success' }}
+        timeout-minutes: 3
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node_release.outputs.version }}
       - name: Sync locked Python dependencies
         id: sync
         if: &after-uv ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 3
         run: uv sync --locked --no-build
       - name: Export locked Python requirements
         id: export
