@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, Min, OuterRef, Q, QuerySet
 from django.db.models.functions import Coalesce
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
@@ -76,19 +76,22 @@ class _Judged:
 
 
 def judged_from(plant_id: int, day_start: datetime) -> datetime:
-    """The start of the earliest stop that may go on at `day_start`, over the night before it."""
-    going_on = (
-        StopDecision.objects.filter(
-            Q(ends_at__gt=day_start - DAY)
-            | Q(still_standing=True, candidate__review_status=OutageReviewStatus.REJECTED),
-            plant_id=plant_id,
-            withdrawn_at__isnull=True,
-        )
-        .order_by("starts_at")
-        .values_list("starts_at", flat=True)
-        .first()
-    )
-    return min(day_start - DAY, going_on or day_start)
+    """The start of the earliest stop that may go on at `day_start`, over the night before it.
+
+    A stop that ended within the day before another began is judged with it: a judgement reads whole
+    days, and would cut the hours of a stop that lie before its first one.
+    """
+    decided = StopDecision.objects.filter(plant_id=plant_id, withdrawn_at__isnull=True)
+    refused = decided.filter(
+        still_standing=True, candidate__review_status=OutageReviewStatus.REJECTED
+    ).aggregate(first=Min("starts_at"))["first"]
+    start = min(day_start, refused or day_start)
+    latest_first = decided.filter(starts_at__lt=start).order_by("-ends_at")
+    for starts_at, ends_at in latest_first.values_list("starts_at", "ends_at"):
+        if ends_at <= start - DAY:
+            break
+        start = min(start, starts_at)
+    return min(day_start - DAY, start)
 
 
 def stop_waiting_for_light(plant_id: int, ended_after: datetime) -> datetime | None:

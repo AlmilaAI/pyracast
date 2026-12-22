@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.db import transaction
@@ -22,7 +23,11 @@ from pyracast.incidents.candidates import (
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, StopDecision
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
-from pyracast.incidents.stop_decisions import plants_with_readings_missing
+from pyracast.incidents.stop_decisions import (
+    judged_from,
+    plants_with_readings_missing,
+    proven_stops,
+)
 from pyracast.method_forecasts import stop_judgement_runtime, stop_light
 from pyracast.method_forecasts.stop_judgement_runtime import (
     deliver_stop_judgement,
@@ -706,3 +711,59 @@ def test_light_is_removed_after_its_kept_days(site: StandingPlant) -> None:
     assert entry.run(timezone.now() + 148 * DAY) == 0
     assert entry.run(timezone.now() + 151 * DAY) == 2
     assert not SatelliteLightDay.objects.exists()
+
+
+@pytest.mark.parametrize(("morning_wm2", "proven"), [((400.0, 400.0), 7), ((60.0, 150.0), 5)])
+def test_a_first_stop_keeps_its_hours_while_a_second_one_goes_on(
+    site: StandingPlant, morning_wm2: tuple[float, float], proven: int
+) -> None:
+    """The repair of the first stop holds for a few hours, then the plant stands for days."""
+
+    def sky(model: str, start: datetime) -> float | None:
+        hour = start.astimezone(ZoneInfo(ISTANBUL)).hour
+        return morning_wm2[hour - 8] if hour in (8, 9) else site.clear_sky(model, start)
+
+    site.sky(sky)
+    thursday = WEDNESDAY + DAY
+    stood = {
+        MONDAY: range(12, 17),
+        TUESDAY: [8, 9, 13, 14, 15, 16],
+        WEDNESDAY: LIT,
+        thursday: LIT,
+    }
+    first = (site.at(MONDAY, 12), site.at(TUESDAY, 10))
+    kept = {}
+    for day, hours in stood.items():
+        site.clock(site.at(day + DAY, 3))
+        site.measure(day, hours)
+        site.judge()
+        asked = [(card.starts_at, card.ends_at) for card in site.questions()]
+        learned = proven_stops(site.plant.pk, *first, timezone.now())
+        kept[day] = (first in asked, [len(stop.proven) for stop in learned])
+    del kept[MONDAY]
+    assert kept == dict.fromkeys([TUESDAY, WEDNESDAY, thursday], (True, [proven]))
+
+
+def test_the_look_back_follows_ten_stops_and_ends_at_the_first_quiet_day(
+    site: StandingPlant,
+) -> None:
+    def decided(day: date, withdrawn_at: datetime | None = None) -> None:
+        StopDecision.objects.create(
+            plant=site.plant,
+            starts_at=site.at(day, 12),
+            ends_at=site.at(day + DAY, 10),
+            still_standing=False,
+            verdict="older",
+            evidence={"proven": []},
+            engine_version="stops-1",
+            decided_at=timezone.now(),
+            withdrawn_at=withdrawn_at,
+        )
+
+    for index in range(10):
+        decided(MONDAY + index * DAY)
+    decided(MONDAY - DAY, withdrawn_at=timezone.now())
+    decided(MONDAY - 3 * DAY)
+    midnight = site.at(MONDAY + 10 * DAY, 0)
+    assert judged_from(site.plant.pk, midnight) == site.at(MONDAY, 12)
+    assert judged_from(site.plant.pk, midnight + 5 * DAY) == midnight + 4 * DAY
