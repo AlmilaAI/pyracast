@@ -137,7 +137,7 @@ export function ForecastSummary({
                     </div>
                 }
             />
-            <DayTotals totals={totals}>
+            <DayTotals totals={totals} labelled={names !== null}>
                 {version.time.kind === "as_issued" && (
                     <span className="fine">
                         {t("asIssuedHeading", {

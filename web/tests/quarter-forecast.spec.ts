@@ -738,6 +738,12 @@ test("quarter forecast handles all-zero days without explicit bounds and estimat
     await expect(
         section.locator("tr.forecast-hour-row .interval-value"),
     ).toHaveText(["—", "2.000"]);
+    await expect(page.locator(".day-total")).toHaveCount(1);
+    await expect(
+        page
+            .locator(".day-total")
+            .getByText("Without full outage", { exact: true }),
+    ).not.toHaveClass(/sr-only/);
     await expect(
         section.getByText("— means no value.", { exact: true }),
     ).toBeVisible();

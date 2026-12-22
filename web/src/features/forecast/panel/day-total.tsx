@@ -21,9 +21,11 @@ export function DayFigureNotice({
 
 export function DayTotals({
     totals,
+    labelled = false,
     children,
 }: {
     totals: readonly { label: string; value: number | null | undefined }[];
+    labelled?: boolean;
     children?: ReactNode;
 }) {
     const format = useFormat();
@@ -32,7 +34,7 @@ export function DayTotals({
         <div className="day-totals">
             {totals.map(({ label, value }) => (
                 <p className="day-total" key={label}>
-                    <span className={totals.length > 1 ? undefined : "sr-only"}>
+                    <span className={labelled ? undefined : "sr-only"}>
                         {label}
                     </span>
                     <strong>
