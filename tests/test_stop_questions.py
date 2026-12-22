@@ -397,6 +397,19 @@ def test_a_refusal_holds_over_dim_and_silent_days(site: StandingPlant) -> None:
     assert list(plants_with_readings_missing()) == []
 
 
+def test_production_before_the_refused_stop_does_not_end_the_answer(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(9, 11))
+    site.judge()
+    site.clock(site.at(WEDNESDAY, 3))
+    site.measure(TUESDAY, LIT)
+    site.judge()
+    site.review(site.questions()[1], RejectCandidate(""))
+    site.measure(MONDAY, range(9, 12))
+    site.measure(TUESDAY, LIT, impossible=LIT)
+    site.judge()
+    assert list(plants_with_readings_missing()) == [site.plant.pk]
+
+
 def test_a_stop_recorded_later_outweighs_the_answer(site: StandingPlant) -> None:
     site.measure(MONDAY, LIT)
     site.judge()
