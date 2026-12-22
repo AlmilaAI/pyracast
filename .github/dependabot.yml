@@ -75,3 +75,6 @@ updates:
       # Upgrade with the OpenAPI generator when its TypeScript peer range permits it.
       - dependency-name: typescript
         versions: ['>=6']
+      # knip 6.53 and later lock a beta of @emnapi through oxc-resolver; lift once a knip release locks a stable one.
+      - dependency-name: knip
+        versions: ['>=6.53']
