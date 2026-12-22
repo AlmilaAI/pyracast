@@ -211,8 +211,34 @@ def merge_time_spans(spans: Sequence[UtcSpan]) -> tuple[UtcSpan, ...]:
     return tuple(merged)
 
 
+@dataclass(frozen=True, slots=True)
+class MeterExclusions:
+    """A recorded outage leaves out all its hours, a planned one only those without production."""
+
+    recorded: tuple[UtcSpan, ...]
+    planned: tuple[UtcSpan, ...]
+
+    def as_json(self) -> dict[str, list[list[str]]]:
+        kinds = {"exclusions": self.recorded}
+        if self.planned:
+            kinds["planned_exclusions"] = self.planned
+        return {
+            name: [[start.isoformat(), end.isoformat()] for start, end in spans]
+            for name, spans in kinds.items()
+        }
+
+
 def clipped_meter_exclusions(
     incidents: Sequence[IncidentEvidence], start_at: datetime, end_at: datetime
+) -> MeterExclusions:
+    return MeterExclusions(
+        recorded=_clipped_stops(incidents, start_at, end_at, planned=False),
+        planned=_clipped_stops(incidents, start_at, end_at, planned=True),
+    )
+
+
+def _clipped_stops(
+    incidents: Sequence[IncidentEvidence], start_at: datetime, end_at: datetime, *, planned: bool
 ) -> tuple[UtcSpan, ...]:
     start_utc = start_at.astimezone(UTC)
     end_utc = end_at.astimezone(UTC)
@@ -220,7 +246,7 @@ def clipped_meter_exclusions(
         return ()
     clipped: list[UtcSpan] = []
     for row in incidents:
-        if row.cancelled_at is not None or not excludes_meter_hours(row):
+        if row.planned != planned or not excludes_meter_hours(row):
             continue
         seg_start = max(row.starts_at.astimezone(UTC), start_utc)
         seg_end = end_utc if row.ends_at is None else min(row.ends_at.astimezone(UTC), end_utc)
@@ -356,8 +382,8 @@ def effective_changed_spans(
     after_layouts: LayoutSeries,
     before_facts: EffectiveSeries,
     after_facts: EffectiveSeries,
-    before_exclusions: tuple[UtcSpan, ...],
-    after_exclusions: tuple[UtcSpan, ...],
+    before_exclusions: MeterExclusions,
+    after_exclusions: MeterExclusions,
     first_day: date,
     last_day: date,
     zone: str,
@@ -368,7 +394,10 @@ def effective_changed_spans(
     fact_spans = _series_changed_spans(
         before_facts, after_facts, first_day=first_day, last_day=last_day
     )
-    excl_spans = exclusion_changed_spans(before_exclusions, after_exclusions, zone=zone)
+    excl_spans = [
+        *exclusion_changed_spans(before_exclusions.recorded, after_exclusions.recorded, zone=zone),
+        *exclusion_changed_spans(before_exclusions.planned, after_exclusions.planned, zone=zone),
+    ]
     return layout_spans, fact_spans, excl_spans
 
 
@@ -426,7 +455,7 @@ def day_fingerprint(
         "history_start": first.isoformat(),
         "layouts": clipped_series(layouts, first, target_date),
         "facts": clipped_series(facts, first, target_date),
-        "exclusions": [[s.isoformat(), e.isoformat()] for s, e in exclusions],
+        **exclusions.as_json(),
     }
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 
@@ -465,7 +494,7 @@ def call_fingerprint(
         "history_start": first.isoformat(),
         "layouts": clipped_series(layouts, first, last_day),
         "facts": clipped_series(facts, first, last_day),
-        "exclusions": [[s.isoformat(), e.isoformat()] for s, e in exclusions],
+        **exclusions.as_json(),
     }
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
 

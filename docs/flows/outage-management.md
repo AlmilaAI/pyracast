@@ -7,35 +7,31 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   capacity in service (stored in MWp; shown and entered in `dc_power`), or effect unknown. Periods are
   half-open; open outages have no end. Full and unknown-effect outages cannot overlap each other; partial
   ones cover whole plant days and may overlap anything.
-- A full outage may be planned: whole plant hours, up to 14 days ahead, one or several intervals, named by
-  its reason (maintenance, grid work, low price, other). Until its end it is an intention (`planned`):
-  forecasts and mails count it at once, and it may overlap a recorded outage. Once the hours pass, it holds
-  only where the meter shows at most 2 % of the AC capacity or no reading; hours that produced are scored
-  against the forecast without it, and the record stays worded as planned. It ends by itself; ending it
-  earlier turns it into a recorded outage. `create_incidents` records the intervals of one plan together.
+- A full outage stated before its end is a plan (`planned`): whole plant hours, up to 14 days ahead, one or
+  several intervals, named by its reason. Forecasts and mails count it at once, also beside an open outage
+  of unknown effect. Once an hour passes, the plan holds only if the meter shows at most 2 % of that day's
+  AC capacity or no reading; an hour that produced is scored against the forecast without it. It ends by
+  itself; ended early or approved late, it stays a plan.
 - Daily capacity in service scales the row's panels by distinct stations out, capped by the lowest panel
   total; every station out is refused. Capacity edits keep station records within one count and panel totals
   under the row's panels. Training per effect: [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the
   second figure: [forecast-and-comparison.md](forecast-and-comparison.md).
 - Every write adds an immutable revision; reads as of a past time see the revision known then.
-- Forecast (today onward) shows active open-loss questions in their own section (filtered before paging);
-  Outages gathers all pages, orders active-question cards first, and places a short question (`Still so?` or
-  `Is it back in service?`) and buttons inside an administrator's outage card (viewers see only
-  `Propose return`; cards keep edit and cancel without duplicating return or link). While resting, Forecast
-  hides the question and the card shows no next-ask day, keeping `Back in service` / `Propose return` from
-  the day after start (plant time). An open return form stays mounted while its revision stays eligible.
+- Forecast (today onward) shows active open-loss questions in their own section; Outages orders their cards
+  first and places a short question (`Still so?` or `Is it back in service?`) and buttons inside an
+  administrator's card (viewers see only `Propose return`). While resting, Forecast hides the question and
+  the card keeps `Back in service` / `Propose return` from the day after start (plant time). An open return
+  form stays mounted while its revision stays eligible.
 - For administrators (or editing support visits), “Still so” and “Not yet” append an `OpenLossAnswer`
   (`POST .../still-open/`) without writing a revision or changing forecasts. The question rests seven plant
-  days (or until an earlier expected return day), returning at plant midnight. The focused receipt confirms
-  the loss as ongoing without a next-ask day and clears once superseded. The hold follows loss state
+  days (or until an earlier expected return day), returning at plant midnight. The hold follows loss state
   (`effect`, `starts_at`, `ends_at`, `cancelled_at`, `stations_out`, `available_dc_mw`): metadata or
   expected-day edits, unchanged proposals, restores within seven days and configuration switches keep it;
   loss-state edits, returns, cancellations or reopens end it without reviving earlier answers. Read-only
   support visits get one refusal (`403 support_read_only`) at the support-strip editing switch.
 - An open partial outage (or its create/edit proposal) may carry an optional expected return day after its
   start day; closed, full and unknown-effect records hold none, and return or cancellation clears it.
-  Forecasts ignore it and nothing auto-closes. On that day, Forecast opens with the full state sentence
-  before asking if it is back, while Outages asks `Is it back in service?` inside the card; both prefill
+  Forecasts ignore it and nothing auto-closes. On that day, Forecast and Outages ask if it is back; both prefill
   the return form without submitting and offer administrators “Not yet” (consuming the passed day and resting
   seven plant days; stale edits or proposals carrying it fail). A new expected day after “Not yet” ends the
   hold at the earlier of that day or seven plant days after the answer.
@@ -46,8 +42,7 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   resting). Pending open edits or cancellations block new proposals and show their approval link; when
   another change waits too, Outages labels each link inside the card. Decisions or withdrawals reveal
   remaining pending proposals on refresh.
-- Recording a return uses “First day back in service” and shows one receipt; a viewer's focuses beside its
-  approval link (naming the record if the first refresh omits it). Returns default to plant today unless the
+- Recording a return uses “First day back in service”. It defaults to plant today unless the
   expected-return question prefills its day; a partial loss starting today first ends tomorrow.
 - Outage and capacity changes mark affected approved plants for [replay](forecast-issuance.md). Admin writes
   and approvals return `forecast_update`. Writes or proposals affecting over 31 eligible live forecast days

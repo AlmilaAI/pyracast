@@ -196,7 +196,7 @@ def plant_outlook(
             if chosen.issue is None and target_date >= today and prepare is not None:
                 plant = with_latest_known_configuration(prepare(plants, now), now).get()
             overlays: Overlays | None = None
-            if has_incidents and not has_incidents[0]:
+            if chosen.issue is None or (has_incidents and not has_incidents[0]):
                 overlays = ()
             elif target_date < today:
                 overlays = past_day_overlays(plant, target_date, now)

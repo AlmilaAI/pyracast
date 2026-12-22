@@ -1,10 +1,9 @@
-from collections.abc import Collection, Iterator, Mapping, Sequence
-from dataclasses import replace
+from collections.abc import Collection, Iterable, Mapping
 from datetime import date, datetime
 
-from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.incident_forecasts import overlay_records
+from pyracast.plants.incident_forecasts import IncidentEvidence, overlay_records
+from pyracast.plants.meter_outages import meter_outages
 from pyracast.plants.models import Plant
 from pyracast.plants.production import NativeProductionDay, native_production_days
 
@@ -18,7 +17,7 @@ def overlays_by_day(
     production: Mapping[date, NativeProductionDay],
 ) -> dict[date, Overlays]:
     """Full stops and records of unknown effect on each day that has one. Where `production` is
-    read, a planned stop covers only the time the plant did not produce."""
+    read, a planned stop covers only the hours in which the plant did not produce."""
     if not days:
         return {}
     zone = plant.region.timezone
@@ -28,15 +27,12 @@ def overlays_by_day(
         local_day_bounds(max(days), zone)[1],
         known_at,
     )
-    overlays: dict[date, Overlays] = {}
-    for day in days if records else ():
-        bounds = local_day_bounds(day, zone)
-        rows = tuple(row for row in records if row.overlaps(*bounds))
-        if day in production:
-            rows = _stood_still(rows, production[day], bounds)
-        if rows:
-            overlays[day] = rows
-    return overlays
+    records = _answered(plant, records, known_at, production.values())
+    overlays = {
+        day: tuple(row for row in records if row.overlaps(*local_day_bounds(day, zone)))
+        for day in (days if records else ())
+    }
+    return {day: rows for day, rows in overlays.items() if rows}
 
 
 def past_day_overlays(plant: Plant, day: date, known_at: datetime) -> Overlays:
@@ -44,35 +40,18 @@ def past_day_overlays(plant: Plant, day: date, known_at: datetime) -> Overlays:
     records = overlay_records(plant.pk, *bounds, known_at)
     if not any(row.planned for row in records):
         return records
-    [production] = native_production_days(plant, day, day, known_at).days
-    return _stood_still(records, production, bounds)
-
-
-def _stood_still(
-    rows: Overlays, production: NativeProductionDay, bounds: tuple[datetime, datetime]
-) -> Overlays:
-    produced = [
-        (slot.starts_at, slot.ends_at)
-        for slot in production.slots
-        if slot.effective is not None and slot.effective["quality"] == "valid"
-    ]
+    production = native_production_days(plant, day, day, known_at).days
     return tuple(
-        part
-        for row in rows
-        for part in (_outside(row, produced) if row.planned else (row,))
-        if part.overlaps(*bounds)
+        row for row in _answered(plant, records, known_at, production) if row.overlaps(*bounds)
     )
 
 
-def _outside(
-    row: IncidentEvidence, produced: Sequence[tuple[datetime, datetime]]
-) -> Iterator[IncidentEvidence]:
-    resumes_at = row.starts_at
-    for start, end in produced:
-        if not row.overlaps(start, end):
-            continue
-        if start > resumes_at:
-            yield replace(row, starts_at=resumes_at, ends_at=start)
-        resumes_at = end
-    if row.ends_at is None or resumes_at < row.ends_at:
-        yield replace(row, starts_at=resumes_at)
+def _answered(
+    plant: Plant, records: Overlays, known_at: datetime, production: Iterable[NativeProductionDay]
+) -> Overlays:
+    return meter_outages(plant.pk, records, known_at, plant.region.timezone).answered_by(
+        (slot.starts_at, slot.ends_at, slot.effective["energy_mwh"])
+        for day in production
+        for slot in day.slots
+        if slot.effective is not None and slot.effective["quality"] != "invalid"
+    )

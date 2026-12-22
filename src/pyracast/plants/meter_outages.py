@@ -1,38 +1,101 @@
-from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from typing import cast
+from zoneinfo import ZoneInfo
 
-from pyracast.incidents.evidence import IncidentEvidence
-from pyracast.plants.capacity import capacity_rows, latest_capacity
-from pyracast.plants.forecasting import physical_power_ceiling_mw
+from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
+from pyracast.plants.incident_policy import IncidentEvidence
 
 IDLE_SHARE_OF_AC_CAPACITY = 0.02
 _HOUR = timedelta(hours=1)
 
+type Reading = tuple[datetime, datetime, float]
+
 
 @dataclass(frozen=True, slots=True)
 class MeterOutages:
-    """The outages of a meter reading: a planned stop holds only while the plant stood still."""
+    """The outages of a plant and what tells whether a planned stop among them took place."""
 
     incidents: tuple[IncidentEvidence, ...]
-    idle_mw: float
+    capacity: tuple[Row, ...]
+    zone: ZoneInfo
 
-    def cover(self, start: datetime, end: datetime, energy_mwh: float) -> bool:
-        idle = energy_mwh <= self.idle_mw * ((end - start) / _HOUR)
-        return any(row.overlaps(start, end) and (idle or not row.planned) for row in self.incidents)
+    def answered_by(self, readings: Iterable[Reading]) -> tuple[IncidentEvidence, ...]:
+        """The outages with each planned stop cut to the plant hours that did not produce. An hour
+        without a reading keeps the plan."""
+        if not self._planned:
+            return self.incidents
+        known = tuple(
+            (begin.astimezone(UTC), finish.astimezone(UTC), energy)
+            for begin, finish, energy in readings
+        )
+        return tuple(
+            part
+            for row in self.incidents
+            for part in (self._still_parts(row, known) if row.planned else (row,))
+        )
+
+    def judged_span(self, start: datetime, end: datetime) -> tuple[datetime, datetime]:
+        """The span whose readings decide which outages hold between two instants."""
+        if not self._planned:
+            return start, end
+        return self._hour_start(start), self._next_hour(end - timedelta.resolution)
+
+    @property
+    def _planned(self) -> bool:
+        return any(row.planned for row in self.incidents)
+
+    def _still_parts(
+        self, plan: IncidentEvidence, readings: Sequence[Reading]
+    ) -> Iterator[IncidentEvidence]:
+        plan_end = cast(datetime, plan.ends_at)
+        near = [row for row in readings if plan.overlaps(row[0], row[1])]
+        still_from = start = plan.starts_at.astimezone(UTC)
+        while start < plan_end:
+            end = min(self._next_hour(start), plan_end)
+            if _energy(near, start, end) > self._idle_mw(start) * ((end - start) / _HOUR):
+                if still_from < start:
+                    yield replace(plan, starts_at=still_from, ends_at=start)
+                still_from = end
+            start = end
+        if still_from < plan_end:
+            yield replace(plan, starts_at=still_from)
+
+    def _hour_start(self, moment: datetime) -> datetime:
+        local = moment.astimezone(self.zone)
+        return moment - timedelta(
+            minutes=local.minute, seconds=local.second, microseconds=local.microsecond
+        )
+
+    def _next_hour(self, moment: datetime) -> datetime:
+        return self._hour_start(moment) + _HOUR
+
+    def _idle_mw(self, moment: datetime) -> float:
+        row = in_force(self.capacity, moment.astimezone(self.zone).date())
+        if row is None:
+            return 0.0
+        rated = row.inverter_capacity_mw
+        return IDLE_SHARE_OF_AC_CAPACITY * (row.dc_capacity_mw if rated is None else rated)
 
 
-NO_OUTAGES = MeterOutages((), 0.0)
+NO_OUTAGES = MeterOutages((), (), ZoneInfo("UTC"))
+
+
+def _energy(readings: Sequence[Reading], start: datetime, end: datetime) -> float:
+    return sum(
+        energy * ((min(end, finish) - max(start, begin)) / (finish - begin))
+        for begin, finish, energy in readings
+        if begin < end and finish > start
+    )
 
 
 def meter_outages(
-    plant_id: int, incidents: Sequence[IncidentEvidence], known_at: datetime
+    plant_id: int, incidents: Sequence[IncidentEvidence], known_at: datetime, zone: str
 ) -> MeterOutages:
-    planned = any(row.planned for row in incidents)
-    return MeterOutages(tuple(incidents), _idle_mw(plant_id, known_at) if planned else 0.0)
-
-
-def _idle_mw(plant_id: int, known_at: datetime) -> float:
-    capacity = latest_capacity(plant_id, as_of=known_at)
-    rows = capacity_rows(capacity) if capacity is not None else ()
-    return IDLE_SHARE_OF_AC_CAPACITY * physical_power_ceiling_mw(rows[-1]) if rows else 0.0
+    capacity = (
+        latest_capacity(plant_id, as_of=known_at) if any(row.planned for row in incidents) else None
+    )
+    return MeterOutages(
+        tuple(incidents), capacity_rows(capacity) if capacity is not None else (), ZoneInfo(zone)
+    )
