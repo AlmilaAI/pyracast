@@ -54,6 +54,7 @@ from pyracast.plants.models import Plant
 from pyracast.plants.preparation import incidents_changed
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
+from pyracast.plants.stop_checks import open_stop_recorded
 from pyracast.regions.models import Region
 
 
@@ -305,7 +306,7 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
     )
     now = timezone.now()
     if is_open_stop(row):
-        Plant.objects.filter(pk=plant.pk).update(next_stop_check_at=now)
+        open_stop_recorded(plant.pk, now)
     if forecast_changed:
         Plant.objects.filter(pk=plant.pk).update(
             forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", now),
@@ -485,9 +486,11 @@ def prepare_incident_finish(
     if lock:
         rows = rows.select_for_update()
     row = rows.get(pk=incident_id, plant=plant)
-    if row.revision != expected_revision:
+    # An end only the readings gave, which the person has not seen, yields to the person's.
+    overrules = row.updated_by_id is None and row.revision == expected_revision + 1
+    if row.revision != expected_revision and not overrules:
         raise StaleIncidentError(row)
-    if row.cancelled_at is not None or (not cancel and row.ends_at is not None):
+    if row.cancelled_at is not None or (not cancel and row.ends_at is not None and not overrules):
         raise DomainError(ErrorCode.INCIDENT_CLOSED)
     now = timezone.now()
     if cancel:
@@ -499,6 +502,7 @@ def prepare_incident_finish(
     else:
         _validate_end(row.starts_at, ends_at, now)
         row.ends_at = ends_at
+        row.ended_from_production = actor is None
         _check_partial(plant, row)
     row.expected_return_on = None
     row.revision += 1
@@ -539,7 +543,6 @@ def end_stop_from_production(plant: Plant, row: PlantIncident, resumed_at: datet
     ended = prepare_incident_finish(
         None, plant, incident_id=row.pk, expected_revision=row.revision, ends_at=resumed_at
     )
-    ended.ended_from_production = True
     _write(plant, ended, None)
 
 

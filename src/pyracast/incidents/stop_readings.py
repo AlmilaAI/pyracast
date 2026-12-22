@@ -1,31 +1,34 @@
+import enum
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import EpiasSnapshot
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
-from pyracast.plants.forecasting import physical_power_ceiling_mw
-from pyracast.plants.measurements import (
-    Measurement,
-    ProductionMeasurements,
-    select_production_measurements,
-)
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.measurements import Measurement, select_production_measurements
+from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.production import slot_value
+from pyracast.provider_readings import decode_provider_reading
 from pyracast.solar import daylight_window
 
 PRODUCING_SHARE_OF_AC_CAPACITY = 0.02
 _HOUR = timedelta(hours=1)
 
 
+class Output(enum.Enum):
+    PRODUCING = enum.auto()
+    LITTLE = enum.auto()
+    NONE = enum.auto()
+    UNKNOWN = enum.auto()
+
+
 @dataclass(frozen=True, slots=True)
-class MeasuredHour:
+class DaylightHour:
     starts_at: datetime
-    producing: bool
-    idle: bool
+    output: Output
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,61 +37,73 @@ class StopReading:
     standing_at: datetime | None = None
 
 
-def read_stop(hours: Iterable[MeasuredHour], stated_at: datetime) -> StopReading:
-    """What consecutive measured daylight hours say about a stop recorded as open.
+def read_stop(hours: Iterable[DaylightHour], stated_at: datetime) -> StopReading:
+    """What consecutive daylight hours since the start of an open stop say about it.
 
-    Production in hours before `stated_at` ends the stop only once the readings showed it
-    standing: without that, a start entered too early would end a real stop.
+    Production that merely runs on from the recorded start until `stated_at` contradicts the
+    start, not the stop: whoever recorded it later saw the plant standing.
     """
-    resumed_at: datetime | None = None
+    ran_on = True
     standing_at: datetime | None = None
-    for first, second in pairwise(hours):
-        if second.starts_at - first.starts_at != _HOUR:
-            continue
-        if first.idle and second.idle:
-            standing_at, resumed_at = second.starts_at, None
+    previous: DaylightHour | None = None
+    for hour in hours:
+        pair = (
+            {previous.output, hour.output}
+            if previous is not None and hour.starts_at - previous.starts_at == _HOUR
+            else set()
+        )
+        if hour.output is Output.UNKNOWN:
+            ran_on = False
+        elif pair == {Output.NONE}:
+            ran_on, standing_at = False, hour.starts_at
         elif (
-            resumed_at is None
-            and first.producing
-            and second.producing
-            and (standing_at is not None or first.starts_at > stated_at)
+            previous is not None
+            and pair == {Output.PRODUCING}
+            and (not ran_on or previous.starts_at > stated_at)
         ):
-            resumed_at = first.starts_at
-    return StopReading(resumed_at, None if resumed_at else standing_at)
+            return StopReading(resumed_at=previous.starts_at)
+        previous = hour
+    return StopReading(standing_at=standing_at)
 
 
-def measured_daylight_hours(
+def daylight_hours(
     plant: Plant, configuration: PlantConfiguration, since: datetime, now: datetime
-) -> Iterator[MeasuredHour]:
-    """Plant-local hours from `since` that lie wholly in daylight and are wholly measured."""
+) -> Iterator[DaylightHour]:
+    """Plant-local hours from `since` that lie wholly in daylight, up to the last measured day."""
     if since >= now:
         return
     zone = ZoneInfo(configuration.timezone)
-    day = since.astimezone(zone).date()
+    first_day = since.astimezone(zone).date()
     selected = select_production_measurements(
-        plant, configuration, local_day_bounds(day, zone.key)[0], now, now
-    )
-    corrected = _corrected_values(selected)
+        plant, configuration, local_day_bounds(first_day, zone.key)[0], now, now
+    ).selection
+    metered = {row.starts_at for row in selected.providers}
     readings: defaultdict[date, list[Measurement]] = defaultdict(list)
-    for row in selected.selection.effective:
-        if row.quality != "invalid" and row.pk not in corrected:
+    for row in selected.effective:
+        if row.quality != "invalid":
             readings[row.starts_at.astimezone(zone).date()].append(row)
     capacity = capacity_rows(current_capacity(plant.pk))
-    for day in sorted(readings):
+    for offset in range((max(readings, default=first_day) - first_day).days + 1):
+        day = first_day + timedelta(days=offset)
         installed = in_force(capacity, day)
+        hours = [start for start in _hours_in_daylight(configuration, day) if start >= since]
         if installed is None or not _meters_only_panels(installed):
+            yield from (DaylightHour(start, Output.UNKNOWN) for start in hours)
             continue
-        threshold = PRODUCING_SHARE_OF_AC_CAPACITY * physical_power_ceiling_mw(installed)
-        for start in _daylight_hours(configuration, day):
-            if start < since:
-                continue
-            value = slot_value(readings[day], start, start + _HOUR)
-            if value is not None:
-                energy = value["energy_mwh"]
-                yield MeasuredHour(start, producing=energy > threshold, idle=energy <= 0)
+        rows = readings.get(day, [])
+        outputs = {start: _output(rows, start, installed) for start in hours}
+        if Output.PRODUCING in outputs.values():
+            corrected = _corrected_starts(plant, configuration, rows, metered)
+            outputs |= {
+                start: Output.UNKNOWN
+                for start in hours
+                if outputs[start] is Output.PRODUCING
+                and any(start <= moment < start + _HOUR for moment in corrected)
+            }
+        yield from (DaylightHour(start, output) for start, output in outputs.items())
 
 
-def _daylight_hours(configuration: PlantConfiguration, day: date) -> Iterator[datetime]:
+def _hours_in_daylight(configuration: PlantConfiguration, day: date) -> Iterator[datetime]:
     windows = daylight_window(
         day, configuration.timezone, configuration.latitude, configuration.longitude
     ).windows
@@ -99,14 +114,65 @@ def _daylight_hours(configuration: PlantConfiguration, day: date) -> Iterator[da
         start += _HOUR
 
 
-def _corrected_values(selected: ProductionMeasurements) -> set[int]:
-    """Entered values that replaced an earlier one, whether entered or read from the meter."""
-    metered = {row.starts_at for row in selected.selection.providers}
+def _output(rows: list[Measurement], start: datetime, installed: Row) -> Output:
+    value = slot_value(rows, start, start + _HOUR)
+    if value is None:
+        return Output.UNKNOWN
+    energy = value["energy_mwh"]
+    if energy <= 0:
+        return Output.NONE
+    ac_capacity = installed.inverter_capacity_mw
+    # Panels exceed the inverters they feed, so an unknown AC capacity asks for more production.
+    known_capacity = installed.dc_capacity_mw if ac_capacity is None else ac_capacity
+    above = energy > PRODUCING_SHARE_OF_AC_CAPACITY * known_capacity
+    return Output.PRODUCING if above else Output.LITTLE
+
+
+def _corrected_starts(
+    plant: Plant,
+    configuration: PlantConfiguration,
+    rows: Sequence[Measurement],
+    metered: set[datetime],
+) -> set[datetime]:
+    """Starts of one day's values that replaced an entered value, a meter reading, or the
+    standstill that the same meter published before."""
+    entered = [row for row in rows if row.pk is not None]
+    earlier = (
+        ProductionObservation.objects.filter(
+            plant=plant,
+            measurement_basis=configuration.measurement_basis,
+            starts_at__lt=max(row.ends_at for row in entered),
+            ends_at__gt=min(row.starts_at for row in entered),
+        )
+        if entered
+        else ()
+    )
+    replaced = [(row.pk, row.starts_at, row.ends_at) for row in earlier]
+    corrected = {
+        row.starts_at
+        for row in entered
+        if row.starts_at.replace(minute=0) in metered
+        or any(
+            pk < (row.pk or 0) and starts_at < row.ends_at and ends_at > row.starts_at
+            for pk, starts_at, ends_at in replaced
+        )
+    }
+    for snapshot in {row.snapshot.pk: row.snapshot for row in rows if row.snapshot}.values():
+        corrected |= _published_as_standing_before(snapshot)
+    return corrected
+
+
+def _published_as_standing_before(snapshot: EpiasSnapshot) -> set[datetime]:
+    editions = EpiasSnapshot.objects.filter(
+        connection_id=snapshot.connection_id,
+        source_kind=snapshot.source_kind,
+        provider_plant__id=snapshot.provider_plant.get("id"),
+        target_date=snapshot.target_date,
+        pk__lt=snapshot.pk,
+    ).values_list("readings", flat=True)
+    readings = (decode_provider_reading(value) for edition in editions for value in edition)
     return {
-        row.pk
-        for row in selected.eligible_manual
-        if row.supersedes_id is not None
-        or row.starts_at.replace(minute=0, second=0, microsecond=0) in metered
+        reading.start for reading in readings if reading is not None and reading.energy_mwh <= 0
     }
 
 

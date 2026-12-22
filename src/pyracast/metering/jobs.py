@@ -540,7 +540,7 @@ def _write_days(
     if snapshots:
         from pyracast.plants.preparation import readings_changed
 
-        readings_changed([job.plant_id], now)
+        readings_changed(job.plant_id, now)
 
 
 def run_epias_job(
