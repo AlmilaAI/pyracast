@@ -36,7 +36,8 @@ and `src/pyracast/plants/`.
   invented.
 - The forecast method has its own cap (`pyracast.plants.layout.method_cap_mw`,
   [FORECAST_METHOD.md](FORECAST_METHOD.md)): on `net_export` it refuses an export limit of `0` or `None` instead
-  of clipping to zero or leaving it out, and on `ac_generation` an export limit below inverter capacity.
+  of clipping to zero or leaving it out, and on `ac_generation` an unknown inverter capacity or an export limit
+  below it.
 - Clipping applies to each native interval before hourly aggregation: a mean cannot recover finer clipping.
 
 ## Tracking geometry transfer
