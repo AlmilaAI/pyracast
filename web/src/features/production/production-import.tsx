@@ -335,7 +335,7 @@ function ReviewImport({
                                 <div className="fine">
                                     {t("findings.days", {
                                         days: finding.first_days
-                                            .map(format.longDay)
+                                            .map((day) => format.longDay(day))
                                             .join(", "),
                                         more:
                                             finding.days -
