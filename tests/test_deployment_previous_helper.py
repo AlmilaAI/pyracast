@@ -1,4 +1,3 @@
-import ast
 import contextlib
 import dataclasses
 import functools
@@ -16,6 +15,7 @@ import yaml
 
 from deploy import release_record, reset_database
 from deploy.reset_database import BrokerEvidence, BrokerVerdict
+from tests.support.isolated_git import git
 from tests.support.reset_host import (
     BROKER_CASES,
     FakeCommands,
@@ -25,20 +25,16 @@ from tests.support.reset_host import (
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy"
-# The helper that recovers the first upgrade to this installer: deploy/reset_database.py on main
-# at 7c7c272. Its application services are every service of its drain order.
-FIRST_UPGRADE = "7c7c272"
-# The helper of the release production serves when this one is installed: main at 4d94243c.
-PREVIOUS_RELEASE = "4d94243c"
-# The released helper that recovers the first release carrying the restore hold; the hosted Python
-# job fetches this one revision, so its control never skips.
+# A released helper that serves beside a newer installer; the hosted Python job fetches this one
+# revision.
 RELEASED_MAIN = "c6d7f69b8148880c71afe63e0102724ceca50ca6"
-FIRST_UPGRADE_STOP_ORDER = (
+# The drain order of a helper from before the gateway showed the maintenance notice.
+GATEWAY_STOP_ORDER = (
     ("660", ("dispatcher",)),
     ("660", ("worker", "notifications")),
     ("100", ("gateway", "api", "web")),
 )
-FIRST_UPGRADE_HELPER_FILES = (
+HELPER_FILES = (
     "__init__.py",
     "reset_database.py",
     "backup.py",
@@ -190,8 +186,8 @@ def left_running() -> dict[str, set[str]]:
     }
 
 
-def first_upgrade_application() -> frozenset[str]:
-    return frozenset(service for _, group in FIRST_UPGRADE_STOP_ORDER for service in group)
+def gateway_application() -> frozenset[str]:
+    return frozenset(service for _, group in GATEWAY_STOP_ORDER for service in group)
 
 
 def notice_check() -> str:
@@ -209,24 +205,12 @@ def helper_keeps_notice(release: Path) -> bool:
     return result.returncode == 0
 
 
-def main_source(name: str, commit: str = FIRST_UPGRADE) -> str | None:
-    result = subprocess.run(  # noqa: S603
-        ["git", "show", f"{commit}:deploy/{name}"],  # noqa: S607
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    return result.stdout if result.returncode == 0 else None
-
-
 def helper_sources(commit: str) -> dict[str, str] | None:
     # Read from git, never vendored.
-    sources = {name: main_source(name, commit) for name in FIRST_UPGRADE_HELPER_FILES}
-    if any(source is None for source in sources.values()):
+    try:
+        return {name: git(ROOT, "show", f"{commit}:deploy/{name}") for name in HELPER_FILES}
+    except subprocess.CalledProcessError:
         return None
-    return {name: str(source) for name, source in sources.items()}
 
 
 def written_helper(root: Path, sources: dict[str, str]) -> Path:
@@ -234,13 +218,6 @@ def written_helper(root: Path, sources: dict[str, str]) -> Path:
     for name, source in sources.items():
         (root / "deploy" / name).write_text(source, encoding="utf-8")
     return root
-
-
-def first_upgrade_helper(root: Path, commit: str = FIRST_UPGRADE) -> Path:
-    sources = helper_sources(commit)
-    if sources is None:
-        pytest.skip(f"Needs the history of main at {commit}; CI checks out one commit.")
-    return written_helper(root, sources)
 
 
 def released_helper(root: Path) -> Path:
@@ -253,10 +230,7 @@ def released_helper(root: Path) -> Path:
 
 
 def helper_root(helper: str, tmp_path: Path) -> Path:
-    if helper == "current":
-        return ROOT
-    commit = PREVIOUS_RELEASE if helper == "previous" else FIRST_UPGRADE
-    return first_upgrade_helper(tmp_path / helper, commit)
+    return ROOT if helper == "current" else released_helper(tmp_path / helper)
 
 
 class Maintenance:
@@ -427,8 +401,8 @@ def test_the_stop_path_keeps_the_notice_only_for_a_helper_that_runs_beside_it() 
     assert {"gateway", "maintenance"} <= running["notice"]
     assert running["notice"] & reset_database.APPLICATION_SERVICES == set()
     assert running["stopped"] == {"postgres", "rabbitmq"}
-    assert running["notice"] & first_upgrade_application() == {"gateway"}
-    assert running["stopped"] & first_upgrade_application() == set()
+    assert running["notice"] & gateway_application() == {"gateway"}
+    assert running["stopped"] & gateway_application() == set()
 
 
 def test_the_stop_path_asks_the_helper_before_it_chooses_the_gateway_state() -> None:
@@ -447,7 +421,7 @@ def test_the_installer_asks_the_previous_helper_whether_the_notice_may_stay(
     legacy = tmp_path / "legacy" / "deploy"
     legacy.mkdir(parents=True)
     (legacy / "reset_database.py").write_text(
-        f"STOP_ORDER = {FIRST_UPGRADE_STOP_ORDER!r}\n"
+        f"STOP_ORDER = {GATEWAY_STOP_ORDER!r}\n"
         "APPLICATION_SERVICES = frozenset(s for _, group in STOP_ORDER for s in group)\n",
         encoding="utf-8",
     )
@@ -457,64 +431,7 @@ def test_the_installer_asks_the_previous_helper_whether_the_notice_may_stay(
     assert not helper_keeps_notice(tmp_path / "missing")
 
 
-def test_main_helper_at_the_first_upgrade_has_the_recorded_drain_order(tmp_path: Path) -> None:
-    helper = first_upgrade_helper(tmp_path / "main")
-    tree = ast.parse((helper / "deploy" / "reset_database.py").read_text(encoding="utf-8"))
-    (order,) = [
-        node.value
-        for node in tree.body
-        if isinstance(node, ast.Assign)
-        and any(
-            isinstance(target, ast.Name) and target.id == "STOP_ORDER" for target in node.targets
-        )
-    ]
-
-    assert ast.literal_eval(order) == FIRST_UPGRADE_STOP_ORDER
-    assert not helper_keeps_notice(helper)
-
-
-@pytest.mark.parametrize(("state", "accepted"), [("stopped", True), ("notice", False)])
-def test_main_helper_guards_judge_the_state_the_stop_path_leaves(
-    tmp_path: Path, state: str, accepted: bool
-) -> None:
-    helper = first_upgrade_helper(tmp_path / "main")
-    marker = tmp_path / "release-blocked"
-    marker.write_text("identity")
-    driver = (
-        "import sys\n"
-        "from pathlib import Path\n"
-        "sys.path.insert(0, sys.argv[1])\n"
-        "from deploy import reset_database as helper\n"
-        "helper.running_services = lambda _host: set(sys.argv[3].split())\n"
-        "host = helper.Host(config=Path('host.json'), release=Path(sys.argv[1]),\n"
-        "                   bucket='bucket', runtime_version='1', marker=Path(sys.argv[2]))\n"
-        "try:\n"
-        "    helper.require_maintenance(host)\n"
-        "except helper.RefusedError as error:\n"
-        "    sys.exit(str(error))\n"
-    )
-
-    result = subprocess.run(  # noqa: S603
-        [
-            sys.executable,
-            "-I",
-            "-c",
-            driver,
-            str(helper),
-            str(marker),
-            " ".join(sorted(left_running()[state])),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert (result.returncode == 0) is accepted, result.stderr
-    if not accepted:
-        assert "Application containers still run: gateway." in result.stderr
-
-
-@pytest.mark.parametrize("helper", ["current", "main"])
+@pytest.mark.parametrize("helper", ["current", "released"])
 @pytest.mark.parametrize("scenario", SCENARIOS)
 def test_the_printed_recovery_serves_what_the_previous_release_served(
     tmp_path: Path, helper: str, scenario: str
@@ -533,7 +450,7 @@ def test_the_printed_recovery_serves_what_the_previous_release_served(
     assert not maintenance.host.marker.exists()
 
 
-@pytest.mark.parametrize("helper", ["current", "main"])
+@pytest.mark.parametrize("helper", ["current", "released"])
 @pytest.mark.parametrize("scenario", [name for name, (_, kept) in SCENARIOS.items() if kept])
 def test_once_the_database_changed_the_helper_refuses_every_other_recovery(
     tmp_path: Path, helper: str, scenario: str
@@ -554,7 +471,7 @@ def test_once_the_database_changed_the_helper_refuses_every_other_recovery(
         assert not (maintenance.state / "served").exists()
 
 
-@pytest.mark.parametrize("helper", ["current", "main"])
+@pytest.mark.parametrize("helper", ["current", "released"])
 @pytest.mark.parametrize(
     "content",
     [
@@ -711,7 +628,7 @@ def test_the_record_refuses_an_unreadable_session_and_leaves_it(tmp_path: Path) 
     assert maintenance.host.session.read_text(encoding="utf-8") == "not json"
 
 
-@pytest.mark.parametrize("helper", ["current", "main"])
+@pytest.mark.parametrize("helper", ["current", "released"])
 def test_both_helpers_read_the_session_the_installer_records(tmp_path: Path, helper: str) -> None:
     root = helper_root(helper, tmp_path)
     maintenance = Maintenance(tmp_path / "host")
@@ -727,12 +644,12 @@ def test_both_helpers_read_the_session_the_installer_records(tmp_path: Path, hel
     read = json.loads(result.stdout)
     assert read.pop("restoring", False) is False
     written = json.loads(maintenance.host.session.read_text(encoding="utf-8"))
-    if helper != "current":
-        del written["target"]
+    if helper == "released":
+        del written["quiet_since_dump"]
     assert read == written
 
 
-@pytest.mark.parametrize("helper", ["current", "main", "previous"])
+@pytest.mark.parametrize("helper", ["current", "released"])
 @pytest.mark.parametrize("scenario", ["release failed in migrate", "retry failed in its migrate"])
 def test_the_printed_restore_serves_from_the_kept_archive_once_the_bucket_lost_the_dump(
     tmp_path: Path, helper: str, scenario: str

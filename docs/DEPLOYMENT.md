@@ -25,11 +25,12 @@ deployment rights. `secret_replica_location` cannot change: a moved deployment k
 
 ```bash
 export PROJECT_ID=your-project-id
-gcloud storage buckets create "gs://$PROJECT_ID-pyracast-tfstate" \
+export STATE_BUCKET="pyracast-tfstate-$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+gcloud storage buckets create "gs://$STATE_BUCKET" \
   --project="$PROJECT_ID" --location=europe-west1 --uniform-bucket-level-access --public-access-prevention
-gcloud storage buckets update "gs://$PROJECT_ID-pyracast-tfstate" --project="$PROJECT_ID" --versioning
+gcloud storage buckets update "gs://$STATE_BUCKET" --project="$PROJECT_ID" --versioning
 terraform -chdir=infra/terraform init \
-  -backend-config="bucket=$PROJECT_ID-pyracast-tfstate" -backend-config=prefix=production
+  -backend-config="bucket=$STATE_BUCKET" -backend-config=prefix=production
 terraform -chdir=infra/terraform plan -out=production.tfplan
 terraform -chdir=infra/terraform apply production.tfplan
 ```

@@ -21,6 +21,7 @@ import yaml
 
 from deploy import (
     ci_images,
+    isolated_git,
     release_authorization,
     release_record,
     release_scope,
@@ -4004,7 +4005,7 @@ SCRIPT_SUFFIXES = (".mjs", ".cjs", ".js", ".mts", ".cts", ".ts", ".tsx")
 
 
 def tracked_files() -> frozenset[str]:
-    return frozenset(release_authorization._git(ROOT, "ls-files", "-z").split("\0")) - {""}
+    return frozenset(isolated_git.git(ROOT, "ls-files", "-z").split("\0")) - {""}
 
 
 def repository_name(path: Path, root: Path = ROOT) -> str | None:

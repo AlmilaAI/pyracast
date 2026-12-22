@@ -770,7 +770,7 @@ PY
     cp "$live/deploy/release.env" /live-release.env
     touch "$live/deploy/runtime_secrets.py"
     ln -s "$live" /opt/pyracast/current
-    # The previous release's recovery helper; the first upgrade's (main at 7c7c272) counts the gateway.
+    # The recovery helper of the previous release; one from before the notice counts the gateway.
     helper_services='"dispatcher", "worker", "notifications", "api", "web"'
     if [[ $MODE == legacy-* ]]; then helper_services+=', "gateway"'; fi
     printf 'APPLICATION_SERVICES = frozenset({%s})\n' "$helper_services" >"$live/deploy/reset_database.py"

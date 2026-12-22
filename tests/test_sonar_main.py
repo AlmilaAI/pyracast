@@ -688,7 +688,7 @@ def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions
         "persist-credentials": False,
         "sparse-checkout-cone-mode": False,
         "sparse-checkout": (
-            "/deploy/__init__.py\n/deploy/release_authorization.py\n"
+            "/deploy/__init__.py\n/deploy/isolated_git.py\n/deploy/release_authorization.py\n"
             "/scripts/__init__.py\n/scripts/sonar_main.py\n"
         ),
     }
