@@ -213,9 +213,10 @@ def test_an_exception_for_another_service_package_or_vulnerability_accepts_nothi
 
     assert review.accepted == []
     assert review.rejected == findings
-    assert review.problems == [
+    assert review.problems == []
+    assert review.warnings == [
         f"Image scan exception {exception['service']}: {exception['vulnerability']} in "
-        f"{exception['package']} is no longer reported; remove it."
+        f"{exception['package']} is not reported as HIGH or CRITICAL now; it ends on 2026-12-21."
     ]
 
 
@@ -253,16 +254,58 @@ def test_an_exception_without_a_reason_accepts_nothing(reports: Path, reason: st
     ]
 
 
-def test_an_exception_no_longer_reported_must_be_removed(reports: Path) -> None:
+def test_an_exception_not_reported_now_only_warns(reports: Path) -> None:
     review = review_findings(check(reports), [entry(), entry("web")], TODAY)
 
     assert review.accepted == []
     assert review.rejected == []
-    assert review.problems == [
-        "Image scan exception backend: CVE-2026-124709 in libssl3t64 is no longer reported; "
-        "remove it.",
-        "Image scan exception web: CVE-2026-124709 in libssl3t64 is no longer reported; remove it.",
+    assert review.problems == []
+    assert review.warnings == [
+        f"Image scan exception {service}: CVE-2026-124709 in libssl3t64 is not reported as HIGH "
+        "or CRITICAL now; it ends on 2026-12-21."
+        for service in ("backend", "web")
     ]
+
+
+@pytest.mark.parametrize(
+    ("exception", "problem"),
+    [
+        (entry(expires="2026-11-20"), "expired on 2026-11-20."),
+        (entry(reason=" "), "has no reason."),
+        (entry(expires="2026-12-23"), "ends on 2026-12-23, more than 31 days ahead."),
+    ],
+    ids=["expired", "reasonless", "too far ahead"],
+)
+def test_an_invalid_exception_fails_even_when_its_finding_is_not_reported(
+    reports: Path, exception: ScanException, problem: str
+) -> None:
+    review = review_findings(check(reports), [exception], TODAY)
+
+    assert review.problems == [
+        f"Image scan exception backend: CVE-2026-124709 in libssl3t64 {problem}"
+    ]
+    assert review.warnings == []
+
+
+@pytest.mark.parametrize(("expires", "accepted"), [("2026-12-22", True), ("2026-12-23", False)])
+def test_an_exception_accepts_its_finding_for_at_most_31_days(
+    reports: Path, expires: str, accepted: bool
+) -> None:
+    add_finding(reports, "backend", finding=OPENSSL)
+    findings = check(reports)
+
+    review = review_findings(findings, [entry(expires=expires)], TODAY)
+
+    assert review.accepted == ([(findings[0], expires)] if accepted else [])
+    assert review.rejected == ([] if accepted else findings)
+    assert review.problems == (
+        []
+        if accepted
+        else [
+            "Image scan exception backend: CVE-2026-124709 in libssl3t64 ends on 2026-12-23, "
+            "more than 31 days ahead."
+        ]
+    )
 
 
 @pytest.mark.parametrize(
@@ -338,8 +381,33 @@ def test_the_tracked_exceptions_are_exactly_the_reviewed_entries() -> None:
     tracked = load_exceptions(
         (ROOT / "deploy" / "image-scan-exceptions.json").read_text(encoding="utf-8")
     )
+    flaw = (
+        "Not reachable: the flaw requires a process in a CP1255 locale, while neither the image "
+        "nor Compose sets LANG or LC_*, so"
+    )
+    fix_status = (
+        "in the default C/POSIX locale, and the distroless image contains no compiled locales "
+        "under /usr/lib/locale (and no CP1255 locale). Debian 13 has no fixed libc6 package yet "
+        "(Debian bug 1157142). Rechecked 2026-12-22. End it by pinning a base image that carries "
+        "the fix."
+    )
 
-    assert tracked == []
+    assert tracked == [
+        {
+            "service": "backend",
+            "vulnerability": "CVE-2026-146838",
+            "package": "libc6",
+            "reason": f"{flaw} its Python processes run {fix_status}",
+            "expires": "2027-01-01",
+        },
+        {
+            "service": "web",
+            "vulnerability": "CVE-2026-146838",
+            "package": "libc6",
+            "reason": f"{flaw} the Node.js server runs {fix_status}",
+            "expires": "2027-01-01",
+        },
+    ]
 
 
 DOCKER_STUB = """#!/usr/bin/env bash
@@ -464,7 +532,7 @@ def test_main_passes_accepted_findings_and_shows_them_with_their_end_date(
     ]
 
 
-def test_main_shows_accepted_findings_and_fails_on_an_expired_or_unneeded_exception(
+def test_main_shows_accepted_findings_and_warnings_when_it_fails_on_an_expired_exception(
     reports: Path,
     exceptions_file: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -487,21 +555,21 @@ def test_main_shows_accepted_findings_and_fails_on_an_expired_or_unneeded_except
 
     with pytest.raises(
         SystemExit,
-        match="Image scan gate failed: 1 high or critical findings and 2 exception problems",
+        match="Image scan gate failed: 1 high or critical findings and 1 exception problems",
     ):
         check_image_scans.main()
     assert capsys.readouterr().out.splitlines() == [
         "backend: CVE-2026-124709 in libssl3t64 3.5.7-1~deb13u3 (backend) accepted until "
         f"{(today + timedelta(days=30)).isoformat()}",
+        "::warning::Image scan exception gateway: CVE-2026-124709 in libssl3t64 is not reported "
+        f"as HIGH or CRITICAL now; it ends on {today.isoformat()}.",
         "web: CVE-2026-124709 in libssl3t64 3.5.7-1~deb13u3 (web)",
         "Image scan exception web: CVE-2026-124709 in libssl3t64 expired on "
         f"{(today - timedelta(days=1)).isoformat()}.",
-        "Image scan exception gateway: CVE-2026-124709 in libssl3t64 is no longer reported; "
-        "remove it.",
     ]
 
 
-def test_main_fails_on_an_unneeded_exception_when_every_finding_is_accepted(
+def test_main_passes_with_a_warning_for_an_exception_not_reported_now(
     reports: Path,
     exceptions_file: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -514,15 +582,15 @@ def test_main_fails_on_an_unneeded_exception_when_every_finding_is_accepted(
     add_finding(reports, "backend", finding=OPENSSL)
     monkeypatch.setattr("sys.argv", ["check_image_scans.py", str(reports)])
 
-    with pytest.raises(
-        SystemExit,
-        match=r"^Image scan gate failed: 0 high or critical findings and 1 exception problems\.$",
-    ):
-        check_image_scans.main()
+    check_image_scans.main()
+
     assert capsys.readouterr().out.splitlines() == [
         "backend: CVE-2026-124709 in libssl3t64 3.5.7-1~deb13u3 (backend) accepted until "
         f"{expires}",
-        "Image scan exception web: CVE-2026-124709 in libssl3t64 is no longer reported; remove it.",
+        "::warning::Image scan exception web: CVE-2026-124709 in libssl3t64 is not reported as "
+        f"HIGH or CRITICAL now; it ends on {expires}.",
+        "backend: HIGH/CRITICAL=1, accepted=1",
+        *(f"{service}: HIGH/CRITICAL=0, accepted=0" for service in SERVICES[1:]),
     ]
 
 
