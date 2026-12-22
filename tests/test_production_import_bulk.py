@@ -745,3 +745,30 @@ def test_quarter_hour_csv_export_round_trips_unchanged(
     assert reviewed.review["refused"] == 0
     assert reviewed.review["unchanged"] == 4
     assert reviewed.review["writable"] == 0
+
+
+def test_a_day_of_hours_and_quarters_uploads_back_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screen = Screen(monkeypatch, label="mixed-roundtrip")
+    rows = [
+        f"2026-11-01 {start},2026-11-01 {end},{energy},Normal,meter"
+        for start, end, energy in (
+            ("10:00", "11:00", 40),
+            ("11:00", "11:15", 10),
+            ("11:15", "11:30", 11),
+            ("11:30", "11:45", 12),
+            ("11:45", "12:00", 13),
+            ("12:00", "13:00", 45),
+        )
+    ]
+    header = "Start,End,Actual (MWh),Status,Source"
+    screen.upload("\n".join([header, *rows]).encode())
+    screen.deliver()
+    job = screen.finish()
+    assert (job.interval_minutes, job.review["interval_lengths"]) == (None, [15, 60])
+    assert (job.progress["written"], job.production_import.interval_minutes) == (6, None)
+    # Another file digest with the same content, as a later download has.
+    screen.upload("\r\n".join([header, *rows]).encode())
+    reviewed = screen.deliver()
+    assert (reviewed.review["unchanged"], reviewed.review["writable"]) == (6, 0)
