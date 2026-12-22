@@ -18,8 +18,6 @@ def overlays_by_day(
 ) -> dict[date, Overlays]:
     """Full stops and records of unknown effect on each day that has one. Where `production` is
     read, a planned stop covers only the hours in which the plant did not produce."""
-    if not days:
-        return {}
     zone = plant.region.timezone
     records = overlay_records(
         plant.pk,
