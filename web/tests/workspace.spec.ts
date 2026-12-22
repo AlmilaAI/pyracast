@@ -3,6 +3,7 @@ import type { Request } from "@playwright/test";
 import { test, expect, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readFile } from "node:fs/promises";
+import { XLSX } from "../src/lib/export-file";
 import {
     answer,
     defaultDisplayUnits,
@@ -1615,16 +1616,15 @@ test("a finished import persists until dismissed and downloads its refused rows 
     await mockApi(page);
     let id = 1;
     let state = "succeeded";
-    const content =
-        "sheet,row,timestamp,raw_value,reason_code,reason\r\nCSV,3,t,?,unreadable_value,unreadable value\r\n";
+    const content = "workbook";
     await page.route("**/production/imports/**", (route) => {
         const request = route.request();
-        if (request.url().endsWith("/refused.csv")) {
+        if (request.url().endsWith("/refused.xlsx")) {
             expect(request.method()).toBe("GET");
             expect(request.headers()["accept-language"]).toBe("en");
             return route.fulfill({
                 body: content,
-                contentType: "text/csv; charset=utf-8",
+                contentType: XLSX,
             });
         }
         return route.fulfill({
@@ -1635,7 +1635,7 @@ test("a finished import persists until dismissed and downloads its refused rows 
                     status: state,
                     file_name: "history.csv",
                     display_units: defaultDisplayUnits,
-                    has_refused_csv: state === "succeeded",
+                    has_refused_rows: state === "succeeded",
                     review: {},
                     progress:
                         state === "succeeded"
@@ -1657,7 +1657,7 @@ test("a finished import persists until dismissed and downloads its refused rows 
     await expect(result).not.toContainText("unchanged");
     const download = page.waitForEvent("download");
     await result
-        .getByRole("button", { name: "Download refused rows (CSV)" })
+        .getByRole("button", { name: "Download refused rows (Excel)" })
         .click();
     expect(await readFile(await (await download).path(), "utf8")).toBe(content);
     await result.getByRole("button", { name: "Dismiss" }).click();
@@ -1697,7 +1697,7 @@ test("a stale import confirmation shows the terminal settings change after refre
                         stop_reason: "configuration_changed",
                         progress: { written: 0 },
                         review: {},
-                        has_refused_csv: false,
+                        has_refused_rows: false,
                     },
                 },
             }),

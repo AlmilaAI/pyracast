@@ -1,6 +1,7 @@
 import { test, expect } from "./support/test";
 import { openPlant, serveProduction, signIn } from "./support/plant-screens";
 import { unlicensed800KwUnits, licensed100MwUnits } from "./support/workspace";
+import { XLSX } from "../src/lib/export-file";
 
 for (const language of ["en", "tr"] as const) {
     for (const width of [390, 1280]) {
@@ -33,7 +34,7 @@ for (const language of ["en", "tr"] as const) {
                 file_unit: version === 1 ? "" : "kW",
                 display_units:
                     width === 390 ? unlicensed800KwUnits : licensed100MwUnits,
-                has_refused_csv: true,
+                has_refused_rows: true,
                 progress: {
                     days_done: 1,
                     days_total: 365,
@@ -287,8 +288,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 page.getByText(
                     tr
-                        ? "Reddedilen satırları indir (CSV)"
-                        : "Download refused rows (CSV)",
+                        ? "Reddedilen satırları indir (Excel)"
+                        : "Download refused rows (Excel)",
                 ),
             ).toBeVisible();
             await button(tr ? "Kapat" : "Dismiss").click();
@@ -314,7 +315,7 @@ test("a partial stop after worker retries keeps the saved count without blaming 
                     stop_reason: "attempts_exhausted",
                     review: {},
                     progress: { written: 96 },
-                    has_refused_csv: false,
+                    has_refused_rows: false,
                 },
             },
         }),
@@ -637,7 +638,7 @@ test("uploading from the footer on a populated 390 px day scrolls the review hea
         interval_minutes: 60,
         file_unit: "MWh",
         display_units: licensed100MwUnits,
-        has_refused_csv: false,
+        has_refused_rows: false,
         duplicate_of_existing: false,
         progress: {},
         review: {
@@ -729,7 +730,7 @@ test("upload validation, conflict reporting and terminal import statuses render 
         interval_minutes: 60,
         file_unit: "MWh",
         display_units: licensed100MwUnits,
-        has_refused_csv: false,
+        has_refused_rows: false,
         duplicate_of_existing: false,
         finished_at: "2026-11-10T09:00:00Z",
         progress: { written: 0, unchanged: 0, refused: 0, gap_intervals: 0 },
@@ -924,7 +925,7 @@ test("upload validation, conflict reporting and terminal import statuses render 
     }
 });
 
-test("refused rows CSV download recovers from errors and works when browser storage is blocked", async ({
+test("refused rows download recovers from errors and works when browser storage is blocked", async ({
     page,
 }) => {
     await page.addInitScript(() => {
@@ -939,10 +940,8 @@ test("refused rows CSV download recovers from errors and works when browser stor
     await serveProduction(page, [{ can_edit: true }]);
 
     let downloadAttempts = 0;
-    const csvContent =
-        "sheet,row,timestamp,raw_value,reason_code,reason\r\nCSV,2,2026-11-10T08:00,?,unreadable_value,unreadable value\r\n";
     await page.route("**/production/imports/**", (route) => {
-        if (route.request().url().endsWith("/refused.csv")) {
+        if (route.request().url().endsWith("/refused.xlsx")) {
             downloadAttempts += 1;
             if (downloadAttempts === 1)
                 return route.fulfill({
@@ -951,8 +950,8 @@ test("refused rows CSV download recovers from errors and works when browser stor
                 });
             return route.fulfill({
                 status: 200,
-                contentType: "text/csv; charset=utf-8",
-                body: csvContent,
+                contentType: XLSX,
+                body: "workbook",
             });
         }
         return route.fulfill({
@@ -963,7 +962,7 @@ test("refused rows CSV download recovers from errors and works when browser stor
                     status: "succeeded",
                     file_name: "history.csv",
                     display_units: licensed100MwUnits,
-                    has_refused_csv: true,
+                    has_refused_rows: true,
                     review: {},
                     progress: {
                         written: 120,
@@ -979,7 +978,7 @@ test("refused rows CSV download recovers from errors and works when browser stor
     await openPlant(page, "Production");
     const panel = page.locator("#production-import");
     const downloadButton = panel.getByRole("button", {
-        name: "Download refused rows (CSV)",
+        name: "Download refused rows (Excel)",
         exact: true,
     });
     await expect(downloadButton).toBeVisible();
@@ -991,5 +990,7 @@ test("refused rows CSV download recovers from errors and works when browser stor
 
     const download = page.waitForEvent("download");
     await downloadButton.click();
-    expect((await download).suggestedFilename()).toBe("refused.csv");
+    expect((await download).suggestedFilename()).toMatch(
+        /^pyracast-.+-refused-rows\.xlsx$/,
+    );
 });

@@ -1,6 +1,9 @@
 import type { components } from "./schema";
 import type { Vocabulary } from "./vocabulary";
 
+export const XLSX =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
 export type ExportUnits = Pick<
     components["schemas"]["DisplayUnitsOutput"],
     "energy" | "power" | "dc_power" | "ac_power"

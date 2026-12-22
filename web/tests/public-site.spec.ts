@@ -403,3 +403,68 @@ test("the link preview image is described as the page metadata describes it", ()
         ]);
     }
 });
+
+// Cloudflare's e-mail obfuscation as far as these pages meet it: it replaces addresses in the served
+// markup, and leaves scripts and whatever stands between its email_off comments.
+function obfuscated(html: string): string {
+    const hidden =
+        '<a href="/cdn-cgi/l/email-protection" class="__cf_email__">[email&#160;protected]</a>';
+    return html
+        .split(
+            /(<!--email_off-->[\s\S]*?<!--\/email_off-->|<script\b[\s\S]*?<\/script\b[^>]*>)/i,
+        )
+        .map((part, index) =>
+            index % 2
+                ? part
+                : part
+                      .replace(
+                          /<a\b[^>]*href="mailto:[^"]*"[^>]*>[\s\S]*?<\/a>/gi,
+                          hidden,
+                      )
+                      .replace(/[\w.+-]+@pyracast\.app/g, hidden),
+        )
+        .join("");
+}
+
+for (const entry of pages) {
+    test(`public ${entry.path} keeps its address through the proxy's rewrite`, async ({
+        context,
+        page,
+    }) => {
+        // The development server's socket counts as local network access from a rewritten document.
+        await context.grantPermissions(["local-network-access"]);
+        const errors: string[] = [];
+        page.on("pageerror", (error) => errors.push(error.message));
+        page.on("console", (message) => {
+            if (message.type() === "error") errors.push(message.text());
+        });
+        await page.route(`**${entry.path}`, async (route) => {
+            const response = await route.fetch();
+            await route.fulfill({
+                response,
+                body: obfuscated(await response.text()),
+            });
+        });
+        await page.goto(entry.path);
+        // The installed clock stops page timers, so poll from here until React has hydrated.
+        await expect
+            .poll(() =>
+                page.evaluate(() =>
+                    Object.keys(document.querySelector("footer nav")!).some(
+                        (key) => key.startsWith("__reactFiber"),
+                    ),
+                ),
+            )
+            .toBe(true);
+        await page.waitForLoadState("networkidle");
+        await expect(page.locator('a[href*="email-protection"]')).toHaveCount(
+            0,
+        );
+        await expect(
+            page.locator("footer").getByRole("link", {
+                name: "info@pyracast.app",
+            }),
+        ).toHaveAttribute("href", "mailto:info@pyracast.app");
+        expect(errors).toEqual([]);
+    });
+}

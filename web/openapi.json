@@ -6568,9 +6568,9 @@
                 }
             }
         },
-        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/refused.csv": {
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/refused.xlsx": {
             "get": {
-                "operationId": "tenants_regions_plants_production_imports_refused.csv_retrieve",
+                "operationId": "tenants_regions_plants_production_imports_refused.xlsx_retrieve",
                 "parameters": [
                     {
                         "in": "path",
@@ -6614,7 +6614,7 @@
                 "responses": {
                     "200": {
                         "content": {
-                            "text/csv": {
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
                                 "schema": {
                                     "type": "string",
                                     "format": "binary"
@@ -13291,7 +13291,7 @@
                         "type": "object",
                         "additionalProperties": {}
                     },
-                    "has_refused_csv": {
+                    "has_refused_rows": {
                         "type": "boolean"
                     },
                     "duplicate_of_existing": {
@@ -13312,7 +13312,7 @@
                     "file_name",
                     "file_unit",
                     "finished_at",
-                    "has_refused_csv",
+                    "has_refused_rows",
                     "id",
                     "interval_minutes",
                     "measurement_basis",

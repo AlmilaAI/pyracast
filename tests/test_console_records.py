@@ -489,7 +489,7 @@ VISIT_ACTIVITY = (
     ),
     (
         "GET",
-        "regions/plants/production/imports/refused.csv",
+        "regions/plants/production/imports/refused.xlsx",
         "Refused production rows",
         "Reddedilen \xfcretim sat\u0131rlar\u0131",
     ),

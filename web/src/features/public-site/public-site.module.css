@@ -487,12 +487,8 @@
     padding-top: var(--space-6);
     border-top: 1px solid var(--line);
 }
-.site .legalContact a {
-    color: var(--teal-753);
-    text-decoration: underline;
-    text-underline-offset: 3px;
-}
-.site .legalLink a {
+.site .legalContact a,
+.site .legalSection p a {
     color: var(--teal-753);
     text-decoration: underline;
     text-underline-offset: 3px;

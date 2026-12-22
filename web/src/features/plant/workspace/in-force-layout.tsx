@@ -4,7 +4,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { usePlantUnits } from "@/ui/plant-units";
-import { ContactText } from "../contact-text";
+import { ContactText } from "@/ui/contact-email";
 import type { ReactNode } from "react";
 import type { CapacityRow } from "./capacity-rows";
 import { formatLayoutDirection } from "./layout-direction";
