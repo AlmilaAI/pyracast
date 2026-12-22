@@ -6,8 +6,8 @@ from zoneinfo import ZoneInfo
 
 from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
 from pyracast.plants.incident_policy import IncidentEvidence
+from pyracast.plants.standing import produced
 
-IDLE_SHARE_OF_AC_CAPACITY = 0.02
 _HOUR = timedelta(hours=1)
 
 type Reading = tuple[datetime, datetime, float]
@@ -54,7 +54,7 @@ class MeterOutages:
         still_from = start = plan.starts_at.astimezone(UTC)
         while start < plan_end:
             end = min(self._next_hour(start), plan_end)
-            if _energy(near, start, end) > self._idle_mw(start) * ((end - start) / _HOUR):
+            if self._produced(_energy(near, start, end) / ((end - start) / _HOUR), start):
                 if still_from < start:
                     yield replace(plan, starts_at=still_from, ends_at=start)
                 still_from = end
@@ -71,12 +71,9 @@ class MeterOutages:
     def _next_hour(self, moment: datetime) -> datetime:
         return self._hour_start(moment) + _HOUR
 
-    def _idle_mw(self, moment: datetime) -> float:
-        row = in_force(self.capacity, moment.astimezone(self.zone).date())
-        if row is None:
-            return 0.0
-        rated = row.inverter_capacity_mw
-        return IDLE_SHARE_OF_AC_CAPACITY * (row.dc_capacity_mw if rated is None else rated)
+    def _produced(self, mean_power_mw: float, moment: datetime) -> bool:
+        installed = in_force(self.capacity, moment.astimezone(self.zone).date())
+        return mean_power_mw > 0 if installed is None else produced(mean_power_mw, installed)
 
 
 NO_OUTAGES = MeterOutages((), (), ZoneInfo("UTC"))
