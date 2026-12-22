@@ -142,11 +142,18 @@ def test_registration_accepts_a_fifteen_character_password() -> None:
     assert not EmailAddress.objects.get(user=user).verified
 
 
+def confirmed_account(email: str = "owner@example.com") -> User:
+    account = User.objects.create_user(username="confirmed", email=email, password=PASSWORD)
+    EmailAddress.objects.create(user=account, email=email, primary=True, verified=True)
+    return account
+
+
 @override_settings(ACCOUNT_RATE_LIMITS={"confirm_email": "100/m/key"})
 def test_duplicate_signup_does_not_disclose_or_join_existing_account() -> None:
     client = Client(enforce_csrf_checks=True)
     first = signup(client)
     user = User.objects.get()
+    EmailAddress.objects.update(verified=True)
     response = signup(Client(enforce_csrf_checks=True), {"company_name": "Attacker company"})
     assert response.status_code == first.status_code == 401
     assert response.json()["data"]["flows"] == first.json()["data"]["flows"]
@@ -326,8 +333,7 @@ def test_a_signup_answers_alike_for_a_reused_and_a_fresh_workspace_name(
     address_has_account: bool,
 ) -> None:
     if address_has_account:
-        existing = signup(Client(enforce_csrf_checks=True), {"email": "first@example.com"})
-        assert existing.status_code == 401
+        confirmed_account("first@example.com")
     first = signup(
         Client(enforce_csrf_checks=True),
         {"email": "first@example.com", "company_name": "Harbor Solar"},
@@ -354,7 +360,7 @@ def test_a_signup_hashes_its_password_once_whether_or_not_the_address_has_an_acc
     address_has_account: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if address_has_account:
-        assert signup(Client(enforce_csrf_checks=True)).status_code == 401
+        confirmed_account()
     hasher = type(get_hasher())
     encode = hasher.encode
     hashed: list[str] = []
@@ -402,7 +408,7 @@ def test_a_signup_answers_after_the_minimum_time_whether_or_not_the_address_has_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     if address_has_account:
-        assert signup(Client(enforce_csrf_checks=True)).status_code == 401
+        confirmed_account()
     clock = answer_clock(monkeypatch, 100.0, 100.0 + elapsed)
 
     with override_settings(PYRACAST_SIGNUP_MINIMUM_ANSWER_SECONDS=1.0):
@@ -598,7 +604,7 @@ def test_a_signup_waits_after_its_records_and_its_mail_intent_are_committed(
     address_has_account: bool, template: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     if address_has_account:
-        assert signup(Client(enforce_csrf_checks=True)).status_code == 401
+        confirmed_account()
     deliver_mail()
     mail.outbox.clear()
     observed: list[tuple[list[str], list[str], object]] = []

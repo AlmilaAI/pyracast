@@ -39,6 +39,8 @@ from pyracast.accounts.session_cookie import persist
 
 PROVIDER_SIGNUP_SESSION_KEY = "socialaccount_sociallogin"
 STAMP = "pyracast_authority"
+# Names no row: a step started for an address without an account makes the reads of one that has it.
+NO_ACCOUNT = 0
 # The session's authority record: [account, credential state] as read under the account's locks
 # when the session signed in or last recorded a reauthentication.
 AUTHORITY = "pyracast_session_authority"
@@ -75,9 +77,9 @@ def _read_account_state(user_id: Any, *, lock: bool) -> _AccountState | None:
         list(addresses.values_list("pk", "email", "verified", "primary")),
         list(identities.values_list("pk", "provider", "uid")),
     ]
-    try:
-        user = accounts.get()
-    except User.DoesNotExist:
+    user = accounts.first()
+    factors = list(authenticators.values_list("pk", "type", "data"))
+    if user is None:
         return None
     content.append(
         (user.pk, user.password, user.is_active, user.email, user.is_staff, user.is_superuser)
@@ -85,7 +87,7 @@ def _read_account_state(user_id: Any, *, lock: bool) -> _AccountState | None:
     content.append(
         [
             (pk, kind, {key: value for key, value in data.items() if key not in USE_MARKERS})
-            for pk, kind, data in authenticators.values_list("pk", "type", "data")
+            for pk, kind, data in factors
         ]
     )
     serialized = json.dumps(content, sort_keys=True, default=str)
@@ -186,6 +188,7 @@ def pending(request: HttpRequest, process: PendingProcess) -> dict[str, Any] | N
 def holds(process: PendingProcess, value: dict[str, Any], *, lock: bool = False) -> bool:
     account = process.account(value)
     if account is None:
+        account_state(NO_ACCOUNT, lock=lock)
         return True
     state = account_state(account, lock=lock)
     return state is not None and process.holder(value).get(STAMP) == [account, state]
@@ -219,6 +222,14 @@ def continuing(request: HttpRequest, *session_keys: str) -> None:
             stamp(request, process, value)
 
 
+def match_account_reads(request: HttpRequest, *session_keys: str) -> None:
+    # allauth reads the account a step names each time it resumes the step.
+    for key in session_keys:
+        process = BY_KEY[key]
+        if (value := pending(request, process)) is not None and process.account(value) is None:
+            User.objects.filter(pk=NO_ACCOUNT).first()
+
+
 def discard_stale(request: HttpRequest) -> None:
     for process in PROCESSES:
         value = pending(request, process)
@@ -235,8 +246,9 @@ def stamp_started(request: HttpRequest, identified: set[Any]) -> None:
             continue
         account = process.account(value)
         if account is None:
-            continue
-        if account in identified:
+            process.holder(value)[STAMP] = [None, account_state(NO_ACCOUNT, lock=True)]
+            request.session.modified = True
+        elif account in identified:
             stamp(request, process, value)
         else:
             process.discard(request, value)

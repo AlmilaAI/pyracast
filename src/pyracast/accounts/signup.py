@@ -20,10 +20,14 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpRequest, HttpResponse, HttpResponseBase
 from django.urls import reverse
+from django.utils import timezone
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
+from pyracast.accounts.authentication import holders
 from pyracast.accounts.inputs import PasswordInput, PlainAddressInput
+from pyracast.accounts.login_limits import spent
 from pyracast.accounts.processes import StartingView, lock_account
+from pyracast.accounts.retention import reclaim_signup
 
 
 class CompanySignupInput(PlainAddressInput, PasswordInput, SignupInput):
@@ -44,7 +48,22 @@ class CompanySignupInput(PlainAddressInput, PasswordInput, SignupInput):
                 self.add_error("password", error)
         return data
 
+    def _replace_unconfirmed(self, request: HttpRequest) -> None:
+        # Nobody signed in with an account whose address was never confirmed, so the sign-up starts
+        # over with a new account; while no code may be mailed the earlier one keeps its code.
+        email: str = self.cleaned_data["email"]
+        if spent(request, "confirm_email", key=email.lower()):
+            return
+        verified, initial = holders(email)
+        if verified:
+            return
+        for user in initial:
+            reclaim_signup(user.pk, timezone.now())
+        self.validate_unique_email(email)
+
     def try_save(self, request: HttpRequest) -> tuple[User | None, HttpResponse | None]:
+        if self.account_already_exists:
+            self._replace_unconfirmed(request)
         if not self.account_already_exists:
             return cast(tuple[User | None, HttpResponse | None], super().try_save(request))
         # An address with an account gets no new account but the same password hashing, so

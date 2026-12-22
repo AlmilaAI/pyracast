@@ -489,9 +489,15 @@ EXPECTED: tuple[Expect, ...] = (
     expect("signup", Mail(SIGNUP_CODE, "target", "request", 401), targets={"unknown"}),
     expect(
         "signup",
+        Mail(SIGNUP_CODE, "target", "request", 401),
+        targets={"own-primary"},
+        shapes={"unverified-new"},
+    ),
+    expect(
+        "signup",
         Mail(EXISTS, "target", "request", 401),
         targets={"own-primary"},
-        shapes=UNVERIFIED_SHAPES,
+        shapes={"unverified-returning"},
     ),
     expect("signup", Mail(EXISTS, "target", "request", 401), targets={"own-unverified-secondary"}),
     expect(
@@ -504,15 +510,9 @@ EXPECTED: tuple[Expect, ...] = (
     expect("login", NoMail(409, "already signed in"), states=SIGNED),
     expect(
         "login",
-        Mail(SIGNUP_CODE, "target", "member", 401),
+        NoMail(400, "an unconfirmed address is refused like a wrong password"),
         targets={"own-primary"},
-        shapes={"unverified-new"},
-    ),
-    expect(
-        "login",
-        Mail(CHANGE_CODE, "target", "member", 401),
-        targets={"own-primary"},
-        shapes={"unverified-returning"},
+        shapes=UNVERIFIED_SHAPES,
     ),
     expect(
         "login",
@@ -799,7 +799,6 @@ CASES = matrix()
 
 # The states whose pending code a code mailed by the endpoint replaces.
 REPLACES = {
-    "login": {"pending-signup"},
     "provider-login": {"pending-signup"},
     "signup": {"pending-signup"},
     "provider-signup": {"pending-signup"},
@@ -1046,8 +1045,10 @@ def enter(case: Case, world: World, profile: dict[str, Any], client_class: type[
         if state == "pending-reset":
             assert submit(client, "auth/password/request", {"email": PRIMARY}).status_code == 401
         elif combination.shape in UNVERIFIED_SHAPES:
-            credentials = {"email": PRIMARY, "password": PASSWORD}
-            assert submit(client, "auth/login", credentials).status_code == 401
+            provider = combination.provider if combination.provider != "none" else "google"
+            SocialAccount.objects.create(user=world.member, provider=provider, uid="own-identity")
+            assume_identity(profile, "own-identity", PRIMARY)
+            assert through_provider(client, provider, "login").status_code == 401
         else:
             details = {"email": FRESH, "company_name": "Fresh Signup"}
             assert signup(client, details).status_code == 401

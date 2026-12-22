@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from allauth.account.models import EmailAddress
 from allauth.mfa.models import Authenticator
 from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
 from allauth.mfa.totp.internal import auth as totp_auth
@@ -109,6 +110,14 @@ def inactive_account_sign_in(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     credentials = {"email": user.email, "password": PASSWORD}
     assert submit(Client(enforce_csrf_checks=True), "auth/login", credentials).status_code == 400
     return {"user_id": user.pk, "reason": "inactive"}
+
+
+def unconfirmed_address_sign_in(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    user = member()
+    EmailAddress.objects.update(verified=False)
+    credentials = {"email": user.email, "password": PASSWORD}
+    assert submit(Client(enforce_csrf_checks=True), "auth/login", credentials).status_code == 400
+    return {"user_id": user.pk, "reason": "address_unconfirmed"}
 
 
 def administrator_without_authenticator_sign_in(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -305,6 +314,7 @@ def support_change(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 FLOWS: dict[str, dict[str, Flow]] = {
     "login_refused": {
         "inactive": inactive_account_sign_in,
+        "address_unconfirmed": unconfirmed_address_sign_in,
         "mfa_not_provisioned": administrator_without_authenticator_sign_in,
     },
     "session_expired": {

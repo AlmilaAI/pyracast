@@ -91,6 +91,13 @@ msgstr "Uygulama kodunuzu veya bir kurtarma kodunu girin."
 msgid "IP address"
 msgstr "IP adresi"
 
+msgid ""
+"If you closed the Pyracast window, create your account again with this "
+"address to get a new code."
+msgstr ""
+"Pyracast penceresini kapattıysanız yeni kod almak için bu adresle yeniden "
+"hesap oluşturun."
+
 msgid "If you did not make this change, secure your account now:"
 msgstr "Bu değişikliği siz yapmadıysanız hesabınızı hemen güvenceye alın:"
 
@@ -219,12 +226,8 @@ msgstr ""
 "Onay bekleyen değişiklik talebiniz çok fazla. Yenisini göndermeden önce "
 "birini geri çekin veya karar verilmesini bekleyin."
 
-msgid ""
-"Too many sign-in attempts, or an email code was sent a moment ago. Try again"
-" in a few minutes."
-msgstr ""
-"Çok fazla giriş denemesi yapıldı veya az önce bir e-posta kodu gönderildi. "
-"Birkaç dakika sonra tekrar deneyin."
+msgid "Too many sign-in attempts. Try again in a few minutes."
+msgstr "Çok fazla giriş denemesi yapıldı. Birkaç dakika sonra tekrar deneyin."
 
 msgid "Valid until"
 msgstr "Son geçerlilik"
