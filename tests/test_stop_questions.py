@@ -410,6 +410,16 @@ def test_a_stop_recorded_later_outweighs_the_answer(site: StandingPlant) -> None
     assert (now_known.incident_id, now_known.ends_at) == (record.pk, None)
 
 
+def test_a_short_outage_does_not_hide_readings_that_are_still_missing(site: StandingPlant) -> None:
+    site.measure(MONDAY, LIT)
+    site.judge()
+    site.review(site.questions()[0], RejectCandidate(""))
+    site.record(site.at(MONDAY, 9), site.at(MONDAY, 11))
+    assert list(plants_with_readings_missing()) == [site.plant.pk]
+    site.record(site.at(MONDAY, 11), site.at(MONDAY, 17))
+    assert list(plants_with_readings_missing()) == []
+
+
 def test_only_the_current_answer_about_a_stop_is_taken_back(site: StandingPlant) -> None:
     site.detect(site.at(MONDAY, 8), site.at(MONDAY, 9))
     [partial_loss] = OutageCandidate.objects.all()

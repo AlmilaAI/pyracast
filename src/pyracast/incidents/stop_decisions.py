@@ -167,7 +167,7 @@ def false_zeros(
 def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
     """Plants whose meter still sends zeros although a person said that they are running."""
     recorded = PlantIncident.objects.filter(
-        Q(ends_at__isnull=True) | Q(ends_at__gt=OuterRef("starts_at")),
+        Q(ends_at__isnull=True) | Q(ends_at__gte=OuterRef("ends_at")),
         plant_id=OuterRef("plant_id"),
         effect__in=WHOLE_PLANT_EFFECTS,
         planned=False,
@@ -186,8 +186,8 @@ def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
 
 
 def stop_refused(card: OutageCandidate) -> None:
-    """The plant was running: the run of zeros goes on until the meter shows production."""
-    StopDecision.objects.filter(candidate=card).update(still_standing=card.ends_at is None)
+    """The plant was running: the run of zeros goes on until a judgement finds production."""
+    StopDecision.objects.filter(candidate=card).update(still_standing=True)
 
 
 def whole_plant_record_changed(plant_id: int, starts_at: datetime, now: datetime) -> None:
@@ -257,13 +257,21 @@ def _follow_refused(row: StopDecision, stops: Iterable[Stop], readings: Sequence
     """A refusal speaks for the whole run of zeros, over silence and dim days, until production."""
     producing = [reading.starts_at for reading in readings if reading.output is Output.PRODUCING]
     ends_at = row.ends_at
+    # The end of the last zeros that still belong to the run; a late file may have replaced some.
+    last_zero = row.starts_at
     for stop in stops:
-        same_run = not any(ends_at <= start < stop.starts_at for start in producing)
-        if stop.ends_at > ends_at and same_run:
-            ends_at = stop.ends_at
-    going_on = not any(start >= ends_at for start in producing)
-    if (row.ends_at, row.still_standing) != (ends_at, going_on):
-        row.ends_at, row.still_standing = ends_at, going_on
+        if stop.ends_at <= row.starts_at:
+            continue
+        if _touches(stop, [(row.starts_at, ends_at)]) or not any(
+            last_zero <= start < stop.starts_at for start in producing
+        ):
+            last_zero = stop.ends_at
+            ends_at = max(ends_at, last_zero)
+    back = next((start for start in producing if start >= last_zero), None)
+    if back is not None:
+        ends_at = max(ends_at, back)
+    if (row.ends_at, row.still_standing) != (ends_at, back is None):
+        row.ends_at, row.still_standing = ends_at, back is None
         row.save(update_fields=("ends_at", "still_standing"))
 
 

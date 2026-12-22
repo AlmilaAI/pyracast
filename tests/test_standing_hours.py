@@ -319,6 +319,42 @@ def test_true_readings_that_arrive_late_are_learnt(site: StandingPlant) -> None:
     assert unlearnt(site, MONDAY, TUESDAY) == []
 
 
+@pytest.mark.parametrize("answered_late", [False, True])
+def test_dim_zeros_of_the_run_stay_out_once_the_plant_produces(
+    site: StandingPlant, answered_late: bool
+) -> None:
+    site.sky(
+        lambda model, start: (
+            20.0
+            if site.at(TUESDAY, 8) <= start < site.at(TUESDAY, 17)
+            else site.clear_sky(model, start)
+        )
+    )
+    site.measure(MONDAY, LIT)
+    site.judge()
+    [card] = site.questions()
+    if not answered_late:
+        site.review(card, RUNNING)
+    next_day(site, TUESDAY, LIT)
+    next_day(site, WEDNESDAY)
+    if answered_late:
+        site.review(card, RUNNING)
+    zeros = [*hours(MONDAY, *LIT), *hours(TUESDAY, *LIT)]
+    assert unlearnt(site, MONDAY, TUESDAY, WEDNESDAY) == zeros
+    site.judge()
+    assert unlearnt(site, MONDAY, TUESDAY, WEDNESDAY) == zeros
+
+
+def test_a_stop_after_late_readings_of_production_is_asked_about(site: StandingPlant) -> None:
+    site.measure(MONDAY, LIT)
+    site.judge()
+    site.review(site.questions()[0], RUNNING)
+    site.measure(MONDAY)
+    next_day(site, TUESDAY, LIT)
+    assert [row.review_status for row in site.questions()] == ["rejected", "pending"]
+    assert unlearnt(site, MONDAY, TUESDAY) == []
+
+
 def test_a_stop_after_a_day_of_production_is_not_covered_by_the_answer(
     site: StandingPlant,
 ) -> None:

@@ -483,6 +483,7 @@ def review_candidate(
     )
     if row.kind == OutageCandidateKind.FULL_STOP and isinstance(decision, RejectCandidate):
         stop_refused(row)
+        request_stop_judgement(plant.pk, row.starts_at, row.reviewed_at)
         _learn_again(plant.pk, row.reviewed_at)
     return row
 
