@@ -75,12 +75,10 @@ const labels = {
         editReport: "Edit outage",
         saveChanges: "Save",
         resolve: "End outage",
-        saveResolution: "End outage",
-        cancelEntry: "Mark as entered in error",
-        confirmCancel: "I confirm this outage was entered in error.",
-        cancelOutage: "Mark as entered in error",
+        saveResolution: "Save",
+        cancelEntry: "Cancel this record",
+        cancelOutage: "Cancel this record",
         proposeResolution: "End outage",
-        optionalReason: "Reason (optional)",
         sent: "Sent for approval.",
         closed: (status: string) =>
             `This change request is already closed. Status: ${status}. No second change request was created.`,
@@ -111,12 +109,10 @@ const labels = {
         editReport: "Kesintiyi düzenle",
         saveChanges: "Kaydet",
         resolve: "Kesintiyi sonlandır",
-        saveResolution: "Kesintiyi sonlandır",
-        cancelEntry: "Hatalı kayıt olarak işaretle",
-        confirmCancel: "Bu kesintinin hatalı kaydedildiğini onaylıyorum.",
-        cancelOutage: "Hatalı kayıt olarak işaretle",
+        saveResolution: "Kaydet",
+        cancelEntry: "Kaydı iptal et",
+        cancelOutage: "Kaydı iptal et",
         proposeResolution: "Kesintiyi sonlandır",
-        optionalReason: "Gerekçe (isteğe bağlı)",
         sent: "Onaya gönderildi.",
         closed: (status: string) =>
             `Bu değişiklik talebi zaten kapandı. Durum: ${status}. İkinci bir değişiklik talebi oluşturulmadı.`,
@@ -186,7 +182,12 @@ async function readAgainOnFocus(page: Page) {
 // A focus joins a read on its way; the export is enabled again once the reads a lost outage change started answered.
 async function outageReadsAnswered(page: Page) {
     await expect(
-        page.getByRole("button", { name: "Download Excel", exact: true }),
+        page.getByRole("button", {
+            name: "Download Excel",
+            exact: true,
+            // An open form hides the list.
+            includeHidden: true,
+        }),
     ).toBeEnabled();
 }
 
@@ -255,6 +256,7 @@ async function reportOutage(page: Page, language: Language = "en") {
     const said = labels[language];
     await page.getByRole("button", { name: said.report, exact: true }).click();
     const form = page.getByRole("region", { name: said.report });
+    await form.locator('[name="effect"]').selectOption("plant_stopped");
     await form.getByLabel(said.title).fill("Grid fault");
     return {
         form,
@@ -297,7 +299,6 @@ async function cancelOutage(page: Page, language: Language = "en") {
     const said = labels[language];
     const card = outageCard(page);
     await card.getByText(said.cancelEntry, { exact: true }).click();
-    await card.getByRole("checkbox", { name: said.confirmCancel }).check();
     return {
         card,
         save: card.getByRole("button", {
@@ -534,7 +535,6 @@ for (const language of ["en", "tr"] as const) {
                 })
                 .click();
             const card = outageCard(page);
-            await card.getByLabel(said.optionalReason).fill("Restarted");
             const release = await holdReads(page, outageReads);
             const send = card.getByRole("button", {
                 name: labels[language].send,
@@ -1217,13 +1217,6 @@ test("unchecking the confirmation of a lost cancellation removes the advice with
     await openPlant(page, "Outages");
     const { card, save } = await cancelOutage(page);
     await save.click();
-    await expectUnconfirmed(card, true);
-    const confirmation = card.getByRole("checkbox", {
-        name: labels.en.confirmCancel,
-    });
-    await confirmation.uncheck();
-    await expectUnconfirmed(card, false);
-    await confirmation.check();
     await expectUnconfirmed(card, true);
     expect(server.writes).toHaveLength(1);
     await save.click();

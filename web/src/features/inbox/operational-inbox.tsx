@@ -64,12 +64,13 @@ type ProposalHeading = "h3" | "h4";
 function useRequestTitle() {
     const t = useTranslations("ChangeRequests");
     const label = useLabel();
-    return (item: Summary) =>
-        item.incident_action
-            ? item.incident_title
-                ? `${t(item.incident_action)} · ${item.incident_title}`
-                : t(item.incident_action)
-            : label("ChangeRequestKind", item.kind);
+    return (item: Summary) => {
+        if (!item.incident_action) return label("ChangeRequestKind", item.kind);
+        const name =
+            item.incident_title ||
+            (item.incident_kind && label("IncidentKind", item.incident_kind));
+        return [t(item.incident_action), name].filter(Boolean).join(" · ");
+    };
 }
 
 function firstPending(tenantId: number) {
@@ -92,7 +93,7 @@ export function OperationalInbox({
     const t = useTranslations("ChangeRequests");
     usePageTitle(t("inbox"));
     const refresh = useRefresh();
-    const [scope, setScope] = useState<Scope>("pending");
+    const [scope, setScope] = useState<Exclude<Scope, "mine">>("pending");
     const [update, setUpdate] = useState<{
         revision: number;
         outcome: Decision | null;
@@ -193,21 +194,19 @@ export function OperationalInbox({
                     role="group"
                     aria-label={t("inbox")}
                 >
-                    {(["pending", "history", "mine"] as const)
-                        .filter((value) => value !== "mine" || member)
-                        .map((value) => (
-                            <button
-                                key={value}
-                                className={`button ${effectiveScope === value ? "" : "secondary"}`}
-                                aria-pressed={effectiveScope === value}
-                                onClick={() => {
-                                    setScope(value);
-                                    setPage(1);
-                                }}
-                            >
-                                {t(value)}
-                            </button>
-                        ))}
+                    {(["pending", "history"] as const).map((value) => (
+                        <button
+                            key={value}
+                            className="button secondary"
+                            aria-pressed={effectiveScope === value}
+                            onClick={() => {
+                                setScope(value);
+                                setPage(1);
+                            }}
+                        >
+                            {t(value)}
+                        </button>
+                    ))}
                 </div>
             )}
             <InboxPage
@@ -338,7 +337,7 @@ function InboxPage({
                                         <h2>{requestTitle(item)}</h2>
                                     </div>
                                 </div>
-                                {(scope === "history" ||
+                                {(scope !== "pending" ||
                                     item.status !== "pending") && (
                                     <StatusTag
                                         group="ChangeRequestStatus"
@@ -525,11 +524,16 @@ function Triage({ item }: { item: Summary }) {
         );
     };
     return (
-        <p>
-            {renderPeriod()}
-            {item.kind === "production" &&
-                ` · ${t("intervals", { count: item.item_count })}`}
-        </p>
+        <>
+            <p>
+                {renderPeriod()}
+                {item.kind === "production" &&
+                    ` · ${t("intervals", { count: item.item_count })}`}
+            </p>
+            {item.decision_reason && (
+                <p>{t("decisionReason", { reason: item.decision_reason })}</p>
+            )}
+        </>
     );
 }
 
@@ -570,8 +574,14 @@ function RequestDetail({
         null,
     );
     const attempt = useAttempt<{ action: Decision; body: DecisionBody }>();
+    const [rejecting, setRejecting] = useState(false);
     // The rejection reason as typed, kept while the rejection form is not shown.
     const [rejection, setRejection] = useState("");
+    const rejectionForm = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (rejecting)
+            rejectionForm.current?.querySelector("textarea")?.focus();
+    }, [rejecting]);
     const heading = useRef<HTMLHeadingElement>(null);
     const receipt = useRef(false);
     const item = resource.data;
@@ -651,6 +661,7 @@ function RequestDetail({
     const lost = attempt.outstanding;
     // The rejection form tells its own outcome while it is shown; the detail tells every other one.
     const told = (action: Decision) => action !== "reject" || !rejectable;
+    const rejectionShown = rejecting || lost?.action === "reject";
     const rejects = (data: FormData) =>
         attempt.repeats({
             action: "reject",
@@ -674,7 +685,7 @@ function RequestDetail({
                             <p className="eyebrow">{item.plant_name}</p>
                             <h3>{requestTitle(item)}</h3>
                         </div>
-                        {item.status !== "pending" && (
+                        {(!manage || item.status !== "pending") && (
                             <StatusTag
                                 group="ChangeRequestStatus"
                                 value={item.status}
@@ -786,13 +797,6 @@ function RequestDetail({
             )}
             {item && (
                 <>
-                    {item.decision_reason && (
-                        <p>
-                            {t("decisionReason", {
-                                reason: item.decision_reason,
-                            })}
-                        </p>
-                    )}
                     {(item.status === "approved" ||
                         item.status === "rejected") &&
                         item.reviewed_by && (
@@ -820,59 +824,72 @@ function RequestDetail({
                         )}
                     {rejectable && (
                         <div className="inbox-decisions">
-                            <button
-                                className="button"
-                                disabled={!approvable}
-                                onClick={() => {
-                                    if (approval)
-                                        void act("approve", approval, () =>
-                                            api.post(
-                                                "/api/tenants/{tenant_id}/change-requests/{request_id}/approve/",
-                                                { path, body: approval },
-                                            ),
-                                        ).catch(() => {});
-                                }}
-                            >
-                                {t("approve")}
-                            </button>
-                            <ActionForm
-                                permitted={!pending}
-                                submit={t("reject")}
-                                variant="secondary"
-                                unsaved={rejection !== ""}
-                                attempt={
-                                    lost?.action === "reject"
-                                        ? { repeats: rejects }
-                                        : null
-                                }
-                                onEdit={(data) =>
-                                    setRejection(formText(data, "reason"))
-                                }
-                                onSubmit={async (data) => {
-                                    const reason = serverTrim(
-                                        formText(data, "reason"),
-                                    );
-                                    if (!reason)
-                                        throw new DisplayError(
-                                            t("rejectReason"),
+                            <div className="button-group">
+                                <button
+                                    className="button"
+                                    disabled={!approvable}
+                                    onClick={() => {
+                                        if (approval)
+                                            void act("approve", approval, () =>
+                                                api.post(
+                                                    "/api/tenants/{tenant_id}/change-requests/{request_id}/approve/",
+                                                    { path, body: approval },
+                                                ),
+                                            ).catch(() => {});
+                                    }}
+                                >
+                                    {t("approve")}
+                                </button>
+                                <button
+                                    className="button secondary"
+                                    type="button"
+                                    aria-expanded={rejectionShown}
+                                    disabled={pending}
+                                    onClick={() => setRejecting(!rejecting)}
+                                >
+                                    {t("reject")}
+                                </button>
+                            </div>
+                            <div hidden={!rejectionShown} ref={rejectionForm}>
+                                <ActionForm
+                                    permitted={!pending}
+                                    submit={t("sendRejection")}
+                                    variant="secondary"
+                                    unsaved={rejection !== ""}
+                                    attempt={
+                                        lost?.action === "reject"
+                                            ? { repeats: rejects }
+                                            : null
+                                    }
+                                    onEdit={(data) =>
+                                        setRejection(formText(data, "reason"))
+                                    }
+                                    onSubmit={async (data) => {
+                                        const reason = serverTrim(
+                                            formText(data, "reason"),
                                         );
-                                    await act("reject", { reason }, () =>
-                                        api.post(
-                                            "/api/tenants/{tenant_id}/change-requests/{request_id}/reject/",
-                                            { path, body: { reason } },
-                                        ),
-                                    );
-                                    setRejection("");
-                                }}
-                            >
-                                <TextAreaField
-                                    label={t("rejectReason")}
-                                    name="reason"
-                                    defaultValue={rejection}
-                                    maxLength={500}
-                                    required
-                                />
-                            </ActionForm>
+                                        if (!reason)
+                                            throw new DisplayError(
+                                                t("rejectReason"),
+                                            );
+                                        await act("reject", { reason }, () =>
+                                            api.post(
+                                                "/api/tenants/{tenant_id}/change-requests/{request_id}/reject/",
+                                                { path, body: { reason } },
+                                            ),
+                                        );
+                                        setRejection("");
+                                    }}
+                                >
+                                    <TextAreaField
+                                        label={t("rejectReason")}
+                                        name="reason"
+                                        defaultValue={rejection}
+                                        maxLength={500}
+                                        required
+                                    />
+                                </ActionForm>
+                            </div>
                         </div>
                     )}
                     {member && item.can_withdraw && (
@@ -1531,6 +1548,9 @@ const INCIDENT_FIELDS = [
 
 type IncidentField = (typeof INCIDENT_FIELDS)[number];
 
+// The summary above the detail of a new outage names them already.
+const SUMMARIZED = new Set<IncidentField>(["title", "starts_at", "ends_at"]);
+
 function sameIncidentValue(
     field: IncidentField,
     left: unknown,
@@ -1626,7 +1646,7 @@ function IncidentProposal({
     const rows = INCIDENT_FIELDS.filter(usedBy).filter((field) => {
         const nextValue = proposedValueOf(field);
         if (before) return !sameIncidentValue(field, before[field], nextValue);
-        return show(field, nextValue) !== MISSING;
+        return !SUMMARIZED.has(field) && show(field, nextValue) !== MISSING;
     });
     const showsImpact =
         pending &&
@@ -1642,36 +1662,32 @@ function IncidentProposal({
                 ) : (
                     !proposed?.ends_at && <Notice>{t("openImpact")}</Notice>
                 ))}
-            {incident.action === "cancel" ? (
-                <p>{t("cancel")}</p>
-            ) : (
-                rows.length > 0 && (
-                    <dl className="incident-proposal-values">
-                        {rows.map((field) => {
-                            const proposedValue = proposedValueOf(field);
-                            const fieldLabel =
-                                field === "starts_at"
-                                    ? t("starts")
-                                    : field === "ends_at"
-                                      ? t("ends")
-                                      : field === "available_dc_mw"
-                                        ? t("available_dc_mw", {
-                                              unit: units.dc_power,
-                                          })
-                                        : t(field);
-                            return (
-                                <div key={field}>
-                                    <dt>{fieldLabel}</dt>
-                                    <dd>
-                                        {before
-                                            ? `${show(field, before[field])} → ${show(field, proposedValue)}`
-                                            : show(field, proposedValue)}
-                                    </dd>
-                                </div>
-                            );
-                        })}
-                    </dl>
-                )
+            {rows.length > 0 && (
+                <dl className="incident-proposal-values">
+                    {rows.map((field) => {
+                        const proposedValue = proposedValueOf(field);
+                        const fieldLabel =
+                            field === "starts_at"
+                                ? t("starts")
+                                : field === "ends_at"
+                                  ? t("ends")
+                                  : field === "available_dc_mw"
+                                    ? t("available_dc_mw", {
+                                          unit: units.dc_power,
+                                      })
+                                    : t(field);
+                        return (
+                            <div key={field}>
+                                <dt>{fieldLabel}</dt>
+                                <dd>
+                                    {before
+                                        ? `${show(field, before[field])} → ${show(field, proposedValue)}`
+                                        : show(field, proposedValue)}
+                                </dd>
+                            </div>
+                        );
+                    })}
+                </dl>
             )}
         </div>
     );

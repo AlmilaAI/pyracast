@@ -236,7 +236,7 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
         [],
     );
-    await form.getByRole("button", { name: "Record outage" }).click();
+    await form.getByRole("button", { name: "Save" }).click();
     await expect(page.getByText("Outage recorded.")).toBeFocused();
     await expect(candidate).toHaveCount(0);
     await expect(
@@ -287,7 +287,7 @@ test("an administrator records a possible outage with the default type and unkno
     const sent = page.waitForRequest(
         "**/plants/21/outage-candidates/2/confirm/",
     );
-    await form.getByRole("button", { name: "Record outage" }).click();
+    await form.getByRole("button", { name: "Save" }).click();
     const request = await sent;
     expect(request.method()).toBe("POST");
     expect.soft(request.postDataJSON()).toEqual({
@@ -354,7 +354,7 @@ test("confirming an outage keeps the suggested start in the second occurrence of
     const sent = page.waitForRequest(
         "**/plants/21/outage-candidates/1/confirm/",
     );
-    await form.getByRole("button", { name: "Record outage" }).click();
+    await form.getByRole("button", { name: "Save" }).click();
     expect((await sent).postDataJSON()).toMatchObject({
         starts_at: "2026-10-25T01:00:00.000Z",
     });
@@ -707,7 +707,7 @@ test("a stale decision requires reviewing the current candidate before resubmitt
             const body = route
                 .request()
                 .postDataJSON() as Schemas["OutageCandidateReject"];
-            expect(body.reason).toBe("Checked meter logs");
+            expect(body).not.toHaveProperty("reason");
             if (row.revision === 1) {
                 expect(body.expected_revision).toBe(1);
                 await waitForAnswer;
@@ -729,7 +729,6 @@ test("a stale decision requires reviewing the current candidate before resubmitt
                 ...row,
                 revision: 3,
                 review_status: "rejected",
-                decision_reason: body.reason ?? "",
                 reviewed_at: now.toISOString(),
             };
             await route.fulfill({ json: answer("OutageCandidate", row) });
@@ -741,8 +740,7 @@ test("a stale decision requires reviewing the current candidate before resubmitt
         .getByRole("button", { name: "Not an outage", exact: true })
         .click();
     const form = candidate.getByRole("region", { name: "Not an outage" });
-    const reason = form.getByLabel("Reason (optional)");
-    await reason.fill("Checked meter logs");
+    await expect(form.getByRole("textbox")).toHaveCount(0);
     await form.getByRole("button", { name: "Mark as not an outage" }).click();
     await expect(form.getByRole("button", { name: "Saving…" })).toBeDisabled();
     await expect(form.getByRole("button", { name: "Back" })).toBeDisabled();
@@ -756,7 +754,6 @@ test("a stale decision requires reviewing the current candidate before resubmitt
     await expect(
         form.getByRole("button", { name: "Mark as not an outage" }),
     ).toHaveCount(0);
-    await expect(reason).toHaveValue("Checked meter logs");
     await form.getByRole("button", { name: "Use updated evidence" }).click();
     await form.getByRole("button", { name: "Mark as not an outage" }).click();
     await expect(page.getByText("Marked as not an outage.")).toBeFocused();
@@ -771,7 +768,6 @@ const vanished = {
         link: "Already recorded",
         reject: "Not an outage",
         submitReject: "Mark as not an outage",
-        reason: "Reason (optional)",
         gone: "This possible outage is no longer listed.",
     },
     tr: {
@@ -782,7 +778,6 @@ const vanished = {
         link: "Zaten kayıtlı",
         reject: "Kesinti değil",
         submitReject: "Kesinti değil olarak işaretle",
-        reason: "Gerekçe (isteğe bağlı)",
         gone: "Bu olası kesinti artık listede yok.",
     },
 } as const;
@@ -816,7 +811,6 @@ for (const language of ["en", "tr"] as const) {
                 .getByRole("button", { name: copy.reject, exact: true })
                 .click();
             const form = candidate.getByRole("region", { name: copy.reject });
-            await form.getByLabel(copy.reason).fill("Checked meter logs");
             await form
                 .getByRole("button", { name: copy.submitReject, exact: true })
                 .click();
@@ -887,7 +881,6 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: copy.reject, exact: true })
             .click();
         const form = candidate.getByRole("region", { name: copy.reject });
-        await form.getByLabel(copy.reason).fill("Checked meter logs");
         await form
             .getByRole("button", { name: copy.submitReject, exact: true })
             .click();
@@ -1734,7 +1727,7 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-test("confirming an ongoing candidate as partial offers an optional expected return day and hides it when ended or full", async ({
+test("an ongoing candidate confirmed as partial asks for its expected return only once it is a record", async ({
     page,
 }) => {
     await signIn(page);
@@ -1789,58 +1782,28 @@ test("confirming an ongoing candidate as partial offers an optional expected ret
         .click();
     const form = candidate.getByRole("region", { name: "Record as outage" });
     const effect = form.getByLabel("Effect");
-    const expectedField = form.getByLabel("Expected back on (if known)", {
-        exact: true,
-    });
-    // Wait for the candidate confirmation form and its effect field before checking absence.
-    await expect(form).toBeVisible();
     await expect(effect).toHaveValue("unknown");
-    await expect(expectedField).toHaveCount(0);
-
-    // Shown for ongoing partial effect with its own help line; hides when end date is filled and restores draft when cleared.
     await effect.selectOption("reduced_capacity");
-    await expect(expectedField).toBeVisible();
-    await expect(expectedField).toHaveAttribute("min", "2026-07-14");
-    await expect(expectedField).not.toHaveAttribute("max");
-    await expect(expectedField).toHaveAccessibleDescription(
-        "We ask on this day whether it is back.",
-    );
-    await expectedField.fill("2026-12-20");
-
-    const backField = form.getByLabel("First day back in service (optional)", {
-        exact: true,
-    });
-    await backField.fill("2026-11-09");
-    await expect(expectedField).toHaveCount(0);
-    await backField.fill("");
-    await expect(expectedField).toHaveValue("2026-12-20");
-
-    await effect.selectOption("plant_stopped");
-    await expect(expectedField).toHaveCount(0);
-    await effect.selectOption("reduced_capacity");
-    await expect(expectedField).toHaveValue("2026-12-20");
-
     await form.getByLabel("Panel capacity still in service (MWp)").fill("4");
-    await form
-        .getByRole("button", { name: "Record outage", exact: true })
-        .click();
+    await expect(form.getByLabel(/^Expected return/)).toHaveCount(0);
+    await form.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Outage recorded.")).toBeFocused();
     expect(submitted).toHaveLength(1);
     expect(submitted[0]).toMatchObject({
         effect: "reduced_capacity",
         ends_at: null,
-        expected_return_on: "2026-12-20",
+        expected_return_on: null,
         available_dc_mw: 4,
     });
     await expect(
         page.getByRole("region", {
-            name: "Open loss records",
+            name: "Ongoing outages",
             exact: true,
         }),
     ).toHaveCount(0);
     const recordCard = page
         .locator("article.provenance")
-        .filter({ hasText: "Expected back on: 20 Dec 2026" });
+        .filter({ hasText: "Sustained underproduction" });
     await expect(recordCard).toBeVisible();
     await expect(
         recordCard.getByText("Still so?", { exact: true }),
@@ -2007,7 +1970,7 @@ test("a proven stop leads from the forecast to a question with its hours filled 
     await expect(
         form.getByText("Leave the end empty if the plant is still down."),
     ).toBeVisible();
-    await form.getByRole("button", { name: "Record outage" }).click();
+    await form.getByRole("button", { name: "Save" }).click();
     await expect
         .poll(() => sent)
         .toMatchObject({
@@ -2016,6 +1979,107 @@ test("a proven stop leads from the forecast to a question with its hours filled 
             ends_at: "2026-11-09T14:00:00.000Z",
         });
 });
+
+for (const [language, words] of [
+    [
+        "en",
+        {
+            outages: "Outages",
+            stop: "No production on 9 Nov 2026, 14:00–17:00. Was it an outage?",
+            report: "Report outage",
+            title: "Title (optional)",
+            effect: "Effect",
+            start: "Start",
+            end: "End (optional)",
+            send: "Send for approval",
+            close: "Close",
+            sent: "Sent for approval.",
+            kindTitle: "Plant stop",
+        },
+    ],
+    [
+        "tr",
+        {
+            outages: "Kesintiler",
+            stop: "9 Kasım 2026, 14:00–17:00 arasında üretim yok. Kesinti miydi?",
+            report: "Kesinti bildir",
+            title: "Başlık (isteğe bağlı)",
+            effect: "Etki",
+            start: "Başlangıç",
+            end: "Bitiş (isteğe bağlı)",
+            send: "Onaya gönder",
+            close: "Vazgeç",
+            sent: "Onaya gönderildi.",
+            kindTitle: "Santral duruşu",
+        },
+    ],
+] as const)
+    test(`a member reports a found stop from its card with everything filled in, in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await signIn(page, { language, role: "viewer" });
+        await page.clock.setFixedTime(now);
+        await serveOutages(page, []);
+        const ended: Candidate = {
+            ...stopped,
+            status: "recovered",
+            ends_at: stopped.observed_through,
+        };
+        await serveCandidates(page, () => candidatePage([ended]));
+        let sent: unknown;
+        await page.route("**/change-requests/incidents/", (route) => {
+            sent = route.request().postDataJSON();
+            return route.fulfill({
+                status: 201,
+                json: { id: 90, status: "pending" },
+            });
+        });
+        await openPlant(page, words.outages);
+        const card = article(page, words.stop);
+        await expect(card.locator("dl")).toHaveCount(0);
+        await expect(
+            page.getByText(/administrator answers|yöneticisi yanıtlar/),
+        ).toHaveCount(0);
+        const report = card.getByRole("button", { name: words.report });
+        await report.click();
+
+        const form = page.getByRole("region", { name: words.report });
+        await expect(
+            form.getByRole("heading", { name: words.report }),
+        ).toBeFocused();
+        await expect(card).toBeHidden();
+        await expect(form.getByLabel(words.effect)).toHaveValue(
+            "plant_stopped",
+        );
+        await expect(form.getByLabel(words.start, { exact: true })).toHaveValue(
+            "2026-11-09T14:00",
+        );
+        await expect(form.getByLabel(words.end)).toHaveValue(
+            "2026-11-09T17:00",
+        );
+        await expect(form.getByLabel(words.title)).toHaveValue(words.kindTitle);
+        await form
+            .getByRole("button", { name: words.close, exact: true })
+            .click();
+        await expect(report).toBeFocused();
+
+        await report.click();
+        await form
+            .getByRole("button", { name: words.send, exact: true })
+            .click();
+        await expect(page.getByText(words.sent)).toBeVisible();
+        await expect(form).toHaveCount(0);
+        expect(sent).toMatchObject({
+            action: "create",
+            values: {
+                effect: "plant_stopped",
+                starts_at: "2026-11-09T11:00:00.000Z",
+                ends_at: "2026-11-09T14:00:00.000Z",
+            },
+        });
+        expect(sent).not.toHaveProperty("reason");
+    });
 
 test("recording a stop that changes many forecasts asks once more", async ({
     page,
@@ -2057,7 +2121,7 @@ test("recording a stop that changes many forecasts asks once more", async ({
         .getByRole("button", { name: "Record as outage", exact: true })
         .click();
     const form = card.getByRole("region", { name: "Record as outage" });
-    const send = form.getByRole("button", { name: "Record outage" });
+    const send = form.getByRole("button", { name: "Save" });
     await send.click();
     const notice = form.getByText(/updates the forecasts of 40 days/);
     await expect(notice).toBeVisible();
@@ -2184,7 +2248,7 @@ for (const [language, words] of [
             title: "The plant produced nothing",
             running: "The plant was running",
             effect: "The forecast ignores these zero readings until production is measured again.",
-            save: "Save answer",
+            save: "Save",
             answered: "Answer: the plant was running.",
             takeBack: "Take back the answer",
         },
@@ -2195,7 +2259,7 @@ for (const [language, words] of [
             title: "Santral üretim yapmadı",
             running: "Santral çalışıyordu",
             effect: "Üretim yeniden ölçülene kadar tahmin bu sıfır değerleri dikkate almaz.",
-            save: "Yanıtı kaydet",
+            save: "Kaydet",
             answered: "Yanıt: Santral çalışıyordu.",
             takeBack: "Yanıtı geri al",
         },
@@ -2242,7 +2306,9 @@ for (const [language, words] of [
             .getByRole("button", { name: words.running, exact: true })
             .click();
         await expect(card.getByText(words.effect)).toBeVisible();
-        await card.getByRole("button", { name: words.save }).click();
+        await card
+            .getByRole("button", { name: words.save, exact: true })
+            .click();
         await expect(card.getByText(words.answered)).toBeVisible();
         expect(await accessibilityViolations(page)).toEqual([]);
         await card.getByRole("button", { name: words.takeBack }).click();

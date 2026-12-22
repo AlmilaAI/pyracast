@@ -993,13 +993,13 @@ export async function reviewRequest(
     const labels = {
         en: {
             inbox: "Inbox",
-            details: "Review details",
+            details: "Review",
             approve: "Approve",
             refresh: "Refresh details",
         },
         tr: {
             inbox: "Gelen kutusu",
-            details: "Ayrıntıları incele",
+            details: "İncele",
             approve: "Onayla",
             refresh: "Ayrıntıları yenile",
         },

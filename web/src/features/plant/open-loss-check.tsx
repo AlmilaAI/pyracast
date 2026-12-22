@@ -51,13 +51,13 @@ import {
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
 import { hasPendingChange, staleVersion } from "./outage/change";
-import type { OutageRow, OutageChange } from "./outage/model";
+import type { NamedOutage, OutageRow, OutageChange } from "./outage/model";
 import {
     OutageTimeField,
     plantInstant,
     startOfCurrentMinute,
 } from "./outage/outage-time";
-import { ProposalReason } from "./outage/proposal-reason";
+import { useOutageTitle } from "./outage/outage-title";
 
 export type LossProps = {
     surface: "forecast" | "outages";
@@ -103,6 +103,7 @@ function ReturnForm({
 }: ReturnProps) {
     const t = useTranslations("OpenLosses");
     const outages = useTranslations("Outages");
+    const proposals = useTranslations("ChangeRequests");
     const byDay = isPartial(row.effect);
     const [openedAt] = useState(startOfCurrentMinute);
     const [attempt, setAttempt] = useState<{ key: string; payload: string }>();
@@ -118,8 +119,6 @@ function ReturnForm({
     useEffect(() => {
         dateInput.current?.focus();
     }, []);
-    const payload = (data: FormData) =>
-        JSON.stringify([formText(data, "ends_at"), formText(data, "reason")]);
     async function sendReturn(
         change: OutageChange,
         key: string,
@@ -170,14 +169,13 @@ function ReturnForm({
     }
     async function submit(data: FormData): Promise<Submitted> {
         const ends_at = returnOf(data);
-        const value = payload(data);
+        const value = formText(data, "ends_at");
         const key =
             attempt?.payload === value ? attempt.key : crypto.randomUUID();
         const change: OutageChange = {
             action: "resolve",
             outage: row,
             ends_at,
-            reason: formText(data, "reason"),
         };
         return sendReturn(change, key, value, false);
     }
@@ -200,7 +198,7 @@ function ReturnForm({
         }
     }
     const minDay = dayAfter(first);
-    const submitLabel = t(direct ? "saveReturn" : "sendProposal");
+    const submitLabel = direct ? outages("save") : proposals("send");
     const defaultReturn =
         row.open_loss_question === "expected_return" &&
         row.expected_return_on &&
@@ -234,7 +232,8 @@ function ReturnForm({
                 submit={submitLabel}
                 attempt={
                     attempt && {
-                        repeats: (data) => attempt.payload === payload(data),
+                        repeats: (data) =>
+                            attempt.payload === formText(data, "ends_at"),
                     }
                 }
                 onEdit={() => {
@@ -248,7 +247,7 @@ function ReturnForm({
                         className="button secondary"
                         onClick={close}
                     >
-                        {t("close")}
+                        {outages("closeForm")}
                     </button>
                 }
             >
@@ -273,7 +272,6 @@ function ReturnForm({
                         required
                     />
                 )}
-                {!direct && <ProposalReason />}
             </ActionForm>
         </>
     );
@@ -290,14 +288,14 @@ type CheckFailure = CheckTarget & {
 };
 type AnswerReceipt = {
     id: number;
-    title: string;
+    outage: NamedOutage;
     answerId: number | null;
     nextAskOn: string;
     priorData: components["schemas"]["IncidentPage"] | undefined;
 };
 type LossNotice = {
     rowId: number;
-    title: string;
+    outage: NamedOutage;
     fromAnswer?: boolean;
 };
 type LossActivity =
@@ -347,6 +345,7 @@ function useReturnReceipt(
     const announce = useAnnounce();
     const receipt = useReceipt();
     const t = useTranslations("OpenLosses");
+    const titleOf = useOutageTitle();
     const receiptRef = useRef<HTMLParagraphElement>(null);
     const announced = useRef<ReturnOutcome | null>(null);
     const matched =
@@ -369,7 +368,7 @@ function useReturnReceipt(
         (matched
             ? receipt("pending")
             : t("titledReceipt", {
-                  title: outcome.title,
+                  title: titleOf(outcome.outage),
                   receipt: recorded
                       ? t("returnRecorded")
                       : receipt(outcome.status),
@@ -398,9 +397,9 @@ function useReturnReceipt(
     return { matched: matched ? outcome.targetId : null, recorded, result };
 }
 
-function formatLossQuestion(
+function lossState(
     row: OutageRow,
-    questionKind: OpenLossQuestion,
+    question: OpenLossQuestion,
     since: string,
     t: ReturnType<typeof useTranslations<"OpenLosses">>,
     format: ReturnType<typeof useFormat>,
@@ -408,7 +407,7 @@ function formatLossQuestion(
     timezone: string,
 ) {
     if (row.effect === "plant_stopped")
-        return t("stoppedQuestion", {
+        return t("stoppedState", {
             since: format
                 .time(row.starts_at, timezone)
                 .replaceAll(" ", "\u00a0"),
@@ -428,21 +427,23 @@ function formatLossQuestion(
                   ),
                   since,
               });
-    if (questionKind === "expected_return" && row.expected_return_on)
-        return t("expectedReturnQuestion", {
-            state,
-            day: format.day(row.expected_return_on).replaceAll(" ", "\u00a0"),
-        });
-    return row.effect === "stations_out"
-        ? t("stillOutQuestion", { state })
-        : t("stillSoQuestion", { state });
+    if (question !== "expected_return" || !row.expected_return_on) return state;
+    const day = format.day(row.expected_return_on).replaceAll(" ", "\u00a0");
+    return `${state} ${t("expectedReturnState", { day })}`;
 }
 
-function shortQuestion(row: OutageRow, question: OpenLossQuestion) {
+function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
     if (row.effect === "plant_stopped") return "resumedQuestion";
-    return question === "expected_return"
-        ? "isItBackQuestion"
+    if (question === "expected_return") return "isItBackQuestion";
+    return row.effect === "stations_out"
+        ? "stillOutQuestion"
         : "stillSoShortQuestion";
+}
+
+function stillLabel(row: OutageRow, question: OpenLossQuestion) {
+    if (row.effect === "plant_stopped") return "stillStopped";
+    if (question === "expected_return") return "notYet";
+    return row.effect === "stations_out" ? "stillOut" : "stillSo";
 }
 
 export function OpenLossCheck({
@@ -461,6 +462,7 @@ export function OpenLossCheck({
 }: LossProps) {
     const t = useTranslations("OpenLosses");
     const limits = useTranslations("Outages.proposalReasons");
+    const titleOf = useOutageTitle();
     const format = useFormat();
     const units = usePlantUnits();
     const { manage: direct, propose } = useWorkspaceCapabilities();
@@ -530,13 +532,13 @@ export function OpenLossCheck({
                 kind: "idle",
                 updated: resource.denied
                     ? undefined
-                    : { rowId: editing.row.id, title: editing.row.title },
+                    : { rowId: editing.row.id, outage: editing.row },
             });
         }
     }
     const answerText = answerReceipt
         ? t("titledReceipt", {
-              title: answerReceipt.title,
+              title: titleOf(answerReceipt.outage),
               receipt: t("answerSaved"),
           })
         : null;
@@ -563,11 +565,6 @@ export function OpenLossCheck({
         announce(answerText);
     }, [announce, answerReceipt, answerText]);
 
-    const answerLabel = (row: OutageRow, question: OpenLossQuestion) =>
-        row.effect === "plant_stopped"
-            ? t("stillStopped")
-            : t(question === "expected_return" ? "notYet" : "stillSo");
-
     function start(next: LossActivity) {
         onStart?.();
         setOutcome(null);
@@ -587,7 +584,7 @@ export function OpenLossCheck({
                 updated:
                     result || !editing
                         ? undefined
-                        : { rowId: editing.row.id, title: editing.row.title },
+                        : { rowId: editing.row.id, outage: editing.row },
             });
         }
     }
@@ -635,7 +632,7 @@ export function OpenLossCheck({
                     kind: "idle",
                     updated: {
                         rowId: row.id,
-                        title: row.title,
+                        outage: row,
                         fromAnswer: !!conflicted,
                     },
                 });
@@ -658,7 +655,7 @@ export function OpenLossCheck({
                     text:
                         error instanceof UnconfirmedError
                             ? t("unconfirmed", {
-                                  action: answerLabel(row, question),
+                                  action: t(stillLabel(row, question)),
                               })
                             : message(error),
                     attempt: (retryError?.attempt ?? 0) + 1,
@@ -675,7 +672,7 @@ export function OpenLossCheck({
             if (nextAskOn)
                 setAnswerReceipt({
                     id: row.id,
-                    title: saved.title,
+                    outage: saved,
                     answerId: saved.open_loss_answer_id,
                     nextAskOn,
                     priorData,
@@ -738,20 +735,15 @@ export function OpenLossCheck({
         const rowError = failure?.rowId === row.id ? failure : null;
         const first = toPlantInput(row.starts_at, timezone).slice(0, 10);
         const day = format.day(first).replaceAll(" ", "\u00a0");
+        const state =
+            upper?.kind === "question" &&
+            !inline &&
+            lossState(row, upper.question, day, t, format, units, timezone);
         const question =
-            upper?.kind === "question"
-                ? inline
-                    ? t(shortQuestion(row, upper.question))
-                    : formatLossQuestion(
-                          row,
-                          upper.question,
-                          day,
-                          t,
-                          format,
-                          units,
-                          timezone,
-                      )
-                : "";
+            upper?.kind === "question" &&
+            direct &&
+            t(askedQuestion(row, upper.question));
+        const text = [state, question].filter(Boolean).join(" ");
         const canReturn = returnOpen(row, timezone, today);
         const showAnswer = upper?.kind === "question" && direct;
         const showReturn =
@@ -759,8 +751,8 @@ export function OpenLossCheck({
             !upper.returnHeld &&
             canReturn &&
             (direct || (propose && !limit));
-        const showQuestion =
-            upper?.kind === "question" &&
+        const showText =
+            !!text &&
             (showAnswer ||
                 (!inline && showReturn) ||
                 !!rowError ||
@@ -769,7 +761,7 @@ export function OpenLossCheck({
         if (
             !active &&
             upper?.kind === "question" &&
-            !showQuestion &&
+            !showText &&
             !showReturn &&
             !upper.link
         )
@@ -782,14 +774,16 @@ export function OpenLossCheck({
                     ) : (
                         <p>{receipt("pending")}</p>
                     )
-                ) : showQuestion ? (
-                    <p>{question}</p>
+                ) : showText ? (
+                    <p className={question ? "notice warning" : undefined}>
+                        {text}
+                    </p>
                 ) : null}
                 {upper?.link && (
                     <OutageApproval
                         link={upper.link}
                         tenantId={scope.tenant_id}
-                        title={row.title}
+                        title={titleOf(row)}
                     />
                 )}
                 {rowError && (
@@ -821,13 +815,13 @@ export function OpenLossCheck({
                                 }
                                 onClick={() => void verify(row, upper.question)}
                             >
-                                {answerLabel(row, upper.question)}
+                                {t(stillLabel(row, upper.question))}
                             </button>
                         )}
                         {showReturn && (
                             <button
                                 ref={active ? toggle : undefined}
-                                className="button"
+                                className="button secondary"
                                 type="button"
                                 aria-expanded={active}
                                 disabled={disabled}
@@ -840,11 +834,9 @@ export function OpenLossCheck({
                                 }
                             >
                                 {t(
-                                    !direct
-                                        ? "proposeReturn"
-                                        : row.effect === "plant_stopped"
-                                          ? "productionResumed"
-                                          : "backInService",
+                                    row.effect === "plant_stopped"
+                                        ? "productionResumed"
+                                        : "backInService",
                                 )}
                             </button>
                         )}
@@ -885,7 +877,17 @@ export function OpenLossCheck({
                           role="group"
                           aria-labelledby={titleId}
                       >
-                          <h4 id={titleId}>{row.title}</h4>
+                          <h4
+                              id={titleId}
+                              className={
+                                  // The sentence below names the stations.
+                                  row.effect === "stations_out"
+                                      ? "sr-only"
+                                      : undefined
+                              }
+                          >
+                              {titleOf(row)}
+                          </h4>
                           {body}
                       </div>,
                   ];
@@ -911,7 +913,7 @@ export function OpenLossCheck({
             {updated && inCardConflict === null && (
                 <p role="status" tabIndex={-1} ref={focus}>
                     {t("titledReceipt", {
-                        title: updated.title,
+                        title: titleOf(updated.outage),
                         receipt: t("alreadyUpdated"),
                     })}
                 </p>

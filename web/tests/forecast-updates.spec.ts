@@ -198,17 +198,13 @@ test.describe("Forecast update copy and offline contracts", () => {
             "{day} tahmini güncelleniyor.",
         );
         expect(enWorkspace.OpenLosses.backInServiceOn).toBe(
-            "First day back in service",
+            "Back in service on",
         );
         expect(trWorkspace.OpenLosses.backInServiceOn).toBe(
-            "Yeniden devrede olduğu ilk gün",
+            "Devreye girdiği gün",
         );
-        expect(enWorkspace.Outages.backInService).toBe(
-            "First day back in service",
-        );
-        expect(trWorkspace.Outages.backInService).toBe(
-            "Yeniden devrede olduğu ilk gün",
-        );
+        expect(enWorkspace.Outages.backInService).toBe("Back in service on");
+        expect(trWorkspace.Outages.backInService).toBe("Devreye girdiği gün");
         expect(enWorkspace.OutageTiming?.cutoffHelp).toBeUndefined();
         expect(trWorkspace.OutageTiming?.cutoffHelp).toBeUndefined();
         expect(enWorkspace.ChangeRequests.partialImpact).toBe(
@@ -713,7 +709,7 @@ test.describe("Forecast update copy and offline contracts", () => {
                 .getByLabel("Title", { exact: true })
                 .fill("Inverter loss");
             await page.getByLabel("Effect").selectOption("reduced_capacity");
-            await page.getByLabel("First day out").fill("2026-09-20");
+            await page.getByLabel("Started on").fill("2026-09-20");
             await page
                 .getByLabel("Panel capacity still in service (MWp)")
                 .fill("4");
@@ -738,7 +734,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             await confirmNotice
                 .getByRole("button", { name: "Edit date", exact: true })
                 .click();
-            await expect(page.getByLabel("First day out")).toBeFocused();
+            await expect(page.getByLabel("Started on")).toBeFocused();
             await expect(formSubmit).toBeEnabled();
 
             // Submit again and confirm inline using the form's own action label.
@@ -1240,14 +1236,13 @@ test.describe("Forecast update copy and offline contracts", () => {
         await lossesRegion
             .getByRole("button", { name: "Back in service", exact: true })
             .click();
-        const returnInput = lossesRegion.getByLabel(
-            "First day back in service",
-            { exact: true },
-        );
+        const returnInput = lossesRegion.getByLabel("Back in service on", {
+            exact: true,
+        });
         await returnInput.fill("2026-10-25");
         const returnSubmit = lossesRegion
             .locator("form")
-            .getByRole("button", { name: "Save return", exact: true });
+            .getByRole("button", { name: "Save", exact: true });
         await returnSubmit.click();
         const returnConfirm = lossesRegion.locator(".notice").filter({
             hasText:
@@ -1265,7 +1260,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await returnSubmit.click();
         await expect(returnConfirm).toBeFocused();
         await returnConfirm
-            .getByRole("button", { name: "Save return", exact: true })
+            .getByRole("button", { name: "Save", exact: true })
             .click();
         await expect(
             lossesRegion
@@ -1274,7 +1269,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         ).toBeVisible();
         await returnSubmit.click();
         await returnConfirm
-            .getByRole("button", { name: "Save return", exact: true })
+            .getByRole("button", { name: "Save", exact: true })
             .click();
 
         const pastReceipt = page.locator(".notice").filter({
@@ -1312,12 +1307,10 @@ test.describe("Forecast update copy and offline contracts", () => {
             .click();
 
         // CancelOutageForm >31-day confirmation + confirm using form's own button label.
-        await gridCard
-            .getByText("Mark as entered in error", { exact: true })
-            .click();
+        await gridCard.getByText("Cancel this record", { exact: true }).click();
         await gridCard.getByRole("checkbox").check();
         const cancelSubmit = gridCard.locator("form").getByRole("button", {
-            name: "Mark as entered in error",
+            name: "Cancel this record",
             exact: true,
         });
         await cancelSubmit.click();
@@ -1334,7 +1327,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await cancelSubmit.click();
         await cancelConfirm
             .getByRole("button", {
-                name: "Mark as entered in error",
+                name: "Cancel this record",
                 exact: true,
             })
             .click();

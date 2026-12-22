@@ -382,9 +382,9 @@ async function create(page: Page, impact = "Full outage") {
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
+    await page.getByLabel("Effect").selectOption({ label: impact });
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
-    await page.getByLabel("Effect").selectOption({ label: impact });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page.getByRole("heading", {
@@ -442,7 +442,7 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     expect(accessibility).toEqual([]);
     await page.getByRole("button", { name: "End outage", exact: true }).click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-11T14:00");
-    await page.getByRole("button", { name: "End outage" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
     expect(state.incident()).toMatchObject({
         ends_at: "2026-11-11T11:00:00.000Z",
@@ -517,9 +517,9 @@ test("a creation saved again after its answer was lost keeps its key, also acros
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
+    await page.getByLabel("Effect").selectOption({ label: "Full outage" });
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
-    await page.getByLabel("Effect").selectOption({ label: "Full outage" });
     const save = page.getByRole("button", { name: "Save", exact: true });
     const unconfirmed = page
         .getByRole("alert")
@@ -690,7 +690,11 @@ test("an edit sent again after an unanswered try to an outage cancelled meanwhil
     ).toBeVisible();
     // The export waits for the reads the unanswered try started; one answered after the cancellation removes Save.
     await expect(
-        page.getByRole("button", { name: "Download Excel", exact: true }),
+        page.getByRole("button", {
+            name: "Download Excel",
+            exact: true,
+            includeHidden: true,
+        }),
     ).toBeEnabled();
     state.elsewhere({ status: "cancelled" });
     reachable = true;
@@ -961,6 +965,7 @@ test("the outage export waits for the list reloaded after a stale edit", async (
             hasText: "Someone changed this outage after you opened it.",
         }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(
         page.getByRole("button", { name: "Download Excel" }),
     ).toHaveCount(0);
@@ -998,7 +1003,7 @@ test("a stale edit can be discarded for the current version", async ({
     expect(state.incident()?.revision).toBe(2);
 });
 
-test("rejects future times and requires confirmation to cancel an incorrect incident", async ({
+test("rejects future times and cancels an incorrect incident from the line that names it", async ({
     page,
 }) => {
     const state = await workspace(page);
@@ -1015,18 +1020,10 @@ test("rejects future times and requires confirmation to cancel an incorrect inci
     ).toBeVisible();
     expect(state.incident()?.revision).toBe(1);
     await page.getByRole("button", { name: "Close" }).click();
-    await page.getByText("Mark as entered in error", { exact: true }).click();
-    await page
-        .getByRole("button", { name: "Mark as entered in error", exact: true })
-        .click();
+    await page.getByText("Cancel this record", { exact: true }).click();
     expect(state.incident()?.status).toBe("active");
     await page
-        .getByRole("checkbox", {
-            name: "I confirm this outage was entered in error.",
-        })
-        .check();
-    await page
-        .getByRole("button", { name: "Mark as entered in error", exact: true })
+        .getByRole("button", { name: "Cancel this record", exact: true })
         .click();
     await page.getByText("1 cancelled", { exact: true }).click();
     await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
@@ -1061,8 +1058,8 @@ test("less panel capacity needs the panel capacity still in service", async ({
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     await page.getByLabel("Title").fill("Inverter disconnected");
-    await page.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
     await page.getByLabel("Effect").selectOption("reduced_capacity");
+    await page.getByLabel("Started on", { exact: true }).fill("2026-11-11");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page.getByRole("alert").filter({
@@ -1101,13 +1098,13 @@ test("the outage form says how to record faults, stations coming back and the pa
     await page.getByLabel("Effect").selectOption("stations_out");
     await expect(
         page.getByText(
-            "Also choose a station running at less than half. If the stations differ in size, choose 'Less panel capacity in service'.",
+            "Also choose a station running at less than half. If the stations differ in size, choose 'Some panels out'.",
             { exact: true },
         ),
     ).toBeVisible();
     await page.getByLabel("Effect").selectOption("reduced_capacity");
     await expect(
-        page.getByLabel("First day out", { exact: true }),
+        page.getByLabel("Started on", { exact: true }),
     ).toHaveAccessibleDescription(backdate);
     await expect(
         page.getByText("Enter what is left after every fault.", {
@@ -1132,7 +1129,7 @@ test("an emptied resolution is refused before it is sent", async ({ page }) => {
         exact: true,
     });
     await resolvedAt.fill("");
-    await page.getByRole("button", { name: "End outage" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     expect(
         await resolvedAt.evaluate(
             (input: HTMLInputElement) => input.validity.valueMissing,
@@ -1152,7 +1149,7 @@ test("an ongoing outage is tagged as a warning and a resolved one is labelled", 
     await expect(tag).toHaveClass(/tag-warning/);
     await page.getByRole("button", { name: "End outage", exact: true }).click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-11T14:00");
-    await page.getByRole("button", { name: "End outage" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(tag).toHaveText("Ended");
     await expect(tag).toHaveClass(/tag-neutral/);
 });
@@ -1171,6 +1168,7 @@ test.describe("in a browser zone west of the plant", () => {
         await page
             .getByRole("button", { name: "Report outage", exact: true })
             .click();
+        await page.getByLabel("Effect").selectOption("plant_stopped");
         await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
             "2026-11-11T15:00",
         );
@@ -1374,7 +1372,7 @@ test("while a resolution is sent and the list reloads after it, no other proposa
             }),
         ).toHaveCount(0);
         await expect(
-            inverter.getByText("Mark as entered in error", { exact: true }),
+            inverter.getByText("Cancel this record", { exact: true }),
         ).toHaveCount(0);
         for (const name of ["Edit outage", "End outage"])
             await expect(
@@ -1396,7 +1394,7 @@ test("while a resolution is sent and the list reloads after it, no other proposa
     expect(submissions).toHaveLength(1);
 });
 
-test("an outage editor that is sending cannot be replaced by a new outage", async ({
+test("an outage editor that is sending stands alone until its answer", async ({
     page,
 }) => {
     const answered = gate();
@@ -1421,7 +1419,7 @@ test("an outage editor that is sending cannot be replaced by a new outage", asyn
         name: "Report outage",
         exact: true,
     });
-    await expect(submit).toBeDisabled();
+    await expect(submit).toHaveCount(0);
     await expect(
         editor.getByRole("button", { name: "Saving…", exact: true }),
     ).toBeDisabled();
@@ -1552,14 +1550,15 @@ test("a conflict answer that already carries the member's own request holds the 
     await expect(editor.getByLabel("Title")).toHaveValue("Inverter replaced");
     reload.open();
     await expect(
+        editor.getByRole("button", { name: "Send for approval", exact: true }),
+    ).toHaveCount(0);
+    expect(submissions).toHaveLength(1);
+    await editor.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(
         page.getByRole("link", {
             name: "Waiting for approval · View (Changed meanwhile)",
         }),
     ).toBeVisible();
-    await expect(
-        editor.getByRole("button", { name: "Send for approval", exact: true }),
-    ).toHaveCount(0);
-    expect(submissions).toHaveLength(1);
 });
 
 function memberPage(
@@ -1617,19 +1616,11 @@ test("a language change keeps what was typed into an open resolution and where t
         .getByRole("button", { name: "End outage", exact: true })
         .click();
     await inverter.getByLabel("End", { exact: true }).fill("2026-11-10T14:00");
-    await inverter
-        .getByLabel("Reason (optional)", { exact: true })
-        .fill("Inverter restarted");
 
     await speak("tr");
-    await expect(inverter.getByLabel("Bitiş", { exact: true })).toHaveValue(
-        "2026-11-10T14:00",
-    );
-    const reason = inverter.getByLabel("Gerekçe (isteğe bağlı)", {
-        exact: true,
-    });
-    await expect(reason).toHaveValue("Inverter restarted");
-    await expect(reason).toBeFocused();
+    const end = inverter.getByLabel("Bitiş", { exact: true });
+    await expect(end).toHaveValue("2026-11-10T14:00");
+    await expect(end).toBeFocused();
 });
 
 test("a language change while a resolution is sent keeps it sending, sends it once and reports no success before the answer", async ({
@@ -1722,15 +1713,9 @@ test("an open cancellation whose outage someone else cancels stays in view, held
     );
     await openOutages(page);
     const inverter = outageCard(page, "Inverter offline");
-    await inverter
-        .getByText("Mark as entered in error", { exact: true })
-        .click();
+    await inverter.getByText("Cancel this record", { exact: true }).click();
     const reason = inverter.getByLabel("Reason (optional)", { exact: true });
     await reason.fill("Entered twice");
-    const confirmation = inverter.getByLabel(
-        "I confirm this outage was entered in error.",
-    );
-    await confirmation.check();
 
     cancelled = true;
     await readOnFocus(page);
@@ -1739,7 +1724,6 @@ test("an open cancellation whose outage someone else cancels stays in view, held
     ).toBeVisible();
     await expect(reason).toBeVisible();
     await expect(reason).toHaveValue("Entered twice");
-    await expect(confirmation).toBeChecked();
     await expect(
         inverter.getByRole("button", {
             name: "Send for approval",
@@ -1747,7 +1731,7 @@ test("an open cancellation whose outage someone else cancels stays in view, held
         }),
     ).toHaveCount(0);
     await expect(
-        inverter.getByText("Mark as entered in error", { exact: true }),
+        inverter.getByRole("button", { name: "Close", exact: true }),
     ).toBeFocused();
 });
 
@@ -1816,14 +1800,9 @@ test("a conflict whose current version is cancelled keeps its messages in view a
     });
     await openOutages(page);
     const inverter = outageCard(page, "Inverter offline");
-    await inverter
-        .getByText("Mark as entered in error", { exact: true })
-        .click();
+    await inverter.getByText("Cancel this record", { exact: true }).click();
     const reason = inverter.getByLabel("Reason (optional)", { exact: true });
     await reason.fill("Entered twice");
-    await inverter
-        .getByLabel("I confirm this outage was entered in error.")
-        .check();
     await inverter
         .getByRole("button", { name: "Send for approval", exact: true })
         .click();
@@ -2051,9 +2030,13 @@ test("an administrator demoted while a failing save is sent is held on an outage
 
     role = "viewer";
     await readOnFocus(page);
+    // The hidden list names the pending request once the member's access arrived.
     await expect(
-        page.getByRole("button", { name: "Report outage", exact: true }),
-    ).toBeVisible();
+        page.getByRole("link", {
+            name: /^Waiting for approval/,
+            includeHidden: true,
+        }),
+    ).toHaveCount(1);
     answered.open();
     await expect(
         editor.getByRole("button", { name: "Saving…", exact: true }),
@@ -2111,8 +2094,11 @@ test("a conflict whose reload repeats the limit already listed while the change 
     limited = true;
     await readOnFocus(page);
     await expect(
-        page.getByRole("heading", { name: "Changed meanwhile" }),
-    ).toBeVisible();
+        page.getByRole("heading", {
+            name: "Changed meanwhile",
+            includeHidden: true,
+        }),
+    ).toHaveCount(1);
     answered.open();
     await expect(
         editor.getByRole("alert").filter({
@@ -2139,13 +2125,13 @@ const stationWords = {
         effect: "Effect",
         option: "Inverter stations out",
         station: (number: number) => `Station ${number}`,
-        firstDay: "First day out",
-        backDayOptional: "First day back in service (optional)",
+        firstDay: "Started on",
+        backDayOptional: "Back in service on (optional)",
         save: "Save",
         card: (numbers: string) => `Stations out: ${numbers}`,
         end: "Back in service",
-        saveReturn: "Save return",
-        backDay: "First day back in service",
+        saveReturn: "Save",
+        backDay: "Back in service on",
     },
     tr: {
         outages: "Kesintiler",
@@ -2154,13 +2140,13 @@ const stationWords = {
         effect: "Etki",
         option: "İnverter istasyonları devre dışı",
         station: (number: number) => `İstasyon ${number}`,
-        firstDay: "Devre dışı ilk gün",
-        backDayOptional: "Yeniden devrede olduğu ilk gün (isteğe bağlı)",
+        firstDay: "Başladığı gün",
+        backDayOptional: "Devreye girdiği gün (isteğe bağlı)",
         save: "Kaydet",
         card: (numbers: string) => `Devre dışı istasyonlar: ${numbers}`,
         end: "Yeniden devrede",
-        saveReturn: "Dönüşü kaydet",
-        backDay: "Yeniden devrede olduğu ilk gün",
+        saveReturn: "Kaydet",
+        backDay: "Devreye girdiği gün",
     },
 };
 
@@ -2370,7 +2356,7 @@ test("a stations record needs at least one station before it is sent", async ({
 test("a day after today is refused before it is sent", async ({ page }) => {
     const state = await workspace(page);
     await openStationsForm(page);
-    const firstDay = page.getByLabel("First day out", { exact: true });
+    const firstDay = page.getByLabel("Started on", { exact: true });
     await expect(firstDay).toHaveAttribute("max", "2026-11-11");
     await firstDay.fill("2026-11-12");
     await page
@@ -2411,7 +2397,7 @@ test("a fault under an earlier capacity row is entered while a later row is plan
     });
     await openStationsForm(page);
     const stations = page.getByRole("checkbox", { name: /^Station \d+$/ });
-    const firstDay = page.getByLabel("First day out", { exact: true });
+    const firstDay = page.getByLabel("Started on", { exact: true });
     await expect(firstDay).toHaveAttribute("min", "2026-01-01");
     await expect(stations).toHaveCount(30);
     await firstDay.fill("2025-12-31");
@@ -2419,7 +2405,7 @@ test("a fault under an earlier capacity row is entered while a later row is plan
     await firstDay.fill("2026-11-03");
     await expect(stations).toHaveCount(28);
     await page
-        .getByLabel("First day back in service (optional)", { exact: true })
+        .getByLabel("Back in service on (optional)", { exact: true })
         .fill("2026-11-05");
     await page
         .getByRole("checkbox", { name: "Station 28", exact: true })
@@ -2456,8 +2442,9 @@ test("the station help shows only with the stations effect", async ({
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
+    await page.getByLabel("Effect").selectOption("plant_stopped");
     const stationsHelp = page.getByText(
-        "Also choose a station running at less than half. If the stations differ in size, choose 'Less panel capacity in service'.",
+        "Also choose a station running at less than half. If the stations differ in size, choose 'Some panels out'.",
         { exact: true },
     );
     await expect(page.getByLabel("Start", { exact: true })).toBeVisible();
@@ -2467,7 +2454,7 @@ test("the station help shows only with the stations effect", async ({
         .selectOption({ label: "Inverter stations out" });
     await expect(stationsHelp).toBeVisible();
     await page.getByLabel("Title").fill("Inverter disconnected");
-    await page.getByLabel("First day out", { exact: true }).fill("2026-11-03");
+    await page.getByLabel("Started on", { exact: true }).fill("2026-11-03");
     await page
         .getByRole("checkbox", { name: "Station 2", exact: true })
         .check();
@@ -2494,16 +2481,17 @@ test("changing the effect keeps the period the operator entered", async ({
         .click();
     await page.getByLabel("Title").fill("Inverter disconnected");
     const effect = page.getByLabel("Effect");
+    await effect.selectOption("plant_stopped");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-03T09:30");
     await page
         .getByLabel("End (optional)", { exact: true })
         .fill("2026-11-05T10:00");
     await effect.selectOption({ label: "Inverter stations out" });
-    const firstDay = page.getByLabel("First day out", { exact: true });
+    const firstDay = page.getByLabel("Started on", { exact: true });
     await expect(firstDay).toHaveValue("2026-11-03");
     await expect(firstDay).toHaveAttribute("min", "2026-01-01");
     await expect(
-        page.getByLabel("First day back in service (optional)", {
+        page.getByLabel("Back in service on (optional)", {
             exact: true,
         }),
     ).toHaveValue("2026-11-05");
@@ -2554,7 +2542,7 @@ test("a viewer's stations record is sent as a proposal with plant days", async (
 }) => {
     const state = await workspace(page, false, { role: "viewer" });
     await openStationsForm(page);
-    await page.getByLabel("First day out", { exact: true }).fill("2026-11-03");
+    await page.getByLabel("Started on", { exact: true }).fill("2026-11-03");
     await page
         .getByRole("checkbox", { name: "Station 3", exact: true })
         .check();
@@ -2595,12 +2583,14 @@ for (const language of ["en", "tr"] as const) {
             })
             .click();
         const editor = page.getByRole("region", {
-            name: en ? "Report outage" : "Kesinti bildir",
+            name: en
+                ? /^(Report|Edit) outage$/
+                : /^Kesinti(yi düzenle| bildir)$/,
         });
         const expectedField = editor.getByLabel(
             en
-                ? "Expected back on (if known)"
-                : "Beklenen dönüş günü (biliyorsanız)",
+                ? "Expected return (optional)"
+                : "Beklenen dönüş günü (isteğe bağlı)",
             { exact: true },
         );
         const effect = editor.getByLabel(en ? "Effect" : "Etki", {
@@ -2608,22 +2598,38 @@ for (const language of ["en", "tr"] as const) {
         });
         // Wait for the editor and its effect selector before asserting hidden fields.
         await expect(editor).toBeVisible();
-        await expect(effect).toHaveValue("plant_stopped");
-        await expect(expectedField).toHaveCount(0);
-        await effect.selectOption("unknown");
-        await expect(effect).toHaveValue("unknown");
-        await expect(expectedField).toHaveCount(0);
-
-        // Shown for open partial outage after first-day help, with its own help line.
+        await expect(effect).toHaveValue("");
+        await expect(effect.locator("option").first()).toHaveText(
+            en ? "Choose" : "Seçin",
+        );
         await effect.selectOption("reduced_capacity");
         await editor
-            .getByLabel(en ? "Title" : "Başlık", { exact: true })
+            .getByLabel(en ? "Title (optional)" : "Başlık (isteğe bağlı)", {
+                exact: true,
+            })
             .fill("Panel repair");
         await editor
-            .getByLabel(en ? "First day out" : "Devre dışı ilk gün", {
+            .getByLabel(en ? "Started on" : "Başladığı gün", {
                 exact: true,
             })
             .fill("2026-11-03");
+        const panels = en
+            ? "Panel capacity still in service (MWp)"
+            : "Devrede kalan panel gücü (MWp)";
+        await editor.getByLabel(panels).fill("4");
+        const save = page.getByRole("button", {
+            name: en ? "Save" : "Kaydet",
+            exact: true,
+        });
+        // The day is asked for once the record is edited.
+        await expect(expectedField).toHaveCount(0);
+        await save.click();
+        await page
+            .getByRole("button", {
+                name: en ? "Edit outage" : "Kesintiyi düzenle",
+                exact: true,
+            })
+            .click();
         await expect(expectedField).toBeVisible();
         await expect(expectedField).toHaveAttribute("min", "2026-11-04");
         await expect(expectedField).not.toHaveAttribute("max");
@@ -2652,8 +2658,8 @@ for (const language of ["en", "tr"] as const) {
         // Hiding via end date or effect switch preserves draft when returning to open partial.
         const endField = editor.getByLabel(
             en
-                ? "First day back in service (optional)"
-                : "Yeniden devrede olduğu ilk gün (isteğe bağlı)",
+                ? "Back in service on (optional)"
+                : "Devreye girdiği gün (isteğe bağlı)",
             { exact: true },
         );
         await endField.fill("2026-11-08");
@@ -2665,22 +2671,10 @@ for (const language of ["en", "tr"] as const) {
         await effect.selectOption("reduced_capacity");
         await expect(expectedField).toHaveValue("2026-11-20");
 
-        await editor
-            .getByLabel(
-                en
-                    ? "Panel capacity still in service (MWp)"
-                    : "Devrede kalan panel gücü (MWp)",
-            )
-            .fill("4");
-        await editor
-            .getByRole("button", {
-                name: en ? "Save" : "Kaydet",
-                exact: true,
-            })
-            .click();
+        await save.click();
 
         const cardLine = en
-            ? "Expected back on: 20 Nov 2026"
+            ? "Expected return: 20 Nov 2026"
             : "Beklenen dönüş günü: 20 Kasım 2026";
         await expect(page.getByText(cardLine, { exact: true })).toBeVisible();
         expect(state.incident()).toMatchObject({
@@ -2706,7 +2700,7 @@ for (const language of ["en", "tr"] as const) {
             })
             .click();
         const staleRow = en
-            ? "Expected back on: 20 Nov 2026 → 25 Nov 2026"
+            ? "Expected return: 20 Nov 2026 → 25 Nov 2026"
             : "Beklenen dönüş günü: 20 Kasım 2026 → 25 Kasım 2026";
         await expect(page.getByText(staleRow, { exact: true })).toBeVisible();
         await page
@@ -2725,7 +2719,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
         await page
             .getByRole("button", {
-                name: en ? "Save return" : "Dönüşü kaydet",
+                name: en ? "Save" : "Kaydet",
                 exact: true,
             })
             .click();
@@ -2735,7 +2729,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 en
-                    ? "Expected back on: 25 Nov 2026"
+                    ? "Expected return: 25 Nov 2026"
                     : "Beklenen dönüş günü: 25 Kasım 2026",
                 { exact: true },
             ),
@@ -2743,54 +2737,7 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-test("a viewer proposal carries expected_return_on for an open partial outage", async ({
-    page,
-}) => {
-    const state = await workspace(page, false, { role: "viewer" });
-    await openStationsForm(page);
-    await page.getByLabel("First day out", { exact: true }).fill("2026-11-03");
-    const expectedField = page.getByLabel("Expected back on (if known)", {
-        exact: true,
-    });
-    const firstDayHelp = page.getByText(
-        /Enter the day the fault began, even if it was weeks ago\./,
-    );
-    await expect(firstDayHelp).toBeVisible();
-    await expect(expectedField).toBeVisible();
-    expect(
-        await firstDayHelp.evaluate(
-            (helpEl, inputEl) =>
-                Boolean(
-                    helpEl.compareDocumentPosition(inputEl) &
-                    Node.DOCUMENT_POSITION_FOLLOWING,
-                ),
-            await expectedField.elementHandle(),
-        ),
-    ).toBe(true);
-    await expect(expectedField).toHaveAccessibleDescription(
-        "We ask on this day whether it is back.",
-    );
-    await expectedField.fill("2026-11-20");
-    await page
-        .getByRole("checkbox", { name: "Station 3", exact: true })
-        .check();
-    await page
-        .getByRole("button", { name: "Send for approval", exact: true })
-        .click();
-    await expect.poll(() => state.proposals().length).toBe(1);
-    expect(state.proposals()[0]).toMatchObject({
-        action: "create",
-        values: {
-            effect: "stations_out",
-            stations_out: [3],
-            starts_at: PARTIAL_START,
-            ends_at: null,
-            expected_return_on: "2026-11-20",
-        },
-    });
-});
-
-test("outages tab hides the download of an empty list, keeps heading sr-only, merges partial effect, and orders viewer reason last", async ({
+test("outages tab hides the download of an empty list, keeps heading sr-only, merges partial effect, and asks a viewer for no reason", async ({
     page,
 }) => {
     await workspace(page, true, { role: "viewer" });
@@ -2814,7 +2761,7 @@ test("outages tab hides the download of an empty list, keeps heading sr-only, me
     const editor = page.getByRole("region", { name: "Report outage" });
     await editor.getByLabel("Effect").selectOption("reduced_capacity");
     await expect(
-        editor.getByLabel("First day out", { exact: true }),
+        editor.getByLabel("Started on", { exact: true }),
     ).toHaveAccessibleDescription(
         "Enter the day the fault began, even if it was weeks ago.",
     );
@@ -2828,18 +2775,9 @@ test("outages tab hides the download of an empty list, keeps heading sr-only, me
             exact: true,
         }),
     ).toBeVisible();
-    const notes = editor.getByLabel("Notes (optional)", { exact: true });
-    const reason = editor.getByLabel("Reason (optional)", { exact: true });
-    expect(
-        await notes.evaluate(
-            (n, r) =>
-                Boolean(
-                    n.compareDocumentPosition(r) &
-                    Node.DOCUMENT_POSITION_FOLLOWING,
-                ),
-            await reason.elementHandle(),
-        ),
-    ).toBe(true);
+    await expect(
+        editor.getByLabel("Reason (optional)", { exact: true }),
+    ).toHaveCount(0);
     await expect(
         editor
             .locator(".form-footer")
@@ -2856,6 +2794,7 @@ test("outage card toggles cancel disclosure closed and validates resolution end 
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     const createForm = page.getByRole("region", { name: "Report outage" });
+    await createForm.getByLabel("Effect").selectOption("plant_stopped");
     await createForm.getByLabel("Title").fill("Inverter trip");
     await createForm
         .getByLabel("Start", { exact: true })
@@ -2870,14 +2809,14 @@ test("outage card toggles cancel disclosure closed and validates resolution end 
     await cancelSummary.click();
     await expect(
         card.getByRole("button", {
-            name: "Mark as entered in error",
+            name: "Cancel this record",
             exact: true,
         }),
     ).toBeVisible();
     await cancelSummary.click();
     await expect(
         card.getByRole("button", {
-            name: "Mark as entered in error",
+            name: "Cancel this record",
             exact: true,
         }),
     ).toHaveCount(0);
@@ -2890,7 +2829,7 @@ test("outage card toggles cancel disclosure closed and validates resolution end 
     });
     await endedInput.fill("");
     await resolveForm
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Save", exact: true })
         .click();
     await expect(card.locator(".notice.error")).toContainText(
         "Choose the end time.",
@@ -2898,7 +2837,7 @@ test("outage card toggles cancel disclosure closed and validates resolution end 
 
     await endedInput.fill("2026-11-11T09:00");
     await resolveForm
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Save", exact: true })
         .click();
     await expect(card.locator(".notice.error")).toContainText(
         "Choose an end after the start.",
@@ -2909,7 +2848,7 @@ for (const [language, text] of [
     [
         "en",
         {
-            note: "Grid · Start: 11 Nov 2026, 11:00 · End: 11 Nov 2026, 13:00 (from production data)",
+            note: "Grid · 11 Nov 2026, 11:00–13:00 (from production data)",
             edit: "Edit outage",
             end: "End (optional)",
             save: "Save",
@@ -2918,7 +2857,7 @@ for (const [language, text] of [
     [
         "tr",
         {
-            note: "Şebeke · Başlangıç: 11 Kasım 2026, 11:00 · Bitiş: 11 Kasım 2026, 13:00 (üretim verisine göre)",
+            note: "Şebeke · 11 Kasım 2026, 11:00–13:00 (üretim verisine göre)",
             edit: "Kesintiyi düzenle",
             end: "Bitiş (isteğe bağlı)",
             save: "Kaydet",

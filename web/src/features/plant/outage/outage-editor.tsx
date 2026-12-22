@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApiError, DisplayError } from "@/lib/api/errors";
 import {
     ambiguousThousandsDot,
@@ -36,9 +36,11 @@ import {
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { dayAfter, plantMidnight } from "@/lib/outage-days";
+import { revealElement } from "@/lib/on-demand";
 import { PlanFields, plannedValues } from "./plan-fields";
 import { isPartial, type Effect } from "@/lib/outages";
 import {
+    type FoundStop,
     type Outage,
     type OutageChange,
     type Period,
@@ -276,8 +278,8 @@ export function OutageFields({
     const t = useTranslations("Outages");
     const format = useFormat();
     const label = useLabel();
-    const [effect, setEffect] = useState<Effect>(
-        outage?.effect ?? candidate?.effect ?? "plant_stopped",
+    const [effect, setEffect] = useState<Effect | "">(
+        outage?.effect ?? candidate?.effect ?? "",
     );
     const initialPanels = format.editableDecimal(
         outage?.available_dc_mw == null
@@ -310,28 +312,6 @@ export function OutageFields({
         startDay && ceilings ? capacityOn(ceilings.rows, startDay) : undefined;
     return (
         <>
-            <div className="form-grid">
-                <Select
-                    label={t("outageType")}
-                    name="kind"
-                    defaultValue={
-                        outage?.kind ?? (candidate ? "other" : "inverter")
-                    }
-                    required
-                >
-                    {INCIDENT_KINDS.map((kind) => (
-                        <option key={kind} value={kind}>
-                            {label("IncidentKind", kind)}
-                        </option>
-                    ))}
-                </Select>
-                <Field
-                    label={t("incidentTitle")}
-                    name="title"
-                    defaultValue={outage?.title ?? candidate?.title}
-                    required={outage?.title !== ""}
-                />
-            </div>
             <Select
                 label={t("capacityImpact")}
                 name="effect"
@@ -339,17 +319,19 @@ export function OutageFields({
                 onChange={(event) =>
                     setEffect(
                         EFFECTS.find((value) => value === event.target.value) ??
-                            "plant_stopped",
+                            "",
                     )
                 }
+                required
             >
+                {!effect && <option value="">{t("chooseEffect")}</option>}
                 {EFFECTS.map((value) => (
                     <option key={value} value={value}>
                         {t(EFFECT_LABELS[value])}
                     </option>
                 ))}
             </Select>
-            {partial ? (
+            {!effect ? null : partial ? (
                 <>
                     <div className="form-grid">
                         <OutageDayField
@@ -370,7 +352,7 @@ export function OutageFields({
                             onEdit={edit("ends")}
                         />
                     </div>
-                    {!period.ends && (
+                    {outage && !period.ends && (
                         <Field
                             label={t("expectedBackOn")}
                             name="expected_return_on"
@@ -459,6 +441,27 @@ export function OutageFields({
                     <p className="fine">{t("panelsHelp")}</p>
                 </>
             )}
+            <div className="form-grid">
+                <Select
+                    label={t("outageType")}
+                    name="kind"
+                    defaultValue={
+                        outage?.kind ?? (candidate ? "other" : "inverter")
+                    }
+                    required
+                >
+                    {INCIDENT_KINDS.map((kind) => (
+                        <option key={kind} value={kind}>
+                            {label("IncidentKind", kind)}
+                        </option>
+                    ))}
+                </Select>
+                <Field
+                    label={t("titleOptional")}
+                    name="title"
+                    defaultValue={outage?.title ?? candidate?.title}
+                />
+            </div>
             <TextAreaField
                 label={t("notesOptional")}
                 name="notes"
@@ -470,6 +473,7 @@ export function OutageFields({
 
 export function OutageEditor({
     outage,
+    foundStop,
     planning,
     stopHours,
     stale,
@@ -479,6 +483,7 @@ export function OutageEditor({
     ...form
 }: OutageFormState & {
     outage?: Outage;
+    foundStop?: FoundStop;
     planning: boolean;
     stopHours?: Period[];
     stale: Stale | null;
@@ -488,9 +493,14 @@ export function OutageEditor({
 }) {
     const { timezone, direct } = form;
     const t = useTranslations("Outages");
+    const candidates = useTranslations("OutageCandidates");
     const configText = useTranslations("PlantConfiguration");
     const locale = useLocale();
     const format = useFormat();
+    const title = useRef<HTMLHeadingElement>(null);
+    useEffect(() => {
+        revealElement(title.current);
+    }, []);
     const liveUnits = usePlantUnits();
     const [inputUnits] = useState(liveUnits);
     const [confirmedDecimal, setConfirmedDecimal] = useState<string | null>(
@@ -512,14 +522,15 @@ export function OutageEditor({
                   values: outageValues(data, timezone, t, inputUnits.scale),
                   further: [],
               };
-        const reason = formText(data, "reason");
         return outage
-            ? { action: "update", outage, values, reason }
-            : { action: "create", values, further, reason };
+            ? { action: "update", outage, values }
+            : { action: "create", values, further };
     };
     return (
         <section className={styles.editor} aria-label={heading}>
-            <h3>{heading}</h3>
+            <h3 ref={title} tabIndex={-1}>
+                {heading}
+            </h3>
             {liveUnits.scale !== inputUnits.scale && (
                 <Notice>
                     {configText("unitChangedDuringEdit", {
@@ -531,11 +542,11 @@ export function OutageEditor({
             <OutageWorkflowForm
                 {...form}
                 stale={stale}
-                saveLabel={t(outage ? "saveOutageChanges" : "saveOutage")}
+                saveLabel={t("save")}
                 dismissFocus='input[name="starts_at"], input[name="ends_at"]'
                 changeOf={changeOf}
                 onDiscard={onClose}
-                close={{ label: t("closeEditor"), onClose }}
+                close={{ label: t("closeForm"), onClose }}
                 onSubmit={(data) => {
                     if (data.get("effect") === "reduced_capacity") {
                         const dot = ambiguousThousandsDot(
@@ -573,6 +584,13 @@ export function OutageEditor({
                 ) : (
                     <OutageFields
                         outage={outage}
+                        candidate={
+                            foundStop && {
+                                ...foundStop,
+                                effect: "plant_stopped",
+                                title: candidates("recordTitles.full_stop"),
+                            }
+                        }
                         timezone={timezone}
                         ceilings={ceilings}
                         inputUnits={inputUnits}

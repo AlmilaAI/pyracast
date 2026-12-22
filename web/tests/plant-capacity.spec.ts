@@ -1329,7 +1329,7 @@ test("the outage panel ceiling follows the capacity in force on the plant-local 
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     await page.getByLabel("Effect").selectOption("reduced_capacity");
-    const start = page.getByLabel("First day out", { exact: true });
+    const start = page.getByLabel("Started on", { exact: true });
     const panels = page.getByLabel("Panel capacity still in service (MWp)");
     await start.fill("2025-11-01");
     await expect(panels).toHaveAttribute("max", "121.08");

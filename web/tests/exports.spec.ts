@@ -472,7 +472,7 @@ test("the outage file names its columns, types, effects and states as the screen
             "Ongoing",
             "2026-11-11 11:00",
             null,
-            "Less panel capacity in service",
+            "Some panels out",
             null,
             120.5,
             "",

@@ -698,7 +698,7 @@ test("member outage reports remain proposals and use explicit action envelopes",
             expected_revision: 2,
             ends_at: expect.any(String),
         });
-    await page.getByText("Mark as entered in error", { exact: true }).click();
+    await page.getByText("Cancel this record", { exact: true }).click();
     await page.getByRole("checkbox").check();
     await page
         .getByRole("button", { name: "Send for approval", exact: true })
@@ -871,9 +871,7 @@ test.describe("mobile admin review in UTC", () => {
         await page
             .getByRole("button", { name: "History", exact: true })
             .click();
-        await page
-            .getByRole("button", { name: "Review details", exact: true })
-            .click();
+        await page.getByRole("button", { name: "Review", exact: true }).click();
         await expect(
             page.getByRole("heading", {
                 name: "Value at decision",
@@ -1331,7 +1329,7 @@ test("Turkish member can withdraw and an opened outcome is marked read at 320px"
     await expect(inbox).toHaveAccessibleDescription("1 okunmamış");
     await inbox.click();
     await page
-        .getByRole("button", { name: "Ayrıntıları incele", exact: true })
+        .getByRole("button", { name: "İncele", exact: true })
         .first()
         .click();
     await expect(page.getByRole("button", { name: "Onayla" })).toHaveCount(0);
@@ -1366,7 +1364,7 @@ test("Turkish member can withdraw and an opened outcome is marked read at 320px"
     await page
         .locator(".inbox-card")
         .filter({ hasText: "Onaylandı" })
-        .getByRole("button", { name: "Ayrıntıları incele", exact: true })
+        .getByRole("button", { name: "İncele", exact: true })
         .click();
     await expect(
         page.getByRole("button", { name: "Gelen kutusu", exact: true }),
@@ -1434,18 +1432,16 @@ test("opening one's own decided request marks it read once", async ({
     await expect(inbox).toHaveAccessibleDescription("1 unread");
     await inbox.click();
     const card = page.locator(".inbox-card").filter({ hasText: "Rejected" });
-    await card.getByRole("button", { name: "Review details" }).click();
+    await card.getByRole("button", { name: "Review" }).click();
 
     await expect(
         page.getByRole("button", { name: "Inbox", exact: true }),
     ).toBeVisible();
     await expect(card.getByText("Meter reading differs")).toBeVisible();
-    await expect(
-        card.getByRole("heading", { name: "Review details" }),
-    ).toBeFocused();
+    await expect(card.getByRole("heading", { name: "Review" })).toBeFocused();
     await expect(card.getByText("Unread", { exact: true })).toHaveCount(0);
     await card.getByRole("button", { name: "Close", exact: true }).click();
-    await card.getByRole("button", { name: "Review details" }).click();
+    await card.getByRole("button", { name: "Review" }).click();
     await expect(card.getByText("Meter reading differs")).toBeVisible();
     expect(posts).toBe(1);
 });
@@ -1460,7 +1456,7 @@ test("a failed read receipt keeps the decided request readable", async ({
     });
     await page.goto("/app/w/1/inbox/");
     const card = page.locator(".inbox-card").filter({ hasText: "Rejected" });
-    await card.getByRole("button", { name: "Review details" }).click();
+    await card.getByRole("button", { name: "Review" }).click();
 
     await expect(card.getByText("Meter reading differs")).toBeVisible();
     await expect(
@@ -1547,9 +1543,7 @@ test("inbox loads bounded pages and requires an explicit rejection reason", asyn
     await expect(
         page.getByText("First page plant", { exact: true }),
     ).toHaveCount(0);
-    await page
-        .getByRole("button", { name: "Review details", exact: true })
-        .click();
+    await page.getByRole("button", { name: "Review", exact: true }).click();
     await expect(
         page.getByText(
             "Approving this ongoing outage changes the forecasts and the forecast email at once.",
@@ -1581,7 +1575,7 @@ test("inbox loads bounded pages and requires an explicit rejection reason", asyn
 const partialWords = {
     en: {
         inbox: "Inbox",
-        details: "Review details",
+        details: "Review",
         notice: "Approving this outage updates the forecasts for the days it covers.",
         immediate:
             "Approving this ongoing outage changes the forecasts and the forecast email at once.",
@@ -1590,11 +1584,11 @@ const partialWords = {
         panels: "Panel capacity still in service (MWp)",
         value: (before: string, after: string) => `${before} → ${after}`,
         stationsOut: "Inverter stations out",
-        reducedPanels: "Less panel capacity in service",
+        reducedPanels: "Some panels out",
     },
     tr: {
         inbox: "Gelen kutusu",
-        details: "Ayrıntıları incele",
+        details: "İncele",
         notice: "Bu kesintiyi onaylarsanız kapsadığı günlerin tahminleri güncellenir.",
         immediate:
             "Devam eden bu kesintiyi onaylarsanız tahminler ve tahmin e-postası hemen değişir.",
@@ -1603,7 +1597,7 @@ const partialWords = {
         panels: "Devrede kalan panel gücü (MWp)",
         value: (before: string, after: string) => `${before} → ${after}`,
         stationsOut: "İnverter istasyonları devre dışı",
-        reducedPanels: "Devrede daha az panel gücü",
+        reducedPanels: "Panellerin bir kısmı devre dışı",
     },
 };
 
@@ -1824,7 +1818,7 @@ for (const removal of ["decision", "concurrent"] as const) {
         await expect(page.getByRole("article")).toHaveCount(1);
         if (removal === "decision") {
             await page
-                .getByRole("button", { name: "Review details", exact: true })
+                .getByRole("button", { name: "Review", exact: true })
                 .click();
             await page
                 .getByRole("button", { name: "Approve", exact: true })
@@ -2803,9 +2797,7 @@ test("a member sees which intervals wait for approval and opens the request", as
     await marker.click();
     await expect(page).toHaveURL(/\/app\/w\/1\/inbox\/\?request=7$/);
     const linked = page.getByRole("region", { name: "Change request" });
-    await expect(
-        linked.getByRole("heading", { name: "Review details" }),
-    ).toBeFocused();
+    await expect(linked.getByRole("heading", { name: "Review" })).toBeFocused();
     await expect(
         linked.getByRole("button", { name: "Withdraw change request" }),
     ).toBeVisible();
@@ -2842,7 +2834,7 @@ function proposalControls(page: Page, title: string) {
     return [
         card.getByRole("button", { name: "Edit outage", exact: true }),
         card.getByRole("button", { name: "End outage", exact: true }),
-        card.getByText("Mark as entered in error", { exact: true }),
+        card.getByText("Cancel this record", { exact: true }),
     ] as const;
 }
 
@@ -3399,7 +3391,7 @@ test("the manual mark as read recovers a failed read receipt", async ({
     await memberWithOutcome(page, () => (++posts === 1 ? 500 : 200));
     await page.goto("/app/w/1/inbox/");
     const card = page.locator(".inbox-card").filter({ hasText: "Rejected" });
-    await card.getByRole("button", { name: "Review details" }).click();
+    await card.getByRole("button", { name: "Review" }).click();
     await expect.poll(() => posts).toBe(1);
 
     const mark = card.getByRole("button", {
@@ -4104,9 +4096,7 @@ for (const status of ["approved", "rejected"] as const)
         await page
             .getByRole("button", { name: "History", exact: true })
             .click();
-        await page
-            .getByRole("button", { name: "Review details", exact: true })
-            .click();
+        await page.getByRole("button", { name: "Review", exact: true }).click();
         const cards = page.locator(".inbox-detail .proposal-comparison");
         await expect(cards).toHaveCount(2);
 
@@ -5361,13 +5351,13 @@ test("coverage refusal in the change request panel offers to add the other quart
 });
 
 for (const language of ["en", "tr"] as const) {
-    test(`the inbox shows Expected back on for partial outage proposals and clears it on resolve in ${language}`, async ({
+    test(`the inbox shows Expected return for partial outage proposals and clears it on resolve in ${language}`, async ({
         page,
     }) => {
         await page.clock.install({ time: new Date("2026-12-10T12:00:00Z") });
         const en = language === "en";
         const words = partialWords[language];
-        const expectedLabel = en ? "Expected back on" : "Beklenen dönüş günü";
+        const expectedLabel = en ? "Expected return" : "Beklenen dönüş günü";
         const dayBefore = en ? "16 Dec" : "16 Aralık";
         const dayAfter = en ? "20 Dec" : "20 Aralık";
         const account = await mockApi(page);
