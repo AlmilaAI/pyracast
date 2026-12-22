@@ -18,11 +18,6 @@ ROOT = WORKFLOWS.parents[1]
 VERSION = r"(\d+\.\d+\.\d+)"
 IMAGE = re.compile(r"([a-z0-9][a-z0-9./_-]*):([A-Za-z0-9][A-Za-z0-9._-]*)@sha256:([0-9a-f]{64})")
 ACTION = re.compile(r"uses:\s*([\w.-]+/[\w./-]+)@(\S+)(?:[ \t]*#[ \t]*(\S+))?")
-POSTGRES_UPGRADE_REHEARSAL = "deploy/test-postgres-upgrade.sh"
-PREVIOUS_POSTGRES_IMAGE = re.compile(
-    r"^previous=postgres:(\d+\.\d+)-alpine\d+\.\d+@sha256:[0-9a-f]{64}$",
-    re.MULTILINE,
-)
 IMAGE_SOURCES = (
     "Dockerfile",
     "web/Dockerfile",
@@ -47,7 +42,6 @@ IMAGES: dict[str, tuple[str, tuple[str, ...]]] = {
     "Go": ("golang", ("deploy/gateway/Dockerfile",)),
     "Node.js": ("node", ("web/Dockerfile",)),
     "PostgreSQL in production and CI": ("postgres", ("deploy/postgres/Dockerfile",)),
-    "PostgreSQL upgrade source": ("postgres", (POSTGRES_UPGRADE_REHEARSAL,)),
     "Python": ("python", ("Dockerfile",)),
     "RabbitMQ": ("rabbitmq", ("deploy/rabbitmq/Dockerfile",)),
     "RabbitMQ of the live release's broker": (
@@ -125,7 +119,6 @@ PINS: dict[str, list[Text | ActionInput]] = {
                 Text(f"scripts/{lock.name}", rf'^requires-python = "=={VERSION}"$'),
             )
         ),
-        Text(POSTGRES_UPGRADE_REHEARSAL, rf"(?:--python|uv python find) {VERSION}"),
         Text("README.md", rf"CPython \*\*{VERSION}\*\*"),
         Text("README.md", rf"--python {VERSION}"),
         Text("AGENTS.md", rf"CPython {VERSION}"),
@@ -677,20 +670,10 @@ def test_no_image_source_names_another_postgresql_minor() -> None:
         for path in ROOT.glob(pattern):
             relative = path.relative_to(ROOT).as_posix()
             source = path.read_text(encoding="utf-8")
-            if relative == POSTGRES_UPGRADE_REHEARSAL:
-                source = PREVIOUS_POSTGRES_IMAGE.sub("", source, count=1)
             different.update(
                 (relative, version) for version in postgresql_minors(source) - {production}
             )
     assert different == set()
-
-
-def test_postgresql_upgrade_source_pins_the_previous_major() -> None:
-    production = single("PostgreSQL in production and CI")
-    source = (ROOT / POSTGRES_UPGRADE_REHEARSAL).read_text(encoding="utf-8")
-    (previous,) = PREVIOUS_POSTGRES_IMAGE.findall(source)
-
-    assert int(previous.split(".")[0]) == int(production.split(".")[0]) - 1
 
 
 @pytest.mark.parametrize("document", DOCUMENTS)

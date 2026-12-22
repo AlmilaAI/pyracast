@@ -48,6 +48,7 @@ def main() -> None:
     with (
         patch.object(subprocess, "run", run),
         patch.object(reset_database, "load_host", lambda _path: host),
+        patch.object(reset_database, "require_current_broker"),
         patch.object(reset_database, "importlib", SimpleNamespace(import_module=lambda _: lock)),
     ):
         status = reset_database.main([str(host.config), "abort"])

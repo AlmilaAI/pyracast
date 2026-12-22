@@ -76,12 +76,16 @@ switched=0
 recorded=0
 promoted=0
 gated=0
-postgres_plan=same
 
-postgres_release() {
-  local options=(--lock-fd 9)
-  if [[ -n $previous ]]; then options+=(--previous "$previous"); fi
-  python3 "$release/deploy/postgres_cutover.py" "$1" "$release" "$postgres" "${options[@]}"
+# A new PostgreSQL major starts on its own empty data directory, so the site would serve without its data.
+require_running_postgres_major() {
+  local running shipped
+  running=$("${compose[@]}" exec -T postgres postgres --version)
+  shipped=$(docker run --rm --network none --entrypoint postgres "$postgres" --version)
+  running=${running##* }
+  shipped=${shipped##* }
+  [[ ${running%%.*} == "${shipped%%.*}" ]] \
+    || refuse "This release brings PostgreSQL $shipped, but the database runs on $running; its data must be carried over first. The database was not touched."
 }
 # The attempt that creates the marker records when the block began; a later attempt keeps that
 # record, or the reset helper's identity, untouched, so the watchdog measures the whole block.
@@ -147,47 +151,11 @@ stop_application() {
   fi
 }
 
-prepare_retry() {
-  # A reboot clears the previous release's Compose environment files.
-  if [[ -n $previous && $previous != "$release" ]]; then
-    python3 "$previous/deploy/runtime_secrets.py" /etc/pyracast/host.json
-  fi
-  begin_maintenance
-  stopped=1
-  noticed=1
-  notice=1
-  stop_application
-  (( stopped == 1 && noticed == 1 ))
-  postgres_release ensure-stopped
-}
 # The host's recovery starts the unit if this start fails after the marker is gone.
 finish_maintenance() {
   python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 finish-maintenance
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json end \
     || echo 'WARNING: the pre-release archives and the session in /var/lib/pyracast/reset were not removed; see the line above.' >&2
-}
-finish_promoted_upgrade() {
-  read_site_address
-  compose=("${old[@]}")
-  bash "$release/deploy/install-units.sh" verify "$release"
-  python3 "$release/deploy/runtime_secrets.py" /etc/pyracast/host.json
-  python3 "$release/deploy/runtime_secrets.py" /etc/pyracast/host.json --migration "$migration"
-  prepare_retry
-  "${compose[@]}" up -d --wait --wait-timeout 180 postgres
-  postgres_release verify
-  python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
-  switch_runtime
-  switched=1
-  "${compose[@]}" run --rm --no-deps migrate pyracast check_secrets
-  rm -f "$secrets/migration.env"
-  "${compose[@]}" up -d --wait --wait-timeout 180
-  ready "$release"
-  edge_answers
-  sync -f /opt/pyracast
-  bash "$release/deploy/install-units.sh" install "$release"
-  promoted=1
-  finish_maintenance
-  echo "Release $revision is healthy."
 }
 helper_marker() {
   local text
@@ -223,15 +191,8 @@ cleanup() {
       stop_application
       if [[ -n $previous ]] && (( switched == 0 && stopped == 1 )) && switch_runtime; then switched=1; fi
       if (( resumable == 1 && recorded == 0 && stopped == 1 && switched == 1 )); then resume=1; fi
-      if (( resume == 1 )) && [[ $postgres_plan == upgrade ]] && ! postgres_release move-aside; then
-        resume=0
-      fi
       if (( resume == 1 )) && resume_previous; then
-        if [[ $postgres_plan == upgrade ]]; then
-          echo "Release $revision failed before opening PostgreSQL 19 to writes; the previous release $previous serves again on PostgreSQL 18 and the marker is removed." >&2
-        else
-          echo "Release $revision failed before migrate; the previous release $previous serves again, started with the secrets /etc/pyracast/host.json names, and the marker is removed." >&2
-        fi
+        echo "Release $revision failed before migrate; the previous release $previous serves again, started with the secrets /etc/pyracast/host.json names, and the marker is removed." >&2
       else
         if (( resume == 1 )); then
           echo "The previous release $previous did not serve again; it is stopped again." >&2
@@ -260,8 +221,6 @@ cleanup() {
         fi
         if [[ -z $previous ]]; then
           echo 'No release served before this one: fix the cause and run the release again.' >&2
-        elif [[ $postgres_plan == upgrade || $postgres_plan == retry-upgrade || $postgres_plan == resume-19 ]]; then
-          echo 'PostgreSQL upgrade interrupted. Retry a PostgreSQL 19 release; use the major-upgrade recovery procedure before starting an older release or restoring an archive.' >&2
         elif ! python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json advice >&2; then
           echo 'The recovery of this maintenance could not be read; see the line above.' >&2
         fi
@@ -294,19 +253,13 @@ if [[ $previous == "$release" ]]; then
     echo "$already_live"
     exit 0
   fi
-  postgres_plan=$(postgres_release plan)
-  if [[ $postgres_plan != resume-19 ]]; then
-    # The host's recovery, under this lock, finishes a promotion this release's session names.
-    if python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 \
-      && [[ ! -e /var/lib/pyracast/release-blocked ]]; then
-      echo "$already_live"
-      exit 0
-    fi
-    refuse "Release $revision with these images is already live, but the site is still in maintenance and the host did not finish it; see 'A release that fails during maintenance' in the deployment guide."
+  # The host's recovery, under this lock, finishes a promotion this release's session names.
+  if python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json --lock-fd 9 \
+    && [[ ! -e /var/lib/pyracast/release-blocked ]]; then
+    echo "$already_live"
+    exit 0
   fi
-  secrets="/run/pyracast/releases/${release##*/}"
-  finish_promoted_upgrade
-  exit 0
+  refuse "Release $revision with these images is already live, but the site is still in maintenance and the host did not finish it; see 'A release that fails during maintenance' in the deployment guide."
 fi
 secrets="/run/pyracast/releases/${release##*/}"
 mkdir -p "$release"
@@ -331,7 +284,6 @@ unset token
 compose=(docker compose --env-file "$release/deploy/release.env" -f "$release/deploy/compose.yaml")
 "${compose[@]}" --profile release config --quiet
 "${compose[@]}" --profile release pull --quiet
-postgres_plan=$(postgres_release plan)
 "${compose[@]}" run --rm --no-deps migrate pyracast check --deploy --fail-level WARNING
 # The host firewall must keep containers away from the VM's metadata credentials.
 "${compose[@]}" run --rm --no-deps api python -c 'import socket, sys; probe = socket.socket(); probe.settimeout(3); reached = probe.connect_ex(("169.254.169.254", 80)) == 0; sys.exit("Containers reach the metadata server; restore the host network guard.") if reached else socket.getaddrinfo("oauth2.googleapis.com", 443)'
@@ -348,25 +300,14 @@ wait_for_database() {
     sleep 5
   done
 }
-if [[ $postgres_plan == retry-upgrade || $postgres_plan == resume-19 ]]; then prepare_retry; fi
-if [[ $postgres_plan == retry-upgrade ]]; then
-  postgres_release move-aside
-  "${old[@]}" up -d --wait --wait-timeout 180 postgres
-  postgres_plan=upgrade
-elif [[ $postgres_plan == resume-19 ]]; then
-  "${compose[@]}" up -d --wait --wait-timeout 180 postgres
-  postgres_release verify
-  switch_runtime
-  switched=1
-fi
 if [[ ! -L /opt/pyracast/current ]]; then
   begin_maintenance
   "${compose[@]}" up -d --no-recreate --wait --wait-timeout 180 postgres
-elif (( blocked_before == 1 )) && [[ $postgres_plan == same ]]; then
+elif (( blocked_before == 1 )); then
   # A clean stop of pyracast.service stops PostgreSQL by hand; unless-stopped keeps it down after a reboot.
   "${compose[@]}" up -d --no-recreate --wait --wait-timeout 180 postgres
 fi
-if [[ $postgres_plan == upgrade ]]; then postgres_release source; else postgres_release verify; fi
+require_running_postgres_major
 python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
 wait_for_database
 "${compose[@]}" run --rm --no-deps migrate pyracast migrate --plan
@@ -379,7 +320,6 @@ wait_for_database
 python3 "$release/deploy/release_record.py" /etc/pyracast/host.json discard
 
 begin_maintenance
-if [[ $postgres_plan == upgrade ]]; then postgres_release begin; fi
 if [[ -L /opt/pyracast/current ]]; then
   if (( blocked_before == 0 )); then resumable=1; fi
   # Only the dispatcher publishes work, so the site keeps serving while it and the workers drain.
@@ -400,36 +340,25 @@ probe_database api
 rm -f "$release/prerelease-backup.json"
 python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" --lock-fd 9 --kind prerelease
 sync -f "$release"
-if [[ $postgres_plan == upgrade ]]; then
-  "${old[@]}" stop -t 120 postgres
-  postgres_release stage
-  "${compose[@]}" up -d --wait --wait-timeout 180 postgres
-  postgres_release verify
-  python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
-  switch_runtime
-else
-  "${compose[@]}" up -d postgres
-fi
+"${compose[@]}" up -d postgres
 wait_for_database
-postgres_release verify
 # RabbitMQ does not guarantee downgrades: the host's recovery reads which images opened this data.
 python3 "$release/deploy/release_recovery.py" /etc/pyracast/host.json opening-broker "$rabbitmq"
 "${compose[@]}" up -d rabbitmq
 # Once per maintenance, before the database changes, the reset helper's session names the object
 # that holds what the previous release served, kept on the data disk and counted by a throwaway
-# restore. A major upgrade instead keeps its old cluster and an independent off-host archive.
+# restore.
 record_recovery() {
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json record "$release/prerelease-backup.json" "${release##*/}"
   recorded=1
 }
-if [[ -n $previous && $postgres_plan != upgrade ]]; then record_recovery; fi
+if [[ -n $previous ]]; then record_recovery; fi
 "${compose[@]}" run --rm --no-deps migrate
 "${compose[@]}" run --rm --no-deps migrate pyracast migrate --check
 # Migrate creates the ledger table with the runtime role's default privileges; converge again.
 python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"
 rm -f "$secrets/migration.env"
 
-if [[ $postgres_plan == upgrade ]]; then postgres_release accept; fi
 # From here an application may send, so a restore of the recorded dump must hold until lifted.
 if (( recorded == 1 )); then
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving

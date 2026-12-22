@@ -340,11 +340,11 @@ def test_the_probe_reaches_only_the_throwaway_and_takes_its_secrets_from_the_rel
             "  api:\n"
             f"    network_mode: container:{container}\n"
             "    networks: !reset []\n"
-            "    labels:\n"
-            f'      {rehearsal.LABEL}: "true"\n'
             "    environment:\n"
             "      PGHOST: 127.0.0.1\n"
             '      PGPORT: "5432"\n'
+            "    labels:\n"
+            f'      {rehearsal.LABEL}: "true"\n'
             f"    mem_limit: {rehearsal.PROBE_MEMORY_MB}m\n"
             "    cpus: 0.5\n"
         ]

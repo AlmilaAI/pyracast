@@ -43,6 +43,7 @@ RUN upgrade() { apt-get update --error-on=any && apt-get upgrade --no-install-re
       /runtime/usr/local/lib/python3.15/lib-dynload/_dbm*.so \
       /runtime/usr/local/lib/python3.15/lib-dynload/_gdbm*.so \
       /runtime/usr/local/lib/python3.15/lib-dynload/_uuid*.so \
+    && python -m compileall -q -j 0 -s /runtime --invalidation-mode unchecked-hash /runtime/usr/local/lib/python3.15 \
     && cp -L /usr/lib/x86_64-linux-gnu/libbz2.so.1.0 /usr/lib/x86_64-linux-gnu/liblzma.so.5 \
       /usr/lib/x86_64-linux-gnu/libffi.so.8 /usr/lib/x86_64-linux-gnu/libmpdec.so.4 /runtime/usr/lib/x86_64-linux-gnu/ \
     && for package in libbz2-1.0 liblzma5 libffi8 libmpdec4; do \
