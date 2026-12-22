@@ -1159,6 +1159,7 @@ def test_a_record_without_a_release_directory_name_is_a_usage_error(
 RUN = "a" * 40 + "-77-1"
 OTHER_RUN = "b" * 40 + "-78-1"
 HELD_REVISION = "c" * 40
+HELD_RELEASE = HELD_REVISION + "-" + "d" * 12
 SERVING = "1" * 40 + "-222222222222"
 PROMOTED = "3" * 40 + "-444444444444"
 PRERESET = "postgres/2026/12/09/20261209T090000Z-prereset-0123456789abcdef.dump"
@@ -1254,7 +1255,7 @@ def claim_unreadable(gate: Gate) -> str:
         (None, ["--run", RUN], RUN),
         ("installer", ["--run", RUN], RUN),
         ("helper", ["--run", RUN], RUN),
-        (None, ["--automatic", HELD_REVISION, "--run", OTHER_RUN], OTHER_RUN),
+        (None, ["--automatic", HELD_RELEASE, "--run", OTHER_RUN], OTHER_RUN),
     ],
 )
 def test_an_admitted_first_try_claims_the_maintenance_for_its_run(
@@ -1288,7 +1289,7 @@ def test_a_held_automatic_try_writes_no_claim(
     gate.mark("installer")
     gate.claim(claim)
     before = gate.claimed()
-    options = ["--automatic", HELD_REVISION, "--run", OTHER_RUN, *(["--retry"] if retry else [])]
+    options = ["--automatic", HELD_RELEASE, "--run", OTHER_RUN, *(["--retry"] if retry else [])]
 
     assert admitted(capsys, *options) == (3, hold_text(gate))
 
@@ -1300,7 +1301,7 @@ def test_an_automatic_release_without_a_run_is_held_under_a_marker(
 ) -> None:
     gate.mark("helper")
 
-    assert admitted(capsys, "--automatic", HELD_REVISION) == (3, hold_text(gate))
+    assert admitted(capsys, "--automatic", HELD_RELEASE) == (3, hold_text(gate))
 
     assert gate.claimed() is None
 
@@ -1337,7 +1338,7 @@ def test_a_second_try_continues_the_maintenance_its_first_try_claimed(
             gate.mark("helper")
             gate.hold(replaced=False)
     gate.claim(claim)
-    options = [*(["--automatic", HELD_REVISION] if automatic else []), "--run", RUN, "--retry"]
+    options = [*(["--automatic", HELD_RELEASE] if automatic else []), "--run", RUN, "--retry"]
 
     assert admitted(capsys, *options) == (0, "")
 
@@ -1379,7 +1380,7 @@ def test_a_second_try_refuses_a_maintenance_its_first_try_did_not_leave(
             gate.host.marker.write_bytes(b"\xff\xfe")
     gate.claim(f"{RUN}\n")
 
-    assert admitted(capsys, "--automatic", HELD_REVISION, "--run", RUN, "--retry") == (
+    assert admitted(capsys, "--automatic", HELD_RELEASE, "--run", RUN, "--retry") == (
         2,
         RETRY_REFUSED,
     )
@@ -1395,7 +1396,7 @@ def test_a_second_try_refuses_once_a_helper_command_withdrew_the_claim(
         gate.mark(marker)
     gate.claim("withdrawn\n")
 
-    assert admitted(capsys, "--automatic", HELD_REVISION, "--run", RUN, "--retry") == (
+    assert admitted(capsys, "--automatic", HELD_RELEASE, "--run", RUN, "--retry") == (
         2,
         RETRY_REFUSED,
     )
@@ -1411,7 +1412,7 @@ def test_a_second_try_refuses_once_a_helper_command_withdrew_its_own_runs_claim(
         gate.mark(marker)
     gate.claim(f"withdrawn {RUN}\n")
 
-    assert admitted(capsys, "--automatic", HELD_REVISION, "--run", RUN, "--retry") == (
+    assert admitted(capsys, "--automatic", HELD_RELEASE, "--run", RUN, "--retry") == (
         2,
         RETRY_REFUSED,
     )
@@ -1439,7 +1440,7 @@ def test_a_second_try_after_another_runs_withdrawal_is_judged_as_a_first_try(
         gate.mark(marker)
     gate.claim(f"withdrawn {OTHER_RUN}\n")
     before = gate.claimed()
-    options = [*(["--automatic", HELD_REVISION] if automatic else []), "--run", RUN, "--retry"]
+    options = [*(["--automatic", HELD_RELEASE] if automatic else []), "--run", RUN, "--retry"]
 
     status = admitted(capsys, *options)
 
@@ -1506,8 +1507,8 @@ def test_a_claim_that_cannot_be_written_stops_the_release(
     ("claim", "options"),
     [
         ("withdrawn\n", ["--run", RUN, "--retry"]),
-        (f"{RUN}\n", ["--automatic", HELD_REVISION, "--run", RUN, "--retry"]),
-        (None, ["--automatic", HELD_REVISION, "--run", OTHER_RUN]),
+        (f"{RUN}\n", ["--automatic", HELD_RELEASE, "--run", RUN, "--retry"]),
+        (None, ["--automatic", HELD_RELEASE, "--run", OTHER_RUN]),
     ],
 )
 @pytest.mark.parametrize("replaced", [True, False])
@@ -1562,16 +1563,167 @@ def test_a_claimed_restore_refuses_a_release_with_the_step_the_broker_evidence_a
     assert all(any(read in " ".join(call) for read in reads) for call in broker.calls)
 
 
+SERVING_COMMIT = SERVING.partition("-")[0]
+FAILED_COMMIT = "f" * 40
+
+
+@pytest.fixture
+def commits(tmp_path: Path) -> Callable[..., list[str]]:
+    def listed(*contained: str) -> list[str]:
+        path = tmp_path / "commits"
+        path.write_text("".join(f"{commit}\n" for commit in contained), encoding="utf-8")
+        return ["--commits", str(path)]
+
+    return listed
+
+
+@pytest.mark.parametrize("marker", [None, "helper", "installer"])
+@pytest.mark.parametrize("retry", [False, True])
+def test_a_release_that_does_not_contain_the_serving_commit_is_never_admitted(
+    gate: Gate,
+    capsys: pytest.CaptureFixture[str],
+    commits: Callable[..., list[str]],
+    marker: str | None,
+    retry: bool,
+) -> None:
+    if marker is not None:
+        gate.mark(marker)
+    options = [*commits(HELD_REVISION), "--automatic", HELD_RELEASE, "--run", RUN]
+
+    assert admitted(capsys, *options, *(["--retry"] if retry else [])) == (
+        release_record.OVERTAKEN,
+        f"Production runs {SERVING_COMMIT}, which this release does not contain; "
+        "nothing was changed.\n",
+    )
+
+    assert gate.claimed() is None
+
+
+def test_a_release_that_contains_the_serving_commit_or_is_it_is_admitted(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    for contained in ([HELD_REVISION, SERVING_COMMIT], [SERVING_COMMIT]):
+        assert admitted(capsys, *commits(*contained), "--run", RUN) == (0, "")
+    assert gate.claimed() == f"{RUN}\n".encode()
+
+
+def test_an_automatic_release_installs_no_other_build_of_the_serving_commit(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    rebuilt = f"{SERVING_COMMIT}-{'d' * 12}"
+    automatic = [*commits(SERVING_COMMIT), "--automatic", rebuilt, "--run", RUN]
+
+    assert admitted(capsys, *automatic) == (
+        release_record.OVERTAKEN,
+        f"Production already runs {SERVING_COMMIT}; nothing was changed.\n",
+    )
+    assert gate.claimed() is None
+    assert admitted(capsys, *automatic, "--retry") == (0, "")
+    gate.mark("installer")
+    assert admitted(capsys, *automatic) == (3, hold_text(gate, SERVING_COMMIT))
+
+
+def test_an_automatic_release_of_the_serving_images_is_admitted_to_check_them(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    automatic = [*commits(SERVING_COMMIT), "--automatic", SERVING, "--run", RUN]
+
+    assert admitted(capsys, *automatic) == (0, "")
+
+
+def test_the_first_release_of_a_host_is_admitted(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    gate.host.release.unlink()
+
+    assert admitted(capsys, *commits(HELD_REVISION), "--run", RUN) == (0, "")
+
+
+def test_a_release_is_refused_while_the_serving_release_cannot_be_named(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    gate.host.release.unlink()
+    gate.host.release.symlink_to(gate.host.release.parent / "releases")
+
+    status, text = admitted(capsys, *commits(HELD_REVISION), "--run", RUN)
+
+    assert (status, gate.claimed()) == (2, None)
+    assert "names no release (releases)" in text
+
+
+@pytest.mark.parametrize("content", [None, "", "HEAD\n"])
+def test_a_release_whose_commits_cannot_be_read_is_refused(
+    gate: Gate, tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    path = tmp_path / "commits"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+
+    status, text = admitted(capsys, "--commits", str(path), "--run", RUN)
+
+    assert (status, gate.claimed()) == (2, None)
+    assert text.startswith("The commits of this release cannot be read (")
+
+
+@pytest.mark.parametrize("session", [None, "{"])
+def test_an_operator_never_installs_a_release_older_than_the_one_that_failed(
+    gate: Gate,
+    capsys: pytest.CaptureFixture[str],
+    commits: Callable[..., list[str]],
+    session: str | None,
+) -> None:
+    gate.mark("installer")
+    if session is not None:
+        gate.host.state.mkdir()
+        gate.host.session.write_text(session, encoding="utf-8")
+
+    status, text = admitted(capsys, *commits(HELD_REVISION, SERVING_COMMIT), "--run", RUN)
+
+    assert (status, gate.claimed()) == (2, None)
+    assert text.startswith(f"The release of {FAILED_COMMIT} failed in this maintenance")
+    contained = commits(HELD_REVISION, FAILED_COMMIT, SERVING_COMMIT)
+    assert admitted(capsys, *contained, "--run", RUN) == (0, "")
+
+
+@pytest.mark.parametrize("marker", ["installer", "helper"])
+def test_a_release_must_contain_the_last_one_that_migrated_in_this_maintenance(
+    gate: Gate,
+    capsys: pytest.CaptureFixture[str],
+    commits: Callable[..., list[str]],
+    marker: str,
+) -> None:
+    migrated = PROMOTED.partition("-")[0]
+    gate.mark(marker)
+    gate.hold(target=PROMOTED)
+    contained = (HELD_REVISION, FAILED_COMMIT, SERVING_COMMIT)
+
+    status, text = admitted(capsys, *commits(*contained), "--run", RUN)
+
+    assert (status, gate.claimed()) == (2, None)
+    assert text.startswith(f"The release of {migrated} failed in this maintenance")
+    assert admitted(capsys, *commits(*contained, migrated), "--run", RUN) == (0, "")
+
+
+def test_an_operator_releases_over_a_marker_that_names_no_release(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    gate.mark("helper")
+
+    assert admitted(capsys, *commits(SERVING_COMMIT), "--run", RUN) == (0, "")
+
+
 @pytest.mark.parametrize(
     "options",
     [
+        ["--commits"],
+        ["--run", RUN, "--commits", "commits"],
         ["--run", RUN + "x"],
         ["--run", RUN[:-1]],
         ["--run", "A" * 40 + "-77-1"],
-        ["--automatic", HELD_REVISION + "0"],
-        ["--automatic", HELD_REVISION[:-1]],
+        ["--automatic", HELD_RELEASE + "0"],
+        ["--automatic", HELD_RELEASE[:-1]],
         ["--retry"],
-        ["--run", RUN, "--automatic", HELD_REVISION],
+        ["--run", RUN, "--automatic", HELD_RELEASE],
         ["--retry", "--run", RUN],
         ["--run", RUN, "--retry", "--retry"],
     ],
@@ -1587,7 +1739,7 @@ def test_admit_refuses_options_it_does_not_know_and_writes_nothing(
 
 def test_a_retry_names_the_run_whose_claim_it_continues() -> None:
     with pytest.raises(ValueError, match="names its run"):
-        release_record.Admission(revision=HELD_REVISION, retry=True)
+        release_record.Admission(release=HELD_RELEASE, retry=True)
 
 
 HOLD_ADVICE = (
