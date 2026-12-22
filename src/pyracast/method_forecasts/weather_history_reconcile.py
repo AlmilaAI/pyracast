@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 from django.db import OperationalError, transaction
 from django.db.models import Exists, F, OuterRef, Q, QuerySet
@@ -175,12 +176,12 @@ def _pending(now: datetime) -> QuerySet[WeatherFeed]:
 
 
 @transaction.atomic
-def _open(plant_id: int, now: datetime) -> None:
+def _open(plant_id: int, now: datetime, is_quiet: QuietCheck = quiet_for_planning) -> None:
     scope = Plant.objects.filter(pk=plant_id).values_list("region__tenant_id", "region_id").first()
     if scope is None:
         return
     plant = lock_history_plant(*scope, plant_id, nowait=True)
-    if plant and qualifying_feed_site(plant, now):
+    if plant and qualifying_feed_site(plant, now) and is_quiet(max(now, timezone.now())):
         region = plant.region
         ensure_weather_feed(
             region.latitude,
@@ -323,7 +324,7 @@ def reconcile_weather_feeds(
             current_point_feeds().exclude(contract_sha256=feed_contract_sha256(Mode.PAID)),
             _rollover,
         ),
-        (_admissions, _eligible_plants(), _open),
+        (_admissions, _eligible_plants(), partial(_open, is_quiet=is_quiet)),
         (_progress_checks, _pending(now), _progress),
     ):
         try:
