@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from statistics import median
 from typing import Protocol
 
 from pyracast.plants.capacity import Row
@@ -21,6 +22,8 @@ MOST_SOLAR_CAPACITY_FACTOR = 1.10
 SPIKE_RISE = 0.40
 CALM_RANGE = 0.05
 CALM_READINGS = 2
+# Days on each side whose highest readings tell what the plant usually reaches at that season.
+DAYS_OF_A_SEASON = 15
 
 
 class Fault(StrEnum):
@@ -103,17 +106,38 @@ def judge_readings[R: MeterReading](
             judgement.faults[row.starts_at] = Fault.ABOVE_CAPACITY
     for row in _spikes(valid, conditions):
         judgement.faults.setdefault(row.starts_at, Fault.SPIKE)
-    for day, rows in days.items():
-        possible = [
+    possible = {
+        day: [
             row
             for row in rows
             if row.quality == "valid"
             and row.energy_mwh > 0
             and row.starts_at not in judgement.faults
         ]
+        for day, rows in days.items()
+    }
+    peaks = _daylight_peaks(possible, conditions)
+    for day, rows in possible.items():
+        usual_peak = _usual_peak(peaks, day)
         for window in conditions[day].daylight:
-            _judge_repeats(possible, conditions[day], window, held, judgement)
+            _judge_repeats(rows, conditions[day], window, usual_peak, held, judgement)
     return judgement
+
+
+def _daylight_peaks(
+    days: Mapping[date, Sequence[MeterReading]], conditions: Mapping[date, DayConditions]
+) -> dict[date, float]:
+    return {
+        day: max(lit)
+        for day, rows in days.items()
+        if (lit := [mean_power_mw(row) for row in rows if not conditions[day].is_dark(row)])
+    }
+
+
+def _usual_peak(peaks: Mapping[date, float], day: date) -> float:
+    season = range(-DAYS_OF_A_SEASON, DAYS_OF_A_SEASON + 1)
+    near = (peaks.get(day + timedelta(days=offset)) for offset in season)
+    return median([peak for peak in near if peak is not None] or [0.0])
 
 
 def produced_nothing(rows: Sequence[MeterReading], conditions: DayConditions) -> bool:
@@ -204,25 +228,29 @@ def _judge_repeats(
     rows: Sequence[MeterReading],
     conditions: DayConditions,
     window: tuple[datetime, datetime],
+    usual_peak: float,
     held: Set[datetime],
     judgement: Judgement,
 ) -> None:
     begin, end = window
     capacity = conditions.capacity
     daylight = [row for row in rows if row.starts_at < end and row.ends_at > begin]
+    limited = bool(conditions.power_limit_mw)
     peak = max(map(mean_power_mw, daylight), default=0.0)
+    if limited:
+        peak = max(peak, usual_peak)
     for group in runs(daylight, _holds):
         inside = sum(r.starts_at >= begin and r.ends_at <= end for r in group)
         duration = inside * _length(group[0])
         if duration <= LONGEST_CHANCE_REPEAT:
             continue
         power = mean_power_mw(group[0])
-        frozen = (
-            power < 0.90 * conditions.ceiling_mw
-            if conditions.power_limit_mw
-            else (power < 0.98 * peak or power < 0.45 * capacity.dc_capacity_mw)
+        by_logger = group[0].starts_at in held
+        # A flat top, rounded or with some inverters at their limit, is no frozen meter.
+        frozen = not (limited and power >= 0.90 * conditions.ceiling_mw) and (
+            by_logger or power < 0.98 * peak or power < 0.45 * capacity.dc_capacity_mw
         )
-        standing = within_standing_power(power, capacity) and group[0].starts_at not in held
+        standing = within_standing_power(power, capacity) and not by_logger
         if frozen and standing:
             judgement.standing_still += len(group)
         elif frozen:
