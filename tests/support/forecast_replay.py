@@ -2,7 +2,7 @@ import json
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from copy import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from types import MappingProxyType, SimpleNamespace
@@ -53,6 +53,7 @@ if TYPE_CHECKING:
         MethodInput,
         MethodOutput,
     )
+    from pyracast.shared_correction.base_record import InverterAcInService
 
 CANDIDATE = "candidate-replay-v0"
 READ_AT = datetime(2026, 12, 2, 10, tzinfo=UTC)
@@ -127,6 +128,30 @@ def hourly_method(
         return MethodOutput(name, shaped)
 
     return forecast
+
+
+type NewBase = Callable[["MethodInput", Sequence["InverterAcInService"]], "MethodOutput"]
+
+
+def short_record_method(
+    calls: list[MethodInput], record_days: int, *, level: float = 1.0, **options: Any
+) -> NewBase:
+    from pyracast.shared_correction.version import NewBaseDiagnostics
+
+    def counted(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
+        return tuple(
+            replace(
+                day,
+                diagnostics=NewBaseDiagnostics(
+                    **vars(day.diagnostics) | {"levels": dict.fromkeys(day.members_used, level)},
+                    record_days=record_days,
+                ),
+            )
+            for day in days
+        )
+
+    method = hourly_method("open-blend-v5", calls, share=0.25, reshape=counted, **options)
+    return lambda inputs, _inverter_ac: method(inputs)
 
 
 @dataclass

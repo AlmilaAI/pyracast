@@ -12,6 +12,7 @@ from django.db.models import BooleanField, Case, F, OuterRef, Q, QuerySet, Subqu
 
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+from pyracast.incidents.capacity_timeline import CapacityTimeline, capacity_timeline
 from pyracast.incidents.evidence import (
     IncidentEvidence,
     incident_evidence,
@@ -30,6 +31,7 @@ from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.issued_forecasts import issue_at_current_location
 from pyracast.plants.models import (
     METHOD_SERIES,
+    ForecastSeries,
     ForecastUpdateCallScope,
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
@@ -273,16 +275,44 @@ def effective_layouts_series(rows: Sequence[Row]) -> LayoutSeries:
     return tuple(built)
 
 
+def reads_inverter_ac(issues: Iterable[MethodIssue]) -> bool:
+    """Whether a version among them lowers its power cap to the inverter AC left in service."""
+    return any(row.version == ForecastSeries.OPEN_BLEND_V5 for row in issues)
+
+
 def effective_facts_series(
     rows: Sequence[Row],
     incidents: Sequence[IncidentEvidence],
     zone: str,
     measurement_basis: str,
+    *,
+    inverter_ac: bool = False,
 ) -> EffectiveSeries:
     if not rows:
         raise UnassessableCallError("Capacity revision has no rows")
-    facts = dated_facts_in_service(rows, partial_outages(incidents), zone, measurement_basis)
-    return tuple((entry.first_day, (entry.dc_mw, entry.export_limit_mw)) for entry in facts)
+    outages = partial_outages(incidents)
+    facts = tuple(
+        (entry.first_day, (entry.dc_mw, entry.export_limit_mw))
+        for entry in dated_facts_in_service(rows, outages, zone, measurement_basis)
+    )
+    if not inverter_ac:
+        return facts
+    timeline = capacity_timeline(rows, outages, zone)
+    return tuple(
+        (day, (*(value_on_day(facts, day) or ()), _inverter_ac_on(timeline, day)))
+        for day in timeline.change_days()
+    )
+
+
+def _inverter_ac_on(timeline: CapacityTimeline, day: date) -> EffectiveValue:
+    """What the day starts with and each change within it: a station can stop at any hour."""
+    start, end = local_day_bounds(day, timeline.zone)
+    changes = [
+        (period.starts_at.astimezone(UTC).isoformat(), period.capacity.inverter_ac_mw)
+        for period in timeline.periods
+        if start < period.starts_at < end
+    ]
+    return (timeline.at(start).capacity.inverter_ac_mw, *changes)
 
 
 def call_facts(
@@ -292,6 +322,8 @@ def call_facts(
     basis: str,
     history_from: date,
     last: date,
+    *,
+    inverter_ac: bool = False,
 ) -> EffectiveSeries:
     first = _history_start(history_from, rows)
     if first > last:
@@ -304,7 +336,11 @@ def call_facts(
         *(row for row in rows if first < row.first_day <= last),
     )
     active = tuple(row for row in incidents if _overlaps(row, start, end))
-    return effective_facts_series(bounded, active, zone, basis)
+    return effective_facts_series(bounded, active, zone, basis, inverter_ac=inverter_ac)
+
+
+def _without_inverter_ac(facts: EffectiveSeries) -> EffectiveSeries:
+    return tuple((day, value[:2]) for day, value in facts)
 
 
 def value_on_day[T](series: Sequence[tuple[date, T]], day: date) -> T | None:
@@ -458,6 +494,34 @@ def day_fingerprint(
         **exclusions.as_json(),
     }
     return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
+def _day_fingerprints(
+    call_issues: Sequence[MethodIssue],
+    *,
+    capacity_rows_list: Sequence[Row],
+    history_from: date,
+    incidents: Sequence[IncidentEvidence],
+    zone: str,
+    measurement_basis: str,
+    layouts_series: LayoutSeries,
+    facts_series: EffectiveSeries,
+) -> dict[date, str]:
+    return {
+        row.target_date: day_fingerprint(
+            row.target_date,
+            capacity_rows_list=capacity_rows_list,
+            history_from=history_from,
+            incidents=incidents,
+            zone=zone,
+            measurement_basis=measurement_basis,
+            layouts_series=layouts_series,
+            facts_series=facts_series
+            if reads_inverter_ac((row,))
+            else _without_inverter_ac(facts_series),
+        )
+        for row in call_issues
+    }
 
 
 def call_fingerprint(
@@ -887,19 +951,16 @@ def _safe_refused_call(
         layouts_series=current_layouts,
         facts_series=current_facts,
     )
-    day_fps = {
-        row.target_date: day_fingerprint(
-            row.target_date,
-            capacity_rows_list=current_cap_rows,
-            history_from=rep.facts.history_from,
-            incidents=current_incidents,
-            zone=zone,
-            measurement_basis=measurement_basis,
-            layouts_series=current_layouts,
-            facts_series=current_facts,
-        )
-        for row in call_issues
-    }
+    day_fps = _day_fingerprints(
+        call_issues,
+        capacity_rows_list=current_cap_rows,
+        history_from=rep.facts.history_from,
+        incidents=current_incidents,
+        zone=zone,
+        measurement_basis=measurement_basis,
+        layouts_series=current_layouts,
+        facts_series=current_facts,
+    )
     active_days = tuple(sorted({row.target_date for row in call_issues}))
     newest_forward_days = tuple(
         sorted(
@@ -979,6 +1040,7 @@ def _evaluate_call(
     revisions_by_pk: Mapping[int, IncidentRevision],
 ) -> tuple[DueCall | None, RefusedCall | None, str | None]:
     rep = call_issues[0]
+    inverter_ac = reads_inverter_ac(call_issues)
     try:
         validated_calls = _validate_call_evidence(call_issues)
         target_days = _recorded_target_days(call_issues)
@@ -1000,6 +1062,7 @@ def _evaluate_call(
             measurement_basis,
             rep.facts.history_from,
             max(row.target_date for row in call_issues),
+            inverter_ac=inverter_ac,
         )
         malformed_ref = _safe_refused_call(
             key,
@@ -1032,6 +1095,7 @@ def _evaluate_call(
         measurement_basis,
         rep.facts.history_from,
         max(target_days),
+        inverter_ac=inverter_ac,
     )
 
     if rep.capacity_id not in cap_rows_cache:
@@ -1055,19 +1119,16 @@ def _evaluate_call(
         layouts_series=current_layouts,
         facts_series=current_facts,
     )
-    day_fps = {
-        row.target_date: day_fingerprint(
-            row.target_date,
-            capacity_rows_list=current_cap_rows,
-            history_from=rep.facts.history_from,
-            incidents=current_incidents,
-            zone=zone,
-            measurement_basis=measurement_basis,
-            layouts_series=current_layouts,
-            facts_series=current_facts,
-        )
-        for row in call_issues
-    }
+    day_fps = _day_fingerprints(
+        call_issues,
+        capacity_rows_list=current_cap_rows,
+        history_from=rep.facts.history_from,
+        incidents=current_incidents,
+        zone=zone,
+        measurement_basis=measurement_basis,
+        layouts_series=current_layouts,
+        facts_series=current_facts,
+    )
 
     # Already committed at target_fp for every target issue in the call.
     if all(ver is not None and ver.call_fingerprint == target_fp for ver in latest_versions):
@@ -1170,7 +1231,13 @@ def _evaluate_call(
         )
 
     as_issued_facts = call_facts(
-        issue_cap_rows, as_issued_incidents, zone, measurement_basis, call_first, max(target_days)
+        issue_cap_rows,
+        as_issued_incidents,
+        zone,
+        measurement_basis,
+        call_first,
+        max(target_days),
+        inverter_ac=inverter_ac,
     )
     as_issued_fp = call_fingerprint(
         key,
@@ -1197,6 +1264,7 @@ def _evaluate_call(
             measurement_basis,
             call_first,
             max(target_days),
+            inverter_ac=inverter_ac,
         )
     )
 
@@ -1278,7 +1346,7 @@ def _evaluate_call(
             last_day=max(target_days),
         )
     )
-    cap_changed = bool(layout_spans) or cap_only_facts
+    cap_changed = bool(layout_spans or fact_spans) or cap_only_facts
     outage_changed = bool(excl_spans) or bool(
         _series_changed_spans(
             call_facts(
@@ -1288,6 +1356,7 @@ def _evaluate_call(
                 measurement_basis,
                 call_first,
                 max(target_days),
+                inverter_ac=inverter_ac,
             ),
             current_facts,
             first_day=call_first,
