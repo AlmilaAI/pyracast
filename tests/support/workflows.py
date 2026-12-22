@@ -1,6 +1,4 @@
 import itertools
-import json
-import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -8,13 +6,6 @@ from typing import Any
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-CONDITIONAL_MATRIX = re.compile(
-    r"^\$\{\{\s*fromJSON\(.+?\s*&&\s*'(?P<yes>\[[^']+\])'\s*\|\|\s*'(?P<no>\[[^']+\])'\)\s*\}\}$"
-)
-CONDITIONAL_PART_SUFFIX = re.compile(
-    r"\$\{\{\s*strategy\.job-total > 1 && format\('(?P<template>[^']+)', matrix\.(?P<key>\w+)\)"
-    r" \|\| ''\s*\}\}"
-)
 
 
 def workflow_files(directory: Path = WORKFLOWS) -> list[Path]:
@@ -36,24 +27,8 @@ def release_jobs() -> dict[str, dict[str, Any]]:
     return jobs
 
 
-def _axis_values(values: Any, *, releasable: bool) -> list[Any]:
-    if isinstance(values, list):
-        return values
-    if isinstance(values, str) and (match := CONDITIONAL_MATRIX.fullmatch(values.strip())):
-        parsed = json.loads(match["yes"] if releasable else match["no"])
-        if isinstance(parsed, list):
-            return parsed
-    raise ValueError(f"Unsupported matrix axis expression: {values!r}")
-
-
-def matrix_combinations(
-    matrix: dict[str, Any], *, releasable: bool = False
-) -> list[dict[str, Any]]:
-    axes = {
-        key: _axis_values(values, releasable=releasable)
-        for key, values in matrix.items()
-        if key not in {"include", "exclude"}
-    }
+def matrix_combinations(matrix: dict[str, Any]) -> list[dict[str, Any]]:
+    axes = {key: values for key, values in matrix.items() if key not in {"include", "exclude"}}
     original: list[dict[str, Any]] = []
     for values in itertools.product(*axes.values()) if axes else ():
         combination = dict(zip(axes, values, strict=True))
@@ -76,26 +51,12 @@ def matrix_combinations(
     return [*original, *added]
 
 
-def _resolve_conditional_suffix(name: str, combination: Mapping[str, Any], total: int) -> str:
-    def replace(match: re.Match[str]) -> str:
-        if match["key"] not in combination:
-            return match.group(0)
-        if total <= 1:
-            return ""
-        return match["template"].replace("{0}", str(combination[match["key"]]))
-
-    return CONDITIONAL_PART_SUFFIX.sub(replace, name)
-
-
-def job_names(identifier: str, job: dict[str, Any], *, releasable: bool = False) -> list[str]:
+def job_names(identifier: str, job: dict[str, Any]) -> list[str]:
     matrix = job.get("strategy", {}).get("matrix")
-    combinations = [{}] if matrix is None else matrix_combinations(matrix, releasable=releasable)
+    combinations = [{}] if matrix is None else matrix_combinations(matrix)
     names: list[str] = []
     for combination in combinations:
-        name = _resolve_conditional_suffix(
-            str(job.get("name", identifier)), combination, len(combinations)
-        )
-        name = name.replace("${{ strategy.job-total }}", str(len(combinations)))
+        name = str(job.get("name", identifier))
         for key, value in combination.items():
             name = name.replace(f"${{{{ matrix.{key} }}}}", str(value))
         if "${{" in name:

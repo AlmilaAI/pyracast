@@ -1,7 +1,7 @@
 import { useTranslations } from "next-intl";
 import { retrospectiveExport } from "@/lib/exports";
 import type { components } from "@/lib/schema";
-import { CsvDownload } from "@/ui/csv-download";
+import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { Tag } from "@/ui/ui";
 import { DayFigureNotice, DayTotal } from "./day-total";
@@ -30,14 +30,13 @@ export function RetrospectiveSummary({
                 date={date}
                 actions={
                     <div className="button-group">
-                        <CsvDownload
+                        <ExportDownload
                             build={() =>
                                 retrospectiveExport(
                                     plant,
                                     date,
                                     rows,
                                     t("model_forecast_file"),
-                                    value.forecast_basis,
                                     value.resolution_minutes,
                                 )
                             }

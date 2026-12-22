@@ -98,6 +98,7 @@ from tests.support.job_states import (
     succeed_official_schedule_job,
     succeed_schedule_discovery_job,
 )
+from tests.support.market_prices import leave_out_prices
 from tests.support.official_schedule import stored_snapshot
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.settlement_calibration import settlement
@@ -141,6 +142,7 @@ class Directories:
 
 @pytest.fixture
 def directories(monkeypatch: pytest.MonkeyPatch) -> Directories:
+    leave_out_prices(monkeypatch)
     provider = Directories()
     if LOOKUP_ACTOR in register_actors(StubBroker()):
         monkeypatch.setattr(

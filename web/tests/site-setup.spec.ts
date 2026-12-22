@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "./support/test";
 import { errorBody } from "./support/errors";
@@ -22,6 +21,7 @@ import {
     paste,
 } from "./support/coordinate-pastes";
 import { accessibilityViolations } from "./support/accessibility";
+import { downloadedRecords } from "./support/workbook";
 
 const fallbackFont = "Arial, Liberation Sans, sans-serif";
 const site = { ...region, plant, reminder: null };
@@ -963,7 +963,9 @@ test("a suspended plant shows its technical details read-only with the reason", 
     await expect(page.getByLabel("Plant name")).toHaveCount(0);
     await expect(page.getByText("Panel capacity 5 MWp")).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Download technical details (CSV)" }),
+        page.getByRole("button", {
+            name: "Download technical details (Excel)",
+        }),
     ).toBeVisible();
     const details = page.locator("section").filter({
         has: page.getByRole("heading", {
@@ -986,32 +988,35 @@ test("a suspended plant shows its technical details read-only with the reason", 
     await expect(inverter.locator("dt + dd")).toHaveText("Not known");
 });
 
-test("the plant CSV is offered with the technical details", async ({
+test("the plant file is offered with the technical details", async ({
     page,
 }) => {
     await mockApi(page);
     await page.goto("/app/w/1/plants/11/settings/?view=configuration");
     await expect(
-        page.getByRole("button", { name: "Download technical details (CSV)" }),
+        page.getByRole("button", {
+            name: "Download technical details (Excel)",
+        }),
     ).toBeVisible();
     const download = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download technical details (CSV)" })
+        .getByRole("button", { name: "Download technical details (Excel)" })
         .click();
-    const [header, row] = (
-        await readFile(await (await download).path(), "utf8")
-    )
-        .replace(new RegExp("^\uFEFF"), "")
-        .split("\r\n");
-    expect(header).toContain('"Panel capacity (MWp)"');
-    expect(row).toContain('"East array"');
-    expect(row).toContain(",5,4,4,");
+    const [record] = await downloadedRecords(await download);
+    expect(record).toMatchObject({
+        Plant: "East array",
+        "Panel capacity (MWp)": 5,
+        "Inverter capacity (MW AC)": 4,
+        "Grid export limit (MW)": 4,
+    });
     await expect(page.getByText("36.9°, 30.7°")).toBeVisible();
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
         .click();
     await expect(
-        page.getByRole("button", { name: "Download technical details (CSV)" }),
+        page.getByRole("button", {
+            name: "Download technical details (Excel)",
+        }),
     ).toHaveCount(0);
 });
 

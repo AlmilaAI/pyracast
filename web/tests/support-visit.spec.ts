@@ -1834,7 +1834,7 @@ test("a lost Leave answer shows the connection message and keeps the exit availa
 for (const language of ["en", "tr"] as const) {
     const { PlantWorkspace: tabs, Support } =
         language === "tr" ? trWorkspace : enWorkspace;
-    const { ForecastPerformance, ProductionHistory } =
+    const { ExportDownload, ForecastPerformance } =
         language === "tr" ? trForecast : enForecast;
 
     async function plantSections(page: Page, active: string) {
@@ -1879,7 +1879,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.locator(".production-source")).toHaveCount(0);
         await expect(
             page.getByRole("button", {
-                name: ProductionHistory.download_csv,
+                name: ExportDownload.download,
                 exact: true,
             }),
         ).toBeVisible();

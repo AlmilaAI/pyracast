@@ -15,7 +15,7 @@ from typing import Any
 type JSONValue = str | bool | int | float | list[JSONValue] | dict[str, JSONValue] | None
 
 REQUIRED_CI_JOB = "CI result"
-IMAGE_JOB = "Deployment checks"
+IMAGE_JOB = "Production images"
 MERGE_PROOF_JOB = "Proof from merge queue run"
 TREE_CHECK_JOB = "Check each tree once"
 SONAR_JOB = "Sonar quality gate"
@@ -23,6 +23,10 @@ STOP_JOBS = frozenset({"Stop on tree check"})
 # A push to main skips these jobs when the merge queue run of its commit passed them.
 PROVEN_JOBS = frozenset(
     {
+        IMAGE_JOB,
+        "Deployment checks",
+        "Web production build",
+        "Dependency audit",
         "Python coverage",
         "Web coverage",
         "Scientific libraries",
@@ -30,14 +34,7 @@ PROVEN_JOBS = frozenset(
         "Browser scenarios",
     }
 )
-PROVING_RUN_JOBS = PROVEN_JOBS | {
-    IMAGE_JOB,
-    TREE_CHECK_JOB,
-    "Web production build",
-    "Dependency audit",
-    SONAR_JOB,
-    REQUIRED_CI_JOB,
-}
+PROVING_RUN_JOBS = PROVEN_JOBS | {TREE_CHECK_JOB, SONAR_JOB, REQUIRED_CI_JOB}
 PROOF_HOURS = 24
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 FACTS_FILE = "release-facts.json"
@@ -85,6 +82,13 @@ GIT_TIMEOUT_SECONDS = 25
 @dataclass(frozen=True)
 class Proof:
     run: int
+
+
+@dataclass(frozen=True)
+class Images:
+    run: int
+    attempt: int
+    artifact: int
 
 
 @dataclass(frozen=True)
@@ -199,16 +203,31 @@ def decide(facts: Mapping[str, Any]) -> Authorized | Superseded:
     if results != ["success"]:
         raise RefusedError(f"The {REQUIRED_CI_JOB} job of CI run {run['id']} did not pass")
     proof = _proof_of_skipped_jobs(facts, main_sha, run)
-    since = _release_baseline(run, facts["artifacts"], main_sha)
+    builder = facts if proof is None else _proving_run(facts["proof"], proof)
+    since = _release_baseline(builder["run"], builder["artifacts"], main_sha)
     # Only a release that succeeded counts: one still running holds the serialized deploy job,
     # whose own check decides after it, and one that failed leaves this release to deploy.
     automatic = facts["event"] == "workflow_run"
     if automatic and released_since(facts.get("deployments"), main_sha, since, {"success"}):
-        return Superseded(f"{main_sha} is already released from the images of CI run {run['id']}.")
-    attempt, artifact = _newest_images(facts["artifacts"], main_sha, int(run["run_attempt"]))
-    if not _built_by_image_job(facts, run, artifact, attempt):
+        return Superseded(
+            f"{main_sha} is already released from the images of CI run {builder['run']['id']}."
+        )
+    images = _built_images(builder, main_sha)
+    return Authorized(main_sha, images.run, images.attempt, images.artifact, since, proof)
+
+
+def _proving_run(facts: Mapping[str, Any], proof: Proof) -> Mapping[str, Any]:
+    runs: Sequence[Mapping[str, Any]] = facts["runs"]
+    (candidate,) = [candidate for candidate in runs if int(candidate["run"]["id"]) == proof.run]
+    return candidate
+
+
+def _built_images(builder: Mapping[str, Any], sha: str) -> Images:
+    run = builder["run"]
+    attempt, artifact = _newest_images(builder["artifacts"], sha, int(run["run_attempt"]))
+    if not _built_by_image_job(builder, artifact, attempt):
         raise RefusedError(_unbuilt_images(attempt))
-    return Authorized(main_sha, int(run["id"]), attempt, int(artifact["id"]), since, proof)
+    return Images(int(run["id"]), attempt, int(artifact["id"]))
 
 
 def _proof_of_skipped_jobs(
@@ -370,22 +389,20 @@ def _attempt_of(started: datetime, attempt_starts: Mapping[int, object]) -> int 
 
 
 def _built_by_image_job(
-    facts: Mapping[str, Any], run: Mapping[str, Any], artifact: Mapping[str, Any], attempt: int
+    builder: Mapping[str, Any], artifact: Mapping[str, Any], attempt: int
 ) -> bool:
-    builders = [job for job in facts["jobs"] if job["name"] == IMAGE_JOB]
-    starts = _attempt_starts(facts, run)
-    return (
-        len(builders) == 1
-        and starts is not None
-        and _made_by(artifact, builders[0], attempt, starts)
-    )
+    (image_job,) = [job for job in builder["jobs"] if job["name"] == IMAGE_JOB]
+    starts = _attempt_starts(builder["earlier_attempts"], builder["run"])
+    return starts is not None and _made_by(artifact, image_job, attempt, starts)
 
 
-def _attempt_starts(facts: Mapping[str, Any], run: Mapping[str, Any]) -> dict[int, object] | None:
+def _attempt_starts(
+    earlier_attempts: Sequence[Mapping[str, Any]], run: Mapping[str, Any]
+) -> dict[int, object] | None:
     current = int(run["run_attempt"])
     starts = {
         entry.get("attempt"): entry.get("run_started_at")
-        for entry in facts["earlier_attempts"]
+        for entry in earlier_attempts
         if isinstance(entry.get("attempt"), int) and 1 <= entry["attempt"] < current
     }
     if len(starts) != current - 1:
@@ -412,9 +429,14 @@ def _newest_images(
     ]
     attempt = max((built_in for built_in, _ in built if built_in <= run_attempt), default=0)
     newest = [artifact for built_in, artifact in built if built_in == attempt]
-    if len(newest) != 1 or newest[0]["expired"] or newest[0]["head_sha"] != sha:
+    if len(newest) != 1 or not _retained(newest[0]) or newest[0]["head_sha"] != sha:
         raise RefusedError("Run CI again to produce an unexpired image artifact")
     return attempt, newest[0]
+
+
+def _retained(artifact: Mapping[str, Any]) -> bool:
+    identifier = artifact["id"]
+    return artifact["expired"] is False and type(identifier) is int and identifier > 0
 
 
 def cleanup_order(artifacts: Sequence[Mapping[str, Any]], sha: str, run_attempt: int) -> list[int]:
@@ -474,6 +496,16 @@ def prove_landing(root: Path, facts: object, sha: str) -> Proof:
     return merge_proof(facts, _paths_main_gained(root, facts, sha), sha)
 
 
+def _reusable_images(facts: object, proof: Proof, sha: str) -> Images:
+    with _readable(facts) as known:
+        try:
+            return _built_images(_proving_run(known, proof), sha)
+        except RefusedError as refused:
+            raise UnprovenError(
+                f"Merge queue run {proof.run} left no images to release: {refused}"
+            ) from None
+
+
 def _append(path: str | None, line: str) -> None:
     if path:
         with open(path, "a", encoding="utf-8") as stream:
@@ -506,11 +538,12 @@ def _authorize(facts_path: Path, proof_path: Path, environ: Mapping[str, str], r
         ("ci_started_at", decision.ci_started_at),
     ):
         _append(output, f"{key}={value}")
-    message = f"Authorized main commit {decision.sha} using CI run {decision.ci_run_id}"
+    message = (
+        f"Authorized main commit {decision.sha} with image artifact {decision.artifact_id} "
+        f"of CI run {decision.ci_run_id}"
+    )
     if decision.proof is not None:
-        message += (
-            f"; merge queue run {decision.proof.run} passed the jobs it skipped on this commit"
-        )
+        message += ", the merge queue run that passed the jobs main skipped on this commit"
     _append(summary, f"{message}.")
     return 0
 
@@ -520,7 +553,9 @@ def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> None:
     summary = environ.get("GITHUB_STEP_SUMMARY")
     main_sha = environ.get("GITHUB_SHA", "")
     try:
-        proof = prove_landing(root, _read_records(proof_path), main_sha)
+        facts = _read_records(proof_path)
+        proof = prove_landing(root, facts, main_sha)
+        images = _reusable_images(facts, proof, main_sha)
     except UnprovenError as unproven:
         _append(output, "proven=false")
         _append(summary, f"Every job runs: {unproven}.")
@@ -528,8 +563,8 @@ def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> None:
     _append(output, "proven=true")
     _append(
         summary,
-        f"Merge queue run {proof.run} passed every job on this commit; "
-        f"{', '.join(sorted(PROVEN_JOBS))} are not run again.",
+        f"Merge queue run {proof.run} passed every job on this commit; none of them runs again. "
+        f"Release deploys image artifact {images.artifact} of that run.",
     )
 
 

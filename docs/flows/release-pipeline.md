@@ -4,17 +4,18 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 `deploy/install-release.sh`. Landing itself:
 [developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request).
 
-- CI builds the images once; Release deploys exactly those archives by digest, after scanning them again and
-  before any cloud credential exists ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
-- Release deploys only the current `main` commit whose CI passed `CI result` and still has its image artifact;
-  a commit that `main` has moved past ends green before `deploy` and cancels itself once `deploy` has started,
-  so it records no successful deployment.
+- The merge queue run builds the images of the exact commit that becomes `main`, without a shared cache. Release
+  deploys those archives by digest, after scanning them again and before any cloud credential exists
+  ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
+- Release deploys only the current `main` commit whose CI passed `CI result` and whose images remain; a
+  commit that `main` has moved past ends green before `deploy` and cancels itself once `deploy` has started, so it
+  records no successful deployment.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
-- A push of `main` skips its test suites only when the newest merge queue run of that exact commit passed every
-  job and ended before `main` reached it, within 24 hours, and nothing `main` gained since its last successful
-  push run touches a pipeline path (`PIPELINE_DIRECTORIES` and `PIPELINE_FILES` there), so a pipeline change
-  runs `main` in full once. CI's first job, Release and Sonar main judge this one proof (`prove_landing`); a
-  fact that cannot be read proves nothing.
+- A push of `main` skips what the newest merge queue run of that exact commit passed, if that run ended before
+  `main` reached it, within 24 hours, still has its images, and nothing `main` gained since its last successful
+  push run touches a pipeline path (`PIPELINE_DIRECTORIES`, `PIPELINE_FILES`). A pipeline change runs `main` in
+  full once and releases its images. CI, Release and Sonar main judge this one proof (`prove_landing`); an unreadable
+  fact proves nothing.
 - `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
   exists, CI's first Release try exits 3 without changes (a claimed restore exits 2 first); only an
   operator's dispatch or re-run installs over held maintenance, or an automatic Release's second try over
@@ -28,7 +29,7 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   head can be newer.
 - A change only to unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) does not release on its own. A
   dispatch of Release always releases; a dispatch of CI alone does not.
-- Checks that refuse a release run before maintenance, leaving the live release untouched; each release has
+- Checks that refuse a release run before maintenance, leaving the live release untouched; each has
   its own directory and staged secrets, so a failed one never changes what the live one reads.
 - A failure before `migrate` restarts the previous release; a later one leaves the site stopped for an
   operator ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion

@@ -4,7 +4,7 @@ import { cadence, useApiList } from "@/lib/api/query";
 import { useFormat } from "@/lib/format/use-format";
 
 export function useTrash(tenant: number, enabled = true, poll = true) {
-    const column = useTranslations("CsvFile.columns");
+    const column = useTranslations("ExportFile.columns");
     const regions = useApiList(
         "/api/tenants/{tenant_id}/trash/regions/",
         { path: { tenant_id: tenant } },
