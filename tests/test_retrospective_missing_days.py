@@ -241,9 +241,7 @@ def test_days_wait_until_a_confirmed_upload_is_saved(site: Morning, status: str)
     assert planned_days(site) == QUALIFYING
 
 
-def test_production_of_another_measurement_than_the_calculation_reads_plans_nothing(
-    site: Morning,
-) -> None:
+def test_production_of_the_former_meter_point_plans_nothing(site: Morning) -> None:
     weather_arrives(site)
     first = site.plant.current_configuration
     assert first is not None
@@ -252,13 +250,13 @@ def test_production_of_another_measurement_than_the_calculation_reads_plans_noth
     corrected.revision = first.revision + 1
     corrected.created_at = site.now
     corrected.save(force_insert=True)
-    Plant.objects.filter(pk=site.plant.pk).update(current_configuration=corrected)
+    PlantConfiguration.objects.filter(pk=first.pk).update(measurement_basis="ac_generation")
     site.plant.refresh_from_db()
     production_arrives(site)
-    first_settings = PlantConfiguration.objects.filter(pk=first.pk)
-    first_settings.update(measurement_basis="ac_generation")
+    Plant.objects.filter(pk=site.plant.pk).update(current_configuration=corrected)
+    site.plant.refresh_from_db()
     plans_nothing(site)
-    first_settings.update(measurement_basis=corrected.measurement_basis)
+    production_arrives(site)
     assert planned_days(site) == QUALIFYING
 
 

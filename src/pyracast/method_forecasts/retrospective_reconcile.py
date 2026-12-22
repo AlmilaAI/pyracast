@@ -5,7 +5,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, OperationalError, transaction
-from django.db.models import Exists, F, OuterRef, Q, Subquery
+from django.db.models import Exists, F, Max, OuterRef, Q, Subquery
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
@@ -22,6 +22,7 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantConfiguration,
     PlantMethodFacts,
+    ProductionObservation,
     active_plant,
 )
 from pyracast.regions.models import approved_at_current_revision
@@ -68,6 +69,14 @@ def _dirty_requests(now: datetime, deferred: list[int]) -> list[_Candidate]:
         incident__plant_id=OuterRef("plant_id"), created_at__lte=now
     )
     configurations = PlantConfiguration.objects.filter(plant_id=OuterRef("plant_id"))
+    # An estimate learns from the days before its own.
+    production = ProductionObservation.objects.filter(
+        plant_id=OuterRef("plant_id"),
+        is_current=True,
+        starts_at__lt=OuterRef("last_day"),
+        created_at__gt=OuterRef("created_at"),
+        created_at__lte=now,
+    ).order_by()
     waiting = RetrospectiveUnit.objects.filter(request_id=OuterRef("pk"), status__in=WAITING)
     dirty = (
         RetrospectiveRequest.objects.filter(
@@ -81,6 +90,9 @@ def _dirty_requests(now: datetime, deferred: list[int]) -> list[_Candidate]:
             latest_capacity=Subquery(capacity.values("pk")[:1]),
             latest_facts=Subquery(facts.values("pk")[:1]),
             latest_incident=Subquery(revisions.order_by("-pk").values("pk")[:1]),
+            latest_production=Subquery(
+                production.values("plant_id").annotate(latest=Max("created_at")).values("latest")
+            ),
         )
         .filter(
             Q(latest_capacity__isnull=True)
@@ -88,6 +100,7 @@ def _dirty_requests(now: datetime, deferred: list[int]) -> list[_Candidate]:
             | Q(latest_facts__isnull=True)
             | ~Q(latest_facts=F("facts_id"))
             | Exists(revisions.filter(created_at__gt=OuterRef("created_at")))
+            | Q(latest_production__isnull=False)
             | Exists(configurations.filter(created_at__gt=OuterRef("created_at")))
             | ~approved_at_current_revision("plant__region__")
             | Q(plant__current_configuration__isnull=True)
@@ -101,6 +114,7 @@ def _dirty_requests(now: datetime, deferred: list[int]) -> list[_Candidate]:
             "latest_capacity",
             "latest_facts",
             "latest_incident",
+            "latest_production",
             "plant__current_configuration_id",
             "plant__region__revision",
             "plant__region__status",
@@ -186,9 +200,24 @@ def _replacement_work(
         .exclude(replacement_key="")
         .values_list("replacement_key", flat=True)
     )
-    return tuple(a for a in candidates if a.replacement_key not in refused)[
-        : retrospective.MAX_UNITS
-    ]
+    return tuple(a for a in candidates if a.replacement_key not in refused)
+
+
+def _next_work(
+    plant: Plant, default_facts: PlantMethodFacts, capacity: PlantCapacity, now: datetime
+) -> retrospective.PlannedWork | None:
+    corrected = []
+    for facts, slots in _stored_slots(plant, default_facts, now).items():
+        stale = _replacement_work(plant, facts, capacity, slots, now)
+        if edited := tuple(a for a in stale if a.corrected_at is None):
+            return retrospective.PlannedWork(facts, capacity, edited[: retrospective.MAX_UNITS])
+        corrected.append((facts, stale))
+    if missing := retrospective.missing_work(plant, now):
+        return missing
+    for facts, estimates in corrected:
+        if work := retrospective.corrected_work(plant, facts, capacity, estimates, now):
+            return work
+    return None
 
 
 def _plan(plant: Plant, now: datetime, is_quiet: QuietCheck) -> None:
@@ -204,13 +233,7 @@ def _plan(plant: Plant, now: datetime, is_quiet: QuietCheck) -> None:
     default_facts, capacity = inputs
     if not method_serves_rows(capacity_rows(capacity), configuration.measurement_basis):
         return
-    planned: retrospective.PlannedWork | None
-    for facts, slots in _stored_slots(plant, default_facts, now).items():
-        if stale := _replacement_work(plant, facts, capacity, slots, now):
-            planned = retrospective.PlannedWork(facts, capacity, stale)
-            break
-    else:
-        planned = retrospective.missing_work(plant, now)
+    planned = _next_work(plant, default_facts, capacity, now)
     if planned is None or not is_quiet(max(now, timezone.now())):
         return
     work = planned.assessments

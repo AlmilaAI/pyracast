@@ -7,13 +7,19 @@ Estimates start at least two days into the named weather archive and 60 days aft
 The first morning job, or actual recording of forecast details before any job, limits the end.
 A plant can have one open request.
 
-- Missing days are queued newest first, after stale estimates, once the weather point's first history is
+- Missing days are queued newest first, after estimates an outage or capacity edit made stale, once the
+  weather point's first history is
   complete, no confirmed production file is still being saved, no market reading older than the two-day
   meter lag is owed, and 60 days with production the calculation can use lie before the day
   (`missing_work` in `src/pyracast/method_forecasts/retrospective.py`). A day with an estimate from any
   morning time is not missing: Comparison would show the closer of two. Days that older production
   qualifies later follow by themselves. Internal workspaces, and plants whose newest details rest on
   withdrawn weather, are left to the administrator.
+- An estimate is out of date when a person's upload, edit or withdrawal changed production in the days it
+  learnt from, or corrected the plant's meter point, after it was calculated
+  (`src/pyracast/method_forecasts/retrospective_freshness.py`). Such days follow the missing ones, newest
+  first, once the records have rested for an hour and enough production at the present meter point is in.
+  The console offers them at once. Market readings, provisional ones becoming final included, renew nothing.
 - Outside live priority, `src/pyracast/method_forecasts/retrospective_reconcile.py` queues existing
   estimates whose capacity or plant facts revision changed, even if the figures would stay the same.
   A corrected site counts even within one weather cell. A weather withdrawal or its automatic

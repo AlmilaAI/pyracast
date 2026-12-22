@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING, TypedDict
 from zoneinfo import ZoneInfo
@@ -36,7 +36,6 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     Plant,
     PlantCapacity,
-    PlantConfiguration,
     PlantMethodFacts,
     ProductionImportJob,
     WithdrawalIssueImpact,
@@ -70,6 +69,7 @@ if TYPE_CHECKING:
 
 MAX_UNITS = 1000
 PRODUCTION_DAYS_NEEDED = 60
+RECORDS_REST = timedelta(hours=1)
 RESULT_PAGE = 50
 OPEN_REQUEST_CONSTRAINT = "retrospectiverequest_open_plant_uniq"
 
@@ -530,14 +530,6 @@ class PlannedWork:
     assessments: tuple[SlotAssessment, ...]
 
 
-def configuration_at(
-    configurations: Sequence[PlantConfiguration], slot_at: datetime
-) -> PlantConfiguration:
-    """The settings in force at the slot; the first ones stand in for the days before them."""
-    in_force = [row for row in configurations if row.created_at <= slot_at]
-    return in_force[-1] if in_force else configurations[0]
-
-
 def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
     """The past days automatic work may add now, newest first."""
     if plant.region.tenant.is_internal or not method_served_at_approved_location(
@@ -560,6 +552,24 @@ def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
     ):
         return None
     work = _with_enough_production(selection, missing)[:MAX_UNITS]
+    return PlannedWork(facts, capacity, work) if work else None
+
+
+def corrected_work(
+    plant: Plant,
+    facts: PlantMethodFacts,
+    capacity: PlantCapacity,
+    estimates: tuple[SlotAssessment, ...],
+    now: datetime,
+) -> PlannedWork | None:
+    """Estimates older than a person's correction, once the plant's records have rested."""
+    corrections = [item.corrected_at for item in estimates if item.corrected_at is not None]
+    if not corrections or now - max(corrections) < RECORDS_REST:
+        return None
+    selection = Selection(plant, facts, capacity, None, now)
+    if _production_is_arriving(selection, estimates[0].slot.target_date):
+        return None
+    work = _with_enough_production(selection, estimates)[:MAX_UNITS]
     return PlannedWork(facts, capacity, work) if work else None
 
 
@@ -594,7 +604,7 @@ def _weather_is_in(region: Region) -> bool:
 
 
 def _production_is_arriving(selection: Selection, newest: date) -> bool:
-    """An estimate reads the production known at its request; later readings do not renew it."""
+    """Later market readings do not renew an estimate, so they have to come first."""
     plant = selection.plant
     if ProductionImportJob.objects.filter(
         plant=plant, status__in=CONFIRMED_IMPORT_STATUSES
@@ -612,26 +622,15 @@ def _production_is_arriving(selection: Selection, newest: date) -> bool:
 
 
 def _with_enough_production(
-    selection: Selection, missing: list[SlotAssessment]
+    selection: Selection, days: Sequence[SlotAssessment]
 ) -> tuple[SlotAssessment, ...]:
-    configurations = list(
-        PlantConfiguration.objects.filter(
-            plant=selection.plant, created_at__lte=selection.as_of
-        ).order_by("revision")
-    )
-    by_basis: defaultdict[str, list[SlotAssessment]] = defaultdict(list)
-    for item in missing:
-        configuration = configuration_at(configurations, item.slot.slot_at)
-        by_basis[configuration.measurement_basis].append(item)
-    work: list[SlotAssessment] = []
-    for basis, items in by_basis.items():
-        first = _first_day_with_production(selection, basis, items[0].slot.target_date)
-        if first is not None:
-            work += [item for item in items if item.slot.target_date >= first]
-    return tuple(sorted(work, key=lambda item: item.slot.target_date, reverse=True))
+    first = _first_day_with_production(selection, days[0].slot.target_date)
+    if first is None:
+        return ()
+    return tuple(item for item in days if item.slot.target_date >= first)
 
 
-def _first_day_with_production(selection: Selection, basis: str, newest: date) -> date | None:
+def _first_day_with_production(selection: Selection, newest: date) -> date | None:
     """Counts the hours a calculation would read, oldest first, and stops at the last day needed."""
     zone = selection.plant.region.timezone
     now = selection.as_of
@@ -646,7 +645,6 @@ def _first_day_with_production(selection: Selection, basis: str, newest: date) -
             local_day_bounds(first, zone)[0],
             local_day_bounds(end, zone)[0],
             now,
-            measurement_basis=basis,
             evidence_id_cutoff=evidence_id,
             capacity=selection.capacity,
         )

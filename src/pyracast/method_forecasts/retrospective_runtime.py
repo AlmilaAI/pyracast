@@ -1,6 +1,6 @@
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -57,7 +57,6 @@ from .models import (
 from .plan_replay import verified_plan_replays
 from .retrospective import (
     classify_withdrawal_slots,
-    configuration_at,
     finish_if_complete,
     first_day_with_history,
     latest_inputs,
@@ -88,6 +87,19 @@ class PastConfiguration:
     assumed: bool
 
 
+def _configuration_at(
+    configurations: Sequence[PlantConfiguration], slot_at: datetime
+) -> PlantConfiguration:
+    """The settings in force at the slot; the first ones stand in for the days before them.
+
+    A new meter point corrects the whole past: customers see no estimate made for another.
+    """
+    basis = configurations[-1].measurement_basis
+    same_point = [row for row in configurations if row.measurement_basis == basis]
+    in_force = [row for row in same_point if row.created_at <= slot_at]
+    return in_force[-1] if in_force else same_point[0]
+
+
 def past_configuration(
     plant: Plant,
     facts: PlantMethodFacts,
@@ -100,7 +112,7 @@ def past_configuration(
             "revision"
         )
     )
-    configuration = configuration_at(configurations, slot_at) if configurations else None
+    configuration = _configuration_at(configurations, slot_at) if configurations else None
     assumed = configuration is None or configuration.created_at > slot_at
     reason = refusal(configuration, capacity, facts, plant.region)
     if reason is not None:
