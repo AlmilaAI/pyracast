@@ -498,7 +498,7 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("GET", "regions/plants/performance"): gettext_lazy("Plant performance"),
     ("GET", "regions/plants/performance/export"): gettext_lazy("Plant performance spreadsheet"),
     ("GET", "regions/plants/production/imports"): gettext_lazy("Production imports"),
-    ("GET", "regions/plants/production/imports/refused.csv"): gettext_lazy(
+    ("GET", "regions/plants/production/imports/refused.xlsx"): gettext_lazy(
         "Refused production rows"
     ),
     ("POST", "regions/plants/production/imports"): gettext_lazy("Production file uploaded"),

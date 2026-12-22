@@ -21,7 +21,7 @@ import {
 import { useAnnounce } from "@/ui/live-region";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
-import { ContactText } from "../contact-text";
+import { ContactText } from "@/ui/contact-email";
 import styles from "./plant-code.module.css";
 
 type PlantCodeOutput = components["schemas"]["PlantCodeOutput"];

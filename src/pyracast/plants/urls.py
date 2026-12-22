@@ -75,7 +75,7 @@ urlpatterns = [
     path("<int:plant_id>/production/imports/<int:job_id>/answers/", ImportAnswersView.as_view()),
     path("<int:plant_id>/production/imports/<int:job_id>/confirm/", ImportConfirmView.as_view()),
     path("<int:plant_id>/production/imports/<int:job_id>/cancel/", ImportCancelView.as_view()),
-    path("<int:plant_id>/production/imports/<int:job_id>/refused.csv", RefusedRowsView.as_view()),
+    path("<int:plant_id>/production/imports/<int:job_id>/refused.xlsx", RefusedRowsView.as_view()),
     path("<int:plant_id>/production-source/", EpiasConnectionView.as_view()),
     path("<int:plant_id>/production-plan/", ProductionPlanImportView.as_view()),
     path("<int:plant_id>/performance/", PerformanceView.as_view()),

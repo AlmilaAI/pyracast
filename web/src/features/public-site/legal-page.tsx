@@ -1,6 +1,7 @@
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { formatDay } from "@/lib/format/time";
 import { publicPath } from "@/lib/public-metadata";
+import { ContactEmail, ContactText } from "@/ui/contact-email";
 import { SiteShell } from "./site-shell";
 import styles from "./public-site.module.css";
 import type { LegalContent } from "./legal-copy";
@@ -57,7 +58,9 @@ export function LegalPage({
                             >
                                 <h2>{section.title}</h2>
                                 {section.paragraphs.map((paragraph) => (
-                                    <p key={paragraph}>{paragraph}</p>
+                                    <p key={paragraph}>
+                                        <ContactText text={paragraph} />
+                                    </p>
                                 ))}
                                 {section.bullets && (
                                     <ul>
@@ -67,20 +70,14 @@ export function LegalPage({
                                     </ul>
                                 )}
                                 {section.links?.map((link) => (
-                                    <p
-                                        className={styles.legalLink}
-                                        key={link.href}
-                                    >
+                                    <p key={link.href}>
                                         <a href={link.href}>{link.label}</a>
                                     </p>
                                 ))}
                             </section>
                         ))}
                         <p className={styles.legalContact}>
-                            {copy.contact}:{" "}
-                            <a href="mailto:info@pyracast.app">
-                                info@pyracast.app
-                            </a>
+                            {copy.contact}: <ContactEmail />
                         </p>
                     </div>
                 </div>

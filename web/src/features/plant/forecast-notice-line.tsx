@@ -1,5 +1,5 @@
 import { contactEmail } from "@/lib/public-metadata";
-import { ContactText } from "./contact-text";
+import { ContactText } from "@/ui/contact-email";
 import type { ForecastReason } from "./forecast-notice";
 
 export function ForecastNoticeLine({

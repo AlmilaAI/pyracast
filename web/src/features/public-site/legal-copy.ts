@@ -1,5 +1,6 @@
 import en from "./legal-copy.en.json";
 import tr from "./legal-copy.tr.json";
+import { contactEmail } from "@/lib/public-metadata";
 
 type Language = "en" | "tr";
 type LegalKind = "privacy" | "terms";
@@ -31,7 +32,7 @@ const operatorDetails = {
     name: "HARUN ERKURT",
     address: { en: "Istanbul", tr: "İstanbul" },
     country: "Türkiye",
-    email: "info@pyracast.app",
+    email: contactEmail,
 };
 
 const documents: Record<
