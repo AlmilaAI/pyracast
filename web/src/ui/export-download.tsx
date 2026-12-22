@@ -55,10 +55,10 @@ export function ExportDownload({
     if (!useWorkspaceCapabilities().download) return null;
 
     async function download() {
-        const file = build();
-        const sheet = readable(file, texts);
         setState("preparing");
         try {
+            const file = build();
+            const sheet = readable(file, texts);
             const { workbookBlob } = await import("@/lib/workbook");
             saveFile(await workbookBlob(sheet), file.filename);
             setState("idle");
