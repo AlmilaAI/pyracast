@@ -42,16 +42,17 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
         assert selection.issue.payloads is not None
         normal = selection.issue.payloads["60"]
         day = datetime.combine(expected.target_date, datetime.min.time())
-        starts = [i for i, cell in enumerate(sheet["A"], 1) if cell.value == day]
-        summary, block = starts
+        summary, block, *_midnight = (
+            i for i, cell in enumerate(sheet["A"], 1) if cell.value == day
+        )
         assert sheet.cell(summary, 3).value == normal["daylight"]["energy_mwh"]
-        rows = normal["intervals"][9:11]
-        assert [sheet.cell(block + i, 3).value for i in (2, 3)] == [r["energy_mwh"] for r in rows]
+        rows = normal["intervals"] if expected == tomorrow else normal["intervals"][9:11]
         for offset, row in enumerate(rows, 2):
             for column, key in ((1, "start"), (2, "end")):
                 local = datetime.fromisoformat(row[key]).astimezone(zone).replace(tzinfo=None)
                 assert sheet.cell(block + offset, column).value == local
-        assert not isinstance(sheet.cell(block + 4, 2).value, datetime)
+            assert sheet.cell(block + offset, 3).value == row["energy_mwh"]
+        assert not isinstance(sheet.cell(block + 2 + len(rows), 2).value, datetime)
 
     second_slot = SLOT + timedelta(minutes=7)
     monkeypatch.setattr(timezone, "now", lambda: second_slot - timedelta(seconds=1))
@@ -87,13 +88,13 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     sheet = attached_sheet(build_message(second))
     assert sheet["C7"].value == 0
     assert sheet["D7"].value == 184
-    block = max(
+    midnight = max(
         index
         for index, cell in enumerate(sheet["A"], 1)
         if cell.value == datetime.combine(TOMORROW, datetime.min.time())
     )
-    assert [sheet.cell(block + offset, 3).value for offset in (2, 3)] == [0, 0]
-    assert [sheet.cell(block + offset, 4).value for offset in (2, 3)] == [92, 92]
+    assert [sheet.cell(midnight + hour, 3).value for hour in (9, 10)] == [0, 0]
+    assert [sheet.cell(midnight + hour, 4).value for hour in (9, 10)] == [92, 92]
 
 
 @pytest.mark.parametrize("own_issue", [True, False])
