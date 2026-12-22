@@ -1,5 +1,4 @@
 import { reasonFor } from "./support/workspace";
-import { readFile } from "node:fs/promises";
 import type { components } from "../src/lib/schema";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
@@ -16,6 +15,7 @@ import {
     sessionIdentity,
     tenantRow,
 } from "./support/workspace";
+import { downloadedRecords } from "./support/workbook";
 
 type Schemas = components["schemas"];
 type Row = Schemas["CapacityRowOutput"];
@@ -1294,16 +1294,17 @@ test("the technical details download contains the current capacities and the dec
     await page.goto(settings);
     const download = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download technical details (CSV)" })
+        .getByRole("button", { name: "Download technical details (Excel)" })
         .click();
-    const [header, record] = (
-        await readFile(await (await download).path(), "utf8")
-    ).split("\r\n");
-    expect(header).toContain('"Production start date"');
-    expect(header).toContain('"EIC code"');
-    expect(header).not.toMatch(/tilt|azimuth/i);
-    expect(record).toContain("130.48,4,100");
-    expect(record).toContain('"2025-10-01","48W0000000001234"');
+    const [record] = await downloadedRecords(await download);
+    expect(Object.keys(record!).join(" ")).not.toMatch(/tilt|azimuth/i);
+    expect(record).toMatchObject({
+        "Panel capacity (MWp)": 130.48,
+        "Inverter capacity (MW AC)": 4,
+        "Grid export limit (MW)": 100,
+        "Production start date": "2025-10-01 00:00",
+        "EIC code": "48W0000000001234",
+    });
 });
 
 test("the outage panel ceiling follows the capacity in force on the plant-local first day", async ({

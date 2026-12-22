@@ -25,7 +25,7 @@ export function MoveToRecycleBin({
     onDeleted: () => void;
 }) {
     const t = useTranslations("RecycleBin");
-    const column = useTranslations("CsvFile.columns");
+    const column = useTranslations("ExportFile.columns");
     const headingId = useId();
     const descId = useId();
     const errorMessage = useErrorMessage();

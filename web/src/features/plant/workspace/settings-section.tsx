@@ -28,7 +28,7 @@ import {
 import { decimalValue } from "@/features/portfolio/capacity-value-fields";
 import { MoveToRecycleBin } from "@/features/trash/move-to-recycle-bin";
 import { ViewNav } from "@/ui/action";
-import { CsvDownload } from "@/ui/csv-download";
+import { ExportDownload } from "@/ui/export-download";
 import { ActionForm, Field, Select, formText } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { sameDisplayUnits, usePlantUnits } from "@/ui/plant-units";
@@ -85,7 +85,7 @@ export function SettingsSection({
     onDeleted: () => Promise<void>;
 }) {
     const t = useTranslations("PlantWorkspace");
-    const csvFile = useTranslations("CsvFile");
+    const exportFile = useTranslations("ExportFile");
     const { manage: canManage, write: canWrite } = useWorkspaceCapabilities();
     const editable = canManage && !region.edit_blocked_reason;
     const intervalEditable = canWrite && !region.edit_blocked_reason;
@@ -145,8 +145,8 @@ export function SettingsSection({
                                 canEnterInverterCapacity={canWrite}
                             />
                         )}
-                        <CsvDownload
-                            label={t("downloadPlantCSV")}
+                        <ExportDownload
+                            label={t("downloadPlant")}
                             build={() =>
                                 plantExport(
                                     {
@@ -157,7 +157,7 @@ export function SettingsSection({
                                     region,
                                     plant.parameters,
                                     plant.capacity,
-                                    csvFile("files.technical_details"),
+                                    exportFile("files.technical_details"),
                                 )
                             }
                         />

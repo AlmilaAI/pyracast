@@ -273,7 +273,7 @@
         "working": "Working…",
         "changedField": "{field}: {before} → {after}"
     },
-    "CsvFile": {
+    "ExportFile": {
         "columns": {
             "plant": "Plant",
             "start": "Start",
@@ -309,13 +309,7 @@
             "mounting": "Mounting",
             "production_start": "Production start date",
             "eic": "EIC code",
-            "workspace": "Workspace",
-            "power_limit_mw": "Power limit ({unit})",
-            "limit_basis": "Limit basis",
-            "history_from": "History from",
-            "history_through": "History through",
-            "measured_history_days": "Measured history days",
-            "settings_assumed": "Settings assumed"
+            "workspace": "Workspace"
         },
         "words": {
             "mixed": "Different statuses",
@@ -328,11 +322,7 @@
             "tracking": "Single-axis tracking",
             "dual_axis": "Dual-axis tracking",
             "other": "Other",
-            "multiple_arrays": "Multiple arrays",
-            "export_limit": "Grid export limit",
-            "inverter_capacity": "Inverter capacity",
-            "yes": "Yes",
-            "no": "No"
+            "multiple_arrays": "Multiple arrays"
         },
         "files": {
             "outages": "outages",

@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises";
-import Papa from "papaparse";
 import { expect, test, type Page } from "./support/test";
 import {
     answer,
@@ -11,6 +9,7 @@ import {
     sessionIdentity,
     tenantRow,
 } from "./support/workspace";
+import { downloadedRecords } from "./support/workbook";
 
 const HOUR_MS = 3_600_000;
 const QUARTER_MS = 15 * 60_000;
@@ -602,7 +601,7 @@ for (const direction of [
             initialHeading,
         );
         await expect(
-            page.getByRole("button", { name: "Download CSV", exact: true }),
+            page.getByRole("button", { name: "Download Excel", exact: true }),
         ).toBeVisible();
 
         // 2. Switch interval in Settings and wait for Saved.
@@ -621,7 +620,7 @@ for (const direction of [
         await panel.getByRole("button", { name: "Save", exact: true }).click();
         await expect(panel.locator(".form-status")).toHaveText("Saved.");
 
-        // 3. Return to Forecast while replacement read is delayed -> old data and Download CSV must NOT appear.
+        // 3. Return to Forecast while replacement read is delayed -> old data and Download Excel must NOT appear.
         replacementMode = "delay";
         await page
             .getByRole("button", { name: "Forecast", exact: true })
@@ -632,10 +631,10 @@ for (const direction of [
         ).toBeVisible();
         await expect(page.locator(".interval-section")).toHaveCount(0);
         await expect(
-            page.getByRole("button", { name: "Download CSV", exact: true }),
+            page.getByRole("button", { name: "Download Excel", exact: true }),
         ).toHaveCount(0);
 
-        // 4. Fail the delayed replacement read -> error is shown, STILL no old figures and no Download CSV.
+        // 4. Fail the delayed replacement read -> error is shown, STILL no old figures and no Download Excel.
         replacementMode = "fail";
         releaseDelayed!();
         const failure = page
@@ -645,10 +644,10 @@ for (const direction of [
         await expect(failure).toBeVisible();
         await expect(page.locator(".interval-section")).toHaveCount(0);
         await expect(
-            page.getByRole("button", { name: "Download CSV", exact: true }),
+            page.getByRole("button", { name: "Download Excel", exact: true }),
         ).toHaveCount(0);
 
-        // 5. Retry succeeds -> replacement interval renders and CSV downloads the new interval's rows.
+        // 5. Retry succeeds -> replacement interval renders and the file holds the new interval's rows.
         replacementMode = "ok";
         await failure
             .getByRole("button", { name: "Try again", exact: true })
@@ -660,13 +659,10 @@ for (const direction of [
         );
         const download = page.waitForEvent("download");
         await page
-            .getByRole("button", { name: "Download CSV", exact: true })
+            .getByRole("button", { name: "Download Excel", exact: true })
             .click();
-        const parsed = Papa.parse<Record<string, string>>(
-            await readFile(await (await download).path(), "utf8"),
-            { header: true, skipEmptyLines: true },
-        );
-        expect(parsed.data).toHaveLength(direction.to === 15 ? 96 : 24);
+        const parsed = await downloadedRecords(await download);
+        expect(parsed).toHaveLength(direction.to === 15 ? 96 : 24);
         expect(
             forecastQueries.every((q) => q.get("resolution_minutes") === null),
         ).toBe(true);

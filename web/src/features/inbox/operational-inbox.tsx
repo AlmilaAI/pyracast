@@ -980,7 +980,7 @@ function QuarterProductionReview({
     timezone: string;
 }) {
     const t = useTranslations("ChangeRequests");
-    const words = useTranslations("CsvFile.words");
+    const words = useTranslations("ExportFile.words");
     const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
@@ -1567,7 +1567,7 @@ function ReadingValue({
     units: DisplayUnits;
 }) {
     const t = useTranslations("ChangeRequests");
-    const words = useTranslations("CsvFile.words");
+    const words = useTranslations("ExportFile.words");
     const format = useFormat();
     const label = useLabel();
     return value ? (
