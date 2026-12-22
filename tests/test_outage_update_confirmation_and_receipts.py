@@ -8,7 +8,7 @@ from django.test import Client
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.errors import ErrorCode
-from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
 from pyracast.irradiance import local_day_bounds
 from tests.support.domain import make_system
 from tests.support.series_reads import SeriesReads, local_day
@@ -438,3 +438,69 @@ def test_confirmation_and_authorization_matrix_across_roles_support_foreign_stal
         resp = foreign_client.post(url, body, content_type="application/json")
         assert resp.status_code in (403, 404), (url, resp.status_code, resp.content)
         assert "changed_days" not in resp.json()
+
+
+def test_several_periods_and_a_candidate_are_confirmed_by_their_whole_effect(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    zone = read.system.region.timezone
+    for offset in range(-40, 0):
+        start = local_day_bounds(local_day(offset), zone)[0]
+        read.issue(offset, issued_at=start - timedelta(hours=15), power_mw=40)
+
+    def start_of(offset: int) -> str:
+        return local_day_bounds(local_day(offset), zone)[0].isoformat()
+
+    def send(path: str, body: dict[str, object]) -> tuple[int, dict[str, object]]:
+        answer = read.client.post(read.path(path), body, content_type="application/json")
+        return answer.status_code, answer.json()
+
+    stop = {"kind": "grid", "title": "Grid", "effect": "plant_stopped"}
+    halves: dict[str, object] = {
+        **stop,
+        "starts_at": start_of(-40),
+        "ends_at": start_of(-20),
+        "further_periods": [{"starts_at": start_of(-20), "ends_at": start_of(0)}],
+    }
+    status, refused = send("outages", halves)
+    assert (status, refused["code"], refused["changed_days"]) == (
+        409,
+        ErrorCode.OUTAGE_UPDATE_CONFIRMATION_REQUIRED,
+        40,
+    )
+    assert not PlantIncident.objects.exists()
+
+    first, last = (
+        local_day_bounds(local_day(-40), zone)[0],
+        local_day_bounds(local_day(-1), zone)[1],
+    )
+    candidate = OutageCandidate.objects.create(
+        plant=read.plant,
+        kind="full_stop",
+        status="recovered",
+        priority="red",
+        starts_at=first,
+        ends_at=last,
+        observed_through=last,
+        actual_mwh=0,
+        expected_mwh=100,
+        severity=1,
+        evidence={},
+        evidence_start=first,
+        evidence_end=last,
+        tracked_from=first,
+        tracked_through=last,
+        tracked_support=[[first.isoformat(), last.isoformat()]],
+        algorithm_version="stops-1",
+        evaluated_at=last,
+    )
+    OutageCandidateEvidence.objects.create(
+        candidate=candidate, revision=1, support=candidate.tracked_support
+    )
+    whole = {**stop, "starts_at": start_of(-40), "ends_at": start_of(0), "expected_revision": 1}
+    path = f"outage-candidates/{candidate.pk}/confirm"
+    status, refused = send(path, whole)
+    assert (status, refused["changed_days"]) == (409, 40)
+    status, confirmed = send(path, {**whole, "confirm_large_update": True})
+    assert (status, confirmed["review_status"]) == (200, "confirmed")

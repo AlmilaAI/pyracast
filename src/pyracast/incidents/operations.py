@@ -471,7 +471,8 @@ def prepare_incident(
     return row
 
 
-type ImpactCheck = Callable[[Plant, PlantIncident], None]
+# Receives every record of one write before the first of them is stored.
+type ImpactCheck = Callable[[Plant, Sequence[PlantIncident]], None]
 
 
 def save_incident(
@@ -498,25 +499,34 @@ def save_incident(
             stated_at=stated_at,
         )
         if check_impact is not None:
-            check_impact(plant, row)
+            check_impact(plant, (row,))
         return _write(plant, row, actor)
 
 
 def _create(
     actor: User,
     plant: Plant,
-    key: UUID | None,
-    values: dict[str, Any],
+    asked: Sequence[tuple[UUID | None, dict[str, Any]]],
     check_impact: ImpactCheck | None,
-) -> PlantIncident:
-    previous = _replay(actor, plant, key, values)
-    if previous is not None:
-        return previous
-    row = prepare_incident(actor, plant, values=values)
-    row.idempotency_key = key
+) -> list[PlantIncident]:
+    previous = [_replay(actor, plant, key, values) for key, values in asked]
+    recorded = [row for row in previous if row is not None]
+    if len(recorded) == len(asked):
+        return recorded
+    rows = []
+    for key, values in asked:
+        row = prepare_incident(actor, plant, values=values)
+        row.idempotency_key = key
+        rows.append(row)
     if check_impact is not None:
-        check_impact(plant, row)
-    return _write(plant, row, actor)
+        check_impact(plant, rows)
+    for index, row in enumerate(rows):
+        if index:
+            # The rows before this one were not stored when it was prepared.
+            _refuse_overlap(plant, row)
+            _check_partial(plant, row)
+        _write(plant, row, actor)
+    return rows
 
 
 def create_incident(
@@ -532,7 +542,8 @@ def create_incident(
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = lock_incident_plant(tenant_id, region_id, plant_id)
-        return _create(actor, plant, idempotency_key, values, check_impact)
+        [row] = _create(actor, plant, [(idempotency_key, values)], check_impact)
+        return row
 
 
 def create_incidents(
@@ -556,16 +567,11 @@ def create_incidents(
         ).count()
         if recorded not in (0, len(periods)):
             raise ConflictError(ErrorCode.IDEMPOTENCY_KEY_REUSED)
-        return [
-            _create(
-                actor,
-                plant,
-                key,
-                {**values, "starts_at": starts_at, "ends_at": ends_at},
-                check_impact,
-            )
+        asked = [
+            (key, {**values, "starts_at": starts_at, "ends_at": ends_at})
             for key, (starts_at, ends_at) in zip(keys, periods, strict=False)
         ]
+        return _create(actor, plant, asked, check_impact)
 
 
 def _period_key(key: UUID | None, index: int) -> UUID | None:
@@ -637,7 +643,7 @@ def finish_incident(
             cancel=cancel,
         )
         if check_impact is not None:
-            check_impact(plant, row)
+            check_impact(plant, (row,))
         return _write(plant, row, actor)
 
 
