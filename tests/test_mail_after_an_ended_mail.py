@@ -49,6 +49,7 @@ from tests.support.method_issues import LIVE_SLOT
 from tests.support.notification_transmission import OpeningBackend, replying
 from tests.support.notifications import SLOT
 from tests.support.outbox import deliver_mail
+from tests.support.replay_mail import seed_replay_mail_plant
 from tests.support.updated_forecast_mail import (
     CHANGE,
     DUE,
@@ -57,11 +58,11 @@ from tests.support.updated_forecast_mail import (
     SALE,
     SECOND,
     Morning,
+    lowered_version,
+    on_record_days,
 )
 from tests.support.updated_forecast_mail import morning as morning
-from tests.test_regular_mail_updates import _seed_replay_mail_plant
-from tests.test_updated_forecast_mail import _on_record_days, _version
-from tests.test_zero_price_hours import LUNCH_PAID, at, plan_stop, publish_forecast, publish_prices
+from tests.support.zero_price import LUNCH_PAID, at, plan_stop, publish_forecast, publish_prices
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -346,14 +347,14 @@ def test_an_update_that_ended_unsent_gives_way_only_to_a_newer_change(
 
 
 def _skipped_as_provisional(m: Morning) -> MethodIssue:
-    row = _on_record_days(m.publish(SLOT - HOUR), 13)
+    row = on_record_days(m.publish(SLOT - HOUR), 13)
     assert day(m, "09:30", "09:45") == []
     assert rows() == [("", "skipped", "provisional_forecast")]
     return row
 
 
 def _settle(row: MethodIssue, moment: datetime) -> None:
-    stored_again(_version(row, moment), diagnostics={"method": {"record_days": 14}})
+    stored_again(lowered_version(row, moment), diagnostics={"method": {"record_days": 14}})
 
 
 def test_a_forecast_that_settles_after_the_skipped_mail_is_mailed_once(morning: Morning) -> None:
@@ -400,7 +401,7 @@ def test_a_skipped_mail_stays_skipped(morning: Morning, reason: str) -> None:
 def test_a_wrong_stop_withdrawn_the_same_day_brings_the_mail(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="provisional")
+    rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="provisional")
     today, _ = local_day_bounds(LIVE_SLOT.date(), "Europe/Istanbul")
     wrong = rp.outage(today - 3 * DAY, today - 2 * DAY, recorded_at=LIVE_SLOT + 5 * MINUTE)
     monkeypatch.setattr(method_issue, "open_blend_v5", short_record_method([], 13))
@@ -430,12 +431,12 @@ def test_a_wrong_stop_withdrawn_the_same_day_brings_the_mail(
 def test_a_late_morning_forecast_that_is_settled_is_mailed(morning: Morning) -> None:
     """Yesterday's forecast for tomorrow stood on 13 counted days, this morning's stands on 14."""
     m = morning
-    _on_record_days(issue(m.facts, TOMORROW, SLOT - DAY - HOUR, 50), 13)
+    on_record_days(issue(m.facts, TOMORROW, SLOT - DAY - HOUR, 50), 13)
     MethodSlotJob.objects.update(
         status=SlotStatus.RETRY, available_at=SLOT - HOUR, finished_at=None
     )
     assert day(m, "09:30", "09:50") == []
-    _on_record_days(m.publish(at("09:50")), 14)
+    on_record_days(m.publish(at("09:50")), 14)
     MethodSlotJob.objects.update(status=SlotStatus.SUCCEEDED, finished_at=at("09:50"))
 
     assert day(m, "09:51", "15:29") == ["09:51"]

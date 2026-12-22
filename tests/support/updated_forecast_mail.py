@@ -17,8 +17,10 @@ from pyracast.notifications.operations import AddressChoice
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import Row, Values
 from pyracast.plants.models import (
+    IssueVersionReason,
     LicenceKind,
     MethodIssue,
+    MethodIssueVersion,
     PlantMethodFacts,
     SellerKind,
 )
@@ -247,3 +249,34 @@ def mail_plant(monkeypatch: pytest.MonkeyPatch, *, small: bool = False, label: s
 @pytest.fixture
 def morning(monkeypatch: pytest.MonkeyPatch) -> Morning:
     return mail_plant(monkeypatch)
+
+
+def lowered_version(row: MethodIssue, at: datetime, number: int = 1) -> MethodIssueVersion:
+    assert row.payloads
+    payloads = deepcopy(row.payloads)
+    for payload in payloads.values():
+        payload["daylight"]["energy_mwh"] *= 0.9**number
+        payload["energy_mwh"] *= 0.9**number
+        for item in payload["intervals"]:
+            item["energy_mwh"] *= 0.9**number
+    return MethodIssueVersion.objects.create(
+        issue=row,
+        plant_id=row.plant_id,
+        capacity=row.capacity,
+        version_number=number,
+        call_fingerprint=f"{number:064x}",
+        day_fingerprint=f"{number + 100:064x}",
+        incident_revision_ids=[],
+        reason=IssueVersionReason.CAPACITY_RECORD,
+        calculated_at=at - SECOND,
+        committed_at=at,
+        inputs=row.inputs,
+        diagnostics=row.diagnostics,
+        payloads=payloads,
+        steps=row.steps,
+        stages=row.stages,
+    )
+
+
+def on_record_days(row: MethodIssue, days: int) -> MethodIssue:
+    return stored_again(row, version="open-blend-v5", diagnostics={"method": {"record_days": days}})

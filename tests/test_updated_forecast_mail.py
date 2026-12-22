@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime, time
 from html import unescape
@@ -51,8 +50,6 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import (
     ForecastUpdateState,
-    IssueVersionReason,
-    MethodIssue,
     MethodIssueOrigin,
     MethodIssueVersion,
     Plant,
@@ -94,8 +91,10 @@ from tests.support.updated_forecast_mail import (
     SECOND,
     YESTERDAY,
     Morning,
+    lowered_version,
     mail_plant,
     mail_schedule,
+    on_record_days,
 )
 from tests.support.updated_forecast_mail import morning as morning
 
@@ -116,33 +115,6 @@ def transport(morning: Morning) -> Iterator[Morning]:
             yield morning
     finally:
         OpeningBackend.action, OpeningBackend.reply, OpeningBackend.sent = None, None, []
-
-
-def _version(row: MethodIssue, at: datetime, number: int = 1) -> MethodIssueVersion:
-    assert row.payloads
-    payloads = deepcopy(row.payloads)
-    for payload in payloads.values():
-        payload["daylight"]["energy_mwh"] *= 0.9**number
-        payload["energy_mwh"] *= 0.9**number
-        for item in payload["intervals"]:
-            item["energy_mwh"] *= 0.9**number
-    return MethodIssueVersion.objects.create(
-        issue=row,
-        plant_id=row.plant_id,
-        capacity=row.capacity,
-        version_number=number,
-        call_fingerprint=f"{number:064x}",
-        day_fingerprint=f"{number + 100:064x}",
-        incident_revision_ids=[],
-        reason=IssueVersionReason.CAPACITY_RECORD,
-        calculated_at=at - SECOND,
-        committed_at=at,
-        inputs=row.inputs,
-        diagnostics=row.diagnostics,
-        payloads=payloads,
-        steps=row.steps,
-        stages=row.stages,
-    )
 
 
 def _no_change(morning: Morning, at: datetime) -> None:
@@ -190,21 +162,17 @@ def test_the_hidden_midday_forecast_never_sends_an_update(
     assert morning.update(hidden, "plan").source_changed_at == hidden
 
 
-def _on_record_days(row: MethodIssue, days: int) -> MethodIssue:
-    return stored_again(row, version="open-blend-v5", diagnostics={"method": {"record_days": days}})
-
-
 def test_a_forecast_that_turns_provisional_sends_no_second_email(morning: Morning) -> None:
-    row = _on_record_days(morning.publish(SLOT - HOUR), 14)
+    row = on_record_days(morning.publish(SLOT - HOUR), 14)
     first = morning.sent()
     assert first.method_issue_id == row.pk
 
-    stored_again(_version(row, CHANGE), diagnostics={"method": {"record_days": 13}})
+    stored_again(lowered_version(row, CHANGE), diagnostics={"method": {"record_days": 13}})
     _no_change(morning, CHANGE)
-    _on_record_days(morning.publish(NOON, 20), 13)
+    on_record_days(morning.publish(NOON, 20), 13)
     _no_change(morning, NOON)
 
-    _on_record_days(morning.publish(NOON + HOUR, 20), 14)
+    on_record_days(morning.publish(NOON + HOUR, 20), 14)
     assert morning.update(NOON + HOUR, "plan").predecessor_id == first.pk
 
 
@@ -624,7 +592,7 @@ def test_recovery_on_either_side_of_the_marker_and_a_late_confirmation(transport
             row.refresh_from_db()
             assert row.method_issue_id == latest.pk
             assert row.transmit_started_at == at
-            _version(latest, at + SECOND)
+            lowered_version(latest, at + SECOND)
             assert not process_notification(row.pk, at + jobs.LEASE_DURATION + SECOND)
             row.refresh_from_db()
             assert row.status == "uncertain"
@@ -1008,11 +976,11 @@ def test_production_is_read_outside_locks_and_a_second_change_defers_the_marker(
     def latest(*args: Any, **kwargs: Any) -> date:
         calls.append(connection.in_atomic_block)
         if len(calls) == 2:
-            _version(old, SLOT, 2)
+            lowered_version(old, SLOT, 2)
         return TOMORROW - 5 * DAY
 
     m.patch.setattr(issue_basis, "latest_usable_production_day", latest)
-    OpeningBackend.action = lambda: _version(old, SLOT)
+    OpeningBackend.action = lambda: lowered_version(old, SLOT)
     assert not process_notification(row.pk, SLOT)
     row.refresh_from_db()
     assert calls == [False, False]
