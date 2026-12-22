@@ -1,51 +1,64 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { authRequest } from "@/lib/auth-api";
+import { authUrl } from "@/lib/auth-api";
 import { routes } from "@/lib/routes";
 import { useSessionState } from "@/lib/session-client";
 import { rememberProviderReturn } from "./provider-return";
 
-export type SocialProvider = "google" | "microsoft";
-export function useSocialProviders(provided?: SocialProvider[]) {
-    const [providers, setProviders] = useState<SocialProvider[]>([]);
-    useEffect(() => {
-        if (provided) return;
-        let active = true;
-        authRequest<{ socialaccount?: { providers?: { id: string }[] } }>(
-            "config",
-            "GET",
-        )
-            .then((result) => {
-                if (active)
-                    setProviders(
-                        (result.data?.socialaccount?.providers ?? [])
-                            .map((p) => p.id)
-                            .filter(
-                                (id): id is SocialProvider =>
-                                    id === "google" || id === "microsoft",
-                            ),
-                    );
-            })
-            .catch(() => {});
-        return () => {
-            active = false;
-        };
-    }, [provided]);
-    return provided ?? providers;
+type SocialProvider = "google" | "microsoft";
+type SignInOptions = {
+    data?: { socialaccount?: { providers?: { id: string }[] } };
+};
+const READ_TIMEOUT_MS = 10_000;
+
+// Read beside the queue of session requests, so a slow answer never holds a sign-in back. Without
+// cookies: a late answer would otherwise restore the CSRF cookie the sign-in replaced.
+async function readSocialProviders(signal: AbortSignal) {
+    const response = await fetch(authUrl("config"), {
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
+    });
+    if (!response.ok)
+        throw new Error(`Sign-in options answered ${response.status}.`);
+    const { data } = (await response.json()) as SignInOptions;
+    return (data?.socialaccount?.providers ?? [])
+        .map(({ id }) => id)
+        .filter(
+            (id): id is SocialProvider => id === "google" || id === "microsoft",
+        );
+}
+
+export function useSocialProviders() {
+    const { data, failureCount } = useQuery({
+        queryKey: ["socialProviders"],
+        queryFn: ({ signal }) => readSocialProviders(signal),
+        retry: true,
+        staleTime: Infinity,
+    });
+    return { providers: data ?? [], unread: !data && failureCount > 0 };
+}
+
+export function ProvidersUnread() {
+    const t = useTranslations("SocialAuth");
+    return (
+        <p className="muted" role="status">
+            {t("providersUnread")}
+        </p>
+    );
 }
 
 export function SocialProviderButtons({
     process = "login",
-    enabledProviders,
 }: {
     process?: "login" | "signup" | "connect";
-    enabledProviders?: SocialProvider[];
 }) {
     const t = useTranslations("SocialAuth");
     const csrfToken = useSessionState().session?.csrf_token ?? "";
-    const providers = useSocialProviders(enabledProviders);
+    const { providers, unread } = useSocialProviders();
     const flow = process === "connect" ? "connect" : "login";
     const label = (
         { login: "continue", signup: "signUp", connect: "connect" } as const
@@ -56,6 +69,7 @@ export function SocialProviderButtons({
         flow === "login" && typeof window !== "undefined"
             ? new URLSearchParams(window.location.search).get("next")
             : null;
+    if (unread) return <ProvidersUnread />;
     if (!providers.length) return null;
     return (
         <div className="social-providers">

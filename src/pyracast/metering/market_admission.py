@@ -296,13 +296,6 @@ def _reserve_account(
     return choice.kind, choice.work_id
 
 
-def reserve_ids(
-    kind: str, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
-) -> list[int]:
-    selection = reserve(now, kind, extra_live_due=extra_live_due)
-    return [selection[1]] if selection else []
-
-
 def may_claim(
     kind: str,
     work_id: int,

@@ -16,6 +16,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.retention import purge_closed_invitations
 from pyracast.background.failures import ItemsFailedError
+from pyracast.forecasts.models import DispatcherStatus
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
     DeliveryRecipient,
@@ -91,6 +92,33 @@ def test_the_retention_phase_runs_every_sweep_with_its_cutoff_and_batch_despite_
     assert [line for line in swept if line.startswith("retention_swept")] == [
         "retention_swept rows=busy count=3"
     ]
+
+
+def test_a_failed_trash_purge_leaves_the_later_retention_steps_running(
+    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    warn = MagicMock()
+    failed_sweep = MagicMock(side_effect=ValueError("private sweep detail"))
+    later_sweep = MagicMock(return_value=0)
+    monkeypatch.setattr(dispatcher, "purge_expired", MagicMock(side_effect=RuntimeError("trash")))
+    monkeypatch.setattr(dispatcher, "warn_before_purge", warn)
+    monkeypatch.setattr(
+        dispatcher,
+        "RETENTION",
+        (
+            Retention("failing", timedelta(0), failed_sweep),
+            Retention("later", timedelta(0), later_sweep),
+        ),
+    )
+
+    assert dispatcher._run_phase("retention", dispatcher._retention) == ["retention"]
+
+    warn.assert_called_once()
+    later_sweep.assert_called_once()
+    assert DispatcherStatus.objects.get(phase="retention").last_error == "RuntimeError"
+    assert "retention_step_failed step=trash error_type=RuntimeError" in pyracast_logs.text
+    assert "retention_step_failed step=failing error_type=ValueError" in pyracast_logs.text
+    assert "private sweep detail" not in pyracast_logs.text
 
 
 def test_closed_invitations_leave_oldest_first_in_bounded_runs_once_their_period_ends() -> None:

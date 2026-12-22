@@ -17,7 +17,6 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_runtime import (
     claim_official_schedule,
-    reserve_official_schedule_jobs,
 )
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.plants.approval import decide_review
@@ -27,6 +26,7 @@ from tests.support.domain import NOW
 from tests.support.job_states import supersede_official_schedule_job
 from tests.support.metering import connect
 from tests.support.official_schedule import stored_snapshot
+from tests.support.official_schedule_dispatch import reserve_official_schedule_jobs
 from tests.support.official_schedule_jobs import MIDNIGHT
 from tests.support.plant_operations import make_plant
 

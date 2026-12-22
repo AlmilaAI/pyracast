@@ -12,6 +12,7 @@ import {
 import { addressWithout, appQuery, callbackParams } from "@/lib/routes";
 import { Tag } from "@/ui/ui";
 import {
+    ProvidersUnread,
     SocialProviderButtons,
     useSocialProviders,
 } from "@/features/auth/social-provider-buttons";
@@ -33,7 +34,7 @@ export function LinkedAccounts({
     hasPassword: boolean;
 }) {
     const t = useTranslations("SocialAuth");
-    const providers = useSocialProviders();
+    const { providers, unread } = useSocialProviders();
     const security = useTranslations("Security");
     const [accounts, setAccounts] = useState<ProviderAccount[]>();
     const [version, setVersion] = useState(0);
@@ -159,6 +160,7 @@ export function LinkedAccounts({
         accounts &&
         !accounts.length &&
         !providers.length &&
+        !unread &&
         !notice &&
         !error &&
         !callbackError &&
@@ -233,11 +235,9 @@ export function LinkedAccounts({
                 email={email}
                 onError={(message) => setError(message)}
             />
+            {unread && !canConnect && <ProvidersUnread />}
             {canConnect ? (
-                <SocialProviderButtons
-                    process="connect"
-                    enabledProviders={providers}
-                />
+                <SocialProviderButtons process="connect" />
             ) : (
                 !stepUp.pending &&
                 providers.length > 0 && (

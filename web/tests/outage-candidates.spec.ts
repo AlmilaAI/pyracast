@@ -2176,3 +2176,100 @@ for (const language of ["en", "tr"] as const) {
         await expect(notice).toHaveCount(0);
     });
 }
+
+for (const [language, words] of [
+    [
+        "en",
+        {
+            title: "The plant produced nothing",
+            running: "The plant was running",
+            effect: "The forecast ignores these zero readings until production is measured again.",
+            save: "Save answer",
+            answered: "Answer: the plant was running.",
+            takeBack: "Take back the answer",
+        },
+    ],
+    [
+        "tr",
+        {
+            title: "Santral üretim yapmadı",
+            running: "Santral çalışıyordu",
+            effect: "Üretim yeniden ölçülene kadar tahmin bu sıfır değerleri dikkate almaz.",
+            save: "Yanıtı kaydet",
+            answered: "Yanıt: Santral çalışıyordu.",
+            takeBack: "Yanıtı geri al",
+        },
+    ],
+] as const) {
+    test(`an administrator says that the plant was running and takes it back in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await signIn(page, { language });
+        await page.clock.setFixedTime(now);
+        await serveOutages(page, []);
+        let current = stopped;
+        await serveCandidates(page, () => candidatePage([current]));
+        const revisions: number[] = [];
+        for (const [action, review_status] of [
+            ["reject", "rejected"],
+            ["take-back", "pending"],
+        ] as const)
+            await page.route(
+                `**/plants/21/outage-candidates/3/${action}/`,
+                (route) => {
+                    const sent = route
+                        .request()
+                        .postDataJSON() as Schemas["RevisionInput"];
+                    revisions.push(sent.expected_revision);
+                    current = {
+                        ...stopped,
+                        revision: current.revision + 1,
+                        review_status,
+                        reviewed_at:
+                            review_status === "rejected"
+                                ? now.toISOString()
+                                : null,
+                    };
+                    return route.fulfill({
+                        json: answer("OutageCandidate", current),
+                    });
+                },
+            );
+        await openPlant(page, language === "en" ? "Outages" : "Kesintiler");
+        const card = article(page, words.title);
+        await card
+            .getByRole("button", { name: words.running, exact: true })
+            .click();
+        await expect(card.getByText(words.effect)).toBeVisible();
+        await card.getByRole("button", { name: words.save }).click();
+        await expect(card.getByText(words.answered)).toBeVisible();
+        expect(await accessibilityViolations(page)).toEqual([]);
+        await card.getByRole("button", { name: words.takeBack }).click();
+        await expect(
+            card.getByRole("button", { name: words.running, exact: true }),
+        ).toBeVisible();
+        expect(revisions).toEqual([1, 2]);
+    });
+}
+
+test("an answer about a stop leaves the list after a week", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    await serveOutages(page, []);
+    await serveCandidates(page, () =>
+        candidatePage([
+            {
+                ...stopped,
+                review_status: "rejected",
+                reviewed_at: "2026-11-02T08:00:00Z",
+            },
+        ]),
+    );
+    await trackReads(page, candidatesPath);
+    await openPlant(page, "Outages");
+    await readsApplied(page, candidatesPath);
+    await expect(article(page, "The plant produced nothing")).toHaveCount(0);
+});

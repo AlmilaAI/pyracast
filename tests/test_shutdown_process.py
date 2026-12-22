@@ -111,8 +111,6 @@ def test_shutdown_finishes_active_work_and_closes_broker(
                 command.dispatch_calibrations = MagicMock()
                 command.dispatch_notifications = MagicMock()
                 command.dispatch_epias = MagicMock(return_value=0)
-                command.dispatch_official_schedule = MagicMock(return_value=0)
-                command.dispatch_official_schedule_discovery = MagicMock(return_value=0)
                 command.RETENTION = ()
                 command.publish_outbound_mail = MagicMock()
                 dispatch.Command().handle(loop=True, poll_seconds=60, stop_file=root / "stop")

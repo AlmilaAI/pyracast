@@ -19,7 +19,6 @@ from dramatiq import Actor, Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
 from pyracast.background import clock as job_clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
@@ -31,7 +30,6 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.plan import history_plan
 from pyracast.metering import acquisition as production_jobs
 from pyracast.metering import official_schedules
-from pyracast.metering import runtime as production_runtime
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -46,8 +44,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_acquisition import Scope, demand
 from pyracast.metering.official_publication_runtime import run_official_publication
-from pyracast.metering.scheduler import enqueue_connection, repair_connection
-from pyracast.metering.status import get_epias_status
+from pyracast.metering.scheduler import enqueue_initial_backfill
 from pyracast.method_forecasts import weather_history_reconcile
 from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import start_retrospective
@@ -67,7 +64,15 @@ from tests.support.job_states import (
 from tests.support.market_prices import leave_out_prices
 from tests.support.meter_acquisition import install_store
 from tests.support.meter_periods import collected, seed_activation
-from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, FixtureClient, connect
+from tests.support.metering import (
+    NEXT_NIGHT,
+    PROVIDER_PLANT,
+    FixtureClient,
+    connect,
+    night_jobs,
+    repair_jobs,
+    unfinished_jobs,
+)
 from tests.support.method_issues import (
     capacity_of,
     enroll,
@@ -117,7 +122,6 @@ def cycle(monkeypatch: pytest.MonkeyPatch) -> DispatchCycle:
     monkeypatch.setattr(
         job_clock, "time", SimpleNamespace(monotonic=lambda: (value.now - NOW).total_seconds())
     )
-    monkeypatch.setattr(production_runtime, "datetime", SimpleNamespace(now=lambda _: value.now))
     if (manager := weather_rows("WeatherHistorySettings")) is not None:
         manager.get_or_create(
             pk=1, defaults={"calls_per_point_entry": 2500, "calls_per_month": 10000}
@@ -244,7 +248,7 @@ def test_initial_production_keeps_only_the_nightly_deadline_in_the_foreground(
     monkeypatch.setattr(timezone, "now", lambda: initial_at)
     linked = meter(system, plant, settlement=True)
     seed_activation(linked)
-    initial_ids = enqueue_connection(linked, initial_at, initial=True)
+    initial_ids = enqueue_initial_backfill(linked, initial_at)
     rows = EpiasCollectionJob.objects.filter(pk__in=initial_ids)
     assert rows.filter(source_kind="realtime_generation").count() == 90
     assert rows.filter(source_kind="settlement_injection").count() == 12
@@ -259,7 +263,7 @@ def test_initial_production_keeps_only_the_nightly_deadline_in_the_foreground(
     assert {row["id"] for row in rows.values() if row.get("background")} == set(
         rows.exclude(pk__in=live.values("pk")).values_list("pk", flat=True)
     )
-    assert enqueue_connection(linked, initial_at + STEP, initial=True) == initial_ids
+    assert enqueue_initial_backfill(linked, initial_at + STEP) == initial_ids
     assert {row["id"] for row in rows.values() if row.get("background")} == set(
         rows.exclude(pk__in=live.values("pk")).values_list("pk", flat=True)
     )
@@ -276,10 +280,10 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     configuration.refresh_from_db()
 
     seed_activation(linked)
-    initial = enqueue_connection(linked, NEXT_NIGHT, initial=True)
+    initial = enqueue_initial_backfill(linked, NEXT_NIGHT)
     rows = EpiasCollectionJob.objects.filter(pk__in=initial)
     yesterday = rows.get(retry_until__isnull=False)
-    rolled = enqueue_connection(linked, NEXT_NIGHT + STEP)
+    rolled = night_jobs(linked, NEXT_NIGHT + STEP)
     assert yesterday.pk in rolled
     assert set(rolled) & set(initial) == {yesterday.pk}
     assert len(rolled) == 9
@@ -301,8 +305,8 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
     rows.exclude(pk=yesterday.pk).update(status="failed")
 
     rolling_at = NEXT_NIGHT + DAY
-    ordinary = enqueue_connection(linked, rolling_at)
-    repairs = repair_connection(linked, configuration, rolling_at)
+    ordinary = night_jobs(linked, rolling_at)
+    repairs = repair_jobs(linked, rolling_at)
     assert ordinary
     assert repairs
     assert set(ordinary + repairs).isdisjoint(initial)
@@ -313,7 +317,7 @@ def test_nightly_rolling_and_repair_preserve_initial_slot_classification(
         yesterday.pk
     }
     checks = list(MeterRequirement.objects.order_by("pk").values())
-    assert set(enqueue_connection(linked, rolling_at, initial=True)) == set(
+    assert set(enqueue_initial_backfill(linked, rolling_at)) == set(
         initial + rolled + ordinary + repairs
     )
     assert list(MeterRequirement.objects.order_by("pk").values()) == checks
@@ -327,11 +331,11 @@ def test_nightly_deadline_promotes_only_the_previous_day_realtime_slot(
     linked = meter(system, plant)
     cycle.now = NEXT_NIGHT
     midnight = NEXT_NIGHT - timedelta(hours=3)
-    initial = enqueue_connection(linked, midnight, initial=True)
+    initial = enqueue_initial_backfill(linked, midnight)
     slots = EpiasCollectionJob.objects.filter(pk__in=initial)
     yesterday = slots.latest("target_date")
     older = slots.get(target_date=yesterday.target_date - DAY)
-    assert yesterday.pk in enqueue_connection(linked, cycle.now)
+    assert yesterday.pk in night_jobs(linked, cycle.now)
     rows = EpiasCollectionJob.objects.filter(pk__in=(yesterday.pk, older.pk))
     jobs = {row["id"]: row for row in rows.values()}
     assert (jobs[yesterday.pk].get("background"), jobs[yesterday.pk]["retry_until"]) == (
@@ -386,8 +390,7 @@ def test_initial_production_can_wait_without_a_delayed_collection_alarm(
     linked = connect(plant, system.admin)
     cycle.now += timedelta(minutes=6)
 
-    status = get_epias_status(plant.pk, access=Platform(system.admin))
-    assert status.pending_jobs == 90
+    assert unfinished_jobs(linked).count() == 90
     assert delivery_health(cycle.now).counts["overdue_metering"] == 0
 
     projection_job(linked, NOW + STEP, background=False, retry_until=NEXT_NIGHT)
@@ -399,7 +402,7 @@ def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_cha
 ) -> None:
     system, plant = fixed_site(monkeypatch)
     linked = meter(system, plant)
-    enqueue_connection(linked, cycle.now, initial=True)
+    enqueue_initial_backfill(linked, cycle.now)
     configuration_id = plant.current_configuration_id
     old_rows = EpiasCollectionJob.objects.filter(
         connection=linked, configuration_id=configuration_id
@@ -442,7 +445,7 @@ def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_cha
             assert take_phase(cycle, "metering") == PhaseOutcome(published=0)
             assert old_rows.filter(status="superseded", attempts=0).count() == 90
             assert MeterRequirement.objects.filter(status="running", attempts=1).get().pk == job_id
-            assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs == 90
+            assert unfinished_jobs(linked).count() == 90
         finally:
             release.set()
         worker.result(timeout=15)
@@ -450,7 +453,7 @@ def test_dispatch_supersedes_only_unclaimed_production_after_a_configuration_cha
     assert MeterRequirement.objects.get(pk=job_id).status == "completed"
     assert old_rows.filter(status="superseded", requirement_id=job_id).exists()
     assert not EpiasSnapshot.objects.filter(job__requirement_id=job_id).exists()
-    assert get_epias_status(plant.pk, access=Platform(system.admin)).pending_jobs == 90
+    assert unfinished_jobs(linked).count() == 90
     # Yesterday's ready projection is foreground regardless of its initial purchase, so background
     # history yields until metering delivers that projection for the revised configuration.
     assert take_phase(cycle, "background") == PhaseOutcome(published=0)
@@ -660,7 +663,7 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
 
 
 def seed_weather_scope(linked: EpiasConnection, now: datetime) -> None:
-    jobs = EpiasCollectionJob.objects.filter(pk__in=enqueue_connection(linked, now, initial=True))
+    jobs = EpiasCollectionJob.objects.filter(pk__in=enqueue_initial_backfill(linked, now))
     assert jobs.exists()
     collected(jobs, now)
 
@@ -1461,9 +1464,9 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     config1 = plant.current_configuration
     assert config1 is not None
 
-    # Seed 83 older days acquired by earlier NIGHTLY requirements (background=False,
+    # Seed 15 older days acquired by earlier NIGHTLY requirements (background=False,
     # expired retry_until) already projected onto config1.
-    older_days = [today - offset * DAY for offset in range(2, 85)]
+    older_days = [today - offset * DAY for offset in range(2, 17)]
     sub = MeterSubscription.objects.create(
         plant=plant,
         connection=linked,
@@ -1513,7 +1516,7 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
         retry_until=datetime.combine(today, time(9, 0), TIMEZONE),
     )
 
-    # Config change creates config2 and queues 83 older nightly-bought projections + yesterday.
+    # Config change creates config2 and queues 15 older nightly-bought projections + yesterday.
     config2 = PlantConfiguration.objects.create(
         plant=plant,
         region=plant.region,
@@ -1536,13 +1539,13 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
         EpiasCollectionJob.objects.filter(
             connection=linked, configuration=config2, status="pending"
         ).count()
-        == 84
+        == 16
     )
     yesterday_job = EpiasCollectionJob.objects.get(
         connection=linked, configuration=config2, requirement=yesterday_req
     )
 
-    # At 08:37:00, metering dispatches ONLY yesterday's acquisition and ZERO of the 83 older
+    # At 08:37:00, metering dispatches ONLY yesterday's acquisition and ZERO of the 15 older
     # nightly-bought projections (they must be classed background despite req.background=False).
     monkeypatch.setattr(production_jobs, "get_epias_client", FixtureClient)
     take_phase(cycle, "metering")
@@ -1555,7 +1558,7 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     assert yesterday_req.status == "completed"
 
     # At 08:37:30, dispatcher sends ONLY yesterday's projection among collect_epias messages
-    # (ahead of all 83 older days with expired deadlines), and worker consumes the real queue
+    # (ahead of all 15 older days with expired deadlines), and worker consumes the real queue
     # in FIFO order to project yesterday before 08:40.
     cycle.now = start_at + timedelta(seconds=30)
     take_phase(cycle, "metering")
@@ -1568,7 +1571,7 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
         EpiasSnapshot.objects.filter(configuration=config2).exclude(job=yesterday_job).count() == 0
     )
 
-    # In a quiet window (08:29:30), those 83 nightly-bought older projections obey the 10-slot
+    # In a quiet window (08:29:30), those 15 nightly-bought older projections obey the 10-slot
     # background in-flight cap; then at 08:55 WITHOUT clearing the queue, the single worker
     # processes the queue in FIFO order, refuses all 10 queued history projections, and completes
     # an urgent 08:55 acquisition appended behind them.

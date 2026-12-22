@@ -25,9 +25,14 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
 - A question is a card under Possible outages; Forecast points to one of the last seven days, an opened day of
   Comparison to one within its hours. Of older stops at most five are open at once, the largest first. The
   question records nothing. Later readings move or withdraw it until a person answers; an answered one stays
-  as asked, and hours after the record may be asked about. A refusal holds until production returns.
-- Whatever its reason or answer, the hours of a proven stop are left out of what
-  [the forecast](../FORECAST_METHOD.md) learns from, once the plant produces again, unless a battery or
-  second source feeds the meter.
+  as asked, and hours after the record may be asked about.
+- The answer `The plant was running` (stored as a refusal) means that the readings are missing or wrong. It
+  holds for the whole run of zeros, over dim and silent days, until production returns: nobody is asked
+  about the run again, and [the forecast](../FORECAST_METHOD.md) learns from none of its zeros. Meanwhile
+  the plant is among the [steps waiting for us](delivery-health-check.md). A recorded outage outweighs it.
+- That answer can be taken back; the card offers it for seven days. Giving it and taking it back both
+  recompute the forecasts and the past days, by the path that an outage record uses.
+- The hours of every other proven stop are left out of what the forecast learns from once the plant
+  produces again, whatever its reason, unless a battery or second source feeds the meter.
 - Detection of partial losses opens no card on hours that this rule asked about or explained.
 - The one regular daily email asks about a plant that stood until yesterday's dusk; an update never does.
