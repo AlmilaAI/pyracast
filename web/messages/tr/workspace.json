@@ -478,6 +478,7 @@
         "addPeriod": "Başka saat ekle",
         "removePeriod": "Kaldır",
         "startLine": "Başlangıç: {time}",
+        "planEndPassed": "Bu bitiş saati geçti. Daha sonraki bir bitiş saati seçin.",
         "plannedFullOutage": "Planlı tam kesinti",
         "cancelPlan": "Planlı kesintiyi iptal et",
         "proposePlanCancel": "İptalini öner"
