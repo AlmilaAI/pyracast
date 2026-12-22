@@ -913,7 +913,7 @@ def test_a_preparation_that_fails_is_that_arms_method_error_and_the_span_continu
     issued_records = RecordedCall.prepare
 
     def counterfactual_refused(
-        call: RecordedCall, *, incident_revision_ids: list[int] | None = None
+        call: RecordedCall, *, incident_revision_ids: list[int] | None = None, **_later: Any
     ) -> Any:
         if incident_revision_ids is not None:
             raise ValueError("The outage records cannot be applied.")

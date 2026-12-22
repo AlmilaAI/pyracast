@@ -167,7 +167,8 @@ def test_as_of_correction_and_revert_preserve_old_measurements(
     assert select_measurements(config, start, end, NOW)[0][0].energy_mwh == 2
     assert select_measurements(config, start, end, NOW + timedelta(minutes=1))[0][0].energy_mwh == 3
     assert select_measurements(config, start, end, NOW + timedelta(minutes=2))[0] == []
-    assert latest_measurement_day(config, end, NOW + timedelta(minutes=2), 1000) is None
+    newest = ProductionObservation.objects.latest("pk").pk
+    assert latest_measurement_day(config, end, NOW + timedelta(minutes=2), newest) is None
 
 
 def _production_api(system: System, plant: Plant) -> tuple[Client, str]:
