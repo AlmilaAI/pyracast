@@ -263,6 +263,19 @@ def test_a_dead_sensor_in_daylight_is_frozen_but_a_dark_night_is_not() -> None:
     assert zone_days[2] > 50
 
 
+def test_a_shaded_dusk_and_dawn_are_not_one_frozen_day() -> None:
+    (found,) = analyse(
+        day_file("Isinim", lambda m: light(m) if 7 <= m.hour < 19 else "0", days=3)
+    ).sensors
+    assert marked(found) == {"": 288}
+
+
+def test_a_stuck_column_is_no_sensor() -> None:
+    result = analyse(day_file("Isinim", lambda _: "0"))
+    assert result.sensors == []
+    assert len(result.rows) == 96
+
+
 def test_a_light_level_that_jumps_is_marked_until_it_has_lasted() -> None:
     start = datetime(2026, 3, 1)
 

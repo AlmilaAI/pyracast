@@ -233,10 +233,12 @@ def _mark_frozen(series: SensorSeries, site: Site) -> None:
         enumerate(series.readings),
         key=lambda pair: (pair[1].value, pair[1].starts_at - pair[0] * step),
     ):
-        lit = [r for _, r in run if _lit(r, series.interval_minutes, site)]
-        if len(lit) * step > _LONGEST_CHANCE_REPEAT[series.column.quantity]:
-            for reading in lit:
-                reading.mark = reading.mark or SensorMark.FROZEN
+        lit = (r for _, r in run if _lit(r, series.interval_minutes, site))
+        for _, same_day in groupby(lit, key=lambda r: site.day(r.starts_at)):
+            held = list(same_day)
+            if len(held) * step > _LONGEST_CHANCE_REPEAT[series.column.quantity]:
+                for reading in held:
+                    reading.mark = reading.mark or SensorMark.FROZEN
 
 
 def _monthly_levels(
