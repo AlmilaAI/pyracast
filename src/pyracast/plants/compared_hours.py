@@ -209,9 +209,7 @@ def aggregate_decimal_intervals(
     }
 
 
-def common_interval_minutes(forecast_minutes: int, slots: Sequence[NativeSlot]) -> int:
-    if forecast_minutes != 15:
-        return 60
+def common_interval_minutes(slots: Sequence[NativeSlot]) -> int:
     durations = {slot.ends_at - slot.starts_at for slot in slots if slot.effective is not None}
     return 15 if durations == {timedelta(minutes=15)} else 60
 

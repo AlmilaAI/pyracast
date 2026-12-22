@@ -19,6 +19,7 @@ from pyracast.metering import scheduler as meter_scheduler
 from pyracast.metering.models import EpiasSourceKind, MeterCollection
 from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration import dispatcher as command
+from pyracast.orchestration.kinds import register_actors
 from pyracast.retention import Retention
 from pyracast.shutdown import ShutdownRequest
 from tests.support.domain import NOW, make_system
@@ -462,3 +463,25 @@ def test_a_scheduling_failure_keeps_the_published_count_on_the_phase_record(
         "method": (method_error, 2),
     }
     assert "private scheduling detail" not in pyracast_logs.text
+
+
+@pytest.mark.parametrize("failed", [("judgement",), ("detection",), ("judgement", "detection")])
+def test_outage_phase_isolates_its_independent_dispatchers(
+    failed: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actors = register_actors(StubBroker())
+    judge = MagicMock(return_value=2, side_effect=ValueError if "judgement" in failed else None)
+    detector = MagicMock(
+        return_value=3, side_effect=RuntimeError if "detection" in failed else None
+    )
+    monkeypatch.setattr(command, "dispatch_stop_judgements", judge)
+    monkeypatch.setattr(command, "dispatch_outage_detection", detector)
+
+    result = dict(command.phases(actors, NOW))["outage_detection"]()
+
+    judge.assert_called_once_with(actors["judge_stops"], now=NOW)
+    detector.assert_called_once_with(actors["detect_outages"], now=NOW)
+    assert result.published == (0 if "judgement" in failed else 2) + (
+        0 if "detection" in failed else 3
+    )
+    assert result.error == ("ValueError" if "judgement" in failed else "RuntimeError")
