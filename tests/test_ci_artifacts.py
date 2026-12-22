@@ -1,5 +1,4 @@
 import re
-from pathlib import PurePosixPath
 from typing import Any
 
 from deploy import release_authorization
@@ -16,6 +15,8 @@ REPORTS = (
 )
 GUARD = "Require the artifacts the producing jobs uploaded"
 NEEDS_OUTPUT = re.compile(r"\$\{\{ needs\.(?P<job>[\w-]+)\.outputs\.(?P<key>[\w-]+) \}\}")
+# A merge queue group that reuses its pull request run reads that run's reports instead.
+REUSED_REPORT = re.compile(r"needs\.merge_proof\.outputs\.(?:web-)?coverage \|\| ")
 ENV = re.compile(r"\$\{\{ env\.(?P<name>\w+) \}\}")
 UPLOADED_ID = re.compile(r"steps\.(?P<step>[\w-]+)\.outputs\.artifact-id")
 SHA = "a" * 40
@@ -46,7 +47,9 @@ def needed(job: dict[str, Any]) -> list[str]:
 
 def artifact_references(job: dict[str, Any], download: dict[str, Any]) -> list[str]:
     match = ENV.fullmatch(str(download["with"].get("artifact-ids", "")))
-    return str(job.get("env", {}).get(match["name"], "")).split(",") if match else []
+    if match is None:
+        return []
+    return REUSED_REPORT.sub("", str(job.get("env", {}).get(match["name"], ""))).split(",")
 
 
 def upload_behind(producer: dict[str, Any], key: str) -> dict[str, Any]:
@@ -110,6 +113,8 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
         elif name.startswith("ci-tree-"):
             assert (source, identifier) == ("ci.yml", "same_tree")
             assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
+        elif name.startswith(release_authorization.REUSED_RUN_PREFIX):
+            assert (source, identifier) == ("ci.yml", "merge_proof")
         elif name.startswith(("python-part-", "web-part-")):
             suite = name.split("-")[0]
             assert (source, identifier) == ("ci.yml", f"{suite}_part")
@@ -150,14 +155,16 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
                 assert options["run-id"] == "${{ github.run_id }}"
                 assert options["digest-mismatch"] == "error"
                 continue
-            assert set(options) - {"path", "merge-multiple"} == {
+            assert set(options) - {"path", "merge-multiple", "skip-decompress"} == {
                 "artifact-ids",
                 "github-token",
                 "run-id",
                 "digest-mismatch",
             }, identifier
             assert options["github-token"] == "${{ github.token }}"
-            assert options["run-id"] == "${{ github.run_id }}"
+            assert options["run-id"] == (
+                "${{ env.COVERAGE_RUN }}" if identifier == "sonar" else "${{ github.run_id }}"
+            )
             assert options["digest-mismatch"] == "error"
             variable = ENV.fullmatch(options["artifact-ids"])
             assert variable, identifier
@@ -179,25 +186,41 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
         assert job.get("permissions") == {"contents": "read", "actions": "read"}, identifier
 
 
-def test_each_sonar_report_path_receives_the_report_its_producer_uploaded() -> None:
+def test_sonar_reads_both_reports_and_their_run_from_the_same_source() -> None:
+    sonar = ci_jobs()["sonar"]
+
+    assert sonar["env"] == {
+        "COVERAGE_RUN": "${{ needs.merge_proof.outputs.run || github.run_id }}",
+        "COVERAGE_ARTIFACT": (
+            "${{ needs.merge_proof.outputs.coverage || needs.python_coverage.outputs.coverage }}"
+        ),
+        "WEB_COVERAGE_ARTIFACT": (
+            "${{ needs.merge_proof.outputs.web-coverage || "
+            "needs.web_coverage.outputs.web-coverage }}"
+        ),
+    }
+    assert "[[ $COVERAGE_RUN =~ ^[0-9]+$ ]]" in step(sonar, GUARD)["run"].splitlines()
+
+
+def test_sonar_stages_the_archive_of_each_report_its_producer_uploaded() -> None:
     jobs = ci_jobs()
     sonar = jobs["sonar"]
-    properties = dict(
-        line.split("=", 1) for line in SONAR.read_text(encoding="utf-8").splitlines() if "=" in line
-    )
     delivered: dict[str, str] = {}
     for download in downloads(sonar):
         (reference,) = artifact_references(sonar, download)
         match = NEEDS_OUTPUT.fullmatch(reference)
         assert match, reference
-        report = PurePosixPath(upload_behind(jobs[match["job"]], match["key"])["with"]["path"])
-        destination = PurePosixPath(download["with"].get("path", ".")) / report.name
-        delivered[str(destination)] = str(report)
+        assert download["with"]["skip-decompress"] is True
+        report = upload_behind(jobs[match["job"]], match["key"])["with"]["path"]
+        delivered[download["with"]["path"]] = report
 
     assert delivered == {
-        properties[key]: properties[key]
-        for key in ("sonar.python.coverage.reportPaths", "sonar.javascript.lcov.reportPaths")
+        "${{ runner.temp }}/sonar-python": "coverage.xml",
+        "${{ runner.temp }}/sonar-web": "web/coverage/lcov.info",
     }
+    stage = step(sonar, "Stage only the coverage reports")
+    assert stage["run"] == "python3 -m scripts.sonar_coverage --stage"
+    assert sonar["steps"].index(stage) == sonar["steps"].index(downloads(sonar)[-1]) + 1
 
 
 def test_sonar_project_identity_comes_from_the_repository_variables() -> None:

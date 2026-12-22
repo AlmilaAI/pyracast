@@ -3,7 +3,6 @@ import json
 import os
 import shutil
 from collections.abc import Mapping
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile, ZipFile
@@ -12,32 +11,11 @@ from deploy import release_authorization
 from deploy.release_authorization import UnprovenError
 
 
-def _artifact_id(candidate: Mapping[str, Any], name: str, producer: str) -> int:
-    (job,) = [job for job in candidate["jobs"] if job["name"] == producer]
-    started = datetime.fromisoformat(job["started_at"])
-    completed = datetime.fromisoformat(job["completed_at"])
-    head = candidate["run"]["head_sha"]
-    ids = [
-        artifact["id"]
-        for artifact in candidate["artifacts"]
-        if artifact["name"] == name
-        and not artifact["expired"]
-        and artifact["head_sha"] == head
-        and started <= datetime.fromisoformat(artifact["created_at"]) <= completed
-    ]
-    if len(ids) != 1 or type(ids[0]) is not int or ids[0] < 1:
-        raise ValueError(f"Expected one live {name} artifact from {producer}")
-    return ids[0]
-
-
 def select_reports(facts: Mapping[str, Any], root: Path, sha: str) -> dict[str, int]:
     proof = release_authorization.prove_landing(root, facts, sha)
-    (candidate,) = [candidate for candidate in facts["runs"] if candidate["run"]["id"] == proof.run]
-    return {
-        "run": proof.run,
-        "python": _artifact_id(candidate, "coverage", "Python coverage"),
-        "web": _artifact_id(candidate, "web-coverage", "Web coverage"),
-    }
+    candidate = release_authorization.covering_run(facts, proof)
+    python, web = release_authorization.coverage_artifacts(candidate)
+    return {"run": int(candidate["run"]["id"]), "python": python, "web": web}
 
 
 def main() -> None:
