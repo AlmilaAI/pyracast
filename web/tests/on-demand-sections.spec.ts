@@ -218,6 +218,30 @@ test("a section's code is fetched when its tab is approached, and never without 
     await expect(tab(page, "Forecast")).toHaveAttribute("aria-current", "page");
 });
 
+for (const [view, namespace] of [
+    ["Technical details", "PlantCode"],
+    ["Licence and sales", "PlantRegime"],
+] as const)
+    test(`the ${view} settings fetch their code when their button is approached`, async ({
+        page,
+    }) => {
+        await openForecast(page);
+        const bodies = scriptBodies(page);
+        const arrived = async () =>
+            (await Promise.all(bodies)).some(readingTexts(namespace));
+        await tab(page, "Settings").click();
+        const views = page.getByRole("navigation", { name: "Plant settings" });
+        await expect(
+            views.getByRole("button", { name: "Forecast email" }),
+        ).toHaveAttribute("aria-current", "page");
+        expect(await arrived()).toBe(false);
+        await views.getByRole("button", { name: view }).focus();
+        await expect.poll(arrived).toBe(true);
+        await expect(
+            views.getByRole("button", { name: "Forecast email" }),
+        ).toHaveAttribute("aria-current", "page");
+    });
+
 test("a member's pending requests are named beside the outages without the Inbox's code", async ({
     page,
 }) => {
