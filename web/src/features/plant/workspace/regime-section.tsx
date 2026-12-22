@@ -9,7 +9,6 @@ import {
     UnconfirmedError,
     liftedInPlace,
 } from "@/lib/api/errors";
-import { useApiQuery } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import {
@@ -18,10 +17,8 @@ import {
     useSubmissionGuard,
     type Submission,
 } from "@/lib/leave-guard";
-import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { ConfirmAction } from "@/ui/action";
-import { AppLink } from "@/ui/app-link";
 import { ChangedFields, type FieldChange } from "@/ui/changed-fields";
 import {
     Field,
@@ -35,19 +32,22 @@ import {
     useWriteErrorMessage,
     type FieldEntry,
 } from "@/ui/form";
-import { Resource } from "@/ui/resource";
-import { resourceState } from "@/ui/resource-state";
 import { Notice, Tag } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { useCanManageWorkspace } from "@/ui/workspace-access";
-import { balanceGroupPeriodLabel } from "@/features/workspace/balance-group-period";
+import { onDemandSection } from "../on-demand-section";
+
+const { Section: MarketParticipantSection } = onDemandSection(() =>
+    import("./market-participant-section").then(
+        (module) => module.MarketParticipantSection,
+    ),
+);
 
 type Schemas = components["schemas"];
 type RegimeRow = Schemas["RegimeRowOutput"];
 type LicenceKind = Schemas["LicenceKindEnum"];
 type SellerKind = Schemas["SellerKindEnum"];
 type GridLevel = Schemas["GridLevelEnum"];
-type MarketParticipant = Schemas["MarketParticipantOutput"];
 
 const regimePath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/regime/";
@@ -108,42 +108,6 @@ function purchasePhase(
     return {
         key: today < endsOn ? "withinTenYears" : "afterTenYears",
         date: endsOn,
-    };
-}
-
-function inheritUnlicensedGridLevel(
-    rows: readonly RegimeRow[],
-    firstDay: string,
-    currentRow: RegimeRow | null,
-): { gridLevel: GridLevel; assumed: boolean } {
-    if (
-        currentRow &&
-        currentRow.licence_kind === "unlicensed" &&
-        currentRow.grid_level
-    ) {
-        return {
-            gridLevel: currentRow.grid_level,
-            assumed:
-                (currentRow.field_sources.grid_level ?? "assumed") ===
-                "assumed",
-        };
-    }
-    const unlicensed = rows
-        .filter((row) => row.licence_kind === "unlicensed")
-        .sort((a, b) => a.first_day.localeCompare(b.first_day));
-    if (unlicensed.length === 0) {
-        return { gridLevel: "distribution", assumed: true };
-    }
-    let source: RegimeRow | undefined;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(firstDay)) {
-        for (const row of unlicensed) {
-            if (row.first_day <= firstDay) source = row;
-        }
-    }
-    source ??= unlicensed[0]!;
-    return {
-        gridLevel: source.grid_level ?? "distribution",
-        assumed: (source.field_sources.grid_level ?? "assumed") === "assumed",
     };
 }
 
@@ -534,7 +498,7 @@ export function RegimeSection({
                 )}
             </section>
             {hasLicensedRow && (
-                <ParticipantSummaryPanel
+                <MarketParticipantSection
                     tenantId={scope.tenant_id}
                     today={today}
                 />
@@ -1031,11 +995,6 @@ function RegimeEditor({
     const allowedSellers = form.licence_kind
         ? sellersByLicence[form.licence_kind]
         : [];
-    const unlicensedGrid = inheritUnlicensedGridLevel(
-        baseRows,
-        form.first_day,
-        baseRow,
-    );
     const yesNo = [
         ["yes", t("yes")],
         ["no", t("no")],
@@ -1132,49 +1091,20 @@ function RegimeEditor({
                                 />
                             )}
                             {form.licence_kind === "unlicensed" && (
-                                <>
-                                    <div className="field">
-                                        <span className="capacity-layout-heading">
-                                            {t("gridLevel")}
-                                        </span>
-                                        <p className="field-static capacity-period">
-                                            <span>
-                                                {label(
-                                                    "GridLevel",
-                                                    unlicensedGrid.gridLevel,
-                                                )}
-                                            </span>
-                                            {unlicensedGrid.assumed && (
-                                                <Tag tone="neutral">
-                                                    {label(
-                                                        "ValueSource",
-                                                        "assumed",
-                                                    )}
-                                                </Tag>
-                                            )}
-                                        </p>
-                                        <span className="field-hint">
-                                            {t("gridLevelUnlicensedNote")}
-                                        </span>
-                                    </div>
-                                    <RadioGroup
-                                        name="feeds_consumer_at_connection_point"
-                                        legend={t("feedsConsumer")}
-                                        value={
-                                            form.feeds_consumer_at_connection_point
-                                        }
-                                        options={[
-                                            ["", t("notKnown")],
-                                            ...yesNo,
-                                        ]}
-                                        onChange={(next) =>
-                                            updateField(
-                                                "feeds_consumer_at_connection_point",
-                                                next,
-                                            )
-                                        }
-                                    />
-                                </>
+                                <RadioGroup
+                                    name="feeds_consumer_at_connection_point"
+                                    legend={t("feedsConsumer")}
+                                    value={
+                                        form.feeds_consumer_at_connection_point
+                                    }
+                                    options={[["", t("notKnown")], ...yesNo]}
+                                    onChange={(next) =>
+                                        updateField(
+                                            "feeds_consumer_at_connection_point",
+                                            next,
+                                        )
+                                    }
+                                />
                             )}
                         </div>
                         <div className="form-footer">
@@ -1197,94 +1127,5 @@ function RegimeEditor({
                 </FieldErrors>
             </form>
         </div>
-    );
-}
-
-function ParticipantSummaryPanel({
-    tenantId,
-    today,
-}: {
-    tenantId: number;
-    today: string;
-}) {
-    const t = useTranslations("MarketParticipant");
-    const canManage = useCanManageWorkspace();
-    const format = useFormat();
-    const participant = useApiQuery(
-        "/api/tenants/{tenant_id}/market-participant/",
-        { path: { tenant_id: tenantId } },
-    );
-    const state = resourceState(participant);
-    if (state.status === "loading") return null;
-    if (
-        state.status === "ready" &&
-        state.data.organization_id === null &&
-        state.data.name === null &&
-        state.data.balance_groups.length === 0
-    ) {
-        return null;
-    }
-
-    return (
-        <section className="panel">
-            <div className="section-heading">
-                <div>
-                    <h2>{t("title")}</h2>
-                    <p className="fine">{t("sharedNote")}</p>
-                </div>
-                {canManage && (
-                    <AppLink
-                        className="button secondary"
-                        href={`${routes.members(tenantId)}#market-participant`}
-                    >
-                        {t("edit")}
-                    </AppLink>
-                )}
-            </div>
-            <Resource resource={participant} loading={t("loading")}>
-                {(data: MarketParticipant) => (
-                    <>
-                        <dl className="capacity-layout-facts">
-                            <Fact label={t("organizationId")}>
-                                {data.organization_id ?? t("notSet")}
-                            </Fact>
-                            <Fact label={t("companyName")}>
-                                {data.name ?? t("notSet")}
-                            </Fact>
-                        </dl>
-                        {data.balance_groups.length > 0 && (
-                            <div className="capacity-layout-group">
-                                <p className="capacity-layout-sub">
-                                    {t("balanceGroups")}
-                                </p>
-                                <ul className="capacity-layout-list">
-                                    {data.balance_groups.map((bg) => (
-                                        <li key={bg.id}>
-                                            <strong>
-                                                {balanceGroupPeriodLabel(
-                                                    bg,
-                                                    format.longDay,
-                                                    today,
-                                                    t,
-                                                )}
-                                            </strong>
-                                            {bg.group_name
-                                                ? ` · ${bg.group_name}`
-                                                : ""}
-                                            {bg.group_code
-                                                ? ` (${bg.group_code})`
-                                                : ""}
-                                            {bg.damping_pct !== null
-                                                ? ` · ${t("dampingValue", { value: format.recorded(Number(bg.damping_pct)) })}`
-                                                : ""}
-                                        </li>
-                                    ))}
-                                </ul>
-                            </div>
-                        )}
-                    </>
-                )}
-            </Resource>
-        </section>
     );
 }

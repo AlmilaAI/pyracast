@@ -79,7 +79,7 @@ for (const language of languages) {
         await signIn(page, language);
         await openPortfolio(page, language);
         await expect(page).toHaveTitle(`${plants} · ${workspace}`);
-        await page.getByRole("button", { name: new RegExp(plant) }).click();
+        await page.getByRole("link", { name: new RegExp(plant) }).click();
         await expect(page).toHaveTitle(`${forecast} · ${plant}`);
         await page.getByRole("button", { name: settings, exact: true }).click();
         await expect(page).toHaveTitle(`${settings} · ${plant}`);

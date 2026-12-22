@@ -1,9 +1,12 @@
 import csv
 from io import StringIO
+from typing import Any
 from zoneinfo import ZoneInfo
 
+import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
+from django.test import Client
 
 from pyracast.accounts.authorization import Member, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
@@ -18,6 +21,7 @@ from pyracast.plants.production_changes import (
 from pyracast.plants.production_import_jobs import review_action, upload
 from pyracast.plants.production_import_runtime import deliver_production_import
 from tests.support.domain import System
+from tests.support.plant_operations import make_plant
 
 
 @transaction.atomic
@@ -103,3 +107,51 @@ def import_file(
         deliver()
     assert job.status == "succeeded", job.review
     return job
+
+
+class Screen:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, label: str = "") -> None:
+        self.system, self.plant = make_plant(monkeypatch, label=label)
+        self.client = Client()
+        self.client.force_login(self.system.member)
+        self.root = imports_url(self.system, self.plant)
+        self.job = ""
+
+    def upload(self, data: bytes, name: str = "power.csv", status: int = 201) -> dict[str, Any]:
+        response = self.client.post(self.root, {"file": SimpleUploadedFile(name, data)})
+        assert response.status_code == status
+        body: dict[str, Any] = response.json()
+        if status == 201:
+            self.job = f"{self.root}{body['id']}/"
+        return body
+
+    def deliver(self) -> Any:
+        job_id = int(self.job.split("/")[-2])
+        deliver_production_import(
+            job_id, admit_background=lambda *_: True, mark_served=lambda *_: None
+        )
+        return ProductionImportJob.objects.get(pk=job_id)
+
+    def post(self, action: str, version: int = 1, **answers: Any) -> None:
+        result = self.client.post(
+            self.job + action + "/",
+            {"review_version": version, **answers},
+            content_type="application/json",
+        )
+        assert result.status_code == 200, result.content
+
+    def finish(self, version: int = 1) -> Any:
+        self.post("confirm", version)
+        job = self.deliver()
+        while job.status == "queued":
+            job = self.deliver()
+        assert job.status == "succeeded"
+        assert job.file_bytes is None
+        return job
+
+
+def imports_url(system: System, plant: Plant) -> str:
+    return (
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+        f"/plants/{plant.pk}/production/imports/"
+    )
