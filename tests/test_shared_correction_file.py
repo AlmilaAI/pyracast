@@ -108,12 +108,29 @@ def _meta(change: Callable[[dict[str, Any]], object]) -> Callable[[Arrays], None
     return rewrite
 
 
+def _first_input(**limits: float) -> Callable[[Arrays], None]:
+    return _meta(lambda meta: meta["inputs"][0].update(limits))
+
+
 @pytest.mark.parametrize(
     ("change", "fault"),
     [
         (lambda arrays: arrays.pop("leaf"), "unreadable"),
         (_meta(lambda meta: meta.pop("inputs")), "unreadable"),
         (_meta(lambda meta: meta.update(format="another/1")), "another layout"),
+        pytest.param(
+            _meta(lambda meta: meta.update(bound=0.0)), "no room for a correction", id="no-bound"
+        ),
+        pytest.param(
+            _meta(lambda meta: meta.update(bound=np.inf)),
+            "no room for a correction",
+            id="endless-bound",
+        ),
+        pytest.param(
+            _first_input(low=2.0, high=1.0), "an input without a range", id="crossed-range"
+        ),
+        pytest.param(_first_input(low=-np.inf), "an input without a range", id="endless-range"),
+        pytest.param(_first_input(high=np.nan), "an input without a range", id="unknown-limit"),
         (
             lambda arrays: arrays.update(threshold=arrays["threshold"].astype(np.float32)),
             "wrong kind of numbers",

@@ -125,6 +125,12 @@ def _check_models(models: Mapping[str, CorrectionModel], trees: int) -> None:
     _require(following == trees, "models do not fit the trees")
 
 
+def _check_limits(correction: SharedCorrection) -> None:
+    _require(0 < correction.bound < np.inf, "no room for a correction")
+    for rule in correction.inputs:
+        _require(-np.inf < rule.low <= rule.high < np.inf, "an input without a range")
+
+
 def _parsed(content: bytes) -> SharedCorrection:
     with np.load(io.BytesIO(content), allow_pickle=False) as stored:
         meta: dict[str, Any] = json.loads(bytes(stored["meta"]))
@@ -152,6 +158,7 @@ def read_correction(content: bytes, expected_sha256: str) -> SharedCorrection:
         raise
     except Exception as error:
         raise DamagedCorrectionFileError("unreadable") from error
+    _check_limits(correction)
     _check_trees(correction.trees, len(correction.inputs))
     _check_models(correction.models, len(correction.trees.root))
     return correction
