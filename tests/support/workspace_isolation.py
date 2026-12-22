@@ -93,7 +93,9 @@ from pyracast.incidents.detection_state import OutageDetectionScan, OutageRefere
 from pyracast.incidents.models import (
     IncidentRevision,
     OpenLossAnswer,
+    OutageCandidate,
     OutageCandidateEvidence,
+    OutageReviewStatus,
     PlantIncident,
 )
 from pyracast.incidents.operations import create_incident
@@ -190,6 +192,7 @@ from tests.support.plan_link import MarketServer
 from tests.support.plant_operations import record_answered_partial_loss
 from tests.support.production_changes import edit, revert_token
 from tests.support.series_reads import ROWS, SeriesReads, local_day
+from tests.support.stop_questions import asked_stop
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 from tests.support.weather_acquisitions import platform_observations
 from tests.support.weather_loads import Clock, complete_horizon, request_key, weather_answer
@@ -219,6 +222,7 @@ class WorkspaceObjects:
     incident: PlantIncident
     partial_incident: PlantIncident
     open_loss_answer: OpenLossAnswer
+    refused_stop: OutageCandidate
     location_change: RegionLocationChangeRequest
     issue: MethodIssue
     observation: ProductionObservation
@@ -326,6 +330,14 @@ def _active_incident(screens: WorkspaceScreens, canary: str) -> PlantIncident:
         stations_out=[],
         available_dc_mw=None,
     )
+
+
+def _refused_stop(screens: WorkspaceScreens) -> OutageCandidate:
+    card = asked_stop(screens.plant, NOW - timedelta(hours=30), NOW - timedelta(hours=26))
+    card.review_status = OutageReviewStatus.REJECTED
+    card.reviewed_at, card.reviewed_by = NOW, screens.admin
+    card.save(update_fields=("review_status", "reviewed_at", "reviewed_by"))
+    return card
 
 
 def _open_partial_loss(
@@ -514,6 +526,7 @@ def workspace_objects(monkeypatch: pytest.MonkeyPatch, *, canary: str = "") -> W
         _active_incident(screens, canary),
         partial_incident,
         open_loss_answer,
+        _refused_stop(screens),
         _pending_location_change(screens, canary),
         issue,
         observation,
@@ -1189,6 +1202,10 @@ CANDIDATE_SLOTS: Mapping[str, Source] = {
     **PLANT_SLOTS,
     "path:candidate_id": lambda objects: objects.screens.candidate.pk,
 }
+REFUSED_STOP_SLOTS: Mapping[str, Source] = {
+    **PLANT_SLOTS,
+    "path:candidate_id": lambda objects: objects.refused_stop.pk,
+}
 INCIDENT_SLOTS: Mapping[str, Source] = {
     **PLANT_SLOTS,
     "path:incident_id": lambda objects: objects.incident.pk,
@@ -1677,7 +1694,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (PLANT + "outage-candidates/", "GET"): read(
         PLANT_SLOTS,
-        listing(lambda objects: {objects.screens.candidate.pk}),
+        listing(lambda objects: {objects.screens.candidate.pk, objects.refused_stop.pk}),
     ),
     (CANDIDATE + "confirm/", "POST"): write(
         CANDIDATE_SLOTS,
@@ -1705,6 +1722,10 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
                 "reason": "Planned maintenance",
             }
         ),
+    ),
+    (CANDIDATE + "take-back/", "POST"): write(
+        REFUSED_STOP_SLOTS,
+        body(lambda pair, _values: {"expected_revision": pair.b.refused_stop.revision}),
     ),
     (PLANT + "outages/", "GET"): read(
         PLANT_SLOTS,
@@ -2025,6 +2046,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **_noted(
         CANDIDATE + "reject/", "POST", _body({"/expected_revision": VERSION, "/reason": TEXT})
     ),
+    (CANDIDATE + "take-back/", "POST", "body:/expected_revision"): VERSION,
     **_noted(
         PLANT + "outages/",
         "POST",
@@ -2675,7 +2697,6 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     patch.setattr("django.core.mail.message.datetime", RunTime)
     for module in (
         "epias",
-        "metering.runtime",
         "notifications.runtime",
         "plants.runtime",
         "forecasts.runtime",

@@ -3,9 +3,7 @@ from collections.abc import Callable
 from datetime import datetime
 from functools import partial
 
-from django.db import OperationalError, close_old_connections, connection
-
-from pyracast.background.failures import ItemsFailedError, PhaseOutcome, log_failure
+from pyracast.background.failures import PhaseOutcome, run_steps
 from pyracast.metering.jobs import reconcile_completed_meter_jobs
 from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.method_forecasts.background_admission import CycleAdmission
@@ -40,15 +38,6 @@ def _prune_when_quiet(now: datetime, admission: CycleAdmission | None) -> None:
         prune_old_morning_opportunities(now)
 
 
-def _database_reachable() -> bool:
-    try:
-        connection.ensure_connection()
-    except OperationalError as error:
-        log_failure(logger, "reconcile_database_unreachable", error)
-        return False
-    return True
-
-
 def reconcile(now: datetime, *, admission: CycleAdmission | None = None) -> PhaseOutcome:
     steps: tuple[tuple[str, Callable[[], object], bool], ...] = (
         ("weather_availability", reconcile_weather_availability, False),
@@ -61,23 +50,12 @@ def reconcile(now: datetime, *, admission: CycleAdmission | None = None) -> Phas
         ("forecast_updates", partial(reconcile_forecast_updates, now, admission=admission), False),
         ("old_morning_opportunities", partial(_prune_when_quiet, now, admission), False),
     )
-    failed_items = 0
-    unexpected: Exception | None = None
-    for name, step, invalidates in steps:
-        # Without a database every further step would wait for the connection timeout again.
-        if unexpected is not None and not _database_reachable():
-            break
-        try:
-            _run_step(step, admission, invalidates=invalidates)
-        except ItemsFailedError as error:
-            failed_items += error.count
-        except Exception as error:
-            log_failure(logger, "reconcile_step_failed", error, step=name)
-            close_old_connections()
-            if unexpected is None:
-                unexpected = error
-    if unexpected is not None:
-        raise unexpected
-    if failed_items:
-        raise ItemsFailedError(failed_items)
+    run_steps(
+        (
+            (name, partial(_run_step, step, admission, invalidates=invalidates))
+            for name, step, invalidates in steps
+        ),
+        logger=logger,
+        phase="reconcile",
+    )
     return PhaseOutcome()

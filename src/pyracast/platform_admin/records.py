@@ -577,6 +577,9 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
         "Possible outage linked to an existing outage"
     ),
     ("POST", "regions/plants/outage-candidates/reject"): gettext_lazy("Possible outage rejected"),
+    ("POST", "regions/plants/outage-candidates/take-back"): gettext_lazy(
+        "Answer about a stop taken back"
+    ),
     ("POST", "regions/plants/outages"): gettext_lazy("Outage added"),
     ("PUT", "regions/plants/outages"): gettext_lazy("Outage updated"),
     ("POST", "regions/plants/outages/cancel"): gettext_lazy("Outage cancelled"),

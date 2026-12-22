@@ -50,7 +50,8 @@ def dispatch_forward_forecast_updates(
         if not try_forward_update_lock():
             return 0
         moment = timezone.now() if now is None else now
-        if in_pre_morning_quiet(moment) or live(moment):
+        # A worker that refuses keeps this reservation, which holds every plant's forward update.
+        if in_pre_morning_quiet(moment) or live_work_open(moment):
             return 0
         recently_dispatched = Q(dispatched_at__gt=moment - DISPATCH_RESERVATION)
         in_flight = (

@@ -4,7 +4,6 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
-from types import SimpleNamespace
 from typing import cast
 
 import dramatiq
@@ -16,9 +15,9 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.background.broker import make_broker
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasError, EpiasPlant
 from pyracast.metering import client
+from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_priority import METER, due_requirements
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
-from pyracast.metering.runtime import dispatch_epias
 from pyracast.orchestration.kinds import METERING
 from tests.support.domain import NOW
 from tests.support.meter_acquisition import install_store, ready_projection
@@ -97,18 +96,17 @@ def test_epias_queue_redelivery_archives_once_per_job(monkeypatch: pytest.Monkey
         )
     deferred = EpiasCollectionJob.objects.exclude(pk__in=ready_ids)
     deferred.update(available_at=NOW + timedelta(days=1))
-    monkeypatch.setattr("pyracast.metering.runtime.datetime", SimpleNamespace(now=lambda _: NOW))
     monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", FixtureClient)
     broker = StubBroker()
     actor = METERING.make_actor(broker)
-    assert dispatch_epias(actor) == 2
-    assert dispatch_epias(actor) == 2
-    actor.send(ready_ids[0])
+    assert sorted(pending_epias_ids(NOW)) == ready_ids
+    for job_id in (*ready_ids, *ready_ids, ready_ids[0]):
+        actor.send(job_id)
     worker = Worker(broker, worker_threads=2, worker_timeout=100)
     worker.start()
     try:
         broker.join(actor.queue_name, timeout=10000, fail_fast=True)
-        assert dispatch_epias(actor) == 0
+        assert pending_epias_ids(NOW) == []
         actor.send(ready_ids[1])
         broker.join(actor.queue_name, timeout=10000, fail_fast=True)
         worker.join()

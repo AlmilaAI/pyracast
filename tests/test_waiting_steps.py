@@ -10,6 +10,7 @@ from django.urls import reverse
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
 from pyracast.connections.models import SiteBinding
+from pyracast.incidents.candidates import review_candidate, take_back_refusal
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
     OutageDetectionScan,
@@ -82,6 +83,7 @@ from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapp
 from tests.support.outage_scan import benchmark, legacy_state, reference_models_of
 from tests.support.plant_operations import make_plant
 from tests.support.satellite import serve_satellite, steady
+from tests.support.stop_questions import RUNNING, asked_stop
 from tests.support.trash_operations import sibling_plant
 from tests.support.weather_loads import weather_feed
 
@@ -252,6 +254,17 @@ def plant_code_unresolved(system: System, plant: Plant) -> Callable[[], None]:
     return match
 
 
+def readings_missing(system: System, plant: Plant) -> Callable[[], None]:
+    card = asked_stop(plant, NOW - timedelta(days=1, hours=3), NOW - timedelta(days=1))
+    scope = (Member(system.member), system.tenant.pk, plant.region_id, plant.pk)
+    review_candidate(*scope, candidate_id=card.pk, expected_revision=1, decision=RUNNING)
+
+    def take_back() -> None:
+        take_back_refusal(*scope, candidate_id=card.pk, expected_revision=2)
+
+    return take_back
+
+
 def plant_review(system: System, plant: Plant) -> Callable[[], None]:
     regions = Region.objects.filter(pk=plant.region_id)
     regions.update(status=RegionStatus.PENDING)
@@ -303,6 +316,11 @@ SCENARIOS: dict[str, tuple[Scenario, str, Callable[[int], str]]] = {
     "plant_code_unresolved": (
         plant_code_unresolved,
         "Check the plant code",
+        lambda region: plant_page(region, "production-data-title"),
+    ),
+    "readings_missing": (
+        readings_missing,
+        "Find the missing production readings",
         lambda region: plant_page(region, "production-data-title"),
     ),
 }

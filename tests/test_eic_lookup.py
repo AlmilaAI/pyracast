@@ -1710,7 +1710,7 @@ def test_a_legacy_enabled_feed_survives_an_unrelated_edit_or_proposing_its_eic(
         available_at=NOW,
     )
     succeed_official_schedule_job(job, now=NOW, competing=(), expect_next=None)
-    scheduler.enqueue_connection(linked, NOW, initial=True)
+    scheduler.enqueue_initial_backfill(linked, NOW)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     initial = dict(jobs.values_list("pk", "status"))
     assert initial
@@ -1751,7 +1751,7 @@ def test_removing_a_code_disables_the_feed_and_prevents_reconnect(
     approve(plant, admin)
     linked = legacy_connection(plant, operator)
     old_lookup = current_lookup(plant)
-    scheduler.enqueue_connection(linked, NOW, initial=True)
+    scheduler.enqueue_initial_backfill(linked, NOW)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     old_ids = set(jobs.values_list("pk", flat=True))
 
@@ -1812,7 +1812,7 @@ def test_lookup_preserves_existing_positive_identity_and_enriches_only_a_missing
     )
     succeed_schedule_discovery_job(discovery, now=NOW, competing=(), expect_next=None)
     cleanup_discovered_schedules((discovery.connection_revision,), actor=operator)
-    scheduler.enqueue_connection(linked, NOW, initial=True)
+    scheduler.enqueue_initial_backfill(linked, NOW)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     expected = dict(jobs.values_list("pk", "status"))
     if stored_settlement and new_settlement != stored_settlement:

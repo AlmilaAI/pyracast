@@ -5,9 +5,10 @@ One dispatcher publishes due work to RabbitMQ and workers run it (`src/pyracast/
 lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
 - Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; one failure never stops
-  others. Phases record failure codes only, never provider messages. A cycle asks each shared question
+  others. Phases record failure codes, never provider messages. A cycle asks each shared question
   once (live work, projection priority, withdrawals) and again after reconciliation writes or fails.
-  Workers ask afresh before starting; morning windows always follow the clock.
+  Forward updates ask again under their lock and workers before starting; morning windows always
+  follow the clock.
 - During a restore hold, no phase runs; only sign-in/reset codes and invitations requested since
   the restore publish ([backups](host-supervision-and-alerting.md#backups)). Unreadable holds
   publish nothing.
@@ -42,7 +43,7 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   reading and writing claim separately without buying weather, and completion requests preparation once.
 - Cancelling a claim fences its worker until lease end. Retention expires unfinished uploads after 24 hours;
   terminal jobs clear uploads and keep refused rows.
-- New job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
+- Job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
   `pyracast.background.deadlines.ACTORS`. Lock loss ends quietly and escaped
   exceptions dead-letter. Time limits activate after `process_boot` (`worker`);
   missing broker URLs error outside development.
@@ -62,7 +63,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   connection revision and active subscription without a market permit. Yesterday and actionable
   corrections inside the forecast window run foreground; other held days run as guarded background
   work, marked per send and cleared on send failure, missed claim, supersede or expiry. Receipts
-  project at once; dispatch sweeps each feed at least every tenth cycle for missed deliveries.
+  project at once; dispatch sweeps a feed for missed deliveries for five minutes after an answer
+  and every tenth cycle.
 
 ## Clock ladder
 

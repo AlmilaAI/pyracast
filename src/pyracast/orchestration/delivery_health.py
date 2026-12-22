@@ -1,11 +1,10 @@
 import json
 import logging
-import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from functools import cache, reduce
+from functools import cached_property, reduce
 from operator import or_
 from typing import Any, Literal
 
@@ -28,7 +27,6 @@ from django.db.models.functions import Coalesce, Greatest, Least
 from django.db.models.lookups import LessThan
 from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
-from psycopg.types.json import Jsonb
 
 from pyracast.accounts.models import OutboundMailStatus
 from pyracast.background.broker import QueueState, queue_states
@@ -36,8 +34,6 @@ from pyracast.background.deadlines import HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding
 from pyracast.background.retry_policy import MAIL
-from pyracast.epias import kgup_day_bounds
-from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs import ready as collection_jobs
 from pyracast.forecasts.models import (
     CollectionEndpoint,
@@ -50,6 +46,7 @@ from pyracast.forecasts.models import (
     RestoreHold,
     SnapshotSourceKind,
 )
+from pyracast.incidents.detection_state import OutageReferenceUnresolvedReason
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
@@ -68,22 +65,17 @@ from pyracast.metering.status import (
     regions_with_capacity_refused_official_schedules,
     regions_with_changed_market_responses,
 )
-from pyracast.method_forecasts.assemble import slot_day
 from pyracast.method_forecasts.background_admission import (
     PRODUCTION_IMPORT_WAITING,
     actionable_production_import,
 )
-from pyracast.method_forecasts.fetching import RunOutcome
 from pyracast.method_forecasts.forecast_update_reconcile import overdue_forecast_update_region_ids
-from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
 from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
 from pyracast.method_forecasts.scheduler import (
-    LATE_MORNINGS_DAYS,
     late_morning_counts,
-    missing_tomorrow_reference,
     regions_missing_shadow_issue,
     regions_missing_tomorrow,
     unreadable_weather,
@@ -124,11 +116,8 @@ from pyracast.plants.models import (
 from pyracast.plants.morning_work import morning_phase
 from pyracast.regions.models import Region, RegionStatus, active_region
 from pyracast.update_clock import (
-    QUALIFIED_ZONES,
     QUIET_AFTER,
     QUIET_BEFORE,
-    morning_of,
-    window_checks,
 )
 
 logger = logging.getLogger(__name__)
@@ -170,6 +159,10 @@ class Window:
     @property
     def recent(self) -> datetime:
         return self.now - RECENT_WINDOW
+
+    @cached_property
+    def unresolved_references(self) -> Mapping[int, OutageReferenceUnresolvedReason]:
+        return current_unresolved_references()
 
 
 @dataclass(frozen=True)
@@ -240,15 +233,6 @@ def _stale(window: Window) -> Q:
     )
 
 
-@dataclass(frozen=True)
-class _CompileWindow(Window):
-    invalid_recipient_ids: tuple[int, ...]
-    waiting_step_ids: tuple[int, ...]
-    shadow_missing_ids: tuple[int, ...]
-    outage_unresolved_ids: tuple[int, ...]
-    overdue_forecast_update_ids: tuple[int, ...]
-
-
 class _InBigIntArray(Expression):
     output_field = BooleanField()
     conditional = True
@@ -274,53 +258,13 @@ class _InBigIntArray(Expression):
 
 
 def _regions(ids: Collection[int]) -> Q:
-    # Fixed-shape array binding keeps the compiled SQL independent of ID cardinality.
     return Q(_InBigIntArray(F("pk"), ids))
 
 
-def _invalid_recipients(window: Window) -> Q:
-    ids = (
-        window.invalid_recipient_ids
-        if isinstance(window, _CompileWindow)
-        else invalid_recipient_region_ids()
-    )
-    return _regions(ids)
-
-
 def _steps_waiting(window: Window) -> Q:
-    ids = (
-        window.waiting_step_ids
-        if isinstance(window, _CompileWindow)
-        else waiting.waiting_steps(window.now).keys()
+    return _regions(
+        waiting.waiting_steps(window.now, unresolved=window.unresolved_references).keys()
     )
-    return _regions(ids)
-
-
-def _delayed_shadow_updates(window: Window) -> Q:
-    ids = (
-        window.shadow_missing_ids
-        if isinstance(window, _CompileWindow)
-        else regions_missing_shadow_issue(window.now)
-    )
-    return _regions(ids)
-
-
-def _outage_reference_unresolved(window: Window) -> Q:
-    ids = (
-        window.outage_unresolved_ids
-        if isinstance(window, _CompileWindow)
-        else current_unresolved_references().keys()
-    )
-    return _regions(ids)
-
-
-def _overdue_forecast_updates(window: Window) -> Q:
-    ids = (
-        window.overdue_forecast_update_ids
-        if isinstance(window, _CompileWindow)
-        else overdue_forecast_update_region_ids(window.now)
-    )
-    return _regions(ids)
 
 
 def _not_forecast_yet(window: Window) -> Q:
@@ -381,7 +325,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "invalid_reminder_recipients",
         "plants",
-        _invalid_recipients,
+        lambda _: _regions(invalid_recipient_region_ids()),
     ),
     Check(
         "tomorrow_missing",
@@ -715,19 +659,19 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "delayed_shadow_updates",
         "plants",
-        _delayed_shadow_updates,
+        lambda window: _regions(regions_missing_shadow_issue(window.now)),
         alarm=False,
     ),
     Check(
         "outage_reference_unresolved",
         "plants",
-        _outage_reference_unresolved,
+        lambda window: _regions(window.unresolved_references.keys()),
         alarm=False,
     ),
     Check(
         "overdue_forecast_updates",
         "plants",
-        _overdue_forecast_updates,
+        lambda window: _regions(overdue_forecast_update_region_ids(window.now)),
         alarm=True,
     ),
 )
@@ -766,446 +710,76 @@ _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
         "market_prices",
     )
 )
-_UNREADABLE_OUTCOMES = (
-    RunOutcome.COMPLETE,
-    RunOutcome.HELD,
-    RunOutcome.PARTIAL,
-    RunOutcome.PERMANENT_GAP,
-    RunOutcome.EMPTY,
-    RunOutcome.INVALID,
-)
-_SENTINEL_BASE_DATE = date(1901, 1, 1)
-_SENTINEL_YEAR_RE = re.compile(r"\b190[0-9]-|\b1910-")
-_ALT_SENTINEL_HOUR = 1
-_ALT_SENTINEL_MINUTE = 34
 
 
-@dataclass(frozen=True, slots=True)
-class _RuntimeInputs:
-    window: Window
-    invalid_recipient_ids: list[int]
-    waiting_step_ids: list[int]
-    shadow_missing_ids: list[int]
-    outage_unresolved_ids: list[int]
-    overdue_forecast_update_ids: list[int]
-    tomorrow_reference: datetime
-    tomorrow_days: Mapping[str, date]
-    late_morning_slots: tuple[datetime, ...]
-    unreadable_reference: datetime
-    unreadable_window_end: datetime
-    unreadable_gates: Mapping[tuple[str, str], Jsonb]
-
-
-type _ParamResolver = Callable[[_RuntimeInputs], Any]
-
-
-def _runtime_inputs(
-    window: Window,
-    invalid_recipient_ids: Collection[int],
-    waiting_step_ids: Collection[int],
-    shadow_missing_ids: Collection[int],
-    outage_unresolved_ids: Collection[int],
-    overdue_forecast_update_ids: Collection[int],
-) -> _RuntimeInputs:
-    tomorrow_ref = missing_tomorrow_reference(window.now)
-    tomorrow_days = {
-        zone: slot_day(tomorrow_ref, zone) + timedelta(days=1) for zone in QUALIFIED_ZONES
-    }
-    morning_ref = morning_of(window.now)
-    late_slots = tuple(morning_ref - timedelta(days=day) for day in range(LATE_MORNINGS_DAYS))
-    unreadable_ref = (
-        morning_ref - timedelta(days=1)
-        if window_checks(morning_ref)[-1] > window.now
-        else morning_ref
-    )
-    unreadable_end = window_checks(unreadable_ref)[-1]
-    unreadable_gates = {
-        (member.value, outcome.value): Jsonb(
-            [
-                {
-                    "member": member.value,
-                    "run": gate_run(member, unreadable_ref).isoformat(),
-                    "outcome": outcome.value,
-                }
-            ]
-        )
-        for member in Member
-        for outcome in _UNREADABLE_OUTCOMES
-    }
-    return _RuntimeInputs(
-        window=window,
-        invalid_recipient_ids=list(invalid_recipient_ids),
-        waiting_step_ids=list(waiting_step_ids),
-        shadow_missing_ids=list(shadow_missing_ids),
-        outage_unresolved_ids=list(outage_unresolved_ids),
-        overdue_forecast_update_ids=list(overdue_forecast_update_ids),
-        tomorrow_reference=tomorrow_ref,
-        tomorrow_days=tomorrow_days,
-        late_morning_slots=late_slots,
-        unreadable_reference=unreadable_ref,
-        unreadable_window_end=unreadable_end,
-        unreadable_gates=unreadable_gates,
-    )
-
-
-def _param_key(value: object) -> tuple[object, ...]:
-    if isinstance(value, Jsonb):
-        return ("jsonb", json.dumps(value.obj, sort_keys=True))
-    if isinstance(value, list):
-        return ("list", tuple(value))
-    return (type(value), value)
-
-
-def _build_sentinel_map(
-    derivations: Sequence[tuple[object, tuple[str, _ParamResolver]]],
-) -> dict[tuple[object, ...], tuple[str, _ParamResolver]]:
-    mapping: dict[tuple[object, ...], tuple[str, _ParamResolver]] = {}
-    for sentinel_value, slot in derivations:
-        key = _param_key(sentinel_value)
-        if key in mapping:
-            raise RuntimeError(f"Ambiguous delivery health sentinel parameter: {sentinel_value!r}")
-        mapping[key] = slot
-    return mapping
-
-
-def _assert_no_leaked_sentinel(value: object) -> None:
-    if isinstance(value, datetime | date) and 1900 <= value.year <= 1910:
-        raise RuntimeError(f"Unmapped sentinel date/datetime leaked into query: {value!r}")
-    if isinstance(value, Jsonb):
-        rendered = json.dumps(value.obj)
-        if _SENTINEL_YEAR_RE.search(rendered):
-            raise RuntimeError(f"Unmapped sentinel JSON leaked into query: {rendered}")
-    elif isinstance(value, str) and _SENTINEL_YEAR_RE.search(value):
-        raise RuntimeError(f"Unmapped sentinel string leaked into query: {value!r}")
-    elif isinstance(value, list) and any(
-        isinstance(item, int) and not isinstance(item, bool) and item <= -1000 for item in value
-    ):
-        raise RuntimeError(f"Unmapped sentinel ID list leaked into query: {value!r}")
-    elif isinstance(value, int) and not isinstance(value, bool) and value <= -1000:
-        raise RuntimeError(f"Unmapped sentinel integer leaked into query: {value!r}")
-
-
-def _assert_all_expected_slots_matched(expected: set[str], matched: set[str]) -> None:
-    missing = expected - matched
-    if missing:
-        raise RuntimeError(f"Missing expected delivery health sentinel slots: {sorted(missing)}")
-
-
-def _sentinel_window(index: int, *, hour: int = 12, minute: int = 34) -> _CompileWindow:
-    base = _SENTINEL_BASE_DATE + timedelta(days=30 * index)
-    now = datetime(base.year, base.month, base.day, hour, minute, 56, tzinfo=UTC) + timedelta(
-        minutes=index
-    )
-    lag = timedelta(hours=3, minutes=17 + index)
-    return _CompileWindow(
-        now,
-        lag,
-        (-1000 - 5 * index - 1,),
-        (-1000 - 5 * index - 2,),
-        (-1000 - 5 * index - 3,),
-        (-1000 - 5 * index - 4,),
-        (-1000 - 5 * index - 5,),
-    )
-
-
-def _prices_expected_from(now: datetime) -> datetime:
-    return kgup_day_bounds(newest_priced_day(now, PRICE_ALARM))[0]
-
-
-def _tomorrow_day_resolver(zone: str) -> _ParamResolver:
-    return lambda inputs: inputs.tomorrow_days[zone]
-
-
-def _late_morning_slot_resolver(offset: int) -> _ParamResolver:
-    return lambda inputs: inputs.late_morning_slots[offset]
-
-
-def _unreadable_gate_resolver(pair: tuple[str, str]) -> _ParamResolver:
-    return lambda inputs: inputs.unreadable_gates[pair]
-
-
-def _check_sentinel_derivations(
-    item: Check, window: _CompileWindow
-) -> list[tuple[object, tuple[str, _ParamResolver]]]:
-    derivations: list[tuple[object, tuple[str, _ParamResolver]]] = [
-        (window.now, ("now", lambda r: r.window.now)),
-        (window.cutoff, ("cutoff", lambda r: r.window.cutoff)),
-        (window.recent, ("recent", lambda r: r.window.recent)),
-        (
-            window.now - STALE_FORECAST_AFTER,
-            ("stale_before", lambda r: r.window.now - STALE_FORECAST_AFTER),
-        ),
-        (
-            list(window.invalid_recipient_ids),
-            ("invalid_recipient_ids", lambda r: r.invalid_recipient_ids),
-        ),
-        (
-            list(window.waiting_step_ids),
-            ("waiting_step_ids", lambda r: r.waiting_step_ids),
-        ),
-        (
-            list(window.shadow_missing_ids),
-            ("shadow_missing_ids", lambda r: r.shadow_missing_ids),
-        ),
-        (
-            list(window.outage_unresolved_ids),
-            ("outage_unresolved_ids", lambda r: r.outage_unresolved_ids),
-        ),
-        (
-            list(window.overdue_forecast_update_ids),
-            ("overdue_forecast_update_ids", lambda r: r.overdue_forecast_update_ids),
-        ),
-    ]
-    if item.key == "tomorrow_missing":
-        ref = missing_tomorrow_reference(window.now)
-        derivations.append((ref, ("tomorrow_reference", lambda r: r.tomorrow_reference)))
-        for zone in QUALIFIED_ZONES:
-            day = slot_day(ref, zone) + timedelta(days=1)
-            derivations.append((day, (f"tomorrow_day:{zone}", _tomorrow_day_resolver(zone))))
-    elif item.key == "morning_weather_late":
-        morning_ref = morning_of(window.now)
-        for offset in range(LATE_MORNINGS_DAYS):
-            slot_time = morning_ref - timedelta(days=offset)
-            derivations.append(
-                (slot_time, (f"late_morning_slot:{offset}", _late_morning_slot_resolver(offset)))
-            )
-    elif item.key == "weather_unreadable":
-        morning_ref = morning_of(window.now)
-        ref = (
-            morning_ref - timedelta(days=1)
-            if window_checks(morning_ref)[-1] > window.now
-            else morning_ref
-        )
-        end = window_checks(ref)[-1]
-        derivations.append((ref, ("unreadable_reference", lambda r: r.unreadable_reference)))
-        derivations.append((end, ("unreadable_window_end", lambda r: r.unreadable_window_end)))
-        for member in Member:
-            run_iso = gate_run(member, ref).isoformat()
-            for outcome in _UNREADABLE_OUTCOMES:
-                key_pair = (member.value, outcome.value)
-                payload = Jsonb(
-                    [{"member": member.value, "run": run_iso, "outcome": outcome.value}]
-                )
-                derivations.append(
-                    (
-                        payload,
-                        (
-                            f"unreadable_gate:{member.value}:{outcome.value}",
-                            _unreadable_gate_resolver(key_pair),
-                        ),
-                    )
-                )
-    elif item.key == "missing_market_prices":
-        derivations.append(
-            (
-                _prices_expected_from(window.now),
-                ("prices_expected_from", lambda r: _prices_expected_from(r.window.now)),
-            )
-        )
-    elif item.key == "overdue_production_imports":
-        derivations.append(
-            (
-                window.cutoff - PRODUCTION_IMPORT_WAIT,
-                ("import_overdue_before", lambda r: r.window.cutoff - PRODUCTION_IMPORT_WAIT),
-            )
-        )
-    return derivations
-
-
-def _expected_dynamic_slots() -> set[str]:
-    slots = {
-        "now",
-        "cutoff",
-        "recent",
-        "stale_before",
-        "import_overdue_before",
-        "prices_expected_from",
-        "invalid_recipient_ids",
-        "waiting_step_ids",
-        "shadow_missing_ids",
-        "outage_unresolved_ids",
-        "overdue_forecast_update_ids",
-        "tomorrow_reference",
-        "unreadable_reference",
-        "unreadable_window_end",
-    }
-    slots.update(f"tomorrow_day:{zone}" for zone in QUALIFIED_ZONES)
-    slots.update(f"late_morning_slot:{offset}" for offset in range(LATE_MORNINGS_DAYS))
-    slots.update(
-        f"unreadable_gate:{member.value}:{outcome.value}"
-        for member in Member
-        for outcome in _UNREADABLE_OUTCOMES
-    )
-    return slots
-
-
-@dataclass(frozen=True, slots=True)
-class _CompiledCountsQuery:
-    sql: str
-    template_params: tuple[Any, ...]
-    dynamic_slots: tuple[tuple[int, _ParamResolver], ...]
-
-    def bind(self, inputs: _RuntimeInputs) -> list[Any]:
-        bound = list(self.template_params)
-        for index, resolver in self.dynamic_slots:
-            bound[index] = resolver(inputs)
-        return bound
-
-
-def _compile_scope(
-    scope: Scope,
-    table: Callable[[], QuerySet[Any]],
-    indexed_checks: Sequence[tuple[int, Check]],
-    *,
-    hour: int = 12,
-    minute: int = 34,
-) -> tuple[
-    sql.Composable, tuple[object, ...], dict[tuple[object, ...], tuple[str, _ParamResolver]]
-]:
-    derivations: list[tuple[object, tuple[str, _ParamResolver]]] = []
-    conditions: dict[Check, Q] = {}
-    for index, item in indexed_checks:
-        sentinel = _sentinel_window(index, hour=hour, minute=minute)
-        derivations.extend(_check_sentinel_derivations(item, sentinel))
-        conditions[item] = item.condition(sentinel)
-    sentinel_map = _build_sentinel_map(derivations)
-
+def _scope_counts(
+    scope: Scope, checks: Sequence[Check], window: Window
+) -> tuple[sql.Composable, tuple[Any, ...]]:
+    conditions = [item.condition(window) for item in checks]
     annotations: dict[str, Any] = {
         f"c_{pos}": ExpressionWrapper(condition, output_field=BooleanField())
-        for pos, condition in enumerate(conditions.values())
+        for pos, condition in enumerate(conditions)
     }
-    selected = ["_pk", *(f"c_{pos}" for pos in range(len(conditions)))]
     if scope not in _PLATFORM_SCOPES:
         annotations["_internal"] = ExpressionWrapper(_internal(scope), output_field=BooleanField())
-        selected.append("_internal")
-    has_per_account = any(item.per_account for item in conditions)
-    if has_per_account:
+    if any(item.per_account for item in checks):
         annotations["_account_id"] = F(f"{ACCOUNT}id")
-        selected.append("_account_id")
 
-    inner = table().order_by()
+    inner = TABLES[scope]().order_by()
     # Evaluate complex plant subqueries once per row without duplicating them into WHERE.
     if scope != "plants":
-        inner = inner.filter(reduce(or_, conditions.values()))
-    inner = inner.annotate(_pk=F("pk"), **annotations).values(*selected)
-    inner_sql, inner_params = inner.query.sql_with_params()
+        inner = inner.filter(reduce(or_, conditions))
+    inner = inner.annotate(_pk=F("pk"), **annotations).values("_pk", *annotations)
+    inner_sql, params = inner.query.sql_with_params()
 
     entries: list[sql.Composable] = []
-    for pos, item in enumerate(conditions):
+    for pos, item in enumerate(checks):
         flag = sql.Identifier(f"c_{pos}")
-        target = (
-            sql.SQL("DISTINCT {}").format(sql.Identifier("_account_id"))
-            if item.per_account
-            else sql.Identifier("_pk")
+        target = sql.SQL("DISTINCT _account_id" if item.per_account else "_pk")
+        groups = (
+            ((item.key, ""),)
+            if scope in _PLATFORM_SCOPES
+            else (
+                (item.key, " AND _internal IS NOT TRUE"),
+                (f"internal_{item.key}", " AND _internal IS TRUE"),
+            )
         )
-        if scope in _PLATFORM_SCOPES:
-            entries.append(
-                sql.SQL("{}, COUNT({}) FILTER (WHERE {} IS TRUE)").format(
-                    sql.Literal(item.key), target, flag
-                )
+        entries.extend(
+            sql.SQL("{}, COUNT({}) FILTER (WHERE {} IS TRUE{})").format(
+                sql.Literal(name), target, flag, sql.SQL(group)
             )
-        else:
-            entries.append(
-                sql.SQL("{}, COUNT({}) FILTER (WHERE {} IS TRUE AND _internal IS NOT TRUE)").format(
-                    sql.Literal(item.key), target, flag
-                )
-            )
-            entries.append(
-                sql.SQL("{}, COUNT({}) FILTER (WHERE {} IS TRUE AND _internal IS TRUE)").format(
-                    sql.Literal(f"internal_{item.key}"), target, flag
-                )
-            )
-    scope_sql = sql.SQL("SELECT jsonb_build_object({}) FROM ({}) AS _s").format(
-        sql.SQL(", ").join(entries),
-        sql.SQL(inner_sql),
+            for name, group in groups
+        )
+    statement = sql.SQL("SELECT jsonb_build_object({}) FROM ({}) AS _s").format(
+        sql.SQL(", ").join(entries), sql.SQL(inner_sql)
     )
-    return scope_sql, inner_params, sentinel_map
+    return statement, params
 
 
-def _resolve_scope_params(
-    scope_params: Sequence[object],
-    sentinel_map: Mapping[tuple[object, ...], tuple[str, _ParamResolver]],
-    offset: int,
-) -> tuple[list[tuple[int, _ParamResolver]], set[str], list[tuple[object, ...]]]:
-    dynamic_slots: list[tuple[int, _ParamResolver]] = []
-    matched_slots: set[str] = set()
-    signature: list[tuple[object, ...]] = []
-    for pos, param in enumerate(scope_params):
-        key = _param_key(param)
-        slot = sentinel_map.get(key)
-        if slot is not None:
-            slot_name, resolver = slot
-            matched_slots.add(slot_name)
-            dynamic_slots.append((offset + pos, resolver))
-            signature.append(("slot", slot_name))
-        else:
-            _assert_no_leaked_sentinel(param)
-            signature.append(("static", key))
-    return dynamic_slots, matched_slots, signature
-
-
-@cache
-def _compiled_counts_query() -> _CompiledCountsQuery:
-    indexed_by_scope: dict[Scope, list[tuple[int, Check]]] = defaultdict(list)
-    for index, item in enumerate(CHECKS):
-        indexed_by_scope[item.scope].append((index, item))
-
+def _counts_query(window: Window) -> tuple[sql.Composable, list[Any]]:
+    checks: dict[Scope, list[Check]] = defaultdict(list)
+    for item in CHECKS:
+        checks[item.scope].append(item)
     branches: list[sql.Composable] = []
-    template_params: list[object] = []
-    dynamic_slots: list[tuple[int, _ParamResolver]] = []
-    matched_slots: set[str] = set()
-
-    for scope, table in TABLES.items():
+    params: list[Any] = []
+    for scope in TABLES:
         if scope == "weather":
             continue
-        scope_sql, scope_params, sentinel_map = _compile_scope(
-            scope, table, indexed_by_scope[scope]
-        )
-        alt_sql, alt_params, alt_sentinel_map = _compile_scope(
-            scope,
-            table,
-            indexed_by_scope[scope],
-            hour=_ALT_SENTINEL_HOUR,
-            minute=_ALT_SENTINEL_MINUTE,
-        )
-        if scope_sql.as_string() != alt_sql.as_string():
-            raise RuntimeError(f"Delivery health scope {scope!r} condition branched on window time")
-        offset = len(template_params)
-        scope_slots, scope_matched, scope_sig = _resolve_scope_params(
-            scope_params, sentinel_map, offset
-        )
-        _, _, alt_sig = _resolve_scope_params(alt_params, alt_sentinel_map, offset)
-        if scope_sig != alt_sig:
-            raise RuntimeError(f"Delivery health scope {scope!r} condition branched on window time")
-        branches.append(scope_sql)
-        matched_slots.update(scope_matched)
-        dynamic_slots.extend(scope_slots)
-        template_params.extend(scope_params)
-
-    _assert_all_expected_slots_matched(_expected_dynamic_slots(), matched_slots)
-    statement = sql.SQL(" UNION ALL ").join(branches).as_string()
-    return _CompiledCountsQuery(statement, tuple(template_params), tuple(dynamic_slots))
+        branch, branch_params = _scope_counts(scope, checks[scope], window)
+        branches.append(branch)
+        params.extend(branch_params)
+    return sql.SQL(" UNION ALL ").join(branches), params
 
 
 def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
+    counts: dict[str, int] = weather_counts(
+        {item.key: item.condition(window) for item in CHECKS if item.scope == "weather"}
+    )
     # One aggregate row per scope, including empty tables. UNION ALL keeps the counts
     # independent of other scopes while reading them in one statement.
-    weather_conditions = {
-        item.key: item.condition(window) for item in CHECKS if item.scope == "weather"
-    }
-    counts: dict[str, int] = weather_counts(weather_conditions)
-    compiled = _compiled_counts_query()
-    unresolved = current_unresolved_references()
-    inputs = _runtime_inputs(
-        window,
-        invalid_recipient_region_ids(),
-        waiting.waiting_steps(window.now, unresolved=unresolved).keys(),
-        regions_missing_shadow_issue(window.now),
-        unresolved.keys(),
-        overdue_forecast_update_region_ids(window.now),
-    )
+    statement, params = _counts_query(window)
     with connection.cursor() as cursor:
-        cursor.execute(compiled.sql, compiled.bind(inputs))
+        cursor.execute(statement, params)
         for (row,) in cursor.fetchall():
             counts.update(json.loads(row))
     return (
