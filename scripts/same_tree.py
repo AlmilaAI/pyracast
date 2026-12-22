@@ -55,8 +55,10 @@ def duplicate(path: Path) -> tuple[int, int] | None:
         if run_id >= current_run or not checks_tree(run):
             continue
         # GitHub drops a closed pull request from its runs, and a rerun would read the same.
-        pulls = run.get("pulls") or []
-        if len(pulls) != 1:
+        pulls = run.get("pulls")
+        if pulls is not None and not isinstance(pulls, list):
+            raise ValueError(f"The pull requests of run {run_id} must be a list")
+        if pulls is None or len(pulls) != 1:
             continue
         pull = positive_id(pulls[0])
         if base_branch(run["base_ref"]) == current_base and pull != current_pull:

@@ -100,6 +100,11 @@ def test_only_earlier_active_or_passed_runs_of_another_pull_request_publish_a_du
         ),
         pytest.param(
             '{"current":{"number":7,"run_id":100,"base_ref":"main"},'
+            '"runs":[{"id":99,"status":"queued","pulls":{},"base_ref":"main"}]}',
+            id="malformed earlier pulls",
+        ),
+        pytest.param(
+            '{"current":{"number":7,"run_id":100,"base_ref":"main"},'
             '"runs":[{"id":99,"status":"completed","conclusion":null}]}',
             id="completed run without a conclusion",
         ),
