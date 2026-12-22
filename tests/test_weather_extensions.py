@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -1534,6 +1535,27 @@ def test_discovery_failure_is_deferred_without_stalling_other_plants_or_feeds(
     reconcile_weather_feeds(AS_OF)
     assert failures == [broken.pk]
     assert not weather.requests
+
+
+def test_a_failing_search_for_earlier_days_fails_every_cycle_and_spares_the_other_weather_steps(
+    weather: WeatherScenario,
+) -> None:
+    from django.db import OperationalError
+
+    from pyracast.method_forecasts import weather_history_reconcile as reconciling
+
+    plant = weather.plant()
+    weather.feeds(plant).update(contract_sha256="f" * 64)
+    search = MagicMock(side_effect=OperationalError("statement timeout"))
+    weather.monkeypatch.setattr(reconciling, "discover_weather_extensions", search)
+    for cycle in range(2):
+        with pytest.raises(OperationalError):
+            reconciling.reconcile_weather_feeds(AS_OF + timedelta(seconds=30 * cycle))
+    assert weather.feeds(plant).exclude(contract_sha256="f" * 64).exists()
+    search.side_effect = None
+    for cycle in range(2, 4):
+        reconciling.reconcile_weather_feeds(AS_OF + timedelta(seconds=30 * cycle))
+    assert search.call_count == 3
 
 
 @pytest.mark.parametrize("due_recheck", [False, True])

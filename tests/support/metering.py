@@ -39,7 +39,8 @@ from pyracast.metering.operations import (
     metering_configuration_is_current,
 )
 from pyracast.metering.plant_codes import _connect_proposal, connect_proposal
-from pyracast.metering.scheduler import enqueue_connection
+from pyracast.metering.requirements import schedule_night
+from pyracast.metering.subscriptions import reconcile_projections
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.market_directory import UNRELATED, check_proposal
@@ -238,11 +239,42 @@ def run_admitted_epias_job(
     return run_meter_job(job_id, fetch=fetch, now=now, admit_background=allow_background_production)
 
 
+def _jobs_of_the_night(
+    linked: EpiasConnection, now: datetime, reasons: tuple[str, ...]
+) -> list[int]:
+    requirements: list[int] = []
+    for subscription in linked.metersubscription_set.filter(active=True).order_by("collection_id"):
+        requirements += schedule_night(subscription.collection_id, now)
+        reconcile_projections(subscription.collection_id, now)
+    return list(
+        EpiasCollectionJob.objects.filter(
+            connection=linked,
+            connection_revision=linked.revision,
+            requirement_id__in=requirements,
+            requirement__reason__in=reasons,
+        )
+        .order_by("source_kind", "-target_date")
+        .values_list("pk", flat=True)
+    )
+
+
+def night_jobs(linked: EpiasConnection, now: datetime) -> list[int]:
+    return _jobs_of_the_night(linked, now, ("initial", "reopen", "nightly"))
+
+
+def repair_jobs(linked: EpiasConnection, now: datetime) -> list[int]:
+    return _jobs_of_the_night(linked, now, ("repair",))
+
+
+def unfinished_jobs(linked: EpiasConnection) -> QuerySet[EpiasCollectionJob]:
+    return EpiasCollectionJob.objects.filter(connection=linked, status__in=("pending", "running"))
+
+
 def foreground_jobs_ready_at(
     linked: EpiasConnection, now: datetime
 ) -> QuerySet[EpiasCollectionJob]:
     jobs = EpiasCollectionJob.objects.filter(
-        pk__in=enqueue_connection(linked, NEXT_NIGHT),
+        pk__in=night_jobs(linked, NEXT_NIGHT),
         background=False,
         target_date__lt=now.astimezone(TIMEZONE).date(),
     )

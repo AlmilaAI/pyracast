@@ -24,7 +24,7 @@ from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Site
-from pyracast.forecast_method.weather_selection import HOUR, RunSummary, daylight_starts
+from pyracast.forecast_method.weather_selection import HOUR, daylight_starts
 from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
 from pyracast.hosted_weather.models import (
@@ -37,11 +37,10 @@ from pyracast.hosted_weather.points import coordinate_decimal_sql, rounded_point
 from pyracast.hosted_weather.selection import (
     MAX_ELEVATION_M,
     MIN_ELEVATION_M,
+    REQUIRED_MASKS,
     admissible_runs,
     at_point,
-    metadata_valid,
-    summaries,
-    summary,
+    usable_hours,
 )
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
@@ -164,30 +163,23 @@ VALID_CELL = Q(
 )
 
 
-def _has_values(prefix: str) -> Q:
-    return Q(
-        *(
-            ~Q(**{f"{prefix}{field}_mask__regex": r"^0+$"})
-            for field in ("ghi", "dni", "dhi", "temperature_2m")
-        )
-    )
-
-
 def _facts_sources(as_of: datetime, mode: Mode) -> QuerySet[HostedRun]:
     # Legacy metadata is allowed on replay but must pass validation for new altitudes.
     return (
         admissible_runs(mode, as_of)
-        .filter(_has_values("evidence__"), VALID_CELL)
+        .filter(
+            *(~Q(**{f"evidence__{name}__regex": r"^0+$"}) for name in REQUIRED_MASKS), VALID_CELL
+        )
         .order_by("availability__available_at", "pk")
     )
 
 
-def _usable_for_altitude(point: Point, run: RunSummary) -> bool:
-    if not run.usable_mask:
-        return False
+def _usable_for_altitude(point: Point, run: HostedRun, usable: int) -> bool:
     starts = tuple(run.first_hour + index * HOUR for index in range(run.hour_count))
     daylight = daylight_starts(Site(point.latitude, point.longitude, run.elevation_m), starts)
-    return not daylight or any(map(run.usable, daylight))
+    return not daylight or any(
+        start in daylight and usable >> index & 1 for index, start in enumerate(starts)
+    )
 
 
 def _select_facts_source(
@@ -196,33 +188,30 @@ def _select_facts_source(
     if mode is None:
         return None
     # A planner that still believes a freshly loaded table is empty joins it by comparing every pair
-    # of rows. Each statement reads one table until few runs are left, and joins for one run only.
+    # of rows. Each statement reads one table; only a run with usable daylight is joined, alone.
     at_site = at_point(HostedRun.objects.filter(VALID_CELL, mode=mode), point)
     if exclude is not None:
         at_site = at_site.exclude(pk=exclude)
-    with_values = HostedRunEvidence.objects.filter(
-        _has_values(""),
-        run_id__in=list(at_site.values_list("pk", flat=True)),
+    runs = at_site.only("first_hour", "hour_count", "elevation_m").in_bulk()
+    evidence = HostedRunEvidence.objects.filter(
+        run_id__in=list(runs),
         contract_version=CONTRACT_VERSION,
         contract_sha256__in={
             contract_sha256(mode, model, kind) for model in Model for kind in KINDS
         },
-    )
+    ).values_list("run_id", *REQUIRED_MASKS)
+    usable = {run_id: hours for run_id, *masks in evidence if (hours := usable_hours(masks))}
     oldest_first = (
-        HostedRunAvailability.objects.filter(
-            run_id__in=list(with_values.values_list("run_id", flat=True)), available_at__lte=as_of
-        )
+        HostedRunAvailability.objects.filter(run_id__in=list(usable), available_at__lte=as_of)
         .order_by("available_at", "run_id")
         .values_list("run_id", flat=True)
     )
     for run_id in oldest_first:
-        row = summaries(_facts_sources(as_of, mode)).filter(pk=run_id).first()
         if (
-            row is not None
-            and metadata_valid(row.cell_latitude, row.cell_longitude, row.elevation_m)
-            and _usable_for_altitude(point, summary(row))
+            _usable_for_altitude(point, runs[run_id], usable[run_id])
+            and _facts_sources(as_of, mode).filter(pk=run_id).exists()
         ):
-            return row.pk, row.elevation_m
+            return run_id, runs[run_id].elevation_m
     return None
 
 

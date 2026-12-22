@@ -35,7 +35,6 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_runtime import (
-    reserve_official_schedule_jobs,
     run_official_schedule_job,
 )
 from pyracast.metering.official_schedule_scheduler import (
@@ -80,6 +79,7 @@ from tests.support.metering import (
 from tests.support.metering_settlement import link_settlement
 from tests.support.method_issues import capacity_of
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
+from tests.support.official_schedule_dispatch import reserve_official_schedule_jobs
 from tests.support.official_schedule_jobs import (
     MIDNIGHT,
     TODAY,

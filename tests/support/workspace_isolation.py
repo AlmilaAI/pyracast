@@ -2675,7 +2675,6 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     patch.setattr("django.core.mail.message.datetime", RunTime)
     for module in (
         "epias",
-        "metering.runtime",
         "notifications.runtime",
         "plants.runtime",
         "forecasts.runtime",

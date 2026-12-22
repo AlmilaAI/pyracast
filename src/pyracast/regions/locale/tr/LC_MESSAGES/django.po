@@ -6504,6 +6504,9 @@ msgstr "Geri çekilen hava gözlemi"
 msgid "Without a verified mapping"
 msgstr "Doğrulanmış eşlemesi olmayan"
 
+msgid "Work is late"
+msgstr "İşler gecikti"
+
 msgid "Workers"
 msgstr "Arka plan işleri"
 

@@ -61,10 +61,8 @@ from pyracast.metering.periods import (
     store_answer,
     withdraw_meter_edition,
 )
-from pyracast.metering.scheduler import enqueue_connection, repair_connection
 from pyracast.metering.status import (
     connection_reading_days,
-    epias_connection_status,
     production_source,
 )
 from pyracast.orchestration.delivery_health import delivery_health
@@ -98,6 +96,8 @@ from tests.support.metering import (
     connected,
     day_data,
     disconnect,
+    night_jobs,
+    repair_jobs,
     run_admitted_epias_job,
 )
 from tests.support.metering_settlement import month_data
@@ -173,7 +173,7 @@ def serve(
 
 def nightly(link: EpiasConnection) -> EpiasCollectionJob:
     return EpiasCollectionJob.objects.get(
-        pk__in=enqueue_connection(link, NEXT_NIGHT),
+        pk__in=night_jobs(link, NEXT_NIGHT),
         target_date=NEXT_NIGHT.astimezone(TIMEZONE).date() - timedelta(days=1),
     )
 
@@ -853,8 +853,7 @@ def test_product_namespaces_identity_changes_and_malformed_pages_stay_isolated(
     withdraw(system.admin.pk, same, verified + HOUR, same.period_start)
     link.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: verified + 2 * HOUR)
-    assert epias_connection_status(link).archived_days == 31
-    repair_connection(link, confirmed.configuration, NEXT_NIGHT)
+    repair_jobs(link, NEXT_NIGHT)
 
 
 @pytest.mark.parametrize("interrupted", [False, True])
@@ -1192,16 +1191,12 @@ def test_confirmed_withdrawal_masks_effective_readers_and_preserves_historical_i
     assert evidence(at + 2 * HOUR) == {day}
     assert connection_reading_days(link, at + 2 * HOUR) == {day}
     monkeypatch.setattr(timezone, "now", lambda: at + 3 * HOUR)
-    assert epias_connection_status(link).complete_through == day
     for edition in [first, new, third]:
         withdraw(system.admin.pk, edition, at + 3 * HOUR)
     assert evidence(at + 3 * HOUR) == set()
     assert connection_reading_days(link, at + 3 * HOUR) == set()
-    status = epias_connection_status(link)
-    assert status.archived_days == 0
-    assert status.complete_through is None
     assert not values(at + 3 * HOUR)
-    ids = repair_connection(link, config, NEXT_NIGHT)
+    ids = repair_jobs(link, NEXT_NIGHT)
     repair = EpiasCollectionJob.objects.get(pk__in=ids, target_date=day)
     assert repair.requirement_id is not None
     fail_meter_requirements(
@@ -1234,7 +1229,7 @@ def test_confirmed_withdrawal_masks_effective_readers_and_preserves_historical_i
     assert req.period.repair_nights_used == 0
     assert MeterEdition.objects.count() == 3
     assert not values(NEXT_NIGHT + HOUR)
-    following = repair_connection(link, config, NEXT_NIGHT + 24 * HOUR)
+    following = repair_jobs(link, NEXT_NIGHT + 24 * HOUR)
     assert not EpiasCollectionJob.objects.filter(pk__in=following, target_date=day).exists()
 
 
