@@ -21,6 +21,10 @@ const heldNotice = (tr: boolean) =>
     tr
         ? "Pyracast EIC kodu bağlantısını durdurdu. Yeniden bağlamak için Pyracast'e yazın."
         : "Pyracast stopped the EIC code connection. Write to Pyracast to connect it again.";
+const fileLength = (tr: boolean) =>
+    tr
+        ? "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
+        : "The last 14 days of hourly production are enough for a forecast. A file of three months or longer also shows your past days in Comparison.";
 const review = { code: "in_review", actor: "platform_admin" };
 const progress = {
     basis: "measured",
@@ -239,7 +243,11 @@ for (const language of ["en", "tr"] as const)
                 await expect(
                     page.locator(".pending-plant-summary .review-footer"),
                 ).toHaveCount(0);
+                await expect(
+                    notices.getByText(fileLength(tr), { exact: true }),
+                ).toHaveCount(remedy === "production_file" ? 1 : 0);
             }
+            expect(await accessibilityViolations(page, "main")).toEqual([]);
             const day = { first_day: "2026-01-01" };
             await show(
                 [
@@ -269,8 +277,23 @@ for (const language of ["en", "tr"] as const)
             ).toHaveCount(2);
             await expect(notices.getByRole("button")).toHaveCount(2);
             expect(await accessibilityViolations(page, "main")).toEqual([]);
+            await show(
+                [
+                    production("production_file", true),
+                    review,
+                    {
+                        ...day,
+                        code: "unsupported_mounting",
+                        mount_kind: "other",
+                    },
+                ],
+                tr
+                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
+                    : "No production data yet. After approval, upload a production file on the Production screen.",
+            );
+            await expect(page.getByText(fileLength(tr))).toHaveCount(0);
         });
-        test(`forecast omits preliminary figures in ${language} at ${width}`, async ({
+        test(`forecast counts the days of the last check, never a zero, in ${language} at ${width}`, async ({
             page,
         }) => {
             await page.setViewportSize({ width, height: 844 });
@@ -279,12 +302,19 @@ for (const language of ["en", "tr"] as const)
                 ? "İlk tahmin için geçmiş veriler toplanıyor."
                 : "Gathering history before the first forecast.";
             const history = { code: "gathering_history", actor: "none" };
-            for (const counts of [null, progress, meterHours, meterDays]) {
-                const preliminary = counts && {
-                    ...counts,
-                    basis: "preliminary",
-                };
-                await show([{ ...history, progress: preliminary }], plain);
+            const preliminary = (meter_days: number) => ({
+                ...progress,
+                basis: "preliminary",
+                meter_days,
+            });
+            await show(
+                [{ ...history, progress: preliminary(3) }],
+                tr
+                    ? "İlk tahmin için geçmiş veriler toplanıyor: 3/7 gün."
+                    : "Gathering history for the first forecast: 3 of 7 days.",
+            );
+            for (const counts of [null, preliminary(0)]) {
+                await show([{ ...history, progress: counts }], plain);
                 await expect(
                     page.locator("section.panel .section-heading p:not(.fine)"),
                 ).not.toContainText(/\d/);
@@ -353,6 +383,21 @@ for (const language of ["en", "tr"] as const)
                         : "Waiting for weather data at the plant's location.",
                 ),
             ).toBeVisible();
+            const lines = page.locator("section.panel .section-heading p");
+            await expect(
+                lines.filter({ hasText: fileLength(tr) }),
+            ).toBeVisible();
+            const texts = await lines.allTextContents();
+            expect(texts.indexOf(fileLength(tr))).toBe(
+                texts.findIndex((text) =>
+                    text.startsWith(
+                        tr
+                            ? "Henüz üretim verisi yok."
+                            : "No production data yet.",
+                    ),
+                ) + 1,
+            );
+            expect(await accessibilityViolations(page, "main")).toEqual([]);
             await show([production("market_code_held")], heldNotice(tr));
             await expect(
                 page
@@ -402,6 +447,7 @@ test("viewers see who can supply the missing production data", async ({
         [production("production_file")],
         "No production data yet. The workspace administrator needs to upload a production file on the Production screen.",
     );
+    await expect(page.getByText(fileLength(false))).toHaveCount(0);
 });
 
 for (const language of ["en", "tr"])

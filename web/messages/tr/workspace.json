@@ -196,6 +196,7 @@
             "no_production_data_file": "Henüz üretim verisi yok. Üretim ekranından üretim dosyası yükleyin.",
             "no_production_data_file_after_approval": "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin.",
             "no_production_data_file_readonly": "Henüz üretim verisi yok. Çalışma alanı yöneticisinin Üretim ekranından üretim dosyası yüklemesi gerekiyor.",
+            "production_file_length": "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir.",
             "no_production_data_either": "Henüz üretim verisi yok. Ayarlar → Teknik bilgiler bölümünden EIC kodunu ekleyin veya Üretim ekranından üretim dosyası yükleyin.",
             "no_production_data_either_direct": "Henüz üretim verisi yok. EIC kodunu ekleyin veya Üretim ekranından üretim dosyası yükleyin.",
             "no_production_data_either_readonly": "Henüz üretim verisi yok. Çalışma alanı yöneticisinin EIC kodunu eklemesi veya üretim dosyası yüklemesi gerekiyor.",
