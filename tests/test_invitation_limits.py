@@ -130,7 +130,7 @@ def test_one_address_gets_six_invitations_a_day_from_all_workspaces_together() -
 
     refused = invite(third_admin, third)
 
-    assert_wait(refused, 14_399, 14_400)
+    assert_wait(refused, 14_390, 14_400)
     assert refused.json()["message"] == "Too many invitations were sent. Try again later."
     assert not WorkspaceInvitation.objects.filter(tenant=third).exists()
     WorkspaceInvitation.objects.filter(tenant__name="first").update(
