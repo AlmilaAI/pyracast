@@ -23,6 +23,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, history_start
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
+    ForecastSeries,
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
     ForecastUpdateState,
@@ -35,7 +36,10 @@ from pyracast.plants.models import (
     eligible_update_plant,
     plant_is_update_eligible,
 )
-from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
+from pyracast.shared_correction.correction_file import (
+    DamagedCorrectionFileError,
+    shared_correction,
+)
 from pyracast.update_clock import in_pre_morning_quiet
 
 from . import issue
@@ -527,13 +531,19 @@ def _record_transient_failure(
     log_failure(logger, "forecast_update_failed", error, plant_id=plant.pk, state_id=state_id)
 
 
-def _days_of_version(version: str, inputs: MethodInput) -> dict[date, DayForecast]:
+def _require_correction_file() -> None:
     try:
-        output = issue.forecast(version, inputs)
+        shared_correction()
     except (DamagedCorrectionFileError, OSError) as error:
         raise _PermanentRefusalError(
             ForecastUpdateRefusalReason.METHOD_ERROR, "correction_file"
         ) from error
+
+
+def _days_of_version(version: str, inputs: MethodInput) -> dict[date, DayForecast]:
+    if version == ForecastSeries.OPEN_BLEND_V5:
+        _require_correction_file()
+    output = issue.forecast(version, inputs)
     return {day.day: day for day in issue.checked_output(output, version, inputs.target_days).days}
 
 
