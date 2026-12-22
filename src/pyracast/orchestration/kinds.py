@@ -168,7 +168,7 @@ REMOVED_JOBS = (("evaluate_outage_shadow", "outages"),)
 
 
 def drop_removed_jobs(broker: Broker) -> None:
-    def drop(_job_id: int) -> None:
+    def drop(*_args: object, **_kwargs: object) -> None:
         return None
 
     for actor, queue in REMOVED_JOBS:

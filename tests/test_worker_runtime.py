@@ -91,7 +91,9 @@ def test_a_message_of_a_removed_job_is_dropped_and_the_next_one_runs(
         detector = dramatiq.actor(
             broker=target, actor_name="detect_outages", queue_name="outages", max_retries=0
         )(lambda _scan_id: ran.set())
-        broker.enqueue(detector.message(1).copy(actor_name="evaluate_outage_shadow"))
+        queued = detector.message(1).copy(actor_name="evaluate_outage_shadow")
+        broker.enqueue(queued)
+        broker.enqueue(queued.copy(args=(), kwargs={"unknown": 1}))
         detector.send(1)
 
     monkeypatch.setattr(command, "make_broker", lambda: broker)
