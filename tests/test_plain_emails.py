@@ -606,8 +606,13 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             for hour, val in sorted(page_by_hour.items())
             if (units.round_hourly(val) or 0) > 0
         ]
+    positive_rows = expected_rows
     if case == "full_stop_overlay":
-        assert expected_rows == []
+        assert positive_rows == []
+        assert page_by_hour["09:00"] == page_by_hour["10:00"] == 0
+        assert _workbook_tomorrow_hours(message, TOMORROW) == {"09:00": 0, "10:00": 0}
+        stopped = "0.000" if language == "en" else "0,000"
+        expected_rows = [("09:00", stopped), ("10:00", stopped)]
         zero = "0.00" if language == "en" else "0,00"
         without = "140.00" if language == "en" else "140,00"
         assert f"{zero} MWh" in str(message.body)
@@ -651,7 +656,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             for hour, val in sorted(wb_hours.items())
             if val > 0
         ]
-    assert wb_positive == expected_rows
+    assert wb_positive == positive_rows
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])

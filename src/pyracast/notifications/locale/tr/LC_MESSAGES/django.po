@@ -59,6 +59,11 @@ msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s tahmini hazırlanamadı · %(workspace)s"
 
 #, python-format
+msgctxt "forecast mail update subject"
+msgid "%(plant)s: updated forecast for %(date)s · %(workspace)s"
+msgstr "%(plant)s: %(date)s için güncellenmiş tahmin · %(workspace)s"
+
+#, python-format
 msgid "%(subject)s (%(clock)s edition)"
 msgstr "%(subject)s (%(clock)s gönderimi)"
 
@@ -67,6 +72,21 @@ msgstr "15 dakikalık değerler"
 
 msgid "A supported reminder language is required."
 msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
+
+msgid "Before 12:30 bids"
+msgstr "12:30 teklif öncesi"
+
+msgid "Before 15:30 plan"
+msgstr "15:30 plan öncesi"
+
+msgid "Blocked by uncertain prior email"
+msgstr "Belirsiz önceki e-posta nedeniyle durduruldu"
+
+msgid "Change no longer material"
+msgstr "Değişiklik artık eşik altında"
+
+msgid "Changed past last safe dispatch time"
+msgstr "Son güvenli gönderim saatinden sonra değişti"
 
 msgid "Choose who receives the forecast email and when."
 msgstr "Tahmin e-postasının alıcılarını ve saatlerini belirleyin."
@@ -82,6 +102,9 @@ msgstr "Güncellenemedi."
 msgctxt "forecast mail update"
 msgid "Could not update. Showing the forecast as of %(when)s."
 msgstr "Güncellenemedi. %(when)s itibarıyla tahmin gösteriliyor."
+
+msgid "Covered by scheduled forecast email"
+msgstr "Planlı tahmin e-postasıyla karşılandı"
 
 msgctxt "forecast mail subject day"
 msgid "D j M"
@@ -99,6 +122,9 @@ msgstr "Günün bir bölümünde veri eksik, bu yüzden günlük toplam verilmed
 
 msgid "Date"
 msgstr "Tarih"
+
+msgid "Decision"
+msgstr "Karar"
 
 msgid "Deleted at"
 msgstr "Silindiği zaman"
@@ -125,6 +151,9 @@ msgstr "Santralin tahminleri ve tahmin e-postaları durduruldu."
 msgid "From"
 msgstr "Başlangıç"
 
+msgid "Gate cutoff passed"
+msgstr "Eşik saati geçti"
+
 msgid "Generation forecast"
 msgstr "Üretim tahmini"
 
@@ -141,6 +170,11 @@ msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
 #, python-format
 msgid "Last update: %(time)s"
 msgstr "Son güncelleme: %(time)s"
+
+#, python-format
+msgctxt "forecast mail latest production"
+msgid "Latest usable production: %(day)s"
+msgstr "Son kullanılabilir üretim: %(day)s"
 
 msgid "No forecast data for this day."
 msgstr "Bu gün için tahmin verisi yok."
@@ -162,6 +196,9 @@ msgstr "Geri dönüşüm kutusunu aç"
 
 msgid "Open workspace"
 msgstr "Çalışma alanını aç"
+
+msgid "Prior email evidence incomplete"
+msgstr "Önceki e-posta kanıtı eksik"
 
 msgid ""
 "Pyracast handed the workspace administrator role over to another member. You"
@@ -202,6 +239,9 @@ msgstr ""
 msgid "Since %(day)s, %(state)s counted. Still so?"
 msgstr "%(day)s itibarıyla %(state)s sayılıyor. Hâlâ böyle mi?"
 
+msgid "Suppressed after database recovery"
+msgstr "Veritabanı kurtarması sonrası bastırıldı"
+
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
@@ -211,6 +251,15 @@ msgstr "Tahmin güncellenemedi."
 #, python-format
 msgid "The forecast for %(date)s could not be prepared."
 msgstr "%(date)s için üretim tahmini hazırlanamadı."
+
+#, python-format
+msgctxt "forecast mail update lead"
+msgid ""
+"The forecast for %(day)s was updated at %(time)s and replaces the "
+"%(previous_time)s email."
+msgstr ""
+"%(day)s tahmini %(time)s itibarıyla güncellendi; %(previous_time)s "
+"e-postasının yerine geçer."
 
 msgid "The plant is in the recycle bin."
 msgstr "Santral geri dönüşüm kutusunda."
@@ -244,12 +293,25 @@ msgstr "Yarının tahmini eksik"
 msgid "Tomorrow: %(value)s %(unit)s"
 msgstr "Yarın: %(value)s %(unit)s"
 
+msgid ""
+"Until new production data arrives, the forecast cannot be corrected by the "
+"plant's own data."
+msgstr ""
+"Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle "
+"düzeltilemiyor."
+
 msgid "Update outages"
 msgstr "Kesintileri güncelle"
 
 msgctxt "forecast mail update"
 msgid "Updating"
 msgstr "Güncelleniyor"
+
+msgid "Waiting for in-flight forecast email"
+msgstr "Gönderimdeki tahmin e-postası bekleniyor"
+
+msgid "Waiting for scheduled forecast email"
+msgstr "Planlı tahmin e-postası bekleniyor"
 
 msgid "Without full outage (%(unit)s)"
 msgstr "Tam kesinti olmadan (%(unit)s)"

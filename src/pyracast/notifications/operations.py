@@ -70,6 +70,27 @@ def validate_recipient(address: str) -> None:
     plain_address(address)
 
 
+def recipient_refusal(recipients: list[str], limit: int) -> str:
+    try:
+        for address in recipients:
+            validate_recipient(address)
+    except ValidationError:
+        return NotificationDeliveryError.INVALID_RECIPIENT
+    if not recipients:
+        return NotificationDeliveryError.NO_RECIPIENTS
+    if len(recipients) > limit:
+        return NotificationDeliveryError.RECIPIENT_LIMIT_EXCEEDED
+    return ""
+
+
+def list_refusal(resolved: Resolved, limit: int) -> str:
+    """Why the resolved list is not sent, or `""`; a read of people holding an address that is
+    not plain refuses it first."""
+    if resolved.members.holds_non_plain:
+        return NotificationDeliveryError.INVALID_RECIPIENT
+    return recipient_refusal(resolved.addresses, limit)
+
+
 def _all_valid(addresses: list[str]) -> bool:
     try:
         for address in addresses:
@@ -358,7 +379,7 @@ def _cancel_withdrawn(
         timezone = schedule.region.timezone
         withdrawn = [
             pk
-            for pk, slot in deliveries.filter(OPEN).values_list("pk", "scheduled_for")
+            for pk, slot in deliveries.filter(OPEN, gate="").values_list("pk", "scheduled_for")
             if slot_clock(slot, timezone) not in settings.times
         ]
         deliveries = deliveries.filter(pk__in=withdrawn)

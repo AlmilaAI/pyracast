@@ -18,6 +18,7 @@ from pyracast.mail.policy import wire_policy
 from pyracast.notifications.addressing import Candidate, members_choice, roles
 from pyracast.notifications.models import (
     DeliveryRecipient,
+    ForecastUpdateMailReason,
     NotificationDelivery,
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -559,7 +560,10 @@ def delivery_recipient_count(delivery: NotificationDelivery) -> int | None:
     """None when nobody knows: a slot recorded after a restore without an envelope may have
     gone out from the older database to whoever its recipients were then."""
     envelope = _envelope(delivery)
-    if not envelope and delivery.last_error == NotificationDeliveryError.RESTORED:
+    if not envelope and (
+        delivery.last_error == NotificationDeliveryError.RESTORED
+        or delivery.update_decision_reason == ForecastUpdateMailReason.RESTORED
+    ):
         return None
     return len(envelope)
 

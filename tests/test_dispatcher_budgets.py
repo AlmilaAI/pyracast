@@ -84,7 +84,10 @@ from pyracast.method_forecasts.retrospective_throttle import (
 )
 from pyracast.method_forecasts.scheduler import unreadable_weather
 from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
+from pyracast.notifications import update_schedule
+from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.access import Mode
 from pyracast.orchestration import delivery_health as health_module
 from pyracast.orchestration import reconcile
@@ -1625,3 +1628,72 @@ def test_idle_one_plant_shadow_cycle_stays_within_statement_budget(
     broker.close()
     assert len(total) <= 148, (len(total), per_phase)
     assert per_phase["method"] <= 24, per_phase
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_sent_mail_cycle_at_1600_matches_statement_count_without_updates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.support.method_email import enroll_reminder
+    from tests.support.method_email import issue as seed_issue
+
+    at_1600 = datetime(2026, 11, 10, 13, 0, tzinfo=UTC)
+    morning_0900 = datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
+    tomorrow = date(2026, 11, 11)
+    system = _seed_idle_plant(at_1600, monkeypatch)
+    facts = enroll_reminder(system, monkeypatch, at=morning_0900 - HOUR)
+    seed_issue(facts, tomorrow, morning_0900 - HOUR, 50)
+    schedule = ReminderSchedule.objects.get(region=system.region)
+    schedule.times = ["09:00"]
+    schedule.effective_from = morning_0900 - HOUR
+    schedule.save(update_fields=("times", "effective_from"))
+    NotificationDelivery.objects.filter(schedule=schedule).delete()
+
+    monkeypatch.setattr(timezone, "now", lambda: morning_0900)
+    (delivery_id,) = enqueue_due(morning_0900)
+    assert process_notification(delivery_id, morning_0900)
+    sent = NotificationDelivery.objects.get(pk=delivery_id)
+    assert sent.status == "sent"
+    assert sent.method_issue is not None
+    assert sent.method_issue.target_date == tomorrow
+
+    monkeypatch.setattr(timezone, "now", lambda: at_1600)
+    dispatched(at_1600)
+    # Warm up non-notification phases so only the steady-state 16:00 cycle is measured.
+    warm_broker = StubBroker()
+    warm_actors = register_actors(warm_broker)
+    for _, operation in phases(warm_actors, at_1600):
+        assert not operation().error
+    warm_broker.close()
+    CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
+    MethodSlotJob.objects.update(
+        status=SlotStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
+    )
+
+    def measure_cycle() -> tuple[int, dict[str, int]]:
+        update_schedule._not_material_memo.clear()
+        broker = StubBroker()
+        actors = register_actors(broker)
+        per_phase: dict[str, int] = {}
+        with captured_statements() as statements:
+            for name, operation in phases(actors, at_1600):
+                with captured_statements() as phase_statements:
+                    assert not operation().error
+                per_phase[name] = len(phase_statements)
+        broker.close()
+        return len(statements), per_phase
+
+    sent_total, sent_per_phase = measure_cycle()
+    NotificationDelivery.objects.filter(pk=sent.pk).update(status="skipped")
+    without_total, without_per_phase = measure_cycle()
+
+    assert sent_per_phase["notifications"] == without_per_phase["notifications"], (
+        sent_per_phase,
+        without_per_phase,
+    )
+    assert sent_total == without_total, (
+        sent_total,
+        without_total,
+        sent_per_phase,
+        without_per_phase,
+    )

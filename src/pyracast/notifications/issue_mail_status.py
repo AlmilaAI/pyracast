@@ -58,7 +58,7 @@ def _pending(row: WithdrawalIssueImpact, now: datetime) -> bool:
                     not slot
                     or slot <= now
                     or slot < max(region.approved_at, schedule.effective_from)
-                    or deliveries.filter(scheduled_for=slot).exists()
+                    or deliveries.filter(gate="", scheduled_for=slot).exists()
                 ):
                     continue
                 upcoming = upcoming_slot_issues(row.plant_id, day, slot, now).get(row.target_date)

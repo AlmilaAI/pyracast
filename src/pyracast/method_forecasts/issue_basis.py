@@ -1,8 +1,12 @@
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import Literal
 
+from django.db import DatabaseError
+
+from pyracast.background.failures import log_failure
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.method_forecasts.inputs import meter_window, recorded_call
@@ -155,6 +159,36 @@ def forecast_basis_payload(
     version = source.version if isinstance(source, Chosen) else None
     basis = safe_forecast_basis(issue, version=version) if issue else None
     return basis.as_dict() if basis else None
+
+
+LATEST_USABLE_PRODUCTION_WARNING_DAYS = METER_LAG_DAYS + 3
+
+
+def latest_usable_production_is_behind(forecast_date: date, latest_day: date | None) -> bool:
+    return (
+        latest_day is not None
+        and (forecast_date - latest_day).days > LATEST_USABLE_PRODUCTION_WARNING_DAYS
+    )
+
+
+def safe_latest_usable_production_day(
+    issue: MethodIssue, version: MethodIssueVersion | None = None
+) -> date | None:
+    try:
+        rows = capacity_rows_for_source(issue, version)
+        return latest_usable_production_day(issue, version=version, rows=rows)
+    except DatabaseError:
+        raise
+    except DamagedStoredDataError as damage:
+        log_fault("plant", issue.plant_id, issue.target_date, "latest_usable_production", damage)
+    except Exception as error:
+        log_failure(
+            logging.getLogger(__name__),
+            "notification_production_read_failed",
+            error,
+            issue_id=issue.pk,
+        )
+    return None
 
 
 def forecast_basis_with_latest_production() -> Callable[

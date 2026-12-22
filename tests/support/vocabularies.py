@@ -92,6 +92,8 @@ from pyracast.metering.official_schedule_models import (
 from pyracast.notifications.models import (
     DeliveryRecipient,
     ForecastMailUpdateStatus,
+    ForecastUpdateGate,
+    ForecastUpdateMailReason,
     NotificationDelivery,
     PreparedMessageFormat,
     PreparedMessageKind,
@@ -1293,6 +1295,20 @@ STORED_VOCABULARIES = (
     StoredVocabulary(ReminderRecipient, "role", _reminder_recipient),
     StoredVocabulary(ReminderMemberRole, "role", _member_role),
     StoredVocabulary(DeliveryRecipient, "role", _delivery_recipient),
+    StoredVocabulary(
+        NotificationDelivery,
+        "gate",
+        _notification_delivery,
+        published=False,
+        enumeration=ForecastUpdateGate,
+    ),
+    StoredVocabulary(
+        NotificationDelivery,
+        "update_decision_reason",
+        _notification_delivery,
+        published=False,
+        enumeration=ForecastUpdateMailReason,
+    ),
     StoredVocabulary(NotificationDelivery, "status", _notification_delivery),
     StoredVocabulary(NotificationDelivery, "language", _notification_delivery),
     StoredVocabulary(
