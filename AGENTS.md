@@ -46,4 +46,5 @@ Fable when Astra is out of reach); Opus writes at `high`, `xhigh` only at a trul
 once; a migration or a mail change is rehearsed on a production copy. No family reviews its own change and none reads a
 change twice. A finding is a lead: fix it, solve it a better way or refuse it with evidence. Start from who at the plant
 uses the result and which decision it serves; judge every roadmap item before building it. Research when knowledge is
-missing, and leave what later sessions need as one short current page. A spent limit or a missing family never pauses work. Never the `max` effort.
+missing, and leave what later sessions need as one short current page. A spent limit or a missing family never pauses work.
+Never the `max` effort.
