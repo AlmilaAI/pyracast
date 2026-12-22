@@ -303,19 +303,52 @@ def test_hosted_inputs_do_not_enter_customer_paths() -> None:
                 }
 
 
+def _relative_imports(source: str, tree: ast.Module, *, is_package: bool) -> Iterator[str]:
+    parts = source.split(".")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            parents = parts[: len(parts) - node.level + is_package]
+            module = [node.module] if node.module else []
+            for alias in node.names:
+                yield ".".join(("pyracast", *parents, *module, alias.name))
+
+
+def _importers(modules: dict[str, ast.Module]) -> dict[str, set[str]]:
+    """Who imports each module, relative imports included."""
+    importers: dict[str, set[str]] = {name: set() for name in modules}
+    for source, tree in modules.items():
+        is_package = any(name.startswith(f"{source}.") for name in modules)
+        relative = ast.Module(
+            [
+                ast.Import([ast.alias(name)])
+                for name in _relative_imports(source, tree, is_package=is_package)
+            ],
+            [],
+        )
+        for imports in (tree, relative):
+            for target, _ in _internal(imports, set(modules)):
+                importers.setdefault(target, set()).add(source)
+    return importers
+
+
 def test_only_the_replay_loads_candidate_versions() -> None:
-    modules = dict(_modules())
-    assert "forecast_method.candidates" in modules
-    importers = {
-        source
-        for source, tree in modules.items()
-        for target, _ in _internal(tree, set(modules))
-        if target == "forecast_method.candidates"
-    }
-    assert importers == {
+    importers = _importers(dict(_modules()))
+    replay = {
+        "method_forecasts.replay_versions",
         "method_forecasts.replay_reads",
         "method_forecasts.management.commands.replay_forecast_method",
     }
+    for candidates in ("forecast_method.candidates", "shared_correction.version"):
+        reached: set[str] = set()
+        found = {candidates}
+        while found:
+            reached |= found
+            found = {source for name in found for source in importers[name]} - reached
+        assert reached == {candidates, *replay}
+
+    correction = {name for name in importers if name.split(".")[0] == "shared_correction"}
+    outside = {source for name in correction for source in importers[name]} - correction
+    assert outside == {"method_forecasts.replay_versions"}
 
 
 def test_region_approval_always_supplies_the_platform_hook() -> None:

@@ -1568,6 +1568,36 @@ def test_replay_accepts_candidate_v4_on_recorded_v2_tracker_span(replay: ReplayP
     assert day["b"]["score"] == day["a"]["score"]
 
 
+def test_replay_compares_the_issued_forecast_with_the_shared_correction(
+    replay: ReplayPlant,
+) -> None:
+    from pyracast.shared_correction import correction_file
+
+    _seed_real_history_for_replay(
+        replay, export_limit_mw=99.85, dc_mw=130.48, use_roof=False, record_version=None
+    )
+    options = (FIRST, FIRST, "--candidate", "open-blend-v5")
+
+    document = replay.replay_json(*options)
+
+    assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
+    assert document["arms"]["a"]["version"] == "open-blend-v4"
+    assert document["arms"]["b"]["version"] == "open-blend-v5"
+    (day,) = document["days"]
+    assert day["a"]["status"] == day["b"]["status"] == "issued"
+    assert (
+        day["b"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+        != day["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+    )
+
+    replay.monkeypatch.setattr(correction_file, "FILE_SHA256", "0" * 64)
+    correction_file.shared_correction.cache_clear()
+    (refused,) = replay.replay_json(*options)["days"]
+    assert refused["b"]["status"] == "method_error"
+    assert refused["b"]["error"] == "DamagedCorrectionFileError"
+    assert refused["b"]["score"] is None
+
+
 def test_replay_refuses_candidate_v4_on_v4_only_and_stand_in_only_spans(
     replay: ReplayPlant,
 ) -> None:

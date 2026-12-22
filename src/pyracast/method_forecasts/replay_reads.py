@@ -3,7 +3,6 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, cast
 
-from pyracast.forecast_method.candidates import replay_forecast
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecast_method.method import choose_version
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding
@@ -61,6 +60,7 @@ from .replay_scores import (
     pair_day,
     unpaired,
 )
+from .replay_versions import replay_forecast
 from .retrospective import day_ahead_slot, first_morning_at, latest_facts
 from .retrospective_runtime import PastConfiguration, past_configuration, past_weather_site
 
