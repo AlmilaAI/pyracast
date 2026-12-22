@@ -184,6 +184,11 @@ export function plannedValues(
         )
     )
         throw new DisplayError(t("resolutionAfterStart"));
+    if (
+        !outage &&
+        periods.some(({ ends_at }) => Date.parse(ends_at) <= Date.now())
+    )
+        throw new DisplayError(t("planEndPassed"));
     const [first, ...further] = periods;
     const kind = [...PLANNED_REASONS, outage?.kind].find(
         (reason) => reason === data.get("kind"),

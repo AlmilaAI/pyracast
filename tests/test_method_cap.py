@@ -299,11 +299,8 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
 
 
 def test_method_cap_and_dated_facts_reject_invalid_capacities() -> None:
-    from pyracast.incidents.capacity_in_service import (
-        CapacityInServiceError,
-        PartialOutage,
-        dated_facts_in_service,
-    )
+    from pyracast.incidents.capacity_in_service import dated_facts_in_service
+    from pyracast.incidents.capacity_timeline import CapacityInServiceError, PartialOutage
     from pyracast.plants.layout import method_cap_mw
 
     bad_net_inv = Row(1, HISTORY_FROM, 50.0, 60.0, inverter_capacity_mw=0.0, arrays=TRACKING_ARRAYS)

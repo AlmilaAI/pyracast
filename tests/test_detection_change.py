@@ -4,10 +4,10 @@ import pytest
 
 from pyracast.incidents.capacity_in_service import (
     DetectionInputs,
-    PartialOutage,
     first_detection_change,
     merged_spans,
 )
+from pyracast.incidents.capacity_timeline import PartialOutage
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row
 

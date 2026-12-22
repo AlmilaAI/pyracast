@@ -473,6 +473,7 @@
         "addPeriod": "Add another time",
         "removePeriod": "Remove",
         "startLine": "Start: {time}",
+        "planEndPassed": "This end has already passed. Choose a later end.",
         "plannedFullOutage": "Planned full outage",
         "cancelPlan": "Cancel planned outage",
         "proposePlanCancel": "Propose cancelling it"
