@@ -9,6 +9,7 @@ from pyracast.incidents.detection_state import OutageDetectionScan
 from pyracast.incidents.models import (
     OutageCandidate,
     OutageCandidateEvidence,
+    OutageCandidateKind,
     OutageCandidateStatus,
     OutageReviewStatus,
 )
@@ -70,6 +71,7 @@ def withdraw_unbacked_candidates(
         .filter(
             plant_id=plant_id, review_status=OutageReviewStatus.PENDING, retired_at__isnull=True
         )
+        .exclude(kind=OutageCandidateKind.FULL_STOP)
         .only("status", "revision", "evidence")
         .order_by("pk")
     ):

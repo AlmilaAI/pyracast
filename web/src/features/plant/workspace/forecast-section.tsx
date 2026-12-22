@@ -18,6 +18,7 @@ import {
     useForecastRead,
     type ForecastQuery,
 } from "./forecast-reading";
+import { StopNotice } from "./stop-notice";
 
 type ChosenUpdate = { date: string; id: number; at: string };
 
@@ -272,15 +273,18 @@ function ForecastWithLosses({
             onToggleAsIssued={onToggleAsIssued}
             afterSummary={
                 ask && (
-                    <LossQuestions
-                        surface="forecast"
-                        resource={losses}
-                        scope={scope}
-                        timezone={timezone}
-                        onChanged={onChanged}
-                        returnOutcome={outcome}
-                        onReturnOutcome={setOutcome}
-                    />
+                    <>
+                        <StopNotice scope={scope} timezone={timezone} />
+                        <LossQuestions
+                            surface="forecast"
+                            resource={losses}
+                            scope={scope}
+                            timezone={timezone}
+                            onChanged={onChanged}
+                            returnOutcome={outcome}
+                            onReturnOutcome={setOutcome}
+                        />
+                    </>
                 )
             }
         />

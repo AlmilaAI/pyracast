@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import chain
@@ -15,15 +15,19 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.detection_state import DetectionDataStatus, detection_status
 from pyracast.incidents.models import (
     PARTIAL_EFFECTS,
+    UNPROVEN_VERDICTS,
     OutageCandidate,
     OutageCandidateEvidence,
+    OutageCandidateKind,
     OutagePriority,
     OutageReviewStatus,
     PlantIncident,
+    StopDecision,
 )
 from pyracast.incidents.operations import create_incident, lock_incident_plant
 from pyracast.json_transforms import KeyTextTransform
 from pyracast.plants.models import Plant
+from pyracast.plants.stop_checks import on_seen_evidence
 
 if TYPE_CHECKING:
     from pyracast.plants.outage_signals import OutageSignal
@@ -149,6 +153,21 @@ def _same_event(
     )
 
 
+def _handled_as_full_stop(plant_id: int, packet: tuple[Interval, ...]) -> bool:
+    """Whether the rule for full stops already asked about these hours or knows what they are."""
+    decided = tuple(
+        StopDecision.objects.filter(
+            plant_id=plant_id,
+            withdrawn_at__isnull=True,
+            starts_at__lt=packet[-1][1],
+            ends_at__gt=packet[0][0],
+        )
+        .exclude(verdict__in=UNPROVEN_VERDICTS)
+        .values_list("starts_at", "ends_at")
+    )
+    return all(_overlaps((interval,), decided) for interval in packet)
+
+
 def _record_signal(
     plant_id: int,
     signal: OutageSignal,
@@ -158,6 +177,8 @@ def _record_signal(
 ) -> None:
     packet = _packet(signal)
     row = _same_event(plant_id, signal, packet)
+    if row is None and _handled_as_full_stop(plant_id, packet):
+        return
     tracked_from = signal.starts_at if row is None else min(row.tracked_from, signal.starts_at)
     tracked_through = (
         signal.observed_through
@@ -334,8 +355,10 @@ def owed_restart_candidates(plant_id: int) -> QuerySet[OutageCandidate]:
 
 
 def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
-    return OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True).exclude(
-        pk__in=owed_restart_candidates(plant.pk).values("pk")
+    return (
+        OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True)
+        .filter(~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"))
+        .exclude(pk__in=owed_restart_candidates(plant.pk).values("pk"))
     )
 
 
@@ -381,6 +404,7 @@ def pending_intervals_as_of(
 @dataclass(frozen=True)
 class ConfirmCandidate:
     values: dict[str, Any]
+    check_impact: Callable[[Plant, Sequence[PlantIncident]], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -420,12 +444,17 @@ def review_candidate(
     if (
         row.revision != expected_revision
         or row.review_status != OutageReviewStatus.PENDING
-        or detection_status(plant)["data_status"] == DetectionDataStatus.PENDING
+        or (
+            row.kind != OutageCandidateKind.FULL_STOP
+            and detection_status(plant)["data_status"] == DetectionDataStatus.PENDING
+        )
     ):
         raise StaleCandidateError(row)
     if isinstance(decision, ConfirmCandidate):
         incident = create_incident(access, tenant_id, region_id, plant_id, **decision.values)
         _require_related(row, incident.starts_at, incident.ends_at, "starts_at")
+        if decision.check_impact is not None:
+            decision.check_impact(plant, [incident])
         row.incident = incident
         row.review_status = OutageReviewStatus.CONFIRMED
     elif isinstance(decision, LinkCandidate):

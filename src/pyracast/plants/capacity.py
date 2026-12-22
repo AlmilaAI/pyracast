@@ -1,9 +1,10 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from itertools import groupby, pairwise
 from math import isfinite
+from operator import attrgetter
 from typing import Literal, Protocol, TypedDict
 from zoneinfo import ZoneInfo
 
@@ -437,11 +438,16 @@ def limit_changes(rows: Sequence[Row]) -> tuple[Row, ...]:
     return tuple(next(run) for _, run in groupby(rows, key=lambda row: row.limits))
 
 
-def first_difference(before: Sequence[Row], after: Sequence[Row]) -> date | None:
-    """The first day on which the limits in force differ."""
+def first_difference(
+    before: Sequence[Row],
+    after: Sequence[Row],
+    *,
+    key: Callable[[Row], object] = attrgetter("limits"),
+) -> date | None:
+    """The first day on which the values in force differ."""
     for day in sorted({row.first_day for row in (*before, *after)}):
         old, new = in_force(before, day), in_force(after, day)
-        if (old.limits if old else None) != (new.limits if new else None):
+        if (key(old) if old else None) != (key(new) if new else None):
             return day
     return None
 

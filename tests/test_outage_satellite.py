@@ -7,7 +7,12 @@ import pytest
 from pyracast.method_forecasts.outage_sources import satellite_request
 from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.satellite import SATELLITE_MODEL, SatelliteRequest, fetch_satellite
+from pyracast.openmeteo.satellite import (
+    ARCHIVE_START,
+    SATELLITE_MODEL,
+    SatelliteRequest,
+    fetch_satellite,
+)
 from pyracast.plants.models import PlantConfiguration
 from tests.support.satellite import satellite_provider, steady
 
@@ -88,6 +93,12 @@ def test_satellite_requires_paid_access_and_bounded_range() -> None:
         fetch_satellite(
             SatelliteRequest(39, 35, START, START + HOUR),
             access_for("", production=False),
+            now=lambda: START + HOUR,
+        )
+    with pytest.raises(ValueError, match="within the archive"):
+        fetch_satellite(
+            SatelliteRequest(39, 35, ARCHIVE_START - HOUR, ARCHIVE_START + HOUR),
+            access_for("fake-paid-key", production=True),
             now=lambda: START + HOUR,
         )
     with pytest.raises(ValueError, match="complete UTC hours"):

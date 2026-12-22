@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from typing import Any
 
@@ -11,6 +11,7 @@ from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.background.lease import release
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import current_capacity
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
@@ -113,7 +114,8 @@ def finish(
             },
         )
     if written and reason != Reason.TRASHED:
-        readings_changed(job.plant_id)
+        first_day = date.fromisoformat(job.review["period"]["first_day"])
+        readings_changed(job.plant_id, local_day_bounds(first_day, job.configuration.timezone)[0])
 
 
 def stop_if_changed(job: ProductionImportJob, now: datetime) -> bool:

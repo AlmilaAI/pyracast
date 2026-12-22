@@ -164,7 +164,7 @@ def mark_faulty_uploads(access: Platform, approved: PlantConfiguration) -> list[
                 ),
             )
     if faulty:
-        readings_changed(plant.pk)
+        readings_changed(plant.pk, faulty[0][0].starts_at)
     return faulty
 
 
