@@ -20,7 +20,7 @@ from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone, translation
 
-from pyracast import trash
+from pyracast import trash, update_clock
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.incidents.evidence import pinned_incidents
@@ -29,6 +29,7 @@ from pyracast.incidents.open_losses import OpenLossQuestionKind
 from pyracast.incidents.operations import finish_incident, record_open_loss_answer, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import (
+    DeliveryUncertainError,
     MailFailure,
     NotSentError,
 )
@@ -64,7 +65,7 @@ from pyracast.plants.operations import create_plant, set_plant_forecast_interval
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
 from pyracast.regions.models import Region
-from pyracast.update_clock import morning_of
+from pyracast.update_clock import SHADOW_SCHEDULES, morning_of, shadow_slots_for
 from tests.support.admin_setup import setup_url
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System, make_system
@@ -351,20 +352,26 @@ def test_only_visible_changes_outside_the_hourly_band_or_at_the_daily_threshold_
     assert process_notification(plan.pk, plan.scheduled_for)
 
 
-def test_the_hidden_midday_forecast_never_sends_an_update(morning: Morning) -> None:
+def test_the_hidden_midday_forecast_never_sends_an_update(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (daily,) = SHADOW_SCHEDULES
+    monkeypatch.setattr(update_clock, "SHADOW_SCHEDULES", (replace(daily, effective_from=TODAY),))
+    (hidden,) = shadow_slots_for(SLOT)
+    assert hidden.astimezone(ZoneInfo("Europe/Istanbul")).time() == time(13, 15)
     morning.publish(SLOT - HOUR)
     morning.sent()
     issue(
         morning.facts,
         TOMORROW,
-        CHANGE,
+        hidden,
         20,
-        reference=morning_of(CHANGE),
+        reference=morning_of(hidden),
         origin=MethodIssueOrigin.SHADOW,
     )
-    _no_change(morning, CHANGE)
-    issue(morning.facts, TOMORROW, CHANGE, 20, reference=morning_of(CHANGE))
-    assert morning.update(CHANGE).gate == "sale"
+    _no_change(morning, hidden)
+    issue(morning.facts, TOMORROW, hidden, 20, reference=morning_of(hidden))
+    assert morning.update(hidden, "plan").source_changed_at == hidden
 
 
 def test_quarter_hours_offset_and_invisible_shoulder_changes(morning: Morning) -> None:
@@ -695,6 +702,24 @@ def test_downtime_classifies_a_missed_edit_and_ignores_changes_in_the_gap(mornin
     assert not Delivery.objects.filter(schedule=unopened.schedule, gate="sale").exists()
     assert plan_only.scheduled_for == SALE + 16 * MINUTE
     assert process_notification(plan_only.pk, plan_only.scheduled_for)
+
+
+def test_no_replacement_follows_an_update_that_may_have_gone_out(transport: Morning) -> None:
+    m = transport
+    sale = m.change()
+
+    def lose_confirmation(message: EmailMessage) -> None:
+        raise DeliveryUncertainError
+
+    OpeningBackend.reply = lose_confirmation
+    assert not process_notification(sale.pk, DUE)
+    OpeningBackend.reply = None
+    changed_at = SALE + 5 * MINUTE
+    m.publish(changed_at, 20)
+    plan = m.update(changed_at, "plan")
+    assert not process_notification(plan.pk, changed_at + 15 * MINUTE)
+    assert plan.update_decision_reason == "ambiguous_predecessor"
+    assert len(OpeningBackend.sent) == 1
 
 
 def test_recovery_on_either_side_of_the_marker_and_a_late_confirmation(transport: Morning) -> None:

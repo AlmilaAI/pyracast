@@ -371,7 +371,7 @@ def save_reminders(system: System) -> None:
         system.tenant.pk,
         system.region.pk,
         expected_member_set=member_set(system.tenant.pk),
-        language="en",
+        language="tr",
         enabled=True,
         recipients=["default@example.com"],
         now=LIFTED_AT,
@@ -379,7 +379,7 @@ def save_reminders(system: System) -> None:
 
 
 def reminders_saved(system: System) -> bool:
-    return ReminderSchedule.objects.filter(region=system.region).exists()
+    return ReminderSchedule.objects.filter(region=system.region, language="tr", revision=2).exists()
 
 
 def trash_plant(system: System) -> None:
