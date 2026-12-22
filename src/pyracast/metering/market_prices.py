@@ -28,7 +28,7 @@ from pyracast.metering.market_priority import (
 
 DAY = timedelta(days=1)
 RETRY = timedelta(minutes=5)
-HISTORY_RETRY = timedelta(hours=1)
+SLOW_RETRY = timedelta(hours=1)
 HISTORY_CHUNK_DAYS = 31
 MARKET_OPENED = date(2011, 12, 1)
 logger = logging.getLogger(__name__)
@@ -111,17 +111,18 @@ def _wanted_days(series: str, now: datetime) -> tuple[date, date] | None:
     return max(first, missing - (HISTORY_CHUNK_DAYS - 1) * DAY), missing
 
 
-def _next_check(claim: Claim, series: str, now: datetime, *, failed: bool) -> datetime:
+def _next_check(claim: Claim, series: str, now: datetime, error: Exception | None) -> datetime:
     newest = newest_priced_day(now)
     wanted = _wanted_days(series, now)
     next_final = datetime.combine(newest, PRICES_FINAL, TIMEZONE)
     if wanted is None:
         return next_final
-    if not failed and wanted[1] != claim.last:
+    if error is None and wanted[1] != claim.last:
         return now
-    if wanted[1] == newest:
+    refused = isinstance(error, EpiasError) and not error.retryable
+    if wanted[1] == newest and not refused:
         return now + RETRY
-    return min(now + HISTORY_RETRY, next_final)
+    return min(now + SLOW_RETRY, next_final)
 
 
 def _claim(
@@ -181,7 +182,7 @@ def _finish(
     feed = MarketPriceFeed.objects.select_for_update().get(pk=claim.feed_id)
     if not isinstance(result, Exception):
         _store(feed.series, result, now)
-    feed.available_at = _next_check(claim, feed.series, now, failed=error is not None)
+    feed.available_at = _next_check(claim, feed.series, now, error)
     feed.save(update_fields=("available_at",))
     return error is None
 
