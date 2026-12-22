@@ -9,12 +9,24 @@ import pytest
 from django.db import connection, connections, transaction
 from django.db.models import Model
 
+# A hosted run once needed more than ten seconds before its client reached the lock.
+REACHES_LOCK_SECONDS = 30
+
 
 def _waits_for(holder_pid: int, waiter_pid: int) -> bool:
     with connection.cursor() as cursor:
         cursor.execute("SELECT %s = ANY(pg_blocking_pids(%s))", [holder_pid, waiter_pid])
         row = cursor.fetchone()
     return bool(row and row[0])
+
+
+def _activity(pid: int | None) -> object:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT state, wait_event_type, wait_event, query FROM pg_stat_activity WHERE pid = %s",
+            [pid],
+        )
+        return cursor.fetchone()
 
 
 def behind_open_transaction[T, U](
@@ -151,7 +163,7 @@ def paused_in[T, U](
     def pause(*args: object, **kwargs: object) -> object:
         result = original(*args, **kwargs) if after else None
         paused.set()
-        assert resume.wait(timeout=20)
+        assert resume.wait(timeout=REACHES_LOCK_SECONDS + 10)
         return result if after else original(*args, **kwargs)
 
     def run[R](name: str, action: Callable[[], R]) -> R:
@@ -167,12 +179,14 @@ def paused_in[T, U](
         try:
             assert paused.wait(timeout=10)
             reaching = pool.submit(run, "other", other)
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + REACHES_LOCK_SECONDS
             while "other" not in pids or not _waits_for(pids["holder"], pids["other"]):
                 if reaching.done():
                     assert not require_blocking, "The second transaction never blocked."
                     break
-                assert time.monotonic() < deadline
+                assert time.monotonic() < deadline, (
+                    f"The other client never reached the lock: {_activity(pids.get('other'))}"
+                )
                 time.sleep(0.02)
         finally:
             resume.set()
