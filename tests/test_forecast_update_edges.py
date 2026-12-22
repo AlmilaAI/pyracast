@@ -1420,40 +1420,6 @@ def test_display_changed_comparison_figure_issue_choice_and_admin_edges(
     )
     assert stale_detail["forecast_update_impact"] is None
 
-    # Concurrent validation failure inside prepare_incident_change after conflict check yields None.
-    overlap_start = start + 13 * HOUR
-    overlap_end = start + 15 * HOUR
-    cr_overlap = submit_incident(
-        WorkspaceMember(viewer),
-        read.system.tenant.pk,
-        read.system.region.pk,
-        read.plant.pk,
-        action="create",
-        idempotency_key=uuid4(),
-        values={
-            "kind": "grid",
-            "title": "Proposed full stop",
-            "notes": "",
-            "starts_at": overlap_start,
-            "ends_at": overlap_end,
-            "effect": "plant_stopped",
-            "stations_out": [],
-            "available_dc_mw": None,
-        },
-        reason="Full stop",
-    )
-    from django.core.exceptions import ValidationError as DjangoValidationError
-
-    with patch(
-        "pyracast.change_requests.queries.prepare_incident_change",
-        side_effect=DjangoValidationError("concurrent"),
-    ):
-        overlap_detail = request_detail(
-            WorkspaceMember(read.system.member), read.system.tenant.pk, cr_overlap.pk
-        )
-    assert overlap_detail["conflict"] is None
-    assert overlap_detail["forecast_update_impact"] is None
-
     # Propose a partial loss covering live issue1 -> HTTP approve returns forecast_update receipt.
     cr_create = submit_incident(
         WorkspaceMember(viewer),

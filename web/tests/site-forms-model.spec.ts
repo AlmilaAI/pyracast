@@ -11,7 +11,8 @@ import {
     sameLocation,
 } from "../src/features/portfolio/site-location";
 import {
-    kwThousandsDotHint,
+    ambiguousPower,
+    decimalPowerText,
     onboardingSteps,
     otherUnitPower,
     powerToMw,
@@ -19,6 +20,8 @@ import {
     unplacedFields,
 } from "../src/features/portfolio/onboarding-steps";
 import { decimalValue } from "../src/features/portfolio/decimal";
+import type { DraftAnswers } from "../src/features/portfolio/registration-draft";
+import { stepErrors } from "../src/features/portfolio/step-errors";
 import {
     ambiguousThousandsDot,
     otherUnitEquivalent,
@@ -270,29 +273,161 @@ test("power parsing, thousands-dot detection, and decimalValue reject thousands 
     expect(decimalValue("1e999")).toBeNaN();
     expect(decimalValue("abc")).toBeNaN();
 
-    expect(powerToMw("", "kW")).toBeUndefined();
-    expect(powerToMw("1.200", "kW")).toBeNaN();
-    expect(powerToMw("0", "MW")).toBeNaN();
-    expect(powerToMw("1200", "kW")).toBe(1.2);
-    expect(powerToMw("1.2", "MW")).toBe(1.2);
+    expect(powerToMw("", "kW", "tr")).toBeUndefined();
+    expect(powerToMw("1.200", "kW", "tr")).toBeNaN();
+    expect(powerToMw("0", "MW", "tr")).toBeNaN();
+    expect(powerToMw("1200", "kW", "tr")).toBe(1.2);
+    expect(powerToMw("1.2", "MW", "tr")).toBe(1.2);
+});
 
-    expect(kwThousandsDotHint("1.200", "kW")).toEqual({
-        digits: "1200",
-        multipleDots: false,
+const powerReadings = [
+    ["1.200", "tr", "kW", { whole: "1200", decimal: 1.2 }],
+    ["1.200", "en", "kW", { whole: "1200", decimal: 1.2 }],
+    ["1.200", "tr", "MW", 1.2],
+    ["1.200", "en", "MW", 1.2],
+    ["1,200", "tr", "kW", 1.2],
+    ["1,200", "en", "kW", { whole: "1200", decimal: 1.2 }],
+    ["1,200", "tr", "MW", 1.2],
+    ["1,200", "en", "MW", { whole: "1200", decimal: 1.2 }],
+    ["1200", "tr", "kW", 1200],
+    ["1200", "en", "MW", 1200],
+    ["1 200", "tr", "kW", 1200],
+    ["1\u00a0200", "en", "kW", 1200],
+    ["1 200,5", "tr", "kW", 1200.5],
+    ["1.2", "tr", "MW", 1.2],
+    ["1.2", "en", "kW", 1.2],
+    ["0,5", "tr", "MW", 0.5],
+    ["0,5", "en", "MW", 0.5],
+    ["0,500", "en", "MW", 0.5],
+    ["12.500,5", "tr", "kW", 12500.5],
+    ["12.500,5", "en", "MW", 12500.5],
+    ["12,500.5", "tr", "MW", 12500.5],
+    ["12,500.5", "en", "kW", 12500.5],
+    ["1.200.000", "tr", "kW", { whole: "1200000" }],
+    ["1,200,000", "en", "kW", { whole: "1200000" }],
+    ["1 20", "tr", "kW", "refused"],
+    ["1.20,5", "tr", "kW", "refused"],
+    ["-1.200", "tr", "kW", "refused"],
+    ["abc.123", "en", "kW", "refused"],
+] as const;
+
+for (const [typed, locale, unit, reading] of powerReadings)
+    test(`"${typed}" ${unit} in ${locale} is read as ${JSON.stringify(reading)}`, () => {
+        const ambiguity = ambiguousPower(typed, unit, locale);
+        const mw = powerToMw(typed, unit, locale);
+        const other = otherUnitPower(typed, unit, locale);
+        if (typeof reading === "number") {
+            expect(ambiguity).toBeNull();
+            expect(mw).toBeCloseTo(unit === "kW" ? reading / 1000 : reading, 9);
+            expect(other).not.toBeNull();
+            return;
+        }
+        expect(mw).toBeNaN();
+        expect(other).toBeNull();
+        if (reading === "refused") expect(ambiguity).toBeNull();
+        else expect(ambiguity).toMatchObject(reading);
     });
-    expect(kwThousandsDotHint("2.500", "kW")).toEqual({
-        digits: "2500",
-        multipleDots: false,
+
+test("a chosen decimal power is written with one reading in its language", () => {
+    for (const [decimal, unit, locale, text] of [
+        [1.2, "kW", "en", "1.2"],
+        [1.2, "MW", "en", "1.2"],
+        [1.2, "kW", "tr", "1,2"],
+        [24.525, "kW", "tr", "24,525"],
+        [24.525, "kW", "en", "24.5250"],
+        [24.525, "MW", "en", "24.525"],
+    ] as const) {
+        expect(decimalPowerText(decimal, unit, locale)).toBe(text);
+        expect(powerToMw(text, unit, locale)).toBeCloseTo(
+            unit === "kW" ? decimal / 1000 : decimal,
+            9,
+        );
+    }
+});
+
+test("each registration step names the answers it still needs", () => {
+    const complete: DraftAnswers = {
+        name: "Konya",
+        latitude: "37,8",
+        longitude: "32.5",
+        mount_card: "roof",
+        direction: "south",
+        mount_other: "",
+        licence_choice: "licensed",
+        seller: "self",
+        seller_other: "",
+        eic: "",
+        dc_capacity_text: "1200",
+        permitted_power_mode: "enter",
+        permitted_power_text: "1000",
+        surplus_to_grid: "",
+        production_start: "2026-01-02",
+        site_equipment: "none",
+    };
+    const errors = (
+        step: Parameters<typeof stepErrors>[0],
+        change: Partial<DraftAnswers> = {},
+        existing = false,
+    ) =>
+        stepErrors(
+            step,
+            { ...complete, ...change },
+            { existing, powerUnit: "kW", locale: "en", today: "2026-01-02" },
+        );
+    for (const step of onboardingSteps(false)) expect(errors(step)).toEqual({});
+
+    expect(errors("where", { latitude: "91", name: " " })).toEqual({
+        latitude: "coordinate",
+        name: "enterPlantName",
     });
-    expect(kwThousandsDotHint("1.200.000", "kW")).toEqual({
-        digits: "1200000",
-        multipleDots: true,
+    expect(errors("mount", { name: "" })).toEqual({});
+    expect(errors("mount", { name: "", mount_card: "" }, true)).toEqual({
+        name: "enterPlantName",
+        mount_card: "chooseOne",
     });
-    expect(kwThousandsDotHint("1.200", "MW")).toBeNull();
-    expect(kwThousandsDotHint("1200", "kW")).toBeNull();
-    expect(kwThousandsDotHint("0.000", "kW")).toBeNull();
-    expect(kwThousandsDotHint("-1.200", "kW")).toBeNull();
-    expect(kwThousandsDotHint("abc.123", "kW")).toBeNull();
+    expect(errors("mount", { direction: "" })).toEqual({
+        direction: "chooseOne",
+    });
+    expect(errors("mount", { mount_card: "other" })).toEqual({
+        mount_other: "writeOneSentence",
+    });
+    expect(errors("mount", { mount_card: "tracker", direction: "" })).toEqual(
+        {},
+    );
+    expect(errors("licence", { licence_choice: "" })).toEqual({
+        licence_choice: "chooseOne",
+    });
+    expect(errors("licence", { seller: "", eic: "40W" })).toEqual({
+        seller: "chooseOne",
+        eic: { kind: "eic", reason: "length" },
+    });
+    expect(errors("licence", { seller: "other" })).toEqual({
+        seller_other: "writeOneSentence",
+    });
+    expect(
+        errors("size", {
+            licence_choice: "unlicensed_own_site",
+            dc_capacity_text: "",
+            permitted_power_text: "1,000",
+            production_start: "2026-01-03",
+        }),
+    ).toEqual({
+        dc_capacity_mw: "positiveNumberRequired",
+        permitted_power_mw: {
+            kind: "single_comma",
+            typed: "1,000",
+            whole: "1000",
+            decimal: 1,
+        },
+        surplus_to_grid: "chooseOne",
+        production_start: "productionStartNotFuture",
+    });
+    expect(
+        errors("size", { permitted_power_mode: "", production_start: "" }),
+    ).toEqual({
+        permitted_power_mw: "chooseOne",
+        production_start: "chooseProductionStart",
+    });
 });
 
 test("forecast notices follow server facts, role and the date of the refusal", () => {
@@ -415,22 +550,22 @@ test("created-plant arrival is consumed once on forecast, discarded on non-landi
 });
 
 test("otherUnitPower converts valid power figures to the complementary unit and rejects invalid forms", () => {
-    expect(otherUnitPower("900", "MW")).toEqual({
+    expect(otherUnitPower("900", "MW", "tr")).toEqual({
         value: 900000,
         unit: "kW",
     });
-    expect(otherUnitPower("800", "kW")).toEqual({
+    expect(otherUnitPower("800", "kW", "tr")).toEqual({
         value: 0.8,
         unit: "MW",
     });
-    expect(otherUnitPower("0,8", "MW")).toEqual({
+    expect(otherUnitPower("0,8", "MW", "tr")).toEqual({
         value: 800,
         unit: "kW",
     });
-    expect(otherUnitPower("", "MW")).toBeNull();
-    expect(otherUnitPower("0", "MW")).toBeNull();
-    expect(otherUnitPower("-5", "MW")).toBeNull();
-    expect(otherUnitPower("1.200", "kW")).toBeNull();
+    expect(otherUnitPower("", "MW", "tr")).toBeNull();
+    expect(otherUnitPower("0", "MW", "tr")).toBeNull();
+    expect(otherUnitPower("-5", "MW", "tr")).toBeNull();
+    expect(otherUnitPower("1.200", "kW", "tr")).toBeNull();
 });
 
 test("registration summary row order and labels share one canonical definition", () => {
