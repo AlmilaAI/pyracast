@@ -1,6 +1,7 @@
 import os
 import re
 import shlex
+import subprocess
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -397,6 +398,89 @@ def test_the_broker_image_reads_the_security_host_then_a_dated_snapshot() -> Non
     assert "archive.ubuntu.com" not in dockerfile
     assert "http://" not in dockerfile
     assert index_updates == ["apt update --error-on=any"]
+
+
+DEBIAN_SOURCES = """\
+URIs: http://deb.debian.org/debian
+Suites: trixie trixie-updates
+
+URIs: http://deb.debian.org/debian-security
+Suites: trixie-security
+"""
+DEBIAN_PACKAGES = re.compile(r"(?ms)^RUN ((?:install|upgrade)\(\) .*?) \\\n    && (?:rm|mkdir) ")
+APT_REACHING_ONLY = """\
+#!/bin/sh
+echo "$1" >> "$APT_CALLS"
+grep -q '^URIs: http://{reachable}/' "$APT_SOURCES" || exit 100
+"""
+
+
+@pytest.mark.parametrize(
+    ("reachable", "sources", "tries"),
+    [
+        ("deb.debian.org", ["/debian", "/debian-security"], 1),
+        ("snapshot.debian.org", ["/archive/debian/DAY", "/archive/debian-security/DAY"], 2),
+    ],
+    ids=["mirror", "archive"],
+)
+def test_debian_packages_come_from_the_archive_only_when_the_mirror_fails(
+    tmp_path: Path, reachable: str, sources: list[str], tries: int
+) -> None:
+    instructions = [
+        instruction
+        for dockerfile in ("Dockerfile", "web/Dockerfile")
+        for instruction in DEBIAN_PACKAGES.findall((ROOT / dockerfile).read_text(encoding="utf-8"))
+    ]
+    apt = tmp_path / "apt-get"
+    apt.write_text(APT_REACHING_ONLY.format(reachable=reachable), encoding="utf-8")
+    apt.chmod(0o755)
+    listed = tmp_path / "debian.sources"
+    calls = tmp_path / "calls"
+
+    assert len(instructions) == 3
+    for instruction in instructions:
+        listed.write_text(DEBIAN_SOURCES, encoding="utf-8")
+        calls.write_text("", encoding="utf-8")
+        subprocess.run(  # noqa: S603 -- a tracked image instruction with a stand-in apt-get.
+            ["/bin/sh", "-c", instruction.replace("/etc/apt/sources.list.d", str(tmp_path))],
+            env={
+                "PATH": f"{tmp_path}:/usr/bin:/bin",
+                "APT_CALLS": str(calls),
+                "APT_SOURCES": str(listed),
+            },
+            check=True,
+            timeout=10,
+        )
+
+        paths = re.findall(
+            rf"^URIs: http://{re.escape(reachable)}(/\S+)$", listed.read_text(), re.M
+        )
+        assert [re.sub(r"\d{8}T000000Z", "DAY", path) for path in paths] == sources
+        assert calls.read_text().split().count("update") == tries
+
+
+def test_the_postgresql_image_reads_alpine_packages_from_a_second_server_too(
+    tmp_path: Path,
+) -> None:
+    dockerfile = (ROOT / "deploy/postgres/Dockerfile").read_text(encoding="utf-8")
+    (edit,) = re.findall(r"^RUN (sed .*) /etc/apk/repositories$", dockerfile, re.M)
+    repositories = tmp_path / "repositories"
+    repositories.write_text("https://dl-cdn.alpinelinux.org/alpine/v3.24/main\n", encoding="utf-8")
+
+    subprocess.run([*shlex.split(edit), str(repositories)], check=True, timeout=10)  # noqa: S603
+
+    assert repositories.read_text(encoding="utf-8").splitlines() == [
+        "https://dl-cdn.alpinelinux.org/alpine/v3.24/main",
+        "https://mirrors.edge.kernel.org/alpine/v3.24/main",
+    ]
+    assert dockerfile.index(edit) < dockerfile.index("RUN apk add")
+
+
+def test_no_image_reads_debian_packages_without_the_fallback() -> None:
+    for dockerfile in ("Dockerfile", "web/Dockerfile", "deploy/gateway/Dockerfile"):
+        text = (ROOT / dockerfile).read_text(encoding="utf-8")
+        guarded = "".join(DEBIAN_PACKAGES.findall(text))
+        assert text.count("apt-get") == guarded.count("apt-get"), dockerfile
 
 
 def test_ci_clusters_run_the_production_postgresql_image() -> None:
