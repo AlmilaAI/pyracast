@@ -10,7 +10,7 @@ from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 
 from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
-from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
+from pyracast.background.failures import BACK_OFF, Deferrals, isolate, run_steps
 from pyracast.background.lease import holding, release
 from pyracast.forecast_method.availability import published_at
 from pyracast.forecast_method.contract import Member
@@ -299,6 +299,13 @@ EARLIER_DAYS_SEARCH = 0
 _earlier_days_searches = Deferrals(timedelta(minutes=10))
 
 
+def _search_earlier_days(now: datetime, is_quiet: QuietCheck) -> None:
+    if _earlier_days_searches.active(now):
+        return
+    discover_weather_extensions(now, is_quiet=is_quiet)
+    _earlier_days_searches.defer(EARLIER_DAYS_SEARCH, now)
+
+
 def reconcile_weather_feeds(
     now: datetime,
     *,
@@ -309,25 +316,23 @@ def reconcile_weather_feeds(
     is_quiet = quiet_for_planning if admission is None else admission.quiet_for_planning
     if not is_quiet(sampled):
         return
-    failures = 0
-    if not _earlier_days_searches.active(now):
-        _earlier_days_searches.defer(EARLIER_DAYS_SEARCH, now)
-        try:
-            discover_weather_extensions(now, is_quiet=is_quiet)
-        except ItemsFailedError as error:
-            failures += error.count
-    for rotation, rows, step in (
+    outdated = current_point_feeds().exclude(contract_sha256=feed_contract_sha256(Mode.PAID))
+    run_steps(
         (
-            _rollovers,
-            current_point_feeds().exclude(contract_sha256=feed_contract_sha256(Mode.PAID)),
-            _rollover,
+            ("earlier_days_search", partial(_search_earlier_days, now, is_quiet)),
+            ("rollovers", partial(_rollovers.visit, outdated, _rollover, now, is_quiet)),
+            (
+                "admissions",
+                partial(
+                    _admissions.visit,
+                    _eligible_plants(),
+                    partial(_open, is_quiet=is_quiet),
+                    now,
+                    is_quiet,
+                ),
+            ),
+            ("progress", partial(_progress_checks.visit, _pending(now), _progress, now, is_quiet)),
         ),
-        (_admissions, _eligible_plants(), partial(_open, is_quiet=is_quiet)),
-        (_progress_checks, _pending(now), _progress),
-    ):
-        try:
-            rotation.visit(rows, step, now, is_quiet)
-        except ItemsFailedError as error:
-            failures += error.count
-    if failures:
-        raise ItemsFailedError(failures)
+        logger=logger,
+        phase="weather_feeds",
+    )
