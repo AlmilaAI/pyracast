@@ -323,7 +323,6 @@
         "siteUnavailable": "This plant is not available."
     },
     "Reminders": {
-        "addTime": "Add time",
         "emailRecipients": "Recipients",
         "emailLanguage": "Email language",
         "addAddress": "Add address",
@@ -333,11 +332,7 @@
         "enableForecastEmailsForThisPlant": "Send forecast email for this plant",
         "recentDeliveries": "Forecast email history",
         "noDeliveriesYet": "No forecast emails yet.",
-        "sendsForecastMadeYesterday": "Sends the forecast made yesterday",
-        "deliveryTimes": "Send times",
-        "deliveryTime": "Send time {index, number}",
-        "removeDeliveryTime": "Remove send time {index, number}",
-        "dailyLimit": "At most {limit, number} a day.",
+        "sendTime": "Every day at {time}; again if the forecast changes.",
         "recipientLimitExceeded": "Sending is paused: more than {limit, number} recipients. Remove addresses or turn off All members.",
         "chooseAtMost": "Choose at most {limit, number} recipients.",
         "emailAddress": "Email address {index, number}",
@@ -479,6 +474,7 @@
         "proposeSeparately": "A proposal holds one period. Propose these hours separately: {hours}.",
         "removePeriod": "Remove",
         "startLine": "Start: {time}",
+        "planEndPassed": "This end has already passed. Choose a later end.",
         "plannedFullOutage": "Planned full outage",
         "cancelPlan": "Cancel planned outage",
         "proposePlanCancel": "Propose cancelling it"

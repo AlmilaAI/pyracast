@@ -128,6 +128,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("notifications", "0024_no_shadow_delivery_issue"),
     ("notifications", "0025_delivery_figure_identity"),
     ("notifications", "0026_updated_forecast_mail"),
+    ("notifications", "0027_one_regular_forecast_mail"),
     ("plants", "0001_initial"),
     ("plants", "0002_plant_event_action_and_calibration_error_checks"),
     ("plants", "0003_lease_check_and_observation_trigger"),
@@ -187,5 +188,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0040_plant_next_stop_check_at"),
     ("incidents", "0014_stop_ended_from_production"),
     ("incidents", "0015_planned_stop"),
-    ("notifications", "0027_zero_price_mail"),
+    ("notifications", "0028_zero_price_mail"),
 )

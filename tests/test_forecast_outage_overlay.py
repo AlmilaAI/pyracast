@@ -154,7 +154,6 @@ def _compose_mail_figures(
         defaults={
             "enabled": True,
             "language": "en",
-            "times": ["10:00"],
             "effective_from": mail_time - timedelta(days=1),
         },
     )

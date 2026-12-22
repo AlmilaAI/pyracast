@@ -109,7 +109,6 @@ def test_reminder_limit_translates_parameters_without_changing_english(
                 "enabled": False,
                 "include_workspace_members": False,
                 "recipients": ["one@example.com", "two@example.com", "three@example.com"],
-                "times": [],
                 "language": "en",
                 "expected_revision": 0,
             },

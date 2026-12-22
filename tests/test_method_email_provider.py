@@ -11,18 +11,15 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.background import clock as job_clock
-from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
-from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
-from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications import runtime as reminders
 from pyracast.notifications.jobs import process_notification
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, REMINDER, register_actors
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.method_email import issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import (
@@ -34,14 +31,15 @@ from tests.support.method_issues import (
     recorded_access,
     weather_transport,
 )
-from tests.support.morning import hold_run, weather
+from tests.support.morning import weather
 from tests.support.notifications import member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 EARLY = SLOT - timedelta(hours=1)
 MORNING = SLOT.replace(hour=5, minute=40)
-EARLY_SEND = MORNING - timedelta(minutes=10)
+LAST_CHECK = SLOT.replace(minute=25)
+SEND = SLOT.replace(minute=30)
 DISPATCH_LAG = timedelta(seconds=5)
 TOMORROW = SLOT.date() + timedelta(days=1)
 SAVED_FORECAST_LINE = "The forecast could not be updated."
@@ -65,8 +63,7 @@ def morning_plant(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Pl
         language="en",
         enabled=True,
         recipients=[system.member.email],
-        times=["09:00", "10:00"],
-        now=EARLY_SEND - timedelta(minutes=1),
+        now=MORNING - timedelta(minutes=1),
     )
     issue(facts, TOMORROW, MORNING - timedelta(days=1), 50)
     return plant
@@ -97,62 +94,8 @@ def queued_reminder(broker: StubBroker, slot: datetime, now: datetime) -> Notifi
     return NotificationDelivery.objects.get(pk=delivery_id)
 
 
-def test_a_reminder_waits_for_the_next_cycle_when_its_update_time_crosses_the_cutoff(
-    morning_plant: Plant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    plant = morning_plant
-    ReminderSchedule.objects.filter(region=plant.region).update(times=["08:30", "08:40"])
-    send = update = MORNING
-    cutoff = update - timedelta(seconds=1)
-    after = send + timedelta(seconds=1)
-    published: list[str] = []
-
-    class RecordingBroker(StubBroker):
-        def enqueue[Result](
-            self, message: Message[Result], *, delay: int | None = None
-        ) -> Message[Result]:
-            published.append(message.actor_name)
-            return super().enqueue(message, delay=delay)
-
-    broker = RecordingBroker()
-    actors = register_actors(broker)
-    early_send = EARLY_SEND
-    cycle(actors, monkeypatch, early_send)
-    run_next_slot(broker)
-    assert queued_reminder(broker, early_send, early_send).status == "sent"
-    published.clear()
-
-    now = cutoff
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    monkeypatch.setattr(reminders, "datetime", SimpleNamespace(now=lambda _: now))
-    for name, dispatch in phases(actors, cutoff):
-        dispatch()
-        if name == "method":
-            now = after
-
-    assert not NotificationDelivery.objects.filter(scheduled_for=send).exists()
-    assert not MethodSlotJob.objects.filter(plant=plant, slot_at=update).exists()
-    assert REMINDER.actor not in published
-
-    cycle(actors, monkeypatch, after)
-    assert MethodSlotJob.objects.filter(plant=plant, slot_at=update).exists()
-    job = MethodSlotJob.objects.get(plant=plant, slot_at=update)
-    assert (
-        Message.decode(broker.queues[METHOD_ISSUE.queue].get_nowait()).actor_name
-        == "collect_morning_weather"
-    )
-    assert Message.decode(broker.queues[METHOD_ISSUE.queue].get_nowait()).args == (job.pk,)
-    assert published.index(METHOD_ISSUE.actor) < published.index(REMINDER.actor)
-    delivery = queued_reminder(broker, send, after)
-    assert (delivery.status, delivery.attempts, delivery.method_issue_id) == ("pending", 0, None)
-    assert delivery.available_at == after + timedelta(seconds=30)
-    assert delivery.forecast_kind == ""
-    assert len(mail.outbox) == 1
-    assert SAVED_FORECAST_LINE not in mail.outbox[0].body
-
-
 @pytest.mark.parametrize("fault", ["disabled", "quota-one"])
-def test_both_morning_emails_send_the_current_forecast_during_provider_faults(
+def test_the_email_sends_the_current_forecast_during_provider_faults(
     morning_plant: Plant, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
     plant = morning_plant
@@ -166,23 +109,18 @@ def test_both_morning_emails_send_the_current_forecast_during_provider_faults(
     cycle(actors, monkeypatch, MORNING + DISPATCH_LAG)
     assert MethodSlotJob.objects.filter(plant=plant, slot_at=MORNING).exists()
     run_next_slot(broker)
-    deliveries = []
-    for send in (MORNING + timedelta(minutes=20), MORNING + timedelta(minutes=80)):
-        send_time = send + DISPATCH_LAG
-        cycle(actors, monkeypatch, send_time)
-        deliveries.append(queued_reminder(broker, send, send_time))
+    cycle(actors, monkeypatch, SEND + DISPATCH_LAG)
+    delivery = queued_reminder(broker, SEND, SEND + DISPATCH_LAG)
 
-    assert [delivery.status for delivery in deliveries] == ["sent", "sent"]
-    assert [delivery.forecast_kind for delivery in deliveries] == ["current", "current"]
-    for delivery in deliveries:
-        assert delivery.method_issue is not None
-        assert (delivery.method_issue.slot_at, delivery.method_issue.target_date) == (
-            MORNING,
-            TOMORROW,
-        )
-        assert MethodSlotJob.objects.get(plant=plant, slot_at=MORNING).status == "succeeded"
-    assert len(mail.outbox) == 2
-    assert all(SAVED_FORECAST_LINE not in message.body for message in mail.outbox)
+    assert (delivery.status, delivery.forecast_kind) == ("sent", "current")
+    assert delivery.method_issue is not None
+    assert (delivery.method_issue.slot_at, delivery.method_issue.target_date) == (
+        MORNING,
+        TOMORROW,
+    )
+    assert MethodSlotJob.objects.get(plant=plant, slot_at=MORNING).status == "succeeded"
+    (message,) = mail.outbox
+    assert SAVED_FORECAST_LINE not in message.body
 
 
 @pytest.mark.parametrize("result", ["succeeded", "failed"])
@@ -205,58 +143,45 @@ def test_late_morning_email_waits_for_its_running_forecast_and_uses_the_outcome(
         )
     broker = StubBroker()
     actors = register_actors(broker)
-    ReminderSchedule.objects.filter(region=plant.region).update(times=["08:30", "08:45"])
-    early_send = EARLY_SEND
-    early_now = early_send + DISPATCH_LAG
-    cycle(actors, monkeypatch, early_now)
-    run_next_slot(broker)
-    early_delivery = queued_reminder(broker, early_send, early_now)
-    assert early_delivery.status == "sent"
-    assert early_delivery.method_issue_id is not None
-    assert len(mail.outbox) == 1
-
     job = pending_slot(plant, MORNING)
+    job.phase = "catch_up"
+    job.available_at = LAST_CHECK
     job.status = "running"
     job.lease_token = uuid4()
-    job.lease_expires_at = MORNING + timedelta(minutes=15)
-    job.save(update_fields=("status", "lease_token", "lease_expires_at"))
-    send = MORNING + timedelta(minutes=5)
-    send_time = send + DISPATCH_LAG
+    job.lease_expires_at = SEND + timedelta(minutes=10)
+    job.save(update_fields=("phase", "available_at", "status", "lease_token", "lease_expires_at"))
+    send_time = SEND + DISPATCH_LAG
     cycle(actors, monkeypatch, send_time)
-    delivery = queued_reminder(broker, send, send_time)
+    delivery = queued_reminder(broker, SEND, send_time)
 
     assert (delivery.status, delivery.attempts, delivery.available_at) == (
         "pending",
         0,
         send_time + timedelta(seconds=30),
     )
-    assert len(mail.outbox) == 1
+    assert not mail.outbox
 
-    finished = MORNING + timedelta(minutes=15, seconds=5)
+    finished = SEND + timedelta(minutes=10, seconds=5)
     monkeypatch.setattr(timezone, "now", lambda: finished)
     if result == "succeeded":
-        for member in Member:
-            hold_run(member, gate_run(member, MORNING), finished)
-        deliver_method_issue(job.pk)
-    else:
-        MethodSlotJob.objects.filter(pk=job.pk).update(
-            status=result, finished_at=finished, lease_token=None, lease_expires_at=None
-        )
-    job.refresh_from_db()
-    assert job.status == result
+        facts = PlantMethodFacts.objects.get(plant=plant)
+        issue(facts, TOMORROW, LAST_CHECK, 60, reference=MORNING)
+    MethodSlotJob.objects.filter(pk=job.pk).update(
+        status=result, finished_at=finished, lease_token=None, lease_expires_at=None
+    )
     cycle(actors, monkeypatch, finished)
-    delivery = queued_reminder(broker, send, finished)
+    delivery = queued_reminder(broker, SEND, finished)
     assert delivery.status == "sent"
     assert delivery.method_issue is not None
-    assert len(mail.outbox) == 2
+    (message,) = mail.outbox
     if result == "succeeded":
         assert delivery.forecast_kind == "current"
         assert (delivery.method_issue.slot_at, delivery.method_issue.target_date) == (
-            MORNING,
+            LAST_CHECK,
             TOMORROW,
         )
-        assert SAVED_FORECAST_LINE not in mail.outbox[1].body
+        assert SAVED_FORECAST_LINE not in message.body
     else:
         assert delivery.forecast_kind == "saved_complete"
-        assert delivery.method_issue_id == early_delivery.method_issue_id
-        assert SAVED_FORECAST_LINE in mail.outbox[1].body
+        assert delivery.method_issue.slot_at == MORNING - timedelta(days=1)
+        assert SAVED_FORECAST_LINE in message.body

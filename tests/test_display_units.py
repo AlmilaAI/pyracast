@@ -67,6 +67,7 @@ from pyracast.regions.zones import ISTANBUL_ZONE
 from pyracast.solar import Daylight
 from tests.support.budgets import assert_scale_invariant, query_budget
 from tests.support.domain import NOW, System, make_system
+from tests.support.method_email import finished_morning
 from tests.support.method_issues import capacity_of, enroll
 from tests.support.notifications import LOCAL_MAIL, SLOT, attached_sheet, member_set
 from tests.support.official_schedule import stored_snapshot
@@ -600,7 +601,6 @@ def test_forecast_emails_and_workbooks_follow_plant_display_units(
             language=language,
             enabled=True,
             recipients=[system.member.email],
-            times=["10:00"],
             now=NOW,
         )
         regime = (
@@ -656,6 +656,7 @@ def test_forecast_emails_and_workbooks_follow_plant_display_units(
                 available_dc_mw=None,
             )
 
+        finished_morning(plant)
         enqueue_due(SLOT)
         delivery_id = NotificationDelivery.objects.get(
             schedule__region=system.region, scheduled_for=SLOT

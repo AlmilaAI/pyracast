@@ -19,7 +19,6 @@ from pyracast.notifications.formats import (
     long_day,
     subject_day,
     utc_offset,
-    with_edition,
 )
 from pyracast.notifications.links import forecast_day_url, stop_hours_url
 from pyracast.notifications.models import PreparedMessageFormat
@@ -74,21 +73,18 @@ def workspace_line(identity: MailIdentity) -> str:
     return _("Workspace: %(workspace)s") % {"workspace": identity.mail_workspace()}
 
 
-def no_forecast_subject(plant: MailIdentity, day: date, edition: str | None) -> str:
-    return with_edition(
-        _("%(plant)s: no forecast for %(date)s · %(workspace)s") % _subject_values(plant, day),
-        edition,
-    )
+def no_forecast_subject(plant: MailIdentity, day: date) -> str:
+    return _("%(plant)s: no forecast for %(date)s · %(workspace)s") % _subject_values(plant, day)
 
 
 def no_forecast_sentence(day: date) -> str:
     return _("The forecast for %(date)s could not be prepared.") % {"date": long_day(day)}
 
 
-def _subject(report: ForecastReport, shown: Figure, edition: str | None) -> str:
+def _subject(report: ForecastReport, shown: Figure) -> str:
     tomorrow = report.days[-1]
     if shown.gap == "missing":
-        return no_forecast_subject(report, tomorrow.day, edition)
+        return no_forecast_subject(report, tomorrow.day)
     values = _subject_values(report, tomorrow.day)
     if report.update_lead:
         return (
@@ -102,7 +98,7 @@ def _subject(report: ForecastReport, shown: Figure, edition: str | None) -> str:
         subject = _("%(plant)s: forecast for %(date)s is incomplete · %(workspace)s")
     else:
         subject = _("%(plant)s: forecast for %(date)s · %(workspace)s")
-    return with_edition(subject % values, edition)
+    return subject % values
 
 
 def _amount(value: float, units: DisplayUnits, space: str) -> str:
@@ -282,9 +278,7 @@ def render_no_forecast(
     loss_prompt: Mapping[str, object] | None = None,
 ) -> dict[str, str]:
     label = plant.mail_plant()
-    resolved_subject = (
-        no_forecast_subject(plant, tomorrow, mail.edition) if subject is None else subject
-    )
+    resolved_subject = no_forecast_subject(plant, tomorrow) if subject is None else subject
     resolved_loss_prompt = (
         _loss_prompt(open_losses, units, mail) if loss_prompt is None else loss_prompt
     )
@@ -331,9 +325,7 @@ def _render_report_bodies(
             True,
         )
     tomorrow_shown = figure(tomorrow)
-    resolved_subject = (
-        _subject(report, tomorrow_shown, mail.edition) if subject is None else subject
-    )
+    resolved_subject = _subject(report, tomorrow_shown) if subject is None else subject
     days = [
         _day(
             tomorrow,

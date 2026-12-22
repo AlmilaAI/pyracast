@@ -40,7 +40,7 @@ from pyracast.change_requests.preparation import (
     review_context,
 )
 from pyracast.errors import MESSAGES, DomainError, ErrorCode
-from pyracast.incidents.models import IncidentRevision, OpenLossAnswer, OutageEffect
+from pyracast.incidents.models import IncidentKind, IncidentRevision, OpenLossAnswer, OutageEffect
 from pyracast.incidents.operations import StaleIncidentError, lock_incident_plant
 from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
 from pyracast.plants.display_units import plant_display_units
@@ -57,6 +57,18 @@ def inbox(
     if plant_id is not None:
         rows = rows.filter(plant_id=plant_id)
     return _with_triage(rows).order_by("-created_at", "-pk")
+
+
+def price_stop_proposed(plant_id: int, start: datetime, end: datetime) -> bool:
+    return IncidentChange.objects.filter(
+        request__plant_id=plant_id,
+        request__status=ChangeRequestStatus.PENDING,
+        action__in=INCIDENT_EDITS,
+        kind=IncidentKind.PRICE,
+        effect=OutageEffect.PLANT_STOPPED,
+        starts_at__lt=end,
+        ends_at__gt=start,
+    ).exists()
 
 
 def _with_triage(rows: QuerySet[ChangeRequest]) -> QuerySet[ChangeRequest]:
@@ -207,12 +219,13 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
                         change.ends_at if change.action == IncidentChangeAction.RESOLVE else None
                     ),
                     lock=False,
+                    stated_at=request.created_at,
                 )
             except ValidationError, ObjectDoesNotExist, DomainError, StaleIncidentError:
                 forecast_update_impact = None
             else:
                 forecast_update_impact = incident_impact_for_write(
-                    plant, (prepared,), timezone.now()
+                    plant, prepared, timezone.now()
                 ).impact_payload()
     return {
         **_single_summary(request, authority),

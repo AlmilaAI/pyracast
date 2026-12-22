@@ -4,8 +4,10 @@ from datetime import date, datetime, timedelta
 from math import fsum
 from typing import Any
 
+from pyracast.change_requests.queries import price_stop_proposed
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.forecasts.selection import day_total
+from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import IncidentKind
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.market_calendar import newest_priced_day
@@ -86,7 +88,7 @@ def tomorrows_zero_prices(now: datetime) -> frozenset[datetime]:
 
 
 def zero_price_hours(plant: Plant, now: datetime) -> ZeroPriceHours | None:
-    """What a licensed plant is asked about: nothing once a stop for these hours is planned."""
+    """What a licensed plant is asked about: nothing once a price stop is planned or proposed."""
     zero_priced = tomorrows_zero_prices(now)
     if len(zero_priced) < HOURS_WORTH_ASKING or plant.region.timezone != MARKET_ZONE.key:
         return None
@@ -117,10 +119,9 @@ def _forecast_in(
     normal, _issue, scenario = overlay_method_figure(
         plant, chosen.issue, 60, now, records, version=chosen.version
     )
-    answers = [row for row in records if row.planned and row.kind == IncidentKind.PRICE]
-    for start, _energy in _producing(normal["intervals"], zero_priced, installed):
-        if any(row.overlaps(start, start + _HOUR) for row in answers):
-            return None
+    asked = _joined([start for start, _ in _producing(normal["intervals"], zero_priced, installed)])
+    if _answered(plant, asked, records):
+        return None
     result = scenario["result"] if scenario else normal
     total = day_total(result)
     producing = tuple(_producing(result["intervals"], zero_priced, installed))
@@ -130,6 +131,15 @@ def _forecast_in(
         _joined([start for start, _energy in producing]),
         fsum(energy for _start, energy in producing),
         total,
+    )
+
+
+def _answered(plant: Plant, asked: Sequence[Period], records: Sequence[IncidentEvidence]) -> bool:
+    planned = [row for row in records if row.planned and row.kind == IncidentKind.PRICE]
+    return any(
+        any(row.overlaps(start, end) for row in planned)
+        or price_stop_proposed(plant.pk, start, end)
+        for start, end in asked
     )
 
 

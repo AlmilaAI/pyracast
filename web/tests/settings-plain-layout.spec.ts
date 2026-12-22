@@ -1,7 +1,7 @@
 import { expect, test } from "./support/test";
 import { mockApi, paged, plant, region } from "./support/workspace";
 
-test("Settings opens Forecast email first with one-line deliveries, native time input and labeled quota", async ({
+test("Settings opens Forecast email first with one-line deliveries and labeled quota", async ({
     page,
 }) => {
     await mockApi(page);
@@ -10,8 +10,7 @@ test("Settings opens Forecast email first with one-line deliveries, native time 
             json: {
                 enabled: true,
                 state: "sending",
-                times: ["09:00"],
-                daily_reminder_limit: 2,
+                send_time: "09:30",
                 language: "en",
                 include_workspace_members: true,
                 hide_recipients: false,
@@ -19,7 +18,6 @@ test("Settings opens Forecast email first with one-line deliveries, native time 
                 recipient_limit: 20,
                 revision: 1,
                 member_set: "m1",
-                morning_update: "09:15",
                 addresses: {
                     workspace_recipients: ["owner@example.com"],
                     recipients: ["ops@example.com"],
@@ -91,17 +89,6 @@ test("Settings opens Forecast email first with one-line deliveries, native time 
     await expect(page.locator("p.recipient-count")).toHaveText(
         "2 recipients (at most 20)",
     );
-    await expect(page.getByLabel("Send time 1")).toHaveAttribute(
-        "type",
-        "time",
-    );
-    await expect(page.getByText("24-hour time, for example 09:15")).toHaveCount(
-        0,
-    );
-    await expect(page.getByText("At most 2 a day.")).toHaveCount(0);
-    await page.getByRole("button", { name: "Add time" }).click();
-    await expect(page.getByText("At most 2 a day.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Add time" })).toHaveCount(0);
     await expect(
         page.getByText("If a member changes their sign-in email", {
             exact: false,

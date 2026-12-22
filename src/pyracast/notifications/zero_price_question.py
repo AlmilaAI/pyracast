@@ -11,7 +11,7 @@ from pyracast.accounts.models import (
     OutboundMailKind,
     OutboundMailStatus,
 )
-from pyracast.incidents.zero_price_hours import ZeroPriceHours, zero_price_hours
+from pyracast.change_requests.zero_price_hours import ZeroPriceHours, zero_price_hours
 from pyracast.notifications.formats import energy_number
 from pyracast.notifications.models import ForecastUpdateGate, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import recipient_refusal

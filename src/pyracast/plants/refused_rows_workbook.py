@@ -12,8 +12,8 @@ from openpyxl.worksheet._write_only import WriteOnlyWorksheet
 from pyracast.plants.comparison_workbook import HEADER_FILL, HEADER_FONT
 from pyracast.plants.report_identity import safe_text
 
-# Sheet, row, time, raw value, reason code, reason.
-_WIDTHS = (18, 10, 24, 24, 28, 40)
+# Sheet, row, time, raw value, reason.
+_WIDTHS = (18, 10, 24, 24, 40)
 
 
 def _text(sheet: WriteOnlyWorksheet, value: str) -> Cell:
@@ -50,7 +50,6 @@ def refused_rows_workbook(data: bytes, header: Sequence[str], reasons: Mapping[s
                     int(number),
                     _text(sheet, stamp),
                     _text(sheet, value),
-                    _text(sheet, code),
                     _text(sheet, reasons[code]),
                 ]
             )

@@ -458,7 +458,7 @@ def test_one_day_historical_loss_with_over_31_unchanged_live_days_needs_no_confi
         stations_out=[],
         available_dc_mw=60.0,
     )
-    impact = incident_impact_for_write(rp.plant, (proposed,), read_at)
+    impact = incident_impact_for_write(rp.plant, proposed, read_at)
     assert impact.changed_days == 1
     assert impact.changed_days <= LARGE_UPDATE_CONFIRMATION_THRESHOLD
     assert impact.first_date == loss_day
@@ -675,7 +675,7 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
         stations_out=[],
         available_dc_mw=60.0,
     )
-    impact = incident_impact_for_write(rp.plant, (proposed,), later)
+    impact = incident_impact_for_write(rp.plant, proposed, later)
     # FIRST is excluded (past & issued_at >= cutoff_at); only FIRST + 1 (still valid) counts!
     assert impact.first_date == FIRST + timedelta(days=1)
     assert impact.changed_days == 1
@@ -683,7 +683,7 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     # Region awaiting reapproval must exclude all issues from eligibility.
     Region.objects.filter(pk=rp.system.region.pk).update(revision=rp.system.region.revision + 1)
     rp.plant.region.refresh_from_db()
-    assert incident_impact_for_write(rp.plant, (proposed,), later).changed_days == 0
+    assert incident_impact_for_write(rp.plant, proposed, later).changed_days == 0
     assert assess_plant_due_calls(rp.plant, later) == []
 
     # Part B: Approval withdrawal DURING delivery must preserve the obligation.

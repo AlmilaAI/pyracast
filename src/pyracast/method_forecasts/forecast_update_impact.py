@@ -27,6 +27,8 @@ from .forecast_update_scope import (
 )
 
 LARGE_UPDATE_CONFIRMATION_THRESHOLD = 31
+IMPACT_START = datetime(2000, 1, 1, tzinfo=UTC)
+IMPACT_HORIZON = timedelta(days=14)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,9 +70,9 @@ class ForecastUpdateImpact:
         }
 
 
-def _evidence_from_row(row: PlantIncident, incident_id: int, now: datetime) -> IncidentEvidence:
+def _evidence_from_row(row: PlantIncident, now: datetime) -> IncidentEvidence:
     return IncidentEvidence(
-        incident_id=incident_id,
+        incident_id=row.pk or -1,
         revision_id=-1,
         revision=row.revision or 1,
         recorded_at=now,
@@ -114,17 +116,14 @@ def _overlay_spans_on_day(
 
 
 def _apply_hypothetical(
-    before: Sequence[IncidentEvidence], proposed: Sequence[PlantIncident], now: datetime
+    before: Sequence[IncidentEvidence], proposed: PlantIncident, now: datetime
 ) -> tuple[IncidentEvidence, ...]:
-    replaced = {row.pk for row in proposed}
-    return (
-        *(row for row in before if row.incident_id not in replaced),
-        *(
-            _evidence_from_row(row, row.pk or -position, now)
-            for position, row in enumerate(proposed, 1)
-            if row.cancelled_at is None
-        ),
-    )
+    if proposed._state.adding:
+        return (*before, _evidence_from_row(proposed, now))
+    kept = [row for row in before if row.incident_id != proposed.pk]
+    if proposed.cancelled_at is None:
+        kept.append(_evidence_from_row(proposed, now))
+    return tuple(kept)
 
 
 def incident_forecast_impact(
@@ -277,7 +276,7 @@ def incident_forecast_impact(
 
 def incident_impact_for_write(
     plant: Plant,
-    proposed: Sequence[PlantIncident],
+    proposed: PlantIncident,
     now: datetime,
 ) -> ForecastUpdateImpact:
     if not plant_is_update_eligible(plant):
@@ -285,8 +284,17 @@ def incident_impact_for_write(
     cap = latest_capacity(plant.pk, as_of=now)
     if cap is None:
         return ForecastUpdateImpact(0, None, None, 0, None, None)
-    start_at = datetime(2000, 1, 1, tzinfo=UTC)
-    end_at = now + timedelta(days=14)
-    before = select_incidents(plant.pk, start_at, end_at, now)
+    before = select_incidents(plant.pk, IMPACT_START, now + IMPACT_HORIZON, now)
     after = _apply_hypothetical(before, proposed, now)
+    return incident_forecast_impact(plant, before, after, now)
+
+
+def created_incidents_impact(
+    plant: Plant, created: Sequence[PlantIncident], now: datetime
+) -> ForecastUpdateImpact:
+    """What records just written together change, against the plant without any of them."""
+    ids = {row.pk for row in created}
+    recorded = select_incidents(plant.pk, IMPACT_START, now + IMPACT_HORIZON, now)
+    before = [row for row in recorded if row.incident_id not in ids]
+    after = [*before, *(_evidence_from_row(row, now) for row in created)]
     return incident_forecast_impact(plant, before, after, now)

@@ -49,10 +49,17 @@ const counts = [
     "displaced_typed",
     "displaced_saved",
     "standing_still",
-    "frozen_invalid",
     "refused",
     "gap_intervals",
 ] as const;
+const findings = [
+    "above_capacity",
+    "spike",
+    "frozen",
+    "night_output",
+    "no_production",
+] as const;
+type Finding = { count: number; days: number; first_days: string[] };
 type Refusals = Record<string, number>;
 type Progress = {
     days_done: number;
@@ -71,7 +78,7 @@ type Review = {
     displaced_earlier_entered?: number;
     displaced_meter?: number;
     standing_still?: number;
-    frozen_invalid?: number;
+    findings?: Partial<Record<(typeof findings)[number], Finding>>;
     refused?: number;
     gap_intervals?: number;
     column_options: Column[];
@@ -316,6 +323,27 @@ function ReviewImport({
                         <div key={key}>
                             <dt>{t(`counts.${key}`)}</dt>
                             <dd>{value.toLocaleString(locale)}</dd>
+                        </div>
+                    ) : null;
+                })}
+                {findings.map((kind) => {
+                    const finding = review.findings?.[kind];
+                    return finding ? (
+                        <div key={kind}>
+                            <dt>
+                                {t(`findings.${kind}`)}
+                                <div className="fine">
+                                    {t("findings.days", {
+                                        days: finding.first_days
+                                            .map((day) => format.longDay(day))
+                                            .join(", "),
+                                        more:
+                                            finding.days -
+                                            finding.first_days.length,
+                                    })}
+                                </div>
+                            </dt>
+                            <dd>{finding.count.toLocaleString(locale)}</dd>
                         </div>
                     ) : null;
                 })}

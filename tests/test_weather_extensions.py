@@ -1987,7 +1987,7 @@ def test_neighbor_admission_preserves_issued_and_future_results_at_identical_cut
     morning.hold_previous()
     fake_version(morning.monkeypatch)
     morning.cycle(REFERENCE + TICK)
-    when = REFERENCE + 20 * MINUTE
+    when = REFERENCE + 50 * MINUTE
     morning.cycle(when)
     delivery = NotificationDelivery.objects.get(schedule__region=a.region, scheduled_for=when)
     assert process_notification(delivery.pk, when)

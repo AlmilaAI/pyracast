@@ -22,7 +22,7 @@ from pyracast.accounts.models import (
     WorkspaceAdminChange,
     WorkspaceRole,
 )
-from pyracast.incidents.zero_price_hours import zero_price_hours
+from pyracast.change_requests.zero_price_hours import zero_price_hours
 from pyracast.notifications.links import (
     outages_url,
     plant_url,

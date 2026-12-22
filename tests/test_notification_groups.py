@@ -216,7 +216,6 @@ def test_group_setting_is_workspace_admin_only_and_viewers_can_read() -> None:
         "enabled": True,
         "include_workspace_members": True,
         "recipients": [],
-        "times": ["10:00"],
         "language": "en",
         "expected_revision": 1,
     }

@@ -19,10 +19,8 @@ from pyracast.accounts.authorization import (
 )
 from pyracast.accounts.models import Language, WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.local_time import CLOCK_PATTERN, slot_clock
-from pyracast.notifications.cancellation import OPEN, cancel_open_deliveries
+from pyracast.notifications.cancellation import cancel_open_deliveries
 from pyracast.notifications.models import (
-    MAX_REMINDER_TIMES,
     NotificationDelivery,
     NotificationDeliveryError,
     NotificationSettings,
@@ -221,11 +219,7 @@ class ReminderSettings:
     enabled: bool
     recipients: tuple[str, ...]
     include_workspace_members: bool
-    times: tuple[str, ...]
     language: str
-
-
-DEFAULT_SEND_TIME = "09:00"
 
 
 def get_reminder_schedule(
@@ -238,7 +232,6 @@ def get_reminder_schedule(
         effective_from=now,
         language=translation.get_language(),
         hide_recipients=False,
-        times=[DEFAULT_SEND_TIME],
     )
     schedule.region = region
     return schedule, authority.administrator
@@ -256,22 +249,6 @@ def _check_recipients(submitted: ReminderSettings) -> None:
         raise DomainError(ErrorCode.DUPLICATE_RECIPIENTS, field="recipients")
     if submitted.enabled and not (submitted.recipients or submitted.include_workspace_members):
         raise DomainError(ErrorCode.RECIPIENT_REQUIRED, field="recipients")
-
-
-def _check_times(submitted: ReminderSettings) -> None:
-    if any(CLOCK_PATTERN.fullmatch(clock) is None for clock in submitted.times):
-        raise ValidationError(gettext("Reminder times must use HH:MM."))
-    if len(set(submitted.times)) != len(submitted.times):
-        raise DomainError(ErrorCode.DUPLICATE_REMINDER_TIMES, field="times")
-    if submitted.enabled and not submitted.times:
-        raise DomainError(ErrorCode.REMINDER_TIME_REQUIRED, field="times")
-    if len(submitted.times) > MAX_REMINDER_TIMES:
-        raise DomainError(
-            ErrorCode.TOO_MANY_REMINDER_TIMES,
-            gettext("This plant allows at most %(limit)s delivery times a day.")
-            % {"limit": MAX_REMINDER_TIMES},
-            field="times",
-        )
 
 
 def _check_enabling(region: Region) -> None:
@@ -369,23 +346,6 @@ def record_schedule_update(actor: User, schedule: ReminderSchedule, resolved: Re
     )
 
 
-def _cancel_withdrawn(
-    schedule: ReminderSchedule, settings: ReminderSettings, now: datetime
-) -> None:
-    """Cancels the open deliveries this save takes away: every one when email is turned off,
-    else those whose local clock is no longer a sending time."""
-    deliveries = NotificationDelivery.objects.filter(schedule=schedule)
-    if settings.enabled:
-        timezone = schedule.region.timezone
-        withdrawn = [
-            pk
-            for pk, slot in deliveries.filter(OPEN, gate="").values_list("pk", "scheduled_for")
-            if slot_clock(slot, timezone) not in settings.times
-        ]
-        deliveries = deliveries.filter(pk__in=withdrawn)
-    cancel_open_deliveries(deliveries, NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE, now)
-
-
 def configure_reminders(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -393,7 +353,6 @@ def configure_reminders(
     *,
     enabled: bool,
     recipients: list[str],
-    times: list[str],
     language: str,
     include_workspace_members: bool = False,
     now: datetime,
@@ -417,7 +376,6 @@ def configure_reminders(
         enabled,
         tuple(address.strip() for address in recipients),
         include_workspace_members,
-        tuple(sorted(times)),
         language,
     )
     with transaction.atomic():
@@ -439,11 +397,9 @@ def configure_reminders(
             schedule.enabled,
             tuple(row.address for row in explicit),
             schedule.include_workspace_members,
-            tuple(schedule.times),
             schedule.language,
         )
         _check_recipients(submitted)
-        _check_times(submitted)
         if enabled and (created or not stored.enabled):
             _check_enabling(region)
         members = workspace(tenant_id)
@@ -468,16 +424,18 @@ def configure_reminders(
             schedule, explicit, planned, selected_roles=roles, stored_roles=stored_roles
         )
         chosen = store_member_choices(schedule, decided)
-        _cancel_withdrawn(schedule, submitted, now)
-        schedule.enabled, schedule.times, schedule.language = (
-            enabled,
-            list(submitted.times),
-            language,
-        )
+        if not enabled:
+            cancel_open_deliveries(
+                NotificationDelivery.objects.filter(schedule=schedule),
+                NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE,
+                now,
+            )
+        if enabled and not stored.enabled:
+            schedule.effective_from = now
+        schedule.enabled, schedule.language = enabled, language
         configured = created or submitted != stored or mode or roles != stored_roles or chosen
         if configured:
             schedule.configured_by = actor
-            schedule.effective_from = now
         if configured or rows:
             schedule.revision += 1
             schedule.save()

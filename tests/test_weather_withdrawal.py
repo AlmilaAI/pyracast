@@ -53,6 +53,7 @@ from tests.support.morning import (
     morning_version,
 )
 from tests.support.morning import morning as morning
+from tests.support.notifications import delivery_at
 from tests.support.retrospective import NOW, SLOT, held_issue, held_run
 from tests.support.weather_acquisitions import NAMED, POINT, START, purchase, series
 from tests.support.weather_loads import WeatherScenario, weather_feed
@@ -389,6 +390,25 @@ def test_withdrawal_preview_and_audit_record_live_issues_and_mail_state(
     assert morning.plant.withdrawal_impacts.get(recorded_issue_id=issue.pk).mail_status == expected
     assert list(NotificationDelivery.objects.values()) == before
     assert morning.rows().get(pk=issue.pk).inputs == issue.inputs
+
+
+@pytest.mark.parametrize(("answered", "expected"), [(False, "pending"), (True, "none")])
+def test_a_day_answered_before_its_send_time_awaits_no_mail(
+    morning: Morning, answered: bool, expected: str
+) -> None:
+    from pyracast.orchestration.weather_withdrawal import preview_run_withdrawal
+
+    morning_version(morning)
+    morning.cycle(REFERENCE)
+    issue = morning.rows().get(target_date=REFERENCE.date())
+    run_id = next(iter(issue.inputs["target_runs"].values()))["id"]
+    now = REFERENCE + timedelta(minutes=21)
+    if answered:
+        sent = delivery_at(ReminderSchedule.objects.get(), now)
+        NotificationDelivery.objects.filter(pk=sent.pk).update(status="sent")
+    preview = preview_run_withdrawal(Platform(morning.system.admin), run_id, now=now)
+    states = {row.recorded_issue_id: row.mail_status for row in preview.impacts}
+    assert states[issue.pk] == expected
 
 
 @pytest.mark.parametrize(

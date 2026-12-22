@@ -1537,7 +1537,6 @@ def _configure_reminders(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], obj
         expected_member_set=member_set(system.tenant.pk),
         enabled=True,
         recipients=["ops@example.test"],
-        times=["10:00"],
         language=language,
         now=NOW,
     )
@@ -1718,7 +1717,6 @@ INPUT_VOCABULARIES = (
             "include_workspace_members": False,
             "language": "en",
             "recipients": [],
-            "times": ["10:00"],
             "expected_revision": 0,
         },
         "language",

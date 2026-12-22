@@ -67,10 +67,6 @@ msgctxt "forecast mail update subject"
 msgid "%(plant)s: updated forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s için güncellenmiş tahmin · %(workspace)s"
 
-#, python-format
-msgid "%(subject)s (%(clock)s edition)"
-msgstr "%(subject)s (%(clock)s gönderimi)"
-
 msgid "15-minute values"
 msgstr "15 dakikalık değerler"
 
@@ -309,9 +305,6 @@ msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 msgid "The workspace administrators choose who receives this email."
 msgstr "Alıcıları çalışma alanı yöneticileri belirler."
 
-msgid "This plant allows at most %(limit)s delivery times a day."
-msgstr "Bu santral günde en fazla %(limit)s gönderim saatine izin verir."
-
 #, python-format
 msgid "Times in %(offset)s"
 msgstr "Saatler %(offset)s"
@@ -354,9 +347,6 @@ msgstr "Güncelleniyor"
 
 msgid "Waiting for in-flight forecast email"
 msgstr "Gönderimdeki tahmin e-postası bekleniyor"
-
-msgid "Waiting for scheduled forecast email"
-msgstr "Planlı tahmin e-postası bekleniyor"
 
 msgid "Without full outage (%(unit)s)"
 msgstr "Tam kesinti olmadan (%(unit)s)"

@@ -258,9 +258,16 @@
             "displaced_typed": "Değişecek elle girilen değerler",
             "displaced_saved": "Değişecek kayıtlı değerler",
             "standing_still": "Santral dururken okunan değerler",
-            "frozen_invalid": "Geçersiz sayılacak değerler",
             "refused": "Reddedilen satırlar",
             "gap_intervals": "Eksik aralıklar"
+        },
+        "findings": {
+            "above_capacity": "Santralin üretebileceğinin üstünde; geçersiz sayılacak",
+            "spike": "Komşularından çok yüksek tek değer; geçersiz sayılacak",
+            "frozen": "Saatlerce tekrarlanan aynı değer; geçersiz sayılacak",
+            "night_output": "Gece üretimi; sıfır sayılacak",
+            "no_production": "Santralin üretmediği günler",
+            "days": "{days}{more, plural, =0 {} other { ve # gün daha}}"
         },
         "reasons": {
             "unreadable_timestamp": "Okunamayan zaman",

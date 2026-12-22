@@ -38,7 +38,7 @@ MAIL_KINDS = {
 
 class Migration(migrations.Migration):
     dependencies: ClassVar = [
-        ("notifications", "0026_updated_forecast_mail"),
+        ("notifications", "0027_one_regular_forecast_mail"),
     ]
 
     operations: ClassVar[list[Operation]] = [

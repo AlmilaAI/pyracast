@@ -704,9 +704,6 @@ test("mock contract: saves cached forecast reminders without provider queries", 
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Forecast email" }).click();
     await page.getByLabel("Send forecast email for this plant").check();
-    await page.getByLabel("Send time 1", { exact: true }).fill("08:00");
-    await page.getByRole("button", { name: "Add time", exact: true }).click();
-    await page.getByLabel("Send time 2", { exact: true }).fill("17:30");
     const outgoing = page.waitForRequest(
         (request) =>
             request.method() === "PUT" && request.url().includes("/reminders/"),
@@ -717,17 +714,10 @@ test("mock contract: saves cached forecast reminders without provider queries", 
         include_workspace_members: false,
         recipients: [user.email],
         language: "en",
-        times: ["08:00", "17:30"],
         expected_revision: 0,
         expected_member_set: expect.stringMatching(/^[0-9a-f]{64}$/),
         hide_recipients: true,
     });
-    await expect(
-        page.getByText("At most 10 a day.", { exact: true }),
-    ).toHaveCount(0);
-    await expect(
-        page.getByRole("button", { name: "Add time", exact: true }),
-    ).toBeVisible();
 });
 test("mock contract: visible API error, empty state and accessible mobile layout", async ({
     page,

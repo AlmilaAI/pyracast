@@ -13,13 +13,6 @@ export type Row = { id: number; text: string };
 export const rowsOf = (values: string[]): Row[] =>
     (values.length ? values : [""]).map((text, id) => ({ id, text }));
 
-export function parseSendTime(text: string): string | null {
-    const time = text.trim();
-    if (time === "") return "";
-    if (!/^(?:[01]?[0-9]|2[0-3]):[0-5][0-9]$/.test(time)) return null;
-    return time.padStart(5, "0");
-}
-
 // What a draft was opened at: a save is refused once the schedule or the members changed.
 export type Base = Pick<Answer, "revision" | "member_set">;
 
@@ -32,7 +25,6 @@ type Decision = Target & { role: Choice };
 
 export type Draft = {
     enabled?: boolean;
-    times?: Row[];
     language?: Language;
     hide?: boolean;
     include?: boolean;

@@ -6,19 +6,22 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from django.contrib.auth.models import User
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
 from django.test import Client
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import OutboundMail, Tenant
+from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceRole
+from pyracast.change_requests.models import ChangeRequest
+from pyracast.change_requests.operations import submit_incident, withdraw_request
+from pyracast.change_requests.zero_price_hours import ZeroPriceHours, zero_price_hours
 from pyracast.epias import TIMEZONE
 from pyracast.errors import DomainError
 from pyracast.forecasts.models import RestoreHold
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import create_incidents
-from pyracast.incidents.zero_price_hours import ZeroPriceHours, zero_price_hours
 from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import NotSentError
 from pyracast.metering.models import MarketPrice, PriceSeries
@@ -44,8 +47,9 @@ from tests.support.domain import NOW as REGISTERED
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
+from tests.support.notifications import SLOT
 from tests.support.outbox import deliver_mail
-from tests.support.updated_forecast_mail import ALICE, BOB, NINE, Morning
+from tests.support.updated_forecast_mail import ALICE, BOB, Morning
 from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -89,7 +93,7 @@ def publish_forecast(morning: Morning, moment: datetime, power: float = 50) -> M
 
 @pytest.fixture
 def plant(morning: Morning) -> Morning:
-    publish_forecast(morning, NINE - HOUR)
+    publish_forecast(morning, SLOT - HOUR)
     return morning
 
 
@@ -122,6 +126,40 @@ def plan_stop(
         effect="plant_stopped",
         stations_out=[],
         available_dc_mw=None,
+    )
+
+
+def viewer(plant: Morning) -> User:
+    user, _ = User.objects.get_or_create(username="viewer")
+    Membership.objects.get_or_create(
+        user=user, tenant=plant.system.tenant, role=WorkspaceRole.VIEWER
+    )
+    return user
+
+
+def propose_stop(
+    plant: Morning, clock: str, period: tuple[int, int], kind: str = "price"
+) -> ChangeRequest:
+    plant.at(at(clock))
+    first, last = period
+    return submit_incident(
+        Member(viewer(plant)),
+        plant.system.tenant.pk,
+        plant.system.region.pk,
+        plant.facts.plant_id,
+        action="create",
+        idempotency_key=uuid4(),
+        values={
+            "kind": kind,
+            "title": "",
+            "notes": "",
+            "starts_at": MIDNIGHT + first * HOUR,
+            "ends_at": MIDNIGHT + last * HOUR,
+            "expected_return_on": None,
+            "effect": "plant_stopped",
+            "stations_out": [],
+            "available_dc_mw": None,
+        },
     )
 
 
@@ -238,6 +276,11 @@ def shorter_stop_for_the_price(plant: Morning) -> None:
     plan_stop(plant, "14:03", (12, 14))
 
 
+def shorter_stop_proposed_for_the_price(plant: Morning) -> None:
+    publish_prices(PRODUCING)
+    propose_stop(plant, "14:03", (12, 14))
+
+
 def unlicensed_from_tomorrow(plant: Morning) -> None:
     publish_prices(LUNCH_PAID)
     row = asked_plants().get(pk=plant.facts.plant_id)
@@ -294,6 +337,7 @@ def restored_after_the_prices(plant: Morning) -> None:
         stop_already_planned,
         two_of_the_hours_already_planned,
         shorter_stop_for_the_price,
+        shorter_stop_proposed_for_the_price,
         unlicensed_from_tomorrow,
         restored_after_the_prices,
     ],
@@ -353,6 +397,25 @@ def test_a_price_stop_at_other_hours_is_no_answer(plant: Morning) -> None:
     publish_prices({*range(2, 4), *LUNCH_PAID})
     plan_stop(plant, "14:03", (2, 4))
     assert ask(plant, "14:05") == 1
+
+
+@pytest.mark.parametrize(
+    ("period", "kind"), [((2, 4), "price"), ((9, 12), "maintenance")], ids=["night", "maintenance"]
+)
+def test_a_proposal_that_is_no_price_stop_of_these_hours_is_no_answer(
+    plant: Morning, period: tuple[int, int], kind: str
+) -> None:
+    publish_prices({*range(2, 4), *LUNCH_PAID})
+    propose_stop(plant, "14:03", period, kind)
+    assert ask(plant, "14:05") == 1
+
+
+def test_a_withdrawn_proposal_leaves_the_question_open(plant: Morning) -> None:
+    publish_prices(LUNCH_PAID)
+    request = propose_stop(plant, "14:03", (9, 12))
+    assert question(plant, "14:04") is None
+    withdraw_request(Member(viewer(plant)), plant.system.tenant.pk, request.pk)
+    assert question(plant, "14:05") is not None
 
 
 def test_a_question_that_ended_unsent_returns_with_its_prices(plant: Morning) -> None:
@@ -498,16 +561,44 @@ def test_a_recipient_the_updated_forecast_misses_is_asked_by_email(plant: Mornin
     assert ask(plant, "14:40") == 0
 
 
-def test_an_update_waiting_for_the_regular_email_does_not_hold_the_question(
-    plant: Morning,
-) -> None:
-    plant.configure(REGISTERED, times=("09:00", "14:30"))
+def test_an_update_no_longer_needed_leaves_the_question_its_own_email(plant: Morning) -> None:
     plant.sent()
     publish_forecast(plant, at("14:00"), 60)
     publish_prices(LUNCH_PAID)
-    update = plant.update(at("14:20"), "plan")
-    assert update.update_decision_reason == "deferred_for_regular_slot"
-    assert ask(plant, "14:20") == 1
+    plant.update(at("14:03"), "plan")
+    assert ask(plant, "14:03") == 0
+    publish_forecast(plant, at("14:10"))
+    update = plant.update(at("14:12"), "plan")
+    assert update.update_decision_reason == "no_longer_material"
+    assert ask(plant, "14:12") == 1
+
+
+def test_the_regular_email_never_asks_however_late_it_leaves(plant: Morning) -> None:
+    regular = plant.regular()
+    publish_prices(LUNCH_PAID)
+    plant.at(at("14:05"))
+    assert process_notification(regular.pk, at("14:05"))
+    assert "50.00 MWh" in mail.outbox[-1].body
+    assert "stop-hours" not in mail.outbox[-1].body
+    assert ask(plant, "14:05") == 1
+
+
+def test_the_day_brings_one_regular_email_and_one_question(plant: Morning) -> None:
+    publish_prices(LUNCH_PAID)
+    broker = StubBroker()
+    actors = REMINDER.make_actor(broker), OUTBOUND_MAIL.make_actor(broker)
+    try:
+        for clock in ("09:29", "09:30", "09:45", "13:59", "14:05", "14:20", "14:59", "15:10"):
+            moment = at(clock)
+            plant.at(moment)
+            dispatch_notifications(*actors, moment)
+            for delivery in NotificationDelivery.objects.filter(status="pending"):
+                assert delivery.scheduled_for == at("09:30")
+                assert process_notification(delivery.pk, moment)
+            deliver_mail(moment)
+    finally:
+        broker.close()
+    assert ["zero" in message.subject for message in mail.outbox] == [False, True]
 
 
 def test_an_update_due_after_three_leaves_the_question_its_own_email(plant: Morning) -> None:

@@ -20,12 +20,11 @@ from pyracast.plants.models import (
 )
 from tests.support.domain import NOW, System
 from tests.support.method_email import (
-    SENDS,
+    HOUR,
     TODAY,
     TOMORROW,
     UPDATE_LEAD,
     issue,
-    morning_sends,
     prepared_message,
 )
 from tests.support.method_email import local_mail as local_mail
@@ -34,6 +33,7 @@ from tests.support.method_issues import enroll
 from tests.support.notification_preparation import complete_saved
 from tests.support.notification_report_data import report_delivery
 from tests.support.notifications import (
+    SLOT,
     attached_sheet,
     cache_saved_days,
     prepare_without_wait,
@@ -51,9 +51,9 @@ NO_FIGURES = "could not be prepared."
 @pytest.fixture
 def morning_email(
     monkeypatch: pytest.MonkeyPatch,
-) -> tuple[System, Plant, tuple[NotificationDelivery, NotificationDelivery], PlantMethodFacts]:
+) -> tuple[System, Plant, NotificationDelivery, PlantMethodFacts]:
     system, plant, delivery = report_delivery(monkeypatch, with_snapshot=False)
-    return system, plant, morning_sends(system, delivery), enroll(system, plant, monkeypatch)
+    return system, plant, delivery, enroll(system, plant, monkeypatch)
 
 
 def add_provider_data(system: System, plant: Plant) -> tuple[ForecastSnapshot, ...]:
@@ -82,67 +82,57 @@ def add_provider_data(system: System, plant: Plant) -> tuple[ForecastSnapshot, .
         publish_snapshot(snapshot_for(system, day, collected_at=NOW, power_kw=power))
         for day, power in ((TODAY, 0.43), (TOMORROW, 0.57))
     )
-    actuals = estimated_actuals(system, TODAY, 0.68, SENDS[0] - timedelta(minutes=1))
+    actuals = estimated_actuals(system, TODAY, 0.68, SLOT - timedelta(minutes=1))
     cache_saved_days(actuals, NOW)
     assert ForecastIssuance.objects.filter(plant=plant, snapshot__in=snapshots).count() == 2
     assert active.factor == 0.8
-    for send in SENDS:
-        CollectionJob.objects.create(
-            binding=system.binding,
-            scheduled_for=send,
-            available_at=send,
-            target_date=TOMORROW,
-            status="succeeded",
-        )
+    CollectionJob.objects.create(
+        binding=system.binding,
+        scheduled_for=SLOT,
+        available_at=SLOT,
+        target_date=TOMORROW,
+        status="succeeded",
+    )
     return (*snapshots, actuals)
 
 
-def test_both_messages_depend_only_on_live_issues(
-    morning_email: tuple[
-        System, Plant, tuple[NotificationDelivery, NotificationDelivery], PlantMethodFacts
-    ],
+def test_the_message_depends_only_on_live_issues(
+    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     stable_workbook: None,
 ) -> None:
-    system, plant, deliveries, facts = morning_email
-    tomorrow = []
-    for index, delivery in enumerate(deliveries):
-        slot = delivery.scheduled_for - UPDATE_LEAD
-        issue(facts, TODAY, slot - timedelta(days=1), 60 + index)
-        tomorrow.append(issue(facts, TOMORROW, slot, 71 + index))
-    before = [prepared_message(delivery.pk, delivery.scheduled_for) for delivery in deliveries]
+    system, plant, delivery, facts = morning_email
+    slot = delivery.scheduled_for - UPDATE_LEAD
+    issue(facts, TODAY, slot - timedelta(days=1), 60)
+    selected = issue(facts, TOMORROW, slot, 71)
+    before = prepared_message(delivery.pk, delivery.scheduled_for)
 
     add_provider_data(system, plant)
     retrospective = SeriesReads(system, plant, facts, Client())
-    retrospective.retrospective((TODAY - local_day(0)).days, time(10, 50), calculated_at=SENDS[0])
+    retrospective.retrospective(
+        (TODAY - local_day(0)).days, time(10, 50), calculated_at=SLOT - HOUR
+    )
     PublishedSeries.objects.create(
         plant=plant,
         series=ForecastSeries.SOLCAST,
         first_day=TODAY,
-        recorded_at=SENDS[1],
+        recorded_at=SLOT,
         actor=system.admin,
         reason="Record the legacy series",
     )
 
-    after = [prepared_message(delivery.pk, delivery.scheduled_for) for delivery in deliveries]
-    assert after == before
-    for delivery, selected, expected in zip(deliveries, tomorrow, (142, 144), strict=True):
-        prepare_without_wait(delivery, delivery.scheduled_for)
-        assert delivery.method_issue_id == selected.pk
-        assert delivery.prepared_message is not None
-        assert (
-            delivery.prepared_message["report_context"]["days"][1]["normal"]["energy_mwh"]
-            == expected
-        )
+    assert prepared_message(delivery.pk, delivery.scheduled_for) == before
+    prepare_without_wait(delivery, delivery.scheduled_for)
+    assert delivery.method_issue_id == selected.pk
+    assert delivery.prepared_message is not None
+    assert delivery.prepared_message["report_context"]["days"][1]["normal"]["energy_mwh"] == 142
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_provider_data_cannot_supply_figures_without_an_issue(
-    morning_email: tuple[
-        System, Plant, tuple[NotificationDelivery, NotificationDelivery], PlantMethodFacts
-    ],
+    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     language: str,
 ) -> None:
-    system, plant, deliveries, _ = morning_email
+    system, plant, delivery, _ = morning_email
     snapshots = add_provider_data(system, plant)
     irradiance_totals = {
         value
@@ -161,21 +151,20 @@ def test_provider_data_cannot_supply_figures_without_an_issue(
     assert electrical_totals
     with override(language):
         rendered_totals = {energy_number(total) for total in irradiance_totals | electrical_totals}
-    for delivery in deliveries:
-        delivery.language = language
-        prepare_without_wait(delivery, delivery.scheduled_for)
-        assert delivery.prepared_message is not None
-        frozen = delivery.prepared_message
-        assert delivery.forecast_kind == "unavailable"
-        expected = {
-            "en": NO_FIGURES,
-            "tr": "üretim tahmini haz\u0131rlanamad\u0131.",
-        }
-        assert expected[language] in frozen["body"]
-        assert "attachment_base64" not in frozen
-        assert delivery.method_issue_id is delivery.snapshot_id is None
-        for field in ("subject", "body", "html", "report_context"):
-            assert all(total not in str(frozen[field]) for total in rendered_totals)
+    delivery.language = language
+    prepare_without_wait(delivery, delivery.scheduled_for)
+    assert delivery.prepared_message is not None
+    frozen = delivery.prepared_message
+    assert delivery.forecast_kind == "unavailable"
+    expected = {
+        "en": NO_FIGURES,
+        "tr": "üretim tahmini haz\u0131rlanamad\u0131.",
+    }
+    assert expected[language] in frozen["body"]
+    assert "attachment_base64" not in frozen
+    assert delivery.method_issue_id is delivery.snapshot_id is None
+    for field in ("subject", "body", "html", "report_context"):
+        assert all(total not in str(frozen[field]) for total in rendered_totals)
 
 
 def test_region_without_plant_receives_the_no_figures_message() -> None:
@@ -189,60 +178,41 @@ def test_region_without_plant_receives_the_no_figures_message() -> None:
     assert delivery.method_issue_id is delivery.snapshot_id is None
 
 
-def test_both_emails_send_with_the_update_figure_while_provider_jobs_are_pending(
-    morning_email: tuple[
-        System, Plant, tuple[NotificationDelivery, NotificationDelivery], PlantMethodFacts
-    ],
+def test_the_email_sends_the_update_figure_while_provider_jobs_are_pending(
+    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    system, _, deliveries, facts = morning_email
+    system, _, delivery, facts = morning_email
     assert not ForecastSnapshot.objects.exists()
-    for index, delivery in enumerate(deliveries):
-        send = delivery.scheduled_for
+    for at in (SLOT - UPDATE_LEAD, SLOT):
         CollectionJob.objects.create(
             binding=system.binding,
-            scheduled_for=send - UPDATE_LEAD,
-            available_at=send - UPDATE_LEAD,
+            scheduled_for=at,
+            available_at=at,
             target_date=TOMORROW,
             status="pending",
         )
-        CollectionJob.objects.create(
-            binding=system.binding,
-            scheduled_for=send,
-            available_at=send,
-            target_date=TOMORROW,
-            status="pending",
-        )
-        issue(facts, TOMORROW, send - UPDATE_LEAD, 70 + index)
-    for delivery, expected in zip(deliveries, (140, 142), strict=True):
-        assert process_notification(delivery.pk, delivery.scheduled_for)
-        message = mail.outbox[-1]
-        assert f"{expected}.00 MWh" in message.body
-        assert attached_sheet(message)["C7"].value == expected
-    assert len(mail.outbox) == 2
+    issue(facts, TOMORROW, SLOT - UPDATE_LEAD, 70)
+    assert process_notification(delivery.pk, SLOT)
+    (message,) = mail.outbox
+    assert "140.00 MWh" in message.body
+    assert attached_sheet(message)["C7"].value == 140
 
 
 def test_enqueue_leaves_the_delivery_without_a_snapshot(
-    morning_email: tuple[
-        System, Plant, tuple[NotificationDelivery, NotificationDelivery], PlantMethodFacts
-    ],
+    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    system, _, deliveries, _ = morning_email
+    system, _, existing, _ = morning_email
     snapshot = complete_saved(system)
-    deliveries[1].delete()
-    (delivery,) = NotificationDelivery.objects.filter(pk__in=enqueue_due(SENDS[1])).exclude(
-        pk=deliveries[0].pk
-    )
+    existing.delete()
+    delivery = NotificationDelivery.objects.get(pk__in=enqueue_due(SLOT))
     assert snapshot.collected_at < delivery.scheduled_for
     assert delivery.snapshot_id is None
 
 
 def test_preparing_a_pending_delivery_replaces_its_snapshot_with_an_issue(
-    morning_email: tuple[
-        System, Plant, tuple[NotificationDelivery, NotificationDelivery], PlantMethodFacts
-    ],
+    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    system, _, deliveries, facts = morning_email
-    delivery = deliveries[1]
+    system, _, delivery, facts = morning_email
     delivery.snapshot = complete_saved(system)
     delivery.save(update_fields=("snapshot",))
     selected = issue(facts, TOMORROW, delivery.scheduled_for - UPDATE_LEAD, 70)

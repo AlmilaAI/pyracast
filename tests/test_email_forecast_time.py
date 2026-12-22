@@ -7,7 +7,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.domain import System
-from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, issue, morning_sends
+from tests.support.method_email import TODAY, TOMORROW, UPDATE_LEAD, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import SLOT, attached_sheet
@@ -32,8 +32,7 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
     hourly_label: str,
     updates: str,
 ) -> None:
-    system, _, delivery, facts = method_email
-    morning_sends(system, delivery)
+    _, _, delivery, facts = method_email
     delivery.language = language
     delivery.save(update_fields=("language",))
     later = SLOT - UPDATE_LEAD
@@ -49,8 +48,8 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
     assert delivery.prepared_message is not None
     for body in (message.body, delivery.prepared_message["html"]):
         assert data_label not in body
-        assert "09:52" not in body
-        assert "08:53" not in body
+        assert "09:22" not in body
+        assert "08:23" not in body
         if updates != "today-only":
             expected_stale = (
                 "The forecast could not be updated."
@@ -58,9 +57,9 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
                 else "Tahmin güncellenemedi."
             )
             assert expected_stale in body
-            assert "09:50" in body
+            assert "09:20" in body
         else:
-            assert "08:50" not in body
+            assert "08:20" not in body
         tomorrow = body.index(tomorrow_label)
         today = body.index(today_label, tomorrow)
         assert tomorrow < today

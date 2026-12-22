@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.mail import EmailMessage, EmailMultiAlternatives
@@ -34,7 +33,14 @@ from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import current_configuration, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW
-from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
+from tests.support.method_email import (
+    MORNING,
+    TODAY,
+    TOMORROW,
+    enroll_reminder,
+    finished_morning,
+    issue,
+)
 from tests.support.method_issues import enroll
 from tests.support.notification_groups import second_workspace
 from tests.support.notification_report_data import report_delivery
@@ -131,9 +137,6 @@ def waiting_delivery(
     """A due delivery at the morning update whose update job is still pending in its window."""
     system, plant, delivery = report_delivery(monkeypatch, with_snapshot=False)
     facts = enroll(system, plant, monkeypatch)
-    schedule = delivery.schedule
-    schedule.times = [MORNING.astimezone(ZoneInfo(system.region.timezone)).strftime("%H:%M")]
-    schedule.save(update_fields=("times",))
     delivery.scheduled_for = delivery.available_at = MORNING
     delivery.preparation_deadline = MORNING + timedelta(minutes=15)
     delivery.save(update_fields=("scheduled_for", "available_at", "preparation_deadline"))
@@ -155,7 +158,6 @@ def test_a_poison_preparation_ends_failed_within_the_budget_while_other_mail_flo
         expected_member_set=member_set(other.tenant.pk),
         enabled=True,
         recipients=["second@example.com"],
-        times=["10:00"],
         language="en",
         now=NOW,
     )
@@ -370,6 +372,7 @@ def test_a_plant_renamed_during_composition_keeps_one_name_in_the_email(
 ) -> None:
     system, _ = configured()
     facts = enroll_reminder(system, monkeypatch, name="Old name", at=NOW)
+    finished_morning(facts.plant)
     issue(facts, TODAY, SLOT - timedelta(days=1), 40)
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     (delivery_id,) = enqueue_due(SLOT)

@@ -9,7 +9,7 @@ from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import OutboundMailKind, Tenant
 from pyracast.background.deadlines import HEARTBEAT_LAG
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
-from pyracast.incidents.zero_price_hours import (
+from pyracast.change_requests.zero_price_hours import (
     HOURS_WORTH_ASKING,
     market_tomorrow,
     tomorrows_zero_prices,
@@ -114,8 +114,6 @@ def _asked_by_update(schedule: ReminderSchedule, now: datetime) -> set[str]:
     composed = Q(question__isnull=False, status__in=(status.SENDING, status.SENT, status.UNCERTAIN))
     due_soon = Q(
         status__in=(status.PENDING, status.RETRY, status.SENDING),
-        # A reason means that the update waits for the regular email, which may replace it.
-        update_decision_reason="",
         available_at__lte=now + QUIET_PERIOD,
         available_at__lt=asking_closes_at(now) - HEARTBEAT_LAG,
     )

@@ -24,7 +24,7 @@ import {
     controlsOf,
     formOf,
     identity,
-    prepareReminderSubmission,
+    reminderBody,
     typedIdentity,
     type Control,
     type Form,
@@ -42,7 +42,6 @@ import {
     type Previewed,
     type Role,
 } from "./reminder-draft";
-import { DeliveryTimes } from "./reminder-fields";
 import styles from "./reminder-recipients.module.css";
 import { RemoveReminderRow, useReminderRows } from "./reminder-rows";
 
@@ -608,17 +607,8 @@ export function ReminderEditor({
     }, [dropped]);
 
     const submit = async () => {
-        const { body, draft: sent } = prepareReminderSubmission(
-            answer,
-            addresses,
-            draft,
-        );
-        desk.change((now) => ({
-            ...now,
-            draft: now.draft === draft ? sent : now.draft,
-            outcome: "none",
-            dropped: [],
-        }));
+        const body = reminderBody(answer, addresses, draft);
+        desk.change((now) => ({ ...now, outcome: "none", dropped: [] }));
         const hidden = body.hide_recipients;
         setReview({ status: hidden ? "saving" : "previewing" });
         let previewed: Previewed | undefined;
@@ -631,10 +621,10 @@ export function ReminderEditor({
                 setReview(CLOSED);
                 throw tooMany(error);
             }
-            return desk.finish(ending, sent);
+            return desk.finish(ending, draft);
         }
-        if (!previewed) return desk.finish(SAVED, sent);
-        setReview({ status: "open", body, answer: previewed, draft: sent });
+        if (!previewed) return desk.finish(SAVED, draft);
+        setReview({ status: "open", body, answer: previewed, draft });
     };
 
     const confirm = async () => {
@@ -682,6 +672,7 @@ export function ReminderEditor({
                     <CheckboxField
                         label={t("enableForecastEmailsForThisPlant")}
                         name="enabled"
+                        hint={t("sendTime", { time: answer.send_time })}
                         checked={form.enabled}
                         onChange={(enabled) =>
                             update((now) => ({ ...now, enabled }))
@@ -690,17 +681,6 @@ export function ReminderEditor({
                     {region.status !== "approved" && (
                         <Notice>{t("approvalRequired")}</Notice>
                     )}
-                    <DeliveryTimes
-                        rows={form.times}
-                        limit={answer.daily_reminder_limit}
-                        morning={form.enabled ? answer.morning_update : null}
-                        change={(apply) =>
-                            update((now) => ({
-                                ...now,
-                                times: apply(now.times ?? form.times),
-                            }))
-                        }
-                    />
                     <RecipientSection
                         addresses={addresses}
                         form={form}

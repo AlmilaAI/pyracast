@@ -22,7 +22,7 @@ from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW, System, plant_today
-from tests.support.method_email import MORNING, SENDS, TOMORROW, issue, morning_sends
+from tests.support.method_email import MORNING, TOMORROW, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import enroll
 from tests.support.notification_report_data import report_delivery
@@ -36,7 +36,7 @@ def method_email(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[System, Plant, NotificationDelivery, PlantMethodFacts]:
     system, plant, delivery = report_delivery(monkeypatch, with_snapshot=False)
-    return system, plant, delivery, enroll(system, plant, monkeypatch)
+    return system, plant, delivery, enroll(system, plant, monkeypatch, at=NOW)
 
 
 def test_catch_up_cycle_schedules_method_update_before_publishing_reminder(
@@ -44,8 +44,6 @@ def test_catch_up_cycle_schedules_method_update_before_publishing_reminder(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, schedule = configured()
-    schedule.times = ["09:00", "10:00"]
-    schedule.save(update_fields=("times",))
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -58,7 +56,7 @@ def test_catch_up_cycle_schedules_method_update_before_publishing_reminder(
     assert not MethodSlotJob.objects.exists()
     assert not NotificationDelivery.objects.exists()
 
-    send = SENDS[0]
+    send = SLOT
     now = send + timedelta(seconds=30)
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: now))
@@ -90,9 +88,6 @@ def test_email_waits_for_the_issue_of_its_update_time(
 ) -> None:
     _system, plant, delivery, facts = method_email
     slot = MORNING
-    delivery.scheduled_for = slot
-    delivery.preparation_deadline = slot + timedelta(minutes=15)
-    delivery.save(update_fields=("scheduled_for", "preparation_deadline"))
     if state is not None:
         MethodSlotJob.objects.create(
             plant=plant,
@@ -100,15 +95,15 @@ def test_email_waits_for_the_issue_of_its_update_time(
             available_at=slot,
             status=state,
             lease_token=uuid4() if state == "running" else None,
-            lease_expires_at=slot + timedelta(minutes=5) if state == "running" else None,
+            lease_expires_at=SLOT + timedelta(minutes=5) if state == "running" else None,
         )
-    now = slot + timedelta(minutes=1)
+    now = SLOT + timedelta(minutes=1)
     assert defer_for_morning_forecast(delivery, now)
     delivery.refresh_from_db()
     assert delivery.available_at == now + timedelta(seconds=30)
     assert delivery.prepared_message is None
     assert delivery.attempts == 0
-    selected = issue(facts, TOMORROW, slot, 63, delay=timedelta(minutes=2))
+    selected = issue(facts, TOMORROW, slot, 63, delay=now + timedelta(minutes=1) - slot)
     MethodSlotJob.objects.update_or_create(
         plant=plant,
         slot_at=slot,
@@ -144,7 +139,7 @@ def test_email_uses_older_issue_when_an_update_will_not_finish_in_time(
             lease_expires_at=delivery.preparation_deadline if state == "running" else None,
         )
     if state in ("running", None):
-        issue(facts, TOMORROW, MORNING, 94, delay=SLOT - MORNING + timedelta(minutes=16))
+        issue(facts, TOMORROW, MORNING, 94, delay=SLOT - MORNING + timedelta(minutes=30))
         now = delivery.preparation_deadline + timedelta(minutes=2)
     else:
         now = SLOT
@@ -152,38 +147,30 @@ def test_email_uses_older_issue_when_an_update_will_not_finish_in_time(
     assert delivery.forecast_kind == "saved_complete"
     assert delivery.prepared_message is not None
     assert (
-        "The forecast could not be updated. Last update: 10 Nov 2026, 09:00"
+        "The forecast could not be updated. Last update: 10 Nov 2026, 08:30"
         in delivery.prepared_message["body"]
     )
 
 
-def test_email_between_update_times_does_not_wait_for_an_update(
+def test_email_does_not_wait_after_the_morning_update(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    _system, _, delivery, facts = method_email
+    _system, plant, delivery, facts = method_email
+    finished_morning(plant)
     selected = issue(facts, TOMORROW, MORNING, 63)
     prepare_without_wait(delivery, SLOT)
     assert delivery.forecast_kind == "current"
     assert delivery.method_issue_id == selected.pk
 
 
-@pytest.mark.parametrize("edition_index", [0, 1])
 @pytest.mark.parametrize("status", [SlotStatus.PENDING, SlotStatus.RUNNING, SlotStatus.RETRY])
 def test_email_waits_for_the_morning_update_without_spending_an_attempt(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    edition_index: int,
     status: SlotStatus,
 ) -> None:
-    system, plant, delivery, facts = method_email
-    selected = morning_sends(system, delivery)[edition_index]
+    _, plant, selected, facts = method_email
     update = MORNING
-    send = update + timedelta(minutes=5 * edition_index)
-    selected.scheduled_for = send
-    selected.preparation_deadline = send + timedelta(minutes=15)
-    selected.save(update_fields=("scheduled_for", "preparation_deadline"))
-    schedule = selected.schedule
-    schedule.times = ["08:40", "08:45"]
-    schedule.save(update_fields=("times",))
+    send = SLOT
     issue(facts, TOMORROW, update - timedelta(hours=1), 61)
     now = send + timedelta(minutes=1)
     job = MethodSlotJob.objects.create(
@@ -214,27 +201,23 @@ def test_email_waits_for_the_morning_update_without_spending_an_attempt(
     assert "146.00 MWh" in selected.prepared_message["body"]
 
 
-@pytest.mark.parametrize("edition_index", [0, 1])
 @pytest.mark.parametrize(
-    "status", [SlotStatus.FAILED, SlotStatus.STALE, SlotStatus.RETRY, SlotStatus.SUCCEEDED, None]
+    "status", [SlotStatus.FAILED, SlotStatus.STALE, SlotStatus.RETRY, SlotStatus.SUCCEEDED]
 )
 def test_email_uses_the_saved_issue_when_the_morning_update_is_unavailable(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    edition_index: int,
-    status: SlotStatus | None,
+    status: SlotStatus,
 ) -> None:
-    system, plant, delivery, facts = method_email
-    selected = morning_sends(system, delivery)[edition_index]
+    _, plant, selected, facts = method_email
     send = selected.scheduled_for
     update = MORNING
     older = issue(facts, TOMORROW, update - timedelta(hours=1), 61)
-    if status is not None:
-        MethodSlotJob.objects.create(
-            plant=plant,
-            slot_at=update,
-            available_at=selected.preparation_deadline,
-            status=status,
-        )
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=update,
+        available_at=selected.preparation_deadline,
+        status=status,
+    )
     prepare_without_wait(selected, send + timedelta(minutes=1))
     selected.refresh_from_db()
     assert selected.method_issue_id == older.pk
@@ -243,15 +226,13 @@ def test_email_uses_the_saved_issue_when_the_morning_update_is_unavailable(
     assert "The forecast could not be updated." in selected.prepared_message["body"]
 
 
-@pytest.mark.parametrize("edition_index", [0, 1])
 @pytest.mark.parametrize("status", list(CollectionJobStatus))
 def test_provider_job_status_does_not_delay_the_email(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    edition_index: int,
     status: CollectionJobStatus,
 ) -> None:
-    system, _, delivery, _ = method_email
-    selected = morning_sends(system, delivery)[edition_index]
+    system, plant, selected, _ = method_email
+    finished_morning(plant)
     send = selected.scheduled_for
     CollectionJob.objects.create(
         binding=system.binding,

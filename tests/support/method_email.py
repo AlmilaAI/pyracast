@@ -13,6 +13,7 @@ from openpyxl.writer import excel
 
 from pyracast.accounts.authorization import Member
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
@@ -29,7 +30,7 @@ from tests.support.domain import NOW, System, plant_today
 from tests.support.hosted_weather import refuse_socket
 from tests.support.method_issues import capacity_of, enroll
 from tests.support.notification_report_data import report_delivery
-from tests.support.notifications import LOCAL_MAIL, SLOT, candidates, freeze, prepare_without_wait
+from tests.support.notifications import LOCAL_MAIL, SLOT, prepare_without_wait
 
 if TYPE_CHECKING:
     from _typeshed import SizedBuffer
@@ -38,7 +39,6 @@ METHOD = ForecastSeries.OPEN_BLEND_V2
 TODAY = SLOT.date()
 TOMORROW = TODAY + timedelta(days=1)
 HOUR = timedelta(hours=1)
-SENDS = (SLOT - HOUR, SLOT)
 MORNING = morning_of(SLOT)
 UPDATE_LEAD = timedelta(minutes=10)
 
@@ -54,7 +54,20 @@ def method_email(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[System, Plant, NotificationDelivery, PlantMethodFacts]:
     system, plant, delivery = report_delivery(monkeypatch)
-    return system, plant, delivery, enroll(system, plant, monkeypatch, at=NOW)
+    facts = enroll(system, plant, monkeypatch, at=NOW)
+    finished_morning(plant)
+    return system, plant, delivery, facts
+
+
+def finished_morning(plant: Plant, at: datetime = SLOT) -> MethodSlotJob:
+    morning = morning_of(at)
+    return MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=morning,
+        available_at=morning,
+        status=SlotStatus.SUCCEEDED,
+        finished_at=morning + timedelta(minutes=5),
+    )
 
 
 def enroll_reminder(
@@ -199,8 +212,8 @@ def stable_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
     write_data = excel.ExcelWriter.write_data
 
     def write(writer: excel.ExcelWriter) -> None:
-        writer.workbook.properties.created = SLOT.replace(tzinfo=None)
-        writer.workbook.properties.modified = SLOT.replace(tzinfo=None)
+        writer.workbook.properties.created = datetime(2026, 11, 10, 7)
+        writer.workbook.properties.modified = datetime(2026, 11, 10, 7)
         write_data(writer)
 
     monkeypatch.setattr(excel, "ZipFile", WorkbookZip)
@@ -219,22 +232,3 @@ def prepared_message(delivery_id: int, now: datetime = SLOT) -> bytes:
         message = json.dumps(payload, sort_keys=True).encode()
         transaction.set_rollback(True)
     return message
-
-
-def morning_sends(
-    system: System, delivery: NotificationDelivery
-) -> tuple[NotificationDelivery, NotificationDelivery]:
-    schedule = delivery.schedule
-    schedule.times = ["09:00", "10:00"]
-    schedule.save(update_fields=("times",))
-    early = NotificationDelivery.objects.create(
-        region_revision=system.binding.region_revision,
-        schedule=schedule,
-        language=delivery.language,
-        scheduled_for=SENDS[0],
-        available_at=SENDS[0],
-        preparation_deadline=SENDS[0] + timedelta(minutes=15),
-    )
-    freeze(early, candidates(delivery))
-    early.refresh_from_db()
-    return early, delivery

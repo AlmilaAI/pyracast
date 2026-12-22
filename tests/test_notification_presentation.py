@@ -283,24 +283,13 @@ def test_the_subject_names_the_plant_first_and_tomorrows_state(
     assert f'aria-label="{subject}"' in message["html"]
 
 
-@pytest.mark.parametrize(
-    ("language", "suffix"), [("en", " (14:00 edition)"), ("tr", " (14:00 gönderimi)")]
-)
-def test_a_second_clock_of_the_day_names_its_edition_in_subject_and_file(
-    language: str, suffix: str
-) -> None:
-    single = rendered(context(payload()), language)
-    morning = rendered(context(payload()), language, edition="08:00")
-    afternoon = rendered(context(payload()), language, edition="14:00")
-    assert afternoon["subject"] == single["subject"] + suffix
-    assert morning["subject"] != afternoon["subject"]
-    assert morning["attachment_name"] == "example-solar-plant-2026-11-16-0800.xlsx"
-    assert afternoon["attachment_name"] == "example-solar-plant-2026-11-16-1400.xlsx"
-    assert single["attachment_name"] == "example-solar-plant-2026-11-16.xlsx"
-    assert afternoon["body"] == single["body"]
-    assert "14:00" not in afternoon["body"]
-    missing = rendered(context(empty(), today=empty()), language, edition="14:00")
-    assert missing["subject"].endswith(suffix)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_clock_of_an_updated_forecast_names_only_its_file(language: str) -> None:
+    regular = rendered(context(payload()), language)
+    updated = rendered(context(payload()), language, edition="12:10")
+    assert regular["attachment_name"] == "example-solar-plant-2026-11-16.xlsx"
+    assert updated["attachment_name"] == "example-solar-plant-2026-11-16-1210.xlsx"
+    assert (updated["subject"], updated["body"]) == (regular["subject"], regular["body"])
 
 
 @pytest.mark.parametrize(
@@ -836,7 +825,7 @@ def test_render_forecast_bodies_and_footer_helpers_preserve_rendering(
         assert since_day_text(date(2026, 12, 7)) == f"7{NBSP}Dec{NBSP}2026"
         footer = reminder_footer()
         assert footer == "The workspace administrators choose who receives this email."
-        mail = ForecastMail(footer=footer, plant_url=PLANT_URL, edition="10:00")
+        mail = ForecastMail(footer=footer, plant_url=PLANT_URL)
         for source in (context(payload()), context(None, today=None)):
             explicit = "Frozen subject line"
             bodies = render_forecast_bodies(
@@ -855,7 +844,7 @@ def test_render_forecast_bodies_and_footer_helpers_preserve_rendering(
                 stale=False,
                 mail=mail,
             )
-            assert default_bodies["subject"].endswith("(10:00 edition)")
+            assert f"<title>{default_bodies['subject']}</title>" in default_bodies["html"]
     with translation.override("tr"):
         assert since_day_text(date(2026, 12, 7)) == f"7{NBSP}Aral\u0131k{NBSP}2026"
         assert (

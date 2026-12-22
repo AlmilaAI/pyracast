@@ -354,7 +354,6 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         language="en",
         enabled=True,
         recipients=[PRIMARY, COLLEAGUE],
-        times=["10:00"],
         now=NOW,
     )
     saved(system)
@@ -1580,7 +1579,6 @@ def test_a_reminder_change_to_a_region_erasure_is_clearing_waits_for_it(
             expected_member_set=member_set(system.tenant.pk),
             enabled=False,
             recipients=recipients,
-            times=["10:00"],
             language="en",
             now=NOW,
             expected_revision=revision,

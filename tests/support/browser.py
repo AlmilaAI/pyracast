@@ -369,7 +369,6 @@ def seed_review(accounts: Accounts, other: OtherWorkspace) -> Review:
     reminder = ReminderSchedule.objects.create(
         configured_by=other.owner,
         region=region,
-        times=["10:00"],
         effective_from=now,
     )
     store(reminder, ["operations-recipient@example.test"])

@@ -19,7 +19,7 @@ from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import COLLECTION, KINDS, METHOD_ISSUE, register_actors
 from tests.support.history_provider import HistoricalFixture
 from tests.support.jobs import calculate, collect
-from tests.support.late_morning import SECOND, send_reminders_at
+from tests.support.late_morning import SECOND, SEND
 from tests.support.method_issues import pending_slot
 from tests.support.morning import (
     CATCH_UP,
@@ -43,11 +43,6 @@ CYCLE = timedelta(seconds=DISPATCH_POLL_SECONDS)
 WALK_START = REFERENCE.replace(minute=30)
 WALK_END = REFERENCE.replace(hour=7, minute=30)
 ICON_GATE_PUBLISHED = REFERENCE.replace(hour=6, minute=20)
-REMINDERS = {
-    "08:45": REFERENCE + 5 * MINUTE,
-    "09:00": REFERENCE + 20 * MINUTE,
-    "10:00": REFERENCE + 80 * MINUTE,
-}
 
 
 @dataclass
@@ -141,14 +136,13 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
 ) -> None:
     worker = HealthyWorker(morning)
     morning_version(morning)
-    send_reminders_at(morning, *REMINDERS)
     last_day = WALK_START.date() - 2 * DAY
     seed_held(
         morning.plant,
         complete_horizon(WeatherFeed.objects.get().entry_first_day, last_day),
         fetched_at=WALK_START - DAY - timedelta(hours=6),
     )
-    # Prepare yesterday at the window checks and reminder times. Poll today at production cadence.
+    # Prepare yesterday at the window checks and the send time. Poll today at production cadence.
     for at in every(5 * MINUTE, WALK_START - DAY, WALK_END - DAY):
         worker.cycle(at)
     previous = CollectionJob.objects.filter(
@@ -158,7 +152,7 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
         "forecasts": "succeeded",
         "estimated_actuals": "succeeded",
     }
-    assert len(mail.outbox) == len(REMINDERS)
+    assert len(mail.outbox) == 1
     mail.outbox.clear()
     if weather_run == "late_run":
         morning.transport(late_icon_gate(morning))
@@ -180,12 +174,14 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
     for job in collections:
         assert job.status == "succeeded"
         assert worker.collections[job.pk][0] > first_issue_at
-    deliveries = NotificationDelivery.objects.filter(scheduled_for__gte=REFERENCE)
-    assert {delivery.scheduled_for: delivery.status for delivery in deliveries} == dict.fromkeys(
-        REMINDERS.values(), "sent"
+    latest = morning.rows().filter(target_date=TOMORROW, slot_at__lte=SEND).latest("slot_at")
+    delivery = NotificationDelivery.objects.get(scheduled_for__gte=REFERENCE)
+    assert (delivery.scheduled_for, delivery.status, delivery.method_issue_id) == (
+        SEND,
+        "sent",
+        latest.pk,
     )
-    assert deliveries.get(scheduled_for=REMINDERS["08:45"]).method_issue_id == first.pk
-    assert len(mail.outbox) == len(REMINDERS)
+    assert len(mail.outbox) == 1
 
 
 def lease_the_morning_job(morning: Morning, until: datetime) -> None:

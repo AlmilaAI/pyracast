@@ -6,11 +6,14 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.contrib.auth.models import User
 from django.core import mail
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
 from pyracast.change_requests.operations import submit_incident
+from pyracast.change_requests.queries import request_detail
 from pyracast.connections.models import SiteBinding
 from pyracast.errors import ForbiddenError
 from pyracast.forecasts.faults import DamagedStoredDataError
@@ -48,7 +51,7 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT, attached_sheet
 from tests.support.series_reads import HOUR, SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
-from tests.support.updated_forecast_mail import DUE, MINUTE, NINE, PLAN, SALE, Morning
+from tests.support.updated_forecast_mail import CHANGE, DUE, MINUTE, PLAN, SALE, Morning
 from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -307,6 +310,31 @@ def test_a_viewer_proposes_a_plan_that_an_administrator_records(
     at(NOW + approved_after)
     approve(case, request)
     assert PlantIncident.objects.get().planned
+
+
+def test_a_proposed_plan_reviewed_after_its_end_still_shows_what_it_changes(
+    series_reads: SeriesReads, at: Clock
+) -> None:
+    read = series_reads
+    read.issue(1, power_mw=40)
+    read.outage("unknown")
+    viewer = User.objects.create_user("plan-proposer")
+    Membership.objects.create(user=viewer, tenant=read.system.tenant)
+    start = day_start(read, 1) + 10 * HOUR
+    values = incident_values() | {"title": "", "effect": "plant_stopped"}
+    values |= {"starts_at": start, "ends_at": start + 2 * HOUR}
+    scope = read.system.tenant.pk, read.system.region.pk, read.plant.pk
+    request = submit_incident(
+        Member(viewer), *scope, action="create", idempotency_key=uuid4(), values=values
+    )
+    at(start + 3 * HOUR)
+
+    detail = request_detail(Member(read.system.member), read.system.tenant.pk, request.pk)
+
+    assert detail["conflict"] is None
+    impact = detail["forecast_update_impact"]
+    assert impact is not None
+    assert (impact["changed_days"], impact["first_date"]) == (1, local_day(1))
 
 
 def test_a_plan_beside_an_open_loss_counts_and_leaves_the_loss_open(
@@ -673,10 +701,10 @@ def test_the_regular_mail_names_a_plan_made_before_it(
     morning: Morning, language: str, words: str
 ) -> None:
     morning.configure(NOW, language=language)
-    plan_tomorrow(morning, NINE - 2 * HOUR)
+    plan_tomorrow(morning, SLOT - 2 * HOUR)
     with without_reconcile_time_budget():
-        reconcile_forecast_updates(NINE - HOUR)
-    morning.publish(NINE - HOUR)
+        reconcile_forecast_updates(SLOT - HOUR)
+    morning.publish(SLOT - HOUR)
     morning.sent()
     assert words in str(mail.outbox[-1].body)
 
@@ -700,11 +728,11 @@ def test_the_mail_counts_a_plan_beside_a_loss_of_unknown_effect(
     morning: Morning, language: str, words: str, note: str
 ) -> None:
     morning.configure(NOW, language=language)
-    morning.outage(NINE - 3 * HOUR, effect="unknown")
-    plan_tomorrow(morning, NINE - 2 * HOUR)
+    morning.outage(SLOT - 3 * HOUR, effect="unknown")
+    plan_tomorrow(morning, SLOT - 2 * HOUR)
     with without_reconcile_time_budget():
-        reconcile_forecast_updates(NINE - HOUR)
-    morning.publish(NINE - HOUR)
+        reconcile_forecast_updates(SLOT - HOUR)
+    morning.publish(SLOT - HOUR)
     morning.sent()
     message = mail.outbox[-1]
     assert "50" in str(message.body)
@@ -713,16 +741,34 @@ def test_the_mail_counts_a_plan_beside_a_loss_of_unknown_effect(
     assert sum(str(cell).endswith(note) for cell in cells) == 1
 
 
-def test_a_plan_after_the_mail_sends_one_update_and_its_start_sends_none(morning: Morning) -> None:
-    morning.publish(NINE - HOUR)
+PLANNED = "Includes the planned full outage. Without it: 100.00 MWh."
+
+
+def test_a_plan_a_minute_before_the_mail_is_in_it_and_sends_no_update(morning: Morning) -> None:
+    morning.publish(SLOT - HOUR)
+    plan_tomorrow(morning, SLOT - MINUTE)
     morning.sent()
-    plan_tomorrow(morning, DUE - 15 * MINUTE)
-    row = morning.update(DUE - 15 * MINUTE)
-    morning.at(DUE)
-    assert process_notification(row.pk, DUE)
+    assert PLANNED in str(mail.outbox[-1].body)
+    for moment in (DUE, SALE + 5 * MINUTE, PLAN - HOUR):
+        morning.at(moment)
+        enqueue_due(moment)
+    assert NotificationDelivery.objects.count() == len(mail.outbox) == 1
+
+
+def test_a_plan_a_minute_after_the_mail_sends_one_update_and_its_start_sends_none(
+    morning: Morning,
+) -> None:
+    morning.publish(SLOT - HOUR)
+    morning.sent()
+    assert PLANNED not in str(mail.outbox[-1].body)
+    plan_tomorrow(morning, SLOT + MINUTE)
+    row = morning.update(SLOT + MINUTE)
+    assert row.scheduled_for == SLOT + 16 * MINUTE
+    morning.at(row.scheduled_for)
+    assert process_notification(row.pk, row.scheduled_for)
     body = str(mail.outbox[-1].body)
     assert "50.00 MWh" in body
-    assert "Includes the planned full outage. Without it: 100.00 MWh." in body
+    assert PLANNED in body
     for moment in (SALE + 5 * MINUTE, PLAN - HOUR):
         morning.at(moment)
         enqueue_due(moment)
@@ -738,23 +784,23 @@ def updated_mails(morning: Morning, *moments: datetime) -> list[str]:
     return [str(message.body) for message in mail.outbox[before:]]
 
 
-BEFORE_BIDS = (SLOT, SLOT + 5 * MINUTE, DUE + 5 * MINUTE)
+BEFORE_BIDS = (CHANGE, CHANGE + 5 * MINUTE, DUE + 5 * MINUTE)
 BEFORE_PLAN = (SALE + 5 * MINUTE, PLAN - MINUTE)
 
 
 def test_a_plan_over_dark_hours_and_its_cancellation_send_nothing(morning: Morning) -> None:
-    morning.publish(NINE - HOUR)
+    morning.publish(SLOT - HOUR)
     morning.sent()
-    row = plan_tomorrow(morning, SLOT, hours=(20, 23))
+    row = plan_tomorrow(morning, CHANGE, hours=(20, 23))
     assert updated_mails(morning, *BEFORE_BIDS) == []
     morning.cancel(row, SALE - HOUR)
     assert updated_mails(morning, SALE - HOUR, *BEFORE_PLAN) == []
 
 
 def test_a_plan_cancelled_and_entered_again_is_mailed_once(morning: Morning) -> None:
-    morning.publish(NINE - HOUR)
+    morning.publish(SLOT - HOUR)
     morning.sent()
-    row = plan_tomorrow(morning, SLOT)
+    row = plan_tomorrow(morning, CHANGE)
     assert len(updated_mails(morning, *BEFORE_BIDS)) == 1
     morning.cancel(row, SALE - HOUR)
     plan_tomorrow(morning, SALE - 50 * MINUTE)
@@ -766,12 +812,12 @@ def test_one_small_daylight_hour_is_mailed_when_planned_and_when_cancelled(
     morning: Morning, beside_unknown: bool
 ) -> None:
     if beside_unknown:
-        morning.outage(NINE - 2 * HOUR, effect="unknown")
+        morning.outage(SLOT - 2 * HOUR, effect="unknown")
         with without_reconcile_time_budget():
-            reconcile_forecast_updates(NINE - HOUR)
-    morning.publish(NINE - HOUR, hours=(98, 2))
+            reconcile_forecast_updates(SLOT - HOUR)
+    morning.publish(SLOT - HOUR, hours=(98, 2))
     morning.sent()
-    row = plan_tomorrow(morning, SLOT)
+    row = plan_tomorrow(morning, CHANGE)
     [planned_body] = updated_mails(morning, *BEFORE_BIDS)
     assert "98.00 MWh" in planned_body
     morning.cancel(row, SALE - HOUR)
@@ -781,18 +827,18 @@ def test_one_small_daylight_hour_is_mailed_when_planned_and_when_cancelled(
 
 
 def test_a_plan_withdrawn_before_its_mail_leaves_sends_nothing(morning: Morning) -> None:
-    morning.publish(NINE - HOUR)
+    morning.publish(SLOT - HOUR)
     morning.sent()
-    row = plan_tomorrow(morning, SLOT)
-    assert updated_mails(morning, SLOT) == []
-    morning.cancel(row, SLOT + 5 * MINUTE)
-    assert updated_mails(morning, SLOT + 5 * MINUTE, DUE + 5 * MINUTE, *BEFORE_PLAN) == []
+    row = plan_tomorrow(morning, CHANGE)
+    assert updated_mails(morning, CHANGE) == []
+    morning.cancel(row, CHANGE + 5 * MINUTE)
+    assert updated_mails(morning, CHANGE + 5 * MINUTE, DUE + 5 * MINUTE, *BEFORE_PLAN) == []
 
 
 def test_a_loss_of_unknown_effect_changes_no_figure_and_sends_nothing(morning: Morning) -> None:
-    morning.publish(NINE - HOUR)
+    morning.publish(SLOT - HOUR)
     morning.sent()
-    row = morning.outage(SLOT, effect="unknown")
+    row = morning.outage(CHANGE, effect="unknown")
     assert updated_mails(morning, *BEFORE_BIDS) == []
     morning.cancel(row, SALE - HOUR)
     assert updated_mails(morning, SALE - HOUR, *BEFORE_PLAN) == []
@@ -801,7 +847,7 @@ def test_a_loss_of_unknown_effect_changes_no_figure_and_sends_nothing(morning: M
 def test_a_plan_entered_a_minute_before_the_market_closes_is_shown_but_not_mailed(
     morning: Morning,
 ) -> None:
-    morning.publish(NINE - HOUR)
+    morning.publish(SLOT - HOUR)
     morning.sent()
     closing = PLAN + 5 * MINUTE
     plan_tomorrow(morning, closing - MINUTE)

@@ -5,13 +5,13 @@ from decimal import Decimal
 from math import fsum
 from typing import Any, Literal, cast
 
+from pyracast.change_requests.zero_price_hours import ZeroPriceHours
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import (
     OpenLossPrompt,
     OpenLossQuestionKind,
     decode_optional_day,
 )
-from pyracast.incidents.zero_price_hours import ZeroPriceHours
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.method_forecasts.issue_basis import ForecastBasis
