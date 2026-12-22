@@ -249,6 +249,20 @@ def test_a_region_restored_after_it_was_listed_is_not_warned() -> None:
     assert warnings() == []
 
 
+def test_a_plant_whose_last_administrator_left_after_it_was_listed_can_still_be_warned() -> None:
+    from pyracast import purge_warning
+
+    region, admin = trashed("Abandoned", NOW - RETENTION + LEAD)
+    Membership.objects.filter(user=admin).delete()
+
+    assert purge_warning._warn(region.pk, NOW) is False
+    assert Region.objects.get(pk=region.pk).purge_warning_sent_at is None
+
+    administrator(region.tenant, "successor@example.com")
+    assert warn(NOW + timedelta(hours=1)) == 1
+    assert warnings() == [("plant_purge_warning", "successor@example.com")]
+
+
 def test_a_warning_needs_an_aware_time() -> None:
     with pytest.raises(ValidationError):
         warn(NOW.replace(tzinfo=None))
