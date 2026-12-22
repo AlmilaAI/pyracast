@@ -200,7 +200,7 @@ def _valid_market_id(value: int) -> bool:
     return type(value) is int and 1 <= value <= MAX_MARKET_ID
 
 
-def _require_expected_version(expected_version: str) -> str:
+def require_expected_version(expected_version: str) -> str:
     if not expected_version or not expected_version.strip():
         raise DomainError(ErrorCode.INVALID_REQUEST, field="expected_version")
     return expected_version
@@ -316,7 +316,7 @@ def connect_epias(
     settlement_plant_id: int | None = None,
 ) -> bool:
     actor = platform_actor(access)
-    version = _require_expected_version(expected_version)
+    version = require_expected_version(expected_version)
     if not _valid_market_id(provider_plant_id):
         raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
     if settlement_plant_id is not None and not _valid_market_id(settlement_plant_id):
@@ -381,7 +381,7 @@ def resolve_settlement_contradiction(
     settlement_plant_id: int | None = None,
 ) -> bool:
     actor = platform_actor(access)
-    version = _require_expected_version(expected_version)
+    version = require_expected_version(expected_version)
     if not _valid_market_id(provider_plant_id) or (
         settlement_plant_id is not None and not _valid_market_id(settlement_plant_id)
     ):
@@ -430,7 +430,7 @@ def reconnect_epias(
     settlement_plant_id: int | None = None,
 ) -> bool:
     actor = platform_actor(access)
-    version = _require_expected_version(expected_version)
+    version = require_expected_version(expected_version)
     if settlement_plant_id is not None and not _valid_market_id(settlement_plant_id):
         raise DomainError(ErrorCode.INVALID_EPIAS_PLANT)
     with transaction.atomic():
@@ -476,7 +476,7 @@ def retry_eic_lookup(
     expected_version: str,
 ) -> bool:
     actor = platform_actor(access)
-    version = _require_expected_version(expected_version)
+    version = require_expected_version(expected_version)
     with transaction.atomic():
         operator, plant, connection, proposal = _lock_operator_plant(
             actor, plant_id, needs_configuration=False
@@ -814,7 +814,7 @@ def disconnect_epias(
     expected_version: str,
 ) -> bool:
     actor = platform_actor(access)
-    version = _require_expected_version(expected_version)
+    version = require_expected_version(expected_version)
     with transaction.atomic():
         operator, plant, connection, proposal = _lock_operator_plant(
             actor, plant_id, needs_configuration=False

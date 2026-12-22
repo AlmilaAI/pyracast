@@ -72,6 +72,7 @@ from pyracast.metering.operations import (
     metering_configuration_is_current,
     plan_connection_write,
     planned_run,
+    require_expected_version,
 )
 from pyracast.metering.plant_code_models import (
     ACCEPTANCE_FIELDS,
@@ -227,12 +228,6 @@ def require_acceptable_new_code(
             _refuse(field, EIC_REFUSALS[refused.reason])
 
 
-def _require_expected_version(expected_version: str) -> str:
-    if not expected_version or not expected_version.strip():
-        raise DomainError(ErrorCode.INVALID_REQUEST, field="expected_version")
-    return expected_version
-
-
 def _state_for(access: WorkspaceAccess, plant: Plant) -> PlantCodeState:
     if isinstance(access, Platform):
         return plant_code_state(plant)
@@ -314,7 +309,7 @@ def propose_code(
     from_creation: bool = False,
     field: str = "code",
 ) -> PlantCodeState:
-    version = "" if from_creation else _require_expected_version(expected_version)
+    version = "" if from_creation else require_expected_version(expected_version)
     normalized = normalize_eic(code)
     if not normalized:
         _refuse(field, EIC_REFUSALS[EicRefusal.LENGTH])
@@ -436,7 +431,7 @@ def withdraw_proposal(
     proposal_id: int,
     expected_version: str,
 ) -> PlantCodeState:
-    version = _require_expected_version(expected_version)
+    version = require_expected_version(expected_version)
     if isinstance(access, Platform):
         raise ForbiddenError(ErrorCode.PERMISSION_DENIED)
     with transaction.atomic():
@@ -488,7 +483,7 @@ def connect_proposal(
     proposal_id: int,
     expected_version: str,
 ) -> PlantCodeState:
-    version = _require_expected_version(expected_version)
+    version = require_expected_version(expected_version)
     result = _confirm_locked(access, tenant_id, region_id, plant_id, proposal_id, version)
     if isinstance(result, StalePlantCodeError):
         raise result
@@ -582,7 +577,7 @@ def remove_code(
     code: str,
     expected_version: str,
 ) -> PlantCodeState:
-    version = _require_expected_version(expected_version)
+    version = require_expected_version(expected_version)
     canonical = normalize_eic(code)
     if not canonical:
         _refuse("code", EIC_REFUSALS[EicRefusal.LENGTH])
@@ -1267,31 +1262,13 @@ def _record_automatic_result(
     )
     proposal.looked_up_at = now
     proposal.operator_verified = False
-    if not matches.realtime:
-        proposal.outcome = LookupOutcome.NOT_FOUND
-        proposal.provider_plant_id = None
-        proposal.settlement_plant_id = None
-        proposal.epias_name = ""
-        proposal.candidates = []
-    elif len(matches.realtime) > 1:
-        proposal.outcome = LookupOutcome.AMBIGUOUS
-        proposal.provider_plant_id = None
-        proposal.settlement_plant_id = None
-        proposal.epias_name = ""
-        proposal.candidates = [
-            candidate for candidate in matches.candidates() if candidate["directory"] == "realtime"
-        ]
-    elif len(matches.settlement) > 1:
-        (realtime,) = matches.realtime
-        proposal.outcome = LookupOutcome.AMBIGUOUS
-        proposal.provider_plant_id = realtime.id
-        proposal.settlement_plant_id = None
-        proposal.epias_name = realtime.name
-        proposal.candidates = [
-            candidate
-            for candidate in matches.candidates()
-            if candidate["directory"] == "settlement"
-        ]
+    if match is None:
+        result = automatic_result(matches)
+        proposal.outcome = result.outcome
+        proposal.provider_plant_id = result.provider_plant_id
+        proposal.settlement_plant_id = result.settlement_plant_id
+        proposal.epias_name = result.name
+        proposal.candidates = list(result.candidates)
     proposal.save(
         update_fields=(
             "looked_up_at",

@@ -620,6 +620,7 @@ def test_a_forecast_collected_before_the_capacity_list_has_no_issue_or_scenario(
     )
     assert prepare_forecast_issuances(before_list) == ()
     earlier_day = EARLIEST - DAY
+    PlantConfiguration.objects.filter(pk=configuration.pk).update(production_start=earlier_day)
     before_rows = snapshot_for(site.system, earlier_day, collected_at=MORNING - DAY)
     for target, snapshot in ((day, before_list), (earlier_day, before_rows)):
         start, _ = local_day_bounds(target, configuration.timezone)

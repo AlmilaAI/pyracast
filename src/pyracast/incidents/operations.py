@@ -49,6 +49,7 @@ from pyracast.incidents.open_losses import (
 from pyracast.incidents.stop_decisions import whole_plant_record_changed
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import (
+    BEFORE_PRODUCTION,
     capacity_rows,
     current_capacity,
     local_day,
@@ -56,7 +57,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.incident_policy import incident_period
-from pyracast.plants.models import Plant
+from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.preparation import incidents_changed
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
@@ -250,6 +251,13 @@ def _validate_period(values: Mapping[str, Any], now: datetime, zone: ZoneInfo) -
         _validate_planned_time("ends_at", end, now, zone)
 
 
+def _refuse_start_before_production(
+    starts_at: datetime, configuration: PlantConfiguration, zone: ZoneInfo
+) -> None:
+    if starts_at < local_day_bounds(configuration.production_start, zone.key)[0]:
+        raise DomainError(ErrorCode.INVALID_REQUEST, BEFORE_PRODUCTION, field="starts_at")
+
+
 def _validate_planned_time(field: str, moment: datetime, now: datetime, zone: ZoneInfo) -> None:
     if not is_whole_plant_hour(moment, zone.key):
         raise DomainError(ErrorCode.INVALID_REQUEST, WHOLE_HOUR, field=field)
@@ -392,7 +400,7 @@ def _replay(
     return previous
 
 
-def _refuse_overlap(plant: Plant, row: PlantIncident) -> None:
+def _refuse_overlap(plant: Plant, row: PlantIncident, *, field: str = "starts_at") -> None:
     """A plan and an observation may cover the same hours: neither is evidence of the other."""
     if row.effect not in WHOLE_PLANT_EFFECTS:
         return
@@ -405,7 +413,7 @@ def _refuse_overlap(plant: Plant, row: PlantIncident) -> None:
     if row.ends_at is not None:
         others = others.filter(starts_at__lt=row.ends_at)
     if others.filter(Q(ends_at__isnull=True) | Q(ends_at__gt=row.starts_at)).exists():
-        raise DomainError(ErrorCode.INCIDENT_OVERLAP, field="starts_at")
+        raise DomainError(ErrorCode.INCIDENT_OVERLAP, field=field)
 
 
 def prepare_incident(
@@ -455,7 +463,12 @@ def prepare_incident(
         if (values.get("ends_at"), values.get("effect")) != (row.ends_at, row.effect):
             row.ended_from_production = False
     now = timezone.now()
-    _validate(values, now, ZoneInfo(plant.region.timezone))
+    zone = ZoneInfo(plant.region.timezone)
+    _validate(values, now, zone)
+    if values["starts_at"] != row.starts_at:
+        _refuse_start_before_production(
+            values["starts_at"], plant.current_configuration or configuration, zone
+        )
     _check_expected_return_on(
         plant,
         values,
@@ -604,6 +617,7 @@ def prepare_incident_finish(
             raise DomainError(ErrorCode.INCIDENT_ENDS_IN_FUTURE, field="ends_at")
         row.ends_at = ends_at
         row.ended_from_production = actor is None
+        _refuse_overlap(plant, row, field="ends_at")
         _check_partial(plant, row)
     row.expected_return_on = None
     row.revision += 1

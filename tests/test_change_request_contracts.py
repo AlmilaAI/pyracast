@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from uuid import uuid4
@@ -21,8 +21,9 @@ from pyracast.change_requests.operations import (
 )
 from pyracast.change_requests.preparation import production_context, review_context
 from pyracast.change_requests.queries import request_detail
-from pyracast.errors import ConflictError, ErrorCode
-from pyracast.incidents.operations import save_incident
+from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -43,7 +44,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW
+from tests.support.domain import NOW, declared_start
 from tests.support.meter_periods import record_settlement_identity
 from tests.support.metering import connect
 from tests.support.production_changes import provider, revert_token
@@ -90,6 +91,57 @@ def test_approval_validation_detail_is_plain_localized_text(
         "code": "request_conflict",
         "message": expected,
     }
+
+
+YEAR_226 = datetime(226, 11, 9, 11, tzinfo=UTC)
+
+
+def test_a_start_before_production_is_refused_when_saved_and_when_proposed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    opening = local_day_bounds(declared_start(case.plant), case.system.region.timezone)[0]
+    for starts_at in (datetime.min.replace(tzinfo=UTC), YEAR_226, opening - timedelta(minutes=1)):
+        values = {**incident_values(), "starts_at": starts_at}
+        with pytest.raises(DomainError) as saved:
+            save_incident(*case.scope(case.system.member), **values)
+        with pytest.raises(DomainError) as proposed:
+            submit_incident(
+                *case.scope(case.proposer), action="create", idempotency_key=uuid4(), values=values
+            )
+        for refused in (saved.value, proposed.value):
+            assert (refused.code, refused.field) == (ErrorCode.INVALID_REQUEST, "starts_at")
+            assert refused.messages == ["Choose the production start date or a later day."]
+    assert not PlantIncident.objects.exists()
+    assert not ChangeRequest.objects.exists()
+
+    first_day = {**incident_values(), "starts_at": opening, "ends_at": opening + timedelta(hours=1)}
+    assert save_incident(*case.scope(case.system.member), **first_day).starts_at == opening
+
+
+def test_an_outage_that_already_starts_before_production_can_be_edited_and_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    row = save_incident(*case.scope(case.system.member), **incident_values())
+    PlantIncident.objects.filter(pk=row.pk).update(starts_at=YEAR_226)
+    values = {**incident_values(), "starts_at": YEAR_226, "title": "Corrected title"}
+    edited = save_incident(
+        *case.scope(case.system.member), incident_id=row.pk, expected_revision=1, **values
+    )
+    assert (edited.title, edited.revision) == ("Corrected title", 2)
+    with pytest.raises(DomainError) as moved:
+        save_incident(
+            *case.scope(case.system.member),
+            incident_id=row.pk,
+            expected_revision=2,
+            **{**values, "starts_at": YEAR_226 + timedelta(days=1)},
+        )
+    assert moved.value.field == "starts_at"
+    ended = finish_incident(
+        *case.scope(case.system.member), incident_id=row.pk, expected_revision=2, ends_at=NOW
+    )
+    assert ended.ends_at == NOW
 
 
 def production_kwargs(case: RequestCase) -> dict[str, Any]:
