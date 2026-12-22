@@ -17,38 +17,15 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
 - The worker in `web/public/app/sw.js` passes every `/app/` page load to the server and answers only a load
   that failed, with saved figures or a connection notice; it reads no session and sends no API request.
 - Every release serves `/app/sw.js` uncached, since an installed worker stays until an update finds another
-  script. Releases keep no compatibility with open windows: a window compares its build hash against the
-  uncached `/app/version/` answer when it becomes visible again (superseding any earlier request) and every
-  five minutes (aborting unanswered checks after ten seconds). When a newer web build is serving, the window
-  never reloads on its own: it shows one small notice with a Reload action (waiting until any open modal
-  dialog closes) and loads the next in-app navigation as a full document (still letting the leave guard ask
-  first for unsaved input).
-- Customer accounts keep the figures of a bounded number of plants on the device (up to 104 rows per day,
-  covering a 26-hour local day at 15-minute resolution); the server keeps nothing,
-  nor do platform accounts or support visits. Each plant's `display_units` is persisted atomically alongside its
-  saved days; the worker formats offline Forecast and Production pages in that policy and falls back to the
-  offline reconnect notice rather than guessing a unit for any record missing a valid policy. Saved production
-  pages render hourly and half-hour days as flat tables, render quarter-hour days as closed-by-default
-  `<details class="hour-group">` blocks under `default-src 'none'`, and localize production sources in the
-  reader's language (unknown keys render as `—`). Saved forecast days follow `Plant.forecast_interval_minutes`
-  with `60`-minute fallback, render quarter days with gapless overlaid outage bars, swatch legend and
-  daylight-open `<details class="hour-group">` blocks under `15-minute values`, and refresh when `/sites/`
-  reports a changed interval. Because `/app/sw.js` is served uncached, the updated worker
-  replaces the 52-row worker on navigation. A person's "off"
-  mark or a session's "ended" mark refuses the copy, and a copy no signed-in start confirmed within its lifetime
-  is emptied. The worker repeats both rules: change `web/src/lib/saved/store.ts` and `web/public/app/sw.js`
-  together.
-- Forecast pages retain the assumed state, issue basis (including `latest_usable_production_day`, shown inside
-  a stale-production notice when older than `METER_LAG_DAYS + 3` days) and committed
-  `updated_at` delivered with each saved day (showing “Updated {when}” on today and later only, never on past
-  days and never “Updating”). The saved list
-  and plant heading isolate each name so its writing direction cannot reorder the identifiers.
-  Blank names use the saved language's workspace or plant label. Forecast and comparison
-  file names carry the workspace and plant with both local identifiers.
-- Code removal and plant deletion show the target and consequences before confirmation. The bin,
-  Undo and registration use the current purge deadline. A restore refusal refreshes the entry.
-  Undo stays available during a temporary failure to load the bin. The server checks the location
-  and deadline on every attempt.
+  script. Releases keep no compatibility with open windows: a window never reloads on its own, and once a
+  newer build serves, its next in-app navigation loads a full document after the leave guard asked about
+  unsaved input.
+- Only customer accounts keep figures on the device, for a bounded number of plants; the server keeps nothing,
+  nor do platform accounts or support visits. A person's "off" mark or a session's "ended" mark refuses the
+  copy, and a copy no signed-in start confirmed within its lifetime is emptied. The worker repeats both rules:
+  change `web/src/lib/saved/store.ts` and `web/public/app/sw.js` together.
+- A saved record without valid units shows the connection notice, never a guessed unit. A saved past day never
+  shows an update time, and a stale-production notice names the latest usable day.
 - In-progress plant registration drafts (`web/src/features/portfolio/registration-draft.ts`) follow the same
   device-storage boundary: scoped by `(user_id, tenant_id, target)` and `session_tag` in `localStorage`,
   never written for platform accounts, during support visits or when device storage is turned off, and cleared

@@ -1,14 +1,14 @@
 # Full stops
 
-Asks a person about hours in which the whole plant stood in daylight and nobody recorded it. The rule is
-`src/pyracast/outage_engine/stops.py`, its run `src/pyracast/method_forecasts/stop_judgement_runtime.py`
-and what becomes of a stop `src/pyracast/incidents/stop_decisions.py`. Partial losses stay with
+Asks a person about hours in which the whole plant stood in daylight and nobody recorded it. Code:
+`src/pyracast/outage_engine/stops.py`, `src/pyracast/method_forecasts/stop_judgement_runtime.py`,
+`src/pyracast/incidents/stop_decisions.py`. Partial losses stay with
 [outage detection](outage-detection.md).
 
-- A stop is proven by the meter and by satellites, never by forecast weather: mean power at or below the
-  standing limit of `src/pyracast/plants/standing.py` while every satellite product present sees the light
-  the rule asks for. It then reaches over dimmer hours beside it, and over a night when the next morning
-  stands too. A missing reading proves nothing and ends the stop within its day.
+- A stop is proven by the meter and by satellites, never by forecast weather: mean power not above the
+  producing limit (`produced` in `src/pyracast/plants/standing.py`) while every satellite product present sees
+  the light the rule asks for. It then reaches over dimmer hours beside it, and over a night when the next
+  morning stands too. A missing reading proves nothing and ends the stop within its day.
 - New, imported or corrected readings mark the plant in the transaction that stores them, with the first
   moment they change; so does a changed capacity, battery or second source behind the meter once stops were
   decided. The `judge_stops` job judges whole past days from there and clears the mark; today waits for its
@@ -18,9 +18,9 @@ and what becomes of a stop `src/pyracast/incidents/stop_decisions.py`. Partial l
   request; a value that is impossible or silent is null. Days are fetched once, and again only while a
   satellite may still deliver one of the last three. Older stops cannot be judged.
 - Every stop gets one `StopDecision` with its reason and the rule's version, listed in the console. A stop
-  is not asked about when a record, plan or cancelled record covers it, a person refused it, another card
-  asks, the market price was zero for most of its proven hours, or a battery or second source feeds the
-  meter.
+  is not asked about when a record, even cancelled, or a plan not cancelled covers it, a person refused it,
+  another card asks, the market price was zero for most of its proven hours, or a battery or second source
+  feeds the meter.
 - A card for a partial loss that shows nothing but a proven stop gives way to this rule's answer.
 - A question is a card under Possible outages; Forecast points to one of the last seven days. Of older
   stops at most five are open at once, the largest first. The question records nothing. Later readings move
@@ -33,6 +33,6 @@ and what becomes of a stop `src/pyracast/incidents/stop_decisions.py`. Partial l
 - That answer can be taken back; the card offers it for seven days. Giving it and taking it back both
   recompute the forecasts and the past days, by the path that an outage record uses.
 - The hours of every other proven stop are left out of what the forecast learns from once the plant
-  produces again, whatever its reason.
+  produces again, whatever its reason, unless a battery or second source feeds the meter.
 - Detection of partial losses opens no card on hours that this rule asked about or explained.
-- The one regular email of the day asks about a plant that stood until yesterday's dusk; an update never does.
+- The one regular daily email asks about a plant that stood until yesterday's dusk; an update never does.

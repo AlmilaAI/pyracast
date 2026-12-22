@@ -4,10 +4,9 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import { loadSession } from "@/lib/session-client";
 import { authRequest } from "@/lib/auth-api";
-import { refreshExpiredSession } from "./security-reauthentication";
 import { LinkedAccounts } from "./linked-accounts";
 import { SignedInDevices } from "./signed-in-devices";
-import { StepUpPrompt, stepUpMode, useStepUp } from "./step-up";
+import { StepUpPrompt, useStepUp } from "./step-up";
 import { TwoFactorSettings } from "./two-factor-settings";
 import { PasskeySettings } from "./passkey-settings";
 import { ActionForm, CheckboxField, Field, type Submitted } from "@/ui/form";
@@ -46,18 +45,15 @@ function PasswordChange({
             "POST",
             payload,
         );
-        if (result.status === 401 && !result.meta?.password_changed) {
-            const mode = stepUpMode(result);
-            if (!mode) await refreshExpiredSession(t("sessionExpired"));
-            else
-                stepUp.ask(mode, async () => {
-                    const follow = await changePassword(payload);
-                    await follow?.();
-                });
-            return;
+        if (result.status === 401 && result.meta?.password_changed) {
+            rememberPasswordChange();
+            return loadSession;
         }
-        if (result.status === 401) rememberPasswordChange();
-        return loadSession;
+        const confirmed = await stepUp.confirmed(result, async () => {
+            const follow = await changePassword(payload);
+            await follow?.();
+        });
+        return confirmed ? loadSession : undefined;
     }
 
     return (

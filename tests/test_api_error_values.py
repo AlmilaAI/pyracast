@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pyracast.accounts import session_lock
+from pyracast.accounts import middleware
 
 OPENAPI = Path(__file__).resolve().parents[1] / "web" / "openapi.json"
 
@@ -17,7 +17,7 @@ def test_busy_navigation_reloads_on_the_same_origin(path: str) -> None:
 
     request = RequestFactory().get("/admin/?q=solar")
     request.path = path
-    response = session_lock._busy_page(request)
+    response = middleware._busy_page(request)
     assert response["Refresh"] == "1; url=/outside.example/admin/?q=solar&session_retry=1"
 
 

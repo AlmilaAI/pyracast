@@ -16,17 +16,17 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   total; every station out is refused. Capacity edits keep station records within one count and panel totals
   under the row's panels. Training per effect: [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the
   second figure: [forecast-and-comparison.md](forecast-and-comparison.md).
-- An open full outage is compared with the readings right after either changes (`open_stop_runtime.py`);
-  it ends at the first of two consecutive daylight hours that produced.
-  Production that only ran on from the recorded start until the outage was recorded, corrected or invalid
-  values, and meters that also carry a battery or another source end nothing. After a person reopens it, only
-  later hours count; an end a person was entering meanwhile outweighs it. A measured standstill (two such
-  hours at zero or one constant value below 0.5 % of AC capacity) rests the question below.
+- An open full outage is compared with the readings right after either changes and once a day
+  (`src/pyracast/method_forecasts/open_stop_runtime.py`). It ends at the first of two consecutive daylight
+  hours that produced. Production that only ran on from the recorded start until the outage was recorded,
+  corrected or invalid values, and meters that also carry a battery or another source end nothing. After a
+  person reopens it, only later hours count; an end a person was entering meanwhile outweighs it. A measured
+  standstill (two such hours at zero or one constant value below 0.5 % of AC capacity) rests the question
+  below.
 - Every write adds an immutable revision; past reads see the revision known then.
-- Forecast (today onward) asks open-loss questions in their own section; Outages asks inside the card,
-  question cards first. A full outage asks `Has production resumed?` and takes a day and hour. While resting,
-  Forecast hides the question and the card keeps the return action (a partial loss from the day after start,
-  plant time).
+- An open outage is asked about until its return is recorded: a full outage by day and hour, a partial loss from
+  the day after its start in plant time, and one starting today first ends tomorrow. While the question rests,
+  the return can still be recorded.
 - For administrators (or editing support visits), “Still so”, “Still stopped” and “Not yet” append an
   `OpenLossAnswer` (`POST .../still-open/`) without a revision or forecast change. The question rests seven
   plant days (or until an earlier expected return day), returning at plant midnight. The hold follows the
@@ -39,18 +39,13 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   form and offer administrators “Not yet”, which consumes the day (stale edits or proposals carrying it fail).
 - Viewers only propose a return; it replaces the question with a receipt and approval link. Pending open edits
   or cancellations block new proposals and show their approval link.
-- Partial returns default to plant today unless the expected-return question prefills its day; a partial loss
-  starting today first ends tomorrow.
 - Outage and capacity changes mark affected approved plants for [replay](forecast-issuance.md). Admin writes
   and approvals return `forecast_update`. Writes or proposals affecting over 31 eligible live forecast days
   require atomic confirmation (`409 outage_update_confirmation_required`, retried with
   `confirm_large_update=true` on the same idempotency key); pending proposals show `forecast_update_impact`.
-- Detection only proposes candidates; cards show Start (and End once not ongoing) in plant time without
-  timezone suffix and the whole-percent drop below expected; a [full stop](full-stops.md) shows its question
-  instead. Administrators answer on each card (`Record as outage`, `Already recorded` preselecting a
-  sole match, `Not an outage`); only a full stop's answer can be taken back. Members see one note under
-  `Possible outages`; `Recorded outages` appears only while candidates are shown. Empty states hide except
-  missing production (`Add production data`).
+- Detection only proposes. An administrator answers each card: a new outage, one already recorded or no outage;
+  a reviewed candidate never changes. A [full stop](full-stops.md) asks its own question, and only its answer
+  `The plant was running` can be taken back.
 - A candidate confirmed as or linked to a partial outage does not cover a further loss on those days; a
   pending candidate takes later figures and recovery before a reviewed one.
 - A partial-outage write changing scanned-day detection inputs owes a restart. Until it runs, replaced

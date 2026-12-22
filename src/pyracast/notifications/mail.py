@@ -1,13 +1,13 @@
 from base64 import b64decode, b64encode
 from collections.abc import Mapping
 from datetime import datetime
-from email.utils import parseaddr
 from typing import cast
 
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.utils import translation
 
+from pyracast.mail.send import sending_domain
 from pyracast.notifications.models import NotificationDelivery, PreparedMessageFormat
 from pyracast.notifications.reminder_notice import (
     forecast_mail,
@@ -20,8 +20,7 @@ XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def message_id(delivery: NotificationDelivery) -> str:
-    domain = parseaddr(settings.DEFAULT_FROM_EMAIL)[1].rpartition("@")[2]
-    return f"<reminder.{delivery.message_token}@{domain}>"
+    return f"<reminder.{delivery.message_token}@{sending_domain()}>"
 
 
 def _headers(delivery: NotificationDelivery) -> dict[str, str]:
