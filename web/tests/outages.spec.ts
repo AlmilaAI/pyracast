@@ -158,7 +158,7 @@ async function workspace(
         else if (path.endsWith("/outages/") && method === "GET") {
             const openOnly =
                 new URL(route.request().url()).searchParams.get("scope") ===
-                "open_partial";
+                "open_loss";
             if (openOnly) partialReads++;
             else outageReads++;
             const results =
@@ -367,7 +367,7 @@ async function workspace(
             incident = {
                 ...incident,
                 ...change,
-                revision: Number(incident?.revision) + 1,
+                revision: Number(incident?.revision ?? 0) + 1,
             };
         },
         dropAnswer: () =>
@@ -693,7 +693,7 @@ test("an edit sent again after an unanswered try to an outage cancelled meanwhil
     await expect(
         editor.getByRole("status").filter({
             hasText:
-                "This outage is now Entered in error, so your change cannot be applied.",
+                "This outage is now Cancelled, so your change cannot be applied.",
         }),
     ).toBeVisible();
     await expect(save).toHaveCount(0);
@@ -996,7 +996,7 @@ test("rejects future times and requires confirmation to cancel an incorrect inci
     page,
 }) => {
     const state = await workspace(page);
-    await create(page);
+    await create(page, "Effect unknown");
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
@@ -1022,10 +1022,8 @@ test("rejects future times and requires confirmation to cancel an incorrect inci
     await page
         .getByRole("button", { name: "Mark as entered in error", exact: true })
         .click();
-    await page.getByText("1 entered in error", { exact: true }).click();
-    await expect(
-        page.getByText("Entered in error", { exact: true }),
-    ).toBeVisible();
+    await page.getByText("1 cancelled", { exact: true }).click();
+    await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
     expect(state.incident()?.revision).toBe(2);
 });
 
@@ -1229,6 +1227,8 @@ function listedOutage(
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        planned: false,
+        ended_from_production: false,
         expected_return_on: null,
         effect: "unknown",
         stations_out: [],
@@ -1590,7 +1590,7 @@ async function sessionLanguage(page: Page, account: AccountState) {
 }
 
 const cancelledText =
-    "This outage is now Entered in error, so your change cannot be applied.";
+    "This outage is now Cancelled, so your change cannot be applied.";
 
 function cancelledFour(): OutageRow {
     return {
@@ -1995,7 +1995,7 @@ test("a resolution whose outage someone else cancels while it is sent stays held
     cancelled = true;
     await readOnFocus(page);
     await expect(
-        inverter.getByText("Entered in error", { exact: true }),
+        inverter.getByText("Cancelled", { exact: true }),
     ).toBeVisible();
     answered.open();
     await expect(
@@ -2897,4 +2897,89 @@ test("outage card toggles cancel disclosure closed and validates resolution end 
     await expect(card.locator(".notice.error")).toContainText(
         "Choose an end after the start.",
     );
+});
+
+for (const [language, text] of [
+    [
+        "en",
+        {
+            note: "Grid · Start: 11 Nov 2026, 11:00 · End: 11 Nov 2026, 13:00 (from production data)",
+            edit: "Edit outage",
+            end: "End (optional)",
+            save: "Save",
+        },
+    ],
+    [
+        "tr",
+        {
+            note: "Şebeke · Başlangıç: 11 Kasım 2026, 11:00 · Bitiş: 11 Kasım 2026, 13:00 (üretim verisine göre)",
+            edit: "Kesintiyi düzenle",
+            end: "Bitiş (isteğe bağlı)",
+            save: "Kaydet",
+        },
+    ],
+] as const) {
+    test(`a stop ended from production data says so and one edit opens it again in ${language}`, async ({
+        page,
+    }) => {
+        const state = await workspace(page, false, { language });
+        state.elsewhere({
+            id: 51,
+            kind: "grid",
+            title: "Transformer fault",
+            notes: "",
+            starts_at: "2026-11-11T08:00:00Z",
+            ends_at: "2026-11-11T10:00:00Z",
+            ended_from_production: true,
+            effect: "plant_stopped",
+            stations_out: [],
+            available_dc_mw: null,
+            expected_return_on: null,
+            declared_configuration_id: 31,
+            revision: 1,
+            status: "resolved",
+            created_at: "2026-11-11T08:05:00Z",
+            updated_at: "2026-11-11T11:00:00Z",
+        });
+        await page.goto("/app/w/1/plants/11/outages/");
+        await expect(page.getByText(text.note, { exact: true })).toBeVisible();
+        await page
+            .getByRole("button", { name: text.edit, exact: true })
+            .click();
+        await page.getByLabel(text.end, { exact: true }).fill("");
+        await page
+            .getByRole("button", { name: text.save, exact: true })
+            .click();
+        await expect.poll(() => state.incident()?.ends_at).toBeNull();
+    });
+}
+
+test("a stop that production data ends under an open editor stays open once its person saves again", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await create(page);
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await page.getByLabel("Title").fill("Transformer fault");
+    state.elsewhere({
+        status: "resolved",
+        ends_at: "2026-11-11T10:00:00Z",
+        ended_from_production: true,
+    });
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    await expect(
+        page
+            .getByText(
+                "Someone changed this outage after you opened it. Your entries are kept.",
+            )
+            .first(),
+    ).toBeVisible();
+    await expect(page.getByLabel("Title")).toHaveValue("Transformer fault");
+    await save.click();
+    await expect
+        .poll(() => state.incident())
+        .toMatchObject({ title: "Transformer fault", ends_at: null });
 });

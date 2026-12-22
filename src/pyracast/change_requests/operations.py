@@ -361,6 +361,7 @@ def approve_request(
                 incident_id=change.incident_id,
                 expected_revision=change.expected_revision,
                 check_impact=record_receipt,
+                stated_at=request.created_at,
                 **incident_values(change),
             )
         else:

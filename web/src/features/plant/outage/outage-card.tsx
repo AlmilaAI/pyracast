@@ -10,6 +10,7 @@ import { ActionForm, CheckboxField, formText, type Submitted } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
+import { useOutageTitle } from "./outage-title";
 import { dayAfter, plantMidnight } from "@/lib/outage-days";
 import { ProposalReason } from "./proposal-reason";
 import { isPartial } from "@/lib/outages";
@@ -20,13 +21,15 @@ import {
 import type { Outage, OutageChange, OutageControls, Workflow } from "./model";
 import {
     OutageDayField,
-    OutageTimeField,
-    plantInstant,
     repeatsWith,
-    startOfCurrentMinute,
     useHeldFocus,
     type Repeats,
 } from "./outage-editor";
+import {
+    OutageTimeField,
+    plantInstant,
+    startOfCurrentMinute,
+} from "./outage-time";
 import styles from "./outage-editor.module.css";
 import { StaleChanges } from "./stale-changes";
 
@@ -51,11 +54,18 @@ function OutagePeriod({
         <p>
             {partial
                 ? t("firstDayLine", { kind, day: time(outage.starts_at) })
-                : t("started", { kind, time: time(outage.starts_at) })}
+                : outage.title
+                  ? t("started", { kind, time: time(outage.starts_at) })
+                  : t("startLine", { time: time(outage.starts_at) })}
             {outage.status !== "cancelled" && outage.ends_at
                 ? partial
                     ? t("backInServiceLine", { day: time(outage.ends_at) })
-                    : t("resolved", { time: time(outage.ends_at) })
+                    : t(
+                          outage.ended_from_production
+                              ? "resolvedFromProduction"
+                              : "resolved",
+                          { time: time(outage.ends_at) },
+                      )
                 : null}
         </p>
     );
@@ -86,7 +96,13 @@ function OutageEffect({ outage }: { outage: Outage }) {
                 })}
             </p>
         );
-    return <p>{label("OutageEffect", outage.effect)}</p>;
+    return (
+        <p>
+            {outage.planned
+                ? t("plannedFullOutage")
+                : label("OutageEffect", outage.effect)}
+        </p>
+    );
 }
 
 export function OutageCard({
@@ -141,6 +157,7 @@ export function OutageCard({
     const t = useTranslations("Outages");
     const proposals = useTranslations("ChangeRequests");
     const format = useFormat();
+    const title = useOutageTitle()(outage);
     const cancellation = useRef<HTMLDetailsElement>(null);
     const summary = useRef<HTMLElement>(null);
     const lossSlotRef = useCallback(
@@ -164,7 +181,7 @@ export function OutageCard({
                     data-outage={outage.id}
                     data-fragment-target=""
                 >
-                    {outage.title}
+                    {title}
                 </h3>
                 <StatusTag group="IncidentStatus" value={outage.status} />
             </div>
@@ -188,7 +205,7 @@ export function OutageCard({
                 <OutageApproval
                     tenantId={tenantId}
                     link={pendingLink}
-                    title={outage.title}
+                    title={title}
                 />
             )}
             {offered && (
@@ -246,9 +263,11 @@ export function OutageCard({
                             } else if (controls.acts) onOpen("cancel");
                         }}
                     >
-                        {direct
-                            ? t("cancelAnIncorrectEntry")
-                            : proposals("proposeCancellation")}
+                        {outage.status === "planned"
+                            ? t(direct ? "cancelPlan" : "proposePlanCancel")
+                            : direct
+                              ? t("cancelAnIncorrectEntry")
+                              : proposals("proposeCancellation")}
                     </summary>
                     {cancelling && (
                         <CancelOutageForm
@@ -430,7 +449,10 @@ function CancelOutageForm({
     const proposals = useTranslations("ChangeRequests");
     const container = useRef<HTMLDivElement>(null);
     const { outage, stale } = workflow;
-    const submitLabel = direct ? t("cancelOutage") : proposals("send");
+    const planned = outage.status === "planned";
+    const submitLabel = direct
+        ? t(planned ? "cancelPlan" : "cancelOutage")
+        : proposals("send");
     const changeOf = (data: FormData): OutageChange => ({
         action: "cancel",
         outage,
@@ -475,7 +497,12 @@ function CancelOutageForm({
                 onEdit={() => onFormEdit?.()}
                 onSubmit={(data) => onSubmit(changeOf(data))}
             >
-                <CheckboxField label={t("confirmationIncorrect")} required />
+                {!planned && (
+                    <CheckboxField
+                        label={t("confirmationIncorrect")}
+                        required
+                    />
+                )}
                 {!direct && <ProposalReason />}
             </ActionForm>
         </div>

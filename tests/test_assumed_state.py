@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from html import unescape
 from typing import Any, cast
 from uuid import uuid4
@@ -163,14 +163,16 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
     read = series_reads
     system, plant = read.system, read.plant
     at = REFERENCE.replace(day=14, hour=7, minute=0)
-    monkeypatch.setattr(timezone, "now", lambda: at)
+    monkeypatch.setattr(timezone, "now", lambda: at - DAY)
     read.client.force_login(system.member)
-    enrol_capacity(plant, system.admin, at - DAY, (Row(1, date(2026, 3, 8), 100, 130.48, 28),))
+    enrol_capacity(plant, system.admin, at - 2 * DAY, (Row(1, date(2026, 3, 8), 100, 130.48, 28),))
+    still_open = loss(system, plant, date(2026, 12, 7), panels=122)
+    monkeypatch.setattr(timezone, "now", lambda: at)
     records = [
         loss(system, plant, date(2026, 7, 18), station=4, end=date(2026, 12, 14)),
         loss(system, plant, date(2026, 10, 25), station=10, end=date(2026, 12, 10)),
         loss(system, plant, date(2026, 10, 25), station=12, end=date(2026, 12, 12)),
-        loss(system, plant, date(2026, 12, 7), panels=122),
+        still_open,
     ]
     offset = (date(2026, 12, 15) - NOW.date()).days
     tomorrow = pinned(read.issue(offset, issued_at=at), *records)
@@ -226,16 +228,66 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
             assert body.count(f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/") == 1
 
 
+def test_the_mail_asks_whether_an_open_full_stop_still_stands(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    system, plant = read.system, read.plant
+    at = REFERENCE.replace(year=2027, month=1, day=4)
+    monkeypatch.setattr(timezone, "now", lambda: at - timedelta(hours=12))
+    save_incident(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        kind="grid",
+        title="Transformer",
+        notes="",
+        starts_at=midnight(date(2027, 1, 3)) + timedelta(hours=9, minutes=30),
+        ends_at=None,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    delivery = scheduled(system, at)
+    context = compose(delivery, at).context
+    assert context["open_losses"] == [
+        {
+            "effect": "plant_stopped",
+            "since": "2027-01-03",
+            "since_clock": "09:30",
+            "question": "still_so",
+            "panels_mwp": None,
+            "stations_out_count": None,
+            "expected_return_on": None,
+        }
+    ]
+    for language, prompt in (
+        ("en", "The plant is recorded as stopped since 3 Jan 2027 09:30. Has production resumed?"),
+        (
+            "tr",
+            "Kay\u0131tlara göre santral 3 Ocak 2027 09:30 itibar\u0131yla duruyor. "
+            "Üretim yeniden başlad\u0131 m\u0131?",
+        ),
+    ):
+        delivery.language = language
+        message = render_message(delivery, context, prepared_at=at, stale=False)
+        html = unescape(str(message.alternatives[0][0]))
+        for body in (message.body, html.replace("\xa0", " ")):
+            assert body.count(prompt) == 1
+
+
 def test_one_open_station_loss_dates_the_forecast_and_both_mails(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     read = series_reads
     system, plant = read.system, read.plant
     at = REFERENCE.replace(year=2027, month=1, day=4)
-    monkeypatch.setattr(timezone, "now", lambda: at)
+    monkeypatch.setattr(timezone, "now", lambda: at - DAY)
     read.client.force_login(system.member)
     enrol_capacity(plant, system.admin, at - 2 * DAY, (Row(1, HISTORY_FROM, 100, 130.48, 28),))
     record = loss(system, plant, date(2027, 1, 3), station=4)
+    monkeypatch.setattr(timezone, "now", lambda: at)
     offset = (at.date() + DAY - NOW.date()).days
     pinned(read.issue(offset, issued_at=at), record)
     state = read.forecast(offset)["assumed_state"]

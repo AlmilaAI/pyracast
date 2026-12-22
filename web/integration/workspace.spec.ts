@@ -344,9 +344,15 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByRole("heading", { name: "Browser inverter outage" }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
-    await page.getByLabel("End", { exact: true }).fill(outageTimes.ends);
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
+    await page
+        .getByLabel("Day and time production resumed", { exact: true })
+        .fill(outageTimes.ends);
+    await page
+        .getByRole("button", { name: "Save return", exact: true })
+        .click();
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(

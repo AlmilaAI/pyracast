@@ -15,6 +15,10 @@ msgstr[0] "%(count)d inverter istasyonu devre dışı"
 msgstr[1] "%(count)d inverter istasyonu devre dışı"
 
 #, python-format
+msgid "%(date)s: an outage of unknown effect is not included."
+msgstr "%(date)s: etkisi bilinmeyen kesinti dahil değildir."
+
+#, python-format
 msgid "%(date)s: data is missing for part of the day; no daily total."
 msgstr "%(date)s: günün bir bölümünde veri eksik; günlük toplam yok."
 
@@ -68,6 +72,9 @@ msgstr "15 dakikalık değerler"
 
 msgid "A supported reminder language is required."
 msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
+
+msgid "An outage of unknown effect is not included."
+msgstr "Etkisi bilinmeyen kesinti dahil değildir."
 
 msgid "Before 12:30 bids"
 msgstr "12:30 teklif öncesi"
@@ -160,6 +167,10 @@ msgid "Hourly values"
 msgstr "Saatlik değerler"
 
 #, python-format
+msgid "Includes the planned full outage. Without it: %(energy)s."
+msgstr "Planlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
+
+#, python-format
 msgid "Includes the recorded full outage. Without it: %(energy)s."
 msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
 
@@ -238,6 +249,9 @@ msgstr "%(day)s itibarıyla %(state)s sayılıyor. Hâlâ böyle mi?"
 msgid "Suppressed after database recovery"
 msgstr "Veritabanı kurtarması sonrası bastırıldı"
 
+msgid "The Forecast column includes the planned full outage."
+msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
+
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 
@@ -259,6 +273,14 @@ msgstr ""
 
 msgid "The plant is in the recycle bin."
 msgstr "Santral geri dönüşüm kutusunda."
+
+#, python-format
+msgid ""
+"The plant is recorded as stopped since %(day)s %(time)s. Has production "
+"resumed?"
+msgstr ""
+"Kayıtlara göre santral %(day)s %(time)s itibarıyla duruyor. Üretim yeniden "
+"başladı mı?"
 
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."

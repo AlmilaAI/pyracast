@@ -15,6 +15,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.method_forecasts.issue_basis import ForecastBasis
 from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, FORECAST_INTERVAL_MINUTES
 from pyracast.plants.report_identity import MailIdentity
 
@@ -43,6 +44,7 @@ class ReportDay:
     intervals: tuple[ReportInterval, ...]
     quarter_intervals: tuple[ReportInterval, ...] = ()
     outage_status: str | None = None
+    outage_unknown: bool = False
     assumed_state: AssumedState | None = None
     forecast_basis: ForecastBasis | None = None
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
@@ -73,6 +75,8 @@ class Figure:
     without_outage: float | None
     gap: Literal["", "incomplete", "missing"]
     outage: Literal["", "included", "excluded", "unknown"]
+    outage_planned: bool = False
+    outage_unknown: bool = False
 
 
 def figure(day: ReportDay) -> Figure:
@@ -84,7 +88,14 @@ def figure(day: ReportDay) -> Figure:
         return Figure(day.total, None, "", "unknown")
     if day.outage_total is None:
         return Figure(day.total, None, "", "excluded")
-    return Figure(day.outage_total, day.total, "", "included")
+    return Figure(
+        day.outage_total,
+        day.total,
+        "",
+        "included",
+        outage_planned=day.outage_status == "planned",
+        outage_unknown=day.outage_unknown,
+    )
 
 
 def interval_value(item: ReportInterval, shown: Figure) -> float | None:
@@ -298,6 +309,8 @@ def day_from_payloads(
         intervals=intervals,
         quarter_intervals=quarter_intervals,
         outage_status=outage_status,
+        outage_unknown=UNKNOWN_IMPACT_FLAG
+        in cast(list[str], (outage or {}).get("quality_flags", ())),
         resolution_minutes=day_interval,
     )
 
@@ -352,6 +365,7 @@ def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
     return OpenLossPrompt(
         effect=OutageEffect(cast(str, row["effect"])),
         since=date.fromisoformat(cast(str, row["since"])),
+        since_clock=cast(str | None, row.get("since_clock")),
         question=OpenLossQuestionKind(cast(str, row["question"])),
         panels_mwp=None if panels is None else float(panels),
         stations_out_count=cast(int | None, row["stations_out_count"]),

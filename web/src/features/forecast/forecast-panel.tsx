@@ -116,10 +116,14 @@ export function ForecastPanel({
     const resetKey = `${forecast.plant_id}|${forecast.date}|${day.kind}|${forecast.issue?.slot_at ?? ""}`;
     // Only a full-outage estimate yields a second figure; an unknown-impact outage stays a single figure with its notice.
     const names: ScenarioNames | null =
-        scenario?.status === "estimated"
+        scenario && !isUnknown
             ? {
                   without: t("without_full_outage"),
-                  with: t("with_full_outage"),
+                  with: t(
+                      scenario.status === "planned"
+                          ? "with_planned_outage"
+                          : "with_full_outage",
+                  ),
               }
             : null;
     return (

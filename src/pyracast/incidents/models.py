@@ -13,7 +13,9 @@ from pyracast.plants.models import TsTzRange
 class IncidentKind(models.TextChoices):
     INVERTER = "inverter", "Inverter"
     PANELS = "panels", "Panels"
+    MAINTENANCE = "maintenance", "Maintenance"
     GRID = "grid", "Grid"
+    PRICE = "price", "Price"
     OTHER = "other", "Other"
     MULTIPLE = "multiple", "Multiple"
 
@@ -27,6 +29,8 @@ class OutageEffect(models.TextChoices):
 
 PARTIAL_EFFECTS = (OutageEffect.STATIONS_OUT, OutageEffect.REDUCED_CAPACITY)
 WHOLE_PLANT_EFFECTS = (OutageEffect.PLANT_STOPPED, OutageEffect.UNKNOWN)
+# Open records of these effects change the forecast until somebody ends them.
+OPEN_LOSS_EFFECTS = (*PARTIAL_EFFECTS, OutageEffect.PLANT_STOPPED)
 
 
 def effect_shape() -> Q:
@@ -46,6 +50,7 @@ def effect_shape() -> Q:
 
 
 class IncidentStatus(models.TextChoices):
+    PLANNED = "planned", "Planned"
     ACTIVE = "active", "Active"
     RESOLVED = "resolved", "Resolved"
     CANCELLED = "cancelled", "Cancelled"
@@ -64,6 +69,9 @@ class PlantIncident(models.Model):
     notes = models.CharField(max_length=2000, blank=True)
     starts_at = models.DateTimeField()
     ends_at = models.DateTimeField(null=True)
+    # Stated before its end: an intention the meter confirms hour by hour, not an observation.
+    planned = models.BooleanField(default=False, db_default=False)
+    ended_from_production = models.BooleanField(default=False, db_default=False)
     expected_return_on = models.DateField(null=True)
     effect = models.CharField(max_length=20, choices=OutageEffect)
     # Station numbers within the station count of the capacity row, ascending and distinct.
@@ -77,8 +85,9 @@ class PlantIncident(models.Model):
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
     )
+    # Null here, on a revision and on an answer means the system acted on the production data.
     updated_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
     idempotency_key = models.UUIDField(null=True)
 
@@ -92,6 +101,7 @@ class PlantIncident(models.Model):
                 name="%(class)s_plant_interval_excl",
                 expressions=(
                     ("plant", RangeOperators.EQUAL),
+                    ("planned", RangeOperators.EQUAL),
                     (TsTzRange("starts_at", "ends_at", RangeBoundary()), RangeOperators.OVERLAPS),
                 ),
                 condition=Q(cancelled_at__isnull=True, effect__in=WHOLE_PLANT_EFFECTS),
@@ -99,6 +109,11 @@ class PlantIncident(models.Model):
             models.CheckConstraint(
                 condition=Q(ends_at__isnull=True) | Q(ends_at__gt=F("starts_at")),
                 name="%(class)s_ends_at_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(planned=False)
+                | Q(ends_at__isnull=False, effect=OutageEffect.PLANT_STOPPED),
+                name="%(class)s_planned_chk",
             ),
             choices_check("kind", IncidentKind),
             choices_check("effect", OutageEffect),
@@ -108,6 +123,11 @@ class PlantIncident(models.Model):
                 | Q(cancelled_at__isnull=True, ends_at__isnull=True, effect__in=PARTIAL_EFFECTS),
                 name="%(class)s_expected_return_chk",
             ),
+            models.CheckConstraint(
+                condition=Q(ended_from_production=False)
+                | Q(ends_at__isnull=False, effect=OutageEffect.PLANT_STOPPED),
+                name="%(class)s_ended_from_production_chk",
+            ),
         )
 
 
@@ -116,7 +136,7 @@ class IncidentRevision(models.Model):
     revision = models.PositiveIntegerField()
     snapshot = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
-    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
 
     class Meta:
         constraints = (
@@ -130,7 +150,9 @@ class OpenLossAnswer(models.Model):
     revision = models.ForeignKey(
         IncidentRevision, on_delete=models.PROTECT, related_name="open_loss_answers"
     )
-    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
+    )
     answered_at = models.DateTimeField()
     answered_on = models.DateField()
 

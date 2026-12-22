@@ -446,6 +446,7 @@
         "notes": "Notes",
         "started": "{kind} · Start: {time}",
         "resolved": " · End: {time}",
+        "resolvedFromProduction": " · End: {time} (from production data)",
         "panelPower": "{value} {unit}",
         "invalidTime": "Choose now or an earlier time.",
         "nonexistentTime": "This time does not exist in the plant's time zone. Choose another time.",
@@ -464,7 +465,17 @@
         "discardEdit": "Discard my change",
         "status": "Status",
         "recordedOutages": "Recorded outages",
-        "cancelledOutages": "{count, plural, one {# entered in error} other {# entered in error}}"
+        "cancelledOutages": "{count, plural, one {# cancelled} other {# cancelled}}",
+        "planOutage": "Plan an outage",
+        "proposePlan": "Propose a planned outage",
+        "editPlan": "Edit planned outage",
+        "plannedReason": "Reason",
+        "addPeriod": "Add another time",
+        "removePeriod": "Remove",
+        "startLine": "Start: {time}",
+        "plannedFullOutage": "Planned full outage",
+        "cancelPlan": "Cancel planned outage",
+        "proposePlanCancel": "Propose cancelling it"
     },
     "OutageCandidates": {
         "heading": "Possible outages",
@@ -655,7 +666,7 @@
         "create": "Report outage",
         "update": "Edit outage",
         "resolve": "End outage",
-        "cancel": "Mark as entered in error",
+        "cancel": "Cancel the outage record",
         "success": "Marked as read.",
         "pendingContext": "{count, plural, one {You have # request awaiting approval} other {You have # requests awaiting approval}}",
         "manual": "Entered",
@@ -916,7 +927,12 @@
         "titledReceipt": "{title}: {receipt}",
         "returnRecorded": "Return recorded.",
         "close": "Close",
-        "invalidReturn": "Choose a valid return day."
+        "invalidReturn": "Choose a valid return day.",
+        "stoppedQuestion": "The plant is recorded as stopped since {since}. Has production resumed?",
+        "resumedQuestion": "Has production resumed?",
+        "stillStopped": "Still stopped",
+        "productionResumed": "Production resumed",
+        "productionResumedAt": "Day and time production resumed"
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "This change updates the forecasts of {count, number} days from {first} to {last}.",

@@ -794,35 +794,35 @@ def test_weather_per_load_limit_resumes_the_same_load_after_an_increase(
     from pyracast.method_forecasts.weather_history_progress import weather_history_progress
 
     plant = _annual_plant(weather)
-    weather.limits(100, 10000)
+    weather.limits(40, 10000)
     load = _new_load(weather, plant)
     assert len(delivery_items(load, weather.clock.now)) == 1984
-    for _ in range(5):
+    for _ in range(2):
         weather.slice(load.pk)
     _settle_caps(weather)
     load.refresh_from_db()
     assert (load.status, charged(load), _allowance(AS_OF), len(weather.requests)) == (
         "active",
-        100,
-        100,
-        100,
+        40,
+        40,
+        40,
     )
     assert load.entry_limit_reached
     assert weather.publish() == []
-    assert _allowance(weather.clock.now) == 100
+    assert _allowance(weather.clock.now) == 40
     weather.limits(2500, 10000)
     weather.reconcile()
     assert weather_history_progress(plant, weather.clock.now).state == "queued"
     weather.slice(load.pk)
     assert weather.feeds(plant).get().pk == load.pk
-    assert charged(weather.feeds(plant).get()) == 120
-    assert _allowance(weather.clock.now) == 120
+    assert charged(weather.feeds(plant).get()) == 60
+    assert _allowance(weather.clock.now) == 60
 
 
 def test_weather_monthly_allowance_matches_every_send_and_resets_at_utc_month(
     weather: WeatherScenario,
 ) -> None:
-    weather.limits(100, 150)
+    weather.limits(40, 50)
     first = _annual_plant(weather, name="First plant")
     one = _new_load(weather, first)
     second = _annual_plant(weather, name="Second plant", longitude=36)
@@ -837,23 +837,23 @@ def test_weather_monthly_allowance_matches_every_send_and_resets_at_utc_month(
         )
         assert used == len(weather.requests)
         assert calls == sum(addressed_to(owner, sent) for _, sent in weather.requests)
-        if calls == (74 if owner.pk == first.pk else 75):
+        if calls == (24 if owner.pk == first.pk else 25):
             weather.clock.advance(100 * SECOND)
         return weather_answer(request)
 
     weather.answer = check_commit
-    for _ in range(8):
+    for _ in range(4):
         _dispatch_slice(weather)
     one.refresh_from_db()
     two.refresh_from_db()
-    assert (charged(one), charged(two), _allowance(AS_OF)) == (74, 75, 149)
+    assert (charged(one), charged(two), _allowance(AS_OF)) == (24, 25, 49)
     _race_weather_publications(weather)
     (final,) = weather.messages()
     weather.deliver(final.args[0])
     _settle_caps(weather)
     one.refresh_from_db()
     two.refresh_from_db()
-    assert charged(one) + charged(two) == _allowance(AS_OF) == len(weather.requests) == 150
+    assert charged(one) + charged(two) == _allowance(AS_OF) == len(weather.requests) == 50
     assert (one.status, two.status) == ("active", "active")
     assert not weather.publish()
     assert history_usage().count() == 1
@@ -862,7 +862,7 @@ def test_weather_monthly_allowance_matches_every_send_and_resets_at_utc_month(
     for _ in range(2):
         _dispatch_slice(weather)
     assert _allowance(weather.clock.now) == 40
-    assert _allowance(AS_OF) == 150
+    assert _allowance(AS_OF) == 50
 
 
 def test_history_waits_through_the_final_minute_of_the_utc_month(weather: WeatherScenario) -> None:

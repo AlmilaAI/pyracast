@@ -21,6 +21,7 @@ import { usePlantUnits } from "@/ui/plant-units";
 import { thousandsDotText } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import type { OutageRow } from "./model";
+import { useOutageTitle } from "./outage-title";
 import {
     OutageFields,
     outageValues,
@@ -128,6 +129,7 @@ export function CandidateReview({
     const configText = useTranslations("PlantConfiguration");
     const locale = useLocale();
     const format = useFormat();
+    const titleOf = useOutageTitle();
     const liveUnits = usePlantUnits();
     const headingId = useId();
     const heading = useRef<HTMLHeadingElement>(null);
@@ -339,7 +341,7 @@ export function CandidateReview({
                                 {options.map((outage) => (
                                     <option key={outage.id} value={outage.id}>
                                         {t("outageOption", {
-                                            title: outage.title,
+                                            title: titleOf(outage),
                                             time: format.time(
                                                 outage.starts_at,
                                                 timezone,

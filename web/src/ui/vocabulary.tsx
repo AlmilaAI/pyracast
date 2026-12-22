@@ -33,7 +33,7 @@ const tones: { [G in Group]?: Partial<Record<Vocabulary[G], Tone>> } = {
     },
     ReminderState: { sending: "success" },
     InvitationState: { pending: "warning" },
-    IncidentStatus: { active: "warning" },
+    IncidentStatus: { planned: "warning", active: "warning" },
 };
 
 export function useLabel() {

@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -10,12 +10,13 @@ from pyracast.metering.official_schedules import official_schedule_hours
 from pyracast.plants.comparison_figure import issued_hourly_forecast
 from pyracast.plants.issued_forecasts import day_ahead_issues
 from pyracast.plants.measurements import MeterHoursBySource, meter_hours_by_source
+from pyracast.plants.meter_outages import meter_outages
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 
-from .as_issued_scores import AsIssuedReport, CountedIssue, DayEvidence, span_report
+from .as_issued_scores import AsIssuedReport, CountedIssue, DayEvidence, Meter, span_report
 
 HOUR = timedelta(hours=1)
 # Operator/lab day-ahead accuracy cutoff: 12:00 Europe/Istanbul on the day before.
@@ -34,18 +35,46 @@ class SpanTruth:
     location: PlantConfiguration | Region
     meters: MeterHoursBySource
     plans: Mapping[date, Mapping[datetime, float]]
-    outages: Sequence[IncidentEvidence]
+    outages: Mapping[Meter, tuple[IncidentEvidence, ...]]
+
+    def outage_hours(self, hours: Collection[datetime]) -> dict[Meter, frozenset[datetime]]:
+        """The hours each meter leaves out; a planned stop needs the reading that confirms it."""
+        return {
+            meter: frozenset(
+                hour
+                for hour in hours
+                if any(
+                    row.overlaps(hour, hour + HOUR) and (hour in readings or not row.planned)
+                    for row in self.outages[meter]
+                )
+            )
+            for meter, readings in _by_meter(self.meters).items()
+        }
+
+
+def _by_meter(meters: MeterHoursBySource) -> dict[Meter, Mapping[datetime, float]]:
+    return {"settlement": meters.settlement, "provisional": meters.provisional}
 
 
 def span_truth(plant: Plant, first: date, last: date, now: datetime) -> SpanTruth:
     start, _ = local_day_bounds(first, MARKET_ZONE.key)
     _, end = local_day_bounds(last, MARKET_ZONE.key)
     configuration = plant.current_configuration
+    location = configuration or plant.region
+    meters = meter_hours_by_source(plant, start, end, now)
+    outages = meter_outages(
+        plant.pk, select_incidents(plant.pk, start, end, now), now, location.timezone
+    )
     return SpanTruth(
-        location=configuration or plant.region,
-        meters=meter_hours_by_source(plant, start, end, now),
+        location=location,
+        meters=meters,
         plans=_matching_plans(plant, configuration, start, end, now),
-        outages=select_incidents(plant.pk, start, end, now),
+        outages={
+            meter: outages.answered_by(
+                (hour, hour + HOUR, energy) for hour, energy in readings.items()
+            )
+            for meter, readings in _by_meter(meters).items()
+        },
     )
 
 
@@ -96,11 +125,7 @@ def day_evidence(
         day=day,
         issue=issue,
         scored_hours=hours,
-        outage_hours=frozenset(
-            hour
-            for hour in hours
-            if any(outage.overlaps(hour, hour + HOUR) for outage in truth.outages)
-        ),
+        outage_hours=truth.outage_hours(hours),
         forecast=forecast,
         provisional=truth.meters.provisional,
         settlement=truth.meters.settlement,

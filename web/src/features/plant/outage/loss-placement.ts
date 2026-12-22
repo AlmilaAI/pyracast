@@ -1,5 +1,5 @@
-import { partialReturnOpen } from "@/lib/outage-days";
-import { isPartial } from "@/lib/outages";
+import { returnOpen } from "@/lib/outage-days";
+import { isCheckedLoss } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import type { ForecastUpdateReceipt } from "@/ui/forecast-update-feedback";
 import type { OutageChange, OutageRow, OutageScreen } from "./model";
@@ -45,7 +45,7 @@ export function openLossPlacement(
     const general = propose ? row.pending_request_id : null;
     const link: ApprovalLink | null =
         general == null ? null : { requestId: general, purpose: "single" };
-    if (row.status !== "active" || !isPartial(row.effect))
+    if (row.status !== "active" || !isCheckedLoss(row.effect))
         return {
             upper: null,
             card: {
@@ -76,11 +76,7 @@ export function openLossPlacement(
         return {
             upper: null,
             card: {
-                showResolveAction: partialReturnOpen(
-                    row.starts_at,
-                    timezone,
-                    today,
-                ),
+                showResolveAction: returnOpen(row, timezone, today),
                 link,
             },
         };
@@ -117,7 +113,8 @@ export function classifyReturnChange(
     )
         return null;
     const { outage } = change;
-    if (outage.status !== "active" || !isPartial(outage.effect)) return null;
+    if (outage.status !== "active" || !isCheckedLoss(outage.effect))
+        return null;
     const targetId = outage.id;
     if (proposal)
         return {

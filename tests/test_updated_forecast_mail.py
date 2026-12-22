@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, time, timedelta
+from dataclasses import replace
+from datetime import UTC, date, datetime, time
 from html import unescape
 from threading import Event
 from typing import Any
@@ -18,15 +18,14 @@ from django.core.management import call_command
 from django.db import IntegrityError, connection, connections, transaction
 from django.test import Client, override_settings
 from django.urls import reverse
-from django.utils import timezone, translation
+from django.utils import translation
 
 from pyracast import trash, update_clock
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.incidents.evidence import pinned_incidents
-from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.open_losses import OpenLossQuestionKind
-from pyracast.incidents.operations import finish_incident, record_open_loss_answer, save_incident
+from pyracast.incidents.operations import record_open_loss_answer
 from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import (
     DeliveryUncertainError,
@@ -40,8 +39,6 @@ from pyracast.notifications import jobs
 from pyracast.notifications.formats import assumed_day, subject_day
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
-from pyracast.notifications.models import RecipientRole, ReminderSchedule
-from pyracast.notifications.operations import AddressChoice
 from pyracast.notifications.overview import reminder_overview, reminder_summaries
 from pyracast.notifications.reminder_slot import edition, slot_days
 from pyracast.notifications.retention import trim_rendered_mail
@@ -49,247 +46,60 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import regular_slot
 from pyracast.orchestration import restore_hold
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.capacity import Row, Values
+from pyracast.plants.capacity import Row
 from pyracast.plants.models import (
     ForecastUpdateState,
     IssueVersionReason,
-    LicenceKind,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueVersion,
     PlantConfiguration,
-    PlantMethodFacts,
-    SellerKind,
 )
-from pyracast.plants.operations import create_plant, set_plant_forecast_interval
-from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.regime import InitialRegime
+from pyracast.plants.operations import set_plant_forecast_interval
 from pyracast.regions.models import Region
 from pyracast.update_clock import SHADOW_SCHEDULES, morning_of, shadow_slots_for
 from tests.support.admin_setup import setup_url
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, System, make_system
-from tests.support.forecast_replay import DAY, FIRST, HOUR, fixed_history, replay_plant
-from tests.support.invariants import stored_again
+from tests.support.domain import NOW, System
+from tests.support.forecast_replay import (
+    DAY,
+    FIRST,
+    HOUR,
+    fixed_history,
+    replay_plant,
+    without_reconcile_time_budget,
+)
 from tests.support.lock_order import lock_order
-from tests.support.method_email import TODAY, TOMORROW, finished_morning, issue
+from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
-from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT, enroll
+from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT
 from tests.support.notification_transmission import BACKEND, OpeningBackend
-from tests.support.notifications import SLOT, attached_sheet, confirmed_save
+from tests.support.notifications import SLOT, attached_sheet
+from tests.support.updated_forecast_mail import (
+    ALICE,
+    BOB,
+    CAROL,
+    CHANGE,
+    DUE,
+    MINUTE,
+    NOON,
+    PLAN,
+    SALE,
+    SECOND,
+    YESTERDAY,
+    Morning,
+    mail_plant,
+    mail_schedule,
+)
+from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
-MINUTE = timedelta(minutes=1)
-SECOND = timedelta(seconds=1)
-CHANGE = SLOT + 30 * MINUTE
-DUE = CHANGE + 15 * MINUTE
-SALE = CHANGE + 145 * MINUTE
-PLAN = SALE + 3 * HOUR
-NOON = CHANGE + 2 * HOUR
-ALICE = "alice@example.com"
-BOB = "bob@example.com"
-CAROL = "carol@example.com"
 
 
-@dataclass
-class Morning:
-    system: System
-    facts: PlantMethodFacts
-    schedule: ReminderSchedule
-    patch: pytest.MonkeyPatch
-
-    def at(self, moment: datetime) -> None:
-        self.patch.setattr(timezone, "now", lambda: moment)
-
-    def configure(
-        self,
-        at: datetime,
-        *,
-        addresses: tuple[str, ...] = (ALICE,),
-        enabled: bool = True,
-        language: str = "en",
-        visible: bool = False,
-    ) -> None:
-        self.at(at)
-        self.schedule = _schedule(
-            self.system,
-            at,
-            addresses=addresses,
-            enabled=enabled,
-            language=language,
-            visible=visible,
-        )
-
-    def publish(
-        self,
-        at: datetime,
-        power: float = 50,
-        *,
-        hours: tuple[float, float] | None = None,
-        partial: bool = False,
-        quarters: bool = False,
-    ) -> MethodIssue:
-        row = issue(self.facts, TOMORROW, at, power, reference=morning_of(at))
-        if hours is None and not partial and not quarters:
-            return row
-        assert row.payloads
-        assert row.steps
-        payload = row.payloads["60"]
-        first, second = hours or (power, power)
-        for index, value in enumerate((first, second), 9):
-            payload["intervals"][index]["energy_mwh"] = value
-            row.steps[index]["power_mw"] = value
-        total = round(first + second, 8)
-        payload.update(energy_mwh=total)
-        payload["daylight"].update(energy_mwh=total)
-        if partial:
-            payload["intervals"][10].update(energy_mwh=None, complete=False)
-            payload["daylight"].update(energy_mwh=None, coverage_fraction=0.5, complete=False)
-        if quarters:
-            quarter = deepcopy(payload)
-            quarter["resolution_minutes"] = 15
-            quarter["intervals"] = []
-            for interval in payload["intervals"]:
-                for index in range(4):
-                    start = datetime.fromisoformat(interval["start"]) + 15 * MINUTE * index
-                    quarter["intervals"].append(
-                        dict(
-                            start=start.isoformat(),
-                            end=(start + 15 * MINUTE).isoformat(),
-                            energy_mwh=interval["energy_mwh"] / 4,
-                            complete=True,
-                        )
-                    )
-            quarter["start"] = quarter["intervals"][0]["start"]
-            quarter["end"] = quarter["intervals"][-1]["end"]
-            row.payloads["15"] = quarter
-        return stored_again(row)
-
-    def regular(self, at: datetime = SLOT) -> Delivery:
-        self.at(at)
-        ids = enqueue_due(at)
-        return Delivery.objects.get(pk__in=ids, schedule=self.schedule, scheduled_for=at)
-
-    def sent(self, at: datetime = SLOT) -> Delivery:
-        row = self.regular(at)
-        assert process_notification(row.pk, at)
-        row.refresh_from_db()
-        assert row.status == "sent"
-        return row
-
-    def change(self, *, at: datetime = CHANGE) -> Delivery:
-        self.publish(SLOT - HOUR)
-        first = self.sent()
-        self.publish(at, 45)
-        row = self.update(at)
-        assert row.predecessor_id == first.pk
-        return row
-
-    def update(self, at: datetime, gate: str = "sale") -> Delivery:
-        self.at(at)
-        enqueue_due(at)
-        return Delivery.objects.get(schedule=self.schedule, gate=gate, target_date=TOMORROW)
-
-    def outage(
-        self,
-        at: datetime,
-        *,
-        previous: PlantIncident | None = None,
-        effect: str = "plant_stopped",
-        title: str = "Private breaker",
-    ) -> PlantIncident:
-        self.at(at)
-        return save_incident(
-            Member(self.system.member),
-            self.system.tenant.pk,
-            self.system.region.pk,
-            self.facts.plant_id,
-            kind="grid",
-            title=title,
-            notes="Private notes",
-            starts_at=local_day_bounds(TODAY, "Europe/Istanbul")[0],
-            ends_at=None,
-            effect=effect,
-            stations_out=[],
-            available_dc_mw=60 if effect == "reduced_capacity" else None,
-            incident_id=previous.pk if previous else None,
-            expected_revision=previous.revision if previous else None,
-        )
-
-    def cancel(self, row: PlantIncident, at: datetime) -> None:
-        self.at(at)
-        finish_incident(
-            Member(self.system.member),
-            self.system.tenant.pk,
-            self.system.region.pk,
-            self.facts.plant_id,
-            incident_id=row.pk,
-            expected_revision=row.revision,
-            cancel=True,
-        )
-
-
-def _schedule(
-    system: System,
-    at: datetime,
-    *,
-    addresses: tuple[str, ...] = (ALICE,),
-    enabled: bool = True,
-    language: str = "en",
-    visible: bool = False,
-) -> ReminderSchedule:
-    return confirmed_save(
-        system.member,
-        system.tenant.pk,
-        system.region.pk,
-        enabled=enabled,
-        language=language,
-        now=at,
-        recipients=list(addresses),
-        hide_recipients=not visible,
-        address_roles=tuple(
-            AddressChoice(
-                address, RecipientRole.TO if address == ALICE else RecipientRole.BCC, frozenset()
-            )
-            for address in addresses
-        )
-        if visible
-        else (),
-    )
-
-
-def _plant(monkeypatch: pytest.MonkeyPatch, *, small: bool = False, label: str = "") -> Morning:
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
-    system = make_system(approved=True, label=label)
-    capacity = 0.05 if small else 100.0
-    regime = (
-        InitialRegime(
-            licence_kind=LicenceKind.UNLICENSED,
-            seller=SellerKind.INCUMBENT_SUPPLIER,
-            feeds_consumer_at_connection_point=False,
-        )
-        if small
-        else InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF)
-    )
-    plant = create_plant(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        PlantParameters(production_start=HISTORY_FROM, name="Site"),
-        Values(capacity, capacity, mounting_type="fixed"),
-        regime=regime,
-    )
-    facts = enroll(
-        system, plant, monkeypatch, at=NOW, rows=(Row(1, HISTORY_FROM, capacity, capacity, 28),)
-    )
-    finished_morning(plant)
-    return Morning(system, facts, _schedule(system, NOW), monkeypatch)
-
-
-@pytest.fixture
-def morning(monkeypatch: pytest.MonkeyPatch) -> Morning:
-    return _plant(monkeypatch)
+@pytest.fixture(autouse=True)
+def _hold_reconcile_time_budget() -> Iterator[None]:
+    with without_reconcile_time_budget():
+        yield
 
 
 @pytest.fixture
@@ -410,7 +220,7 @@ def test_offsetting_hours_and_unchanged_unknown_outage(morning: Morning) -> None
 def test_small_unlicensed_plant_gets_an_update_after_retention(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    m = _plant(monkeypatch, small=True)
+    m = mail_plant(monkeypatch, small=True)
     m.publish(SLOT - HOUR, 0.005)
     m.sent()
     assert trim_rendered_mail(CHANGE, 1) == 1
@@ -693,7 +503,7 @@ def test_downtime_classifies_a_missed_edit_and_ignores_changes_in_the_gap(mornin
     assert plan.scheduled_for == SALE + 16 * MINUTE
     assert process_notification(plan.pk, plan.scheduled_for)
 
-    unopened = _plant(m.patch, label="unopened")
+    unopened = mail_plant(m.patch, label="unopened")
     unopened.publish(SLOT - HOUR)
     unopened.sent()
     unopened.publish(CHANGE, 45)
@@ -825,7 +635,7 @@ def test_unknown_legacy_evidence_blocks_and_empty_lists_never_receive_updates(
         "skipped",
         "uncomparable_predecessor",
     )
-    other = _plant(m.patch, label="empty")
+    other = mail_plant(m.patch, label="empty")
     user = member(other.system, BOB)
     other.configure(NOW, addresses=(BOB,))
     other.publish(SLOT - HOUR)
@@ -904,7 +714,7 @@ def test_database_guards_the_delivery_chain_and_purge_deletes_children_first(
     assert sale.predecessor
     with pytest.raises(IntegrityError), transaction.atomic():
         duplicate.save(force_insert=True)
-    other = _plant(m.patch, label="other")
+    other = mail_plant(m.patch, label="other")
     other.publish(SLOT - HOUR)
     foreign = other.sent()
     wrong = issue(m.facts, TODAY, SLOT - HOUR, 20)
@@ -1001,7 +811,7 @@ def test_replacement_identifies_the_prior_mail_and_preserves_the_lead_when_a_pro
 ) -> None:
     m = transport
     m.configure(NOW, language=language)
-    loss = m.outage(SLOT - 2 * HOUR, effect="reduced_capacity")
+    loss = m.outage(NOW + HOUR, effect="reduced_capacity", since=YESTERDAY)
     reconcile_forecast_updates(SLOT - HOUR)
     row = m.change()
 
@@ -1078,7 +888,7 @@ def test_stale_production_warning_matches_forecast_in_regular_preview_and_replac
     at = LIVE_SLOT.replace(hour=7, minute=0)
     Region.objects.filter(pk=rp.system.region.pk).update(approved_at=LIVE_SLOT - DAY)
     rp.at(at)
-    _schedule(rp.system, LIVE_SLOT, language=language)
+    mail_schedule(rp.system, LIVE_SLOT, language=language)
     forecast = _forecast(rp.system, rp.plant.pk, FIRST)
     assert forecast["forecast_basis"]["latest_usable_production_day"] == "2026-11-23"
     with translation.override(language):
@@ -1187,7 +997,7 @@ def test_slow_replay_keeps_the_record_clock_and_waits_spend_no_attempt(
     rp.morning()
     at = LIVE_SLOT.replace(hour=7, minute=0)
     Region.objects.filter(pk=rp.system.region.pk).update(approved_at=LIVE_SLOT - DAY)
-    _schedule(rp.system, LIVE_SLOT)
+    mail_schedule(rp.system, LIVE_SLOT)
     rp.at(at)
     (pk,) = enqueue_due(at)
     assert process_notification(pk, at)

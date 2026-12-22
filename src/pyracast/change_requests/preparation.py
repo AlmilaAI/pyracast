@@ -106,6 +106,7 @@ def prepare_incident_change(
     values: dict[str, Any] | None,
     ends_at: datetime | None,
     lock: bool = True,
+    stated_at: datetime | None = None,
 ) -> PlantIncident:
     if action not in IncidentChangeAction.values:
         raise ValidationError(UNEXPECTED)
@@ -126,6 +127,7 @@ def prepare_incident_change(
             expected_revision=expected_revision,
             values=values,
             lock=lock,
+            stated_at=stated_at,
         )
     if (
         values is not None
@@ -182,6 +184,7 @@ def validate_request(
         values=incident_values(change) if change.action in INCIDENT_EDITS else None,
         ends_at=change.ends_at if change.action == IncidentChangeAction.RESOLVE else None,
         lock=lock,
+        stated_at=request.created_at,
     )
 
 

@@ -261,7 +261,7 @@ function ForecastWithLosses({
 }) {
     const losses = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
-        { path: scope, query: { scope: "open_partial" } },
+        { path: scope, query: { scope: "open_loss" } },
         { enabled: ask, poll: cadence.live },
     );
     const [outcome, setOutcome] = useState<ReturnOutcome | null>(null);

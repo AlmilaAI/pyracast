@@ -172,7 +172,7 @@ def test_intraday_accuracy_empty_span_and_day_after_horizon(
                 shadow_issue_id=2,
                 changed_meter_evidence=False,
                 scored_hours=(day_after_hour,),
-                outage_hours=frozenset(),
+                outage_hours={"settlement": frozenset(), "provisional": frozenset()},
                 morning_forecast={day_after_hour: 6.0},
                 shadow_forecast={day_after_hour: 5.0},
                 provisional={day_after_hour: 5.0},

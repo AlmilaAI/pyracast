@@ -175,7 +175,7 @@ class Forward(BaseHTTPRequestHandler):
 @contextmanager
 def serving(api: str) -> Iterator[Gateway]:
     gateway = Gateway(api, "http://127.0.0.1:9")
-    thread = threading.Thread(target=gateway.serve_forever)
+    thread = threading.Thread(target=gateway.serve_forever, args=(0.01,))
     thread.start()
     try:
         yield gateway

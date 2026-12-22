@@ -426,7 +426,7 @@ def test_active_incident_update_requires_current_configuration() -> None:
     assert IncidentRevision.objects.filter(incident=incident).count() == 1
 
 
-def test_open_partial_scope_filters_before_pagination_and_exposes_clock(
+def test_open_loss_scope_filters_before_pagination_and_exposes_clock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.irradiance import local_day_bounds
@@ -458,7 +458,7 @@ def test_open_partial_scope_filters_before_pagination_and_exposes_clock(
 
     panels = save("reduced_capacity", 4, available_dc_mw=80)
     station = save("stations_out", 3, stations_out=[3])
-    save("plant_stopped", 1)
+    stop = save("plant_stopped", 1)
     cancelled = save("stations_out", 2, stations_out=[2])
     assert (
         client.post(
@@ -470,9 +470,9 @@ def test_open_partial_scope_filters_before_pagination_and_exposes_clock(
     )
     for _ in range(53):
         save("reduced_capacity", 2, available_dc_mw=70, ends_at=start)
-    filtered = client.get(url, {"scope": "open_partial"}).json()
-    assert [row["id"] for row in filtered["results"]] == [station.pk, panels.pk]
-    assert filtered["count"] == 2
+    filtered = client.get(url, {"scope": "open_loss"}).json()
+    assert [row["id"] for row in filtered["results"]] == [stop.pk, station.pk, panels.pk]
+    assert filtered["count"] == 3
     assert filtered["next"] is None
     assert "morning_update" not in filtered
     assert client.get(url, {"scope": "invalid"}).status_code == 400

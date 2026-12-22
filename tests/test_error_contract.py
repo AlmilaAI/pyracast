@@ -195,7 +195,7 @@ def oversized_body_refusal(monkeypatch: pytest.MonkeyPatch, accept: str) -> Any:
 
 def gateway_answer(path: str, accept: str) -> Any:
     server = maintenance.server("127.0.0.1", 0)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
     try:

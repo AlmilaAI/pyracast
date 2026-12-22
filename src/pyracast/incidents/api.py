@@ -15,7 +15,7 @@ from pyracast.change_requests.queries import OwnPendingOutage, outage_proposal, 
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents import operations
 from pyracast.incidents.models import (
-    PARTIAL_EFFECTS,
+    OPEN_LOSS_EFFECTS,
     IncidentKind,
     IncidentStatus,
     OutageEffect,
@@ -33,6 +33,8 @@ from pyracast.method_forecasts.forecast_update_impact import (
 from pyracast.plants.api import ScopedView
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
 from pyracast.plants.serializers import AwareDateTime
+
+MOST_FURTHER_PERIODS = 5
 
 
 class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
@@ -58,7 +60,7 @@ def _impact_checker(
 
 class IncidentInput(InputSerializer):
     kind = serializers.ChoiceField(choices=IncidentKind.choices)
-    title = serializers.CharField(max_length=200)
+    title = serializers.CharField(max_length=200, allow_blank=True)
     notes = serializers.CharField(max_length=2000, allow_blank=True, default="")
     starts_at = AwareDateTime()
     ends_at = AwareDateTime(allow_null=True, default=None)
@@ -77,7 +79,15 @@ class IncidentInput(InputSerializer):
         return sorted(set(value))
 
 
+class PeriodInput(InputSerializer):
+    starts_at = AwareDateTime()
+    ends_at = AwareDateTime()
+
+
 class IncidentCreate(IncidentInput):
+    further_periods = serializers.ListField(
+        child=PeriodInput(), max_length=MOST_FURTHER_PERIODS, default=list
+    )
     idempotency_key = serializers.UUIDField(required=False)
     confirm_large_update = serializers.BooleanField(default=False)
 
@@ -133,9 +143,13 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
 
     @extend_schema_field(serializers.ChoiceField(choices=IncidentStatus.choices))
     def get_status(self, obj: PlantIncident) -> str:
+        now = timezone.now()
         if obj.cancelled_at:
             return IncidentStatus.CANCELLED
-        return IncidentStatus.RESOLVED if obj.ends_at else IncidentStatus.ACTIVE
+        if obj.starts_at > now:
+            return IncidentStatus.PLANNED
+        ended = obj.ends_at is not None and obj.ends_at <= now
+        return IncidentStatus.RESOLVED if ended else IncidentStatus.ACTIVE
 
     class Meta:
         model = PlantIncident
@@ -147,6 +161,8 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
             "notes",
             "starts_at",
             "ends_at",
+            "planned",
+            "ended_from_production",
             "expected_return_on",
             "effect",
             "stations_out",
@@ -181,7 +197,7 @@ class IncidentListOutput(IncidentOutput):
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_pending_return_request_id(self, obj: PlantIncident) -> int | None:
-        if obj.cancelled_at or obj.ends_at or obj.effect not in PARTIAL_EFFECTS:
+        if obj.cancelled_at or obj.ends_at or obj.effect not in OPEN_LOSS_EFFECTS:
             return None
         return self._pending(obj).latest_return
 
@@ -256,7 +272,7 @@ def current_on_conflict(access: WorkspaceAccess, tenant_id: int) -> AbstractCont
 
 class IncidentListQuery(InputSerializer):
     page = serializers.IntegerField(min_value=1, required=False)
-    scope = serializers.ChoiceField(choices=("all", "open_partial"), default="all")
+    scope = serializers.ChoiceField(choices=("all", "open_loss"), default="all")
 
 
 class IncidentPage(serializers.Serializer[dict[str, Any]]):
@@ -282,9 +298,9 @@ class IncidentsView(ScopedView[PlantIncident]):
         query = IncidentListQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         rows = PlantIncident.objects.filter(plant=plant).order_by("-starts_at", "-id")
-        if query.validated_data["scope"] == "open_partial":
+        if query.validated_data["scope"] == "open_loss":
             rows = rows.filter(
-                cancelled_at__isnull=True, ends_at__isnull=True, effect__in=PARTIAL_EFFECTS
+                cancelled_at__isnull=True, ends_at__isnull=True, effect__in=OPEN_LOSS_EFFECTS
             )
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
         response = self.get_paginated_response(outage_rows(authority, plant, page))
@@ -301,9 +317,15 @@ class IncidentsView(ScopedView[PlantIncident]):
         data.is_valid(raise_exception=True)
         values = data.validated_data.copy()
         confirm = values.pop("confirm_large_update")
+        first = {"starts_at": values.pop("starts_at"), "ends_at": values.pop("ends_at")}
+        periods = [
+            (period["starts_at"], period["ends_at"])
+            for period in (first, *values.pop("further_periods"))
+        ]
         receipts: list[dict[str, object] | None] = []
-        row = operations.create_incident(
+        row, *_further = operations.create_incidents(
             *scope,
+            periods=periods,
             check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
             **values,
         )

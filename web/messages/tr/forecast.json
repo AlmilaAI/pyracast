@@ -32,7 +32,8 @@
         "latestUsableProductionImport": "Üretim dosyası yükle",
         "inService": "Devrede: {state}",
         "stateSince": "{state} ({day}'dan beri)",
-        "inServiceWithStations": "{working}/{count} istasyon, {panels}"
+        "inServiceWithStations": "{working}/{count} istasyon, {panels}",
+        "with_planned_outage": "Planlı tam kesinti dahil"
     },
     "ForecastIntervals": {
         "data_unavailable": "Değer yok.",
@@ -253,6 +254,7 @@
             "unchanged": "Zaten aynı",
             "displaced_typed": "Değişecek elle girilen değerler",
             "displaced_saved": "Değişecek kayıtlı değerler",
+            "standing_still": "Santral dururken okunan değerler",
             "frozen_invalid": "Geçersiz sayılacak değerler",
             "refused": "Reddedilen satırlar",
             "gap_intervals": "Eksik aralıklar"

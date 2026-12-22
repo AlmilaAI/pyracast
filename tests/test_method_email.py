@@ -383,8 +383,8 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     )
     assert compose(delivery, SLOT).context["open_losses"] == []
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    count_stations(plant, system.admin, SLOT - timedelta(hours=2))
-    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
+    count_stations(plant, system.admin, SLOT - timedelta(hours=17))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     records = [
         save_incident(
             *scope,
@@ -444,7 +444,6 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             for secret in ("Private inverter", "Private note", "station 17", "Elsewhere", "token=")
         )
     assert link not in unavailable_text(delivery)[1]
-    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=1))
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=16))
     for record in records:
         finish_incident(
@@ -497,6 +496,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     )
     closed = records[0].revisions.get(revision=2)
     clean = closed.snapshot
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     active_panel = save_incident(
         *scope,
         kind="grid",
@@ -519,6 +519,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
         stations_out=[4],
         available_dc_mw=None,
     )
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=16))
     # Zero capacity lookup when loading open-loss prompts.
     from pyracast.incidents.open_losses import open_loss_prompts_known_at
 
@@ -1316,13 +1317,13 @@ def test_loss_recorded_after_morning_issue_follows_decision_while_assumes_follow
         earliest_issue_at - timedelta(hours=2),
         (Row(1, HISTORY_FROM, 100, 130.48, 28),),
     )
-    # Morning issues are issued before the loss is recorded, so they assume the whole plant.
+    # Neither issue knows the loss, so both assume the whole plant.
     _pin_issue_with_losses(issue(facts, TODAY, earliest_issue_at, 55), zone, keep_inputs=True)
     _pin_issue_with_losses(issue(facts, TOMORROW, MORNING, 70), zone, keep_inputs=True)
 
-    # Loss is recorded after the morning issue (08:40) and before the 10:00 mail.
+    # The loss is recorded the evening before; the stored morning issue does not know it.
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     late_loss = save_incident(
         *scope,
         kind="inverter",
@@ -1392,7 +1393,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
     before_answer = local_day_bounds(day_d, zone)[0] + timedelta(hours=8, minutes=58)
     answered_at = local_day_bounds(day_d, zone)[0] + timedelta(hours=8, minutes=59)
     composed_at = local_day_bounds(day_d, zone)[0] + timedelta(hours=9, minutes=0)
-    monkeypatch.setattr(timezone, "now", lambda: before_answer - timedelta(hours=1))
+    monkeypatch.setattr(timezone, "now", lambda: before_answer - timedelta(days=1))
     kept_loss = save_incident(
         *scope,
         kind="inverter",
@@ -1484,7 +1485,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
     assert "Since 1 Dec 2026, 1 inverter station out counted. Still so?" in after_body
     assert "122 MWp" not in after_body
 
-    # Loss-state edit breaks the hold immediately.
+    # A loss-state edit ends the hold: the email asks again from the next day.
     monkeypatch.setattr(timezone, "now", lambda: composed_at + timedelta(hours=3))
     save_incident(
         *scope,
@@ -1501,7 +1502,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
     )
     reopened = cast(
         list[dict[str, Any]],
-        compose(delivery, composed_at + timedelta(hours=4)).context["open_losses"],
+        compose(delivery, composed_at + timedelta(days=1)).context["open_losses"],
     )
     assert len(reopened) == 2
     assert kept_loss.pk != answered_loss.pk
@@ -1527,12 +1528,12 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     enrol_capacity(
         plant,
         system.admin,
-        SLOT - timedelta(hours=2),
+        SLOT - timedelta(hours=17),
         (Row(1, HISTORY_FROM, 100, 130.48, 28),),
     )
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     start_day = TODAY - timedelta(days=2)
-    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=15))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(hours=16))
     # Two station losses with identical count (1) and identical start day to prove multiset removal.
     first_station = save_incident(
         *scope,

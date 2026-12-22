@@ -102,9 +102,14 @@ def _amount(value: float, units: DisplayUnits, space: str) -> str:
 
 def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
     if shown.outage == "included":
+        note = (
+            _("Includes the planned full outage. Without it: %(energy)s.")
+            if shown.outage_planned
+            else _("Includes the recorded full outage. Without it: %(energy)s.")
+        )
         return [
-            _("Includes the recorded full outage. Without it: %(energy)s.")
-            % {"energy": _amount(shown.without_outage or 0, units, space)}
+            note % {"energy": _amount(shown.without_outage or 0, units, space)},
+            *([_("An outage of unknown effect is not included.")] if shown.outage_unknown else []),
         ]
     if shown.outage in ("excluded", "unknown"):
         return [_("The recorded outage is not included in this figure.")]
@@ -133,6 +138,10 @@ def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
 
 def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
     day = since_day_text(prompt.since)
+    if prompt.effect == OutageEffect.PLANT_STOPPED:
+        return _(
+            "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"
+        ) % {"day": day, "time": prompt.since_clock}
     state = _loss_state(prompt, units)
     if prompt.question == OpenLossQuestionKind.EXPECTED_RETURN:
         if prompt.expected_return_on is None:

@@ -32,6 +32,7 @@ from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows
 
 SCENARIO_POLICY = "reported-operating-limits-v3"
 EVIDENCE_CHANGED_FLAG = "calibration_evidence_changed"
+UNKNOWN_IMPACT_FLAG = "unknown_outage_impact"
 _HOUR = timedelta(hours=1)
 _QUARTER = timedelta(seconds=900)
 _ZERO = timedelta()
@@ -64,7 +65,19 @@ def with_calibration_evidence(result: dict[str, object], changed: bool) -> dict[
 
 
 def operating_limits(incidents: Iterable[IncidentEvidence]) -> tuple[OperatingLimit, ...]:
-    return tuple(OperatingLimit(row.starts_at, row.ends_at, row.stops_plant) for row in incidents)
+    """An unknown effect leaves the figures of a known stop: it is named beside them."""
+    rows = tuple(incidents)
+    stops = tuple(row for row in rows if row.stops_plant)
+    return tuple(
+        OperatingLimit(row.starts_at, row.ends_at, row.stops_plant) for row in stops or rows
+    )
+
+
+def _scenario_status(incidents: Iterable[IncidentEvidence], known_at: datetime) -> str:
+    stops = [row for row in incidents if row.stops_plant]
+    if not stops:
+        return "unknown_impact"
+    return "planned" if all(row.starts_at > known_at for row in stops) else "estimated"
 
 
 def _limits_hour_aligned(
@@ -232,12 +245,12 @@ def _scenario_envelope(
             cast(list[str], with_calibration_evidence(normal, evidence_changed)["quality_flags"])
             + result["quality_flags"]
             + ["conditional_on_reported_availability"]
-            + (["unknown_outage_impact"] if unknown else [])
+            + ([UNKNOWN_IMPACT_FLAG] if unknown else [])
         )
     )
     return {
         "evaluated_at": known_at.isoformat(),
-        "status": "unknown_impact" if unknown else "estimated",
+        "status": _scenario_status(incidents, known_at),
         "incident_revision_ids": [row.revision_id for row in incidents],
         "incidents": [{**asdict(row), "id": row.incident_id} for row in incidents],
         "result": result,
@@ -259,12 +272,11 @@ def scenario_records(
     plant_id: int, start: datetime, end: datetime, known_at: datetime
 ) -> tuple[IncidentEvidence, ...]:
     """The stops and records of unknown effect known at `known_at` that make a scenario for
-    [start, end): none unless the day is over or one of them is ongoing then. A partial outage
-    makes none: the issued forecast already carries it."""
+    [start, end): none unless the day is over or one of them is ongoing or still to come then. A
+    partial outage makes none: the issued forecast already carries it."""
     incidents = overlay_records(plant_id, start, end, known_at)
     needed = known_at >= end or any(
-        row.starts_at <= known_at and (row.ends_at is None or row.ends_at > known_at)
-        for row in incidents
+        row.ends_at is None or row.ends_at > known_at for row in incidents
     )
     return incidents if needed else ()
 

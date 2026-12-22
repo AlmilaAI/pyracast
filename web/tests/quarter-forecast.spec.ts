@@ -538,8 +538,8 @@ test("quarter forecast with mixed full-stop and unknown-impact outages preserves
                 outage_scenario: {
                     status: "unknown_impact",
                     incidents: [
-                        { id: 31, effect_unknown: false, stops_plant: true },
-                        { id: 32, effect_unknown: true, stops_plant: false },
+                        { id: 31, effect: "plant_stopped" },
+                        { id: 32, effect: "unknown" },
                     ],
                     result: {
                         start: dayStartIso,

@@ -9,7 +9,7 @@ import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget, sectionUnavailable } from "@/lib/on-demand";
-import { isPartial } from "@/lib/outages";
+import { isCheckedLoss, isPartial } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
@@ -67,11 +67,14 @@ type Configuration = NonNullable<Plant["current_configuration"]>;
 
 // After a workflow closed or was sent, the focus it lost goes to the control that opened it, else to its outage's
 // heading, else to the screen's status messages, else to the screen's heading; a hidden candidate takes no focus.
+const openerOf = (target: OutageTarget) =>
+    target.kind === "create" && target.planned ? "plan" : target.kind;
+
 function returnFocus(screen: HTMLElement, closed: Workflow) {
     const outage = closed.kind === "create" ? "" : String(closed.outage.id);
     const candidates = [
         screen.querySelector(
-            `[data-opens="${closed.kind}"][data-outage="${outage}"]`,
+            `[data-opens="${openerOf(closed)}"][data-outage="${outage}"]`,
         ),
         outage && screen.querySelector(`h3[data-outage="${outage}"]`),
         screen.querySelector("[data-screen-status]:not(:empty)"),
@@ -369,8 +372,7 @@ export function Outages({
             : direct
               ? t("resolveOutage")
               : proposals("proposeResolution");
-        const activePartial =
-            outage.status === "active" && isPartial(outage.effect);
+        const active = outage.status === "active";
         return (
             <OutageCard
                 key={outage.id}
@@ -378,7 +380,12 @@ export function Outages({
                 tenantId={scope.tenant_id}
                 pendingLink={placement.card.link}
                 showResolveAction={placement.card.showResolveAction}
-                onLossSlot={activePartial ? registerLossSlot : undefined}
+                onLossSlot={
+                    isCheckedLoss(outage.effect) &&
+                    (active || lossActivity.editingId === outage.id)
+                        ? registerLossSlot
+                        : undefined
+                }
                 resolveLabel={resolveLabel}
                 timezone={timezone}
                 direct={direct}
@@ -386,7 +393,8 @@ export function Outages({
                 controls={derived}
                 hold={hold}
                 configurationChanged={
-                    activePartial &&
+                    active &&
+                    isPartial(outage.effect) &&
                     !!configuration &&
                     outage.declared_configuration_id !== configuration.id
                 }
@@ -428,6 +436,17 @@ export function Outages({
                                 ? t("reportOutage")
                                 : proposals("proposeOutage")}
                         </button>
+                        <button
+                            className="button secondary"
+                            data-opens="plan"
+                            data-outage=""
+                            disabled={!derived.acts}
+                            onClick={() =>
+                                open({ kind: "create", planned: true })
+                            }
+                        >
+                            {t(direct ? "planOutage" : "proposePlan")}
+                        </button>
                     </div>
                 )}
             <div data-screen-status tabIndex={-1}>
@@ -454,6 +473,11 @@ export function Outages({
                     key={editing.kind === "create" ? "new" : editing.outage.id}
                     outage={
                         editing.kind === "create" ? undefined : editing.outage
+                    }
+                    planning={
+                        editing.kind === "create"
+                            ? !!editing.planned
+                            : editing.outage.status === "planned"
                     }
                     stale={editing.stale}
                     timezone={timezone}

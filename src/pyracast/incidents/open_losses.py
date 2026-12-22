@@ -18,7 +18,7 @@ from pyracast.incidents.evidence import (
     decode_stations,
 )
 from pyracast.incidents.models import (
-    PARTIAL_EFFECTS,
+    OPEN_LOSS_EFFECTS,
     IncidentRevision,
     OpenLossAnswer,
     OutageEffect,
@@ -54,8 +54,12 @@ def decode_optional_day(value: object) -> date | None:
     return date.fromisoformat(value)
 
 
-def is_open_partial(row: PlantIncident) -> bool:
-    return row.cancelled_at is None and row.ends_at is None and row.effect in PARTIAL_EFFECTS
+def is_open_loss(row: PlantIncident) -> bool:
+    return row.cancelled_at is None and row.ends_at is None and row.effect in OPEN_LOSS_EFFECTS
+
+
+def is_open_stop(row: PlantIncident) -> bool:
+    return is_open_loss(row) and row.effect == OutageEffect.PLANT_STOPPED
 
 
 def loss_state_key(snapshot: Mapping[str, Any]) -> tuple[object, ...]:
@@ -205,7 +209,7 @@ def current_open_loss_state(
 
 def latest_open_loss_answer_id(plant: Plant, incident_id: int) -> int | None:
     row = PlantIncident.objects.filter(pk=incident_id, plant=plant).first()
-    if row is None or not is_open_partial(row):
+    if row is None or not is_open_loss(row):
         return None
     revisions_desc = list(
         IncidentRevision.objects.filter(incident=row, revision__lte=row.revision).order_by(
@@ -225,7 +229,7 @@ def latest_open_loss_answer_id(plant: Plant, incident_id: int) -> int | None:
 def open_loss_states_for_incidents(
     plant: Plant, rows: Sequence[PlantIncident], now: datetime
 ) -> dict[int, OpenLossQuestionState]:
-    row_by_incident = {row.pk: row for row in rows if is_open_partial(row)}
+    row_by_incident = {row.pk: row for row in rows if is_open_loss(row) and row.starts_at <= now}
     if not row_by_incident:
         return {}
     by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in row_by_incident}
@@ -259,6 +263,7 @@ class OpenLossPrompt:
     effect: OutageEffect
     since: date
     question: OpenLossQuestionKind
+    since_clock: str | None = None
     panels_mwp: float | None = None
     stations_out_count: int | None = None
     expected_return_on: date | None = None
@@ -267,6 +272,7 @@ class OpenLossPrompt:
 def open_loss_prompts_known_at(
     plant_id: int, known_at: datetime, timezone: str
 ) -> tuple[OpenLossPrompt, ...]:
+    """What an email asks: nothing about a loss that a person stated the same plant day."""
     if known_at.utcoffset() is None:
         raise ValueError("An aware instant is required.")
     zone = ZoneInfo(timezone)
@@ -280,9 +286,9 @@ def open_loss_prompts_known_at(
             ):
                 continue
             effect = decode_effect(data["effect"])
-            if effect not in PARTIAL_EFFECTS:
-                continue
             starts_at = decode_instant(data["starts_at"])
+            if effect not in OPEN_LOSS_EFFECTS or starts_at > known_at:
+                continue
             expected_return_on = decode_optional_day(data.get("expected_return_on"))
             if effect == OutageEffect.STATIONS_OUT:
                 stations_out = decode_stations(data["stations_out"])
@@ -290,6 +296,8 @@ def open_loss_prompts_known_at(
                     raise ValueError("A station outage has no stations out.")
                 stations_count: int | None = len(stations_out)
                 panels_mwp: float | None = None
+            elif effect == OutageEffect.PLANT_STOPPED:
+                stations_count = panels_mwp = None
             else:
                 panels = decode_panels(data["available_dc_mw"])
                 if panels is None:
@@ -320,6 +328,8 @@ def open_loss_prompts_known_at(
     prompts: list[OpenLossPrompt] = []
     for starts_at, incident_id, effect, stations_count, panels_mwp, expected_return_on in active:
         suffix = suffix_by_incident[incident_id]
+        if suffix[-1].created_at.astimezone(zone).date() == today:
+            continue
         latest = effective_latest_answer(
             answers_by_incident[incident_id],
             current_revision_id=suffix[0].pk,
@@ -337,6 +347,11 @@ def open_loss_prompts_known_at(
                     effect=effect,
                     since=starts_at.astimezone(zone).date(),
                     question=state.kind,
+                    since_clock=(
+                        starts_at.astimezone(zone).strftime("%H:%M")
+                        if effect == OutageEffect.PLANT_STOPPED
+                        else None
+                    ),
                     panels_mwp=panels_mwp,
                     stations_out_count=stations_count,
                     expected_return_on=(
