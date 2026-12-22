@@ -9,7 +9,7 @@ import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget, sectionUnavailable } from "@/lib/on-demand";
-import { isPartial } from "@/lib/outages";
+import { isCheckedLoss, isPartial } from "@/lib/outages";
 import { CsvDownload } from "@/ui/csv-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
@@ -369,8 +369,7 @@ export function Outages({
             : direct
               ? t("resolveOutage")
               : proposals("proposeResolution");
-        const activePartial =
-            outage.status === "active" && isPartial(outage.effect);
+        const active = outage.status === "active";
         return (
             <OutageCard
                 key={outage.id}
@@ -378,7 +377,11 @@ export function Outages({
                 tenantId={scope.tenant_id}
                 pendingLink={placement.card.link}
                 showResolveAction={placement.card.showResolveAction}
-                onLossSlot={activePartial ? registerLossSlot : undefined}
+                onLossSlot={
+                    active && isCheckedLoss(outage.effect)
+                        ? registerLossSlot
+                        : undefined
+                }
                 resolveLabel={resolveLabel}
                 timezone={timezone}
                 direct={direct}
@@ -386,7 +389,8 @@ export function Outages({
                 controls={derived}
                 hold={hold}
                 configurationChanged={
-                    activePartial &&
+                    active &&
+                    isPartial(outage.effect) &&
                     !!configuration &&
                     outage.declared_configuration_id !== configuration.id
                 }

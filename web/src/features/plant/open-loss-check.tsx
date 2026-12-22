@@ -10,7 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useAnnounce } from "@/ui/live-region";
-import { isPartial } from "@/lib/outages";
+import { isCheckedLoss, isPartial } from "@/lib/outages";
 import { OutageApproval } from "./outage/outage-approval";
 import {
     classifyReturnChange,
@@ -29,7 +29,7 @@ import {
 import type { Loaded } from "@/lib/api/query";
 import { plantDay, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { dayAfter, partialReturnOpen, plantMidnight } from "@/lib/outage-days";
+import { dayAfter, plantMidnight, returnOpen } from "@/lib/outage-days";
 import type { components } from "@/lib/schema";
 import {
     ActionForm,
@@ -52,6 +52,11 @@ import {
 } from "@/ui/forecast-update-feedback";
 import { hasPendingChange, staleVersion } from "./outage/change";
 import type { OutageRow, OutageChange } from "./outage/model";
+import {
+    OutageTimeField,
+    plantInstant,
+    startOfCurrentMinute,
+} from "./outage/outage-time";
 import { ProposalReason } from "./outage/proposal-reason";
 
 export type LossProps = {
@@ -97,6 +102,9 @@ function ReturnForm({
     finish,
 }: ReturnProps) {
     const t = useTranslations("OpenLosses");
+    const outages = useTranslations("Outages");
+    const byDay = isPartial(row.effect);
+    const [openedAt] = useState(startOfCurrentMinute);
     const [attempt, setAttempt] = useState<{ key: string; payload: string }>();
     const [pendingConfirm, setPendingConfirm] = useState<{
         impact: LargeUpdateConfirmation;
@@ -147,10 +155,21 @@ function ReturnForm({
             return () => finish();
         }
     }
+    function returnOf(data: FormData): string {
+        if (byDay) {
+            const invalid = t("invalidReturn");
+            const day = plantMidnight(data, "ends_at", timezone, () => invalid);
+            if (!day) throw new DisplayError(invalid);
+            return day;
+        }
+        const time = plantInstant(data, "ends_at", timezone, outages);
+        if (!time) throw new DisplayError(outages("chooseEndTime"));
+        if (Date.parse(time) <= Date.parse(row.starts_at))
+            throw new DisplayError(outages("resolutionAfterStart"));
+        return time;
+    }
     async function submit(data: FormData): Promise<Submitted> {
-        const invalid = t("invalidReturn");
-        const ends_at = plantMidnight(data, "ends_at", timezone, () => invalid);
-        if (!ends_at) throw new DisplayError(invalid);
+        const ends_at = returnOf(data);
         const value = payload(data);
         const key =
             attempt?.payload === value ? attempt.key : crypto.randomUUID();
@@ -233,16 +252,27 @@ function ReturnForm({
                     </button>
                 }
             >
-                <Field
-                    ref={dateInput}
-                    label={t("backInServiceOn")}
-                    name="ends_at"
-                    type="date"
-                    defaultValue={defaultReturn}
-                    min={minDay}
-                    max={today}
-                    required
-                />
+                {byDay ? (
+                    <Field
+                        ref={dateInput}
+                        label={t("backInServiceOn")}
+                        name="ends_at"
+                        type="date"
+                        defaultValue={defaultReturn}
+                        min={minDay}
+                        max={today}
+                        required
+                    />
+                ) : (
+                    <OutageTimeField
+                        ref={dateInput}
+                        label={t("productionResumedAt")}
+                        name="ends_at"
+                        timezone={timezone}
+                        filledFrom={openedAt}
+                        required
+                    />
+                )}
                 {!direct && <ProposalReason />}
             </ActionForm>
         </>
@@ -282,7 +312,7 @@ function answerGoverns(rows: OutageRow[], receipt: AnswerReceipt): boolean {
     return (
         !!current &&
         current.status === "active" &&
-        isPartial(current.effect) &&
+        isCheckedLoss(current.effect) &&
         current.open_loss_question === null &&
         current.open_loss_next_ask_on === receipt.nextAskOn &&
         (receipt.answerId == null ||
@@ -361,7 +391,14 @@ function formatLossQuestion(
     t: ReturnType<typeof useTranslations<"OpenLosses">>,
     format: ReturnType<typeof useFormat>,
     units: ReturnType<typeof usePlantUnits>,
+    timezone: string,
 ) {
+    if (row.effect === "plant_stopped")
+        return t("stoppedQuestion", {
+            since: format
+                .time(row.starts_at, timezone)
+                .replaceAll(" ", "\u00a0"),
+        });
     const state =
         row.effect === "stations_out"
             ? t("stationsState", {
@@ -385,6 +422,13 @@ function formatLossQuestion(
     return row.effect === "stations_out"
         ? t("stillOutQuestion", { state })
         : t("stillSoQuestion", { state });
+}
+
+function shortQuestion(row: OutageRow, question: OpenLossQuestion) {
+    if (row.effect === "plant_stopped") return "resumedQuestion";
+    return question === "expected_return"
+        ? "isItBackQuestion"
+        : "stillSoShortQuestion";
 }
 
 export function OpenLossCheck({
@@ -460,8 +504,8 @@ export function OpenLossCheck({
             resource.denied ||
             !current ||
             current.status !== "active" ||
-            !isPartial(current.effect) ||
-            !partialReturnOpen(current.starts_at, timezone, today) ||
+            !isCheckedLoss(current.effect) ||
+            !returnOpen(current, timezone, today) ||
             current.revision !== editing.row.revision ||
             direct !== editing.direct ||
             (propose && (limit || hasPendingChange(current)))
@@ -503,8 +547,10 @@ export function OpenLossCheck({
         announce(answerText);
     }, [announce, answerReceipt, answerText]);
 
-    const answerLabel = (question: OpenLossQuestion) =>
-        t(question === "expected_return" ? "notYet" : "stillSo");
+    const answerLabel = (row: OutageRow, question: OpenLossQuestion) =>
+        row.effect === "plant_stopped"
+            ? t("stillStopped")
+            : t(question === "expected_return" ? "notYet" : "stillSo");
 
     function start(next: LossActivity) {
         onStart?.();
@@ -596,7 +642,7 @@ export function OpenLossCheck({
                     text:
                         error instanceof UnconfirmedError
                             ? t("unconfirmed", {
-                                  action: answerLabel(question),
+                                  action: answerLabel(row, question),
                               })
                             : message(error),
                     attempt: (retryError?.attempt ?? 0) + 1,
@@ -679,11 +725,7 @@ export function OpenLossCheck({
         const question =
             upper?.kind === "question"
                 ? inline
-                    ? t(
-                          upper.question === "expected_return"
-                              ? "isItBackQuestion"
-                              : "stillSoShortQuestion",
-                      )
+                    ? t(shortQuestion(row, upper.question))
                     : formatLossQuestion(
                           row,
                           upper.question,
@@ -691,9 +733,10 @@ export function OpenLossCheck({
                           t,
                           format,
                           units,
+                          timezone,
                       )
                 : "";
-        const canReturn = partialReturnOpen(row.starts_at, timezone, today);
+        const canReturn = returnOpen(row, timezone, today);
         const showAnswer = upper?.kind === "question" && direct;
         const showReturn =
             upper?.kind === "question" &&
@@ -762,7 +805,7 @@ export function OpenLossCheck({
                                 }
                                 onClick={() => void verify(row, upper.question)}
                             >
-                                {answerLabel(upper.question)}
+                                {answerLabel(row, upper.question)}
                             </button>
                         )}
                         {showReturn && (
@@ -780,7 +823,13 @@ export function OpenLossCheck({
                                     })
                                 }
                             >
-                                {t(direct ? "backInService" : "proposeReturn")}
+                                {t(
+                                    !direct
+                                        ? "proposeReturn"
+                                        : row.effect === "plant_stopped"
+                                          ? "productionResumed"
+                                          : "backInService",
+                                )}
                             </button>
                         )}
                     </div>

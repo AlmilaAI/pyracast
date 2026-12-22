@@ -6,7 +6,7 @@ import { sectionUnavailable } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { LossProps } from "./open-loss-check";
-import { partialReturnOpen } from "@/lib/outage-days";
+import { returnOpen } from "@/lib/outage-days";
 import { openLossPlacement } from "./outage/loss-placement";
 
 const ForecastCheck = dynamic(
@@ -50,9 +50,7 @@ export function LossQuestions({
                     direct ||
                     !!upper.link ||
                     (!hasCard && limit) ||
-                    (propose &&
-                        !limit &&
-                        partialReturnOpen(row.starts_at, props.timezone)))
+                    (propose && !limit && returnOpen(row, props.timezone)))
             );
         }) ?? [];
     // Keep the announcement mounted when the last answer removes its record.

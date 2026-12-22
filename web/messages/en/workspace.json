@@ -409,7 +409,7 @@
         "loadingOutages": "Loading outages…",
         "downloadOutagesCSV": "Download CSV",
         "noOutagesRecorded": "No outages recorded.",
-        "availablePanels": "Panel capacity in service: {value}\u00a0{unit}",
+        "availablePanels": "Panel capacity in service: {value} {unit}",
         "editReport": "Edit outage",
         "resolveOutage": "End outage",
         "saveResolution": "End outage",
@@ -452,6 +452,7 @@
         "notes": "Notes",
         "started": "{kind} · Start: {time}",
         "resolved": " · End: {time}",
+        "resolvedFromProduction": " · End: {time} (from production data)",
         "panelPower": "{value} {unit}",
         "invalidTime": "Choose now or an earlier time.",
         "nonexistentTime": "This time does not exist in the plant's time zone. Choose another time.",
@@ -922,7 +923,12 @@
         "titledReceipt": "{title}: {receipt}",
         "returnRecorded": "Return recorded.",
         "close": "Close",
-        "invalidReturn": "Choose a valid return day."
+        "invalidReturn": "Choose a valid return day.",
+        "stoppedQuestion": "The plant is recorded as stopped since {since}. Has production resumed?",
+        "resumedQuestion": "Has production resumed?",
+        "stillStopped": "Still stopped",
+        "productionResumed": "Production resumed",
+        "productionResumedAt": "Day and time production resumed"
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "This change updates the forecasts of {count, number} days from {first} to {last}.",

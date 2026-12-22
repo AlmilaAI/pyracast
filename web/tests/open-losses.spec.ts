@@ -48,6 +48,12 @@ const panel = {
     created_at: "2026-12-14T04:00:00Z",
     updated_at: "2026-12-14T04:00:00Z",
 };
+const stopped = {
+    title: "Transformer fault",
+    effect: "plant_stopped",
+    starts_at: "2026-12-13T07:00:00Z",
+    available_dc_mw: null,
+};
 const englishLine = "In service: 28/28 stations, 122 MWp";
 const question = "Open loss records";
 const cutoff = {
@@ -125,6 +131,7 @@ async function site(
     const data = {
         state: assumed as State | null,
         stopped: false,
+        fullStop: false,
         missing: false,
         today: false,
         closed: false,
@@ -201,6 +208,7 @@ async function site(
                       available_dc_mw: null,
                   }
                 : {}),
+            ...(data.fullStop ? stopped : {}),
             ...(data.closed
                 ? {
                       status: "resolved",
@@ -323,6 +331,7 @@ async function site(
                 status: 200,
                 json: {
                     ...panel,
+                    ...(data.fullStop ? stopped : {}),
                     expected_return_on: data.expectedReturnOn,
                     open_loss_question: null,
                     open_loss_next_ask_on: data.nextAskOn,
@@ -1306,15 +1315,27 @@ test("each partial loss has one named question inside its card and one return ac
     expect(data.writes[0]!.path).toContain("/outages/51/still-open/");
 });
 
-for (const effect of ["plant_stopped", "unknown"]) {
+for (const [effect, open_loss_question] of [
+    ["plant_stopped", null],
+    ["unknown", null],
+] as const) {
     test(
-        "an active " + effect + " outage keeps its end action",
+        "an active " +
+            effect +
+            " outage nobody is asked about keeps its end action",
         async ({ page }) => {
             await site(page);
             await page.route("**/plants/21/outages/", (r) =>
                 r.fulfill({
                     json: {
-                        ...paged([{ ...panel, effect, available_dc_mw: null }]),
+                        ...paged([
+                            {
+                                ...panel,
+                                effect,
+                                available_dc_mw: null,
+                                open_loss_question,
+                            },
+                        ]),
                     },
                 }),
             );
@@ -2776,4 +2797,125 @@ test("outages tab keeps the open-loss question inside its card without a separat
         }),
     ).toBeFocused();
     await expect(record.getByText(/ask again/i)).toHaveCount(0);
+});
+
+const stopTexts = {
+    en: {
+        list: "Open loss records",
+        full: "The plant is recorded as stopped since 13 Dec 2026, 10:00. Has production resumed?",
+        short: "Has production resumed?",
+        still: "Still stopped",
+        resumed: "Production resumed",
+        time: "Day and time production resumed",
+        save: "Save return",
+        early: "Choose an end after the start.",
+        confirmed: "Transformer fault: Confirmed as ongoing.",
+    },
+    tr: {
+        list: "Açık kayıp kayıtları",
+        full: "Kayıtlara göre santral 13 Aralık 2026, 10:00 itibarıyla duruyor. Üretim yeniden başladı mı?",
+        short: "Üretim yeniden başladı mı?",
+        still: "Hâlâ duruyor",
+        resumed: "Üretim başladı",
+        time: "Üretimin başladığı gün ve saat",
+        save: "Dönüşü kaydet",
+        early: "Başlangıçtan sonraki bir bitiş saati seçin.",
+        confirmed: "Transformer fault: Sürdüğü onaylandı.",
+    },
+};
+for (const language of ["en", "tr"] as const) {
+    for (const width of [390, 1280]) {
+        const text = stopTexts[language];
+
+        test(`Forecast asks with the day and hour whether an open stop still stands in ${language} at ${width}px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 900 });
+            const data = await site(page, "admin", language);
+            data.fullStop = true;
+            await page.goto(forecast);
+            const asked = group(page, text.list);
+            await expect(
+                asked.getByText(text.full, { exact: true }),
+            ).toBeVisible();
+            expect(await accessibilityViolations(page)).toEqual([]);
+            await asked
+                .getByRole("button", { name: text.still, exact: true })
+                .click();
+            await expect(
+                page.getByRole("status").filter({ hasText: text.confirmed }),
+            ).toBeFocused();
+            expect(data.writes).toEqual([
+                {
+                    path: expect.stringContaining("/outages/51/still-open/"),
+                    body: {
+                        expected_revision: 1,
+                        question: "still_so",
+                        previous_answer_id: null,
+                    },
+                },
+            ]);
+        });
+
+        test(`Outages takes the hour production resumed in ${language} at ${width}px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width, height: 900 });
+            const data = await site(page, "admin", language);
+            data.fullStop = true;
+            await page.goto(outages);
+            const stop = card(page, stopped.title);
+            await expect(
+                stop.getByText(text.short, { exact: true }),
+            ).toBeVisible();
+            await stop
+                .getByRole("button", { name: text.resumed, exact: true })
+                .click();
+            const time = stop.getByLabel(text.time, { exact: true });
+            await expect(time).toBeFocused();
+            await expect(time).toHaveValue("2026-12-14T15:00");
+            await time.fill("2026-12-13T10:00");
+            const save = stop.getByRole("button", {
+                name: text.save,
+                exact: true,
+            });
+            await save.click();
+            await expect(stop.getByText(text.early)).toBeVisible();
+            expect(data.writes).toHaveLength(0);
+            expect(await accessibilityViolations(page)).toEqual([]);
+            await time.fill("2026-12-14T09:30");
+            await save.click();
+            await expect.poll(() => data.writes).toHaveLength(1);
+            expect(data.writes[0]).toMatchObject({
+                path: expect.stringContaining("/outages/51/resolve/"),
+                body: {
+                    expected_revision: 1,
+                    ends_at: "2026-12-14T06:30:00.000Z",
+                },
+            });
+            await expect(
+                stop.getByRole("button", { name: text.still, exact: true }),
+            ).toHaveCount(0);
+        });
+    }
+}
+
+test("a viewer proposes when production resumed", async ({ page }) => {
+    const data = await site(page, "viewer");
+    data.fullStop = true;
+    await page.goto(outages);
+    const stop = card(page, stopped.title);
+    await expect(
+        stop.getByRole("button", { name: "Still stopped" }),
+    ).toHaveCount(0);
+    await stop.getByRole("button", { name: "Propose return" }).click();
+    await stop
+        .getByLabel("Day and time production resumed")
+        .fill("2026-12-14T09:30");
+    await stop.getByLabel("Reason (optional)").fill("Repaired");
+    await stop.getByRole("button", { name: "Send proposal" }).click();
+    await expect.poll(() => data.writes).toHaveLength(1);
+    expect(data.writes[0]).toMatchObject({
+        path: expect.stringContaining("/change-requests/incidents/"),
+    });
 });
