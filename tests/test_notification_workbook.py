@@ -818,8 +818,6 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
                     "normal": first_normal,
                     "outage": None,
                     "outage_status": None,
-                    "assumed_state": None,
-                    "forecast_basis": None,
                 },
                 {
                     "date": day_two.isoformat(),
@@ -829,8 +827,6 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
                     "normal": second_normal,
                     "outage": second_outage,
                     "outage_status": "estimated" if second_outage else None,
-                    "assumed_state": None,
-                    "forecast_basis": None,
                 },
             ],
         }
@@ -989,8 +985,6 @@ def test_quarter_workbook_and_days_handle_europe_berlin_dst_transitions(
                 "normal": normal,
                 "outage": None,
                 "outage_status": None,
-                "assumed_state": None,
-                "forecast_basis": None,
             }
         ],
     }

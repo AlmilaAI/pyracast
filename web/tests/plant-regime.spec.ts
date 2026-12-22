@@ -1,6 +1,7 @@
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { sessionAnswer } from "./support/session";
+import { sitesPoll } from "./support/sites-poll";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -253,6 +254,7 @@ async function setupWorkspace(
     const account = visit
         ? accountWith({ ...adminUser, id: 71 })
         : firstAccount;
+    const pollSites = sitesPoll(page);
     await mockApi(page, { account: { current: account } });
     const now = await page.evaluate(() => Date.now());
     await page.route("**/api/session/", (route) =>
@@ -315,6 +317,7 @@ async function setupWorkspace(
     });
 
     return {
+        pollSites,
         setPlant(next: typeof currentPlant) {
             currentPlant = next;
         },
@@ -1745,9 +1748,7 @@ test("unlicensed editor edits tri-state consumer presence, Escape cancel, 409 di
         ...state.getPlant(),
         regime: { revision: 2, rows: [unlicensedRow] },
     });
-    const staleRefresh = page.waitForResponse("**/api/tenants/1/sites/");
-    await page.clock.fastForward(120_000);
-    await (await staleRefresh).finished();
+    await state.pollSites();
     await expect(page.getByText(/Cold Storage Co/)).toBeVisible();
     state.setPlant({
         ...state.getPlant(),
@@ -1762,9 +1763,7 @@ test("unlicensed editor edits tri-state consumer presence, Escape cancel, 409 di
             ],
         },
     });
-    const newerRefresh = page.waitForResponse("**/api/tenants/1/sites/");
-    await page.clock.fastForward(120_000);
-    await (await newerRefresh).finished();
+    await state.pollSites();
     await expect(page.getByText(/Updated Buyer Co/)).toBeVisible();
 });
 
