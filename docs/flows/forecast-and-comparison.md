@@ -6,8 +6,8 @@
 - Forecast and saved days give basis and `latest_usable_production_day` (Forecast shows it only past
   `METER_LAG_DAYS + 3` days on file-upload plants, with the upload link for writers, never in emails);
   retrospective estimates flag later settings.
-- A day of `open-blend-v5` with fewer than 14 counted days of production behind the shown figures reads as a
-  provisional forecast on Forecast, Comparison and saved days (`src/pyracast/plants/provisional_forecast.py`).
+- Figures of `open-blend-v5` resting on fewer than 14 counted days of production are marked provisional on every
+  page (`src/pyracast/plants/provisional_forecast.py`).
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location) in one read-only snapshot, without provider calls.
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
@@ -38,8 +38,8 @@
   forecast visible. Damaged stored data is logged: discovery omits the rows; decoding answers 400
   `calculation_out_of_range`.
 - Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`; `15`/`60` can
-  be asked), fall back from `15` to `60` when absent, and render quarter days with gapless charts, overlaid
-  outage bars, open hour-grouped tables and per-quarter downloads.
+  be asked), fall back from `15` to `60` when absent, and show quarter days in hour-grouped tables with
+  per-quarter downloads.
 
 ## Comparison
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
@@ -64,7 +64,6 @@
   15:30"`) without KGÜP columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
-- Phones (`< 1200 px`) show range card, coverage and openable day rows, step days with `‹`/`›` and restore focus
-  on return; desktop (`>= 1200 px`) splits list and day.
+- Phones (`< 1200 px`) open one day at a time from the list; wider screens show list and day side by side.
 - Company plans stay immutable; operator/lab reads keep their 12:00 cutoff in
   `src/pyracast/method_forecasts/as_issued_reads.py`.
