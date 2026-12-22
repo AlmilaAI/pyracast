@@ -484,6 +484,9 @@ def test_a_day_of_zeros_stays_valid_and_is_named() -> None:
         "no_production": {"count": 1, "days": 1, "first_days": ["2026-05-02"]}
     }
     assert {row.quality for row in result.rows} == {"valid"}
-    for minutes in (15, 60):
-        zeros = production_file(held(24, 48, 0), minutes=minutes).splitlines()
-        assert findings("\n".join(r for r in zeros if "05-02 12:00" not in r)) == {}
+
+
+def test_the_dark_ends_of_dawn_and_dusk_do_not_make_up_for_a_missing_hour() -> None:
+    whole = [f"2026-06-01 {hour:02}:00,0" for hour in range(24)]
+    assert findings("\n".join(["time,MW", *whole])) == {"no_production": (1, ["2026-06-01"])}
+    assert findings("\n".join(["time,MW", *whole[:12], *whole[13:]])) == {}
