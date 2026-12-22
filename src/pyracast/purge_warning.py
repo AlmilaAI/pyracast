@@ -4,11 +4,11 @@ from functools import partial
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from pyracast.accounts.event_mail import reachable_members, recipient_language
 from pyracast.accounts.mail_intents import PlantNotice, enqueue_mail
-from pyracast.accounts.models import OutboundMailKind, WorkspaceRole
+from pyracast.accounts.models import Membership, OutboundMailKind, WorkspaceRole
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.plants.approval import locked_plant_id
 from pyracast.regions.models import AuditAction, AuditEvent, Region
@@ -29,13 +29,19 @@ def _warnable(now: datetime) -> Q:
     )
 
 
+def _reachable_administrators(tenant_id: int | OuterRef) -> QuerySet[Membership]:
+    return reachable_members(tenant_id).filter(role=WorkspaceRole.ADMIN)
+
+
 def warn_before_purge(now: datetime) -> int:
     """Writes one warning per workspace administrator for each region due a warning, in the
     transaction that marks the region warned. The purge never reads the mark."""
     if now.utcoffset() is None:
         raise ValidationError("An aware timestamp is required.")
     due = list(
-        Region.objects.filter(_warnable(now))
+        Region.objects.filter(
+            _warnable(now), Exists(_reachable_administrators(OuterRef("tenant_id")))
+        )
         .exclude(pk__in=_deferrals.active(now))
         .order_by("deleted_at", "pk")
         .values_list("pk", flat=True)[:WARNING_BATCH_SIZE]
@@ -64,7 +70,7 @@ def _warn(region_id: int, now: datetime) -> bool:
         )
         if event is None:
             return False
-        administrators = list(reachable_members(region.tenant_id).filter(role=WorkspaceRole.ADMIN))
+        administrators = list(_reachable_administrators(region.tenant_id))
         if not administrators:
             return False
         region.purge_warning_sent_at = now

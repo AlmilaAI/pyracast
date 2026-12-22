@@ -196,13 +196,22 @@ def _tried_until_expiry(mail: OutboundMail) -> bool:
     return mail.kind == OutboundMailKind.PURGE_WARNING
 
 
+def _interrupted_warning(mail: OutboundMail) -> bool:
+    """A warning neither cancelled nor erased while its worker waited for the server's answer."""
+    return (
+        _tried_until_expiry(mail)
+        and mail.last_error == OutboundMailError.INTERRUPTED_SEND
+        and mail.tenant_id is not None
+    )
+
+
 def _retry_or_fail(mail: OutboundMail, now: datetime, error: str, delay: timedelta) -> None:
     retry_at = now + delay
     spent = MAIL.exhausted(mail.attempts) and not _tried_until_expiry(mail)
     if not spent and retry_at < mail.expires_at:
         mail.status, mail.last_error, mail.available_at = OutboundMailStatus.RETRY, error, retry_at
         release(mail)
-        mail.transmit_started_at = None
+        mail.transmit_started_at = mail.finished_at = None
         mail.save()
         logger.warning(
             "outbound_mail_retry mail_id=%s kind=%s attempts=%s error_code=%s",
@@ -365,8 +374,12 @@ def _record(
         )
         if mail is None:
             return False
-        if outcome == OutboundMailStatus.RETRY and mail.status == OutboundMailStatus.UNCERTAIN:
-            # Its code was erased when it became uncertain, and an uncertain intent never reopens.
+        if (
+            outcome == OutboundMailStatus.RETRY
+            and mail.status == OutboundMailStatus.UNCERTAIN
+            and not _interrupted_warning(mail)
+        ):
+            # Its code was erased when it became uncertain, so the intent never reopens.
             _finish(mail, OutboundMailStatus.FAILED, error, now)
         elif outcome == OutboundMailStatus.RETRY:
             _retry_or_fail(

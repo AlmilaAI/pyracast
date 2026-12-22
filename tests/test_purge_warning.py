@@ -21,6 +21,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.background.failures import ItemsFailedError
 from pyracast.mail.errors import MailFailure, NotSentError, PermanentlyNotSentError
+from pyracast.notifications import outbox
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
@@ -398,7 +399,6 @@ def test_purge_while_the_sender_is_finding_the_region_cancels_the_warning(
     monkeypatch: pytest.MonkeyPatch, recorder: type[Recorder], when: str
 ) -> None:
     from pyracast.accounts.processes import lock_account
-    from pyracast.notifications import outbox
 
     region, _ = trashed("Removed", NOW - RETENTION + LEAD)
     assert warn() == 1
@@ -492,3 +492,43 @@ def test_a_warning_the_mail_server_refuses_ends_at_once(recorder: type[Recorder]
     warn(NOW)
     deliver_mail(NOW)
     assert OutboundMail.objects.get().status == "failed"
+
+
+def test_plants_nobody_can_be_warned_about_hold_back_no_other_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("pyracast.purge_warning.WARNING_BATCH_SIZE", 1)
+    _, admin = trashed("Unreachable", NOW - RETENTION + LEAD - timedelta(hours=1))
+    EmailAddress.objects.filter(user=admin).update(verified=False)
+    trashed("Reachable", NOW - RETENTION + LEAD)
+
+    assert warn() == 1
+    assert warnings() == [("plant_purge_warning", "reachable@example.com")]
+
+
+def test_a_warning_refused_after_its_lease_ended_is_tried_again(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trashed("Late", NOW - RETENTION + LEAD)
+    warn(NOW)
+    later = NOW + outbox.LEASE_DURATION + timedelta(seconds=1)
+
+    def refuse_late(_backend: Recorder, _messages: Sequence[EmailMessage] | None) -> int:
+        warning = OutboundMail.objects.get()
+        assert not outbox.send_outbound_mail(warning.pk, later)
+        warning.refresh_from_db()
+        assert (warning.status, warning.last_error) == ("uncertain", "interrupted_send")
+        raise NotSentError("try later")
+
+    with monkeypatch.context() as slow:
+        slow.setattr(recorder, "send_messages", refuse_late)
+        assert deliver_mail(NOW) == 0
+    warning = OutboundMail.objects.get()
+    assert (warning.status, warning.transmit_started_at, warning.finished_at) == (
+        "retry",
+        None,
+        None,
+    )
+
+    assert deliver_mail(NOW + timedelta(hours=1)) == 1
+    assert len(recorder.sent) == 1
