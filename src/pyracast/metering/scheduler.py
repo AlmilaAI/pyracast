@@ -1,17 +1,18 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from itertools import chain
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
 
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.collection_window import nightly_window
 from pyracast.metering.collection_models import (
     MeterCollection,
+    MeterPeriod,
 )
 from pyracast.metering.meter_periods import settlement_collection_eligible
 from pyracast.metering.models import (
@@ -36,7 +37,10 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 # Every event projects its own feed at once; the sweep only recovers a delivery that was missed.
+# A feed answered just now is swept without waiting for its turn, so a worker that stopped before
+# delivering yesterday's production does not cost the morning forecast that reading.
 SWEEP_TURNS = 10
+JUST_ANSWERED = timedelta(minutes=5)
 _deferrals = Deferrals(BACK_OFF)
 
 
@@ -70,9 +74,9 @@ def ensure_region_metering(region_id: int, now: datetime, *, suspended: bool = F
     ensure_subscriptions(links, now)
 
 
-def _queue_due(feed_id: int, now: datetime, *, turn: int | None = None) -> list[int]:
+def _queue_due(feed_id: int, now: datetime, swept: set[int]) -> list[int]:
     identifiers = schedule_night(feed_id, now)
-    if turn is None or feed_id % SWEEP_TURNS == turn:
+    if feed_id in swept:
         reconcile_projections(feed_id, now)
     return identifiers
 
@@ -102,15 +106,21 @@ def enqueue_due_epias_jobs(*, now: datetime | None = None, turn: int | None = No
     now = now or timezone.now()
     if now.utcoffset() is None:
         raise ValidationError("An aware timestamp is required.")
-    feeds = list(
+    just_answered = MeterPeriod.objects.filter(
+        collection=OuterRef("pk"), latest_checked_at__gt=now - JUST_ANSWERED
+    )
+    feeds = dict(
         MeterCollection.objects.filter(status="active")
         .exclude(pk__in=_deferrals.active(now))
         .order_by("pk")
-        .values_list("pk", flat=True)
+        .values_list("pk", Exists(just_answered))
     )
+    swept = {
+        pk for pk, answered in feeds.items() if turn is None or answered or pk % SWEEP_TURNS == turn
+    }
     batches = isolate(
         feeds,
-        partial(_queue_due, now=now, turn=turn),
+        partial(_queue_due, now=now, swept=swept),
         logger=logger,
         event="metering_collection_failed",
         name=lambda pk: f"collection:{pk}",
