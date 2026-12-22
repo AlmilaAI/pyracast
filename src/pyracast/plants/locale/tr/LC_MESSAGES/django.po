@@ -26,6 +26,18 @@ msgstr[1] "%(days)d gün"
 msgid "%(days)d of %(requested)d days"
 msgstr "%(days)d/%(requested)d gün"
 
+msgid "%(name)s 15-minute error, average (%(unit)s)"
+msgstr "%(name)s 15 dakikalık hata, ortalama (%(unit)s)"
+
+msgid "%(name)s 15-minute error, total (%(unit)s)"
+msgstr "%(name)s 15 dakikalık hata, toplam (%(unit)s)"
+
+msgid "%(name)s hourly error, average (%(unit)s)"
+msgstr "%(name)s saatlik hata, ortalama (%(unit)s)"
+
+msgid "%(name)s hourly error, total (%(unit)s)"
+msgstr "%(name)s saatlik hata, toplam (%(unit)s)"
+
 msgid "15 minutes"
 msgstr "15 dakika"
 
@@ -484,15 +496,6 @@ msgstr ""
 msgid "KGÜP (%(unit)s)"
 msgstr "KGÜP (%(unit)s)"
 
-msgid "KGÜP error (%(unit)s)"
-msgstr "KGÜP hata (%(unit)s)"
-
-msgid "KGÜP — Average (%(unit)s)"
-msgstr "KGÜP — Ortalama (%(unit)s)"
-
-msgid "KGÜP — Total (%(unit)s)"
-msgstr "KGÜP — Toplam (%(unit)s)"
-
 msgid "KGÜP − actual (%(unit)s)"
 msgstr "KGÜP − gerçekleşen (%(unit)s)"
 
@@ -676,15 +679,6 @@ msgstr "Alım başlangıcı"
 
 msgid "Pyracast (%(unit)s)"
 msgstr "Pyracast (%(unit)s)"
-
-msgid "Pyracast error (%(unit)s)"
-msgstr "Pyracast hata (%(unit)s)"
-
-msgid "Pyracast — Average (%(unit)s)"
-msgstr "Pyracast — Ortalama (%(unit)s)"
-
-msgid "Pyracast — Total (%(unit)s)"
-msgstr "Pyracast — Toplam (%(unit)s)"
 
 msgid "Pyracast − actual (%(unit)s)"
 msgstr "Pyracast − gerçekleşen (%(unit)s)"

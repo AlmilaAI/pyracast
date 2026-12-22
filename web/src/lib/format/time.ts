@@ -255,6 +255,25 @@ export function formatTime(
         : MISSING;
 }
 
+/** From one instant to another, with the day once when both lie in the same plant day. */
+export function formatPeriod(
+    locale: string,
+    start: Instant,
+    end: Instant,
+    timeZone: string,
+): string {
+    const first = instant(start);
+    const last = instant(end);
+    if (!first || !last) return MISSING;
+    const from = formatTime(locale, first, timeZone);
+    const until = formatTime(locale, last, timeZone);
+    if (zoneLabel(timeZone, first) !== zoneLabel(timeZone, last))
+        return `${zoned(from, first, timeZone)} – ${zoned(until, last, timeZone)}`;
+    return plantDay(timeZone, 0, first) === plantDay(timeZone, 0, last)
+        ? `${from}–${clockOf(last, timeZone)}`
+        : `${from} – ${until}`;
+}
+
 export function formatUpdateTime(
     locale: string,
     value: Instant,

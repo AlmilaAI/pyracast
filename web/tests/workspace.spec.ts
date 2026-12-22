@@ -979,10 +979,10 @@ test("the forecast comparison shows its metrics, days not compared and the selec
         page
             .locator(".comparison-score")
             .filter({
-                hasText: "Hourly error (MWh)",
+                hasText: "Hourly error",
             })
             .first(),
-    ).toContainText(/Hourly error \(MWh\).*1\.50/s);
+    ).toContainText(/Hourly error.*1\.50\sMWh/s);
     await expect(
         page
             .locator("section")
@@ -1013,7 +1013,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     ).toBeVisible();
     await expect(
         page.getByRole("heading", {
-            name: "Days (MWh)",
+            name: "Average hourly error (MWh)",
             exact: true,
         }),
     ).toBeVisible();

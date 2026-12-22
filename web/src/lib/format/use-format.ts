@@ -29,6 +29,7 @@ import {
     formatClock,
     formatDate,
     formatDay,
+    formatPeriod,
     formatPlantClock,
     formatShortDay,
     formatTime,
@@ -105,6 +106,8 @@ export function useFormat() {
                 formatClock(value, timeZone),
             time: (value: Instant, timeZone: string) =>
                 formatTime(locale, value, timeZone),
+            period: (start: Instant, end: Instant, timeZone: string) =>
+                formatPeriod(locale, start, end, timeZone),
             updateTime: (value: Instant, timeZone: string, today?: string) =>
                 formatUpdateTime(locale, value, timeZone, today),
             zonedClock: (value: Instant, timeZone: string) =>
