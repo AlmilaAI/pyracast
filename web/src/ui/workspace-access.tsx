@@ -6,7 +6,6 @@ type Capabilities = {
     write: boolean;
     propose: boolean;
     keep: boolean;
-    download: boolean;
 };
 
 // A support visit gets the administrator's controls; the server decides whether a save passes.
@@ -21,7 +20,6 @@ export function capabilities(
         write: manage && (!visit || visitEditing),
         propose: role === "viewer",
         keep: !visit,
-        download: true,
     };
 }
 

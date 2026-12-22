@@ -827,6 +827,36 @@ test("a provider connection that needs a confirmation asks for the factor it nam
     ).toHaveCount(0);
 });
 
+test("a provider connection offers the providers again once the asked factor confirms", async ({
+    page,
+}) => {
+    const accounts = await connectingAccount(page, {
+        status: 401,
+        json: {
+            status: 401,
+            data: { flows: [{ id: "mfa_reauthenticate" }] },
+            meta: { is_authenticated: true },
+        },
+    });
+    await page.route(
+        "**/api/auth/browser/v1/auth/2fa/reauthenticate",
+        (route) => route.fulfill({ json: { status: 200 } }),
+    );
+    await accounts
+        .getByLabel("Authenticator code or recovery code", { exact: true })
+        .fill("123456");
+    await expect(
+        accounts.getByText("Account connected.", { exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        accounts.getByRole("button", { name: "Connect Google" }),
+    ).toHaveCount(0);
+    await accounts.getByRole("button", { name: "Confirm code" }).click();
+    await expect(
+        accounts.getByRole("button", { name: "Connect Google" }),
+    ).toBeVisible();
+});
+
 test("a provider connection to another account's identity says so", async ({
     page,
 }) => {
