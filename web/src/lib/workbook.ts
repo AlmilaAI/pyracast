@@ -64,7 +64,12 @@ function shownLength(cell: SheetCell): number {
         return Math.max(...cell.split("\n").map((line) => line.length));
     switch (cell.kind) {
         case "number":
-            return cell.value.toFixed(cell.decimals ?? 0).length;
+            return cell.decimals === undefined
+                ? String(cell.value).length
+                : cell.value.toLocaleString("en", {
+                      minimumFractionDigits: cell.decimals,
+                      maximumFractionDigits: cell.decimals,
+                  }).length;
         case "day":
             return DAY_FORMAT.length;
         case "moment":

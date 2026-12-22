@@ -169,3 +169,24 @@ test("a quarter-hour forecast file keeps its numbers and leaves a missing one em
         ["2026-11-11 11:15", "2026-11-11 11:30", null, null],
     ]);
 });
+
+test("a column is wide enough for a whole coordinate and a grouped number", async () => {
+    const blob = await workbookBlob({
+        header: ["a", "b"],
+        rows: [
+            [
+                { kind: "number", value: -122.419416 },
+                { kind: "number", value: 1234567.125, decimals: 3 },
+            ],
+        ],
+    });
+    const sheet = Object.values(
+        parts(Buffer.from(await blob.arrayBuffer())),
+    ).find((part) => part.includes("<sheetData>"));
+    const widths = [...sheet!.matchAll(/<col [^>]*width="([\d.]+)"/g)].map(
+        (match) => Number(match[1]),
+    );
+    expect(widths).toHaveLength(2);
+    expect(widths[0]).toBeGreaterThan("-122.419416".length);
+    expect(widths[1]).toBeGreaterThan("1,234,567.125".length);
+});
