@@ -851,28 +851,38 @@ BROWSER_DEPENDENCIES = {
 
 DEPENDENCIES = "install-deps chromium"
 BROWSER = "install chromium"
+PACKAGE_REPAIR = "noninteractive dpkg --configure -a"
+STALLED_DEPENDENCIES = [f"90 {DEPENDENCIES}", PACKAGE_REPAIR]
 
 
 @pytest.mark.parametrize(
-    ("statuses", "attempts", "expected_status"),
+    ("statuses", "calls", "expected_status"),
     [
-        ([0, 0], [f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 0),
-        ([124, 0, 0], [f"90 {DEPENDENCIES}", f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 0),
-        (
-            [137, 124, 0, 124, 0],
-            [
-                *(f"{limit} {DEPENDENCIES}" for limit in (90, 90, 0)),
-                *(f"{limit} {BROWSER}" for limit in (90, 90)),
-            ],
+        pytest.param([0, 0], [f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 0, id="first attempt"),
+        pytest.param(
+            [124, 0, 0],
+            [*STALLED_DEPENDENCIES, f"90 {DEPENDENCIES}", f"90 {BROWSER}"],
             0,
+            id="one stall",
         ),
-        ([100], [f"90 {DEPENDENCIES}"], 100),
-        ([0, 1], [f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 1),
+        pytest.param(
+            [137, 124, 0, 124, 0],
+            [*STALLED_DEPENDENCIES * 2, f"0 {DEPENDENCIES}", *[f"90 {BROWSER}"] * 2],
+            0,
+            id="stalls of both",
+        ),
+        pytest.param(
+            [124, 124, 137],
+            [*STALLED_DEPENDENCIES * 2, f"0 {DEPENDENCIES}"],
+            137,
+            id="killed last attempt",
+        ),
+        pytest.param([100], [f"90 {DEPENDENCIES}"], 100, id="failed packages"),
+        pytest.param([0, 1], [f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 1, id="failed browser"),
     ],
-    ids=["first attempt", "one stall", "stalls of both", "failed packages", "failed browser"],
 )
 def test_a_stalled_chromium_installation_is_repeated_and_a_failed_one_is_not(
-    tmp_path: Path, statuses: list[int], attempts: list[str], expected_status: int
+    tmp_path: Path, statuses: list[int], calls: list[str], expected_status: int
 ) -> None:
     fakes = tmp_path / "bin"
     fakes.mkdir()
@@ -881,7 +891,7 @@ def test_a_stalled_chromium_installation_is_repeated_and_a_failed_one_is_not(
     answers.write_text("".join(f"{status}\n" for status in statuses), encoding="utf-8")
     _write_fake_tool(fakes, "sudo", 'exec "$@"')
     _write_fake_tool(fakes, "node", "exit 1")
-    _write_fake_tool(fakes, "dpkg", 'echo "dpkg $*" >> "$LOG_FILE"')
+    _write_fake_tool(fakes, "dpkg", 'echo "$DEBIAN_FRONTEND dpkg $*" >> "$LOG_FILE"\nexit 1')
     _write_fake_tool(
         fakes,
         "timeout",
@@ -905,10 +915,8 @@ def test_a_stalled_chromium_installation_is_repeated_and_a_failed_one_is_not(
         capture=True,
     )
 
-    lines = log.read_text(encoding="utf-8").splitlines()
     assert outcome.returncode == expected_status
-    assert [line for line in lines if not line.startswith("dpkg")] == attempts
-    assert lines.count("dpkg --configure -a") == sum(status in (124, 137) for status in statuses)
+    assert log.read_text(encoding="utf-8").splitlines() == calls
 
 
 def test_browser_scenarios_run_as_a_standalone_suite_with_their_own_traces() -> None:

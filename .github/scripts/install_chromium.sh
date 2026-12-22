@@ -12,13 +12,15 @@ playwright() {
     status=0
     "$run_with" timeout --kill-after=10 "$limit" "$node" node_modules/.bin/playwright "$@" || status=$?
     # timeout ends with 124, or with 137 when it had to kill the command.
-    if [[ $status -ne 124 && $status -ne 137 ]]; then
+    if [[ $limit -eq 0 || ($status -ne 124 && $status -ne 137) ]]; then
       return "$status"
     fi
     echo "::warning::playwright $* was stopped after $limit seconds"
-    sudo dpkg --configure -a
+    if [[ $1 == install-deps ]]; then
+      # Fails while packages are only partly unpacked, which must not prevent the next attempt.
+      sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a || true
+    fi
   done
-  return "$status"
 }
 
 # root runs the first one, because only root can stop the package manager.
