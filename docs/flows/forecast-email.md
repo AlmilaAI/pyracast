@@ -40,7 +40,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   the figures return to what was sent, nothing goes out. A change after the cutoff waits for the next one.
 - After an uncertain send no replacement goes out.
 - It goes only to recipients of the email it replaces who may still receive it, names that email and its
-  total, and repeats the whole forecast.
+  total, repeats the whole forecast and is never a plain notice.
 - Plants suspended when a cutoff came due get none for it. Customer history leaves out updates that were
   not needed; only a genuine miss raises an alarm.
 
@@ -60,5 +60,6 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   A stop is asked about from the day after it was last stated.
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
   answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`; an
-  overdue retry composes again. Address mismatches stop transmission.
+  overdue retry, or one that crosses the last update time, composes again. Address
+  mismatches stop transmission.
 - `pyracast preview_forecast_email` emails the administrator's verified primary address and writes nothing.
