@@ -117,7 +117,7 @@ from pyracast.plants.outage_signals import (
     recover_stop,
     short_stops,
 )
-from pyracast.regions.models import Region, approved_at_current_revision
+from pyracast.regions.models import approved_at_current_revision
 
 from .weather_requests import fetch_outage_satellite, morning_forecast_active
 
@@ -282,40 +282,6 @@ def _apply_recorded_decision(
     scan.data_status = DetectionDataStatus.PENDING
     scan.save()
     return decision
-
-
-def _record_decision(
-    plant_id: int,
-    *,
-    configuration_id: int,
-    meter_identity_id: int | None,
-    benchmark: OutageBenchmark,
-    now: datetime,
-) -> tuple[PlantConfiguration, OutageReferenceDecision, tuple[Row, ...]]:
-    """The plant's locked current configuration and its steering decision once recorded."""
-    selected = benchmark.selection(now)
-    region_id = Plant.objects.values_list("region_id", flat=True).get(pk=plant_id)
-    Region.objects.select_for_update().filter(pk=region_id).first()
-    plant = _eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
-    configuration = cast(PlantConfiguration, plant.current_configuration)
-    rows = capacity_rows(current_capacity(plant.pk))
-    meter = _meter_identity(configuration)
-    identity, meter_starts_at = meter.identity, meter.replacement_starts_at
-    if configuration.pk != configuration_id or identity != meter_identity_id:
-        raise ValidationError(
-            "The outage benchmark no longer matches the plant configuration or meter."
-        )
-    decision = _apply_recorded_decision(
-        plant,
-        configuration,
-        rows,
-        identity,
-        meter_starts_at,
-        benchmark,
-        now,
-        selection=selected,
-    )
-    return configuration, decision, rows
 
 
 def _scope_matches(scan: OutageDetectionScan, configuration_id: int, identity: int | None) -> bool:

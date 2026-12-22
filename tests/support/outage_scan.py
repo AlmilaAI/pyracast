@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.test import Client
 from django.utils import timezone
@@ -28,9 +29,11 @@ from pyracast.method_forecasts.outage_reference_benchmark import (
 )
 from pyracast.method_forecasts.outage_reference_runtime import (
     OutageBenchmark,
+    eligible_plants,
     reconcile_candidates,
 )
 from pyracast.method_forecasts.outage_runtime import (
+    _apply_recorded_decision,
     _claim,
     _historical_limit,
     _meter_identity,
@@ -39,8 +42,10 @@ from pyracast.method_forecasts.outage_runtime import (
     request_outage_rescan,
 )
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
+from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece, initial_checkpoint
+from pyracast.regions.models import Region
 from tests.support.domain import System
 from tests.support.plant_capacity import MORNING, CapacitySite
 
@@ -259,12 +264,26 @@ def record_outage_reference(
     now: datetime,
 ) -> OutageReferenceDecision:
     """Record the benchmark's decision as an accepted evaluation does, without gathering light."""
-    configuration, decision, rows = outage_runtime._record_decision(
-        plant_id,
-        configuration_id=configuration_id,
-        meter_identity_id=meter_identity_id,
-        benchmark=benchmark,
-        now=now,
+    selected = benchmark.selection(now)
+    region_id = Plant.objects.values_list("region_id", flat=True).get(pk=plant_id)
+    Region.objects.select_for_update().filter(pk=region_id).first()
+    plant = eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
+    configuration = cast(PlantConfiguration, plant.current_configuration)
+    rows = capacity_rows(current_capacity(plant.pk))
+    meter = _meter_identity(configuration)
+    if (configuration.pk, meter.identity) != (configuration_id, meter_identity_id):
+        raise ValidationError(
+            "The outage benchmark no longer matches the plant configuration or meter."
+        )
+    decision = _apply_recorded_decision(
+        plant,
+        configuration,
+        rows,
+        meter.identity,
+        meter.replacement_starts_at,
+        benchmark,
+        now,
+        selection=selected,
     )
     reconcile_candidates(configuration, decision, rows, timezone.now())
     return decision
