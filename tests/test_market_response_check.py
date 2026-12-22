@@ -673,6 +673,17 @@ def test_an_unsafe_plant_list_answer_reports_plant_list_once_without_units_looku
     assert all(sentinel not in result.text() for sentinel in SENTINELS)
 
 
+def test_an_automatic_link_whose_plant_lists_no_unit_is_reported_as_unmatched(
+    site: Site,
+) -> None:
+    stored(site)
+    site.market.overrides["uevcb-list-by-power-plant-id"] = lambda _: httpx.Response(
+        200, json={"items": []}
+    )
+    outcomes = check_responses(site, "--plan-day", TODAY.isoformat()).outcomes()
+    assert outcomes["plan"] == "failed epias_schedule_discovery_unmatched"
+
+
 def test_an_automatic_link_failing_plan_identity_checks_unreached_calls_as_shape_only(
     site: Site,
 ) -> None:
