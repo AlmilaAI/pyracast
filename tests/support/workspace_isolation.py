@@ -4475,6 +4475,7 @@ def exercise_plan_decisions(
         listed,
     )
     from pyracast.orchestration.onboarding import reconcile_production
+    from pyracast.platform_admin.read_models import PLANT_SCOPES
     from tests.support.plan_link import OTHER_UNIT, UNIT
 
     catalogue = MarketServer(catalogue={})
@@ -4540,7 +4541,7 @@ def exercise_plan_decisions(
         "alarms": tuple(
             item.key
             for item in CHECKS
-            if item.scope == "plants"
+            if item.scope in PLANT_SCOPES
             and item.key in health.alarms
             and listed(item, Window(clock.now, DISPATCH_LAG)).filter(pk=a.plant.region_id).exists()
         ),
