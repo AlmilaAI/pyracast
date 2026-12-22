@@ -4,7 +4,6 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
-from pyracast.forecast_method.candidates import replay_forecast
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecast_method.method import choose_version
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding
@@ -62,6 +61,7 @@ from .replay_scores import (
     pair_day,
     unpaired,
 )
+from .replay_versions import replay_forecast, uncorrected_hours
 from .retrospective import day_ahead_slot, first_morning_at, latest_facts
 from .retrospective_runtime import PastConfiguration, past_configuration, past_weather_site
 
@@ -84,6 +84,7 @@ class DayOutput:
     status: str
     steps: list[dict[str, object]]
     figure: HourlyFigure
+    uncorrected_hours: int | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,7 @@ class _Arm:
     capacity_known_at: datetime | None
     outages_known_at: datetime | None
     figure: HourlyFigure | None = None
+    uncorrected_hours: int | None = None
 
 
 @dataclass(frozen=True)
@@ -139,7 +141,12 @@ def _day_output(day: DayForecast, site: WeatherSite, rows: Sequence[Row]) -> Day
         site.measurement_basis,
     )
     intervals = cast(list[dict[str, Any]], payload["intervals"])
-    return DayOutput(day.status, recorded_steps(steps, day), usable_hourly_figure(intervals))
+    return DayOutput(
+        day.status,
+        recorded_steps(steps, day),
+        usable_hourly_figure(intervals),
+        uncorrected_hours(day),
+    )
 
 
 def run_arm(version: str, prepared: Prepared, site: WeatherSite) -> ArmOutput:
@@ -169,7 +176,15 @@ def _from_output(
     if produced is None:
         return _Arm(_METHOD_ERROR, output.error, capacity, capacity_known_at, outages_known_at)
     figure = produced.figure if produced.status == _ISSUED else None
-    return _Arm(produced.status, None, capacity, capacity_known_at, outages_known_at, figure)
+    return _Arm(
+        produced.status,
+        None,
+        capacity,
+        capacity_known_at,
+        outages_known_at,
+        figure,
+        produced.uncorrected_hours,
+    )
 
 
 def _revision(capacity: PlantCapacity | None) -> int | None:
@@ -186,6 +201,7 @@ def _arm_day(arm: _Arm, evidence: DayEvidence | None) -> ArmDay:
     return ArmDay(
         arm.status,
         arm.error,
+        arm.uncorrected_hours,
         _revision(arm.capacity),
         arm.capacity_known_at,
         arm.outages_known_at,

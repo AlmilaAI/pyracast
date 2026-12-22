@@ -34,6 +34,7 @@ class DayInputs:
 class ArmDay:
     status: str
     error: str | None
+    uncorrected_hours: int | None
     capacity_revision: int | None
     capacity_known_at: datetime | None
     outages_known_at: datetime | None
