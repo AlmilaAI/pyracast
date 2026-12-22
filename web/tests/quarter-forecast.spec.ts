@@ -1,5 +1,3 @@
-import { readFile } from "node:fs/promises";
-import Papa from "papaparse";
 import { expect, test, type Page } from "./support/test";
 import {
     answer,
@@ -10,6 +8,7 @@ import {
     region,
     sessionIdentity,
 } from "./support/workspace";
+import { downloadedRecords } from "./support/workbook";
 
 const QUARTER_MS = 15 * 60_000;
 const HOUR_MS = 3_600_000;
@@ -184,7 +183,7 @@ async function openQuarterForecast(
     return requests;
 }
 
-test("15-minute forecast renders gapless quarter chart, open-by-default hour table with disclosure, and quarter CSV at 390 px", async ({
+test("15-minute forecast renders gapless quarter chart, open-by-default hour table with disclosure, and quarter file at 390 px", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -291,19 +290,16 @@ test("15-minute forecast renders gapless quarter chart, open-by-default hour tab
     );
     expect(overflow).toBe(false);
 
-    // Forecast CSV exports one row per quarter with local offset timestamps and zero subtotal rows.
+    // The file holds one row per quarter in plant time and no subtotal rows.
     const download = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const parsed = Papa.parse<Record<string, string>>(
-        await readFile(await (await download).path(), "utf8"),
-        { header: true, skipEmptyLines: true },
-    );
-    expect(parsed.data).toHaveLength(96);
-    expect(parsed.data[0]).toMatchObject({
-        Start: "2026-11-14T00:00:00+03:00",
-        End: "2026-11-14T00:15:00+03:00",
+    const parsed = await downloadedRecords(await download);
+    expect(parsed).toHaveLength(96);
+    expect(parsed[0]).toMatchObject({
+        Start: "2026-11-14 00:00",
+        End: "2026-11-14 00:15",
     });
 
     // Leaving a producing hour collapsed and changing the date resets the replacement day so producing hours open again.

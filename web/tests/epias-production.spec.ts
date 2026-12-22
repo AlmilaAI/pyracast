@@ -7,8 +7,6 @@ import {
 } from "./support/plant-screens";
 import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
-import { readFile } from "node:fs/promises";
-import Papa from "papaparse";
 import {
     accountWith,
     answer,
@@ -22,6 +20,7 @@ import {
     licensed100MwUnits,
 } from "./support/workspace";
 import { errorBody } from "./support/errors";
+import { downloadedRecords, downloadedRows } from "./support/workbook";
 
 type Saved = { id: number; energy: number; quality: string; source: string };
 async function productionApi(page: Page, viewer = false) {
@@ -346,22 +345,19 @@ test("actual production defaults to generation hours and full day restores every
     await expect(table(page).getByRole("row")).toHaveCount(13);
     await expect(page.locator(".production-source")).toHaveCount(0);
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download CSV" }).click();
+    await page.getByRole("button", { name: "Download Excel" }).click();
     expect((await download).suggestedFilename()).toMatch(
-        /^pyracast-[a-z0-9-]+-2026-11-09-actual-production\.csv$/,
+        /^pyracast-[a-z0-9-]+-2026-11-09-actual-production\.xlsx$/,
     );
-    const records = Papa.parse<Record<string, string>>(
-        await readFile(await (await download).path(), "utf8"),
-        { header: true, skipEmptyLines: true },
-    ).data;
+    const records = await downloadedRecords(await download);
     expect(records).toHaveLength(23);
     expect(records.map((record) => record.Start)).not.toContain(
-        "2026-11-09T08:00:00+03:00",
+        "2026-11-09 08:00",
     );
     expect(records[0]).toEqual({
-        Start: "2026-11-09T00:00:00+03:00",
-        End: "2026-11-09T01:00:00+03:00",
-        "Actual (MWh)": "0",
+        Start: "2026-11-09 00:00",
+        End: "2026-11-09 01:00",
+        "Actual (MWh)": 0,
         Status: "Normal",
         Source: "UEVM",
     });
@@ -1266,7 +1262,7 @@ test("changing dates hides the old production export and ignores late responses"
     await page.getByLabel("Day", { exact: true }).fill("2026-11-08");
     await pending;
     await expect(
-        page.getByRole("button", { name: "Download CSV" }),
+        page.getByRole("button", { name: "Download Excel" }),
     ).toHaveCount(0);
     await page.getByLabel("Day", { exact: true }).fill("2026-11-07");
     await expect(table(page)).toBeVisible();
@@ -1310,24 +1306,21 @@ test("a saved correction cannot be exported before the day it changed is reloade
     await reload;
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await expect(row(page, "08:00–09:00")).toContainText("1.000");
-    const csv = page
+    const button = page
         .locator(".production-workspace")
-        .getByRole("button", { name: /^(Download CSV|Working…)$/ });
-    await expect(csv).toBeDisabled();
+        .getByRole("button", { name: /^(Download Excel|Working…)$/ });
+    await expect(button).toBeDisabled();
     holding = false;
     release();
     await expect(row(page, "08:00–09:00")).toContainText("2.500");
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download CSV" }).click();
-    const records = Papa.parse<Record<string, string>>(
-        await readFile(await (await download).path(), "utf8"),
-        { header: true, skipEmptyLines: true },
-    ).data;
+    await page.getByRole("button", { name: "Download Excel" }).click();
+    const records = await downloadedRecords(await download);
     expect(
-        records.find(
-            (record) => record.Start === "2026-11-09T08:00:00+03:00",
-        )?.["Actual (MWh)"],
-    ).toBe("2.5");
+        records.find((record) => record.Start === "2026-11-09 08:00")?.[
+            "Actual (MWh)"
+        ],
+    ).toBe(2.5);
 });
 
 test("failed production requests stop loading without exposing stale values", async ({
@@ -1348,7 +1341,7 @@ test("failed production requests stop loading without exposing stale values", as
     ).toBeVisible();
     await expect(page.getByText("Loading production…")).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: "Download CSV" }),
+        page.getByRole("button", { name: "Download Excel" }),
     ).toHaveCount(0);
 });
 
@@ -2236,11 +2229,9 @@ test("production history shows other-basis observations under their basis name i
     await expect(page.getByText("Daily total: —")).toBeVisible();
 
     const downloadPromise = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download CSV" }).click();
+    await page.getByRole("button", { name: "Download Excel" }).click();
     const download = await downloadPromise;
-    const exported = await readFile(await download.path(), "utf8");
-    const parsedExport = Papa.parse<string[]>(exported.trim()).data;
-    const flatExport = parsedExport.flat().join(" ");
+    const flatExport = (await downloadedRows(download)).flat().join(" ");
     expect(flatExport).toContain("1.2");
     expect(flatExport).not.toContain("1.1");
     expect(flatExport).not.toContain("0.5");
@@ -2328,13 +2319,9 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
     await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
 
     const downloadPromise = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download CSV" }).click();
-    const exported = await readFile(
-        await (await downloadPromise).path(),
-        "utf8",
-    );
-    const flatExport = Papa.parse<string[]>(exported.trim())
-        .data.flat()
+    await page.getByRole("button", { name: "Download Excel" }).click();
+    const flatExport = (await downloadedRows(await downloadPromise))
+        .flat()
         .join(" ");
     expect(flatExport).toContain("1.2");
     expect(flatExport).toContain("0.95");
@@ -2707,7 +2694,7 @@ test("workspace basis switch hides cached old-basis rows on failed refresh and r
     ).toBeVisible();
     await expect(table(page)).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: "Download CSV" }),
+        page.getByRole("button", { name: "Download Excel" }),
     ).toHaveCount(0);
     await expect(page.getByText("0.900")).toHaveCount(0);
 
@@ -2897,7 +2884,7 @@ test("history basis switch arriving before workspace hides mismatched rows, pres
     // Must never display configuration-32 rows under net_export, never spin forever, and keep unsent editor guard.
     await expect(table(page)).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: "Download CSV" }),
+        page.getByRole("button", { name: "Download Excel" }),
     ).toHaveCount(0);
     await expect(page.getByText("Loading production…")).toHaveCount(0);
     const workspaceAlert = page
@@ -3248,16 +3235,10 @@ test("plant with megawatt display units shows a 15-minute import in megawatt fig
     ).toHaveCount(0);
 
     const downloadPromise = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download CSV" }).click();
-    const exported = await readFile(
-        await (await downloadPromise).path(),
-        "utf8",
-    );
-    const csv = Papa.parse<string[]>(exported.trim(), {
-        skipEmptyLines: true,
-    }).data;
-    expect(csv[0]).toContain("Actual (MWh)");
-    const flatExport = csv.flat().join(" ");
+    await page.getByRole("button", { name: "Download Excel" }).click();
+    const rows = await downloadedRows(await downloadPromise);
+    expect(rows[0]).toContain("Actual (MWh)");
+    const flatExport = rows.flat().join(" ");
     expect(flatExport).toContain("0.125");
     expect(flatExport).toContain("0.15");
     expect(flatExport).toContain("0.16");
@@ -3542,16 +3523,10 @@ test("plant with kilowatt display units scales a 15-minute import and other-basi
     await expect(row(page, "08:45–09:00")).toContainText("130 Entered");
 
     const downloadPromise = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download CSV" }).click();
-    const exported = await readFile(
-        await (await downloadPromise).path(),
-        "utf8",
-    );
-    const csv = Papa.parse<string[]>(exported.trim(), {
-        skipEmptyLines: true,
-    }).data;
-    expect(csv[0]).toContain("Actual (kWh)");
-    const flatExport = csv.flat().join(" ");
+    await page.getByRole("button", { name: "Download Excel" }).click();
+    const rows = await downloadedRows(await downloadPromise);
+    expect(rows[0]).toContain("Actual (kWh)");
+    const flatExport = rows.flat().join(" ");
     expect(flatExport).toContain("125");
     expect(flatExport).toContain("150");
     expect(flatExport).toContain("160");
@@ -4088,20 +4063,21 @@ for (const language of ["en", "tr"] as const)
                 const download = page.waitForEvent("download");
                 await page
                     .getByRole("button", {
-                        name: language === "tr" ? "CSV indir" : "Download CSV",
+                        name:
+                            language === "tr"
+                                ? "Excel indir"
+                                : "Download Excel",
                     })
                     .click();
                 const file = await download;
-                const csv = await readFile(await file.path(), "utf8");
-                const [head, first] = Papa.parse<string[]>(csv, {
-                    skipEmptyLines: true,
-                }).data;
+                const rows = await downloadedRows(file);
+                const [head, first] = rows;
                 expect(head).toHaveLength(5);
                 expect(head?.[2]).toContain(`(${units.energy})`);
-                expect(first?.[2]?.replace(",", ".")).toBe(
-                    String(0.25 * units.scale),
-                );
-                expect(csv + file.suggestedFilename()).not.toMatch(
+                expect(first?.[2]).toBe(0.25 * units.scale);
+                expect(
+                    rows.flat().join(" ") + file.suggestedFilename(),
+                ).not.toMatch(
                     /snapshot|collected|available_at|sha256|retrieved/i,
                 );
                 expect(errors).toEqual([]);
@@ -5242,7 +5218,7 @@ for (const language of ["en", "tr"] as const) {
         ).toHaveCount(0);
         await expect(
             page.getByRole("button", {
-                name: tr ? "CSV indir" : "Download CSV",
+                name: tr ? "Excel indir" : "Download Excel",
             }),
         ).toHaveCount(0);
         const upload = page.getByRole("button", {
@@ -5263,7 +5239,7 @@ for (const language of ["en", "tr"] as const) {
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(390);
 
-        // A measured all-zero day is not empty: show total, full-day toggle, CSV and secondary footer upload.
+        // A measured all-zero day is not empty: show total, full-day toggle, download and secondary footer upload.
         measuredZero = true;
         await page
             .getByLabel(tr ? "Gün" : "Day", { exact: true })
@@ -5283,7 +5259,7 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(
             page.getByRole("button", {
-                name: tr ? "CSV indir" : "Download CSV",
+                name: tr ? "Excel indir" : "Download Excel",
             }),
         ).toBeVisible();
         await expect(upload).toHaveClass(/\bsecondary\b/);

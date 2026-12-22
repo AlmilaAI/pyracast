@@ -186,7 +186,7 @@ async function readAgainOnFocus(page: Page) {
 // A focus joins a read on its way; the export is enabled again once the reads a lost outage change started answered.
 async function outageReadsAnswered(page: Page) {
     await expect(
-        page.getByRole("button", { name: "Download CSV", exact: true }),
+        page.getByRole("button", { name: "Download Excel", exact: true }),
     ).toBeEnabled();
 }
 

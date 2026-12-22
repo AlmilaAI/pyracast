@@ -10,7 +10,7 @@ import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget, sectionUnavailable } from "@/lib/on-demand";
 import { isPartial } from "@/lib/outages";
-import { CsvDownload } from "@/ui/csv-download";
+import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
 import { UnconfirmedNotice, WriteFailure, type Submitted } from "@/ui/form";
@@ -99,7 +99,7 @@ export function Outages({
 }) {
     const t = useTranslations("Outages");
     const losses = useTranslations("OpenLosses");
-    const csvFile = useTranslations("CsvFile");
+    const exportFile = useTranslations("ExportFile");
     const reason = useCodeLabel("Outages.proposalReasons");
     const label = useLabel();
     const proposals = useTranslations("ChangeRequests");
@@ -562,14 +562,13 @@ export function Outages({
                             )}
                             {list.results.length > 0 && (
                                 <div className="toolbar">
-                                    <CsvDownload
-                                        label={t("downloadOutagesCSV")}
+                                    <ExportDownload
                                         pending={reloads > 0}
                                         build={() =>
                                             outagesExport(
                                                 plant,
                                                 list.results,
-                                                csvFile("files.outages"),
+                                                exportFile("files.outages"),
                                             )
                                         }
                                     />

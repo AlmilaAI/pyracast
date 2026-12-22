@@ -264,9 +264,9 @@ def test_bilingual_exports_keep_status_and_never_replace_equal_values(
     )
     for lang, unit, number in (("en", "mwh", 10), ("tr", "kwh", 10000)):
         messages = json.loads(Path(f"web/messages/{lang}/core.json").read_text())
-        cols = messages["CsvFile"]["columns"]
+        cols = messages["ExportFile"]["columns"]
         labels = messages["Enums"]["ObservationQuality"] | {
-            "mixed": messages["CsvFile"]["words"]["mixed"]
+            "mixed": messages["ExportFile"]["words"]["mixed"]
         }
         buffer = StringIO()
         writer = csv.writer(buffer)

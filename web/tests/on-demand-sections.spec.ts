@@ -11,9 +11,9 @@ import {
 
 const chunks = "**/_next/static/**/*.js";
 const englishCatalogue = (body: string) =>
-    body.includes("Download technical details (CSV)");
+    body.includes("Download technical details (Excel)");
 const turkishCatalogue = (body: string) =>
-    body.includes("Teknik bilgileri indir (CSV)");
+    body.includes("Teknik bilgileri indir (Excel)");
 // Code that reads the namespace's texts; a catalogue holds it as a key, not as an argument.
 const readingTexts = (namespace: string) => (body: string) =>
     body.includes(`("${namespace}")`);
