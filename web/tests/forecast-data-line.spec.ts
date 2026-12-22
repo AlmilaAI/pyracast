@@ -40,7 +40,7 @@ async function openForecast(
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     return page.locator(
         "section.panel :is(.section-heading, .day-totals) .fine",

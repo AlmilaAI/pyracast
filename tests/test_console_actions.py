@@ -502,6 +502,24 @@ def test_creating_a_workspace_stores_it_and_opens_it() -> None:
     assert (response.status_code, response["Location"]) == (302, tenant_url(tenant))
 
 
+def test_one_administrator_is_invited_to_two_workspaces_created_on_one_day() -> None:
+    client, _ = verified_admin()
+
+    answers = [
+        client.post(
+            reverse("admin:workspace_tenant_new"),
+            {"name": name, "administrator_email": "owner@example.com", "language": "en"},
+        )
+        for name in ("First workspace", "Second workspace")
+    ]
+
+    assert set(WorkspaceInvitation.objects.values_list("tenant__name", "email", "role")) == {
+        ("First workspace", "owner@example.com", WorkspaceRole.ADMIN),
+        ("Second workspace", "owner@example.com", WorkspaceRole.ADMIN),
+    }, strip_tags(answers[1].content.decode())[-1500:]
+    assert [answer.status_code for answer in answers] == [302, 302]
+
+
 def test_renaming_a_workspace_stores_the_name_and_opens_it() -> None:
     tenant, _, _ = workspace()
     client, _ = verified_admin()

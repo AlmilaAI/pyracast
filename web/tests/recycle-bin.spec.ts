@@ -195,9 +195,9 @@ test("undo after a delete restores the plant on the portfolio", async ({
         hasText: `${plant.name} deleted.`,
     });
     await expect(notice).toBeVisible();
-    await expect(page.locator(".region-card")).toHaveCount(0);
+    await expect(page.locator(".plant-row")).toHaveCount(0);
     await page.getByRole("button", { name: "Undo" }).click();
-    await expect(page.locator(".region-card")).toHaveCount(1);
+    await expect(page.locator(".plant-row")).toHaveCount(1);
     await expect(
         page.getByRole("status").filter({
             hasText: `${plant.name} restored.`,
@@ -260,7 +260,7 @@ test("a plant restored through the add-plant wizard no longer offers its undo", 
     await page.getByRole("button", { name: `Restore ${plant.name}` }).click();
     await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
     await page.getByRole("button", { name: /All plants/ }).click();
-    await expect(page.locator(".region-card")).toHaveCount(1);
+    await expect(page.locator(".plant-row")).toHaveCount(1);
     await expect(deletionNotice(page)).toHaveCount(0);
 });
 

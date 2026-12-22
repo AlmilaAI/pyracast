@@ -8,7 +8,7 @@ from django.test import Client, override_settings
 from pyracast.accounts import session_cookie
 from pyracast.accounts.models import OutboundMail
 from tests.support.account_sessions import account, browser, session_key, session_row_held
-from tests.support.auth_lifecycle import PASSWORD, submit
+from tests.support.auth_lifecycle import submit
 from tests.support.company_registration import signup
 
 pytestmark = pytest.mark.django_db(databases=["default", "auth_cache"], transaction=True)
@@ -39,13 +39,12 @@ def answered(response: Any) -> tuple[int, str]:
     return response.status_code, response.json()["code"]
 
 
-def test_a_sign_in_code_whose_session_cannot_be_saved_is_not_queued() -> None:
-    user = account("owner", verified=False)
+def test_a_sign_up_code_whose_session_cannot_be_saved_is_not_queued() -> None:
     client = with_session()
     client.raise_request_exception = False
 
     with session_row_held(session_key(client)):
-        response = submit(client, "auth/login", {"email": user.email, "password": PASSWORD})
+        response = signup(client)
 
     assert queued() == []
     assert answered(response) == (503, "busy")

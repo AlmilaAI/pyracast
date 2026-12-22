@@ -1,6 +1,9 @@
 import { useTranslations } from "next-intl";
 import type { Ref } from "react";
+import { StopNotice } from "@/features/plant/stop-notice";
+import type { PlantScope } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
+import { DayArrows } from "@/ui/day-nav";
 import { Notice } from "@/ui/ui";
 import { useCodeLabel } from "@/ui/vocabulary";
 import type { ComparisonDayData } from "./comparison-figures";
@@ -9,9 +12,9 @@ import { HourlyComparison } from "./hourly-comparison";
 import { ProvisionalForecastNotice } from "./provisional-forecast";
 
 type DayNavigation = {
-    previous: boolean;
-    next: boolean;
-    step: (direction: -1 | 1) => void;
+    previous?: string;
+    next?: string;
+    select: (day: string) => void;
     back: () => void;
 };
 
@@ -22,6 +25,7 @@ export function useComparisonReason() {
 }
 
 export function ComparisonDay({
+    scope,
     day,
     intervalMinutes,
     timezone,
@@ -30,6 +34,7 @@ export function ComparisonDay({
     heading,
     navigation,
 }: {
+    scope: PlantScope;
     day: ComparisonDayData;
     intervalMinutes: number;
     timezone: string;
@@ -43,49 +48,37 @@ export function ComparisonDay({
     const reason = useComparisonReason();
     const headingLevel = single ? "h3" : "h4";
     const reasonText = day.compared_intervals === 0 ? reason(day.reason) : "";
+    const title = (
+        <h3
+            ref={heading}
+            tabIndex={inRange ? -1 : undefined}
+            aria-live={inRange ? "polite" : undefined}
+        >
+            <time dateTime={day.date}>{format.day(day.date)}</time>
+        </h3>
+    );
     return (
         <section className="comparison-day">
             <div className="comparison-day-heading">
-                <h3
-                    ref={heading}
-                    tabIndex={inRange ? -1 : undefined}
-                    aria-live={inRange ? "polite" : undefined}
-                >
-                    <time dateTime={day.date}>{format.day(day.date)}</time>
-                </h3>
-                {navigation && (
-                    <div className="comparison-day-nav">
+                {navigation ? (
+                    <>
                         <button
-                            key="back"
                             type="button"
-                            className="button secondary comparison-back"
+                            className="button secondary"
                             onClick={navigation.back}
                         >
                             {t("back_to_days")}
                         </button>
-                        {navigation.previous && (
-                            <button
-                                key="previous"
-                                type="button"
-                                className="button secondary"
-                                aria-label={t("previous_day")}
-                                onClick={() => navigation.step(1)}
-                            >
-                                ‹
-                            </button>
-                        )}
-                        {navigation.next && (
-                            <button
-                                key="next"
-                                type="button"
-                                className="button secondary"
-                                aria-label={t("next_day")}
-                                onClick={() => navigation.step(-1)}
-                            >
-                                ›
-                            </button>
-                        )}
-                    </div>
+                        <DayArrows
+                            previous={navigation.previous}
+                            next={navigation.next}
+                            onSelect={navigation.select}
+                        >
+                            {title}
+                        </DayArrows>
+                    </>
+                ) : (
+                    title
                 )}
                 {day.provisional_production !== "none" && (
                     <span className="fine">{t("provisional_production")}</span>
@@ -121,12 +114,20 @@ export function ComparisonDay({
                 />
             )}
             {day.hours.length > 0 && (
-                <HourlyComparison
-                    day={day}
-                    intervalMinutes={intervalMinutes}
-                    timezone={timezone}
-                    headingLevel={headingLevel}
-                />
+                <>
+                    <StopNotice
+                        scope={scope}
+                        timezone={timezone}
+                        comparedHours={day.hours}
+                    />
+                    <HourlyComparison
+                        key={day.date}
+                        day={day}
+                        intervalMinutes={intervalMinutes}
+                        timezone={timezone}
+                        headingLevel={headingLevel}
+                    />
+                </>
             )}
         </section>
     );

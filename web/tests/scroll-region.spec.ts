@@ -30,7 +30,7 @@ async function openForecast(page: Page, width: number) {
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     return page.locator(".interval-section");
 }

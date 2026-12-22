@@ -248,6 +248,8 @@ def refusal_reasons() -> dict[str, str]:
         "uncovered_capacity_date": gettext("Date before the capacity record"),
         "below_zero": gettext("Below zero"),
         "exceeds_capacity": gettext("Above the plant's capacity"),
+        "spike": gettext("One value far above its neighbours"),
+        "frozen": gettext("Same value repeated for hours"),
         "partial_interval_overlap": gettext("Partially overlaps saved hour"),
     }
 

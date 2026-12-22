@@ -4,6 +4,7 @@ from threading import Event
 import pytest
 from allauth.account.internal.flows.email_verification_by_code import EmailVerificationProcess
 from allauth.account.models import EmailAddress
+from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.models import User
 from django.core.mail import EmailMessage
 from django.test import Client, override_settings
@@ -32,6 +33,7 @@ from tests.support.notifications import (
     save_forecast_schedule,
     ties,
 )
+from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 
@@ -67,14 +69,13 @@ def snapshot(schedule: ReminderSchedule) -> tuple[object, ...]:
     )
 
 
-def sign_in(user: User, *, status: int = 200) -> Client:
+def sign_in(user: User) -> Client:
     user.set_password(PASSWORD)
     user.save(update_fields=["password"])
     client = Client(enforce_csrf_checks=True)
     result = submit(client, "auth/login", {"email": user.email, "password": PASSWORD})
-    assert result.status_code == status, result.content
-    if status == 200:
-        assert submit(client, "auth/reauthenticate", {"password": PASSWORD}).status_code == 200
+    assert result.status_code == 200, result.content
+    assert submit(client, "auth/reauthenticate", {"password": PASSWORD}).status_code == 200
     return client
 
 
@@ -173,14 +174,19 @@ def test_deleting_a_secondary_keeps_its_forecast_destination(verified: bool) -> 
     transmit_forecast(delivery, ([], [], [OLD, SECOND, OUTSIDE]))
 
 
-@override_settings(MAILERS=LOCAL_MAIL)
-def test_first_verification_leaves_the_forecast_address_as_it_was_saved() -> None:
+@override_settings(MAILERS=LOCAL_MAIL, SOCIALACCOUNT_PROVIDERS=PROVIDERS)
+def test_first_verification_leaves_the_forecast_address_as_it_was_saved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    profile = serve_provider_profile(monkeypatch)
     system = make_system(approved=True)
     user = member(system, OLD, verified=False)
     schedule = save_forecast_schedule(system, [OLD, OUTSIDE])
     delivery = queue_forecast_slot(schedule, 0)
     state, frozen = snapshot(schedule), delivery_envelope(delivery)
-    client = sign_in(user, status=401)
+    SocialAccount.objects.create(user=user, provider="google", uid=profile["sub"])
+    client = Client(enforce_csrf_checks=True)
+    assert complete(client, begin(client)).status_code == 401
 
     response = submit(client, "auth/email/verify", {"key": mailed_code()})
 

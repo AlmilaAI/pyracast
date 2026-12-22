@@ -88,9 +88,11 @@ function conflictState(error: unknown): PlantCodeOutput | null {
 export function PlantCode({
     scope,
     plantName,
+    onlyWhenUsed,
 }: {
     scope: PlantScope;
     plantName: string;
+    onlyWhenUsed: boolean;
 }) {
     const removeTitleId = useId();
     const removeDescId = useId();
@@ -111,6 +113,7 @@ export function PlantCode({
         { poll: shouldPoll(cachedData) ? cadence.live : false },
     );
 
+    const [used, setUsed] = useState(false);
     const [mode, setMode] = useState<LocalMode>(IDLE);
     const [write, setWrite] = useState<WriteState>(WRITE_IDLE);
     const runningRef = useRef(false);
@@ -125,6 +128,12 @@ export function PlantCode({
     const codeInputRef = useRef<HTMLInputElement>(null);
 
     const data = resource.data;
+    if (
+        !used &&
+        data &&
+        (data.connection.state !== "none" || data.proposal.state !== "none")
+    )
+        setUsed(true);
     const effectiveMode: LocalMode =
         mode.kind === "correcting" && data?.version === mode.version
             ? mode
@@ -565,6 +574,7 @@ export function PlantCode({
         );
     }
 
+    if (onlyWhenUsed && !used && !resource.error) return null;
     return (
         <section
             ref={panelRef}

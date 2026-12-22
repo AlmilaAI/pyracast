@@ -195,7 +195,7 @@ export function localPath(value: string, prefix: string, origin: string) {
         return undefined;
     const target = new URL(value, origin);
     return target.origin === origin && target.pathname.startsWith(prefix)
-        ? `${target.pathname}${target.search}`
+        ? `${target.pathname}${target.search}${target.hash}`
         : undefined;
 }
 
