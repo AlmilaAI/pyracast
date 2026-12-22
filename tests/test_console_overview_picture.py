@@ -9,7 +9,6 @@ from django.urls import reverse
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.connections.models import BindingHealth, SiteBinding
 from pyracast.epias import EpiasError
 from pyracast.metering.models import (
     EpiasJobError,
@@ -37,20 +36,6 @@ from tests.support.trash_operations import sibling_plant
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_the_overview_counts_suspended_plants_and_plants_needing_attention() -> None:
-    system = make_system(approved=True)
-    decide_review(system.admin, system.region.pk, ReviewDecision.SUSPEND, reason="Paused.")
-    SiteBinding.objects.filter(pk=system.binding.pk).update(health=BindingHealth.ERROR)
-
-    counts = overview_context()["counts"]
-    page = verified_admin()[0].get(reverse("admin:index")).content.decode()
-
-    assert (counts["suspended"], counts["needs_attention"]) == (1, 1)
-    assert "total" not in counts
-    assert "?status=suspended" in page
-    assert "Connections needing attention" in page
-
-
 def test_the_plant_list_filters_plants_with_a_pending_location_change() -> None:
     system = make_system()
     other = submit_region(
@@ -75,6 +60,7 @@ def test_the_plant_list_filters_plants_with_a_pending_location_change() -> None:
 
     assert [plant.id for plant in listed["plants"]] == [other.pk]
     assert f"{reverse('admin:workspace_plants')}?location_change=pending" in page
+    assert "Location changes" in page
 
 
 def test_the_activity_feed_names_provider_account_events() -> None:
@@ -136,9 +122,7 @@ def test_the_overview_links_to_each_waiting_plan_control(
     overview_url = reverse("admin:index")
     page = client.get(overview_url).content.decode()
     plan_url = reverse("admin:workspace_official_schedules", args=(plant.region_id,))
-    assert "Plant schedule (KGÜP)" in page
-    assert page.index("Plant schedule (KGÜP)") < page.index("Review queue")
-    assert "Connections needing attention" in page
+    assert page.index("Service health") < page.index("Plant schedule (KGÜP)")
     assert page.count(f'href="{plan_url}"') == 1
     assert f'href="{plan_url}">{plant.name}</a>' in page
     assert f"{system.tenant.name} · {system.region.name}" in page
@@ -165,7 +149,6 @@ def test_the_overview_links_to_each_waiting_plan_control(
         turkish = client.get(overview_url, HTTP_ACCEPT_LANGUAGE="tr").content.decode()
         assert "Santral plan\u0131 (KGÜP)" in turkish
         assert "Ölçüm esas\u0131n\u0131 doğrula" in turkish
-        assert "İşlem gereken bağlant\u0131lar" in turkish
 
 
 @pytest.mark.parametrize("case", ["no_connection", "waiting", "returning", "confirmed"])

@@ -6,8 +6,16 @@ from django.utils.translation import override
 
 from pyracast.background.broker import QueueState
 from pyracast.forecasts.models import DispatcherPhase
-from pyracast.orchestration.delivery_health import CHECKS, BrokerState, HealthReport, PhaseState
+from pyracast.orchestration.delivery_health import (
+    CHECKS,
+    BrokerState,
+    Check,
+    HealthReport,
+    PhaseState,
+)
+from pyracast.orchestration.waiting_steps import CHECK_KEY
 from pyracast.platform_admin.health import HealthCategory, summarize_health
+from pyracast.platform_admin.read_models import LISTED_BECAUSE, PLANT_SCOPES, REASONS
 from tests.support.delivery_health import NOW
 
 COUNTERS = [
@@ -32,7 +40,7 @@ COUNTERS = [
     ("regions_without_recent_forecasts", "action", "plants"),
     ("overdue_method_jobs", "action", "plants"),
     ("interrupted_method_jobs", "action", "plants"),
-    ("failed_method_jobs", "review", "plants"),
+    ("failed_method_jobs", "action", "plants"),
     ("provider_cooldowns", "delay", "plants"),
     ("overdue_collections", "action", "collections"),
     ("interrupted_collections", "action", "collections"),
@@ -204,6 +212,70 @@ def test_prepared_notification_reason_does_not_claim_the_message_was_sent() -> N
     assert check.label == "Forecast emails prepared with partial forecasts"
 
 
+@pytest.mark.parametrize(
+    ("language", "counts", "categories", "tone", "title"),
+    [
+        (
+            "en",
+            {"weather_unreadable": 1, "steps_waiting_for_platform_admin": 2},
+            ["waiting", "review"],
+            "waiting",
+            "Work is waiting for you",
+        ),
+        (
+            "tr",
+            {"weather_unreadable": 1, "steps_waiting_for_platform_admin": 2},
+            ["waiting", "review"],
+            "waiting",
+            "Sizi bekleyen i\u015f var",
+        ),
+        (
+            "en",
+            {"steps_waiting_for_platform_admin": 1, "provider_cooldowns": 1},
+            ["delay", "waiting"],
+            "delay",
+            "Provider delay",
+        ),
+        (
+            "en",
+            {
+                "weather_unreadable": 1,
+                "steps_waiting_for_platform_admin": 1,
+                "provider_cooldowns": 1,
+                "failed_method_jobs": 1,
+            },
+            ["action", "delay", "waiting", "review"],
+            "attention",
+            "Action needed",
+        ),
+        (
+            "tr",
+            {"steps_waiting_for_platform_admin": 1, "failed_method_jobs": 1},
+            ["action", "waiting"],
+            "attention",
+            "\u0130\u015flem gerekiyor",
+        ),
+    ],
+)
+def test_waiting_work_ranks_between_a_delay_and_a_review(
+    language: str, counts: dict[str, int], categories: list[str], tone: str, title: str
+) -> None:
+    with override(language):
+        summary = summarize_health(healthy_report(**counts))
+
+    assert [check.category for check in summary.checks] == categories
+    assert (summary.tone, summary.title) == (tone, title)
+
+
+@pytest.mark.parametrize("item", [item for item in CHECKS if item.scope in PLANT_SCOPES])
+def test_every_alarm_that_opens_the_plant_list_can_say_why_a_plant_is_listed(item: Check) -> None:
+    assert (
+        item.key in REASONS
+        or item.key in LISTED_BECAUSE
+        or item.key in {"tomorrow_missing", "regions_without_recent_forecasts", CHECK_KEY}
+    )
+
+
 def test_summary_orders_action_then_delay_then_review_in_presentation_order() -> None:
     summary = summarize_health(
         healthy_report(
@@ -232,15 +304,14 @@ def test_summary_orders_action_then_delay_then_review_in_presentation_order() ->
         (
             "en",
             "Message queues without a worker",
-            "method, outages holds messages, but nothing consumes them. "
-            "Check that its worker runs.",
+            "Work waits in these queues and nothing picks it up: method, outages. "
+            "Look at this service on the server: worker.",
         ),
         (
             "tr",
             "\u0130\u015f\u00e7isi olmayan mesaj kuyruklar\u0131",
-            "method, outages kuyru\u011funda bekleyen mesajlar var ama onlar\u0131 t\u00fcketen "
-            "yok. \u0130\u015f\u00e7isinin \u00e7al\u0131\u015ft\u0131\u011f\u0131n\u0131 "
-            "denetleyin.",
+            "\u015eu kuyruklarda i\u015f bekliyor ama alan yok: method, outages. "
+            "Sunucuda \u015fu servise bak\u0131n: worker.",
         ),
     ],
 )

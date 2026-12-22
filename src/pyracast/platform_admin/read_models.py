@@ -16,7 +16,7 @@ from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, gettext_noop
 
-from pyracast.accounts.models import ServiceCursor, Tenant
+from pyracast.accounts.models import Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
@@ -35,7 +35,6 @@ from pyracast.metering.market_controls import RECHECK_WAIT
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
     EpiasCollectionJob,
-    EpiasConnection,
     EpiasJobError,
     EpiasJobStatus,
     LookupOutcome,
@@ -47,7 +46,7 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_steps
 from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
 from pyracast.method_forecasts.forecast_update_reconcile import forecast_update_summary
-from pyracast.method_forecasts.grid_cells import grid_review_summary
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
@@ -62,6 +61,7 @@ from pyracast.method_forecasts.scheduler import (
     missing_tomorrow_reference,
     unreadable_weather,
 )
+from pyracast.method_forecasts.slots import issuable
 from pyracast.notifications.models import (
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -89,13 +89,16 @@ from pyracast.orchestration.waiting_steps import (
     waiting_steps,
 )
 from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
+from pyracast.plants.capacity import local_day
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
+from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
     AUTOMATIC_CALIBRATION_ACTIONS,
     OPEN_IMPORT_STATUSES,
     CalibrationError,
     CalibrationStatus,
+    MethodIssueStatus,
     MountKind,
     Plant,
     PlantConfiguration,
@@ -106,10 +109,11 @@ from pyracast.plants.models import (
     RegimeEvidenceKind,
     active_plant,
 )
+from pyracast.plants.morning_work import SlotStatus, morning_phase
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
 from pyracast.platform_admin.health import PRESENTATION, presented, summarize_health
 from pyracast.platform_admin.plant_names import first_plant_name
-from pyracast.platform_admin.records import region_records
+from pyracast.platform_admin.records import all_records, region_records
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -119,7 +123,6 @@ from pyracast.regions.models import (
     RegionStatus,
     active_region,
 )
-from pyracast.regions.operations import canonical_coordinate_decimal
 from pyracast.regions.review import REVIEW_DECISIONS
 
 if TYPE_CHECKING:
@@ -141,11 +144,7 @@ class PlantSummary:
     plant_name: str
     status: str
     status_label: StrOrPromise
-    revision: int
     created_at: datetime
-    latitude: float
-    longitude: float
-    timezone: str
     connection: str
     latest_issue_at: datetime | None
     review_url: str
@@ -185,11 +184,16 @@ LISTED_BECAUSE = {
     "provider_cooldowns": gettext_lazy("Provider delay until"),
     "overdue_method_jobs": gettext_lazy("The morning update is waiting past its time."),
     "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
-    "failed_method_jobs": gettext_lazy("The morning update failed."),
+    "overdue_forecast_updates": PRESENTATION["overdue_forecast_updates"].help,
+    "failed_forecast_updates": PRESENTATION["failed_forecast_updates"].help,
     "plants_not_forecast_yet": PRESENTATION["plants_not_forecast_yet"].help,
     "outage_reference_unresolved": PRESENTATION["outage_reference_unresolved"].help,
     "delayed_shadow_updates": PRESENTATION["delayed_shadow_updates"].help,
 }
+
+
+def _moment(at: datetime) -> str:
+    return date_format(timezone.localtime(at), "j M Y, H:i")
 
 
 def error_label(vocabulary: type[TextChoices], code: str) -> StrOrPromise:
@@ -466,11 +470,45 @@ def outage_reference_unresolved_reasons(_window: Window) -> dict[int, tuple[str,
     }
 
 
+FAILED_MORNING_REASONS: Mapping[str, StrPromise] = {
+    MethodIssueStatus.FACTS_INCOMPLETE: gettext_lazy("the plant's details are incomplete."),
+    MethodIssueStatus.NO_CONFIGURATION: gettext_lazy("the plant has no technical details."),
+    MethodIssueStatus.TOO_FEW_MEMBERS: gettext_lazy("too few weather runs arrived."),
+    MethodIssueStatus.ATTEMPTS_EXHAUSTED: gettext_lazy("all attempts were used up."),
+    MethodIssueStatus.METHOD_ERROR: gettext_lazy("the forecast could not be calculated."),
+}
+
+
+def failed_morning_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    regions = listed(check("failed_method_jobs"), window).values("pk")
+    jobs = (
+        MethodSlotJob.objects.filter(
+            morning_phase(),
+            issuable(),
+            plant__region__in=regions,
+            status=SlotStatus.FAILED,
+            slot_at__gte=window.recent,
+        )
+        .exclude(last_error__in=LAYOUT_REFUSALS)
+        .order_by("-slot_at")
+        .values_list("plant__region_id", "slot_at", "last_error")
+    )
+    reasons: dict[int, tuple[str, ...]] = {}
+    for region_id, slot_at, error in jobs:
+        text = _("Morning update of %(slot)s: %(reason)s") % {
+            "slot": _moment(slot_at),
+            "reason": FAILED_MORNING_REASONS.get(error, error),
+        }
+        reasons[region_id] = (*reasons.get(region_id, ()), text)
+    return reasons
+
+
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
     "plants_not_forecast_yet": not_forecast_yet_reasons,
     "outage_reference_unresolved": outage_reference_unresolved_reasons,
+    "failed_method_jobs": failed_morning_reasons,
 }
 
 
@@ -565,11 +603,11 @@ def listed_because(
     details: tuple[str, ...],
 ) -> tuple[tuple[str, ...], datetime | None]:
     if issue == "tomorrow_missing":
-        update = missing_tomorrow_reference(now).astimezone(ZoneInfo(region.timezone))
-        day = update.date() + timedelta(days=1)
+        update = missing_tomorrow_reference(now)
+        day = local_day(update, region.timezone) + timedelta(days=1)
         return (
             _("No new forecast for %(day)s. Morning update: %(update)s")
-            % {"day": date_format(day, "j M"), "update": date_format(update, "j M Y, H:i T")},
+            % {"day": date_format(day, "j M"), "update": _moment(update)},
         ), None
     if details:
         return details, None
@@ -621,11 +659,7 @@ def summarize_plant(
         plant_name=region.workspace_plant_name or region.name,
         status=region.status,
         status_label=RegionStatus(region.status).label,
-        revision=region.revision,
         created_at=region.created_at,
-        latitude=region.latitude,
-        longitude=region.longitude,
-        timezone=region.timezone,
         connection=connection,
         latest_issue_at=region.workspace_latest_issue_at,
         review_url=reverse(
@@ -677,17 +711,19 @@ def plant_list_context(
             status = ""
         page_obj = Paginator(regions, 20).get_page(page)
         issue = selected.key if selected else ""
+        plants = [
+            summarize_plant(
+                region,
+                issue,
+                now=now,
+                details=details.get(region.pk, ()),
+                actions=actions.get(region.pk, ()),
+            )
+            for region in page_obj
+        ]
         return {
-            "plants": [
-                summarize_plant(
-                    region,
-                    issue,
-                    now=now,
-                    details=details.get(region.pk, ()),
-                    actions=actions.get(region.pk, ()),
-                )
-                for region in page_obj
-            ],
+            "plants": plants,
+            "shows_connection": any(plant.connection for plant in plants),
             "page_obj": page_obj,
             "q": query,
             "status": status,
@@ -856,30 +892,6 @@ def _market_production_overview(now: datetime) -> MarketProductionOverview:
     )
 
 
-def distinct_observed_plant_count(regions: QuerySet[Region]) -> int:
-    held = EpiasConnection.objects.filter(
-        Q(enabled=True) | Q(reconnect_required=True), plant__region_id=OuterRef("pk")
-    )
-    proposed = PlantCodeProposal.objects.open().filter(plant__region_id=OuterRef("pk"))
-    records = regions.order_by().values_list(
-        "latitude",
-        "longitude",
-        Subquery(held.values("eic")[:1]),
-        Subquery(proposed.values("eic")[:1]),
-    )
-    codes = set()
-    coded = set()
-    uncoded = set()
-    for lat, lon, current, proposal in records.iterator():
-        place = canonical_coordinate_decimal(lat), canonical_coordinate_decimal(lon)
-        if code := (current or proposal or "").strip().upper():
-            codes.add(code)
-            coded.add(place)
-        else:
-            uncoded.add(place)
-    return len(codes) + len(uncoded - coded)
-
-
 def overview_context() -> dict[str, Any]:
     now = timezone.now()
     regions = workspace_regions().filter(tenant__is_internal=False)
@@ -890,25 +902,8 @@ def overview_context() -> dict[str, Any]:
     )
     totals["workspaces"] = Tenant.objects.filter(is_internal=True).count()
     totals.update(_market_totals(now, internal=True))
-    health = delivery_health(now)
-    counts = dict.fromkeys(RegionStatus.values, 0)
-    counts.update(
-        {
-            row["status"]: row["count"]
-            for row in regions.values("status").annotate(count=Count("pk")).order_by()
-        }
-    )
-    counts["distinct_observed_plants"] = distinct_observed_plant_count(Region.objects.active())
-    counts["needs_attention"] = sum(
-        summarize_plant(region).connection == "Needs attention" for region in regions
-    )
-    counts["location_changes"] = RegionLocationChangeRequest.objects.filter(
-        active_region("region__"),
-        status=LocationChangeStatus.PENDING,
-        region__tenant__is_internal=False,
-    ).count()
+    health = delivery_health(now, broker=read_broker())
     return {
-        "counts": counts,
         "internal_counts": totals,
         "internal_totals": [
             (label, totals[key])
@@ -1375,31 +1370,6 @@ def _official_operations(selected: Check | None, now: datetime, query: QueryDict
     return result
 
 
-def _claimed_turns() -> list[tuple[str, int, int]]:
-    totals: dict[str, list[int]] = {}
-    for row in ServiceCursor.objects.filter(workspace_id=0).exclude(scope__startswith="reconcile:"):
-        counts = totals.setdefault(row.scope.rpartition(":")[0], [0, 0])
-        counts[0] += row.ordinary_claims
-        counts[1] += row.internal_claims
-    labels = {
-        "method": _("Forecast check"),
-        "past_day": _("Past estimates"),
-        "production_import": _("Production imports"),
-        "mail:reminders": _("Forecast email"),
-        "mail:notices": _("Workspace notifications"),
-    }
-    return [
-        (
-            f"{_('Market data')} {lane[-1]}"
-            if lane.startswith("market:t")
-            else labels.get(lane, lane),
-            counts[0],
-            counts[1],
-        )
-        for lane, counts in sorted(totals.items())
-    ]
-
-
 def _forecast_updates_panel(now: datetime) -> dict[str, Any]:
     summary = forecast_update_summary(now)
     lane_labels = {
@@ -1449,14 +1419,13 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
     )
     section = selected.scope if selected else "dispatch" if dispatch else ""
     return {
+        "records": all_records(),
         "health": health,
         "health_summary": summary,
-        "turns": _claimed_turns(),
         "internal_checks": [
             presented(key, count) for key, count in health.internal_counts.items() if count
         ],
         "health_filter": presented(issue, health.counts[issue]) if selected else dispatch,
-        "grid_summary": grid_review_summary(),
         "forecast_updates": _forecast_updates_panel(now),
         "show_collections": not section or section == "collections",
         "show_deliveries": not section or section == "deliveries",
@@ -1470,10 +1439,8 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
                 "attempted_at": state.attempted_at,
                 "succeeded_at": state.succeeded_at,
                 "last_error": state.last_error,
-                "duration_ms": state.duration_ms,
-                "published": state.published,
                 "unhealthy": not state.healthy,
-                "state_label": _("Current") if state.healthy else _("Needs attention"),
+                "state_label": _("Running") if state.healthy else _("Needs attention"),
             }
             for state in health.phases
         ],

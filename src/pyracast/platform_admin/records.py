@@ -87,6 +87,12 @@ class ReadOnlyAdmin(AdminBase):
     def get_queryset(self, request: HttpRequest) -> QuerySet[Any]:
         return super().get_queryset(request).filter(LIVE_ROWS.get(self.model, Q()))
 
+    def changelist_view(
+        self, request: HttpRequest, extra_context: dict[str, Any] | None = None
+    ) -> Any:
+        title = RECORD_LABELS[self.model]
+        return super().changelist_view(request, {"title": title, **(extra_context or {})})
+
     def lookup_allowed(self, lookup: str, value: str, request: HttpRequest) -> bool:
         field, _, _ = lookup.rpartition(LOOKUP_SEP)
         for declared in self.list_filter:
@@ -131,22 +137,58 @@ def region_filter(path: str) -> type[admin.SimpleListFilter]:
     return RegionFilter
 
 
+RECORD_LABELS: dict[type[Model], StrOrPromise] = {
+    AuditEvent: gettext_lazy("Audit trail"),
+    PlantEvent: gettext_lazy("Plant events"),
+    CollectionJob: gettext_lazy("Collection jobs"),
+    RequestAttempt: gettext_lazy("Request attempts"),
+    NotificationDelivery: gettext_lazy("Forecast email history"),
+    MethodIssue: gettext_lazy("Forecast issues"),
+    MethodIssueVersion: gettext_lazy("Forecast update versions"),
+    MethodIssueRefusal: gettext_lazy("Forecast update refusals"),
+    SiteBinding: gettext_lazy("Provider bindings"),
+    NotificationSettings: gettext_lazy("Forecast email settings"),
+    OutboundMail: gettext_lazy("Account and alarm emails"),
+    DispatcherStatus: gettext_lazy("Background work"),
+    StopDecision: gettext_lazy("Outage decisions"),
+    CalibrationRun: gettext_lazy("Calibration runs"),
+    CalibrationActivation: gettext_lazy("Calibrations in use"),
+    Plant: gettext_lazy("Plants"),
+    PlantConfiguration: gettext_lazy("Technical details"),
+    Region: gettext_lazy("Locations"),
+    RegionLocationChangeRequest: gettext_lazy("Location change requests"),
+    Tenant: gettext_lazy("Workspaces"),
+    WorkspaceAdminChange: gettext_lazy("Workspace administrator changes"),
+    WorkspaceMemberRemoval: gettext_lazy("Members removed"),
+    SupportVisit: gettext_lazy("Support visits"),
+}
+REGION_RECORDS: dict[type[Model], bool] = {
+    AuditEvent: True,
+    PlantEvent: True,
+    CollectionJob: False,
+    RequestAttempt: False,
+    NotificationDelivery: True,
+    MethodIssue: True,
+    MethodIssueVersion: True,
+    MethodIssueRefusal: True,
+    SiteBinding: False,
+}
+
+
+def _changelist_url(model: type[Model]) -> str:
+    return reverse(f"admin:{model._meta.app_label}_{model._meta.model_name}_changelist")
+
+
 def region_records(region_id: int, *, has_provider_history: bool) -> list[tuple[StrOrPromise, str]]:
     return [
-        (label, f"{reverse(f'admin:{name}_changelist')}?region={region_id}")
-        for label, name, visible in (
-            (gettext_lazy("Audit trail"), "regions_auditevent", True),
-            (gettext_lazy("Plant events"), "plants_plantevent", True),
-            (gettext_lazy("Collection jobs"), "forecasts_collectionjob", has_provider_history),
-            (gettext_lazy("Request attempts"), "forecasts_requestattempt", has_provider_history),
-            (gettext_lazy("Forecast email history"), "notifications_notificationdelivery", True),
-            (gettext_lazy("Forecast issues"), "plants_methodissue", True),
-            (gettext_lazy("Forecast update versions"), "plants_methodissueversion", True),
-            (gettext_lazy("Forecast update refusals"), "plants_methodissuerefusal", True),
-            (gettext_lazy("Provider bindings"), "connections_sitebinding", has_provider_history),
-        )
-        if visible
+        (RECORD_LABELS[model], f"{_changelist_url(model)}?region={region_id}")
+        for model, always in REGION_RECORDS.items()
+        if always or has_provider_history
     ]
+
+
+def all_records() -> list[tuple[StrOrPromise, str]]:
+    return [(label, _changelist_url(model)) for model, label in RECORD_LABELS.items()]
 
 
 class NotificationSettingsAdmin(ReadOnlyAdmin):
@@ -166,9 +208,9 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
     list_display = (
         "id",
         "plant_name",
+        "status",
         "recipients",
         "scheduled_for",
-        "status",
         "attempts",
         "gate",
         "target_date",
@@ -498,7 +540,7 @@ class RegionLocationChangeRequestAdmin(ReadOnlyAdmin):
 
 
 def _console_time(moment: datetime) -> str:
-    return formats.date_format(timezone.localtime(moment), "j M Y, H:i T")
+    return formats.date_format(timezone.localtime(moment), "j M Y, H:i")
 
 
 def _site_names(visit: SupportVisit, site_ids: list[int | None]) -> dict[int, str]:
