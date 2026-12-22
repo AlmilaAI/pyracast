@@ -695,6 +695,10 @@ test("a mark every value of the day carries is said once, and uploaded values ar
         });
     const typed = value(8, "operator");
     const uploaded = value(9, "meter");
+    const beforeMarketCode = (hour: number, source: string) =>
+        row(hour, {
+            effective: value(hour, source).effective,
+        });
     const provisional = official(10, "realtime_generation");
     const settled = official(11, "settlement_injection");
     const corrected = value(12, "operator", {
@@ -707,6 +711,11 @@ test("a mark every value of the day carries is said once, and uploaded values ar
         ),
     ).toEqual(["manual", "uploaded", "provisional", null, "corrected", null]);
     expect(sourceMark(uploaded, false)).toBeNull();
+    expect(
+        ["operator", "meter", "Substation log"].map((source) =>
+            sourceMark(beforeMarketCode(9, source), true),
+        ),
+    ).toEqual(["manual", "uploaded", "uploaded"]);
 
     expect(sharedMark([provisional, row(13)], true)).toBe("provisional");
     expect(sharedMark([typed], false)).toBe("manual");

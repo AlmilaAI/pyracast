@@ -16,7 +16,7 @@ import {
 } from "./format/number";
 import { exportStem, type ReportIdentity } from "./identity";
 import { plantMoment, plantTimestamp } from "./format/time";
-import { productionSource, qualityOf } from "./production";
+import { productionSource, qualityOf, storedSource } from "./production";
 import type { components } from "./schema";
 
 type Schemas = components["schemas"];
@@ -168,7 +168,7 @@ export function productionExport(
             [
                 "source",
                 ({ interval }) => {
-                    const stored = interval.observation?.source;
+                    const stored = storedSource(interval);
                     if (stored === undefined)
                         return word(productionSource(interval));
                     const named = SOURCE_WORDS[stored];
