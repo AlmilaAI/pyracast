@@ -248,6 +248,11 @@ class ForecastUpdateMailReason(models.TextChoices):
         "deferred_for_handoff",
         gettext_lazy("Waiting for in-flight forecast email"),
     )
+    # History only: from when a plant could have a second regular email a day.
+    COVERED_BY_REGULAR_SLOT = (
+        "covered_by_regular_slot",
+        gettext_lazy("Covered by scheduled forecast email"),
+    )
     NO_LONGER_MATERIAL = "no_longer_material", gettext_lazy("Change no longer material")
     AFTER_LAST_SAFE_DISPATCH = (
         "after_last_safe_dispatch",

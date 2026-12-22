@@ -1,15 +1,54 @@
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from django.db.models import Q
+
 from pyracast.forecasts.timing import update_start
+from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import morning_day_over
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.slots import WAITING, plant_morning_to_open
-from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.models import (
+    NotificationDelivery,
+    NotificationDeliveryError,
+    NotificationDeliveryStatus,
+    ReminderSchedule,
+)
 from pyracast.notifications.send_window import may_wait, wait_cutoff
 from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
 from pyracast.update_clock import morning_of
+
+_ENDED_UNSENT = Q(
+    status__in=(
+        NotificationDeliveryStatus.SKIPPED,
+        NotificationDeliveryStatus.CANCELLED,
+        NotificationDeliveryStatus.FAILED,
+    )
+) & ~Q(last_error=NotificationDeliveryError.RESTORED)
+
+
+def regular_deliveries(
+    schedule: ReminderSchedule, slots: list[datetime], now: datetime
+) -> dict[datetime, int]:
+    """By slot, the regular email that answers its local day whatever time it was due at: the
+    slot's own, one that went or may still go out, and on a day already over any at all."""
+    timezone = schedule.region.timezone
+    zone = ZoneInfo(timezone)
+    by_day = {slot.astimezone(zone).date(): slot for slot in slots}
+    today = local_day_bounds(now.astimezone(zone).date(), timezone)[0]
+    rows = NotificationDelivery.objects.filter(
+        Q(scheduled_for__in=slots) | ~_ENDED_UNSENT | Q(scheduled_for__lt=today),
+        schedule=schedule,
+        gate="",
+        scheduled_for__gte=local_day_bounds(min(by_day), timezone)[0],
+        scheduled_for__lt=local_day_bounds(max(by_day), timezone)[1],
+    ).values_list("scheduled_for", "pk")
+    return {
+        slot: pk
+        for scheduled_for, pk in rows
+        if (slot := by_day.get(scheduled_for.astimezone(zone).date())) is not None
+    }
 
 
 def slot_days(delivery: NotificationDelivery) -> tuple[date, date]:

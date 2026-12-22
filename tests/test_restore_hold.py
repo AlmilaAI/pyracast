@@ -560,6 +560,18 @@ def test_a_preview_lists_the_slots_an_earlier_lifts_greater_cutoff_still_suppres
     )
 
 
+def test_a_preview_leaves_out_a_day_already_answered_at_an_earlier_send_time(now: Now) -> None:
+    answered = mailing_plant()
+    delivery = delivery_at(answered.schedule, local("09:00"))
+    NotificationDelivery.objects.filter(pk=delivery.pk).update(status="sent")
+    now.at = local("10:40")
+    hold()
+
+    assert f"  {answered.system.region.pk} {local('09:30').isoformat()}" not in preview(
+        answered.operator
+    )
+
+
 def test_a_reminder_settings_save_during_the_hold_never_calls_an_archive_slot_unsent(
     now: Now,
 ) -> None:

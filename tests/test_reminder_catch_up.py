@@ -59,6 +59,7 @@ from tests.support.notifications import (
     SLOT,
     attached_sheet,
     configured,
+    confirmed_save,
     delivery_at,
     member_set,
     parsed,
@@ -681,6 +682,23 @@ def test_an_edit_that_keeps_forecast_mail_on_cancels_nothing(change: str) -> Non
     assert process_notification(delivery_id, local("10:02"))
 
 
+def test_an_edit_made_before_a_delayed_scheduler_runs_keeps_the_days_email() -> None:
+    system, _ = configured()
+    schedule = confirmed_save(
+        system.member,
+        system.tenant.pk,
+        system.region.pk,
+        language="tr",
+        enabled=True,
+        recipients=["other@example.com"],
+        now=local("09:31"),
+    )
+    (delivery_id,) = enqueue_due(local("09:40"))
+    assert process_notification(delivery_id, local("09:40"))
+    assert (stored(delivery_id).language, schedule.revision) == ("tr", 2)
+    assert only_mail().recipients() == ["other@example.com"]
+
+
 def test_mail_turned_off_before_the_marker_transmits_nothing() -> None:
     system, _ = configured()
     (delivery_id,) = enqueue_due(SLOT)
@@ -1028,6 +1046,25 @@ def test_the_release_day_ends_with_one_email(status: str, emails: int, released:
             process_notification(pk, now)
     assert len(mail.outbox) == emails
     assert NotificationDelivery.objects.count() == 1 + emails
+
+
+def test_a_slot_the_earlier_release_left_to_a_restore_is_not_sent_again() -> None:
+    _, schedule = configured()
+    earlier = delivery_at(schedule, SLOT - 30 * MINUTE)
+    NotificationDelivery.objects.filter(pk=earlier.pk).update(
+        status="skipped", last_error="restored"
+    )
+    assert enqueue_due(SLOT) == [earlier.pk]
+    assert not mail.outbox
+
+
+@pytest.mark.parametrize("status", ["failed", "skipped", "cancelled"])
+def test_a_past_day_answered_at_an_earlier_send_time_is_not_called_missed(status: str) -> None:
+    _, schedule = configured()
+    earlier = delivery_at(schedule, SLOT - 30 * MINUTE)
+    NotificationDelivery.objects.filter(pk=earlier.pk).update(status=status)
+    assert enqueue_due(local("08:00", day=1)) == [earlier.pk]
+    assert NotificationDelivery.objects.count() == 1
 
 
 def test_an_hour_without_the_mail_service_ends_in_one_email(site: Site) -> None:

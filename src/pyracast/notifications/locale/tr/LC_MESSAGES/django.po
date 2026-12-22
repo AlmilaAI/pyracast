@@ -99,6 +99,9 @@ msgctxt "forecast mail update"
 msgid "Could not update. Showing the forecast as of %(when)s."
 msgstr "Güncellenemedi. %(when)s itibarıyla tahmin gösteriliyor."
 
+msgid "Covered by scheduled forecast email"
+msgstr "Planlı tahmin e-postasıyla karşılandı"
+
 msgctxt "forecast mail subject day"
 msgid "D j M"
 msgstr "j F l"
