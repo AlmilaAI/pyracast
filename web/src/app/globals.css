@@ -636,6 +636,9 @@ details + .toolbar {
     color: var(--ink);
     text-decoration: none;
 }
+.plant-list li:last-child .plant-row {
+    border-bottom: 0;
+}
 .plant-row:hover {
     background: var(--neutral-12);
 }
@@ -1023,6 +1026,9 @@ button.capacity-row:hover {
     font-weight: 600;
 }
 .capacity-layout-sub {
+    margin-top: var(--space-2);
+}
+.capacity-layout > .button-group {
     margin-top: var(--space-2);
 }
 .capacity-layout-list {
@@ -2894,9 +2900,13 @@ details details {
     .review-grid {
         grid-template-columns: minmax(0, 1fr);
     }
+    .subnav {
+        flex-wrap: nowrap;
+    }
     .subnav button {
-        flex: 1 1 0;
+        flex: 1 1 auto;
         padding-inline: var(--space-1-25);
+        overflow-wrap: anywhere;
     }
     .inbox-filters {
         gap: var(--space-1-5);

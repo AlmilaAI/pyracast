@@ -140,10 +140,12 @@ export function SignedInDevices() {
                         return (
                             <li key={session.id} className="linked-provider">
                                 <span className="linked-provider-identity">
-                                    <strong>{device}</strong>
-                                    {session.is_current && (
-                                        <Tag>{t("thisDevice")}</Tag>
-                                    )}
+                                    <span>
+                                        <strong>{device}</strong>{" "}
+                                        {session.is_current && (
+                                            <Tag>{t("thisDevice")}</Tag>
+                                        )}
+                                    </span>
                                     <span className="muted">
                                         {t("details", {
                                             ip: session.ip,

@@ -366,8 +366,8 @@ function ParticipantForm({
         }));
     }
 
-    function refusals(): Record<string, string> {
-        const found: Record<string, string> = {};
+    function refusals() {
+        const found: AlertState["fields"] = {};
         const organization = typed.organization_id.trim();
         if (organization && !/^[1-9]\d*$/.test(organization))
             found.organization_id = t("invalidOrganizationId");
@@ -676,13 +676,15 @@ function ParticipantForm({
                             />
                         </div>
                     ) : (
-                        <button
-                            type="button"
-                            className="button secondary"
-                            onClick={() => openPeriod(NEW_PERIOD)}
-                        >
-                            {t("addPeriod")}
-                        </button>
+                        <div className="form-footer">
+                            <button
+                                type="button"
+                                className="button secondary"
+                                onClick={() => openPeriod(NEW_PERIOD)}
+                            >
+                                {t("addPeriod")}
+                            </button>
+                        </div>
                     )}
                     {receipt && <Notice>{receipt}</Notice>}
                     <div className="form-footer">
