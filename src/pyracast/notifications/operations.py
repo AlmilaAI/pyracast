@@ -430,11 +430,12 @@ def configure_reminders(
                 NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE,
                 now,
             )
+        if enabled and not stored.enabled:
+            schedule.effective_from = now
         schedule.enabled, schedule.language = enabled, language
         configured = created or submitted != stored or mode or roles != stored_roles or chosen
         if configured:
             schedule.configured_by = actor
-            schedule.effective_from = now
         if configured or rows:
             schedule.revision += 1
             schedule.save()

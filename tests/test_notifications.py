@@ -844,7 +844,7 @@ def test_queued_delivery_records_recipient_problem_found_by_the_worker(
         {"language": "tr"},
     ],
 )
-def test_single_setting_change_is_stored_with_a_new_effective_date(
+def test_a_single_setting_change_is_stored_and_skips_no_due_email(
     change: dict[str, object],
 ) -> None:
     system, _ = configured()
@@ -868,7 +868,7 @@ def test_single_setting_change_is_stored_with_a_new_effective_date(
         now=later,
     )
     stored = ReminderSchedule.objects.get(pk=schedule.pk)
-    assert stored.effective_from == later
+    assert stored.effective_from == NOW
     for field, value in change.items():
         assert (
             schedule_addresses(stored) if field == "recipients" else getattr(stored, field)

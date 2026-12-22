@@ -1078,6 +1078,7 @@ def test_idle_update_sweep_filters_expired_rows_in_sql_and_closes_past_cutoff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, facts = site
+    _configure(system, ["alerts@example.com"], enabled=False, now=NOW)
     _configure(system, ["alerts@example.com"], now=SLOT + timedelta(days=1))
     with CaptureQueriesContext(connection) as idle_queries:
         assert enqueue_due(DUE) == []
