@@ -424,11 +424,12 @@ class BaseArrayFormSet(_ArrayFormSetBase):
                 continue
             active.append((index, form))
 
-        has_share = [form.cleaned_data.get("dc_share") is not None for _, form in active]
-        has_power = [form.cleaned_data.get("array_dc_mw") is not None for _, form in active]
+        forms = [form for _, form in active]
+        has_share = [form.cleaned_data.get("dc_share") is not None for form in forms]
+        has_power = [form.cleaned_data.get("array_dc_mw") is not None for form in forms]
         if all(has_share) and not any(has_power):
             shares: list[Decimal] = []
-            for _, form in active:
+            for form in forms:
                 share = form.cleaned_data["dc_share"]
                 quantized = Decimal(share).quantize(SHARE_QUANTUM)
                 if quantized <= Decimal(0) or quantized > SHARE_ONE:
@@ -441,7 +442,7 @@ class BaseArrayFormSet(_ArrayFormSetBase):
             derived_shares = False
         elif all(has_power) and not any(has_share):
             powers: list[Decimal] = []
-            for _, form in active:
+            for form in forms:
                 power = form.cleaned_data["array_dc_mw"]
                 if power <= Decimal(0):
                     form.add_error("array_dc_mw", POSITIVE_CAPACITY)
