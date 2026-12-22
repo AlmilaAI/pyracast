@@ -2,7 +2,7 @@ from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from math import isfinite
+from math import fsum, isfinite
 
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row, covering, local_day
@@ -71,15 +71,36 @@ class CapacityInService:
         an absolute ceiling in MWp and the lowest one in force wins."""
         in_service = self.row.dc_capacity_mw
         if out := self.stations_out:
-            count = self.row.inverter_station_count
-            if count is None or max(out) > count:
-                raise ValueError(f"Stations out on {self.day} are not in the row's station count.")
+            count = self._checked_station_count()
             in_service = in_service * (count - len(out)) / count
         ceilings = [loss.panels_mw for loss in self.losses if loss.panels_mw is not None]
         dc_mw = min([in_service, *ceilings])
         if not isfinite(dc_mw) or dc_mw <= 0:
             raise CapacityInServiceError(self.day)
         return dc_mw
+
+    @property
+    def inverter_ac_mw(self) -> float | None:
+        """Inverter AC left while stations are out; None where none is out or no AC is on record.
+        A share of the export limit is no substitute: a plant can reach it with a station out."""
+        if not (out := self.stations_out):
+            return None
+        count = self._checked_station_count()
+        by_station = {
+            station.number: station.ac_capacity_mw
+            for station in self.row.stations
+            if station.ac_capacity_mw is not None
+        }
+        if len(by_station) == count:
+            return fsum(ac for number, ac in by_station.items() if number not in out)
+        whole = self.row.inverter_capacity_mw
+        return None if whole is None else whole * (count - len(out)) / count
+
+    def _checked_station_count(self) -> int:
+        count = self.row.inverter_station_count
+        if count is None or max(self.stations_out) > count:
+            raise ValueError(f"Stations out on {self.day} are not in the row's station count.")
+        return count
 
 
 @dataclass(frozen=True)

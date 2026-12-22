@@ -14,7 +14,7 @@ from pyracast.incidents.capacity_in_service import (
 )
 from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row
+from pyracast.plants.capacity import CapacityStation, Row
 
 ZONE = "Europe/Istanbul"
 FIRST = date(2026, 3, 8)
@@ -53,6 +53,34 @@ def test_overlapping_losses_combine_in_each_hour() -> None:
         panels(at(12), at(13), 80),
     ]
     assert by_hour(losses, [7, 8, 10, 12, 13, 14, 16]) == [120, 96, 84, 80, 84, 96, 120]
+
+
+def inverter_ac(row: Row, *losses: PartialOutage) -> float | None:
+    return capacity_timeline((row,), losses, ZONE).at(at(12)).capacity.inverter_ac_mw
+
+
+def test_inverter_ac_in_service_leaves_out_the_stations_named_by_any_record() -> None:
+    equal = replace(SITE, inverter_capacity_mw=110)
+    unequal = replace(
+        equal,
+        stations=tuple(
+            CapacityStation(n, ac_capacity_mw=20 if n <= 1 else 10) for n in range(1, 11)
+        ),
+    )
+    losses = [stations(at(8), at(14), 1, 7), stations(at(10), None, 7), panels(at(9), None, 60)]
+
+    assert inverter_ac(equal, *losses) == 88
+    assert inverter_ac(unequal, *losses) == 80
+    one_unknown = (replace(unequal.stations[0], ac_capacity_mw=None), *unequal.stations[1:])
+    assert inverter_ac(replace(unequal, stations=one_unknown), *losses) == 88
+
+
+def test_inverter_ac_in_service_is_unknown_without_a_station_out_or_its_ac() -> None:
+    known = replace(SITE, inverter_capacity_mw=110)
+    assert inverter_ac(known) is None
+    assert inverter_ac(known, panels(at(8), at(14), 60)) is None
+    assert inverter_ac(known, stations(at(14), None, 1)) is None
+    assert inverter_ac(SITE, stations(at(8), None, 1)) is None
 
 
 def test_changes_at_one_moment_make_one_period() -> None:
