@@ -77,7 +77,10 @@ def _read_account_state(user_id: Any, *, lock: bool) -> _AccountState | None:
         list(addresses.values_list("pk", "email", "verified", "primary")),
         list(identities.values_list("pk", "provider", "uid")),
     ]
-    user = accounts.first()
+    try:
+        user = accounts.get()
+    except User.DoesNotExist:
+        user = None
     factors = list(authenticators.values_list("pk", "type", "data"))
     if user is None:
         return None
