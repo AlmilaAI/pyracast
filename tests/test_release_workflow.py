@@ -606,6 +606,21 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
     }
 
 
+def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
+    job = workflow("time-of-day.yml")["jobs"]["python_tests"]
+    matrix = job["strategy"]["matrix"]
+    names = [candidate.get("name") for candidate in job["steps"]]
+
+    assert set(triggers("time-of-day.yml")) == {"schedule", "workflow_dispatch"}
+    assert matrix["clock"] == ["09:20", "23:50"]
+    assert matrix["part"] == list(range(1, len(matrix["part"]) + 1))
+    assert (
+        f"--shard ${{{{ matrix.part }}}}/{len(matrix['part'])} "
+        in step(job, "Run the Python tests")["run"]
+    )
+    assert names[-2:] == ["Set the clock of the runner and its database", "Run the Python tests"]
+
+
 def test_each_suite_closes_its_own_coverage() -> None:
     jobs = ci_jobs()
     assert "--combine-shards" in commands(jobs["python_coverage"])

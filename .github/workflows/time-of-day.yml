@@ -1,8 +1,6 @@
 name: Time of day
 
 on:
-  push:
-    branches: [pr/CI11]
   schedule:
     - cron: '17 1 * * 0'
   workflow_dispatch:
@@ -51,6 +49,3 @@ jobs:
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/14
           --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1620
-      - name: Show the clock after the tests
-        if: ${{ !cancelled() }}
-        run: TZ=Europe/Istanbul date
