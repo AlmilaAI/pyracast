@@ -203,8 +203,6 @@ def _apply_target(
     same = (
         row.target_call_fingerprint == item.target_call_fingerprint and row.target_issues == pairs
     )
-    if same and row.status == ForecastUpdateStatus.REFUSED and not refused:
-        return
     if not same or refused:
         if not same:
             row.due_since = target_due_since(
