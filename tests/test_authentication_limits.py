@@ -392,11 +392,11 @@ def test_a_pending_second_factor_stage_expires_after_fifteen_minutes(
     assert response.status_code == status
 
 
-def test_an_unverified_address_is_verified_before_the_second_factor_is_asked(
+def test_an_administrators_unverified_address_is_verified_before_the_second_factor_is_asked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = time.time()
-    user = User.objects.create_user(
+    user = User.objects.create_superuser(
         username="member", email="member@example.com", password=PASSWORD
     )
     EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=False)
