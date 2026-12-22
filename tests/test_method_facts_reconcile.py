@@ -8,7 +8,7 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.db import OperationalError, connection, connections
+from django.db import OperationalError, connection, connections, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from dramatiq import Actor
@@ -1545,6 +1545,26 @@ def test_polar_night_allows_a_single_complete_hour_as_altitude_evidence() -> Non
     assert operator._select_facts_source(
         rounded_point(89, 35), as_of=QUIET_NOW, mode=Mode.PAID
     ) == (row.pk, row.elevation_m)
+
+
+def test_altitude_lookup_stays_fast_when_the_planner_believes_the_weather_is_empty() -> None:
+    from pyracast.hosted_weather.points import rounded_point
+
+    midnight = QUIET_NOW.replace(hour=0)
+    seed_hosted_runs(_weather_day(midnight - offset * DAY, QUIET_NOW) for offset in range(1, 1501))
+    first = HostedRun.objects.order_by("pk").values_list("pk", flat=True)[0]
+    with transaction.atomic(), connection.cursor() as cursor:
+        for table in ("hostedrun", "hostedrunevidence", "hostedrunavailability"):
+            cursor.execute(
+                "SELECT pg_restore_relation_stats('schemaname', 'public', 'relname', %s::text,"
+                " 'relpages', 1::integer, 'reltuples', 0::real)",
+                [f"hosted_weather_{table}"],
+            )
+        cursor.execute("SET LOCAL statement_timeout = '1s'")
+        found = operator._select_facts_source(
+            rounded_point(39, 35), as_of=QUIET_NOW, mode=Mode.PAID
+        )
+    assert found == (first, 810.0)
 
 
 def test_ready_weather_alone_cannot_qualify_an_undeclared_array_direction(

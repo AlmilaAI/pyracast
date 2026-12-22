@@ -26,7 +26,7 @@ from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Site
 from pyracast.forecast_method.weather_selection import HOUR, RunSummary, daylight_starts
 from pyracast.forecasts.timing import update_start
-from pyracast.hosted_weather.models import HostedRun
+from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability
 from pyracast.hosted_weather.points import coordinate_decimal_sql, rounded_point
 from pyracast.hosted_weather.selection import (
     MAX_ELEVATION_M,
@@ -150,9 +150,7 @@ def configured_facts_mode() -> Mode | None:
         return None
 
 
-def _facts_sources(as_of: datetime, mode: Mode | None) -> QuerySet[HostedRun]:
-    if mode is None:
-        return HostedRun.objects.none()
+def _facts_sources(as_of: datetime, mode: Mode) -> QuerySet[HostedRun]:
     # Legacy metadata is allowed on replay but must pass validation for new altitudes.
     return (
         admissible_runs(mode, as_of)
@@ -181,12 +179,27 @@ def _usable_for_altitude(point: Point, run: RunSummary) -> bool:
 def _select_facts_source(
     point: Point, *, as_of: datetime, mode: Mode | None, exclude: int | None = None
 ) -> tuple[int, float] | None:
-    candidates = at_point(_facts_sources(as_of, mode), point)
-    rows = summaries(candidates.exclude(pk=exclude) if exclude is not None else candidates)
-    for row in rows.iterator(chunk_size=32):
-        if metadata_valid(
-            row.cell_latitude, row.cell_longitude, row.elevation_m
-        ) and _usable_for_altitude(point, summary(row)):
+    if mode is None:
+        return None
+    # One table a statement, then one run a statement: joined over many runs, a planner that still
+    # believes a freshly loaded table is empty compares every pair of its rows.
+    at_site = at_point(HostedRun.objects.filter(mode=mode), point)
+    if exclude is not None:
+        at_site = at_site.exclude(pk=exclude)
+    oldest_first = (
+        HostedRunAvailability.objects.filter(
+            run_id__in=list(at_site.values_list("pk", flat=True)), available_at__lte=as_of
+        )
+        .order_by("available_at", "run_id")
+        .values_list("run_id", flat=True)
+    )
+    for run_id in oldest_first:
+        row = summaries(_facts_sources(as_of, mode)).filter(pk=run_id).first()
+        if (
+            row is not None
+            and metadata_valid(row.cell_latitude, row.cell_longitude, row.elevation_m)
+            and _usable_for_altitude(point, summary(row))
+        ):
             return row.pk, row.elevation_m
     return None
 
