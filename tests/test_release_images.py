@@ -21,9 +21,9 @@ PACKAGES = {
 IMAGES = {key: f"{REPOSITORY}/{package}@sha256:{'1' * 64}" for key, package in PACKAGES.items()}
 # A release installed before the release built the broker image ran the public broker.
 FOUR_IMAGES = {key: value for key, value in IMAGES.items() if key != "RABBITMQ_IMAGE"}
-# The base of the broker every live release has built since 19 November.
+# The base of the broker every live release has built since 8 December.
 LIVE_RELEASE_BROKER = (
-    "rabbitmq:4.4.1@sha256:183272aa2ff82718cabeef343de8d9a900931ea65fda4e563fed2a6d9efde578"
+    "rabbitmq:4.4.1@sha256:081a2fa04e33290157429b45fd6ec58ac4ed4007d7851fdc33d9d18f626699d7"
 )
 RELEASE_PLATFORM = "linux/amd64"
 PUBLIC_BROKER = (
