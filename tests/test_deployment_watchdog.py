@@ -1664,6 +1664,55 @@ def test_a_healthy_report_a_maintenance_or_a_stopped_unit_starts_the_count_again
     assert len(watched.details("pyracast_delivery_unhealthy")) == 1
 
 
+RELEASES = [UPTIME + number * 15 * 60 for number in range(10)]
+
+
+def reported(watched: Host, uptime: float, output: str) -> list[object]:
+    delivery_check(watched, uptime, output)
+    return [line["checks"] for line in watched.details("pyracast_delivery_unhealthy")]
+
+
+def test_a_failure_that_outlasts_an_hour_of_releases_is_reported(watched: Host) -> None:
+    output = delivery_report(alarms={"tomorrow_missing": 1})
+    first_seen = UPTIME + 5 * 60
+    for release in RELEASES:
+        blocked_run(watched, release)
+        for uptime in (release + 5 * 60, release + 10 * 60):
+            expected = ["tomorrow_missing"] if uptime >= first_seen + 3600 else []
+            assert reported(watched, uptime, output) == expected, uptime
+
+
+def test_a_healthy_report_between_releases_ends_the_failure_they_interrupt(watched: Host) -> None:
+    output = delivery_report(alarms={"overdue_collections": 1})
+    for release in RELEASES:
+        blocked_run(watched, release)
+        assert reported(watched, release + 5 * 60, output) == []
+        healthy_run(watched, release + 10 * 60)
+    assert not watched.delivery_failures.exists()
+
+
+def test_a_failure_first_seen_in_the_hour_before_a_release_gets_its_settling_time(
+    watched: Host,
+) -> None:
+    output = delivery_report(alarms={"overdue_collections": 1})
+    delivery_check(watched, UPTIME, output)
+    blocked_run(watched, UPTIME + 300)
+
+    assert reported(watched, UPTIME + 600, output) == []
+    assert reported(watched, UPTIME + 600 + LASTING, output) == ["overdue_collections"]
+
+
+def test_marks_of_the_release_before_standing_marks_count_across_releases(watched: Host) -> None:
+    output = delivery_report(alarms={"overdue_collections": 1})
+    watched.delivery_failures.write_text(
+        json.dumps({"boot_id": "boot-a", "first_seen": {"overdue_collections": UPTIME}})
+    )
+    blocked_run(watched, UPTIME + 300)
+
+    assert reported(watched, UPTIME + 3300, output) == []
+    assert reported(watched, UPTIME + 3600, output) == ["overdue_collections"]
+
+
 def test_a_failure_seen_in_an_earlier_boot_starts_its_count_again(watched: Host) -> None:
     output = delivery_report(alarms={"overdue_collections": 1})
     delivery_check(watched, UPTIME, output)

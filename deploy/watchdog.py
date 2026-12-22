@@ -772,7 +772,7 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
     if host.RELEASE_BLOCKED.exists():
         run.step("release_blocked", check_release_blocked)
         run.step("release_block_mark", record_release_block)
-        run.step("delivery_failures", lasting_failures.forget)
+        run.step("delivery_failures", lasting_failures.restart_count)
         return {"state": "blocked"}
     run.step("backup_age", check_backup_age)
     run.step("rehearsal", check_rehearsal)
@@ -780,7 +780,7 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
     if unit != "active":
         if unit in STOPPED_UNIT_STATES:
             run.step("unit", check_stopped_unit, run)
-        run.step("delivery_failures", lasting_failures.forget)
+        run.step("delivery_failures", lasting_failures.restart_count)
         return {"state": "unit_failed", "unit_state": str(unit or "unknown")}
     compose = compose_command(release)
     heartbeat = run.step("runtime", check_runtime, run, compose)
