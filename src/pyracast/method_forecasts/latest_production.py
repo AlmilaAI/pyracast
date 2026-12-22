@@ -161,7 +161,7 @@ def _meter_hours_in_window(
         call.site.capacity.pk,
         call.meter_policy.value,
         call.measurement_selection_policy,
-        call.stood_hours,
+        call.left_out.spans,
     )
     day_cache = cache.meter_by_day.setdefault(key, {})
     span_days = (win_last - win_first).days + 1
@@ -188,7 +188,7 @@ def _meter_hours_in_window(
             policy=call.measurement_selection_policy,
         )
         grouped: defaultdict[date, set[datetime]] = defaultdict(set)
-        for row in without_hours(rows, call.stood_hours):
+        for row in without_hours(rows, call.left_out.spans):
             utc_start = row.starts_at.astimezone(UTC)
             grouped[local_day(utc_start, zone)].add(utc_start)
         fill_days = (hi_day - lo_day).days + 1

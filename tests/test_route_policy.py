@@ -115,6 +115,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": (ADMIN, None)},
     PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": (ADMIN, None)},
     PLANT + "outage-candidates/<int:candidate_id>/reject/": {"POST": (ADMIN, None)},
+    PLANT + "outage-candidates/<int:candidate_id>/take-back/": {"POST": (ADMIN, None)},
     PLANT + "outages/": {"GET": (MEMBER, None), "POST": (ADMIN, None)},
     PLANT + "outages/<int:incident_id>/": {"PUT": (ADMIN, None)},
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": (ADMIN, None)},
@@ -199,6 +200,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "outage-candidates/<int:candidate_id>/confirm/": {"POST": INVALID},
     PLANT + "outage-candidates/<int:candidate_id>/link/": {"POST": INVALID},
     PLANT + "outage-candidates/<int:candidate_id>/reject/": {"POST": INVALID},
+    PLANT + "outage-candidates/<int:candidate_id>/take-back/": {"POST": INVALID},
     PLANT + "outages/": {"GET": OK, "POST": INVALID},
     PLANT + "outages/<int:incident_id>/": {"PUT": INVALID},
     PLANT + "outages/<int:incident_id>/cancel/": {"POST": INVALID},
@@ -365,7 +367,7 @@ def test_operations_document_the_refusals_their_policy_allows() -> None:
     plant = "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/"
     candidate_reviews = {
         (f"{plant}outage-candidates/{{candidate_id}}/{action}/", "post")
-        for action in ("confirm", "link", "reject")
+        for action in ("confirm", "link", "reject", "take-back")
     }
     reminders = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/"
     plain_conflicts = {

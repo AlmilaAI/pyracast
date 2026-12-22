@@ -345,6 +345,7 @@
         },
         "microsoftHint": "Use your Outlook, Microsoft 365, work or school account.",
         "emailDivider": "or with email",
+        "providersUnread": "Other ways to sign in could not be loaded. Trying again.",
         "completeSignup": "Complete your account",
         "signupHint": "If you already have a Pyracast account, sign in and connect this one under Account → Connected accounts.",
         "connectFailed": "This account could not be connected. Try again.",

@@ -8,10 +8,12 @@ from django.db.models import QuerySet
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.background.failures import ItemsFailedError
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.forecasts.models import CollectionJob
+from pyracast.incidents.candidates import review_candidate, take_back_refusal
 from pyracast.incidents.evidence import current_incident_revision_ids, select_incidents
 from pyracast.incidents.models import IncidentRevision
 from pyracast.method_forecasts import (
@@ -42,7 +44,16 @@ from tests.support.incident_calibration import incident
 from tests.support.method_issues import capacity_of, count_stations, fake_version, recorded_access
 from tests.support.morning import Morning
 from tests.support.plant_operations import set_plant_mounting
-from tests.support.retrospective import DAY, NOW, SLOT, held_issue, held_run, retrospective_plant
+from tests.support.retrospective import (
+    DAY,
+    NOW,
+    SLOT,
+    held_inputs,
+    held_issue,
+    held_run,
+    retrospective_plant,
+)
+from tests.support.stop_questions import RUNNING, asked_stop
 
 pytestmark = pytest.mark.django_db(transaction=True)
 HOUR = timedelta(hours=1)
@@ -109,6 +120,39 @@ def test_shortened_history_refuses_an_older_estimate_once(pending: Morning) -> N
     reconcile_retrospective(NOW)
     assert RetrospectiveRequest.objects.count() == 1
     assert MethodIssue.objects.get() == old
+
+
+def test_an_answer_about_false_zeros_recomputes_the_days_after_them(pending: Morning) -> None:
+    plant = pending.plant
+    facts, capacity = pending.facts, capacity_of(plant)
+    slots = [Slot(DAY, SLOT)]
+    MethodIssue.objects.all().delete()
+    held_issue(facts)
+
+    def state() -> SlotAssessment:
+        [assessment] = classify_slots(plant, facts, capacity, slots, timezone.now())
+        return assessment
+
+    assert state().state == SlotState.CURRENT
+    later = asked_stop(plant, SLOT + STEP, SLOT + STEP + HOUR)
+    card = asked_stop(plant, SLOT - STEP, SLOT - STEP + HOUR)
+    scope = (WorkspaceMember(pending.system.member), pending.system.tenant.pk, plant.region_id)
+    for asked in (later, card):
+        assert state().state == SlotState.CURRENT
+        review_candidate(
+            *scope, plant.pk, candidate_id=asked.pk, expected_revision=1, decision=RUNNING
+        )
+    stale = state()
+    assert stale.state == SlotState.STALE
+    [issue] = MethodIssue.objects.all()
+    issue.delete()
+    asked_hours = [card.starts_at.isoformat(), card.observed_through.isoformat()]
+    held_issue(
+        facts, inputs={**held_inputs(), "false_zeros": [{"asked": asked_hours, "left_out": []}]}
+    )
+    assert state().state == SlotState.CURRENT
+    take_back_refusal(*scope, plant.pk, candidate_id=card.pk, expected_revision=2)
+    assert state().state == SlotState.STALE
 
 
 @pytest.mark.parametrize("discovery", ["claim", "sweep"])

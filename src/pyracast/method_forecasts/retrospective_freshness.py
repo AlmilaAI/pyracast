@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
 from hashlib import sha256
+from typing import Any
 
 from django.db.models import F, Q
 
@@ -13,8 +14,10 @@ from pyracast.incidents.evidence import (
     newest_incident_intervals,
 )
 from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.stop_decisions import false_zeros
 from pyracast.irradiance import local_day_bounds
 from pyracast.json_transforms import KeyTransform
+from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import history_start
 from pyracast.plants.models import (
     MethodIssue,
@@ -25,6 +28,7 @@ from pyracast.plants.models import (
 )
 
 from .assemble import canonical_json, slot_day
+from .inputs import recorded_left_out
 from .models import RetrospectiveRefusalReason, RetrospectiveUnit, UnitOutcome
 
 
@@ -77,6 +81,7 @@ class _Stored:
     has_meter_cutoff: bool
     meter_cutoff: object
     incident_ids: object
+    false_zeros: Any
 
     def reads(
         self, facts: PlantMethodFacts, capacity: PlantCapacity
@@ -97,6 +102,10 @@ class _Stored:
             return None
         return tuple(sorted(ids))
 
+    @property
+    def answered(self) -> tuple[Span, ...]:
+        return recorded_left_out({"false_zeros": self.false_zeros or []}).asked
+
 
 def _stored(plant: Plant, slots: Sequence[Slot]) -> tuple[set[Slot], dict[Slot, _Stored]]:
     requested = set(slots)
@@ -110,6 +119,7 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> tuple[set[Slot], dict[Slot, 
             has_meter_cutoff=Q(inputs__has_key="meter_known_by"),
             meter_cutoff=KeyTransform("meter_known_by", "inputs"),
             incidents=KeyTransform("incident_revision_ids", "inputs"),
+            zeros=KeyTransform("false_zeros", "inputs"),
         )
         .values_list(
             "target_date",
@@ -125,6 +135,7 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> tuple[set[Slot], dict[Slot, 
             "has_meter_cutoff",
             "meter_cutoff",
             "incidents",
+            "zeros",
         )
     )
     live_days = set()
@@ -192,6 +203,7 @@ def _classify_estimates(
         )
         invalid = {"invalid_evidence": latest}
         intervals = ()
+    answered = [zeros.asked for zeros in false_zeros(plant.pk, start, now, now)]
     results = {}
     for slot, row in stored.items():
         slot_start, _ = local_day_bounds(slot_day(slot.slot_at, zone), zone)
@@ -202,8 +214,10 @@ def _classify_estimates(
         if isinstance(previous, datetime):
             past = history[previous]
             previous = None if past is None else _overlap(past, start, end)
-        state = SlotState.CURRENT if previous == current else SlotState.STALE
-        identity = {
+        explained = tuple(asked for asked in answered if asked[0] < slot_start)
+        fresh = previous == current and row.answered == explained
+        state = SlotState.CURRENT if fresh else SlotState.STALE
+        identity: dict[str, object] = {
             "source_issue_id": row.pk,
             "facts_id": facts.pk,
             "capacity_id": capacity.pk,
@@ -211,6 +225,10 @@ def _classify_estimates(
             "configuration_id": plant.current_configuration_id,
             "incident_revision_ids": invalid or current,
         }
+        if explained:
+            identity["answered_zeros"] = [
+                [first.isoformat(), last.isoformat()] for first, last in explained
+            ]
         results[slot] = SlotAssessment(
             slot,
             SlotState.INVALID_EVIDENCE if invalid else state,

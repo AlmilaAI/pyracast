@@ -604,6 +604,12 @@ VISIT_ACTIVITY = (
         "Possible outage rejected",
         "Olas\u0131 kesinti reddedildi",
     ),
+    (
+        "POST",
+        "regions/plants/outage-candidates/take-back",
+        "Answer about a stop taken back",
+        "Duru\u015f yan\u0131t\u0131 geri al\u0131nd\u0131",
+    ),
     ("POST", "regions/plants/outages", "Outage added", "Kesinti eklendi"),
     ("PUT", "regions/plants/outages", "Outage updated", "Kesinti güncellendi"),
     ("POST", "regions/plants/outages/cancel", "Outage cancelled", "Kesinti iptal edildi"),
