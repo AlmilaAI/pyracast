@@ -1,6 +1,9 @@
 {% load i18n l10n %}
 <section class="panel" aria-labelledby="official_schedules-title">
   <h2 id="official_schedules-title">{% translate "Official schedules (KGÜP)" %}</h2>
+  {% if not can_change_market %}
+    <p class="notice notice--warning">{% translate "End the active support visit before changing shared market collection." %}</p>
+  {% endif %}
   {% for incident in official_incidents %}
     <article class="notice">
       <h3>

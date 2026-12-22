@@ -959,8 +959,9 @@ def test_a_support_visit_refuses_stop_reopen_and_check_of_an_official_unit(
     )
     visitor, visit = operator_in_visit(system.tenant)
     entries = LogEntry.objects.filter(user=visit.user).count()
-    page = visitor.get("/admin/operations/").content.decode()
+    page = visitor.get("/admin/operations/", headers={"Accept-Language": "en"}).content.decode()
     refusal = "End the active support visit before changing shared market collection."
+    assert page.count(refusal) == 1
 
     for control in controls:
         assert control not in page
