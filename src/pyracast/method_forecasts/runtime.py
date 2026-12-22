@@ -127,7 +127,7 @@ def refusal(
     capacity: PlantCapacity | None,
     facts: PlantMethodFacts,
     region: Region,
-    day: date = date.max,
+    day: date,
 ) -> MethodIssueStatus | None:
     """Why the day cannot be computed. A capacity row that begins later says nothing about it."""
     if configuration is None:
