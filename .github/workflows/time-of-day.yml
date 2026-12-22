@@ -12,14 +12,14 @@ jobs:
   python_tests:
     name: Python tests at ${{ matrix.clock }} (part ${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 39
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       # Leaves runners free for a landing.
       max-parallel: 14
       matrix:
-        # Istanbul time: just before the morning mail slot, and the last minutes of the day.
-        clock: ['09:20', '23:50']
+        # Istanbul time: the first minutes of the day, just before the morning mail slot, and its last minutes.
+        clock: ['00:20', '09:20', '23:50']
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     env:
       PGHOST: 127.0.0.1
@@ -50,4 +50,4 @@ jobs:
           PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/14
-          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --no-cov --session-timeout=1620
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --no-cov --session-timeout=1080

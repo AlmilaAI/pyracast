@@ -217,6 +217,7 @@ jobs:
       - &checkout-shipped
         name: Check out the shipped source
         id: checkout
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -360,6 +361,7 @@ jobs:
     steps:
       - *checkout-shipped
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        timeout-minutes: 3
         with: &pinned-builder
           version: v0.39.0
           cache-binary: false
@@ -471,6 +473,7 @@ jobs:
         run: |
           [[ $IMAGES_ARTIFACT =~ ^[0-9]+$ ]]
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 5
         with:
           artifact-ids: ${{ env.IMAGES_ARTIFACT }}
           path: ${{ runner.temp }}/release-images
@@ -506,7 +509,7 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 12
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     defaults:
@@ -516,6 +519,7 @@ jobs:
       - &checkout
         name: Check out the source
         id: checkout
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -531,6 +535,7 @@ jobs:
         name: Set up Node.js
         id: node
         if: &after-node-release ${{ !cancelled() && steps.node_release.outcome == 'success' }}
+        timeout-minutes: 3
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node_release.outputs.version }}
@@ -538,9 +543,11 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - id: web_dependencies
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
+        timeout-minutes: 3
         run: npm ci --ignore-scripts
       - id: chromium
         if: &after-web-dependencies ${{ !cancelled() && steps.web_dependencies.outcome == 'success' }}
+        timeout-minutes: 7
         run: bash ../.github/scripts/install_chromium.sh
       - id: build
         if: *after-web-dependencies
@@ -601,6 +608,7 @@ jobs:
         name: Set up uv
         id: uv
         if: *after-checkout
+        timeout-minutes: 3
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: 0.13.10
@@ -609,12 +617,14 @@ jobs:
       - name: Set up Node.js
         id: node
         if: *after-node-release
+        timeout-minutes: 3
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ steps.node_release.outputs.version }}
       - name: Sync locked Python dependencies
         id: sync
         if: &after-uv ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        timeout-minutes: 3
         run: uv sync --locked --no-build
       - name: Export locked Python requirements
         id: export
@@ -651,15 +661,18 @@ jobs:
         name: Sync locked Python dependencies
         id: sync
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.uv.outcome == 'success' }}
+        timeout-minutes: 3
         run: uv sync --locked --no-build
       - name: Install web dependencies
         id: web_dependencies
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.node.outcome == 'success' }}
+        timeout-minutes: 3
         run: npm --prefix web ci --ignore-scripts
       - &start-postgres
         name: Start PostgreSQL
         id: database
         if: &after-sync ${{ !cancelled() && steps.sync.outcome == 'success' }}
+        timeout-minutes: 3
         run: uv run --locked --no-sync --no-build python -m scripts.start_postgres --ephemeral --non-durable
       - name: Run source checks
         id: source_checks
@@ -736,7 +749,7 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 39
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -790,6 +803,7 @@ jobs:
       - *start-postgres
       - name: Start RabbitMQ
         id: rabbitmq
+        timeout-minutes: 3
         run: |
           image=$(python3 deploy/pinned_image.py deploy/rabbitmq/Dockerfile rabbitmq)
           RABBITMQ_DEFAULT_PASS="$(openssl rand -hex 24)"
@@ -808,13 +822,13 @@ jobs:
           exit 1
       - name: Run the Python tests
         id: tests
-        timeout-minutes: 34
+        timeout-minutes: 25
         env:
           PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
           PYRACAST_DEAD_PEER_TEST: '1'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
-          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1620
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1080
       - name: Upload the part's verified execution and coverage data
         id: evidence
         if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
@@ -853,7 +867,7 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -867,14 +881,17 @@ jobs:
       - *cached-node
       - name: Install web dependencies
         id: web_dependencies
+        timeout-minutes: 3
         run: npm ci --ignore-scripts
         working-directory: web
       - name: Install Chromium
         id: chromium
+        timeout-minutes: 7
         run: bash ../.github/scripts/install_chromium.sh
         working-directory: web
       - name: Build and run the web coverage tests
         id: build_and_test
+        timeout-minutes: 18
         run: npm run test:coverage -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
         env:
           CI_WEB_TEST_BUILD: '1'
@@ -924,7 +941,7 @@ jobs:
       (needs.merge_proof.outputs.proven != 'true' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -937,10 +954,12 @@ jobs:
       - *cached-node
       - name: Install web dependencies
         id: web_dependencies
+        timeout-minutes: 3
         run: npm ci --ignore-scripts
         working-directory: web
       - name: Install Chromium
         id: chromium
+        timeout-minutes: 7
         run: bash ../.github/scripts/install_chromium.sh
         working-directory: web
       - name: Build the web as it ships
@@ -949,6 +968,7 @@ jobs:
         working-directory: web
       - name: Run the mocked browser suite against the production web build
         id: tests
+        timeout-minutes: 14
         run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
         env:
           PLAYWRIGHT_ACCEPT_PASS_ON_RETRY: '1'
@@ -1002,11 +1022,13 @@ jobs:
         id: web_dependencies
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.node.outcome == 'success' }}
         working-directory: web
+        timeout-minutes: 3
         run: npm ci --ignore-scripts
       - name: Install Chromium
         id: chromium
         if: *after-web-dependencies
         working-directory: web
+        timeout-minutes: 7
         run: bash ../.github/scripts/install_chromium.sh
       - name: Build the app for the browser scenarios
         id: build
@@ -1062,10 +1084,11 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - *checkout
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        timeout-minutes: 3
         with:
           version: 0.13.10
           enable-cache: true
