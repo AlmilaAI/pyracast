@@ -28,4 +28,5 @@ A plant can have one open request.
   protects the estimate or calculation fails, the old result stays and the console gives the reason.
   After a final refusal, automatic work waits for the relevant records to change. A platform
   administrator can explicitly retry an eligible day.
-- Customers see the committed estimate in Automatic forecasts and comparisons. Estimates never trigger email.
+- Customers see one committed estimate per day: the present morning time's, else the newest calculated, never
+  the one closest to production. Estimates never trigger email.
