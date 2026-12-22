@@ -161,8 +161,8 @@ def _usual_peak(daily: dict[date, list[float]]) -> float:
 
 def _option(
     table: Table,
-    index: int,
     slots: list[Slot | str],
+    index: int,
     zone: ZoneInfo,
     ceilings: dict[date, float],
     explicit: bool,
@@ -485,6 +485,25 @@ def _with_production(table: Table, candidates: list[int], chosen: str | None) ->
     return replace(table, rows=rows) if rows else table
 
 
+def _rows_of_column(
+    table: Table,
+    slots: list[Slot | str],
+    index: int,
+    zone: ZoneInfo,
+    first: int,
+    last: int | None,
+    edge: str,
+) -> tuple[Table, list[Slot | str]]:
+    """The rows a column fills, read at its own step, such as hourly energy beside quarters."""
+    own = _with_production(table, [index], None)
+    if len(own.rows) == len(table.rows):
+        return table, slots
+    try:
+        return own, read_slots(own, zone, first, last, edge)
+    except FileRefused:
+        return table, slots
+
+
 def _sensor_series(
     table: Table,
     column: SensorColumn,
@@ -592,7 +611,16 @@ def analyse_file(
     options = [
         opt
         for i in indices
-        if (opt := _option(table, i, slots, tz, ceilings, bool(exported))) is not None
+        if (
+            opt := _option(
+                *_rows_of_column(table, slots, i, tz, first, last, edge),
+                i,
+                tz,
+                ceilings,
+                bool(exported),
+            )
+        )
+        is not None
     ]
     options = [
         o for o in options if o["non_empty"] or o.get("refusal_code") == "formula_column"

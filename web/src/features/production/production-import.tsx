@@ -484,7 +484,7 @@ function ReviewImport({
                         {t(column.refusal_code ?? "no_unit_fits")}
                     </p>
                 )}
-                {edge && column && (
+                {edge && column && !impossible && (
                     <fieldset disabled={locked}>
                         <legend>{t("edge")}</legend>
                         {(["start", "end"] as const).map((key) => (

@@ -113,6 +113,19 @@ def test_the_hour_may_stand_before_its_date_and_a_total_below_both() -> None:
     assert result.review["refused_by_reason"] == {"unreadable_timestamp": 1}
 
 
+@pytest.mark.parametrize("numbered", ["Gün", "Day"])
+def test_the_number_of_a_day_is_never_read_as_its_hour(numbered: str) -> None:
+    result = analyse(
+        csv_file(f"Tarih;{numbered};Saat;Üretim (kWh)", "{at:%d.%m.%Y};{at.day};{at.hour};{kwh}"),
+        column="Üretim (kWh)",
+    )
+    assert len(result.rows) == 240
+    assert stored(result) == pytest.approx(TOTAL_MWH)
+    daily = csv_file(f"Tarih;{numbered};Üretim (kWh)", "{at:%d.%m.%Y};{at.day};{kwh}")
+    with pytest.raises(FileRefused, match="no_times"):
+        analyse(daily)
+
+
 def test_a_whole_time_beside_its_hour_stays_as_it_is() -> None:
     result = analyse(csv_file("Saat;Tarih;kWh", "{at:%H:%M};{at};{kwh}"))
     assert len(result.rows) == 240
@@ -167,6 +180,49 @@ def test_a_time_column_of_formulas_is_refused_with_its_reason() -> None:
     rows = [("Tarih", "kWh"), first, *((f"=A{i}+1/24", k) for i, (_, k) in enumerate(others, 2))]
     with pytest.raises(FileRefused, match="formula_column"):
         analyse(workbook(rows), "xlsx")
+
+
+def test_an_hour_column_of_formulas_is_refused_with_its_reason() -> None:
+    rows: list[Sequence[object]] = [("Tarih", "Saat", "kWh")]
+    for i, (at, kwh) in enumerate(READINGS, 1):
+        rows.append((at.replace(hour=0), "00:00" if i == 1 else f"=B{i}+1/24", kwh))
+    with pytest.raises(FileRefused, match="formula_column"):
+        analyse(workbook(rows), "xlsx")
+
+
+def test_hourly_formulas_beside_typed_quarters_are_still_offered() -> None:
+    rows: list[Sequence[object]] = [("Tarih", "Fider 1 (kWh)", "Saatlik toplam (kWh)")]
+    for i in range(480):
+        at = datetime(2026, 6, 1) + timedelta(minutes=15 * i)
+        total = f"=SUM(B{i + 2}:B{i + 5})" if at.minute == 0 else None
+        rows.append((at, round(1000 * share(at)), total))
+    review = analyse(workbook(rows), "xlsx").review
+    assert review["questions"] == ["column"]
+    assert review["column_options"][1]["refusal_code"] == "formula_column"
+
+
+def test_hourly_energy_beside_quarter_hour_power_is_offered_at_its_own_step() -> None:
+    moments = [datetime(2026, 7, 1) + timedelta(minutes=15 * i) for i in range(288)]
+    text = "Tarih,Üretim (kWh),Aktif güç (kW)\n" + "".join(
+        f"{at},{f'{8000 * share(at):.1f}' if at.minute == 0 else ''},{8000 * share(at):.1f}\n"
+        for at in moments
+    )
+    energy, power = analyse(text).review["column_options"]
+    assert (energy["inferred_unit"], energy["unit_choices"]) == ("kWh", [])
+    assert energy["example_producing_row"]["start"] == "12:00\u201313:00"
+    assert (power["inferred_unit"], power["non_empty"]) == ("kW", 288)
+    result = analyse(text, column=energy["column"])
+    assert {row.length for row in result.rows} == {timedelta(hours=1)}
+    truth = sum(8 * share(at) for at in moments if at.minute == 0)
+    assert stored(result) == pytest.approx(truth, rel=0.001)
+
+
+def test_a_column_with_a_single_reading_is_offered_at_the_step_of_the_file() -> None:
+    readings = [f"{at},{kwh},{kwh if n == 12 else ''}" for n, (at, kwh) in enumerate(READINGS)]
+    text = "\n".join(["Tarih,Sayaç (kWh),Kontrol (kWh)", *readings])
+    _, control = analyse(text).review["column_options"]
+    assert control["non_empty"] == 1
+    assert control["example_producing_row"]["start"] == "12:00\u201313:00"
 
 
 @pytest.mark.parametrize("unit", ["kW", "kWh"])

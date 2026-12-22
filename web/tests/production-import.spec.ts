@@ -1249,6 +1249,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(column).toHaveValue("");
         await column.selectOption({ index: 2 });
         await expect(formulas).toBeVisible();
+        await expect(page.getByRole("radio")).toHaveCount(0);
         await column.selectOption({ index: 1 });
         await expect(formulas).toHaveCount(0);
         await page.getByRole("radio", { name: /12:00.*13:00/ }).check();

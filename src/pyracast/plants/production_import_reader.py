@@ -141,8 +141,8 @@ class Table:
         }
 
     def holds_formulas(self, index: int) -> bool:
-        formulas = sum(record.text(index).lstrip().startswith("=") for record in self.rows)
-        return 2 * formulas > len(self.rows)
+        written = [text for r in self.rows if (text := r.text(index).strip())]
+        return 2 * sum(text.startswith("=") for text in written) > len(written)
 
 
 def plain(text: str) -> str:

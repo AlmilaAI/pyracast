@@ -4,10 +4,16 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from itertools import permutations
+from itertools import product
 from zoneinfo import ZoneInfo
 
-from pyracast.plants.production_import_reader import HEADERS, Record, Table, plain
+from pyracast.plants.production_import_reader import (
+    HEADERS,
+    FileRefused,
+    Record,
+    Table,
+    plain,
+)
 from pyracast.plants.production_import_slots import reads_as_time
 
 TIME_HEADINGS = {
@@ -21,7 +27,8 @@ TIME_HEADINGS = {
     "zaman",
     "saat",
 }
-DAY_AND_HOUR_HEADINGS = {*TIME_HEADINGS, "day", "gun", "hour"}
+HOUR_HEADINGS = {"hour", "saat", "time", "zaman"}
+DAY_HEADINGS = {*TIME_HEADINGS, "day", "gun"} - {"saat"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,11 +48,12 @@ def time_columns(table: Table, keys: Sequence[str], zone: ZoneInfo) -> TimeColum
     if "start" in keys:
         return TimeColumns(table, keys.index("start"), keys.index("end") if "end" in keys else None)
     words = [" ".join(re.findall(r"[a-z0-9]+", key)) for key in keys]
-    named = [i for i, word in enumerate(words) if word in DAY_AND_HOUR_HEADINGS]
-    for day, hour in permutations(named, 2):
-        if joined := _with_hours_joined(table, day, hour):
+    dated = [i for i, word in enumerate(words) if word in DAY_HEADINGS]
+    clocked = [i for i, word in enumerate(words) if word in HOUR_HEADINGS]
+    for day, hour in product(dated, clocked):
+        if day != hour and (joined := _with_hours_joined(table, day, hour)):
             return TimeColumns(joined, day, hour=hour)
-    named = [i for i in named if words[i] in TIME_HEADINGS]
+    named = [i for i, word in enumerate(words) if word in TIME_HEADINGS]
     found = (i for i in named or range(len(keys)) if _holds_times(table, i, zone))
     return TimeColumns(table, next(found, named[0] if named else 0))
 
@@ -57,7 +65,7 @@ def _holds_times(table: Table, index: int, zone: ZoneInfo) -> bool:
 def _with_hours_joined(table: Table, day: int, hour: int) -> Table | None:
     """Write the hour of one column into the date of another, unless the dates have hours."""
     rows = []
-    joined = False
+    dated = joined = False
     for record in table.rows:
         written = record.text(day).strip()
         if (date := _date(written)) is None:
@@ -65,12 +73,15 @@ def _with_hours_joined(table: Table, day: int, hour: int) -> Table | None:
                 return None
             rows.append(record)
             continue
+        dated = True
         if (clock := _clock(record.text(hour).strip())) is None:
             stamp = f"{date:%Y-%m-%d} {record.text(hour)}"
         else:
             stamp = f"{date + clock:%Y-%m-%d %H:%M}"
             joined = True
         rows.append(_with_cell(record, day, stamp))
+    if dated and table.holds_formulas(hour):
+        raise FileRefused("formula_column")
     return replace(table, rows=rows) if joined else None
 
 
