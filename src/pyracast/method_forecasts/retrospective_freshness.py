@@ -5,7 +5,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from hashlib import sha256
 from itertools import accumulate
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from django.db.models import F, Max, Q
@@ -28,6 +28,7 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     Plant,
     PlantCapacity,
+    PlantConfiguration,
     PlantMethodFacts,
     ProductionObservation,
 )
@@ -187,10 +188,8 @@ class _Corrections:
 
 def _corrections(
     plant: Plant, stored: dict[Slot, _Stored], start: datetime, now: datetime
-) -> _Corrections | None:
-    configuration = plant.current_configuration
-    if configuration is None:
-        return None
+) -> _Corrections:
+    configuration = cast(PlantConfiguration, plant.current_configuration)
     zone = plant.region.timezone
     known = [moment for row in stored.values() if (moment := row.meter_known_by) is not None]
     end, _ = local_day_bounds(max(slot_day(slot.slot_at, zone) for slot in stored), zone)
@@ -284,7 +283,7 @@ def _classify_estimates(
             previous = None if past is None else _overlap(past, start, end)
         explained = tuple(asked for asked in answered if asked[0] < slot_start)
         fresh = previous == current and row.answered == explained
-        corrected_at = corrections.made_after(row, learnt_before) if corrections else None
+        corrected_at = corrections.made_after(row, learnt_before)
         state = SlotState.CURRENT if fresh and corrected_at is None else SlotState.STALE
         identity: dict[str, object] = {
             "source_issue_id": row.pk,

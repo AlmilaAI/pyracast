@@ -1,10 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from threading import Barrier
-from uuid import uuid4
 
 import pytest
-from django.conf import LazySettings
 from django.core import mail
 from django.db import OperationalError, connections
 from django.db.models import F
@@ -14,7 +12,6 @@ from psycopg.errors import LockNotAvailable
 from pyracast.accounts.authorization import Member as Operator
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError
-from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import (
@@ -39,7 +36,6 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantMethodFacts,
-    ProductionImportJob,
 )
 from pyracast.plants.performance import plant_production_comparison
 from pyracast.regions.models import Region
@@ -54,85 +50,32 @@ from tests.support.method_issues import (
     enroll,
     fake_version,
     neutral_plant,
-    recorded_access,
 )
 from tests.support.morning import DAY as STEP
 from tests.support.morning import HOUR, Morning
+from tests.support.past_days import (
+    LAST,
+    PRODUCTION_FROM,
+    QUALIFYING,
+    confirmed_upload,
+    deliver,
+    planned_days,
+    plans_nothing,
+    production_arrives,
+    upload_saved,
+    weather_arrives,
+)
+from tests.support.past_days import site as site
 from tests.support.retrospective import (
     NOW,
     TIMES,
     held_issue,
-    held_run,
-    retrospective_plant,
 )
 from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-LAST = date(2026, 12, 1)
-QUALIFYING = [LAST, LAST - STEP, LAST - 2 * STEP]
-# The sixtieth day with production is the day before the first qualifying day.
-PRODUCTION_FROM = QUALIFYING[-1] - 60 * STEP
 OLDER_MORNING = timedelta(hours=1, minutes=10)
-
-
-@pytest.fixture
-def site(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
-    system, plant, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.update(status="succeeded")
-    count_stations(plant, system.admin, NOW)
-    scenario = Morning(system, plant, facts, monkeypatch, now=NOW + STEP)
-    monkeypatch.setattr(timezone, "now", lambda: scenario.now)
-    recorded_access(monkeypatch, settings)
-    scenario.transport()
-    fake_version(monkeypatch)
-    for day in (*QUALIFYING, QUALIFYING[-1] - STEP):
-        for member in (Member.ICON_GLOBAL, Member.GFS):
-            held_run(
-                datetime.combine(day - STEP, datetime.min.time(), UTC),
-                fetched_at=NOW,
-                member=member,
-            )
-    return scenario
-
-
-def weather_arrives(site: Morning) -> None:
-    weather_feed(site.plant, entry_complete_at=NOW, recent_entry_complete_at=NOW)
-
-
-def production_arrives(site: Morning, first: date = PRODUCTION_FROM, last: date = LAST) -> None:
-    for offset in range((last - first).days):
-        site.meter_day(first + offset * STEP)
-
-
-def planned_days(site: Morning) -> list[date]:
-    reconcile(site.now)
-    request = RetrospectiveRequest.objects.get(plant=site.plant, status="open")
-    assert (request.origin, request.actor_id) == ("automatic", None)
-    return list(
-        request.units.filter(status="pending")
-        .order_by("-target_date")
-        .values_list("target_date", flat=True)
-    )
-
-
-def plans_nothing(site: Morning) -> None:
-    before = RetrospectiveRequest.objects.count()
-    for _ in range(2):
-        reconcile(site.now)
-    assert RetrospectiveRequest.objects.count() == before
-
-
-def deliver(site: Morning) -> list[tuple[date, str, str]]:
-    units = RetrospectiveUnit.objects.filter(request__plant=site.plant, status="pending")
-    ids = list(units.order_by("-target_date").values_list("pk", flat=True))
-    for unit in ids:
-        deliver_retrospective_unit(unit)
-    return list(
-        RetrospectiveUnit.objects.filter(pk__in=ids)
-        .order_by("-target_date")
-        .values_list("target_date", "outcome", "reason")
-    )
 
 
 def estimated_days(site: Morning) -> list[date]:
@@ -212,32 +155,9 @@ def test_a_short_file_plans_nothing_until_older_production_arrives(site: Morning
 def test_days_wait_until_a_confirmed_upload_is_saved(site: Morning, status: str) -> None:
     weather_arrives(site)
     production_arrives(site)
-    configuration = site.plant.current_configuration
-    assert configuration is not None
-    lease = (
-        {"lease_token": uuid4(), "lease_expires_at": site.now + HOUR} if status == "writing" else {}
-    )
-    upload = ProductionImportJob.objects.create(
-        plant=site.plant,
-        configuration=configuration,
-        actor=site.system.member,
-        measurement_basis=configuration.measurement_basis,
-        code_run=configuration.code_run,
-        capacity_revision=capacity_of(site.plant).revision,
-        file_name="meter.csv",
-        file_sha256="f" * 64,
-        file_size=10,
-        file_format="csv",
-        status=status,
-        cutoff_at=site.now,
-        available_at=site.now + HOUR,
-        expires_at=site.now + STEP,
-        **lease,
-    )
+    upload = confirmed_upload(site, status)
     plans_nothing(site)
-    ProductionImportJob.objects.filter(pk=upload.pk).update(
-        status="succeeded", finished_at=site.now, lease_token=None, lease_expires_at=None
-    )
+    upload_saved(site, upload)
     assert planned_days(site) == QUALIFYING
 
 

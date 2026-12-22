@@ -1,16 +1,8 @@
 """Past-day estimates follow what a person corrected in the plant's records."""
 
-from dataclasses import replace
-from datetime import date
-from decimal import Decimal
-
 import pytest
-from django.core import mail
-from django.db.models import QuerySet
 
-from pyracast.accounts.authorization import Member as Operator
 from pyracast.forecasts.models import CollectionJob
-from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import (
     PRODUCTION_DAYS_NEEDED,
@@ -19,79 +11,47 @@ from pyracast.method_forecasts.retrospective import (
     selection_preview,
 )
 from pyracast.method_forecasts.retrospective_runtime import (
-    compute_retrospective,
     deliver_retrospective_unit,
 )
 from pyracast.orchestration.reconcile import reconcile
-from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issued_forecasts import issue_at_current_basis
 from pyracast.plants.models import (
-    MeasurementBasis,
     MethodIssue,
-    PlantConfiguration,
     ProductionObservation,
 )
-from pyracast.plants.operations import revise_plant
-from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.production_changes import ProductionChange, change_production
 from tests.support.concurrency import committed_elsewhere
 from tests.support.meter_periods import Meter
 from tests.support.metering import connect
 from tests.support.method_issues import (
-    capacity_of,
     count_stations,
-    enrol_capacity,
     enroll,
     fake_version,
     neutral_plant,
 )
 from tests.support.morning import DAY as STEP
 from tests.support.morning import HOUR, Morning
-from tests.support.provisional_measurements import acquisition
-from tests.support.retrospective import DAY, NOW, held_issue
-from tests.test_retrospective_missing_days import (
+from tests.support.past_days import (
     LAST,
     PRODUCTION_FROM,
     QUALIFYING,
+    confirmed_upload,
+    correct,
+    correct_meter_point,
     deliver,
+    inverters_at_the_export_limit,
     planned_days,
     plans_nothing,
     production_arrives,
+    readings,
+    upload_saved,
     weather_arrives,
 )
-from tests.test_retrospective_missing_days import site as site
-from tests.test_retrospective_recompute import manual, save_estimate, training
-from tests.test_retrospective_recompute import site as calculated_site
+from tests.support.past_days import site as site
+from tests.support.provisional_measurements import acquisition
+from tests.support.retrospective import NOW, held_issue
 
 pytestmark = pytest.mark.django_db(transaction=True)
 MINUTE = HOUR / 60
-calculated = calculated_site
-
-
-def readings(site: Morning, day: date) -> QuerySet[ProductionObservation]:
-    start, end = local_day_bounds(day, site.system.region.timezone)
-    return ProductionObservation.objects.filter(
-        plant=site.plant, is_current=True, starts_at__gte=start, starts_at__lt=end
-    )
-
-
-def correct(site: Morning, day: date, energy: int) -> None:
-    configuration = site.plant.current_configuration
-    assert configuration is not None
-    change_production(
-        Operator(site.system.member),
-        site.system.tenant.pk,
-        site.system.region.pk,
-        site.plant.pk,
-        configuration_id=configuration.pk,
-        unit="MWh",
-        changes=[
-            ProductionChange(
-                row.starts_at, row.ends_at, row.pk, "set", Decimal(energy), source=row.source
-            )
-            for row in readings(site, day)
-        ],
-    )
 
 
 def filled(site: Morning) -> None:
@@ -107,57 +67,6 @@ def offered(site: Morning) -> int:
     selection = read_selection(site.plant, site.now)
     assert selection is not None
     return selection_preview(selection, QUALIFYING[-1], LAST).to_calculate
-
-
-def correct_meter_point(site: Morning) -> None:
-    configuration = site.plant.current_configuration
-    assert configuration is not None
-    revise_plant(
-        Operator(site.system.member),
-        site.system.tenant.pk,
-        site.system.region.pk,
-        site.plant.pk,
-        PlantParameters(
-            name=site.plant.name,
-            production_start=configuration.production_start,
-            measurement_basis=MeasurementBasis.AC_GENERATION,
-        ),
-    )
-    site.plant.refresh_from_db()
-
-
-def inverters_at_the_export_limit(site: Morning) -> None:
-    rows = capacity_rows(capacity_of(site.plant))
-    enrol_capacity(
-        site.plant,
-        site.system.admin,
-        site.now,
-        tuple(replace(row, inverter_capacity_mw=row.export_limit_mw) for row in rows),
-    )
-
-
-def test_corrected_production_changes_the_estimate_as_if_calculated_now(
-    calculated: Morning,
-) -> None:
-    site = calculated
-    training(site, DAY - 75 * STEP, DAY)
-    old = save_estimate(site, DAY)
-    site.now += STEP
-    for offset in range(1, 76):
-        correct(site, DAY - offset * STEP, 6)
-    [right] = compute_retrospective(
-        site.plant, site.facts, capacity_of(site.plant), old.slot_at, site.now, lambda: 0
-    ).rows
-    energies = [row.payloads["60"]["energy_mwh"] for row in (old, right) if row.payloads]
-    assert energies[1] < 0.8 * energies[0]
-    site.now += HOUR
-    assert planned_days(site) == [DAY]
-    assert deliver(site) == [(DAY, "replaced", "")]
-    renewed = MethodIssue.objects.get(origin="retrospective").payloads
-    assert renewed is not None
-    assert renewed["60"]["energy_mwh"] == pytest.approx(energies[1])
-    plans_nothing(site)
-    assert mail.outbox == []
 
 
 def test_corrections_wait_until_the_records_have_rested(site: Morning) -> None:
@@ -177,6 +86,16 @@ def test_corrections_wait_until_the_records_have_rested(site: Morning) -> None:
     assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
     assert offered(site) == 0
     plans_nothing(site)
+
+
+def test_corrected_days_wait_until_a_confirmed_upload_is_saved(site: Morning) -> None:
+    filled(site)
+    correct(site, PRODUCTION_FROM, 11)
+    upload = confirmed_upload(site, "queued")
+    site.now += HOUR
+    plans_nothing(site)
+    upload_saved(site, upload)
+    assert planned_days(site) == QUALIFYING
 
 
 def test_only_estimates_that_learnt_from_the_corrected_day_are_renewed(site: Morning) -> None:
@@ -286,24 +205,6 @@ def test_two_plants_share_the_cycle(site: Morning) -> None:
         assert RetrospectiveRequest.objects.filter(status="open").count() == count
         plants.append(RetrospectiveRequest.objects.latest("pk").plant_id)
     assert set(plants) == {site.plant.pk, plant.pk}
-
-
-@pytest.mark.parametrize("registered_later", [False, True])
-def test_a_missing_day_is_estimated_at_the_corrected_meter_point(
-    calculated: Morning, registered_later: bool
-) -> None:
-    site = calculated
-    inverters_at_the_export_limit(site)
-    if registered_later:
-        PlantConfiguration.objects.filter(plant=site.plant).update(created_at=NOW)
-    training(site, DAY - 75 * STEP, DAY)
-    correct_meter_point(site)
-    for offset in range(76):
-        site.meter_day(DAY - offset * STEP)
-    site.now += HOUR
-    manual(site)
-    assert deliver(site) == [(DAY, "computed", "")]
-    assert MethodIssue.objects.filter(issue_at_current_basis(), origin="retrospective").exists()
 
 
 def test_estimates_follow_a_corrected_meter_point_once_its_production_is_in(

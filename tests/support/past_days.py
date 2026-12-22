@@ -1,0 +1,183 @@
+"""A plant with three qualifying past days, and what a person corrects in its records."""
+
+from dataclasses import replace
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from django.conf import LazySettings
+from django.db.models import QuerySet
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member as Operator
+from pyracast.forecast_method.contract import Member
+from pyracast.forecasts.models import CollectionJob
+from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
+from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.orchestration.reconcile import reconcile
+from pyracast.plants.capacity import capacity_rows
+from pyracast.plants.models import MeasurementBasis, ProductionImportJob, ProductionObservation
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.production_changes import ProductionChange, change_production
+from tests.support.method_issues import (
+    capacity_of,
+    count_stations,
+    enrol_capacity,
+    fake_version,
+    recorded_access,
+)
+from tests.support.morning import DAY as STEP
+from tests.support.morning import HOUR, Morning
+from tests.support.retrospective import NOW, held_run, retrospective_plant
+from tests.support.weather_loads import weather_feed
+
+LAST = date(2026, 12, 1)
+QUALIFYING = [LAST, LAST - STEP, LAST - 2 * STEP]
+# The sixtieth day with production is the day before the first qualifying day.
+PRODUCTION_FROM = QUALIFYING[-1] - 60 * STEP
+
+
+@pytest.fixture
+def site(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
+    system, plant, facts = retrospective_plant(monkeypatch)
+    CollectionJob.objects.update(status="succeeded")
+    count_stations(plant, system.admin, NOW)
+    scenario = Morning(system, plant, facts, monkeypatch, now=NOW + STEP)
+    monkeypatch.setattr(timezone, "now", lambda: scenario.now)
+    recorded_access(monkeypatch, settings)
+    scenario.transport()
+    fake_version(monkeypatch)
+    for day in (*QUALIFYING, QUALIFYING[-1] - STEP):
+        for member in (Member.ICON_GLOBAL, Member.GFS):
+            held_run(
+                datetime.combine(day - STEP, datetime.min.time(), UTC),
+                fetched_at=NOW,
+                member=member,
+            )
+    return scenario
+
+
+def weather_arrives(site: Morning) -> None:
+    weather_feed(site.plant, entry_complete_at=NOW, recent_entry_complete_at=NOW)
+
+
+def production_arrives(site: Morning, first: date = PRODUCTION_FROM, last: date = LAST) -> None:
+    for offset in range((last - first).days):
+        site.meter_day(first + offset * STEP)
+
+
+def planned_days(site: Morning) -> list[date]:
+    reconcile(site.now)
+    request = RetrospectiveRequest.objects.get(plant=site.plant, status="open")
+    assert (request.origin, request.actor_id) == ("automatic", None)
+    return list(
+        request.units.filter(status="pending")
+        .order_by("-target_date")
+        .values_list("target_date", flat=True)
+    )
+
+
+def plans_nothing(site: Morning) -> None:
+    before = RetrospectiveRequest.objects.count()
+    for _ in range(2):
+        reconcile(site.now)
+    assert RetrospectiveRequest.objects.count() == before
+
+
+def deliver(site: Morning) -> list[tuple[date, str, str]]:
+    units = RetrospectiveUnit.objects.filter(request__plant=site.plant, status="pending")
+    ids = list(units.order_by("-target_date").values_list("pk", flat=True))
+    for unit in ids:
+        deliver_retrospective_unit(unit)
+    return list(
+        RetrospectiveUnit.objects.filter(pk__in=ids)
+        .order_by("-target_date")
+        .values_list("target_date", "outcome", "reason")
+    )
+
+
+def confirmed_upload(site: Morning, status: str) -> ProductionImportJob:
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    lease = (
+        {"lease_token": uuid4(), "lease_expires_at": site.now + HOUR} if status == "writing" else {}
+    )
+    return ProductionImportJob.objects.create(
+        plant=site.plant,
+        configuration=configuration,
+        actor=site.system.member,
+        measurement_basis=configuration.measurement_basis,
+        code_run=configuration.code_run,
+        capacity_revision=capacity_of(site.plant).revision,
+        file_name="meter.csv",
+        file_sha256="f" * 64,
+        file_size=10,
+        file_format="csv",
+        status=status,
+        cutoff_at=site.now,
+        available_at=site.now + HOUR,
+        expires_at=site.now + STEP,
+        **lease,
+    )
+
+
+def upload_saved(site: Morning, upload: ProductionImportJob) -> None:
+    ProductionImportJob.objects.filter(pk=upload.pk).update(
+        status="succeeded", finished_at=site.now, lease_token=None, lease_expires_at=None
+    )
+
+
+def readings(site: Morning, day: date) -> QuerySet[ProductionObservation]:
+    start, end = local_day_bounds(day, site.system.region.timezone)
+    return ProductionObservation.objects.filter(
+        plant=site.plant, is_current=True, starts_at__gte=start, starts_at__lt=end
+    )
+
+
+def correct(site: Morning, day: date, energy: int) -> None:
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    change_production(
+        Operator(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        configuration_id=configuration.pk,
+        unit="MWh",
+        changes=[
+            ProductionChange(
+                row.starts_at, row.ends_at, row.pk, "set", Decimal(energy), source=row.source
+            )
+            for row in readings(site, day)
+        ],
+    )
+
+
+def correct_meter_point(site: Morning) -> None:
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    revise_plant(
+        Operator(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        PlantParameters(
+            name=site.plant.name,
+            production_start=configuration.production_start,
+            measurement_basis=MeasurementBasis.AC_GENERATION,
+        ),
+    )
+    site.plant.refresh_from_db()
+
+
+def inverters_at_the_export_limit(site: Morning) -> None:
+    rows = capacity_rows(capacity_of(site.plant))
+    enrol_capacity(
+        site.plant,
+        site.system.admin,
+        site.now,
+        tuple(replace(row, inverter_capacity_mw=row.export_limit_mw) for row in rows),
+    )
