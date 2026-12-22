@@ -68,7 +68,7 @@ from pyracast.platform_admin.health import summarize_health
 from pyracast.regions.models import Region
 from pyracast.trash import purge_expired
 from tests.support.domain import NOW, System
-from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.epias import PASSWORD, TICKET, USERNAME, Answer, hours_of, meter_rows, pages
 from tests.support.metering import (
     NEXT_NIGHT,
     connect,
@@ -96,57 +96,13 @@ NIGHT_2 = NEXT_NIGHT + timedelta(days=1)
 NIGHT_3 = NEXT_NIGHT + timedelta(days=2)
 FIRST_REQUEST = MIDNIGHT + timedelta(minutes=5)
 LAG = timedelta(minutes=5)
-Answer = Callable[[httpx.Request], httpx.Response]
 SECOND_UNIT = OfficialScheduleUnitInput(31, 842, "40W000000000842X")
-
-
-def hours_of(day: date, *, minute: int = 0) -> list[datetime]:
-    start = datetime.combine(day, datetime.min.time(), TIMEZONE)
-    return [start + timedelta(hours=hour, minutes=minute) for hour in range(24)]
-
-
-def meter_rows(
-    day: date,
-    *,
-    settlement: bool = False,
-    end_day: date | None = None,
-    minute: int = 0,
-    **changes: object,
-) -> list[dict[str, object]]:
-    stamps = [
-        stamp
-        for offset in range(((end_day or day) - day).days + 1)
-        for stamp in hours_of(day + timedelta(days=offset), minute=minute)
-    ]
-    return [
-        {
-            "date": stamp.isoformat(),
-            "hour": stamp.hour if settlement else f"{stamp.hour:02}:00",
-            "total": 1.5,
-            **changes,
-        }
-        for stamp in stamps
-    ]
 
 
 def energy_renamed(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     return [
         {("toplam" if key == "total" else key): value for key, value in row.items()} for row in rows
     ]
-
-
-def pages(rows: list[dict[str, object]], *, total_key: str = "total") -> Answer:
-    def answer(request: httpx.Request) -> httpx.Response:
-        number = json.loads(request.content)["page"]["number"]
-        return httpx.Response(
-            200,
-            json={
-                "items": rows[(number - 1) * 100 : number * 100],
-                "page": {"number": number, "size": 100, total_key: len(rows)},
-            },
-        )
-
-    return answer
 
 
 class Market:

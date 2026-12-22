@@ -11,9 +11,8 @@ from pyracast.metering import client as market_client
 from pyracast.metering.models import EpiasCollectionJob, MeterRequirement
 from pyracast.metering.requirements import schedule_night
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
-from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.epias import PASSWORD, TICKET, USERNAME, meter_rows, pages
 from tests.support.metering import NEXT_NIGHT, connected, run_admitted_epias_job
-from tests.test_market_response_changes import meter_rows, pages
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
