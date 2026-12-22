@@ -48,6 +48,7 @@ from pyracast.orchestration.delivery_health import (
 )
 from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants import measurements
+from pyracast.plants.approval import decide_review, resubmit_region
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.measurements import select_measurements
 from pyracast.plants.models import (
@@ -63,7 +64,14 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.platform_admin.read_models import plant_list_context
-from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.models import (
+    AuditAction,
+    AuditEvent,
+    Region,
+    RegionLocationChangeRequest,
+    RegionStatus,
+)
+from pyracast.regions.operations import reject_location_change, request_location_change
 from tests.support.budgets import captured_statements
 from tests.support.delivery_health import AnsweringBroker, dispatched, recent_forecast
 from tests.support.domain import NOW, System, declared_start
@@ -244,7 +252,39 @@ def plant_code_unresolved(system: System, plant: Plant) -> Callable[[], None]:
     return match
 
 
+def plant_review(system: System, plant: Plant) -> Callable[[], None]:
+    regions = Region.objects.filter(pk=plant.region_id)
+    regions.update(status=RegionStatus.PENDING)
+
+    def approve() -> None:
+        regions.update(status=RegionStatus.APPROVED)
+
+    return approve
+
+
+def location_change_review(system: System, plant: Plant) -> Callable[[], None]:
+    change = request_location_change(
+        Member(system.member),
+        plant.region_id,
+        system.tenant.pk,
+        expected_revision=plant.region.revision,
+        latitude=41,
+        longitude=30,
+    )
+
+    def reject() -> None:
+        reject_location_change(system.admin, change.pk, expected_revision=change.base_revision)
+
+    return reject
+
+
 SCENARIOS: dict[str, tuple[Scenario, str, Callable[[int], str]]] = {
+    "plant_review": (plant_review, "Review the plant", plant_page),
+    "location_change_review": (
+        location_change_review,
+        "Review the location change",
+        lambda region: plant_page(region, "location-title"),
+    ),
     "plan_link_review": (
         plan_link_review,
         "Review the plant and units",
@@ -338,7 +378,7 @@ def test_a_plan_link_that_needs_nobody_raises_no_step(
         discovery(mapping.connection_revision, OfficialScheduleDiscoveryError.UNMATCHED)
         manual_mapping(system, linked)
 
-    assert check(KEY).scope == "plants"
+    assert check(KEY).scope == "sites"
     assert waiting_count() == 0
 
 
@@ -415,9 +455,10 @@ def discovery_waiting_for_access(system: System, plant: Plant) -> None:
     )
 
 
-def pending_region(system: System, plant: Plant) -> None:
-    Region.objects.filter(pk=plant.region_id).update(status=RegionStatus.PENDING)
-    plant_code_unresolved(system, plant)
+def site_without_plant(system: System, plant: Plant) -> None:
+    Region.objects.create(
+        tenant=system.tenant, name="Unfinished", latitude=39, longitude=32, timezone="UTC"
+    )
 
 
 def automatic_calibration(system: System, plant: Plant) -> None:
@@ -435,7 +476,7 @@ def automatic_calibration(system: System, plant: Plant) -> None:
         missed_plan_day,
         manual_hold,
         discovery_waiting_for_access,
-        pending_region,
+        site_without_plant,
         automatic_calibration,
     ],
 )
@@ -445,6 +486,44 @@ def test_states_outside_the_class_raise_no_step(
     state(*plant)
 
     assert waiting_count() == 0
+
+
+def test_a_plant_in_review_waits_only_for_its_review(plant: tuple[System, Plant]) -> None:
+    system, waiting = plant
+    plant_review(system, waiting)
+    plant_code_unresolved(system, waiting)
+
+    assert waiting_steps(NOW) == {waiting.region_id: (WaitingStep.PLANT_REVIEW,)}
+
+
+def test_approvals_are_listed_with_the_time_they_were_sent(
+    plant: tuple[System, Plant],
+) -> None:
+    system, waiting = plant
+
+    def since() -> list[datetime | None]:
+        (summary,) = plant_list_context("", "", "1", KEY)["plants"]
+        return [action.since for action in summary.issue_actions]
+
+    location_change_review(system, waiting)
+    change = RegionLocationChangeRequest.objects.get()
+    assert since() == [change.created_at]
+    reject_location_change(system.admin, change.pk, expected_revision=change.base_revision)
+
+    regions = Region.objects.filter(pk=waiting.region_id)
+    regions.update(status=RegionStatus.PENDING)
+    assert since() == [regions.get().created_at]
+
+    decide_review(system.admin, waiting.region_id, "reject", reason="Wrong panel power")
+    assert waiting_count() == 0
+    resubmit_region(
+        Member(system.member),
+        system.tenant.pk,
+        waiting.region_id,
+        expected_revision=regions.get().revision,
+    )
+    resubmitted = AuditEvent.objects.get(action=AuditAction.REGION_RESUBMITTED).created_at
+    assert since() == [resubmitted]
 
 
 def test_a_stopped_weather_history_keeps_its_own_alarm_and_raises_no_step(

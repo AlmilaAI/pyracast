@@ -42,8 +42,8 @@
 
 ## File imports
 
-- Workspace admins upload one CSV or `.xlsx` per plant; support reviews and downloads refused rows
-  during a visit, or uploads when editing is granted.
+- Workspace admins upload one CSV or `.xlsx` per plant; support only reviews it during a visit
+  unless editing is granted.
 - Times are plant-local (offsets distinguish repeated hours); midnight-ending intervals belong to the
   prior day. Semicolon CSV and Excel text accept commas and unambiguous points (`0.250`), refusing
   `12.345`. Energy or mean power converts to `numeric(15,6)` MWh.
@@ -54,26 +54,26 @@
   solar days shifted by ≥1 hour. For panels, night readings and daytime negatives within 0.5% of ceiling
   become zero.
 - `reading_checks.py` marks readings above 110% of the ceiling, lone spikes and frozen daylight values
-  invalid; the review names each kind with its days, and days without production, which stay valid. A
-  value held below 0.5% of AC capacity is a standing plant unless it spans a night (stopped logger).
+  invalid; the review names their days, and valid days without production. A value held below 0.5% of
+  AC capacity is a standing plant unless it spans a night.
   `check_stored_readings` counts earlier uploads; `--apply` marks them.
 - Confirmation names the review version. Each day group rechecks configuration, code run, capacity,
   readings and hidden protected rows under the coverage rule; mismatches stop (`revisions_changed`).
-  Progress survives requeues; stopping keeps saved days.
+  Requeues and stopping keep saved days.
 - One `ProductionImport` links revisions; equal values keep source; repeated files replay by digest.
-  Length changes must fully cover displaced entries, pre-meter and provider readings; absent
-  intervals stay gaps.
-- Production has one interval length (15, 30 or 60 minutes); incomplete hours contribute nothing to
-  totals. Forecasts use complete valid UTC hours (`complete_utc_hours_v3`).
-- Light and panel temperature columns are kept at their own step (`sensor_readings.py`); values, not
-  headings, decide W or kW. Suspect readings are marked; later files replace what they
-  measure. An older file uploaded again adds only these.
+  Length changes must fully cover displaced entries, pre-meter and provider readings.
+- Each day keeps its own step of 15, 30 or 60 minutes (`production_import_slots.py`). Steps mix within
+  a day only where rows name their end; otherwise the file is refused, naming the day. Incomplete
+  hours add nothing to totals; forecasts use complete valid UTC hours (`complete_utc_hours_v3`).
+- Light and panel temperature columns keep their own steps (`sensor_readings.py`); values, not
+  headings, decide W or kW. Suspect readings are marked; later files replace what they measure. An
+  older file uploaded again adds only these.
 
 ## Download
 
 - The browser writes value `.xlsx` files (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
   Production cells keep storage scale (3 kWh or 6 MWh decimals, half away from zero) and show
-  `hourly_decimals`; files with one interval length upload back unchanged. Gaps are skipped.
+  `hourly_decimals`; files upload back unchanged. Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset.
 - Omit provenance, internal ids and Solcast data.
-- The server writes the refused-rows `.xlsx` with translated reasons.
+- The server writes the refused-rows `.xlsx` with row numbers and translated reasons.

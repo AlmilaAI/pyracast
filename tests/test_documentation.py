@@ -415,12 +415,6 @@ POINTERS = (
         MAINTENANCE,
     ),
     Pointer(
-        "deploy/install-release.sh",
-        "the major-upgrade recovery procedure",
-        "docs/DEPLOYMENT.md",
-        "Major-upgrade recovery",
-    ),
-    Pointer(
         "scripts/evaluate_tracker_geometry.py",
         'docs/IRRADIANCE.md, "Tracking geometry transfer"',
         "docs/IRRADIANCE.md",

@@ -42,6 +42,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /deploy/__init__.py
+            /deploy/isolated_git.py
             /deploy/release_authorization.py
             /scripts/__init__.py
             /scripts/sonar_main.py

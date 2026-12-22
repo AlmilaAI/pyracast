@@ -2,6 +2,7 @@ import dataclasses
 import hashlib
 import importlib
 import json
+import os
 import runpy
 import subprocess
 import sys
@@ -12,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from deploy import backup, operations_log, postgres_upgrade, release_record, reset_database
+from deploy import backup, operations_log, release_record, release_recovery, reset_database
 from deploy import host as host_files
 from deploy.reset_database import Host
 from tests.support.reset_host import (
@@ -44,7 +45,6 @@ REVISION = "b" * 40
 ARCHIVE = "postgres/2026/12/08/20261208T100000Z-prerelease-0123456789abcdef.dump"
 PRERESET_ARCHIVE = "postgres/2026/12/08/20261208T090000Z-prereset-0123456789abcdef.dump"
 OLDER_RELEASE = "c" * 40 + "-fedcba987654"
-CHECKPOINT = ".pyracast-pg19-writes"
 IS_ACTIVE = ["systemctl", "is-active", "--quiet", "pyracast.service"]
 
 
@@ -123,10 +123,6 @@ class Recovery:
         self.host.state.mkdir(parents=True, exist_ok=True)
         self.host.session.write_text(json.dumps(values | changes))
 
-    def checkpoint(self, text: str) -> None:
-        self.commands.postgres_data.mkdir(exist_ok=True)
-        (self.commands.postgres_data / CHECKPOINT).write_text(text)
-
     def blocked(self) -> list[dict[str, object]]:
         return [details for event, _, details in self.events if event == "pyracast_release_blocked"]
 
@@ -154,7 +150,7 @@ def recovery(
     (host.environment / "runtime.env").unlink()
     recovery = Recovery(host, commands, boot_id)
     monkeypatch.setattr(operations_log, "report", recovery.report)
-    monkeypatch.setattr(postgres_upgrade, "sync_directory", recovery.synced.append)
+    monkeypatch.setattr(backup, "sync_directory", recovery.synced.append)
     return recovery
 
 
@@ -326,14 +322,6 @@ def replaced_session_after_promotion(recovery: Recovery) -> None:
     recovery.session(release=OLDER_RELEASE)
 
 
-def upgrade_preparing(recovery: Recovery) -> None:
-    recovery.checkpoint(f"preparing {recovery.marker_hash()}\n")
-
-
-def upgrade_accepted(recovery: Recovery) -> None:
-    recovery.checkpoint(f"accepted {recovery.marker_hash()}\n")
-
-
 def broker_on_another_image(recovery: Recovery) -> None:
     recovery.commands.broker_containers = [BrokerContainer(CANDIDATE_BROKER)]
 
@@ -433,8 +421,6 @@ def marker_with_a_start_that_is_not_text(recovery: Recovery) -> None:
     [
         ("migration_may_have_started", 2.0, replaced_session),
         ("migration_may_have_started", 2.0, replaced_session_after_promotion),
-        ("postgres_upgrade", 2.0, upgrade_preparing),
-        ("postgres_upgrade", 2.0, upgrade_accepted),
         ("support_changed", 2.0, broker_on_another_image),
         ("support_changed", 2.0, broker_missing),
         ("support_changed", 2.0, broker_opened_by_the_candidate),
@@ -481,23 +467,16 @@ def test_every_state_the_host_must_not_fix_stays_untouched_and_alarms_at_once(
     ) in capsys.readouterr().err
 
 
-def checkpoint_of_an_earlier_block(recovery: Recovery) -> None:
-    recovery.checkpoint(f"accepted {sha256(b'an earlier block')}\n")
-
-
 def broker_record_of_an_earlier_block(recovery: Recovery) -> None:
     recovery.broker_record.write_text(
         json.dumps({"marker": sha256(b"an earlier block"), "images": [CANDIDATE_BROKER]})
     )
 
 
-@pytest.mark.parametrize(
-    "arrange", [checkpoint_of_an_earlier_block, broker_record_of_an_earlier_block]
-)
-def test_records_of_an_earlier_maintenance_do_not_block_the_recovery(
-    recovery: Recovery, arrange: Callable[[Recovery], None]
+def test_the_broker_record_of_an_earlier_maintenance_does_not_block_the_recovery(
+    recovery: Recovery,
 ) -> None:
-    arrange(recovery)
+    broker_record_of_an_earlier_block(recovery)
 
     assert recovery.run() == 0
 
@@ -1828,3 +1807,21 @@ def test_a_maintenance_whose_unit_start_cannot_be_recorded_keeps_its_marker(
     assert recovery.host.marker.exists()
     assert recovery.commands.calls == []
     assert "No space left on device" in capsys.readouterr().err
+
+
+def test_a_recovery_record_is_flushed_with_its_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    flushed: list[Path] = []
+    fsync = os.fsync
+
+    def flush(descriptor: int) -> None:
+        flushed.append(Path(os.readlink(f"/proc/self/fd/{descriptor}")))
+        fsync(descriptor)
+
+    monkeypatch.setattr(os, "fsync", flush)
+
+    release_recovery.write_record(tmp_path / "record.json", {"phase": "done"})
+
+    assert flushed[-1] == tmp_path
+    assert json.loads((tmp_path / "record.json").read_text()) == {"phase": "done"}

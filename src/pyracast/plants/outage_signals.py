@@ -362,9 +362,8 @@ def recover_stop(
         if actual is not None and expected >= 0.15 * dc_mw and actual >= 0.7 * expected:
             evidence = {**signal.evidence, "recovery": _window(day, [(hour, actual, expected)])}
             return replace(signal, ends_at=hour.starts_at, status="recovered", evidence=evidence)
-    if as_of > signal.observed_through + FRESHNESS_LIMIT:
-        return replace(signal, status="stale")
-    return signal
+    outdated = as_of > signal.observed_through + FRESHNESS_LIMIT
+    return replace(signal, status="stale" if outdated else "ongoing")
 
 
 def reference_expected_mwh(

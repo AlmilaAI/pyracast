@@ -1,10 +1,10 @@
 import csv
 import re
 import unicodedata
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO, StringIO
 from math import isfinite
@@ -60,7 +60,9 @@ QUALITIES = {
 
 
 class FileRefusedError(ValueError):
-    pass
+    def __init__(self, code: str, mixed_days: Sequence[date] = ()) -> None:
+        super().__init__(code)
+        self.mixed_days = mixed_days
 
 
 FileRefused = FileRefusedError
@@ -136,8 +138,11 @@ def timestamp(value: str, zone: ZoneInfo) -> datetime:
     if value.endswith(("Z", "z")):
         raise RowRefusedError("timezone_mismatch")
     try:
-        if re.match(r"\d{2}\.\d{2}\.\d{4} ", value):
-            value = f"{value[6:10]}-{value[3:5]}-{value[:2]}{value[10:]}"
+        if dotted := re.fullmatch(
+            r"(\d{1,2})\.(\d{1,2})\.(\d{4}) +(\d{1,2})(:\d\d.*)", value, re.ASCII
+        ):
+            day, month, year, hour, rest = dotted.groups()
+            value = f"{year}-{month:>02}-{day:>02} {hour:>02}{rest}"
         if not re.match(r"\d{4}-\d\d-\d\d[ T]\d\d:\d\d", value):
             raise ValueError
         stamp = datetime.fromisoformat(value)
@@ -229,22 +234,26 @@ def _combine(sheets: Iterable[Iterator[Record]], decimal_comma: bool) -> Table:
         if first is None:
             continue
         header = tuple(str(c).strip() for c in first.cells)
-        normalized = tuple(c.casefold() for c in header)
-        if (
-            len(set(normalized)) != len(header)
-            or "" in header
-            or (columns and normalized != tuple(c.casefold() for c in columns))
+        named = [i for i, name in enumerate(header) if name]
+        unnamed = [i for i, name in enumerate(header) if not name]
+        names = tuple(header[i] for i in named)
+        normalized = tuple(c.casefold() for c in names)
+        if len(set(normalized)) != len(names) or (
+            columns and normalized != tuple(c.casefold() for c in columns)
         ):
             raise FileRefused("incompatible_columns")
-        columns = columns or header
+        columns = columns or names
         for row in sheet:
             if len(records) >= MAX_IMPORT_ROWS:
                 raise FileRefused("file_limits")
-            if len(row.cells) > len(header):
+            if len(row.cells) > len(header) or any(
+                str(row.cells[i]).strip() for i in unnamed if i < len(row.cells)
+            ):
                 raise FileRefused("incompatible_columns")
-            records.append(
-                Record(row.sheet, row.number, row.cells + ("",) * (len(header) - len(row.cells)))
-            )
+            cells = row.cells + ("",) * (len(header) - len(row.cells))
+            if unnamed:
+                cells = tuple(cells[i] for i in named)
+            records.append(Record(row.sheet, row.number, cells))
     if not records:
         raise FileRefused("empty_file")
     return Table(columns, records, decimal_comma)

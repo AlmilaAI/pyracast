@@ -1,20 +1,19 @@
 from collections import Counter
-from collections.abc import Iterable, Iterator, Mapping, Sequence, Set
+from collections.abc import Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
-from itertools import groupby
 from typing import Protocol
 
 from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import MeterPoint, power_ceiling_mw, power_limit
+from pyracast.plants.intervals import runs
 from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
 from pyracast.plants.standing import within_standing_power
 from pyracast.solar import TimeWindows, daylight_window
 
 HOUR = timedelta(hours=1)
-MINUTE = timedelta(minutes=1)
 LONGEST_CHANCE_REPEAT = 2 * HOUR
 MOST_SOLAR_CAPACITY_FACTOR = 1.10
 # Broken clouds lift one quarter-hour far above its two neighbours on ordinary days, so a spike
@@ -84,13 +83,16 @@ class Judgement:
 
 
 def mean_power_mw(row: MeterReading) -> float:
-    return float(row.energy_mwh) * (HOUR / (row.ends_at - row.starts_at))
+    return float(row.energy_mwh) * (HOUR / _length(row))
+
+
+def _length(row: MeterReading) -> timedelta:
+    return row.ends_at - row.starts_at
 
 
 def judge_readings[R: MeterReading](
     days: Mapping[date, Sequence[R]],
     conditions: Mapping[date, DayConditions],
-    minutes: int,
     held: Set[datetime],
 ) -> Judgement:
     """Find valid readings that a plant cannot have produced; readings are ordered by time."""
@@ -110,7 +112,7 @@ def judge_readings[R: MeterReading](
             and row.starts_at not in judgement.faults
         ]
         for window in conditions[day].daylight:
-            _judge_repeats(possible, minutes, conditions[day], window, held, judgement)
+            _judge_repeats(possible, conditions[day], window, held, judgement)
     return judgement
 
 
@@ -154,7 +156,9 @@ def _spikes[R: MeterReading](
         if not day.solar_only or day.is_dark(row):
             continue
         around = rows[index - CALM_READINGS : index + CALM_READINGS + 1]
-        if around[-1].ends_at - around[0].starts_at != len(around) * (row.ends_at - row.starts_at):
+        if around[-1].ends_at - around[0].starts_at != len(around) * _length(row) or any(
+            _length(near) != _length(row) for near in around
+        ):
             continue
         neighbours = [mean_power_mw(near) for near in around if near is not row]
         if (
@@ -164,18 +168,17 @@ def _spikes[R: MeterReading](
             yield row
 
 
-def _constant_runs[R: MeterReading](rows: Iterable[R], minutes: int) -> Iterator[list[R]]:
-    for _, items in groupby(
-        enumerate(rows),
-        key=lambda pair: (pair[1].energy_mwh, pair[1].starts_at - pair[0] * minutes * MINUTE),
-    ):
-        yield [row for _, row in items]
+def _holds(before: MeterReading, row: MeterReading) -> bool:
+    return (
+        row.energy_mwh == before.energy_mwh
+        and row.starts_at == before.ends_at
+        and _length(row) == _length(before)
+    )
 
 
 def held_by_logger(
     days: Mapping[date, Sequence[MeterReading]],
     conditions: Mapping[date, DayConditions],
-    minutes: int,
 ) -> set[datetime]:
     """Starts of readings that one value holds through a night and the daylight on both sides.
 
@@ -183,7 +186,7 @@ def held_by_logger(
     must still hold what the meter wrote, before it is read as zero.
     """
     held: set[datetime] = set()
-    for run in _constant_runs(_valid(days), minutes):
+    for run in runs(_valid(days), _holds):
         lit = Counter(
             row.day
             for row in run
@@ -192,14 +195,13 @@ def held_by_logger(
                 for begin, end in conditions[row.day].daylight
             )
         )
-        if sum(count * minutes * MINUTE > LONGEST_CHANCE_REPEAT for count in lit.values()) > 1:
+        if sum(count * _length(run[0]) > LONGEST_CHANCE_REPEAT for count in lit.values()) > 1:
             held.update(row.starts_at for row in run)
     return held
 
 
 def _judge_repeats(
     rows: Sequence[MeterReading],
-    minutes: int,
     conditions: DayConditions,
     window: tuple[datetime, datetime],
     held: Set[datetime],
@@ -208,17 +210,17 @@ def _judge_repeats(
     begin, end = window
     capacity = conditions.capacity
     daylight = [row for row in rows if row.starts_at < end and row.ends_at > begin]
-    peak = max((float(row.energy_mwh) for row in daylight), default=0.0)
-    for group in _constant_runs(daylight, minutes):
-        duration = minutes * MINUTE * sum(r.starts_at >= begin and r.ends_at <= end for r in group)
+    peak = max(map(mean_power_mw, daylight), default=0.0)
+    for group in runs(daylight, _holds):
+        inside = sum(r.starts_at >= begin and r.ends_at <= end for r in group)
+        duration = inside * _length(group[0])
         if duration <= LONGEST_CHANCE_REPEAT:
             continue
-        energy = float(group[0].energy_mwh)
-        power = energy * 60 / minutes
+        power = mean_power_mw(group[0])
         frozen = (
             power < 0.90 * conditions.ceiling_mw
             if conditions.power_limit_mw
-            else (energy < 0.98 * peak or power < 0.45 * capacity.dc_capacity_mw)
+            else (power < 0.98 * peak or power < 0.45 * capacity.dc_capacity_mw)
         )
         standing = within_standing_power(power, capacity) and group[0].starts_at not in held
         if frozen and standing:
