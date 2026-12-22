@@ -25,7 +25,7 @@ from pyracast.background.lease import (
     release,
     take,
 )
-from pyracast.background.retry_policy import FORECAST_MAIL
+from pyracast.background.retry_policy import FORECAST_MAIL, MAIL
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -154,9 +154,10 @@ def _recover_interrupted(delivery: NotificationDelivery, now: datetime) -> None:
             NotificationDeliveryError.INTERRUPTED_SEND,
         )
     else:
+        # A mail whose preparation kills its worker must not go on doing so until the window closes.
         delivery.status = (
             NotificationDeliveryStatus.FAILED
-            if delivery_closed(delivery, now)
+            if MAIL.exhausted(delivery.attempts) or delivery_closed(delivery, now)
             else NotificationDeliveryStatus.RETRY
         )
         delivery.last_error = NotificationDeliveryError.INTERRUPTED_CONNECTION
