@@ -13,6 +13,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.preparation import delivery_matches_live
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
 from tests.support.domain import System
@@ -261,7 +262,7 @@ def test_email_keeps_the_morning_current_when_provider_updates_are_disabled(
 def test_email_shows_the_figure_and_names_the_missing_day(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts], missing: date
 ) -> None:
-    _, _, delivery, facts = method_email
+    _, plant, delivery, facts = method_email
     present = TOMORROW if missing == TODAY else TODAY
     update = MORNING - (timedelta(days=1) if present == TODAY else timedelta())
     selected = issue(facts, present, update, 75)
@@ -283,6 +284,7 @@ def test_email_shows_the_figure_and_names_the_missing_day(
     assert delivery.forecast_kind == ("unavailable" if missing == TOMORROW else "current")
     assert delivery.method_issue_id == (None if missing == TOMORROW else selected.pk)
     assert delivery.today_issue_id == (selected.pk if missing == TOMORROW else None)
+    assert delivery_matches_live(delivery, plant, SLOT)
 
 
 def test_email_without_either_day_has_no_figures_or_workbook(
@@ -1659,7 +1661,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert str(addition_attempt.body) == frozen_body
     assert str(addition_attempt.alternatives[0][0]) == frozen_html
     assert addition_attempt.attachments == seen[0].attachments
-    assert "110 MWp of panel capacity in service counted." not in str(addition_attempt.body)
+    assert "110 MWp of panel capacity in service" not in str(addition_attempt.body)
     assert "was given as the expected return" not in str(addition_attempt.body)
 
     # Variant C + Variant D + E1: answer ONE of the two identical station losses, ALSO rename the
@@ -1695,7 +1697,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "Sent late (due at" not in sent_html
     assert sent.body == frozen_body.replace(f"{station_line}\n", "", 1)
     assert sent.body.count(station_line) == 1
-    assert "110 MWp of panel capacity in service counted." not in sent.body
+    assert "110 MWp of panel capacity in service" not in sent.body
     assert "was given as the expected return" not in sent.body
     assert "/outages/" in sent.body
     assert delivery.prepared_message is not None
