@@ -1413,7 +1413,7 @@ def test_acquisition_before_operation_and_transport_failure_never_supply_private
     monkeypatch: pytest.MonkeyPatch,
     error: Exception,
 ) -> None:
-    from pyracast.metering.periods import period_data
+    from pyracast.metering.period_store import period_data
 
     _, _, link = connected(monkeypatch)
     job = EpiasCollectionJob.objects.filter(connection=link).earliest("pk")

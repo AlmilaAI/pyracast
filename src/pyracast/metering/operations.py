@@ -244,6 +244,19 @@ def _retire_proposal(
     )
 
 
+def _operator_proposal(plant: Plant, eic: str, operator: User, now: datetime) -> PlantCodeProposal:
+    return PlantCodeProposal.objects.create(
+        plant=plant,
+        eic=eic,
+        proposed_by=operator,
+        proposed_at=now,
+        origin=ActingRole.PLATFORM,
+        manual_only=True,
+        requested_at=now,
+        available_at=now,
+    )
+
+
 def _verification_values(
     operator: User,
     action: VerificationAction,
@@ -261,7 +274,6 @@ def _verification_values(
 
 
 def _queue_verification(
-    plant: Plant,
     proposal: PlantCodeProposal,
     operator: User,
     action: VerificationAction,
@@ -349,18 +361,8 @@ def connect_epias(
             eic = connection.eic
             identity = VerifiedMeter(eic, provider_plant_id, settlement_plant_id, "")
             connection_revision = connection.revision
-            proposal = PlantCodeProposal.objects.create(
-                plant=plant,
-                eic=eic,
-                proposed_by=operator,
-                proposed_at=now,
-                origin=ActingRole.PLATFORM,
-                manual_only=True,
-                requested_at=now,
-                available_at=now,
-            )
+            proposal = _operator_proposal(plant, eic, operator, now)
         return _queue_verification(
-            plant,
             proposal,
             operator,
             VerificationAction.CONNECT,
@@ -409,18 +411,8 @@ def resolve_settlement_contradiction(
             _retire_proposal(proposal, ProposalResolution.REPLACED, now)
             proposal = None
         if proposal is None:
-            proposal = PlantCodeProposal.objects.create(
-                plant=plant,
-                eic=hold.eic,
-                proposed_by=operator,
-                proposed_at=now,
-                origin=ActingRole.PLATFORM,
-                manual_only=True,
-                requested_at=now,
-                available_at=now,
-            )
+            proposal = _operator_proposal(plant, hold.eic, operator, now)
         return _queue_verification(
-            plant,
             proposal,
             operator,
             VerificationAction.RESOLVE_CONTRADICTION,
@@ -466,18 +458,8 @@ def reconnect_epias(
                 _retire_proposal(proposal, ProposalResolution.REPLACED, now)
                 proposal = None
         if proposal is None:
-            proposal = PlantCodeProposal.objects.create(
-                plant=plant,
-                eic=connection.eic,
-                proposed_by=operator,
-                proposed_at=now,
-                origin=ActingRole.PLATFORM,
-                manual_only=True,
-                requested_at=now,
-                available_at=now,
-            )
+            proposal = _operator_proposal(plant, connection.eic, operator, now)
         return _queue_verification(
-            plant,
             proposal,
             operator,
             VerificationAction.RECONNECT,
@@ -517,7 +499,6 @@ def retry_eic_lookup(
             ):
                 return False
             return _queue_verification(
-                plant,
                 proposal,
                 operator,
                 VerificationAction.RECONNECT,
