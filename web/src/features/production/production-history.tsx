@@ -993,6 +993,7 @@ export function ProductionHistory({
                     footerAction={exportDownload}
                     primaryUpload={emptyDay}
                     historyLoading={historyLoading}
+                    editing={editor.status !== "closed"}
                 >
                     {historyTable}
                 </ProductionImport>

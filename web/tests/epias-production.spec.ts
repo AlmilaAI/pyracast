@@ -2291,7 +2291,7 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
 
     await openProduction(page);
     await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
-    await expect(page.getByText(/intervals? without a value/)).toHaveCount(0);
+    await expect(page.getByText(/values? missing/)).toHaveCount(0);
     await expect(row(page, "00:00–01:00")).toHaveCount(0);
     await expect(row(page, "08:00–09:00")).toContainText("1.200");
     await expect(row(page, "08:00–09:00")).toContainText("Inverter output");

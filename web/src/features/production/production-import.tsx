@@ -622,6 +622,7 @@ export function ProductionImport({
     footerAction,
     primaryUpload = false,
     historyLoading = false,
+    editing,
 }: {
     scope: PlantScope;
     current: boolean;
@@ -631,6 +632,7 @@ export function ProductionImport({
     footerAction?: ReactNode;
     primaryUpload?: boolean;
     historyLoading?: boolean;
+    editing: boolean;
 }) {
     const plant = useExportPlant();
     const t = useTranslations("ProductionImport");
@@ -645,6 +647,8 @@ export function ProductionImport({
     const { active, latest } = reading.data ?? {};
     const job = active ?? (String(latest?.id) === hidden ? null : latest);
     const reviewing = job?.status === "review";
+    // A value being typed stays in view beside the review.
+    const dayShown = !reviewing || editing;
     const previous = useRef<number | null>(null);
     const changed = useEffectEvent(onChanged);
     const reload = useEffectEvent(() => reading.retry());
@@ -914,9 +918,9 @@ export function ProductionImport({
     return (
         <>
             {topActive && importBlock}
-            {!reviewing && summary}
+            {dayShown && summary}
             {!topActive && primaryUpload && importBlock}
-            {!reviewing && children}
+            {dayShown && children}
             {(footerAction || inFooter) && (
                 <div className="production-footer">
                     {footerAction}
