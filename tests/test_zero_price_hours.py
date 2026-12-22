@@ -170,9 +170,11 @@ def propose_stop(
             "en",
             [
                 "Site: The price is zero in 8 hours tomorrow",
-                "The price is zero tomorrow 09:00\u201312:00, 13:00\u201318:00; 400.00 MWh is "
-                "expected. If the plant will stop, add a planned outage; otherwise the forecast "
-                "stays the same.",
+                (
+                    "The price is zero tomorrow 09:00\u201312:00, 13:00\u201318:00; 400.00 MWh is "
+                    "expected. If the plant will stop, add a planned outage; otherwise the "
+                    "forecast stays the same."
+                ),
                 "Add planned outage: ",
             ],
         ),
@@ -180,9 +182,11 @@ def propose_stop(
             "tr",
             [
                 "Site: Yarın 8 saatte fiyat sıfır",  # noqa: RUF001 -- Turkish copy.
-                "Yarın 09:00\u201312:00, 13:00\u201318:00 saatlerinde fiyat sıfır; 400,00 MWh "  # noqa: RUF001 -- Turkish copy.
-                "bekleniyor. Santral duracaksa planlı kesinti ekleyin; eklemezseniz tahmin "  # noqa: RUF001 -- Turkish copy.
-                "değişmez.",
+                (
+                    "Yarın 09:00\u201312:00, 13:00\u201318:00 saatlerinde fiyat sıfır; "  # noqa: RUF001 -- Turkish copy.
+                    "400,00 MWh bekleniyor. Santral duracaksa planlı kesinti ekleyin; "  # noqa: RUF001 -- Turkish copy.
+                    "eklemezseniz tahmin değişmez."
+                ),
                 "Planlı kesinti ekle: ",  # noqa: RUF001 -- Turkish copy.
             ],
         ),
