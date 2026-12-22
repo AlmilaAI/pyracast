@@ -136,12 +136,7 @@ class MethodInput:
 
 
 type DayStatus = Literal[
-    "issued",
-    "too_few_members",
-    "short_meter_history",
-    "short_analog_history",
-    "missing_hours",
-    "facts_incomplete",
+    "issued", "too_few_members", "short_meter_history", "short_analog_history", "missing_hours"
 ]
 type HourSource = Literal["analog", "low_sun", "blend", "missing"]
 

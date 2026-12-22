@@ -36,6 +36,7 @@ from pyracast.shared_correction.version import (
 from pyracast.solar import daylight_window
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
+from .computed_day import ComputedDay, RefusedDay
 from .inputs import Prepared, WeatherSite
 from .payloads import day_diagnostics, figures
 
@@ -61,7 +62,7 @@ def forecast(version: str, inputs: MethodInput) -> MethodOutput:
     return method.forecast(version, inputs)
 
 
-def _refused_above_level(day: DayForecast) -> DayForecast:
+def _refused_above_level(day: DayForecast) -> ComputedDay:
     known = day.diagnostics
     if (
         day.status != "issued"
@@ -70,17 +71,19 @@ def _refused_above_level(day: DayForecast) -> DayForecast:
         or known.mean_level <= MAX_MEAN_LEVEL
     ):
         return day
-    return replace(day, status="facts_incomplete", hours=(), stages=None)
+    return RefusedDay(day.day, day.members_used, known)
 
 
-def refused_by_level(output: MethodOutput) -> MethodOutput:
-    return replace(output, days=tuple(map(_refused_above_level, output.days)))
+def refused_by_level(output: MethodOutput) -> tuple[ComputedDay, ...]:
+    return tuple(map(_refused_above_level, output.days))
 
 
-def compute_version(version: str, inputs: MethodInput, prepared: Prepared) -> MethodOutput:
+def compute_version(
+    version: str, inputs: MethodInput, prepared: Prepared
+) -> tuple[ComputedDay, ...]:
     """`inputs` are those of `prepared`, or a part or a variant of them."""
     if version != OPEN_BLEND_V5:
-        return checked_output(forecast(version, inputs), version, inputs.target_days)
+        return checked_output(forecast(version, inputs), version, inputs.target_days).days
     output = checked_output(
         open_blend_v5(inputs, prepared.inverter_ac), version, inputs.target_days
     )
@@ -242,11 +245,13 @@ def recorded_day_payloads(
     configuration: PlantConfiguration,
     prepared: Prepared,
     capacity: Sequence[Row],
-    day: DayForecast,
+    day: ComputedDay,
     version: str,
     issued_at: datetime,
     label: datetime,
 ) -> dict[str, object]:
+    if day.status != "issued":
+        return {}
     if day.stages_error is not None:
         log_failure(
             logger,
@@ -255,8 +260,6 @@ def recorded_day_payloads(
             plant_id=site.facts.plant_id,
             day=day.day,
         )
-    if day.status != "issued":
-        return {}
     return figures(
         day,
         prepared.inputs.plant,
@@ -286,11 +289,11 @@ class _Issuance:
 
     def rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         site, prepared = self.site, self.prepared
-        output = compute_version(version, _inputs_of(prepared.inputs, days), prepared)
+        computed = compute_version(version, _inputs_of(prepared.inputs, days), prepared)
         issued_at = max(timezone.now(), self.label)
         capacity = capacity_rows(site.capacity)
         rows = []
-        for day in output.days:
+        for day in computed:
             values = recorded_day_payloads(
                 site, self.configuration, prepared, capacity, day, version, issued_at, self.label
             )

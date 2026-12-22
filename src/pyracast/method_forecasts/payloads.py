@@ -29,6 +29,7 @@ from pyracast.plants.quarter_forecast import quarter_payload
 from pyracast.shared_correction.base_record import InverterAcInService, cap_in_service
 from pyracast.solar import Daylight, daylight_energy_windows, daylight_window
 
+from .computed_day import ComputedDay
 from .gate import HOUR
 
 logger = logging.getLogger(__name__)
@@ -207,7 +208,7 @@ def figures(
     }
 
 
-def day_diagnostics(day: DayForecast) -> dict[str, object]:
+def day_diagnostics(day: ComputedDay) -> dict[str, object]:
     method = asdict(day.diagnostics)
     counts = method.pop("member_meter_counts")
     result: dict[str, object] = {
