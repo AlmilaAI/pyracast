@@ -88,8 +88,8 @@ def replayed(
             "receipt_time",
             {},
         ),
-        ArmDay("issued", None, 1, slot, slot, a_score),
-        ArmDay(b_status, None, 1, slot, slot, b_score),
+        ArmDay("issued", None, None, 1, slot, slot, a_score),
+        ArmDay(b_status, None, None, 1, slot, slot, b_score),
         unpaired() if b_score is None else pair_day(a_score, b_score),
     )
 

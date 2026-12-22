@@ -1585,6 +1585,8 @@ def test_replay_compares_the_issued_forecast_with_the_shared_correction(
     assert document["arms"]["b"]["version"] == "open-blend-v5"
     (day,) = document["days"]
     assert day["a"]["status"] == day["b"]["status"] == "issued"
+    assert day["a"]["uncorrected_hours"] is None
+    assert 0 < day["b"]["uncorrected_hours"] < 12
     assert (
         day["b"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
         != day["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
@@ -1596,6 +1598,7 @@ def test_replay_compares_the_issued_forecast_with_the_shared_correction(
     assert refused["b"]["status"] == "method_error"
     assert refused["b"]["error"] == "DamagedCorrectionFileError"
     assert refused["b"]["score"] is None
+    assert refused["b"]["uncorrected_hours"] is None
 
 
 def test_replay_refuses_candidate_v4_on_v4_only_and_stand_in_only_spans(
