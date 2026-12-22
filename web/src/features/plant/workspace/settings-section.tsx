@@ -203,9 +203,10 @@ export function SettingsSection({
 }
 
 function isUnlicensed(plant: Plant) {
+    const rows = plant.regime?.rows ?? [];
     return (
-        plant.regime?.rows.find((row) => row.state === "current")
-            ?.licence_kind === "unlicensed"
+        rows.find((row) => row.state === "current")?.licence_kind ===
+            "unlicensed" && !rows.some((row) => row.licence_kind === "licensed")
     );
 }
 

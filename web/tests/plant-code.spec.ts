@@ -161,6 +161,7 @@ async function setupAdminSettings(
         role = "admin",
         marketCode = null,
         licenceKind,
+        licencePlanned = false,
         initialState = codeState("v0"),
         onPost,
         onGet,
@@ -169,6 +170,7 @@ async function setupAdminSettings(
         role?: "admin" | "viewer";
         marketCode?: { code: string; registered_name: string } | null;
         licenceKind?: "licensed" | "unlicensed";
+        licencePlanned?: boolean;
         initialState?: MockCodeState;
         onPost?: (body: Record<string, unknown>) => {
             status: number;
@@ -205,6 +207,16 @@ async function setupAdminSettings(
                     state: "current",
                     licence_kind: licenceKind,
                 },
+                ...(licencePlanned
+                    ? [
+                          {
+                              entry: 2,
+                              first_day: "2027-01-01",
+                              state: "planned",
+                              licence_kind: "licensed",
+                          },
+                      ]
+                    : []),
             ],
         },
     };
@@ -302,6 +314,17 @@ for (const role of ["admin", "viewer"] as const)
                     : page.locator("dt", { hasText: "EIC code" });
             await expect(label).toHaveCount(shown ? 1 : 0);
         });
+
+test("an unlicensed plant with a planned licence can enter its EIC code beforehand", async ({
+    page,
+}) => {
+    await setupAdminSettings(page, {
+        licenceKind: "unlicensed",
+        licencePlanned: true,
+    });
+    await page.goto(SETTINGS_URL);
+    await expect(codeField(page, TEXT.en.eicLabel)).toBeVisible();
+});
 
 test("an unlicensed plant keeps the EIC code in sight while a proposal is open and after it is withdrawn", async ({
     page,
