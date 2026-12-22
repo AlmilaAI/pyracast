@@ -8,12 +8,10 @@ from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.models import Language, Membership
-from pyracast.db import TIME_ITEMS, choices_check, json_shape, json_shape_check, lease_check
+from pyracast.db import choices_check, json_shape, lease_check
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
 from pyracast.regions.models import Region
-
-MAX_REMINDER_TIMES = 10
 
 # The recipients a mail server must accept for one message (RFC 5321, section 4.5.3.1.8).
 MAX_RECIPIENT_LIMIT = 100
@@ -61,7 +59,6 @@ class ReminderSchedule(models.Model):
     enabled = models.BooleanField(default=False)
     include_workspace_members = models.BooleanField(default=False)
     hide_recipients = models.BooleanField(default=True)
-    times = models.JSONField(default=list)
     effective_from = models.DateTimeField()
     language = models.CharField(max_length=2, choices=Language, default=Language.EN)
     revision = models.PositiveIntegerField(default=0)
@@ -70,7 +67,6 @@ class ReminderSchedule(models.Model):
         constraints = (
             models.UniqueConstraint(fields=("region",), name="%(class)s_region_uniq"),
             choices_check("language", Language),
-            json_shape_check("times", "array", TIME_ITEMS),
         )
 
     def __str__(self) -> str:
@@ -248,17 +244,9 @@ class ForecastUpdateGate(models.TextChoices):
 
 
 class ForecastUpdateMailReason(models.TextChoices):
-    DEFERRED_FOR_REGULAR_SLOT = (
-        "deferred_for_regular_slot",
-        gettext_lazy("Waiting for scheduled forecast email"),
-    )
-    DEFERRED_FOR_REGULAR_HANDOFF = (
-        "deferred_for_regular_handoff",
+    DEFERRED_FOR_HANDOFF = (
+        "deferred_for_handoff",
         gettext_lazy("Waiting for in-flight forecast email"),
-    )
-    COVERED_BY_REGULAR_SLOT = (
-        "covered_by_regular_slot",
-        gettext_lazy("Covered by scheduled forecast email"),
     )
     NO_LONGER_MATERIAL = "no_longer_material", gettext_lazy("Change no longer material")
     AFTER_LAST_SAFE_DISPATCH = (

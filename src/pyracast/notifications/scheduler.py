@@ -1,17 +1,17 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from itertools import chain
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.forecasts.models import RestoreHold
-from pyracast.local_time import local_slot
+from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.eligibility import region_can_notify, revision_can_notify
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -21,12 +21,17 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import recipient_limit, recipient_refusal
 from pyracast.notifications.recipients import effective_recipients, freeze_recipients
-from pyracast.notifications.send_window import PREPARATION_GRACE, slot_closed
+from pyracast.notifications.send_window import PREPARATION_GRACE, regular_slot, slot_closed
 from pyracast.notifications.update_schedule import enqueue_updates
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 logger = logging.getLogger(__name__)
 _deferrals = Deferrals(BACK_OFF)
+_ENDED_UNSENT = (
+    NotificationDeliveryStatus.SKIPPED,
+    NotificationDeliveryStatus.CANCELLED,
+    NotificationDeliveryStatus.FAILED,
+)
 
 
 def enqueue_due(now: datetime) -> list[int]:
@@ -68,22 +73,39 @@ def slot_recipients(schedule: ReminderSchedule, limit: int) -> tuple[list[str], 
     return recipients, recipient_refusal(recipients, limit)
 
 
-def due_slots(schedule: ReminderSchedule, now: datetime) -> list[tuple[str, datetime]]:
-    """The schedule's slots of local yesterday and today up to now, as (clock, instant)."""
+def due_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:
+    """The schedule's slots of local yesterday and today up to now."""
     region = schedule.region
     revision = region.approved_revision
     approved_at = region.approved_at
     if revision is None or approved_at is None or not region_can_notify(region, revision):
         return []
-    zone = ZoneInfo(region.timezone)
-    today = now.astimezone(zone).date()
+    today = now.astimezone(ZoneInfo(region.timezone)).date()
+    opens = max(schedule.effective_from, approved_at)
     return [
-        (clock, slot)
+        slot
         for day in (today - timedelta(days=1), today)
-        for clock in schedule.times
-        if (slot := local_slot(day, clock, zone)) is not None
-        and max(schedule.effective_from, approved_at) <= slot <= now
+        if opens <= (slot := regular_slot(day, region.timezone)) <= now
     ]
+
+
+def _regular_deliveries(schedule: ReminderSchedule, slots: list[datetime]) -> dict[date, int]:
+    """By local day, the slot's own delivery or any regular one of that day not ended unsent:
+    a day gets one regular email, whatever time it was due at."""
+    timezone = schedule.region.timezone
+    zone = ZoneInfo(timezone)
+    days = [slot.astimezone(zone).date() for slot in slots]
+    rows = NotificationDelivery.objects.filter(
+        Q(scheduled_for__in=slots) | ~Q(status__in=_ENDED_UNSENT),
+        schedule=schedule,
+        gate="",
+        scheduled_for__gte=local_day_bounds(min(days), timezone)[0],
+        scheduled_for__lt=local_day_bounds(max(days), timezone)[1],
+    )
+    return {
+        scheduled_for.astimezone(zone).date(): pk
+        for scheduled_for, pk in rows.values_list("scheduled_for", "pk")
+    }
 
 
 def _enqueue_schedule(
@@ -93,15 +115,12 @@ def _enqueue_schedule(
     revision = schedule.region.approved_revision
     if not slots or revision is None:
         return []
-    existing = dict(
-        NotificationDelivery.objects.filter(
-            schedule=schedule, gate="", scheduled_for__in=[slot for _, slot in slots]
-        ).values_list("scheduled_for", "pk")
-    )
+    existing = _regular_deliveries(schedule, slots)
+    zone = ZoneInfo(schedule.region.timezone)
     ids: list[int] = []
-    for clock, slot in slots:
-        delivery_id = existing.get(slot) or _create_slot(
-            schedule, revision, clock, slot, now, cutoff
+    for slot in slots:
+        delivery_id = existing.get(slot.astimezone(zone).date()) or _create_slot(
+            schedule, revision, slot, now, cutoff
         )
         if delivery_id is not None:
             ids.append(delivery_id)
@@ -111,7 +130,6 @@ def _enqueue_schedule(
 def _create_slot(
     schedule: ReminderSchedule,
     revision: int,
-    clock: str,
     slot: datetime,
     now: datetime,
     cutoff: datetime | None = None,
@@ -129,19 +147,13 @@ def _create_slot(
             or region.approved_at > slot
             or not current.enabled
             or current.effective_from > slot
-            or clock not in current.times
         ):
             return None
-        existing: int | None = (
-            NotificationDelivery.objects.filter(schedule=current, gate="", scheduled_for=slot)
-            .values_list("pk", flat=True)
-            .first()
-        )
-        if existing is not None:
-            return existing
+        current.region = region
+        if existing := _regular_deliveries(current, [slot]):
+            return next(iter(existing.values()))
         if cutoff is not None and slot <= cutoff:
             return _record_restored(current, revision, slot, now)
-        current.region = region
         recipients, reason = slot_recipients(current, limit)
         closed = slot_closed(slot, region.timezone, now)
         if reason:

@@ -49,7 +49,6 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantFactsValidity,
     PlantMethodFacts,
-    active_plant,
 )
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 
@@ -171,12 +170,6 @@ def latest_site_facts(
     if max_revision is not None:
         rows = rows.filter(revision__lte=max_revision)
     return rows.order_by("-revision").first()
-
-
-def has_valid_site_facts(region: Region) -> bool:
-    return (
-        valid_site_facts_queryset().filter(active_plant("plant__"), plant__region=region).exists()
-    )
 
 
 class RecordedSite(TypedDict):

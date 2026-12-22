@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from pyracast.background.deadlines import HEARTBEAT_LAG
@@ -6,11 +6,18 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.plan_source import GateWindow
 
+# After the 09:25 look for late weather runs; three hours before bids close.
+REGULAR_SEND_TIME = time(9, 30)
+
 QUIET_PERIOD = timedelta(minutes=15)
 LAST_SAFE_DISPATCH_LEAD = timedelta(minutes=1)
 
 PREPARATION_GRACE = timedelta(minutes=15)
 RECHECK = timedelta(seconds=30)
+
+
+def regular_slot(day: date, timezone: str) -> datetime:
+    return datetime.combine(day, REGULAR_SEND_TIME, ZoneInfo(timezone)).astimezone(UTC)
 
 
 def last_safe_dispatch_at(window: GateWindow) -> datetime:

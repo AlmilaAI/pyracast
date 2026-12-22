@@ -187,7 +187,7 @@ def _close_expired_rows(candidates: list[Delivery], now: datetime) -> None:
                     .first()
                 )
                 if row and delivery_closed(row, now):
-                    close_update(row, now)
+                    close_update(row)
 
         _run_unless_contended(
             close, event="notification_update_close_contended", delivery_id=candidate.pk

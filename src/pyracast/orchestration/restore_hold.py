@@ -149,7 +149,7 @@ def _missing_slots(suppress_through: datetime, now: datetime) -> list[tuple[int,
         active_region("region__"), enabled=True
     ).select_related("region")
     for schedule in schedules.order_by("pk"):
-        slots = [slot for _, slot in due_slots(schedule, now) if slot <= suppress_through]
+        slots = [slot for slot in due_slots(schedule, now) if slot <= suppress_through]
         existing = set(
             NotificationDelivery.objects.filter(
                 schedule=schedule, gate="", scheduled_for__in=slots
