@@ -21,6 +21,10 @@ updates:
       # Pika 1.5 deprecates BlockingConnection, which Dramatiq calls; lift once a Dramatiq release no longer does.
       - dependency-name: pika
         versions: ['>=1.5']
+      # fido2 2.3 deprecates the default allauth builds its passkey server with; lift once an allauth release passes
+      # verify_top_origin.
+      - dependency-name: fido2
+        versions: ['>=2.3']
   - package-ecosystem: github-actions
     directory: /
     multi-ecosystem-group: dependencies

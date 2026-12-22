@@ -1268,7 +1268,7 @@ jobs:
         if: github.ref != 'refs/heads/main' || steps.tip.outputs.analyse == 'true'
         continue-on-error: true
         timeout-minutes: 7
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env: *sonar-configuration
         with: &sonar-scan-inputs
           args: ${{ github.event_name == 'merge_group' && format('-Dsonar.pullrequest.key={0} -Dsonar.pullrequest.branch={1} -Dsonar.pullrequest.base=main', steps.queued.outputs.pull_request, steps.queued.outputs.branch) || '' }}
@@ -1280,7 +1280,7 @@ jobs:
         id: scan_retry
         if: ${{ success() && steps.scan_first.outcome != 'success' && steps.scan_wait.outcome == 'success' }}
         timeout-minutes: 7
-        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env: *sonar-configuration
         with: *sonar-scan-inputs
 
