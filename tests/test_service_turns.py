@@ -34,7 +34,7 @@ from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_feeds import (
     PointFields,
     new_feed,
-    ordinary_qualifying_point_exists,
+    qualifying_feed_site,
 )
 from pyracast.notifications import jobs, runtime
 from pyracast.notifications.mail import render_message
@@ -74,7 +74,7 @@ from tests.support.official_schedule_jobs import (
     manual_mapping,
 )
 from tests.support.plant_operations import make_plant
-from tests.support.weather_loads import AS_OF, WeatherScenario, weather_feed
+from tests.support.weather_loads import AS_OF, WeatherScenario
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -187,14 +187,11 @@ def test_a_shared_internal_reader_preserves_ordinary_inputs_weather_cost_and_mai
     assert sentinel not in str(rows_as_json(frozenset(database_fingerprint())))
 
 
-def test_only_ordinary_qualifying_plants_require_continuity(weather: WeatherScenario) -> None:
+def test_an_internal_plant_does_not_qualify_for_a_weather_feed(weather: WeatherScenario) -> None:
     plant = weather.plant()
-    feed = weather_feed(plant)
-    assert ordinary_qualifying_point_exists(feed, AS_OF)
+    assert qualifying_feed_site(plant, AS_OF)
     Tenant.objects.filter(pk=plant.region.tenant_id).update(is_internal=True)
-    assert not ordinary_qualifying_point_exists(feed, AS_OF)
-    weather.plant("Customer")
-    assert ordinary_qualifying_point_exists(feed, AS_OF)
+    assert not qualifying_feed_site(Plant.objects.get(pk=plant.pk), AS_OF)
 
 
 def test_an_ordinary_history_plan_displaces_a_reserved_internal_deadline(

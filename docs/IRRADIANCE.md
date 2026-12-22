@@ -34,10 +34,10 @@ and `src/pyracast/plants/`.
   the row's inverter capacity, and for a `net_export` meter basis also the row's export limit — a positive limit
   clips at that value, `0` clips to zero output, and `None` (not known) leaves the export limit out, never
   invented.
-- The forecast method uses its own single cap function (`pyracast.plants.layout.method_cap_mw`): on `net_export`
-  it caps at `min(export_limit_mw, inverter_capacity_mw)` (using `export_limit_mw` when inverter capacity is
-  unknown) and refuses `0` or `None`; on `ac_generation` it caps at `inverter_capacity_mw` and refuses unknown
-  inverter capacity or any declared export limit below inverter capacity (including `0`).
+- The forecast method has its own cap (`pyracast.plants.layout.method_cap_mw`,
+  [FORECAST_METHOD.md](FORECAST_METHOD.md)): on `net_export` it refuses an export limit of `0` or `None` instead
+  of clipping to zero or leaving it out, and on `ac_generation` an unknown inverter capacity or an export limit
+  below it.
 - Clipping applies to each native interval before hourly aggregation: a mean cannot recover finer clipping.
 
 ## Tracking geometry transfer
@@ -73,8 +73,6 @@ and `src/pyracast/plants/`.
 - The improvement margin `pyracast.plants.numerics.MIN_IMPROVEMENT` is an operational rule, not a significance
   test. The production diagnostic's median ratio signals a shortfall; it is no fault diagnosis or capacity
   estimate.
-- `scripts/calibrate_irradiance.py` is research only: no database, queue or network, and no product code reads
-  its output. It never refits on its validation or test days.
 
 ## Sources
 - [Solcast Hobby contract](https://docs.solcast.com.au/docs/section/rooftop-sites-hobbyist),

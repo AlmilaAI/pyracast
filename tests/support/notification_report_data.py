@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 from django.utils import timezone
 
@@ -22,8 +24,8 @@ def report_delivery(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="Electrical plant"),
-        Values(100, 130, mounting_type="fixed"),
+        PlantParameters(production_start=date(2025, 10, 23), name="Electrical plant"),
+        Values(100, 130, plant_today(), mounting_type="fixed"),
     )
     if with_snapshot:
         return system, plant, saved_delivery(system)

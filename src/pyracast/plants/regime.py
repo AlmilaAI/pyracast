@@ -1,5 +1,5 @@
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import date, datetime
 from decimal import Decimal
 from itertools import pairwise
@@ -232,33 +232,10 @@ class RegimeRow:
 
     @property
     def values(self) -> tuple[object, ...]:
-        return (
-            self.licence_kind,
-            self.licence_power_mwe,
-            self.licence_power_mwm,
-            self.connection_power_mw,
-            self.seller,
-            self.aggregator_name,
-            self.aggregator_code,
-            self.seller_other,
-            self.imbalance_cost_share_pct,
-            self.seller_fee_per_mwh,
-            self.seller_fee_currency,
-            self.scheme,
-            self.scheme_other,
-            self.scheme_version,
-            self.has_scheme_addition,
-            self.scheme_addition,
-            self.scheme_ends_on,
-            self.call_letter_reference,
-            self.call_letter_date,
-            self.connection_agreement_date,
-            self.acceptance_date,
-            self.purchase_start,
-            self.grid_level,
-            self.feeds_consumer_at_connection_point,
-            self.consumption_sites,
-            self.field_sources,
+        return tuple(
+            getattr(self, item.name)
+            for item in fields(self)
+            if item.name not in ("entry", "first_day")
         )
 
 
@@ -453,20 +430,7 @@ def build_row_sources(
 
 
 def _with_declared_sites(sites: Sequence[ConsumptionSiteSpec]) -> tuple[ConsumptionSiteSpec, ...]:
-    return tuple(
-        ConsumptionSiteSpec(
-            name=site.name,
-            contract_power_kw=site.contract_power_kw,
-            same_metering_point=site.same_metering_point,
-            subscriber_group=site.subscriber_group,
-            subscriber_group_other=site.subscriber_group_other,
-            voltage_level=site.voltage_level,
-            tariff_time_structure=site.tariff_time_structure,
-            meter_code=site.meter_code,
-            field_sources=build_site_sources(site),
-        )
-        for site in sites
-    )
+    return tuple(replace(site, field_sources=build_site_sources(site)) for site in sites)
 
 
 def default_unlicensed_grid_level() -> tuple[str, str]:
@@ -711,65 +675,14 @@ def _resolve_workspace_row(
     else:
         grid_level = row.grid_level
         grid_source = ValueSource.DECLARED if grid_level is not None else None
-    sites = _with_declared_sites(row.consumption_sites)
-    candidate = RegimeRow(
+    candidate = replace(
+        row,
         entry=entry,
-        first_day=row.first_day,
-        licence_kind=row.licence_kind,
-        seller=row.seller,
-        licence_power_mwe=row.licence_power_mwe,
-        licence_power_mwm=row.licence_power_mwm,
-        connection_power_mw=row.connection_power_mw,
-        aggregator_name=row.aggregator_name,
-        aggregator_code=row.aggregator_code,
-        seller_other=row.seller_other,
-        imbalance_cost_share_pct=row.imbalance_cost_share_pct,
-        seller_fee_per_mwh=row.seller_fee_per_mwh,
-        seller_fee_currency=row.seller_fee_currency,
-        scheme=row.scheme,
-        scheme_other=row.scheme_other,
-        scheme_version=row.scheme_version,
-        has_scheme_addition=row.has_scheme_addition,
-        scheme_addition=row.scheme_addition,
-        scheme_ends_on=row.scheme_ends_on,
-        call_letter_reference=row.call_letter_reference,
-        call_letter_date=row.call_letter_date,
-        connection_agreement_date=row.connection_agreement_date,
-        acceptance_date=row.acceptance_date,
-        purchase_start=row.purchase_start,
         grid_level=grid_level,
-        feeds_consumer_at_connection_point=row.feeds_consumer_at_connection_point,
-        consumption_sites=sites,
+        consumption_sites=_with_declared_sites(row.consumption_sites),
     )
-    return RegimeRow(
-        entry=candidate.entry,
-        first_day=candidate.first_day,
-        licence_kind=candidate.licence_kind,
-        seller=candidate.seller,
-        licence_power_mwe=candidate.licence_power_mwe,
-        licence_power_mwm=candidate.licence_power_mwm,
-        connection_power_mw=candidate.connection_power_mw,
-        aggregator_name=candidate.aggregator_name,
-        aggregator_code=candidate.aggregator_code,
-        seller_other=candidate.seller_other,
-        imbalance_cost_share_pct=candidate.imbalance_cost_share_pct,
-        seller_fee_per_mwh=candidate.seller_fee_per_mwh,
-        seller_fee_currency=candidate.seller_fee_currency,
-        scheme=candidate.scheme,
-        scheme_other=candidate.scheme_other,
-        scheme_version=candidate.scheme_version,
-        has_scheme_addition=candidate.has_scheme_addition,
-        scheme_addition=candidate.scheme_addition,
-        scheme_ends_on=candidate.scheme_ends_on,
-        call_letter_reference=candidate.call_letter_reference,
-        call_letter_date=candidate.call_letter_date,
-        connection_agreement_date=candidate.connection_agreement_date,
-        acceptance_date=candidate.acceptance_date,
-        purchase_start=candidate.purchase_start,
-        grid_level=candidate.grid_level,
-        feeds_consumer_at_connection_point=candidate.feeds_consumer_at_connection_point,
-        consumption_sites=candidate.consumption_sites,
-        field_sources=build_row_sources(candidate, grid_level_source=grid_source),
+    return replace(
+        candidate, field_sources=build_row_sources(candidate, grid_level_source=grid_source)
     )
 
 
@@ -1374,14 +1287,8 @@ def declare_initial_regime(
         grid_level=grid_level,
         feeds_consumer_at_connection_point=initial.feeds_consumer_at_connection_point,
     )
-    row = RegimeRow(
-        entry=row.entry,
-        first_day=row.first_day,
-        licence_kind=row.licence_kind,
-        seller=row.seller,
-        seller_other=row.seller_other,
-        grid_level=row.grid_level,
-        feeds_consumer_at_connection_point=row.feeds_consumer_at_connection_point,
+    row = replace(
+        row,
         field_sources=build_row_sources(
             row, grid_level_source=grid_source, seller_source=initial.seller_source
         ),

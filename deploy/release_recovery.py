@@ -16,14 +16,7 @@ from typing import Literal
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import (
-    backup,
-    operations_log,
-    postgres_cutover,
-    postgres_upgrade,
-    release_record,
-    reset_database,
-)
+from deploy import backup, operations_log, release_record, reset_database
 from deploy import host as host_files
 from deploy.release_record import HELPER_MARKER, installer_revision, valid_session
 from deploy.reset_database import (
@@ -47,7 +40,6 @@ class RecoveryState(StrEnum):
     OPERATOR_MAINTENANCE = "operator_maintenance"
     UNRECOGNIZED_MARKER = "unrecognized_marker"
     UNREADABLE = "unreadable"
-    POSTGRES_UPGRADE = "postgres_upgrade"
     MIGRATION_MAY_HAVE_STARTED = "migration_may_have_started"
     SUPPORT_CHANGED = "support_changed"
     ATTEMPTS_SPENT = "attempts_spent"
@@ -79,7 +71,7 @@ def digest(content: bytes) -> str:
 
 def write_record(path: Path, record: dict[str, object]) -> None:
     backup.write_atomically(path, json.dumps(record))
-    postgres_upgrade.sync_directory(path.parent)
+    backup.sync_directory(path.parent)
 
 
 def read_progress(host: Host) -> Progress | None:
@@ -145,23 +137,17 @@ def assess(host: Host, content: bytes) -> RecoveryState:
         return RecoveryState.UNREADABLE
     if session is not None and session.restoring:
         return RecoveryState.OPERATOR_MAINTENANCE
-    marker = digest(content)
     try:
-        configuration = reset_database.deployment_configuration(host.release)
-        root, _ = postgres_cutover.postgres_data(configuration)
-        _, block = postgres_cutover.read_checkpoint(root)
-        broker = reset_database.broker_image(configuration)
+        broker = reset_database.broker_image(reset_database.deployment_configuration(host.release))
     except UNREADABLE_EVIDENCE:
         return RecoveryState.UNREADABLE
-    if block == marker:
-        return RecoveryState.POSTGRES_UPGRADE
     # Only the attempt that recorded target moves current to it under the marker.
     promoted = session is not None and (
         session.target is not None and host.release_name == session.target != session.release
     )
     if session is not None and not promoted:
         return RecoveryState.MIGRATION_MAY_HAVE_STARTED
-    match reset_database.broker_evidence(host, broker, marker).verdict:
+    match reset_database.broker_evidence(host, broker, digest(content)).verdict:
         case BrokerVerdict.UNREADABLE:
             return RecoveryState.UNREADABLE
         case BrokerVerdict.UNCHANGED:

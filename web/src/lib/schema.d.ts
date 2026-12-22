@@ -3478,14 +3478,6 @@ export interface components {
         ProductionDayOutput: {
             /** Format: date */
             date: string;
-            available_count: number;
-            recorded_count: number;
-            missing_count: number;
-            /** Format: date-time */
-            sunrise: string | null;
-            /** Format: date-time */
-            sunset: string | null;
-            daylight_status: components["schemas"]["DaylightStatusEnum"];
             daylight_windows: components["schemas"]["DaylightWindowOutput"][];
             /** Format: double */
             total_mwh: number | null;
@@ -3511,17 +3503,11 @@ export interface components {
             configuration_id: number | null;
             timezone: string;
             /** Format: date */
-            available_start_date: string | null;
-            /** Format: date */
-            available_end_date: string | null;
-            /** Format: date */
             start_date: string;
             /** Format: date */
             end_date: string;
             resolution_minutes: components["schemas"]["ResolutionMinutesEnum"];
             native_intervals: boolean;
-            slot_scope: components["schemas"]["SlotScopeEnum"];
-            daylight_policy: string;
             days: components["schemas"]["ProductionDayOutput"][];
             intervals: components["schemas"]["ProductionIntervalOutput"][];
         };
@@ -3977,7 +3963,7 @@ export interface components {
             warnings: components["schemas"]["RegistrationWarningEnum"][];
         };
         /**
-         * @description * `dc_capacity_high` - Panel power is over 1,000 MWp.
+         * @description * `dc_capacity_high` - Panel power is very high for this licence.
          *     * `export_limit_above_panels` - The power in the licence or connection agreement is above the panel power.
          * @enum {string}
          */
@@ -4414,12 +4400,6 @@ export interface components {
             site_equipment: components["schemas"]["SiteEquipmentChoiceEnum"];
             array_overrides?: components["schemas"]["ArrayOverrideInput"][];
         };
-        /**
-         * @description * `daylight` - daylight
-         *     * `full_day` - full_day
-         * @enum {string}
-         */
-        SlotScopeEnum: "daylight" | "full_day";
         /**
          * @description * `forecast` - Forecast
          *     * `estimated_actuals` - Estimated actuals

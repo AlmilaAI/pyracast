@@ -126,7 +126,8 @@ def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
     alarm = case in ("refused", "after-report-time")
     assert report.counts["weather_key_refused"] == int(alarm)
     assert ("weather_key_refused" in report.alarms) is alarm
-    assert report.healthy is not alarm
+    assert report.counts["steps_waiting_for_platform_admin"] == int(case == "pending")
+    assert report.healthy is (not alarm and case != "pending")
 
 
 @pytest.mark.django_db

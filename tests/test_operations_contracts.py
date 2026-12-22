@@ -11,6 +11,8 @@ import re
 import runpy
 import shutil
 import subprocess
+import sys
+import threading
 import urllib.request
 from collections import Counter
 from pathlib import Path
@@ -326,11 +328,7 @@ def test_release_drains_every_application_service_within_its_stop_grace_period()
     drain = stop_groups(script, cleanup=False)
     services = compose_services()
 
-    cleanup = stop_groups(script, cleanup=True)
-    # For a previous helper that refuses to run beside it, the failure path stops the notice too.
-    beside_helper = (drain[-1][0], ("gateway", "maintenance", *drain[-1][1]))
-    assert [group for group in cleanup if group != beside_helper] == drain
-    assert beside_helper in cleanup
+    assert stop_groups(script, cleanup=True) == drain
     assert sorted(name for _, group in drain for name in group) == sorted(
         long_running_services() - SUPPORT_SERVICES - EDGE_SERVICES
     )
@@ -1172,7 +1170,7 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     script = installer()
     record = function_body(script, "record_recovery")
     command = f'record "$release/{host.PRERELEASE_RECORD}"'
-    guard = "if [[ -n $previous && $postgres_plan != upgrade ]]; then record_recovery; fi"
+    guard = "if [[ -n $previous ]]; then record_recovery; fi"
     migrate = '"${compose[@]}" run --rm --no-deps migrate\n'
     assert command in record
     assert record.index(command) < record.index("recorded=1")
@@ -1181,7 +1179,7 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     assert script.index(guard) < script.index(migrate)
     assert script.count("release_record.py") == 7
     serving = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving'
-    start = script.index('"${compose[@]}" up -d --wait --wait-timeout 180\nready "$release"')
+    start = script.index('"${compose[@]}" up -d --wait --wait-timeout 180\nready\n')
     assert script.index(migrate) < script.index(serving, script.index(migrate)) < start
     assert script.count(host.PRERELEASE_RECORD) == 2
     assert (
@@ -1196,20 +1194,6 @@ def test_a_failed_release_that_resumes_the_previous_one_clears_the_quiet_dump_fi
 
     assert resume.index(serving) < resume.index(start)
     assert resume[resume.index(serving) + len(serving) :].lstrip().startswith("&&")
-
-
-def test_postgres_major_upgrade_checks_the_restored_cluster_before_accepting_writes() -> None:
-    script = installer()
-    start = script.index("--kind prerelease")
-    stop = script.index('"${old[@]}" stop -t 120 postgres', start)
-    stage = script.index("postgres_release stage", stop)
-    verify = script.index("postgres_release verify", stage)
-    accept = script.index("then postgres_release accept; fi", verify)
-    start_services = script.index('"${compose[@]}" up -d --wait --wait-timeout 180\n', accept)
-    assert verify < script.index('"${compose[@]}" run --rm --no-deps migrate\n', verify) < accept
-    assert start < stop < stage < verify < accept < start_services
-    grace = compose_services()["postgres"]["stop_grace_period"]
-    assert seconds(grace) <= 120
 
 
 def test_a_release_keeps_no_pre_release_dump_the_held_session_does_not_name() -> None:
@@ -1244,13 +1228,11 @@ def test_a_successful_release_ends_the_maintenance_session_without_risking_the_r
     assert "systemctl start" not in finish
     assert finish.index(end) < finish.index("|| echo 'WARNING: the pre-release archives")
     install = 'bash "$release/deploy/install-units.sh" install "$release"'
-    resume = function_body(script, "finish_promoted_upgrade")
-    normal = script[script.index('ln -sfn "$release" /opt/pyracast/current.next') :]
-    for path in (resume, normal):
-        assert path.index("sync -f /opt/pyracast") < path.index("promoted=1")
-        assert path.index(install) < path.index("finish_maintenance")
-        assert path.index("promoted=1") < path.index("finish_maintenance")
-        assert path.index("finish_maintenance") < path.index('echo "Release $revision is healthy."')
+    path = script[script.index('ln -sfn "$release" /opt/pyracast/current.next') :]
+    assert path.index("sync -f /opt/pyracast") < path.index("promoted=1")
+    assert path.index(install) < path.index("finish_maintenance")
+    assert path.index("promoted=1") < path.index("finish_maintenance")
+    assert path.index("finish_maintenance") < path.index('echo "Release $revision is healthy."')
 
 
 def test_every_printed_recovery_reads_the_maintenance_session() -> None:
@@ -1350,6 +1332,27 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
     assert "env_file" not in services["maintenance"]
 
 
+@pytest.mark.parametrize(("path", "status"), [("/health", 0), ("/page", 1)])
+def test_the_maintenance_check_passes_only_on_a_served_health_answer(
+    path: str, status: int
+) -> None:
+    test = compose_services()["maintenance"]["healthcheck"]["test"]
+    with maintenance.server("127.0.0.1", 0) as notice:
+        thread = threading.Thread(target=notice.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        address = f"'127.0.0.1', {notice.server_address[1]}"
+        probe = test[-1].replace("socket.gethostname(), 8080", address).replace("/health", path)
+        assert address in probe
+        checked = subprocess.run(  # noqa: S603
+            [sys.executable, *test[2:-1], probe], check=False, timeout=30
+        )
+        notice.shutdown()
+        thread.join(timeout=5)
+
+    assert test[:2] == ["CMD", "python"]
+    assert checked.returncode == status
+
+
 def test_the_application_never_answers_the_status_the_gateway_reserves_for_maintenance() -> None:
     sources = "\n".join(text(path) for path in (ROOT / "src" / "pyracast").rglob("*.py"))
 
@@ -1412,12 +1415,6 @@ def function_body(script: str, name: str) -> str:
 
 def test_preflight_changes_nothing_the_serving_release_reads() -> None:
     body = preflight()
-    start = body.index("if [[ $postgres_plan == retry-upgrade ||")
-    end = body.index("if [[ ! -L /opt/pyracast/current", start)
-    retry = body[start:end]
-    assert retry.index("prepare_retry") < retry.index('"${old[@]}" up')
-    assert retry.index("postgres_release verify") < retry.index("switch_runtime")
-    body = body[:start] + body[end:]
 
     assert '"${old[@]}"' not in body
     assert "switch_runtime" not in body
@@ -1540,11 +1537,8 @@ def test_every_release_converges_database_provisioning_before_and_after_migrate(
     converge = 'python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"'
     start = script.index("\nbegin_maintenance\n")
     migrate = script.index('"${compose[@]}" run --rm --no-deps migrate\n')
-    stage = script.index("postgres_release stage")
-    verify = script.index("postgres_release verify", stage)
     assert converge in preflight()
-    assert verify < script.index(converge, verify) < migrate < script.rindex(converge)
-    assert start < stage < migrate
+    assert start < migrate < script.rindex(converge)
     assert "if [[ ! -L /opt/pyracast/current ]]; then\n  begin_maintenance\n" in script
 
 
@@ -1942,9 +1936,11 @@ def test_host_local_probes_use_the_loopback_entrypoint_without_the_edge_certific
         name: ["websecure", "local"] for name in routers()
     }
     assert host.LOCAL_HTTPS_PORT == 8443
-    assert f"url=https://$site_address:{host.LOCAL_HTTPS_PORT}/health/ready/" in script
-    assert "&& ready /opt/pyracast/current" in script
-    assert '\nready "$release"\n' in script
+    probe = shell_function(script, "ready")
+    assert f'--resolve "$site_address:{host.LOCAL_HTTPS_PORT}:127.0.0.1"' in probe
+    assert f'"https://$site_address:{host.LOCAL_HTTPS_PORT}/health/ready/"' in probe
+    assert "&& ready \\\n" in shell_function(script, "resume_previous")
+    assert "\nready\n" in script
     assert "LOCAL_HTTPS_BIND=127.0.0.1:18444" in smoke
     assert "https://localhost:18444/health/ready/" in smoke
 
@@ -1968,7 +1964,7 @@ def test_with_origin_pulls_required_the_site_answers_through_the_edge_before_it_
         "  fi\n"
         '  "${compose[@]}" stop -t 100 api web\n'
     )
-    final = '\nready "$release"\nif (( gated == 0 )); then edge_answers; fi\n'
+    final = "\nready\nif (( gated == 0 )); then edge_answers; fi\n"
 
     assert "if grep -qsx 'ORIGIN_PULL=required' \"$release/deploy/release.env\"; then" in gate
     assert 'python3 "$release/deploy/edge_gate.py" "$site_address" "${release##*/}"' in gate

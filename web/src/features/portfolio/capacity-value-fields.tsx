@@ -26,14 +26,14 @@ function PositiveExportLimitField({
     unit,
     hint,
     warningHint,
-    allowEmpty = false,
+    allowEmpty,
     onChange,
 }: {
     value: string;
     unit: string;
-    hint?: string;
-    warningHint?: boolean;
-    allowEmpty?: boolean;
+    hint: string | undefined;
+    warningHint: boolean;
+    allowEmpty: boolean;
     onChange: (value: string) => void;
 }) {
     const t = useTranslations("PlantConfiguration");
@@ -55,10 +55,7 @@ function PositiveExportLimitField({
             inputMode="decimal"
             value={value}
             hint={hint}
-            warningHint={
-                warningHint ??
-                (!allowEmpty || Boolean(hint && parsed !== undefined))
-            }
+            warningHint={warningHint}
             feedback={
                 blocked && refusal
                     ? { message: refusal, status: "invalid" }
@@ -78,22 +75,18 @@ export function CapacityValueFields({
     dotIssues,
     onChange,
     onConfirmDecimal,
-    exportFirst = false,
     exportLimitReadOnly,
-    requirePositiveExportLimit = false,
-    exportLimitUnknown = false,
+    exportLimitUnknown,
 }: {
     values: CapacityValues;
     units: DisplayUnits;
-    initialValues?: Partial<CapacityValues>;
-    confirmedDecimals?: Partial<Record<keyof CapacityValues, string>>;
-    dotIssues?: Partial<Record<keyof CapacityValues, ThousandsDotIssue>>;
+    initialValues: CapacityValues;
+    confirmedDecimals: Partial<Record<keyof CapacityValues, string>>;
+    dotIssues: Partial<Record<keyof CapacityValues, ThousandsDotIssue>>;
     onChange: (field: keyof CapacityValues, value: string) => void;
-    onConfirmDecimal?: (field: keyof CapacityValues, typed: string) => void;
-    exportFirst?: boolean;
-    exportLimitReadOnly?: string;
-    requirePositiveExportLimit?: boolean;
-    exportLimitUnknown?: boolean;
+    onConfirmDecimal: (field: keyof CapacityValues, typed: string) => void;
+    exportLimitReadOnly: string | undefined;
+    exportLimitUnknown: boolean;
 }) {
     const t = useTranslations("PlantConfiguration");
     const locale = useLocale();
@@ -102,15 +95,15 @@ export function CapacityValueFields({
     const dcDotPending = ambiguousThousandsDot(
         values.dc_capacity_mw,
         units.scale,
-        initialValues?.dc_capacity_mw,
-        confirmedDecimals?.dc_capacity_mw,
+        initialValues.dc_capacity_mw,
+        confirmedDecimals.dc_capacity_mw,
         locale,
     );
     const exportDotPending = ambiguousThousandsDot(
         values.export_limit_mw,
         units.scale,
-        initialValues?.export_limit_mw,
-        confirmedDecimals?.export_limit_mw,
+        initialValues.export_limit_mw,
+        confirmedDecimals.export_limit_mw,
         locale,
     );
     const dcEquivalent = useEquivalentHint(
@@ -134,19 +127,25 @@ export function CapacityValueFields({
     const exportWarningHint =
         limitAboveHint ??
         (exportLimitUnknown ? t("exportLimitUnknownHint") : undefined);
-    const fields = exportFirst
-        ? (["export_limit_mw", "dc_capacity_mw"] as const)
-        : (["dc_capacity_mw", "export_limit_mw"] as const);
-    return fields.map((field) => {
-        const isDc = field === "dc_capacity_mw";
-        const unit = isDc ? units.dc_power : units.power;
-        const dotIssue = dotIssues?.[field];
-        const equivalent = isDc ? dcEquivalent : exportEquivalent;
-        if (field === "export_limit_mw" && exportLimitReadOnly !== undefined) {
-            return (
-                <div key={field} className="field">
+    const thousandsWarning = (field: keyof CapacityValues, unit: string) => {
+        const issue = dotIssues[field];
+        return (
+            issue && (
+                <ThousandsDotWarning
+                    issue={issue}
+                    unit={unit}
+                    onUseWhole={(whole) => onChange(field, whole)}
+                    onConfirm={(typed) => onConfirmDecimal(field, typed)}
+                />
+            )
+        );
+    };
+    return (
+        <>
+            {exportLimitReadOnly !== undefined ? (
+                <div className="field">
                     <span className="field-label">
-                        {t("exportLimitLabel", { unit })}
+                        {t("exportLimitLabel", { unit: units.power })}
                     </span>
                     <p className="field-static">{exportLimitReadOnly}</p>
                     <span className="field-hint">
@@ -155,70 +154,38 @@ export function CapacityValueFields({
                         })}
                     </span>
                 </div>
-            );
-        }
-        if (
-            field === "export_limit_mw" &&
-            (requirePositiveExportLimit || exportLimitUnknown)
-        ) {
-            return (
-                <div key={field}>
+            ) : (
+                <div>
                     <PositiveExportLimitField
                         value={values.export_limit_mw}
-                        unit={unit}
-                        hint={exportWarningHint ?? equivalent}
+                        unit={units.power}
+                        hint={exportWarningHint ?? exportEquivalent}
                         warningHint={
                             exportWarningHint !== undefined &&
                             (!exportLimitUnknown || limit !== undefined)
                         }
                         allowEmpty={exportLimitUnknown}
-                        onChange={(value) => onChange(field, value)}
+                        onChange={(value) => onChange("export_limit_mw", value)}
                     />
-                    {exportWarningHint && equivalent && (
-                        <p className="field-hint">{equivalent}</p>
+                    {exportWarningHint && exportEquivalent && (
+                        <p className="field-hint">{exportEquivalent}</p>
                     )}
-                    {dotIssue && onConfirmDecimal && (
-                        <ThousandsDotWarning
-                            issue={dotIssue}
-                            unit={unit}
-                            onUseWhole={(whole) => onChange(field, whole)}
-                            onConfirm={(typed) =>
-                                onConfirmDecimal(field, typed)
-                            }
-                        />
-                    )}
+                    {thousandsWarning("export_limit_mw", units.power)}
                 </div>
-            );
-        }
-        const warning =
-            field === "export_limit_mw" ? limitAboveHint : undefined;
-        return (
-            <div key={field}>
+            )}
+            <div>
                 <Field
-                    name={field}
-                    label={t(isDc ? "dcCapacityLabel" : "exportLimitLabel", {
-                        unit,
-                    })}
+                    name="dc_capacity_mw"
+                    label={t("dcCapacityLabel", { unit: units.dc_power })}
                     inputMode="decimal"
-                    value={values[field]}
-                    hint={warning ?? equivalent}
-                    warningHint={warning !== undefined}
+                    value={values.dc_capacity_mw}
+                    hint={dcEquivalent}
                     onChange={(event) =>
-                        onChange(field, event.currentTarget.value)
+                        onChange("dc_capacity_mw", event.currentTarget.value)
                     }
                 />
-                {warning && equivalent && (
-                    <p className="field-hint">{equivalent}</p>
-                )}
-                {dotIssue && onConfirmDecimal && (
-                    <ThousandsDotWarning
-                        issue={dotIssue}
-                        unit={unit}
-                        onUseWhole={(whole) => onChange(field, whole)}
-                        onConfirm={(typed) => onConfirmDecimal(field, typed)}
-                    />
-                )}
+                {thousandsWarning("dc_capacity_mw", units.dc_power)}
             </div>
-        );
-    });
+        </>
+    );
 }

@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from decimal import Decimal
 from math import isfinite, lcm
 from typing import TYPE_CHECKING, Any, cast
@@ -26,7 +27,6 @@ from pyracast.plants.capacity import (
 from pyracast.plants.models import (
     ARRAY_PROVENANCE_FIELDS,
     MOST_INVERTER_STATIONS,
-    ROW_PROVENANCE_FIELDS,
     STATION_PROVENANCE_FIELDS,
     ArrayPlacement,
     MountKind,
@@ -96,9 +96,22 @@ def _format_tristate(value: bool | None) -> str:
     return ""
 
 
-def _parse_field_list(raw: str, allowed: tuple[str, ...]) -> set[str]:
-    allowed_set = set(allowed)
-    return {item.strip() for item in raw.split(",") if item.strip() in allowed_set}
+def _marks_of_unchanged(data: Mapping[str, Any], unchanged: Iterable[str]) -> dict[str, str]:
+    marks = {
+        name.strip(): source
+        for source in ("derived", "assumed")
+        for name in (data.get(f"{source}_fields") or "").split(",")
+    }
+    return {name: marks[name] for name in unchanged if name in marks}
+
+
+def _mark_fields(provenance: Mapping[str, str]) -> dict[str, str]:
+    return {
+        f"{mark}_fields": ",".join(
+            sorted(name for name, source in provenance.items() if source == mark)
+        )
+        for mark in ("assumed", "derived")
+    }
 
 
 def hamilton_shares(powers: Sequence[Decimal]) -> list[Decimal]:
@@ -230,8 +243,6 @@ class LayoutRowForm(forms.Form):
 
     def provenance_map(self, original: Row) -> dict[str, str]:
         data = self.cleaned_data
-        assumed = _parse_field_list(data.get("assumed_fields") or "", ROW_PROVENANCE_FIELDS)
-        derived = _parse_field_list(data.get("derived_fields") or "", ROW_PROVENANCE_FIELDS)
         current_values: dict[str, object] = {
             "export_limit_mw": data.get("resolved_export_limit_mw"),
             "inverter_capacity_mw": data.get("inverter_capacity_mw"),
@@ -270,17 +281,15 @@ class LayoutRowForm(forms.Form):
             "other_generation_in_licence": original.other_generation.in_licence,
             "other_generation_in_market_unit": original.other_generation.in_market_unit,
         }
-        result: dict[str, str] = {}
-        for key in ("dc_capacity_mw", "inverter_station_count"):
-            if key in original.provenance:
-                result[key] = original.provenance[key]
-        for key, value in current_values.items():
-            if value == original_values[key]:
-                if key in assumed:
-                    result[key] = "assumed"
-                elif key in derived:
-                    result[key] = "derived"
-        return result
+        unchanged = [
+            name for name, value in current_values.items() if value == original_values[name]
+        ]
+        not_on_form = {
+            name: original.provenance[name]
+            for name in ("dc_capacity_mw", "inverter_station_count")
+            if name in original.provenance
+        }
+        return not_on_form | _marks_of_unchanged(data, unchanged)
 
 
 class ArrayForm(forms.Form):
@@ -453,8 +462,6 @@ class BaseArrayFormSet(_ArrayFormSetBase):
         for (index, form), share in zip(active, shares, strict=True):
             data = form.cleaned_data
             original = self.original_arrays[index] if index < len(self.original_arrays) else None
-            assumed = _parse_field_list(data.get("assumed_fields") or "", ARRAY_PROVENANCE_FIELDS)
-            derived = _parse_field_list(data.get("derived_fields") or "", ARRAY_PROVENANCE_FIELDS)
             mount = data["mount"]
             thermal_class = data.get("thermal_class") or None
             thermal_assumed = False
@@ -487,38 +494,21 @@ class BaseArrayFormSet(_ArrayFormSetBase):
                 gamma_pdc=gamma_pdc,
                 thermal_class=thermal_class,
             )
-            provenance: dict[str, str] = {}
-            for key in ARRAY_PROVENANCE_FIELDS:
-                if original is not None and getattr(candidate, key) == getattr(original, key):
-                    if key in assumed:
-                        provenance[key] = "assumed"
-                    elif key in derived:
-                        provenance[key] = "derived"
+            provenance = _marks_of_unchanged(
+                data,
+                (
+                    name
+                    for name in ARRAY_PROVENANCE_FIELDS
+                    if original is not None and getattr(candidate, name) == getattr(original, name)
+                ),
+            )
             if derived_shares:
                 provenance["dc_share"] = "derived"
             if thermal_assumed:
                 provenance["thermal_class"] = "assumed"
             if gamma_assumed:
                 provenance["gamma_pdc"] = "assumed"
-            built.append(
-                CapacityArray(
-                    dc_share=candidate.dc_share,
-                    placement=candidate.placement,
-                    mount=candidate.mount,
-                    tilt=candidate.tilt,
-                    azimuth=candidate.azimuth,
-                    axis_azimuth=candidate.axis_azimuth,
-                    gcr=candidate.gcr,
-                    max_angle=candidate.max_angle,
-                    backtrack=candidate.backtrack,
-                    other_description=candidate.other_description,
-                    bifacial=candidate.bifacial,
-                    bifaciality=candidate.bifaciality,
-                    gamma_pdc=candidate.gamma_pdc,
-                    thermal_class=candidate.thermal_class,
-                    provenance=provenance,
-                )
-            )
+            built.append(replace(candidate, provenance=provenance))
         self.resolved_arrays = tuple(built)
 
 
@@ -583,30 +573,21 @@ class BaseStationFormSet(_StationFormSetBase):
         for form in sorted(active, key=lambda item: item.cleaned_data["number"]):
             data = form.cleaned_data
             original = originals_by_num.get(data["number"])
-            assumed = _parse_field_list(data.get("assumed_fields") or "", STATION_PROVENANCE_FIELDS)
-            derived = _parse_field_list(data.get("derived_fields") or "", STATION_PROVENANCE_FIELDS)
             candidate = CapacityStation(
                 number=data["number"],
                 name=data["name"],
                 ac_capacity_mw=data["ac_capacity_mw"],
                 inverter_make=data["inverter_make"],
             )
-            provenance: dict[str, str] = {}
-            for key in STATION_PROVENANCE_FIELDS:
-                if original is not None and getattr(candidate, key) == getattr(original, key):
-                    if key in assumed:
-                        provenance[key] = "assumed"
-                    elif key in derived:
-                        provenance[key] = "derived"
-            built.append(
-                CapacityStation(
-                    number=candidate.number,
-                    name=candidate.name,
-                    ac_capacity_mw=candidate.ac_capacity_mw,
-                    inverter_make=candidate.inverter_make,
-                    provenance=provenance,
-                )
+            provenance = _marks_of_unchanged(
+                data,
+                (
+                    name
+                    for name in STATION_PROVENANCE_FIELDS
+                    if original is not None and getattr(candidate, name) == getattr(original, name)
+                ),
             )
+            built.append(replace(candidate, provenance=provenance))
         self.resolved_stations = tuple(built)
 
 
@@ -626,8 +607,6 @@ def initial_row_data(revision: int, row: Row) -> dict[str, Any]:
     else:
         mode = "value"
         limit_value = format_plain_decimal_value(row.export_limit_mw)
-    assumed = ",".join(sorted(k for k, v in row.provenance.items() if v == "assumed"))
-    derived = ",".join(sorted(k for k, v in row.provenance.items() if v == "derived"))
     return {
         "expected_revision": revision,
         "export_limit_mode": mode,
@@ -645,8 +624,7 @@ def initial_row_data(revision: int, row: Row) -> dict[str, Any]:
         "other_generation_power_mw": format_plain_decimal_value(row.other_generation.power_mw),
         "other_generation_in_licence": _format_tristate(row.other_generation.in_licence),
         "other_generation_in_market_unit": _format_tristate(row.other_generation.in_market_unit),
-        "assumed_fields": assumed,
-        "derived_fields": derived,
+        **_mark_fields(row.provenance),
     }
 
 
@@ -668,12 +646,7 @@ def initial_arrays_data(row: Row) -> list[dict[str, Any]]:
             "bifaciality": format_plain_decimal_value(array.bifaciality),
             "gamma_pdc": format_plain_decimal_value(array.gamma_pdc),
             "thermal_class": array.thermal_class or "",
-            "assumed_fields": ",".join(
-                sorted(k for k, v in array.provenance.items() if v == "assumed")
-            ),
-            "derived_fields": ",".join(
-                sorted(k for k, v in array.provenance.items() if v == "derived")
-            ),
+            **_mark_fields(array.provenance),
         }
         for array in row.arrays
     ]
@@ -686,12 +659,7 @@ def initial_stations_data(row: Row) -> list[dict[str, Any]]:
             "name": station.name,
             "ac_capacity_mw": format_plain_decimal_value(station.ac_capacity_mw),
             "inverter_make": station.inverter_make,
-            "assumed_fields": ",".join(
-                sorted(k for k, v in station.provenance.items() if v == "assumed")
-            ),
-            "derived_fields": ",".join(
-                sorted(k for k, v in station.provenance.items() if v == "derived")
-            ),
+            **_mark_fields(station.provenance),
         }
         for station in row.stations
     ]

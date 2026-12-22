@@ -47,6 +47,7 @@ from pyracast.openmeteo.access import Mode
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
+from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import (
     Add,
@@ -553,7 +554,8 @@ def test_reconcile_enforces_eligibility_unqualified_zone_isolation_live_priority
     berlin_html = admin_client.get(f"/admin/plants/{berlin_region.pk}/").content.decode()
     assert "Waiting for weather data." not in berlin_html
     assert "Forecast details missing." not in berlin_html
-    assert report.counts["steps_waiting_for_platform_admin"] == 0
+    assert report.counts["steps_waiting_for_platform_admin"] == 1
+    assert waiting_steps(now) == {pending.region_id: (WaitingStep.PLANT_REVIEW,)}
 
 
 @pytest.mark.django_db(transaction=True, databases="__all__")

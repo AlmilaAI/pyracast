@@ -113,7 +113,7 @@ def test_prepare_blocks_drains_dumps_uploads_verifies_and_keeps_the_archive(
     assert commands.index(" stop -t 100 api") < commands.index("pg_dump")
     listed = commands.calls[commands.index(" ps --services")]
     assert listed[-6:] == ["--status", "running", "--status", "restarting", "--status", "paused"]
-    probe = commands.calls[0]
+    probe = commands.calls[commands.index("curl")]
     assert "--resolve" in probe
     assert "example.com:8443:127.0.0.1" in probe
     assert probe[-1] == "https://example.com:8443/health/ready/"
@@ -142,6 +142,28 @@ def test_prepare_refuses_while_a_release_is_blocked(
         reset_database.prepare(host)
     assert not any("stop" in call for call in commands.calls)
     assert uploads == {}
+
+
+def test_a_reset_sends_the_operator_to_ci_on_main_before_release(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = prepared(host, uploads)
+    capsys.readouterr()
+
+    reset_database.reset(host, name)
+
+    output = capsys.readouterr().out
+    assert "Next: redeploy main." in output
+    assert 0 < output.index("run CI on main") < output.index("run Release on main")
+    assert "The marker holds back its automatic Release; once that ends, run Release" in output
+    assert (
+        output.index("run Release on main")
+        < output.index("Only if its advice names this command")
+        < output.index(f"restore --confirm {name}")
+    )
 
 
 def test_prepare_refused_after_a_reset_names_the_restore_of_its_archive(
@@ -883,12 +905,13 @@ def test_restore_brings_back_the_kept_archive_with_owners_and_starts_the_previou
         for predicate in (
             "pyracast_reset_probe",
             reset_database.CONNECT_CHECK,
-            "api pyracast migrate --check",
             "up --detach --wait --wait-timeout 180",
         )
     ]
     assert order == sorted(order)
     assert order[0] > 0
+    served = commands.index("--env PGUSER=postgres api pyracast migrate --check")
+    assert commands.index("DROP DATABASE") < served < restored
     assert not host.marker.exists()
     assert not host.session.exists()
     assert commands.running == APPLICATION | EDGE | SUPPORT
@@ -973,18 +996,112 @@ def test_restore_refuses_an_archive_without_applied_migrations(
     assert host.marker.exists()
 
 
-def test_restore_keeps_the_site_in_maintenance_when_the_release_cannot_serve_the_archive(
+def test_restore_refuses_an_archive_the_release_cannot_serve_before_it_changes_anything(
+    host: Host,
+    commands: FakeCommands,
+    uploads: dict[str, bytes],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = prepared(host, uploads)
+    session = host.session.read_bytes()
+    live = dict(commands.live)
+    commands.unservable = True
+
+    with pytest.raises(RefusedError, match=f"cannot serve {name}: migrate --check"):
+        reset_database.restore(host, name)
+
+    assert capsys.readouterr().err == "the ledger is not served\n"
+    assert commands.destructive_calls() == []
+    assert commands.live == live
+    assert host.marker.exists()
+    assert host.session.read_bytes() == session
+    commands.unservable = False
+    reset_database.abort(host)
+    assert commands.running == APPLICATION | EDGE | SUPPORT
+
+
+@pytest.mark.parametrize("subcommand", ["prepare", "reset", "restore"])
+def test_a_command_that_dumps_or_replaces_the_database_refuses_while_a_one_off_runs(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], subcommand: str
+) -> None:
+    name = FOREIGN_OBJECT if subcommand == "prepare" else prepared(host, uploads)
+    commands.one_off_running = True
+    calls = len(commands.calls)
+
+    with pytest.raises(RefusedError, match="A one-off command still runs"):
+        run_command(host, subcommand, name)
+
+    assert commands.calls[calls:] == []
+
+
+@pytest.mark.parametrize("subcommand", ["prepare", "reset", "restore"])
+def test_a_command_that_dumps_or_replaces_the_database_refuses_an_orphaned_one_off(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], subcommand: str
+) -> None:
+    name = FOREIGN_OBJECT if subcommand == "prepare" else prepared(host, uploads)
+    commands.listed_one_offs = "pyracast-rehearsal-01-probe true\npyracast-api-run-01 \n"
+    calls = len(commands.calls)
+
+    with pytest.raises(RefusedError, match="container still runs: pyracast-api-run-01"):
+        run_command(host, subcommand, name)
+
+    assert only_reads(commands.calls[calls:])
+
+
+def test_a_rehearsal_probe_does_not_block_a_reset(
     host: Host, commands: FakeCommands, uploads: dict[str, bytes]
 ) -> None:
     name = prepared(host, uploads)
+    commands.listed_one_offs = "pyracast-rehearsal-01-probe true\n"
+
     reset_database.reset(host, name)
-    commands.unservable = True
-    with pytest.raises(RuntimeError, match="cannot serve the restored database"):
+
+    assert commands.live == {}
+
+
+def test_a_restore_check_that_never_answers_leaves_no_probe_behind(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+) -> None:
+    name = prepared(host, uploads)
+    commands.hung = "migrate --check"
+
+    with pytest.raises(subprocess.TimeoutExpired):
         reset_database.restore(host, name)
-    assert host.marker.exists()
-    assert commands.running == EDGE | SUPPORT
+
+    probe = next(call for call in commands.calls if "--check" in call)
+    container = probe[probe.index("--name") + 1]
+    assert ["docker", "rm", "--force", container] in commands.calls
+    assert commands.destructive_calls() == []
+
+
+@pytest.mark.parametrize("case", BROKER_CASES)
+@pytest.mark.parametrize("subcommand", ["abort", "reset", "restore"])
+def test_no_command_starts_the_broker_unless_its_own_image_last_opened_the_data(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes], subcommand: str, case: str
+) -> None:
+    name = prepared(host, uploads)
+    arrange_broker(case, host, commands)
+    calls = len(commands.calls)
+
+    with pytest.raises(RefusedError) as refused:
+        run_command(host, subcommand, name)
+
+    assert str(refused.value) == broker_step(case, host, claimed=False)
+    assert only_reads(commands.calls[calls:])
+
+
+def test_an_interrupted_restore_whose_session_was_not_replaced_still_refuses_abort(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+) -> None:
+    name = prepared(host, uploads)
+    session = reset_database.current_session(host)
+    assert session is not None
+    reset_database.save_session(host, dataclasses.replace(session, restoring=True))
+
     with pytest.raises(RefusedError, match=f"restore --confirm {name}"):
         reset_database.abort(host)
+    with pytest.raises(RefusedError, match=f"only {name} holds the data"):
+        reset_database.restore(host, FOREIGN_OBJECT)
 
 
 def fake_bucket(
@@ -1732,7 +1849,7 @@ def installer_maintenance(host: Host, commands: FakeCommands, **session: object)
     return FOREIGN_OBJECT
 
 
-@pytest.mark.parametrize("interrupted", ["purge_queue", "pg_restore"])
+@pytest.mark.parametrize("interrupted", ["purge_queue", "-T postgres pg_restore"])
 def test_a_restore_claims_its_maintenance_before_it_changes_the_database_or_the_queues(
     host: Host, commands: FakeCommands, uploads: dict[str, bytes], interrupted: str
 ) -> None:
@@ -1823,18 +1940,19 @@ OTHER_RUN = "b" * 40 + "-78-1"
 OLDER_RELEASE = "c" * 40 + "-fedcba987654"
 LATER_RELEASE = "d" * 40 + "-0123456789ab"
 # What each command reads to match the maintenance before it withdraws the claim.
-MATCH_READS = {
-    "prepare": ("curl",),
-    "abort": (),
-    "reset": ("--services",),
-    "restore": ("--services",),
-}
-CONFIRMED = {"reset", "restore"}
 BROKER_READS = (
     " config --format json --no-env-resolution",
     " ps --all --quiet rabbitmq",
     "inspect",
 )
+ONE_OFF_READ = "docker ps --filter"
+MATCH_READS = {
+    "prepare": (ONE_OFF_READ, "curl"),
+    "abort": BROKER_READS,
+    "reset": (ONE_OFF_READ, "--services", *BROKER_READS),
+    "restore": (ONE_OFF_READ, "--services", *BROKER_READS),
+}
+CONFIRMED = {"reset", "restore"}
 
 
 def claim_run(host: Host, content: str | None) -> None:
@@ -2092,7 +2210,7 @@ def refusal(
 
 
 def only_reads(calls: list[list[str]]) -> bool:
-    reads = ("--services", *BROKER_READS)
+    reads = (ONE_OFF_READ, "--services", *BROKER_READS)
     return all(any(read in " ".join(call) for read in reads) for call in calls)
 
 

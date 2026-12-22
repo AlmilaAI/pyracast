@@ -21,6 +21,7 @@ import yaml
 
 from deploy import (
     ci_images,
+    isolated_git,
     release_authorization,
     release_record,
     release_scope,
@@ -1375,9 +1376,6 @@ IMAGE_CHECKS = {
         "bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "
         '"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"'
     ),
-    "postgres-upgrade": (
-        'bash deploy/test-postgres-upgrade.sh pyracast-backend:ci "$POSTGRES_IMAGE"'
-    ),
     "broker-rollback": 'bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"',
 }
 
@@ -1406,8 +1404,6 @@ def test_each_image_check_runs_once_on_the_five_images_the_run_bound() -> None:
         "IMAGES_ARTIFACT": "${{ needs.images.outputs.artifact }}",
         "IMAGES_ATTEMPT": "${{ needs.images.outputs.attempt }}",
     }
-    rehearsal = step(checks, "Rehearse the PostgreSQL 18 to 19 upgrade in disposable clusters")
-    assert rehearsal["timeout-minutes"] == 8
     assert not (ROOT / "deploy" / "scan-support.sh").exists()
 
 
@@ -4030,7 +4026,7 @@ SCRIPT_SUFFIXES = (".mjs", ".cjs", ".js", ".mts", ".cts", ".ts", ".tsx")
 
 
 def tracked_files() -> frozenset[str]:
-    return frozenset(release_authorization._git(ROOT, "ls-files", "-z").split("\0")) - {""}
+    return frozenset(isolated_git.git(ROOT, "ls-files", "-z").split("\0")) - {""}
 
 
 def repository_name(path: Path, root: Path = ROOT) -> str | None:

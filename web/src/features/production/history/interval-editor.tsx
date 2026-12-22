@@ -19,6 +19,7 @@ import {
     energyValue,
     fitsDecimals,
     isThousandsDotIssue,
+    isTypedValueIssue,
     type Draft,
     type Editor,
     type Interval,
@@ -116,10 +117,7 @@ export function IntervalEditor({
             : undefined;
     })();
     const serverFailure =
-        editor.status === "failed" &&
-        editor.issue !== "invalid_energy" &&
-        editor.issue !== "too_many_decimals" &&
-        !isThousandsDotIssue(editor.issue);
+        editor.status === "failed" && !isTypedValueIssue(editor.issue);
     const isRevertCoverageRefusal =
         serverFailure &&
         typeof editor.issue === "object" &&

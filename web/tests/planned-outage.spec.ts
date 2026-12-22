@@ -146,6 +146,42 @@ test("a planned outage is changed and cancelled in one step each", async ({
     expect(server.writes.at(-1)!.body).toMatchObject({ expected_revision: 2 });
 });
 
+for (const { outage, action } of [
+    { outage: plannedOutage, action: "Cancel planned outage" },
+    { outage: activeOutage, action: "Mark as entered in error" },
+])
+    test(`"${action}" keeps the focus in its form when a large update is not confirmed`, async ({
+        page,
+    }) => {
+        await signIn(page);
+        await serveOutageWrites(page, answers(), [outage]);
+        await page.route("**/api/**/outages/*/cancel/", (route) =>
+            route.fulfill({
+                status: 409,
+                json: {
+                    code: "outage_update_confirmation_required",
+                    message: "Confirmation required.",
+                    changed_days: 38,
+                    first_date: "2026-10-01",
+                    last_date: "2026-11-07",
+                },
+            }),
+        );
+        await openPlant(page, "Outages");
+        await page.getByText(action, { exact: true }).click();
+        const form = page.locator("details form");
+        const submit = form.getByRole("button", { name: action, exact: true });
+        const mistaken = form.getByRole("checkbox");
+        if (outage.status === "active") await mistaken.check();
+        await submit.click();
+        await page
+            .getByRole("button", { name: "Edit date", exact: true })
+            .click();
+        await expect(
+            outage.status === "active" ? mistaken : submit,
+        ).toBeFocused();
+    });
+
 test("a planned outage keeps its second repeated hour when only its note changes", async ({
     page,
 }) => {

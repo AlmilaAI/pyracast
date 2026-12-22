@@ -35,7 +35,12 @@ from pyracast.plants.models import (
 from pyracast.plants.models import (
     ProductionImportStopReason as Reason,
 )
-from pyracast.plants.production_import_analysis import Analysis, Refusal, analyse_file
+from pyracast.plants.production_import_analysis import (
+    Analysis,
+    Refusal,
+    analyse_file,
+    named_days,
+)
 from pyracast.plants.production_import_jobs import (
     finish,
     lock_job,
@@ -295,7 +300,7 @@ def _write_sensors(job: ProductionImportJob, token: UUID, sensors: list[SensorSe
         if series.column.quantity == SensorQuantity.LIGHT:
             start = series.readings[0].starts_at
             earlier = [
-                SensorReading(saved.starts_at, saved.value, saved.mark)
+                SensorReading(saved.starts_at, saved.interval_minutes, saved.value, saved.mark)
                 for saved in sensor_readings(
                     job.plant_id, SensorQuantity.LIGHT, start - LEVEL_HISTORY, start
                 )
@@ -349,4 +354,6 @@ def deliver_production_import(job_id: int, *, admit_background: Admit, mark_serv
         with transaction.atomic():
             if current := _active(job_id, token, job.status):
                 current.review = {"refusal_code": str(error)}
+                if error.mixed_days:
+                    current.review["mixed_days"] = named_days(error.mixed_days)
                 finish(current, Status.REFUSED, timezone.now(), Reason.FILE_REFUSED)

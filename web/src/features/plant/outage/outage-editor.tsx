@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useId, useState } from "react";
 import { ApiError, DisplayError } from "@/lib/api/errors";
 import {
     ambiguousThousandsDot,
@@ -21,7 +21,6 @@ import { serverTrim } from "@/lib/idempotency";
 import type { components } from "@/lib/schema";
 import { decimalValue } from "@/features/portfolio/decimal";
 import {
-    ActionForm,
     Field,
     Select,
     TextAreaField,
@@ -37,17 +36,11 @@ import {
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { dayAfter, plantMidnight } from "@/lib/outage-days";
-import {
-    LargeUpdateConfirmNotice,
-    type LargeUpdateConfirmation,
-} from "@/ui/forecast-update-feedback";
 import { PlanFields, plannedValues } from "./plan-fields";
-import { ProposalReason } from "./proposal-reason";
 import { isPartial, type Effect } from "@/lib/outages";
 import {
     type Outage,
     type OutageChange,
-    type OutageControls,
     type Period,
     type Stale,
 } from "./model";
@@ -59,8 +52,13 @@ import {
     type OutageTimeName,
     type Translate,
 } from "./outage-time";
-import { StaleChanges } from "./stale-changes";
+import {
+    OutageWorkflowForm,
+    type OutageFormState,
+} from "./outage-workflow-form";
 import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
+
+export { useHeldFocus } from "./outage-workflow-form";
 
 // `capacityHref` links an administrator to the capacity rows; a viewer, who cannot change them, gets none.
 export type Ceilings = {
@@ -127,37 +125,6 @@ export function OutageDayField({
             onChange={onEdit && ((event) => onEdit(event.currentTarget.value))}
         />
     );
-}
-
-export type Repeats = (change: OutageChange) => boolean;
-
-export function repeatsWith(
-    repeats: Repeats,
-    changeOf: (data: FormData) => OutageChange,
-) {
-    return (data: FormData) => {
-        try {
-            return repeats(changeOf(data));
-        } catch {
-            return false;
-        }
-    };
-}
-
-// A held form is disabled, so a focus inside it, or one lost with a control it disabled, moves to the one control left.
-export function useHeldFocus(
-    hold: string | null,
-    container: RefObject<HTMLElement | null>,
-    control: RefObject<HTMLElement | null>,
-) {
-    useEffect(() => {
-        const active = document.activeElement;
-        if (
-            hold &&
-            (active === document.body || container.current?.contains(active))
-        )
-            control.current?.focus();
-    }, [hold, container, control]);
 }
 
 export function outageValues(
@@ -506,39 +473,21 @@ export function OutageEditor({
     planning,
     stopHours,
     stale,
-    timezone,
     ceilings,
-    direct,
-    controls,
-    hold,
-    largeConfirm,
-    onConfirmLarge,
-    onDismissConfirm,
-    onFormEdit,
     onSubmit,
-    attempt,
     onClose,
-}: {
+    ...form
+}: OutageFormState & {
     outage?: Outage;
     planning: boolean;
     stopHours?: Period[];
     stale: Stale | null;
-    timezone: string;
     ceilings?: Ceilings;
-    direct: boolean;
-    controls: OutageControls;
-    // Why this editor cannot send any more; it can still be closed.
-    hold: string | null;
-    largeConfirm?: LargeUpdateConfirmation | null;
-    onConfirmLarge?: () => void;
-    onDismissConfirm?: () => void;
-    onFormEdit?: () => void;
     onSubmit: (change: OutageChange) => Promise<Submitted>;
-    attempt: Repeats | null | undefined;
     onClose: () => void;
 }) {
+    const { timezone, direct } = form;
     const t = useTranslations("Outages");
-    const proposals = useTranslations("ChangeRequests");
     const configText = useTranslations("PlantConfiguration");
     const locale = useLocale();
     const format = useFormat();
@@ -553,17 +502,9 @@ export function OutageEditor({
             ? null
             : scaleDecimal(outage.available_dc_mw, inputUnits.scale),
     );
-    const section = useRef<HTMLElement>(null);
-    const closeButton = useRef<HTMLButtonElement>(null);
-    useHeldFocus(hold, section, closeButton);
     const heading = planning
         ? t(outage ? "editPlan" : "planOutage")
         : t(outage ? "editOutage" : "reportOutage");
-    const submitLabel = direct
-        ? outage
-            ? t("saveOutageChanges")
-            : t("saveOutage")
-        : proposals("send");
     const changeOf = (data: FormData): OutageChange => {
         const { values, further } = planning
             ? plannedValues(data, timezone, t, outage)
@@ -576,19 +517,8 @@ export function OutageEditor({
             ? { action: "update", outage, values, reason }
             : { action: "create", values, further, reason };
     };
-    const closeAction = (
-        <button
-            ref={closeButton}
-            className="button secondary"
-            type="button"
-            disabled={!controls.close}
-            onClick={onClose}
-        >
-            {t("closeEditor")}
-        </button>
-    );
     return (
-        <section className={styles.editor} aria-label={heading} ref={section}>
+        <section className={styles.editor} aria-label={heading}>
             <h3>{heading}</h3>
             {liveUnits.scale !== inputUnits.scale && (
                 <Notice>
@@ -598,42 +528,14 @@ export function OutageEditor({
                     })}
                 </Notice>
             )}
-            {stale && (
-                <StaleChanges
-                    stale={stale}
-                    controls={controls}
-                    timezone={timezone}
-                    onDiscard={onClose}
-                />
-            )}
-            {hold && <Notice>{hold}</Notice>}
-            {largeConfirm && onConfirmLarge && onDismissConfirm && (
-                <LargeUpdateConfirmNotice
-                    impact={largeConfirm}
-                    direct={direct}
-                    submitLabel={submitLabel}
-                    pending={!!controls.pending}
-                    onConfirm={onConfirmLarge}
-                    onEditDate={() => {
-                        onDismissConfirm();
-                        const dateInput =
-                            section.current?.querySelector<HTMLElement>(
-                                'input[name="starts_at"], input[name="ends_at"]',
-                            );
-                        dateInput?.focus();
-                    }}
-                />
-            )}
-            <ActionForm
-                permitted={controls.editable}
-                pending={controls.pending}
-                success={null}
-                variant={largeConfirm ? "secondary" : "primary"}
-                submitDisabled={Boolean(largeConfirm)}
-                submit={submitLabel}
-                attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
-                onEdit={() => onFormEdit?.()}
-                actions={closeAction}
+            <OutageWorkflowForm
+                {...form}
+                stale={stale}
+                saveLabel={t(outage ? "saveOutageChanges" : "saveOutage")}
+                dismissFocus='input[name="starts_at"], input[name="ends_at"]'
+                changeOf={changeOf}
+                onDiscard={onClose}
+                close={{ label: t("closeEditor"), onClose }}
                 onSubmit={(data) => {
                     if (data.get("effect") === "reduced_capacity") {
                         const dot = ambiguousThousandsDot(
@@ -678,7 +580,6 @@ export function OutageEditor({
                         onPanelsChange={() => {
                             setConfirmedDecimal(null);
                             setDotIssue(null);
-                            onFormEdit?.();
                         }}
                         onConfirmDecimal={(typed) => {
                             setConfirmedDecimal(typed);
@@ -686,11 +587,7 @@ export function OutageEditor({
                         }}
                     />
                 )}
-                {!direct && <ProposalReason />}
-            </ActionForm>
-            {!controls.editable && (
-                <div className="button-group">{closeAction}</div>
-            )}
+            </OutageWorkflowForm>
         </section>
     );
 }

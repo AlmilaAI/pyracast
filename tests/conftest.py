@@ -31,7 +31,6 @@ TOOLING = frozenset(
         "test_agent_graph",
         "test_api_schema_generation",
         "test_boot_script",
-        "test_calibration_cli",
         "test_capacity_measurement",
         "test_ci_artifacts",
         "test_ci_images",
@@ -46,7 +45,6 @@ TOOLING = frozenset(
         "test_deployment_entry_points",
         "test_deployment_helpers",
         "test_deployment_host",
-        "test_deployment_postgres_upgrade",
         "test_deployment_previous_helper",
         "test_deployment_rehearsal",
         "test_deployment_release_state",
@@ -115,7 +113,6 @@ SUBPROCESS = frozenset(
         "test_forecast_method_purity",
         "test_hooks",
         "test_image_scans",
-        "test_irradiance_calibration",
         "test_ledgered_migrations",
         "test_operations_contracts",
         "test_package",
@@ -242,6 +239,9 @@ MODULE_MARKERS = {
 
 
 MIGRATION_TIMEOUT_SECONDS = 900
+# Both count collections of the middle generation, which come before every full one.
+FULL_COLLECTION_BETWEEN_TESTS = 250
+FULL_COLLECTION_WITHIN_A_TEST = 1000
 DATABASE_FIXTURES = frozenset({"db", "transactional_db", "live_server"})
 
 
@@ -288,7 +288,14 @@ def pytest_collection_finish() -> None:
     # database test. The young generations keep their pace, because tests measure memory, and
     # nothing is frozen, because Hypothesis looks up referrers.
     young, middle, _ = gc.get_threshold()
-    gc.set_threshold(young, middle, 1000)
+    gc.set_threshold(young, middle, FULL_COLLECTION_WITHIN_A_TEST)
+
+
+def collect_garbage_between_tests() -> None:
+    # A full collection stops every thread. After minutes of tests it takes seconds, on a hosted
+    # machine longer than a test waits for its other thread.
+    if gc.get_count()[2] >= FULL_COLLECTION_BETWEEN_TESTS:
+        gc.collect()
 
 
 @pytest.hookimpl(wrapper=True)
@@ -310,6 +317,7 @@ def pytest_runtest_teardown() -> Iterator[None]:
         yield
     finally:
         connections.close_all()
+        collect_garbage_between_tests()
 
 
 @pytest.fixture(autouse=True)

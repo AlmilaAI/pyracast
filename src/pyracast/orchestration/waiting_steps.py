@@ -20,7 +20,14 @@ from pyracast.metering.official_schedule_scheduler import schedule_plants
 from pyracast.metering.official_schedule_status import schedule_steps
 from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
 from pyracast.plants.models import Plant
-from pyracast.regions.models import RegionStatus
+from pyracast.regions.models import (
+    LocationChangeStatus,
+    Region,
+    RegionLocationChangeRequest,
+    RegionStatus,
+    active_region,
+)
+from pyracast.regions.review import with_review_started_at
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
@@ -29,6 +36,8 @@ CHECK_KEY = "steps_waiting_for_platform_admin"
 
 
 class WaitingStep(StrEnum):
+    PLANT_REVIEW = "plant_review"
+    LOCATION_CHANGE_REVIEW = "location_change_review"
     PLAN_LINK_REVIEW = "plan_link_review"
     PLAN_BASIS_UNCONFIRMED = "plan_basis_unconfirmed"
     OUTAGE_REFERENCE_MISSING = "outage_reference_missing"
@@ -77,13 +86,33 @@ def _plant_steps(plant: WithAnnotations[Plant, _Candidate], now: datetime) -> se
     return found
 
 
+def approvals_waiting() -> dict[int, dict[WaitingStep, datetime]]:
+    """When each registered plant and location change that still needs our decision was sent."""
+    found: dict[int, dict[WaitingStep, datetime]] = {}
+    plants = with_review_started_at(
+        Region.objects.active().filter(
+            Exists(Plant.objects.active().filter(region_id=OuterRef("pk"))),
+            status=RegionStatus.PENDING,
+        )
+    )
+    for region_id, sent_at in plants.values_list("pk", "review_started_at"):
+        found[region_id] = {WaitingStep.PLANT_REVIEW: sent_at}
+    changes = RegionLocationChangeRequest.objects.filter(
+        active_region("region__"), status=LocationChangeStatus.PENDING
+    )
+    for region_id, sent_at in changes.values_list("region_id", "created_at"):
+        found.setdefault(region_id, {})[WaitingStep.LOCATION_CHANGE_REVIEW] = sent_at
+    return found
+
+
 def waiting_steps(
     now: datetime,
     *,
     unresolved: Mapping[int, OutageReferenceUnresolvedReason] | None = None,
+    approvals: Mapping[int, Mapping[WaitingStep, datetime]] | None = None,
 ) -> dict[int, tuple[WaitingStep, ...]]:
-    """The steps waiting at each approved plant's region, in WaitingStep order; the health
-    count, its plant list and the console's action links all read this one decision."""
+    """The steps waiting at each region, in WaitingStep order; the health count, its plant list
+    and the console's action links all read this one decision."""
     reasons = current_unresolved_references() if unresolved is None else unresolved
     found_by_region: dict[int, set[WaitingStep]] = {
         plant.region_id: _plant_steps(plant, now) for plant in _candidates()
@@ -91,6 +120,9 @@ def waiting_steps(
     for region_id, reason in reasons.items():
         if reason in ACTIONABLE_UNRESOLVED_REASONS:
             found_by_region.setdefault(region_id, set()).add(WaitingStep.OUTAGE_REFERENCE_MISSING)
+    sent = approvals_waiting() if approvals is None else approvals
+    for region_id, steps in sent.items():
+        found_by_region.setdefault(region_id, set()).update(steps)
     return {
         region_id: tuple(step for step in WaitingStep if step in found)
         for region_id, found in sorted(found_by_region.items())
