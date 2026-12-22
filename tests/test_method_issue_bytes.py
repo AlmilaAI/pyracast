@@ -244,7 +244,9 @@ def test_partial_crossing_preserves_every_private_issue_and_mail_byte(
             assert together[surface] == expected, (order, surface)
 
 
-def test_each_prepared_day_carries_its_issued_basis(morning: Morning) -> None:
+def test_each_prepared_day_names_its_issue_and_no_value_the_mail_leaves_out(
+    morning: Morning,
+) -> None:
     morning.hold_previous()
     fake_version(morning.monkeypatch)
     morning.cycle(REFERENCE + TICK, deliver=False)
@@ -258,9 +260,6 @@ def test_each_prepared_day_carries_its_issued_basis(morning: Morning) -> None:
     assert delivery.prepared_message
     report = delivery.prepared_message["report_context"]
     assert report["tenant_id"] == morning.system.tenant.pk
-    assert "assumed_state" not in report
     for day in report["days"]:
         assert day["issue_id"]
-        assert day["assumed_state"]
-        assert day["forecast_basis"]["limit_mw"] == day["normal"]["limit_mw"]
-        assert "latest_usable_production_day" not in day["forecast_basis"]
+        assert {"assumed_state", "forecast_basis"}.isdisjoint(day)
