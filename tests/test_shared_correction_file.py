@@ -144,7 +144,7 @@ def _first_input(**limits: float) -> Callable[[Arrays], None]:
         (_set("feature", 0, 200), "a branch asks for an unknown input"),
         (lambda arrays: arrays.update(root=arrays["root"][:-1]), "models do not fit the trees"),
         (
-            _meta(lambda meta: meta["models"][1].update(first_tree=0)),
+            _meta(lambda meta: meta["models"][0].update(first_tree=1)),
             "models do not fit the trees",
         ),
     ],

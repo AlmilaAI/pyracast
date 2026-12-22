@@ -1621,13 +1621,13 @@ def test_replay_compares_the_issued_forecast_with_the_shared_correction(
     _seed_real_history_for_replay(
         replay, export_limit_mw=99.85, dc_mw=130.48, use_roof=False, record_version=None
     )
-    options = (FIRST, FIRST, "--candidate", "open-blend-v5")
+    options = (FIRST, FIRST, "--candidate", "open-blend-v5-shared")
 
     document = replay.replay_json(*options)
 
     assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
     assert document["arms"]["a"]["version"] == "open-blend-v4"
-    assert document["arms"]["b"]["version"] == "open-blend-v5"
+    assert document["arms"]["b"]["version"] == "open-blend-v5-shared"
     (day,) = document["days"]
     assert day["a"]["status"] == day["b"]["status"] == "issued"
     assert day["a"]["uncorrected_hours"] is None
@@ -1644,6 +1644,53 @@ def test_replay_compares_the_issued_forecast_with_the_shared_correction(
     assert refused["b"]["error"] == "DamagedCorrectionFileError"
     assert refused["b"]["score"] is None
     assert refused["b"]["uncorrected_hours"] is None
+
+
+def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
+    replay: ReplayPlant,
+) -> None:
+    from types import MappingProxyType
+
+    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.method_forecasts import replay_versions
+    from pyracast.shared_correction.base_record import InverterAcInService
+    from tests.support.forecast_replay import hourly_method
+    from tests.support.method_issues import TRACKING_ARRAYS
+
+    replay.capacity(
+        (Row(1, HISTORY_FROM, 10, 16, 4, 12, arrays=TRACKING_ARRAYS),), LIVE_SLOT - 3 * DAY
+    )
+    replay.outage(
+        local_hour(HISTORY_DAYS[0], 0),
+        local_hour(HISTORY_DAYS[1], 0),
+        recorded_at=LIVE_SLOT - HOUR,
+        effect="stations_out",
+        stations_out=[1, 2],
+    )
+    recorded_morning(replay)
+    replay.outage(
+        local_hour(FIRST, 0), None, recorded_at=READ_AT, effect="stations_out", stations_out=[3]
+    )
+    told: list[tuple[InverterAcInService, ...]] = []
+
+    def new_base(inputs: MethodInput, inverter_ac: tuple[InverterAcInService, ...]) -> MethodOutput:
+        told.append(inverter_ac)
+        return hourly_method("open-blend-v5", None)(inputs)
+
+    replay.monkeypatch.setattr(
+        replay_versions, "_NEW_BASE", MappingProxyType({"open-blend-v5": new_base})
+    )
+
+    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v5")
+
+    assert document["days"][0]["b"]["status"] == "issued"
+    assert told == [
+        (
+            InverterAcInService(local_hour(HISTORY_FROM, 0), None),
+            InverterAcInService(local_hour(HISTORY_DAYS[0], 0), 6),
+            InverterAcInService(local_hour(HISTORY_DAYS[1], 0), None),
+        )
+    ]
 
 
 def test_replay_refuses_candidate_v4_on_v4_only_and_stand_in_only_spans(
