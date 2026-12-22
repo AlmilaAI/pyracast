@@ -60,7 +60,9 @@
   mixed statuses fail.
 - Each day uses dated capacity (zero export ceiling stops export imports) and refuses well-covered
   solar days shifted by ≥1 hour. For panels, valid night readings and daytime negatives within 0.5% of
-  ceiling zero; frozen daylight readings become invalid, allowing for clipping.
+  ceiling zero; frozen daylight readings become invalid, allowing for clipping. A constant reading below
+  0.5% of AC capacity stays as measured (the plant stood still, `standing.py`) unless the same value also
+  holds through a night and over two daylight hours on both sides of it (a stopped logger).
 - Confirmation names the review version. Each day group rechecks configuration, code run, capacity,
   readings and hidden protected rows under the coverage rule; chunk mismatches roll back and stop
   (`revisions_changed`). Progress survives requeues and page close; stopping confirms and keeps saved

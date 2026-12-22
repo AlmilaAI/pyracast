@@ -13,10 +13,11 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   second figure: [forecast-and-comparison.md](forecast-and-comparison.md).
 - An open full outage is compared with the plant's readings in the dispatcher cycle after either changes
   (`open_stop_runtime.py`). It ends by itself at the first of two consecutive complete daylight hours above 2 % of
-  AC capacity that follow a measured standstill or the moment it was recorded; the card says the end comes
-  from production data. Edited or invalid values, and meters that also carry a battery or another source, end
-  nothing. After a person reopens it, only later hours count. A measured standstill rests the question below;
-  without either, the plant is asked.
+  AC capacity that follow a measured standstill (two at zero or at one constant value below 0.5 % of AC
+  capacity) or the moment it was recorded; the card says the end comes from production data. Edited or
+  invalid values, and meters that also carry a battery or another source, end nothing. After a person
+  reopens it, only later hours count. A measured standstill rests the question below; without either, the
+  plant is asked.
 - Every write adds an immutable revision; reads as of a past time see the revision known then.
 - Forecast (today onward) shows active open-loss questions in their own section (filtered before paging);
   Outages gathers all pages, orders active-question cards first, and places a short question (`Still so?` or

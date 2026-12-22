@@ -312,6 +312,39 @@ def test_readings_that_show_the_standstill_rest_the_question(site: Site) -> None
     assert site.question(row) == "still_so"
 
 
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_a_small_constant_reading_shows_the_standstill(site: Site, minutes: int) -> None:
+    row = site.stop(site.at(MONDAY, 12))
+    site.clock(site.at(WEDNESDAY, 9))
+    site.measure(MONDAY, day_hours(9, 16, 0.4), minutes=minutes)
+    site.check()
+    assert_open(row)
+    assert site.question(row) is None
+
+    site.measure(TUESDAY, day_hours(9, 11, 0.4) | day_hours(11, 16, PRODUCING_MWH), minutes=minutes)
+    site.check()
+    row.refresh_from_db()
+    assert row.ends_at == site.at(TUESDAY, 11)
+
+
+@pytest.mark.parametrize(
+    "monday",
+    [
+        pytest.param(day_hours(10, 16, 0.65), id="half a percent of the AC capacity"),
+        pytest.param({10: 0.1, 11: 0.2, 12: 0.3, 13: 0.2}, id="small but changing"),
+        pytest.param({9: 0.4, 10: 0.4, 11: 0.3}, id="constant until the stop began"),
+        pytest.param({6: 0.4, 7: 0.4, 17: 0.4, 18: 0.4}, id="dawn and dusk"),
+    ],
+)
+def test_other_low_readings_show_no_standstill(site: Site, monday: dict[int, float]) -> None:
+    row = site.stop(site.at(MONDAY, 10))
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, monday)
+    site.check()
+    assert_open(row)
+    assert site.question(row) == "still_so"
+
+
 def test_without_readings_the_plant_is_asked_and_its_answer_rests_the_question(
     site: Site,
 ) -> None:

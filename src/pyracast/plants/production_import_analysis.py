@@ -1,5 +1,6 @@
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -30,11 +31,13 @@ from pyracast.plants.production_import_reader import (
     timestamp,
     unguarded,
 )
-from pyracast.solar import daylight_window
+from pyracast.plants.standing import within_standing_power
+from pyracast.solar import TimeWindows, daylight_window
 
 UNITS = ("kW", "MW", "kWh", "MWh")
 HOUR = timedelta(hours=1)
 MINUTE = timedelta(minutes=1)
+LONGEST_CHANCE_REPEAT = 2 * HOUR
 
 
 @dataclass(frozen=True, slots=True)
@@ -338,6 +341,34 @@ def _offset(rows: list[Reading], minutes: int, ceiling: float, noon: datetime) -
     return (start + span / 2 - noon) / MINUTE
 
 
+def _constant_runs(rows: Iterable[Reading], minutes: int) -> Iterator[list[Reading]]:
+    for _, items in groupby(
+        enumerate(rows),
+        key=lambda pair: (pair[1].energy_mwh, pair[1].starts_at - pair[0] * minutes * MINUTE),
+    ):
+        yield [row for _, row in items]
+
+
+def _held_by_logger(
+    days: dict[date, list[Reading]], windows: dict[date, TimeWindows], minutes: int
+) -> set[datetime]:
+    """Starts of readings that one value holds through a night and the daylight on both sides.
+
+    A night alone proves nothing: some meters repeat their last value until morning.
+    """
+    held: set[datetime] = set()
+    valid = (row for rows in days.values() for row in rows if row.quality == "valid")
+    for run in _constant_runs(valid, minutes):
+        lit = Counter(
+            row.day
+            for row in run
+            if any(begin <= row.starts_at and row.ends_at <= end for begin, end in windows[row.day])
+        )
+        if sum(count * minutes * MINUTE > LONGEST_CHANCE_REPEAT for count in lit.values()) > 1:
+            held.update(row.starts_at for row in run)
+    return held
+
+
 def _frozen(
     rows: list[Reading],
     minutes: int,
@@ -346,6 +377,7 @@ def _frozen(
     limit: float | None,
     begin: datetime,
     end: datetime,
+    held_by_logger: set[datetime],
     review: dict[str, Any],
 ) -> None:
     daylight = [
@@ -354,13 +386,9 @@ def _frozen(
         if r.quality == "valid" and r.energy_mwh > 0 and r.starts_at < end and r.ends_at > begin
     ]
     peak = max((float(r.energy_mwh) for r in daylight), default=0.0)
-    for _, items in groupby(
-        enumerate(daylight),
-        key=lambda pair: (pair[1].energy_mwh, pair[1].starts_at - pair[0] * minutes * MINUTE),
-    ):
-        group = [r for _, r in items]
-        duration = minutes * sum(r.starts_at >= begin and r.ends_at <= end for r in group)
-        if duration <= 120:
+    for group in _constant_runs(daylight, minutes):
+        duration = minutes * MINUTE * sum(r.starts_at >= begin and r.ends_at <= end for r in group)
+        if duration <= LONGEST_CHANCE_REPEAT:
             continue
         energy = float(group[0].energy_mwh)
         power = energy * 60 / minutes
@@ -369,11 +397,16 @@ def _frozen(
             if limit
             else (energy < 0.98 * peak or power < 0.45 * capacity.dc_capacity_mw)
         )
-        if frozen:
+        standing = (
+            within_standing_power(power, capacity) and group[0].starts_at not in held_by_logger
+        )
+        if frozen and standing:
+            review["standing_still"] += len(group)
+        elif frozen:
             for r in group:
                 r.quality = "invalid"
             review["frozen_invalid"] += len(group)
-        elif duration > 240 and "plateau" not in review["warnings"]:
+        elif duration > 4 * HOUR and "plateau" not in review["warnings"]:
             review["warnings"].append("plateau")
 
 
@@ -414,6 +447,7 @@ def _clean(
             review["warnings"].append("timestamp_edge_sun_mismatch")
     else:
         review["warnings"].append("sun_check_skipped")
+    held_by_logger = _held_by_logger(days, windows, minutes)
     for day, rows in days.items():
         capacity = capacities[day]
         ceiling = ceilings[day]
@@ -438,7 +472,15 @@ def _clean(
             kept.append(row)
         for begin, end in windows[day]:
             _frozen(
-                kept, minutes, capacity, ceiling, power_limit(meter, capacity), begin, end, review
+                kept,
+                minutes,
+                capacity,
+                ceiling,
+                power_limit(meter, capacity),
+                begin,
+                end,
+                held_by_logger,
+                review,
             )
         result.rows.extend(kept)
     result.count_refusals()
@@ -495,6 +537,7 @@ def analyse_file(
         night_zeroed=0,
         daylight_rest_zeroed=0,
         frozen_invalid=0,
+        standing_still=0,
         capacity_min_mw=min(ceilings.values(), default=None),
         capacity_max_mw=max(ceilings.values(), default=None),
     )

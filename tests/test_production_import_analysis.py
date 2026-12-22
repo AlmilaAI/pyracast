@@ -2,10 +2,20 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
+import pytest
+
 from pyracast.plants.capacity import OtherGenerationSpec, Row, StorageSpec
 
+PLANT = Row(1, date(2025, 1, 1), 14, 16)
 
-def analyse(text: str, capacity: Row | None = None, **answers: str) -> Any:
+
+def analyse(
+    text: str,
+    capacity: Row = PLANT,
+    *,
+    capacities: tuple[Row, ...] = (),
+    **answers: str,
+) -> Any:
     from pyracast.plants.production_import_analysis import analyse_file
     from pyracast.plants.production_import_reader import read_file
 
@@ -16,7 +26,7 @@ def analyse(text: str, capacity: Row | None = None, **answers: str) -> Any:
         latitude=40,
         longitude=29,
         basis="net_export",
-        capacities=(capacity or Row(1, date(2025, 1, 1), 14, 16),),
+        capacities=capacities or (capacity,),
         cutoff=datetime(2026, 11, 9, tzinfo=UTC),
     )
 
@@ -288,3 +298,79 @@ def test_unit_heuristic_refuses_finite_values_whose_capacity_ratio_overflows() -
     )
     assert two_days.review["refusal_code"] == "no_unit_fits"
     assert two_days.rows == []
+
+
+def production_file(hourly_mw: dict[int, float], *, minutes: int) -> str:
+    """MW from 1 May 2026, zero at night and changing by day except in the hours given."""
+    rows = ["time,MW"]
+    for index in range(72 * 60 // minutes):
+        stamp = datetime(2026, 5, 1) + timedelta(minutes=minutes * index)
+        hour = index * minutes // 60
+        lit = 6 <= stamp.hour < 20
+        rows.append(f"{stamp},{hourly_mw.get(hour, 1 + index % 7 / 10 if lit else 0)}")
+    return "\n".join(rows)
+
+
+PLANT_14_MW_AC = Row(1, date(2025, 1, 1), 14, 16, inverter_capacity_mw=14)
+
+
+def held(first: int, last: int, power_mw: float) -> dict[int, float]:
+    return dict.fromkeys(range(first, last), power_mw)
+
+
+def reviewed(hourly_mw: dict[int, float], *, minutes: int = 60) -> tuple[int, int]:
+    text = production_file(hourly_mw, minutes=minutes)
+    review = analyse(text, PLANT_14_MW_AC, timestamp_edge="start").review
+    return review["standing_still"], review["frozen_invalid"]
+
+
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_a_small_constant_daylight_reading_is_production_of_a_standing_plant(minutes: int) -> None:
+    text = production_file(held(9, 17, 0.049), minutes=minutes)
+    result = analyse(text, PLANT_14_MW_AC, timestamp_edge="start")
+    values = 8 * 60 // minutes
+    assert (result.review["standing_still"], result.review["frozen_invalid"]) == (values, 0)
+    stood = [row for row in result.rows if row.energy_mwh == Decimal("0.049") * minutes / 60]
+    assert [row.quality for row in stood] == ["valid"] * values
+
+
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_a_constant_reading_from_half_a_percent_of_ac_capacity_is_frozen(minutes: int) -> None:
+    values = 8 * 60 // minutes
+    assert reviewed(held(9, 17, 0.069996), minutes=minutes) == (values, 0)
+    assert reviewed(held(9, 17, 0.07), minutes=minutes) == (0, values)
+
+
+def test_the_capacity_of_each_day_decides_what_stands_still() -> None:
+    text = production_file(held(9, 17, 0.049) | held(33, 41, 0.049), minutes=60)
+    capacities = (
+        Row(1, date(2025, 1, 1), 14, 16, inverter_capacity_mw=8),
+        Row(2, date(2026, 5, 2), 14, 16, inverter_capacity_mw=14),
+    )
+    result = analyse(text, capacities=capacities, timestamp_edge="start")
+    assert {row.day for row in result.rows if row.quality == "invalid"} == {date(2026, 5, 1)}
+    assert (result.review["standing_still"], result.review["frozen_invalid"]) == (8, 8)
+
+
+@pytest.mark.parametrize(
+    ("hourly_mw", "expected"),
+    [
+        pytest.param(held(9, 20, 0.049) | held(30, 41, 0.049), (22, 0), id="zero at night"),
+        pytest.param(
+            held(9, 20, 0.049) | held(20, 30, -0.014) | held(30, 41, 0.049),
+            (22, 0),
+            id="own use at night",
+        ),
+        pytest.param(held(19, 55, 0.049), (14, 0), id="last value repeated at night"),
+        pytest.param(held(9, 41, 0.049), (0, 22), id="held by a stopped logger"),
+        pytest.param(held(9, 65, 0.049), (0, 36), id="logger stopped for days"),
+    ],
+)
+def test_the_night_between_tells_a_stopped_logger_from_a_standing_plant(
+    hourly_mw: dict[int, float], expected: tuple[int, int]
+) -> None:
+    assert reviewed(hourly_mw) == expected
+
+
+def test_dawn_and_dusk_alone_say_nothing_about_a_standing_plant() -> None:
+    assert reviewed(held(3, 8, 0.049) | held(18, 24, 0.049)) == (0, 0)

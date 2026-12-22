@@ -15,6 +15,7 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.production import slot_value
+from pyracast.plants.standing import within_standing_power
 from pyracast.solar import daylight_window
 
 PRODUCING_SHARE_OF_AC_CAPACITY = 0.02
@@ -24,8 +25,16 @@ _HOUR = timedelta(hours=1)
 @dataclass(frozen=True, slots=True)
 class MeasuredHour:
     starts_at: datetime
+    energy_mwh: float
     producing: bool
-    idle: bool
+    within_standing_power: bool
+
+    def stands_still_with(self, following: MeasuredHour) -> bool:
+        return (
+            self.within_standing_power
+            and following.within_standing_power
+            and self.energy_mwh == following.energy_mwh
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +54,7 @@ def read_stop(hours: Iterable[MeasuredHour], stated_at: datetime) -> StopReading
     for first, second in pairwise(hours):
         if second.starts_at - first.starts_at != _HOUR:
             continue
-        if first.idle and second.idle:
+        if first.stands_still_with(second):
             standing_at, resumed_at = second.starts_at, None
         elif (
             resumed_at is None
@@ -85,7 +94,12 @@ def measured_daylight_hours(
             value = slot_value(readings[day], start, start + _HOUR)
             if value is not None:
                 energy = value["energy_mwh"]
-                yield MeasuredHour(start, producing=energy > threshold, idle=energy <= 0)
+                yield MeasuredHour(
+                    start,
+                    energy,
+                    producing=energy > threshold,
+                    within_standing_power=within_standing_power(energy, installed),
+                )
 
 
 def _daylight_hours(configuration: PlantConfiguration, day: date) -> Iterator[datetime]:
