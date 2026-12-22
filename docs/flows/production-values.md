@@ -1,6 +1,6 @@
 # Production values
 
-`src/pyracast/plants/` owns entered values, file imports and CSV downloads.
+`src/pyracast/plants/` owns entered values, file imports and downloads.
 
 ## Which value counts
 
@@ -71,11 +71,12 @@
 - Files require one interval length (15, 30 or 60 minutes); incomplete hours contribute nothing to
   totals. Forecasts use complete contiguous valid UTC hours (`complete_utc_hours_v3`).
 
-## CSV download
+## Download
 
-- Browser exports use `display_units` (`Actual (kWh)` / `Actual (MWh)`). Native days export rows
-  (skipping gaps) rounded half away from zero at storage scale (≤3 kWh or ≤6 MWh decimals), unquoted
-  `.`-decimal without trailing zeros, preserving 1 Wh on re-upload for single-interval-length files.
-  Omit provenance, internal ids and Solcast data. Guard leading `=`, `+`, `-` or `@` with an
-  apostrophe unless a plain signed number (import strips it).
+- The browser writes `.xlsx` (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
+  Production cells keep storage scale (3 kWh or 6 MWh decimals, half away from zero) and show
+  `hourly_decimals`; files with one interval length upload back unchanged. Gaps are skipped.
+- Times are plant-clock date cells; around a clock change their number format names the offset, which
+  the upload reads.
+- Omit provenance, internal ids and Solcast data.
 - Refused-rows downloads include stable reason codes and translated headings and reasons.

@@ -1,6 +1,4 @@
 import { serveImport } from "./support/plant-screens";
-import { readFile } from "node:fs/promises";
-import Papa from "papaparse";
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import { forecastIssue } from "./support/forecast-series";
@@ -21,6 +19,7 @@ import {
     unlicensed800KwUnits,
     type Mock,
 } from "./support/workspace";
+import { downloadedRows } from "./support/workbook";
 
 type Schemas = components["schemas"];
 type Language = "en" | "tr";
@@ -284,7 +283,7 @@ async function expectNoHorizontalOverflow(page: Page) {
 for (const { language, width, height } of MATRIX) {
     const tr = language === "tr";
 
-    test(`P7 portfolio, forecast and CSV download render 800 kW unlicensed plant in kWp/kWh/kW (${language}, ${width}px)`, async ({
+    test(`P7 portfolio, forecast and Excel download render 800 kW unlicensed plant in kWp/kWh/kW (${language}, ${width}px)`, async ({
         page,
     }) => {
         await page.setViewportSize({ width, height });
@@ -320,19 +319,13 @@ for (const { language, width, height } of MATRIX) {
             page.waitForEvent("download"),
             page
                 .getByRole("button", {
-                    name: tr ? "CSV indir" : "Download CSV",
+                    name: tr ? "Excel indir" : "Download Excel",
                 })
                 .click(),
         ]);
-        const csv = Papa.parse<string[]>(
-            await readFile(await download.path(), "utf8"),
-            { skipEmptyLines: true },
-        ).data;
-        expect(csv[0]).toContain(tr ? "Tahmin (kWh)" : "Forecast (kWh)");
-        expect(csv[0]).toContain(
-            tr ? "Ortalama güç (kW)" : "Average power (kW)",
-        );
-        expect(csv[1]).toContain("642.4");
+        const rows = await downloadedRows(download);
+        expect(rows[0]).toContain(tr ? "Tahmin (kWh)" : "Forecast (kWh)");
+        expect(rows[1]).toContain(642);
     });
 }
 
@@ -538,7 +531,7 @@ for (const { language, width, height } of MATRIX) {
 for (const { language, width, height } of MATRIX) {
     const tr = language === "tr";
 
-    test(`P7 production editor handles kWh display, separator confirmation, quality-only save, CSV export and import preview (${language}, ${width}px)`, async ({
+    test(`P7 production editor handles kWh display, separator confirmation, quality-only save, Excel export and import preview (${language}, ${width}px)`, async ({
         page,
     }) => {
         await page.setViewportSize({ width, height });
@@ -627,16 +620,13 @@ for (const { language, width, height } of MATRIX) {
             page.waitForEvent("download"),
             page
                 .getByRole("button", {
-                    name: tr ? "CSV indir" : "Download CSV",
+                    name: tr ? "Excel indir" : "Download Excel",
                 })
                 .click(),
         ]);
-        const csv = Papa.parse<string[]>(
-            await readFile(await download.path(), "utf8"),
-            { skipEmptyLines: true },
-        ).data;
-        expect(csv[0]).toContain(tr ? "Gerçekleşen (kWh)" : "Actual (kWh)");
-        expect(csv[1]).toContain("123.456");
+        const rows = await downloadedRows(download);
+        expect(rows[0]).toContain(tr ? "Gerçekleşen (kWh)" : "Actual (kWh)");
+        expect(rows[1]).toContain(123.456);
 
         const editBtn = page.getByRole("button", {
             name: tr ? /11:00.*düzenle/i : /^Edit 11:00/,

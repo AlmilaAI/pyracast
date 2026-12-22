@@ -40,7 +40,7 @@ Customers read issued forecasts in Forecast and score them against measured prod
   `calculation_out_of_range`.
 - Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`; explicit
   `15`/`60` works), fall back from `15` to `60` when absent, and render quarter days with gapless charts,
-  overlaid outage bars, open hour-grouped tables and per-quarter CSVs.
+  overlaid outage bars, open hour-grouped tables and per-quarter downloads.
 
 ## Comparison
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision `ComparisonResult`

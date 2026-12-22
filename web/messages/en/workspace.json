@@ -263,7 +263,7 @@
     },
     "PlantWorkspace": {
         "allPlants": "← All plants",
-        "downloadPlantCSV": "Download technical details (CSV)",
+        "downloadPlant": "Download technical details (Excel)",
         "plantSections": "Plant sections",
         "forecast": "Forecast",
         "production": "Production",
@@ -407,7 +407,6 @@
         "closeForm": "Close",
         "editorHeld": "Your change request for this outage is waiting for approval. Withdraw it before you send another change.",
         "loadingOutages": "Loading outages…",
-        "downloadOutagesCSV": "Download CSV",
         "noOutagesRecorded": "No outages recorded.",
         "availablePanels": "Panel capacity in service: {value} {unit}",
         "editReport": "Edit outage",

@@ -1,7 +1,5 @@
 import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
-import { readFile } from "node:fs/promises";
-import Papa from "papaparse";
 import { routeHourlyForecast } from "./support/forecast-series";
 import {
     accountWith,
@@ -9,6 +7,7 @@ import {
     region,
     sessionIdentity,
 } from "./support/workspace";
+import { downloadedRecords } from "./support/workbook";
 
 const start = Date.parse("2026-11-14T09:00:00Z");
 function intervals() {
@@ -217,7 +216,7 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
-test("an issued forecast uses its update time in the CSV filename", async ({
+test("an issued forecast uses its update time in the file name", async ({
     page,
 }, testInfo) => {
     await openForecast(page);
@@ -242,35 +241,19 @@ test("an issued forecast uses its update time in the CSV filename", async ({
     await expect(table.getByRole("row")).toHaveCount(3);
     const download = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .click();
     const file = await download;
     expect(file.suggestedFilename()).toBe(
-        "pyracast-w1-sunfield-energy-p11-east-array-2026-11-14-20261113T2100-generation.csv",
+        "pyracast-w1-sunfield-energy-p11-east-array-2026-11-14-20261113T2100-generation.xlsx",
     );
-    const records = Papa.parse<Record<string, string>>(
-        await readFile(await file.path(), "utf8"),
-        { header: true, skipEmptyLines: true },
-    );
-    expect(records.meta.fields).toEqual([
-        "Workspace",
-        "Plant",
+    const records = await downloadedRecords(file);
+    expect(Object.keys(records[0]!)).toEqual([
         "Start",
         "End",
         "Forecast (MWh)",
-        "Average power (MW)",
-        "Panel capacity (MWp)",
-        "Power limit (MW)",
-        "Limit basis",
-        "Meter point",
-        "History from",
-        "History through",
-        "Measured history days",
     ]);
-    expect(records.data.map((row) => row["Forecast (MWh)"])).toEqual([
-        "2",
-        "2",
-    ]);
+    expect(records.map((row) => row["Forecast (MWh)"])).toEqual([2, 2]);
     await page.screenshot({
         path: testInfo.outputPath("forecast-intervals.png"),
         fullPage: true,
@@ -282,7 +265,6 @@ test("generation intervals show energy without redundant visible power columns",
 }) => {
     const requests = await openForecast(page);
     await expect(page.getByLabel("Interval", { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/CSV includes all/)).toHaveCount(0);
     await expect(
         page.getByRole("checkbox", { name: "Show full day", exact: true }),
     ).toHaveCount(0);
@@ -313,18 +295,14 @@ test("generation intervals show energy without redundant visible power columns",
     ).toBeVisible();
     const download = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const records = Papa.parse<Record<string, string>>(
-        await readFile(await (await download).path(), "utf8"),
-        { header: true, skipEmptyLines: true },
-    );
-    expect(records.data).toHaveLength(2);
-    expect(records.data[0]).toMatchObject({
-        Start: "2026-11-14T12:00:00+03:00",
-        End: "2026-11-14T13:00:00+03:00",
-        "Average power (MW)": "2",
-        "Forecast (MWh)": "2",
+    const records = await downloadedRecords(await download);
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({
+        Start: "2026-11-14 12:00",
+        End: "2026-11-14 13:00",
+        "Forecast (MWh)": 2,
     });
     expect(
         new Set(requests.map((query) => query.get("resolution_minutes"))),
@@ -398,34 +376,18 @@ for (const scenario of ["outage"] as const) {
         ).toBeLessThanOrEqual(320);
         const download = page.waitForEvent("download");
         await page
-            .getByRole("button", { name: "Download CSV", exact: true })
+            .getByRole("button", { name: "Download Excel", exact: true })
             .click();
-        const records = Papa.parse<Record<string, string>>(
-            await readFile(await (await download).path(), "utf8"),
-            { header: true, skipEmptyLines: true },
-        );
-        expect(records.meta.fields).toEqual([
-            "Workspace",
-            "Plant",
+        const records = await downloadedRecords(await download);
+        expect(Object.keys(records[0]!)).toEqual([
             "Start",
             "End",
             "Without full outage (MWh)",
             "With full outage (MWh)",
-            "Average power without full outage (MW)",
-            "Average power with full outage (MW)",
-            "Panel capacity (MWp)",
-            "Power limit (MW)",
-            "Limit basis",
-            "Meter point",
-            "History from",
-            "History through",
-            "Measured history days",
         ]);
-        expect(records.data[0]).toMatchObject({
-            "Without full outage (MWh)": "2",
-            "With full outage (MWh)": "1",
-            "Average power without full outage (MW)": "2",
-            "Average power with full outage (MW)": "1",
+        expect(records[0]).toMatchObject({
+            "Without full outage (MWh)": 2,
+            "With full outage (MWh)": 1,
         });
     });
 }

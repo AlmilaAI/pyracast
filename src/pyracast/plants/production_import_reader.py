@@ -155,6 +155,16 @@ def timestamp(value: str, zone: ZoneInfo) -> datetime:
     return local.astimezone(UTC)
 
 
+def _workbook_value(cell: Any) -> Any:
+    # Our downloads tell a repeated or changing hour apart only by the offset in its number format.
+    value = cell.value
+    if isinstance(value, datetime) and (
+        offset := re.search(r"\(UTC([+-]\d\d:\d\d)\)", cell.number_format)
+    ):
+        return datetime.fromisoformat(f"{value.isoformat()}{offset[1]}")
+    return value
+
+
 def _checked_rows(rows: Iterable[tuple[int, Iterable[Any]]], sheet: str) -> Iterator[Record]:
     for n, row in rows:
         if n > MAX_IMPORT_ROWS + 1:
@@ -207,7 +217,8 @@ def _workbook(data: bytes) -> Generator[Iterator[Record]]:
         for sheet in book.worksheets:
             # Formatting can inflate the declared range, and some writers understate it.
             sheet.reset_dimensions()
-            yield _checked_rows(enumerate(sheet.values, 1), sheet.title)
+            rows = ([_workbook_value(cell) for cell in row] for row in sheet.iter_rows())
+            yield _checked_rows(enumerate(rows, 1), sheet.title)
 
 
 def _combine(sheets: Iterable[Iterator[Record]], decimal_comma: bool) -> Table:

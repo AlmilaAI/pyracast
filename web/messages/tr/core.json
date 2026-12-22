@@ -273,7 +273,7 @@
         "working": "İşleniyor…",
         "changedField": "{field}: {before} → {after}"
     },
-    "CsvFile": {
+    "ExportFile": {
         "columns": {
             "plant": "Santral",
             "start": "Başlangıç",
@@ -309,13 +309,7 @@
             "mounting": "Montaj",
             "production_start": "Üretime başlama tarihi",
             "eic": "EIC kodu",
-            "workspace": "Çalışma alanı",
-            "power_limit_mw": "Güç sınırı ({unit})",
-            "limit_basis": "Sınır kaynağı",
-            "history_from": "Geçmiş başlangıcı",
-            "history_through": "Geçmiş sonu",
-            "measured_history_days": "Ölçümlü geçmiş günü",
-            "settings_assumed": "Ayarlar varsayıldı"
+            "workspace": "Çalışma alanı"
         },
         "words": {
             "mixed": "Farklı durumlar",
@@ -328,11 +322,7 @@
             "tracking": "Tek eksenli takip",
             "dual_axis": "Çift eksenli takip",
             "other": "Diğer",
-            "multiple_arrays": "Çoklu dizi",
-            "export_limit": "Şebekeye veriş sınırı",
-            "inverter_capacity": "İnverter gücü",
-            "yes": "Evet",
-            "no": "Hayır"
+            "multiple_arrays": "Çoklu dizi"
         },
         "files": {
             "outages": "kesintiler",

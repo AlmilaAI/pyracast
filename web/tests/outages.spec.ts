@@ -13,10 +13,9 @@ import {
     type AccountState,
     type Mock,
 } from "./support/workspace";
-import { readFile } from "node:fs/promises";
-import Papa from "papaparse";
 import { errorBody } from "./support/errors";
 import type { components } from "../src/lib/schema";
+import { downloadedRecords } from "./support/workbook";
 
 type Schemas = components["schemas"];
 
@@ -421,30 +420,15 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     );
     const download = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const file = await (await download).path();
-    const csv = Papa.parse<Record<string, string>>(
-        await readFile(file, "utf8"),
-        { header: true, skipEmptyLines: true },
-    ).data;
-    expect(csv).toHaveLength(3);
-    expect(csv[1]).toEqual({
-        Workspace: "Tenant (#1)",
-        Plant: "Outage plant (#11)",
-        Start: "2026-11-12T12:00:00+03:00",
-        End: "2026-11-12T13:00:00+03:00",
-        "Without full outage (MWh)": "2",
-        "With full outage (MWh)": "0",
-        "Average power without full outage (MW)": "2",
-        "Average power with full outage (MW)": "0",
-        "Panel capacity (MWp)": "",
-        "Power limit (MW)": "",
-        "Limit basis": "",
-        "Meter point": "",
-        "History from": "",
-        "History through": "",
-        "Measured history days": "",
+    const records = await downloadedRecords(await download);
+    expect(records).toHaveLength(3);
+    expect(records[1]).toEqual({
+        Start: "2026-11-12 12:00",
+        End: "2026-11-12 13:00",
+        "Without full outage (MWh)": 2,
+        "With full outage (MWh)": 0,
     });
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await expect(
@@ -700,7 +684,7 @@ test("an edit sent again after an unanswered try to an outage cancelled meanwhil
     ).toBeVisible();
     // The export waits for the reads the unanswered try started; one answered after the cancellation removes Save.
     await expect(
-        page.getByRole("button", { name: "Download CSV", exact: true }),
+        page.getByRole("button", { name: "Download Excel", exact: true }),
     ).toBeEnabled();
     state.elsewhere({ status: "cancelled" });
     reachable = true;
@@ -972,7 +956,7 @@ test("the outage export waits for the list reloaded after a stale edit", async (
         }),
     ).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Download CSV" }),
+        page.getByRole("button", { name: "Download Excel" }),
     ).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Working…" })).toBeDisabled();
     holding = false;
@@ -981,11 +965,8 @@ test("the outage export waits for the list reloaded after a stale edit", async (
         page.getByRole("heading", { name: "Changed meanwhile" }),
     ).toBeVisible();
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download CSV" }).click();
-    const records = Papa.parse<Record<string, string>>(
-        await readFile(await (await download).path(), "utf8"),
-        { header: true, skipEmptyLines: true },
-    ).data;
+    await page.getByRole("button", { name: "Download Excel" }).click();
+    const records = await downloadedRecords(await download);
     expect(records.map((record) => record.Title)).toEqual([
         "Changed meanwhile",
     ]);
@@ -2802,7 +2783,7 @@ test("a viewer proposal carries expected_return_on for an open partial outage", 
     });
 });
 
-test("outages tab hides empty CSV download, keeps heading sr-only, merges partial effect, and orders viewer reason last", async ({
+test("outages tab hides the download of an empty list, keeps heading sr-only, merges partial effect, and orders viewer reason last", async ({
     page,
 }) => {
     await workspace(page, true, { role: "viewer" });
@@ -2814,7 +2795,7 @@ test("outages tab hides empty CSV download, keeps heading sr-only, merges partia
         page.getByRole("heading", { level: 2, name: "Outages", exact: true }),
     ).toHaveClass(/\bsr-only\b/);
     await expect(
-        page.getByRole("button", { name: "Download CSV", exact: true }),
+        page.getByRole("button", { name: "Download Excel", exact: true }),
     ).toHaveCount(0);
 
     await page

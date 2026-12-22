@@ -183,7 +183,9 @@ test("viewer reads shared settings without write controls or requests", async ({
     });
     await expect(inverter.locator("dt + dd")).toHaveText("4\u00a0MW AC");
     await expect(
-        page.getByRole("button", { name: "Download technical details (CSV)" }),
+        page.getByRole("button", {
+            name: "Download technical details (Excel)",
+        }),
     ).toBeVisible();
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
@@ -287,7 +289,7 @@ test("a Turkish viewer sees a missing inverter capacity and a recorded EIC code"
     await expect(details.locator("form")).toHaveCount(0);
     await expect(
         page.getByRole("button", {
-            name: "Teknik bilgileri indir (CSV)",
+            name: "Teknik bilgileri indir (Excel)",
             exact: true,
         }),
     ).toBeVisible();
