@@ -16,8 +16,7 @@
   (including holds) need operator choice and confirmation.
 - PostgreSQL locks connections at read committed; knowledge advances per connection. Openings check
   prior revision evidence; absent settlement switches need recorded-actor activation. Updates need
-  matching current revision evidence (incomplete histories may need repair before reconnecting).
-  Repair forward.
+  matching current revision evidence.
 
 ## The shared market account
 - One account serializes workspace requests. Missing/invalid credentials, 429 (Retry-After or
@@ -43,9 +42,7 @@
   edition; conflicting revisions/lost hours quarantine while last admitted receipt stays
   projectable until replaced/withdrawn; only `withdraw_meter_edition` withdraws hours. Current
   directories attest request codes; omissions/ambiguities/contradictions pause feeds (keeping
-  history and checks) until newer verified evidence arrives, with bounded omission rechecks
-  regardless of nightly freshness. Pre-directory requests keep EIC/match date empty even after
-  confirmation.
+  history and checks) until newer verified evidence arrives, with bounded omission rechecks.
 - **Meter periods** (`src/pyracast/metering/meter_periods.py`) span consecutive local revisions until
   local gaps or changed EIC, real-time or settlement ID (established, or confirmed retry's retained
   absent ID). Subscriptions freeze entry floors (90 real-time days; later of 12 completed months and
@@ -67,7 +64,7 @@
   revision holds them, regardless of timestamps. Dated manual links win and check dated catalogues
   on save/read; misses pass, ambiguity/failure blocks, contradictions block save or mask covered
   days (including shadowed automatic links) until revoked.
-- Console and workers share dated catalogues. Reconnects need fresh verification even under manual
+- Reconnects need fresh verification even under manual
   overrides; automatic discovery rechecks when overrides end. Console lookups spend one attempt early
   respecting pauses, budgets and incidents; interactive refusals return form errors.
 - Complete unit-days commit independently by unit EIC and day; identical answers add a receipt,
@@ -80,8 +77,12 @@
   partial receipts; retries reuse them. Newer editions retry; legacy snapshots stay private.
 - `retrieved_at` marks provider observation; `ScheduleKnowledge.available_at` gates private
   visibility/screen times; `src/pyracast/metering/official_schedule_knowledge.py` orders per-plant
-  decisions by `sequence`. Dispatch publishes missed availability stamps; rechecks need fresh
-  observation.
+  decisions by `sequence`. Rechecks need fresh observation.
+
+## Day-ahead prices
+- One final hourly price serves all plants; the provisional `interim-mcp` is never read.
+  Tomorrow's goes first until plans close at 15:30; nothing runs before 09:00; history takes idle
+  turns. Corrections add rows.
 
 ## Checks
 - Platform admins run read-only checks (one logical call per permit), yielding to due work with
