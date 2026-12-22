@@ -78,10 +78,14 @@ def _is_ancestor(root: Path, ancestor: str, descendant: str) -> bool:
 
 
 def _changed_paths(root: Path, base: str, head: str) -> list[str]:
-    result = _git(root, "diff", "--name-only", "--no-renames", "-z", base, head)
+    # Every commit counts, not their sum: the release of a commit that this head reverts may still
+    # run, and only a deployment of this head then keeps it out of production.
+    result = _git(
+        root, "log", "--format=", "--name-only", "--no-renames", "-m", "-z", f"{base}..{head}"
+    )
     if result.returncode != 0:
         raise _failed(result)
-    return [path for path in result.stdout.decode("utf-8").split("\0") if path]
+    return sorted({path for path in result.stdout.decode("utf-8").split("\0") if path})
 
 
 def decide(event: str, deployed_sha: str, head_sha: str, root: Path) -> Decision:

@@ -344,7 +344,7 @@ def test_the_release_downloads_and_verifies_the_images_its_authorization_selecte
 
 
 def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
-    collect = step(release_jobs()["authorize"], "Collect the CI run of the current main commit")
+    collect = step(release_jobs()["authorize"], "Collect the CI run of the commit to release")
     script = " ".join(collect["with"]["script"].split())
 
     assert (
