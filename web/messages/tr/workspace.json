@@ -451,6 +451,7 @@
         "notes": "Notlar",
         "started": "{kind} · Başlangıç: {time}",
         "resolved": " · Bitiş: {time}",
+        "resolvedFromProduction": " · Bitiş: {time} (üretim verisine göre)",
         "panelPower": "{value} {unit}",
         "invalidTime": "Şimdiki saati veya daha önceki bir saati seçin.",
         "nonexistentTime": "Santralin saat diliminde bu saat yok. Başka bir saat seçin.",
@@ -921,7 +922,12 @@
         "titledReceipt": "{title}: {receipt}",
         "returnRecorded": "Dönüş kaydedildi.",
         "close": "Kapat",
-        "invalidReturn": "Geçerli bir dönüş günü seçin."
+        "invalidReturn": "Geçerli bir dönüş günü seçin.",
+        "stoppedQuestion": "Kayıtlara göre santral {since} itibarıyla duruyor. Üretim yeniden başladı mı?",
+        "resumedQuestion": "Üretim yeniden başladı mı?",
+        "stillStopped": "Hâlâ duruyor",
+        "productionResumed": "Üretim başladı",
+        "productionResumedAt": "Üretimin başladığı gün ve saat"
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "Bu değişiklik {first}–{last} arasında {count, number} günün tahminini değiştirecek.",

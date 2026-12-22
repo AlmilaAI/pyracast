@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 from django.db import DatabaseError
 from django.utils import translation
@@ -93,6 +93,7 @@ class ReportDay(TypedDict):
 class OpenLossPromptData(TypedDict):
     effect: str
     since: str
+    since_clock: NotRequired[str]
     question: str
     panels_mwp: float | None
     stations_out_count: int | None
@@ -100,7 +101,7 @@ class OpenLossPromptData(TypedDict):
 
 
 def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
-    return OpenLossPromptData(
+    data = OpenLossPromptData(
         effect=prompt.effect.value,
         since=prompt.since.isoformat(),
         question=prompt.question.value,
@@ -110,6 +111,9 @@ def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
             prompt.expected_return_on.isoformat() if prompt.expected_return_on is not None else None
         ),
     )
+    if prompt.since_clock is not None:
+        data["since_clock"] = prompt.since_clock
+    return data
 
 
 class ReportContext(TypedDict):

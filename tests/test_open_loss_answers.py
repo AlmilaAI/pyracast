@@ -175,7 +175,7 @@ def test_admin_still_so_persists_rests_seven_plant_days_returns_on_day_eight_and
             answered_on=day_d,
         )
 
-    for scope_query in ("", "?scope=open_partial"):
+    for scope_query in ("", "?scope=open_loss"):
         for moment in (
             local_dt(day_d, 10, 1, ISTANBUL),
             local_dt(date(2026, 12, 20), 23, 59, ISTANBUL),
@@ -187,7 +187,7 @@ def test_admin_still_so_persists_rests_seven_plant_days_returns_on_day_eight_and
             assert row["open_loss_answer_id"] == first_answer_id
 
     set_clock(monkeypatch, local_dt(date(2026, 12, 21), 0, 0, ISTANBUL))
-    for scope_query in ("", "?scope=open_partial"):
+    for scope_query in ("", "?scope=open_loss"):
         row = client.get(outages_url(system, plant) + scope_query).json()["results"][0]
         assert row["open_loss_question"] == "still_so"
         assert row["open_loss_next_ask_on"] is None
@@ -423,36 +423,6 @@ def test_concurrent_admins_edits_delayed_retries_and_role_boundaries(
     )
     assert r_other.status_code == 403
 
-    full_outage = save_incident(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        kind="grid",
-        title="Grid outage",
-        notes="",
-        starts_at=local_dt(date(2026, 12, 10), 8, 0, ISTANBUL),
-        ends_at=None,
-        effect="plant_stopped",
-        stations_out=[],
-        available_dc_mw=None,
-    )
-    resp_full = admin_client.post(
-        still_open_url(system, plant, full_outage.pk),
-        {"expected_revision": 1, "question": "still_so", "previous_answer_id": None},
-        content_type="application/json",
-    )
-    assert resp_full.status_code == 400
-    assert resp_full.json()["code"] == "incident_closed"
-    finish_incident(
-        Member(system.member),
-        system.tenant.pk,
-        system.region.pk,
-        plant.pk,
-        incident_id=full_outage.pk,
-        expected_revision=1,
-        cancel=True,
-    )
     unknown_outage = save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -500,7 +470,7 @@ def test_concurrent_admins_edits_delayed_retries_and_role_boundaries(
         assert resp.status_code == 400
         assert resp.json()["code"] == "incident_closed"
     assert OpenLossAnswer.objects.filter(revision__incident=inc3).count() == 0
-    for bad in (full_outage, unknown_outage, closed_outage, cancelled_outage):
+    for bad in (unknown_outage, closed_outage, cancelled_outage):
         assert OpenLossAnswer.objects.filter(revision__incident=bad).count() == 0
 
 

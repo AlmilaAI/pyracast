@@ -56,6 +56,7 @@ from pyracast.plants.numerics import (
     evaluate_samples,
 )
 from pyracast.plants.observations import manual_observation_scope
+from pyracast.plants.stop_checks import readings_arrived
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 
@@ -223,6 +224,12 @@ def request_preparation(plant_ids: Iterable[int], now: datetime | None = None) -
         )
     )
     transaction.on_commit(partial(_prepare_after_commit, identifiers, now))
+
+
+def readings_changed(plant_id: int, now: datetime | None = None) -> None:
+    """Record in the caller's transaction that the plant holds new production readings."""
+    readings_arrived(plant_id, now or timezone.now())
+    request_preparation([plant_id], now)
 
 
 def incidents_changed(plant_id: int) -> None:

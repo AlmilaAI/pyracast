@@ -3,7 +3,7 @@ import {
     openLossPlacement,
 } from "../src/features/plant/outage/loss-placement";
 import { plantDay } from "../src/lib/format/time";
-import { partialReturnOpen } from "../src/lib/outage-days";
+import { returnOpen } from "../src/lib/outage-days";
 import { expect, test } from "@playwright/test";
 import { ApiError, UnconfirmedError } from "../src/lib/api/errors";
 import {
@@ -35,6 +35,7 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        ended_from_production: false,
         expected_return_on: null,
         effect,
         stations_out: [],
@@ -1478,7 +1479,7 @@ test("a newer edit keeps the pending return beside its loss", () => {
     });
 });
 
-test("partialReturnOpen and resting card placement pin both sides of plant-local midnight", () => {
+test("the return and resting card placement pin both sides of plant-local midnight", () => {
     const timezone = "Europe/Istanbul";
     const startsAt = "2026-12-13T21:00:00Z";
     const beforeMidnight = plantDay(
@@ -1489,8 +1490,6 @@ test("partialReturnOpen and resting card placement pin both sides of plant-local
     const atMidnight = plantDay(timezone, 0, new Date("2026-12-14T21:00:00Z"));
     expect(beforeMidnight).toBe("2026-12-14");
     expect(atMidnight).toBe("2026-12-15");
-    expect(partialReturnOpen(startsAt, timezone, beforeMidnight)).toBe(false);
-    expect(partialReturnOpen(startsAt, timezone, atMidnight)).toBe(true);
 
     const restingToday = outage(4, {
         effect: "reduced_capacity",
@@ -1500,6 +1499,8 @@ test("partialReturnOpen and resting card placement pin both sides of plant-local
         open_loss_next_ask_on: "2026-12-21",
         open_loss_answer_id: 77,
     });
+    expect(returnOpen(restingToday, timezone, beforeMidnight)).toBe(false);
+    expect(returnOpen(restingToday, timezone, atMidnight)).toBe(true);
     expect(
         openLossPlacement(restingToday, {
             propose: false,
@@ -1524,7 +1525,17 @@ test("partialReturnOpen and resting card placement pin both sides of plant-local
     });
 });
 
-test("only a return for an active partial loss gets a return receipt", () => {
+test("a stop that has begun can end and a planned one cannot yet", () => {
+    const begun = {
+        effect: "plant_stopped",
+        starts_at: "2026-01-05T08:00:00Z",
+    } as const;
+    const planned = { ...begun, starts_at: "2999-01-05T08:00:00Z" };
+    expect(returnOpen(begun, "UTC")).toBe(true);
+    expect(returnOpen(planned, "UTC")).toBe(false);
+});
+
+test("only a return for an active loss with a known effect gets a return receipt", () => {
     const row = outage(4, { effect: "reduced_capacity", available_dc_mw: 6 });
     const update = {
         action: "update",

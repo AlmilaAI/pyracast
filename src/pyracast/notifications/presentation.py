@@ -352,6 +352,7 @@ def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
     return OpenLossPrompt(
         effect=OutageEffect(cast(str, row["effect"])),
         since=date.fromisoformat(cast(str, row["since"])),
+        since_clock=cast(str | None, row.get("since_clock")),
         question=OpenLossQuestionKind(cast(str, row["question"])),
         panels_mwp=None if panels is None else float(panels),
         stations_out_count=cast(int | None, row["stations_out_count"]),

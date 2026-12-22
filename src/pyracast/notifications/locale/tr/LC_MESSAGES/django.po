@@ -264,6 +264,14 @@ msgstr ""
 msgid "The plant is in the recycle bin."
 msgstr "Santral geri dönüşüm kutusunda."
 
+#, python-format
+msgid ""
+"The plant is recorded as stopped since %(day)s %(time)s. Has production "
+"resumed?"
+msgstr ""
+"Kayıtlara göre santral %(day)s %(time)s itibarıyla duruyor. Üretim yeniden "
+"başladı mı?"
+
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 

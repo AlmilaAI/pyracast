@@ -545,9 +545,14 @@ for (const language of ["en", "tr"] as const) {
             server.decide(status);
             await send.click();
             release();
-            await expect(
-                page.getByText(receipt, { exact: true }),
-            ).toBeVisible();
+            // A waiting proposal is told in its outage's card, a closed one above the cards with the outage's name.
+            const told =
+                status === "pending"
+                    ? card.getByText(receipt, { exact: true })
+                    : page.getByRole("status").filter({
+                          hasText: `${activeOutage.title}: ${receipt}`,
+                      });
+            await expect(told).toBeVisible();
             expect(server.requests).toHaveLength(2);
             expect(server.requests[1]).toEqual(server.requests[0]);
             expect(server.created()).toBe(1);

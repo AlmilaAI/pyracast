@@ -178,6 +178,7 @@ export const activeOutage: Outage = {
     revision: 1,
     starts_at: "2026-11-09T08:00:00Z",
     ends_at: null,
+    ended_from_production: false,
     expected_return_on: null,
     effect: "plant_stopped",
     stations_out: [],
@@ -896,6 +897,11 @@ export async function serveOutageProposals(
                         pending_request_id: proposals.pendingFor(
                             (payload) =>
                                 payload.incident_id === activeOutage.id,
+                        ),
+                        pending_return_request_id: proposals.pendingFor(
+                            (payload) =>
+                                payload.incident_id === activeOutage.id &&
+                                payload.action === "resolve",
                         ),
                     },
                 ],
