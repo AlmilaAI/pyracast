@@ -564,10 +564,13 @@ def test_part_limits_nest_from_test_to_job() -> None:
     assert pytest_settings["timeout_method"] == "thread"
     assert pytest_settings["faulthandler_timeout"] < test_limit
     (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
-    assert int(session) == 1620
-    assert tests["timeout-minutes"] == 34
+    assert int(session) == 1080
+    assert tests["timeout-minutes"] == 25
     assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
-    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 39
+    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 30
+    for name, step_id in (("web_part", "build_and_test"), ("shipped_web", "tests")):
+        browser_limit = job_step(jobs[name], step_id)["timeout-minutes"]
+        assert browser_limit + 5 <= jobs[name]["timeout-minutes"], name
     assert jobs["static"]["timeout-minutes"] == 15
     assert jobs["browser_scenarios"]["timeout-minutes"] == 15
 
@@ -577,7 +580,7 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
     assert [entry["run"] for entry in steps_running(python, "scripts/check.py")] == [
         "uv run --locked --no-sync --no-build python scripts/check.py --tests-only "
         "--shard ${{ matrix.part }}/${{ strategy.job-total }} "
-        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1620'
+        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1080'
     ]
     (tests,) = steps_running(python, "scripts/check.py")
     assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4", "PYRACAST_DEAD_PEER_TEST": "1"}
@@ -613,7 +616,7 @@ def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
     names = [candidate.get("name") for candidate in job["steps"]]
 
     assert set(triggers("time-of-day.yml")) == {"schedule", "workflow_dispatch"}
-    assert matrix["clock"] == ["09:20", "23:50"]
+    assert matrix["clock"] == ["00:20", "09:20", "23:50"]
     assert matrix["part"] == list(range(1, len(matrix["part"]) + 1))
     assert (
         f"--shard ${{{{ matrix.part }}}}/{len(matrix['part'])} "
@@ -641,8 +644,8 @@ def test_each_suite_closes_its_own_coverage() -> None:
             "same_tree",
         )
     } == {
-        "python_part": 39,
-        "web_part": 35,
+        "python_part": 30,
+        "web_part": 25,
         "python_coverage": 10,
         "web_coverage": 10,
         "same_tree": 5,
@@ -3703,7 +3706,7 @@ def test_the_longest_chain_of_job_limits_on_a_merge_group_ends_inside_the_merge_
     chain = longest_chain_of_job_limits(jobs, "ci_result")
 
     assert chain <= MERGE_QUEUE_CHECK_TIMEOUT_MINUTES - RUNNER_PICKUP_MINUTES
-    assert chain == 75
+    assert chain == 66
 
 
 def test_nothing_dispatches_the_release_and_an_operator_dispatch_names_no_run() -> None:
@@ -3877,10 +3880,11 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
         "ci_result": 6,
         **dict.fromkeys(("audit", "images", "python_coverage", "web_coverage"), 10),
         **dict.fromkeys(("static", "browser_scenarios", "deployment", "image_checks"), 15),
-        **dict.fromkeys(("image_build", "web_production"), 20),
-        **dict.fromkeys(("shipped_web", "web_part"), 35),
-        "python_part": 39,
-        "scientific": 20,
+        **dict.fromkeys(("image_build", "shipped_web"), 20),
+        "web_production": 12,
+        "web_part": 25,
+        "python_part": 30,
+        "scientific": 10,
         "sonar": 15,
     }
 
