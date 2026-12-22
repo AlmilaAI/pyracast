@@ -9,7 +9,7 @@
 - Figures of `open-blend-v5` resting on fewer than 14 counted days of production are marked provisional on every
   page (`src/pyracast/plants/provisional_forecast.py`).
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
-  daylight; today and later at current location) in one read-only snapshot, without provider calls.
+  daylight; today and later at current location), without provider calls.
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
   notices measured days); missing past days stay unavailable.
 - Today and later keep `live_selection` over all live options (intraday and same-day too) and show update state
@@ -45,8 +45,7 @@
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
   workbooks (`src/pyracast/plants/comparison_workbook.py`; `Days`/`Günler` and `Hours`/`Saatler` or
   `15 minutes`/`15 dakika` sheets, `Decimal` cells). Screens and exports report only interval energy errors
-  (`MWh`/`kWh`, never `MW`/`kW` or ×4; no daily error, basis lines or modelled costs); every role and support
-  visits see the same read-only figures.
+  (`MWh`/`kWh`, never `MW`/`kW`; no daily error or modelled costs), the same for every role.
 - Intervals in full stops or unknown-effect outages stay visible (`outage=true`, `scored=false`, empty
   differences) and leave scored sums; partial unknown-effect days compare normally, full stops report
   `full_outage`. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
