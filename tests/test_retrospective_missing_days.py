@@ -247,16 +247,15 @@ def test_production_of_another_measurement_than_the_calculation_reads_plans_noth
     corrected = PlantConfiguration.objects.get(pk=first.pk)
     corrected.pk = None
     corrected.revision = first.revision + 1
-    corrected.measurement_basis = "ac_generation"
     corrected.created_at = site.now
     corrected.save(force_insert=True)
     Plant.objects.filter(pk=site.plant.pk).update(current_configuration=corrected)
     site.plant.refresh_from_db()
     production_arrives(site)
+    first_settings = PlantConfiguration.objects.filter(pk=first.pk)
+    first_settings.update(measurement_basis="ac_generation")
     plans_nothing(site)
-    Plant.objects.filter(pk=site.plant.pk).update(current_configuration=first)
-    site.plant.refresh_from_db()
-    production_arrives(site)
+    first_settings.update(measurement_basis=corrected.measurement_basis)
     assert planned_days(site) == QUALIFYING
 
 
