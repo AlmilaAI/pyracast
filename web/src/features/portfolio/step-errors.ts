@@ -19,7 +19,7 @@ export type StepError =
     | { kind: "eic"; reason: EicRefusal }
     | ThousandsDotIssue;
 
-type StepErrors = Record<string, StepError>;
+export type StepErrors = Record<string, StepError>;
 
 type AnswerContext = {
     existing: boolean;

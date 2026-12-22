@@ -75,7 +75,7 @@ import {
     coordinateValue,
     sameLocation,
 } from "./site-location";
-import { stepErrors, type StepError } from "./step-errors";
+import { stepErrors, type StepError, type StepErrors } from "./step-errors";
 
 type Schemas = components["schemas"];
 type PreviewBody = Schemas["SitePreviewInput"];
@@ -260,7 +260,11 @@ export function PlantOnboarding({
     const [coordResetKey, setCoordResetKey] = useState(0);
     const [eicResetKey, setEicResetKey] = useState(0);
     const [entered, setEntered] = useState(() => Boolean(initialDraft));
-    const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
+    const [localErrors, setLocalErrors] = useState<StepErrors>({});
+    const [focusRequest, setFocusRequest] = useState<{
+        field?: string;
+        seq: number;
+    }>();
     const [status, setStatus] = useState<Status>({ kind: "idle" });
     const [offer, setOffer] = useState<BinOffer | { kind: "none" }>({
         kind: "none",
@@ -306,15 +310,22 @@ export function PlantOnboarding({
         () => buildPlantBody(answers, powerUnit, overrides, locale),
         [answers, powerUnit, overrides, locale],
     );
-    // A power typed in one language can have two readings in the other, so a stored draft or a language
-    // change may leave the review without a plant to show.
-    if (currentStep === "review" && !plantBody)
-        setDraft({ ...draft, step: "size" });
     const rejected = existing?.status === "rejected";
     const savesDetails = !!existing && existing.status !== "pending";
     const timezone = existing?.timezone ?? "Europe/Istanbul";
     const today = useMemo(() => plantDay(timezone), [timezone]);
     const answerContext = { existing: !!existing, powerUnit, locale, today };
+    // A power typed in one language can have two readings in the other, so a stored draft or a language
+    // change may leave the review without a plant to show.
+    if (currentStep === "review" && !plantBody) {
+        const errors = stepErrors("size", answers, answerContext);
+        setDraft({ ...draft, step: "size" });
+        setLocalErrors(errors);
+        setFocusRequest({
+            field: refusalTarget(Object.keys(errors), !!existing)?.field,
+            seq: (focusRequest?.seq ?? 0) + 1,
+        });
+    }
 
     // Persist browser draft whenever the user has entered data and policy permits.
     useEffect(() => {
@@ -349,10 +360,6 @@ export function PlantOnboarding({
         return false;
     }, []);
 
-    const [focusRequest, setFocusRequest] = useState<{
-        field?: string;
-        seq: number;
-    }>();
     useEffect(() => {
         if (!focusRequest) return;
         if (focusRequest.field && focusFormField(focusRequest.field)) return;
@@ -489,10 +496,32 @@ export function PlantOnboarding({
     useLeaveGuard(!busy && entered && !draftStored);
 
     const serverFields = status.kind === "error" ? status.fields : {};
+    function errorText(field: string, error: StepError): string {
+        if (error === "coordinate")
+            return coord(field === "latitude" ? "latitude" : "longitude");
+        if (typeof error === "string") return t(error);
+        if (error.kind !== "eic")
+            return thousandsDotText(
+                error,
+                field === "dc_capacity_mw" ? dcUnit : powerUnit,
+                format,
+                config,
+            );
+        if (error.reason === "characters") return config("eicCharacters");
+        if (error.reason === "length") return config("eicLength");
+        return config("eicMistyped", { contact: contactEmail });
+    }
+
+    const localErrorTexts = Object.fromEntries(
+        Object.entries(localErrors).map(([field, error]) => [
+            field,
+            errorText(field, error),
+        ]),
+    );
     const fieldErrors =
         status.kind === "error"
-            ? { ...status.fields, ...localErrors }
-            : localErrors;
+            ? { ...status.fields, ...localErrorTexts }
+            : localErrorTexts;
     const holder = status.kind === "error" ? status.holder : null;
     const failure =
         status.kind === "error"
@@ -682,34 +711,11 @@ export function PlantOnboarding({
         );
     }
 
-    function errorText(field: string, error: StepError): string {
-        if (error === "coordinate")
-            return coord(field === "latitude" ? "latitude" : "longitude");
-        if (typeof error === "string") return t(error);
-        if (error.kind !== "eic")
-            return thousandsDotText(
-                error,
-                field === "dc_capacity_mw" ? dcUnit : powerUnit,
-                format,
-                config,
-            );
-        if (error.reason === "characters") return config("eicCharacters");
-        if (error.reason === "length") return config("eicLength");
-        return config("eicMistyped", { contact: contactEmail });
-    }
-
     function acceptStep(): boolean {
         const errors = stepErrors(currentStep, answers, answerContext);
         const target = refusalTarget(Object.keys(errors), !!existing);
         if (!target) return true;
-        setLocalErrors(
-            Object.fromEntries(
-                Object.entries(errors).map(([field, error]) => [
-                    field,
-                    errorText(field, error),
-                ]),
-            ),
-        );
+        setLocalErrors(errors);
         focusFormField(target.field);
         return false;
     }
