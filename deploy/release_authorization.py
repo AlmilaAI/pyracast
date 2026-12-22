@@ -572,6 +572,7 @@ def made_artifact(candidate: Mapping[str, Any], name: str, producer: str) -> int
         artifact["id"]
         for artifact in candidate["artifacts"]
         if artifact["name"] == name
+        and job["conclusion"] == "success"
         and _retained(artifact)
         and artifact["head_sha"] == candidate["run"]["head_sha"]
         and started <= _instant(artifact["created_at"]) <= completed

@@ -2341,6 +2341,10 @@ REPEAT_ATTACKS = {
         repeat_run(repeat_artifact(72, "reused-run-5001"), repeat_artifact(73, "reused-run-4001")),
         UNNAMED,
     ),
+    "whose first job was skipped": (
+        repeat_run(conclusions={MERGE_PROOF: "skipped"}),
+        f"Expected one live reused-run-5001 artifact from {MERGE_PROOF}",
+    ),
     **{
         f"whose record is {name}": (
             repeat_run(repeat_artifact(72, "reused-run-5001", **change)),
