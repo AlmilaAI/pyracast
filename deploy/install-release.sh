@@ -191,10 +191,12 @@ cleanup() {
         else
           echo "Release failed during maintenance. A stop command failed; the application may still run. Check with: ${compose[*]} ps" >&2
         fi
-        if (( noticed == 1 )); then
+        if (( noticed == 0 )); then
+          echo "The maintenance notice did not start. Check with: ${compose[*]} ps gateway maintenance" >&2
+        elif (( stopped == 1 )); then
           echo 'The gateway shows the maintenance notice.' >&2
         else
-          echo "The maintenance notice did not start. Check with: ${compose[*]} ps gateway maintenance" >&2
+          echo 'The maintenance notice runs; the gateway shows it once api and web stop.' >&2
         fi
         if (( blocked == 0 )); then
           echo 'Writing /var/lib/pyracast/release-blocked failed; recreate it before recovery.' >&2

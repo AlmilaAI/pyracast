@@ -1417,7 +1417,12 @@ PY
         grep -q 'stop -t 660 worker notifications' /calls
         grep -q 'stop -t 100 api web$' /calls
         absent 'stop .*gateway'
-        grep -Fxq 'The gateway shows the maintenance notice.' /result
+        if [[ $MODE == stop-failed ]]; then
+          grep -Fxq 'The maintenance notice runs; the gateway shows it once api and web stop.' /result
+          if grep -Fxq 'The gateway shows the maintenance notice.' /result; then exit 1; fi
+        else
+          grep -Fxq 'The gateway shows the maintenance notice.' /result
+        fi
         if [[ $MODE == first-* ]]; then
           [[ ! -e /opt/pyracast/current ]]
           [[ -f /database-initialized ]]
