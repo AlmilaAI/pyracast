@@ -122,7 +122,6 @@ export function OutageCard({
     largeConfirm,
     onConfirmLarge,
     onDismissConfirm,
-    onFormEdit,
     onOpen,
     onClose,
     onDiscard,
@@ -144,10 +143,9 @@ export function OutageCard({
     configurationChanged: boolean;
     // The screen's open resolution or cancellation when it belongs to this outage.
     workflow: Workflow | null;
-    largeConfirm?: LargeUpdateConfirmation | null;
-    onConfirmLarge?: () => void;
-    onDismissConfirm?: () => void;
-    onFormEdit?: () => void;
+    largeConfirm: LargeUpdateConfirmation | null;
+    onConfirmLarge: () => void;
+    onDismissConfirm: () => void;
     onOpen: (kind: "update" | "resolve" | "cancel") => void;
     onClose: () => void;
     onDiscard: () => void;
@@ -242,7 +240,6 @@ export function OutageCard({
                     largeConfirm={largeConfirm}
                     onConfirmLarge={onConfirmLarge}
                     onDismissConfirm={onDismissConfirm}
-                    onFormEdit={onFormEdit}
                     onSubmit={onSubmit}
                     attempt={attempt}
                     onClose={onClose}
@@ -280,7 +277,6 @@ export function OutageCard({
                             largeConfirm={largeConfirm}
                             onConfirmLarge={onConfirmLarge}
                             onDismissConfirm={onDismissConfirm}
-                            onFormEdit={onFormEdit}
                             onSubmit={onSubmit}
                             attempt={attempt}
                             onDiscard={onDiscard}
@@ -298,10 +294,9 @@ type FormProps = {
     direct: boolean;
     controls: OutageControls;
     hold: string | null;
-    largeConfirm?: LargeUpdateConfirmation | null;
-    onConfirmLarge?: () => void;
-    onDismissConfirm?: () => void;
-    onFormEdit?: () => void;
+    largeConfirm: LargeUpdateConfirmation | null;
+    onConfirmLarge: () => void;
+    onDismissConfirm: () => void;
     onSubmit: Submit;
     attempt: Repeats | null | undefined;
 };
@@ -315,7 +310,6 @@ function ResolveOutageForm({
     largeConfirm,
     onConfirmLarge,
     onDismissConfirm,
-    onFormEdit,
     onSubmit,
     attempt,
     onClose,
@@ -370,7 +364,7 @@ function ResolveOutageForm({
                 />
             )}
             {hold && <Notice>{hold}</Notice>}
-            {largeConfirm && onConfirmLarge && onDismissConfirm && (
+            {largeConfirm && (
                 <LargeUpdateConfirmNotice
                     impact={largeConfirm}
                     direct={direct}
@@ -395,7 +389,7 @@ function ResolveOutageForm({
                 submitDisabled={Boolean(largeConfirm)}
                 submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
-                onEdit={() => onFormEdit?.()}
+                onEdit={onDismissConfirm}
                 onSubmit={(data) => onSubmit(changeOf(data))}
                 actions={closeAction}
             >
@@ -440,7 +434,6 @@ function CancelOutageForm({
     largeConfirm,
     onConfirmLarge,
     onDismissConfirm,
-    onFormEdit,
     onSubmit,
     attempt,
     onDiscard,
@@ -469,7 +462,7 @@ function CancelOutageForm({
                 />
             )}
             {hold && <Notice>{hold}</Notice>}
-            {largeConfirm && onConfirmLarge && onDismissConfirm && (
+            {largeConfirm && (
                 <LargeUpdateConfirmNotice
                     impact={largeConfirm}
                     direct={direct}
@@ -494,7 +487,7 @@ function CancelOutageForm({
                 submitDisabled={Boolean(largeConfirm)}
                 submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
-                onEdit={() => onFormEdit?.()}
+                onEdit={onDismissConfirm}
                 onSubmit={(data) => onSubmit(changeOf(data))}
             >
                 {!planned && (

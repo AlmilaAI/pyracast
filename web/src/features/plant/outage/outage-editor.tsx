@@ -514,7 +514,6 @@ export function OutageEditor({
     largeConfirm,
     onConfirmLarge,
     onDismissConfirm,
-    onFormEdit,
     onSubmit,
     attempt,
     onClose,
@@ -529,10 +528,9 @@ export function OutageEditor({
     controls: OutageControls;
     // Why this editor cannot send any more; it can still be closed.
     hold: string | null;
-    largeConfirm?: LargeUpdateConfirmation | null;
-    onConfirmLarge?: () => void;
-    onDismissConfirm?: () => void;
-    onFormEdit?: () => void;
+    largeConfirm: LargeUpdateConfirmation | null;
+    onConfirmLarge: () => void;
+    onDismissConfirm: () => void;
     onSubmit: (change: OutageChange) => Promise<Submitted>;
     attempt: Repeats | null | undefined;
     onClose: () => void;
@@ -607,7 +605,7 @@ export function OutageEditor({
                 />
             )}
             {hold && <Notice>{hold}</Notice>}
-            {largeConfirm && onConfirmLarge && onDismissConfirm && (
+            {largeConfirm && (
                 <LargeUpdateConfirmNotice
                     impact={largeConfirm}
                     direct={direct}
@@ -632,7 +630,7 @@ export function OutageEditor({
                 submitDisabled={Boolean(largeConfirm)}
                 submit={submitLabel}
                 attempt={attempt && { repeats: repeatsWith(attempt, changeOf) }}
-                onEdit={() => onFormEdit?.()}
+                onEdit={onDismissConfirm}
                 actions={closeAction}
                 onSubmit={(data) => {
                     if (data.get("effect") === "reduced_capacity") {
@@ -678,7 +676,6 @@ export function OutageEditor({
                         onPanelsChange={() => {
                             setConfirmedDecimal(null);
                             setDotIssue(null);
-                            onFormEdit?.();
                         }}
                         onConfirmDecimal={(typed) => {
                             setConfirmedDecimal(typed);
