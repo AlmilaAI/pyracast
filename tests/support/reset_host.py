@@ -146,6 +146,8 @@ class FakeCommands:
         self.hung: str | None = None
         self.lock_held = False
         self.one_off_running = False
+        # What `docker ps` lists for api one-offs: the name and the rehearsal label's value.
+        self.listed_one_offs = ""
         self.locks = SimpleNamespace(LOCK_EX=2, LOCK_NB=4, flock=self.flock)
         self.lock_handle: IO[str] | None = None
         self.locked: list[bool] = []
@@ -187,6 +189,8 @@ class FakeCommands:
             return subprocess.CompletedProcess(
                 command, 0 if self.ready else 22, "ok\n" if self.ready else "", ""
             )
+        if command[:2] == ["docker", "ps"]:
+            return subprocess.CompletedProcess(command, 0, self.listed_one_offs, "")
         if command[:2] == ["docker", "inspect"]:
             return subprocess.CompletedProcess(command, 0, self.inspected(command), "")
         if command[:3] == ["docker", "image", "inspect"]:
@@ -196,7 +200,9 @@ class FakeCommands:
         if "migrate" in command and "--check" in command:
             read = self.throwaway if "PGUSER=postgres" in command else self.live
             applied = bool(read.get("django_migrations")) and not self.unservable
-            return subprocess.CompletedProcess(command, 0 if applied else 1, "", "")
+            return subprocess.CompletedProcess(
+                command, 0 if applied else 1, "", "" if applied else "the ledger is not served\n"
+            )
         stdout = ""
         if "hold_after_restore" in command:
             stdout = HOLD_RECOVERY + "\n"

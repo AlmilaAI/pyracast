@@ -490,7 +490,35 @@ def database_locks(host: Host) -> Iterator[None]:
             "A one-off command still runs; let it end and run the same command again.",
         ),
     ):
+        require_no_orphaned_one_off()
         yield
+
+
+def require_no_orphaned_one_off() -> None:
+    """Refuses an api one-off that runs outside the one-off lock: its client died, or a bare
+    compose run started it. A rehearsal probe's database is a throwaway."""
+    listed = capture(
+        [
+            "docker",
+            "ps",
+            "--filter",
+            "label=com.docker.compose.project=pyracast",
+            "--filter",
+            "label=com.docker.compose.service=api",
+            "--filter",
+            "label=com.docker.compose.oneoff=True",
+            "--format",
+            '{{.Names}} {{.Label "pyracast.rehearsal"}}',
+        ],
+        timeout=INSPECTION_TIMEOUT,
+    )
+    containers = [line.split() for line in listed.splitlines()]
+    names = [name for name, *rehearsal in containers if rehearsal != ["true"]]
+    if names:
+        raise RefusedError(
+            f"An api one-off container still runs: {', '.join(names)}. Let it end or stop it, "
+            "then run the same command again."
+        )
 
 
 def current_session(host: Host) -> Session | None:
@@ -1176,6 +1204,8 @@ def migrations_applied(api: list[str]) -> bool:
         timeout=300,
         check=False,
     )
+    if result.returncode != 0 and result.stderr:
+        print_safely(result.stderr.strip(), error=True)
     return result.returncode == 0
 
 
@@ -1192,8 +1222,12 @@ def release_serves_archive(host: Host, archive: Path) -> bool:
     ):
         override = Path(directory) / "throwaway.yaml"
         override.write_text(THROWAWAY_CLIENT.format(container=container))
-        run = ["-f", str(override), "run", "--rm", "--no-deps", "--env", "PGUSER=postgres", "api"]
-        return migrations_applied([*compose(host), *run])
+        probe = f"{container}-probe"
+        run = ["-f", str(override), "run", "--rm", "--no-deps", "--name", probe]
+        try:
+            return migrations_applied([*compose(host), *run, "--env", "PGUSER=postgres", "api"])
+        finally:
+            subprocess.run(["docker", "rm", "--force", probe], capture_output=True, check=False)
 
 
 def start_release(host: Host) -> None:
