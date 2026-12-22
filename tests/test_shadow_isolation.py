@@ -88,7 +88,7 @@ from tests.support.method_issues import (
     weather_transport,
 )
 from tests.support.morning import DAY, HOUR, MINUTE, hold_run, weather
-from tests.support.notifications import LOCAL_MAIL, member_set, prepare_without_wait
+from tests.support.notifications import LOCAL_MAIL, delivery_at, member_set, prepare_without_wait
 from tests.support.series_reads import (
     METHOD,
     ROWS,
@@ -332,14 +332,13 @@ def test_mail_preparation_and_postgresql_delivery_trigger_refuse_shadow_issues(
     )
     send_at = datetime.combine(local_day(0), time(14, 0), UTC)
     monkeypatch.setattr(timezone, "now", lambda: send_at)
-    (delivery_id,) = enqueue_due(send_at)
-    delivery = NotificationDelivery.objects.get(pk=delivery_id)
+    schedule = ReminderSchedule.objects.get(region=read.system.region)
+    delivery = delivery_at(schedule, send_at)
     prepare_without_wait(delivery, send_at)
     delivery.refresh_from_db()
     assert delivery.method_issue_id == live.pk
     assert delivery.method_issue_id != shadow.pk
 
-    schedule = ReminderSchedule.objects.get(region=read.system.region)
     with pytest.raises(IntegrityError), transaction.atomic():
         NotificationDelivery.objects.create(
             schedule=schedule,
@@ -466,6 +465,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
         actor=read.system.admin,
         first_day=day_past,
         last_day=day_past,
+        times=["13:15"],
         created_at=NOW,
     )
     lease_token = uuid4()

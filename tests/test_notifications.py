@@ -51,6 +51,7 @@ from tests.support.notifications import (
     attached_sheet,
     candidates,
     configured,
+    delivery_at,
     freeze,
     member_bound,
     member_set,
@@ -1404,8 +1405,7 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
         now=SLOT,
     )
     slot_2 = SLOT + timedelta(hours=1)
-    ids_2 = enqueue_due(slot_2)
-    delivery_60 = NotificationDelivery.objects.get(pk=ids_2[0], scheduled_for=slot_2)
+    delivery_60 = delivery_at(schedule, slot_2)
     prepare_delivery(delivery_60, slot_2)
     delivery_60.refresh_from_db()
     assert delivery_60.prepared_message is not None
@@ -1435,10 +1435,7 @@ def test_prepared_mail_freezes_interval_across_setting_change_while_expired_deli
         Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 60
     )
     slot_3 = SLOT + timedelta(hours=1, minutes=15)
-    ids_3 = enqueue_due(slot_3)
-    delivery_overdue = NotificationDelivery.objects.get(
-        pk__in=ids_3, schedule=schedule, scheduled_for=slot_3
-    )
+    delivery_overdue = delivery_at(schedule, slot_3)
     prepare_delivery(delivery_overdue, slot_3)
     set_plant_forecast_interval(
         Member(system.member), system.tenant.pk, system.region.pk, plant.pk, 15

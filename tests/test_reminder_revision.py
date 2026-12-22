@@ -54,7 +54,7 @@ def test_a_saved_change_advances_the_revision_and_an_unchanged_save_keeps_it() -
 
     first = put(system, 0)
     unchanged = put(system, 1)
-    changed = put(system, 1)
+    changed = put(system, 1, language="tr")
 
     assert [answer.status_code for answer in (first, unchanged, changed)] == [200, 200, 200]
     assert [answer.json()["revision"] for answer in (first, unchanged, changed)] == [1, 1, 2]
@@ -84,7 +84,7 @@ def test_a_form_read_before_a_member_removal_cannot_add_the_address_back() -> No
 def test_a_second_tab_saving_an_older_revision_is_refused_and_changes_nothing() -> None:
     system = make_system(approved=True)
     put(system, 0)
-    put(system, 1)
+    put(system, 1, language="tr")
 
     response = put(system, 1, recipients=["other@example.com"])
 

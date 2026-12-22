@@ -40,7 +40,13 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import AddressChoice, MemberChoice, configure_reminders
 from pyracast.notifications.overview import reminder_overview
 from pyracast.notifications.preparation import defer_for_morning_forecast, prepare_delivery
-from pyracast.notifications.recipients import member_set_digest, recipient_key, workspace
+from pyracast.notifications.recipients import (
+    effective_recipients,
+    freeze_recipients,
+    member_set_digest,
+    recipient_key,
+    workspace,
+)
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.notifications.serializers import ReminderOutput
@@ -128,7 +134,7 @@ def delivery_at(schedule: ReminderSchedule, at: datetime) -> NotificationDeliver
         language=schedule.language,
         region_revision=revision,
     )
-    freeze(delivery, schedule_addresses(schedule))
+    freeze_recipients(delivery, effective_recipients(schedule))
     return delivery
 
 

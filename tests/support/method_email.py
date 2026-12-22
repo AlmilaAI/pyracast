@@ -59,13 +59,14 @@ def method_email(
     return system, plant, delivery, facts
 
 
-def finished_morning(plant: Plant) -> MethodSlotJob:
+def finished_morning(plant: Plant, at: datetime = SLOT) -> MethodSlotJob:
+    morning = morning_of(at)
     return MethodSlotJob.objects.create(
         plant=plant,
-        slot_at=MORNING,
-        available_at=MORNING,
+        slot_at=morning,
+        available_at=morning,
         status=SlotStatus.SUCCEEDED,
-        finished_at=MORNING + timedelta(minutes=5),
+        finished_at=morning + timedelta(minutes=5),
     )
 
 
@@ -211,8 +212,8 @@ def stable_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
     write_data = excel.ExcelWriter.write_data
 
     def write(writer: excel.ExcelWriter) -> None:
-        writer.workbook.properties.created = SLOT.replace(tzinfo=None)
-        writer.workbook.properties.modified = SLOT.replace(tzinfo=None)
+        writer.workbook.properties.created = datetime(2026, 11, 10, 7)
+        writer.workbook.properties.modified = datetime(2026, 11, 10, 7)
         write_data(writer)
 
     monkeypatch.setattr(excel, "ZipFile", WorkbookZip)

@@ -53,7 +53,7 @@ from pyracast.notifications.preparation import compose, prepare_delivery
 from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.notifications.send_window import wait_cutoff
+from pyracast.notifications.send_window import regular_slot, wait_cutoff
 from pyracast.plants import issue_choice
 from pyracast.plants.capacity import Row, capacity_rows
 from pyracast.plants.issued_forecasts import issued_days
@@ -86,7 +86,15 @@ from tests.support.forecast_replay import (
     replay_plant,
 )
 from tests.support.invariants import stored_again
-from tests.support.method_email import METHOD, MORNING, TODAY, TOMORROW, enroll_reminder, issue
+from tests.support.method_email import (
+    METHOD,
+    MORNING,
+    TODAY,
+    TOMORROW,
+    enroll_reminder,
+    finished_morning,
+    issue,
+)
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -552,8 +560,7 @@ def test_regular_mail_waits_for_due_forecast_update_on_dirty_and_clean_plants(
         now=revert_at + timedelta(seconds=15),
     )
     rp.at(rp2_slot)
-    ids = enqueue_due(rp2_slot)
-    second = NotificationDelivery.objects.get(pk__in=ids, scheduled_for=rp2_slot)
+    second = delivery_at(delivery.schedule, rp2_slot)
     assert process_notification(second.pk, rp2_slot)
     second.refresh_from_db()
     assert second.status == NotificationDeliveryStatus.SENT
@@ -794,7 +801,7 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
 ) -> None:
     rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-race-open")
     today_day = LIVE_SLOT.date()
-    slot_at = datetime.combine(today_day, time(10, 0), ISTANBUL).astimezone(UTC)
+    slot_at = regular_slot(today_day, ZONE)
     day0_start, _ = local_day_bounds(today_day, ZONE)
 
     # Create a partial loss and reconcile so a ForecastUpdateState is ready to run.
@@ -926,8 +933,7 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
         now=slot2 - timedelta(minutes=10),
     )
     rp.at(slot2)
-    ids2 = enqueue_due(slot2)
-    delivery2 = NotificationDelivery.objects.get(pk__in=ids2, scheduled_for=slot2)
+    delivery2 = delivery_at(ReminderSchedule.objects.get(region=rp.system.region), slot2)
     monkeypatch.setattr(jobs, "prepare_delivery", real_prepare_delivery)
     clock[0] = 0.0
     stop_revs: list[int] = []
@@ -1028,8 +1034,8 @@ def test_deadline_crossing_lag_after_wait_and_two_slot_independence(
 ) -> None:
     rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-lag-slots", language="tr")
     today_day = LIVE_SLOT.date()
-    slot_09 = datetime.combine(today_day, time(9, 0), ISTANBUL).astimezone(UTC)
-    slot_10 = datetime.combine(today_day, time(10, 0), ISTANBUL).astimezone(UTC)
+    slot_09 = regular_slot(today_day, ZONE)
+    slot_10 = datetime.combine(today_day, time(10, 30), ISTANBUL).astimezone(UTC)
     day0_start, _ = local_day_bounds(today_day, ZONE)
 
     rp.outage(
@@ -1042,7 +1048,7 @@ def test_deadline_crossing_lag_after_wait_and_two_slot_independence(
     rp.at(slot_09)
     ids = enqueue_due(slot_09)
     id_09 = NotificationDelivery.objects.get(pk__in=ids, scheduled_for=slot_09).pk
-    # First claim at 09:00 defers for forecast update and records forecast_update_waited_at.
+    # First claim defers for forecast update and records forecast_update_waited_at.
     assert not process_notification(id_09, slot_09)
     d09 = NotificationDelivery.objects.get(pk=id_09)
     assert d09.forecast_update_waited_at is not None
@@ -1062,7 +1068,7 @@ def test_deadline_crossing_lag_after_wait_and_two_slot_independence(
     (msg_09,) = mail.outbox
     assert isinstance(msg_09, EmailMultiAlternatives)
     assert "Güncelleniyor" in str(msg_09.body)
-    assert "09:00" in str(msg_09.body)
+    assert "09:30" in str(msg_09.body)
     sheet_text = " ".join(
         str(cell) for row in _workbook_rows(msg_09) for cell in row if cell is not None
     )
@@ -1072,8 +1078,7 @@ def test_deadline_crossing_lag_after_wait_and_two_slot_independence(
     # Second slot at 10:00 stays independent: waits inside its own window and sends when ready.
     mail.outbox.clear()
     rp.at(slot_10)
-    ids = enqueue_due(slot_10)
-    id_10 = next(pk for pk in ids if pk != id_09)
+    id_10 = delivery_at(d09.schedule, slot_10).pk
     assert not process_notification(id_10, slot_10)
     reconcile_forecast_updates(slot_10 + timedelta(seconds=10))
     rp.at(slot_10 + timedelta(seconds=15))
@@ -1095,10 +1100,10 @@ def test_combined_morning_and_update_wait_does_not_renew_window_after_lag(
 ) -> None:
     rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-combo-wait", language="en")
     today_day = LIVE_SLOT.date()
-    slot_09 = datetime.combine(today_day, time(9, 0), ISTANBUL).astimezone(UTC)
+    slot_09 = regular_slot(today_day, ZONE)
     day0_start, _ = local_day_bounds(today_day, ZONE)
 
-    # Both a pending morning MethodSlotJob AND a dirty forecast update are due at 09:00.
+    # Both a pending morning MethodSlotJob AND a dirty forecast update are due at the regular time.
     MethodSlotJob.objects.filter(plant=rp.plant).update(
         status=SlotStatus.PENDING, phase=SlotPhase.WINDOW, available_at=slot_09, finished_at=None
     )
@@ -1289,8 +1294,8 @@ def test_post_marker_immutability_uncertainty_plant_3_and_db_figure_identity_gua
     other_pending.refresh_from_db()
     assert other_pending.status == NotificationDeliveryStatus.SKIPPED
     assert other_pending.last_error == NotificationDeliveryError.NO_RECIPIENTS
-    # Enqueuing a new slot (11:00) on the still-enabled schedule also records SKIPPED/no_recipients.
-    other_next_slot = SLOT + HOUR
+    # Enqueuing the next day's slot on the enabled schedule also records SKIPPED/no_recipients.
+    other_next_slot = SLOT + DAY
     other_next_ids = enqueue_due(other_next_slot)
     other_skipped = NotificationDelivery.objects.get(
         pk__in=other_next_ids, schedule=other_schedule, scheduled_for=other_next_slot
@@ -2219,6 +2224,10 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
     api_15 = client.get(api_url, {"date": dst_day.isoformat(), "resolution_minutes": "15"}).json()
     api_60 = client.get(api_url, {"date": dst_day.isoformat(), "resolution_minutes": "60"}).json()
 
+    finished_morning(plant, slot_at)
+    Region.objects.filter(pk=system.region.pk).update(approved_at=slot_at - HOUR)
+    ReminderSchedule.objects.update(effective_from=slot_at - HOUR)
+    delivery.schedule.region.refresh_from_db()
     dst_delivery = delivery_at(delivery.schedule, slot_at)
     assert process_notification(dst_delivery.pk, slot_at)
     dst_delivery.refresh_from_db()
@@ -2570,12 +2579,8 @@ def test_combined_wait_recheck_and_database_error_isolation(
     today_issue = _pin_inputs(issue(facts, TODAY, MORNING - DAY, 45), zone)
     # Create morning wait (no tomorrow issue yet) with forecast_update_waited_at already set:
     # defer_for_morning_forecast defers for morning without re-querying update waiting.
-    MethodSlotJob.objects.create(
-        plant=plant,
-        slot_at=MORNING,
-        phase=SlotPhase.WINDOW,
-        status=SlotStatus.PENDING,
-        available_at=MORNING,
+    MethodSlotJob.objects.filter(plant=plant).update(
+        phase=SlotPhase.WINDOW, status=SlotStatus.PENDING, finished_at=None
     )
     delivery.forecast_update_waited_at = SLOT - timedelta(minutes=1)
     delivery.save(update_fields=("forecast_update_waited_at",))

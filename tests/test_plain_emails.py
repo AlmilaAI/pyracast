@@ -515,7 +515,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             title="Morning breaker maintenance",
             notes="",
             starts_at=today_start + timedelta(hours=9),
-            ends_at=today_start + timedelta(hours=9, minutes=30),
+            ends_at=today_start + timedelta(hours=9, minutes=15),
             effect="plant_stopped",
             stations_out=[],
             available_dc_mw=None,

@@ -16,7 +16,14 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
 from tests.support.domain import System
-from tests.support.method_email import MORNING, TODAY, TOMORROW, UPDATE_LEAD, issue
+from tests.support.method_email import (
+    MORNING,
+    TODAY,
+    TOMORROW,
+    UPDATE_LEAD,
+    finished_morning,
+    issue,
+)
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -1058,6 +1065,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
 
     # Deliver via real queue to mixed To/Cc/Bcc external + internal recipients: one body, one send.
     day_offset = (dec_14 - TODAY).days
+    finished_morning(plant, send_at)
     asked_delivery = queue_forecast_slot(schedule, day_offset)
     assert process_notification(asked_delivery.pk, send_at)
     assert len(mail.outbox) == 1
@@ -1721,7 +1729,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     next_delivery.refresh_from_db()
     assert next_delivery.prepared_message is not None
     assert "110 MWp" in next_delivery.prepared_message["body"]
-    assert "Sent late (due at 10:00)." in next_delivery.prepared_message["body"]
+    assert "Sent late (due at 09:30)." in next_delivery.prepared_message["body"]
     assert "attachment_base64" not in next_delivery.prepared_message
     monkeypatch.setattr(timezone, "now", lambda: next_slot + timedelta(minutes=2))
     finish_incident(
@@ -1735,8 +1743,8 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert isinstance(late_msg, EmailMultiAlternatives)
     assert "110 MWp" not in str(late_msg.body)
     assert "/outages/" not in str(late_msg.body)
-    assert "Sent late (due at 10:00)." in str(late_msg.body)
-    assert "Sent late (due at 10:00)." in str(late_msg.alternatives[0][0])
+    assert "Sent late (due at 09:30)." in str(late_msg.body)
+    assert "Sent late (due at 09:30)." in str(late_msg.alternatives[0][0])
     assert "The forecast for Friday 13 November 2026 could not be prepared." in str(late_msg.body)
 
 

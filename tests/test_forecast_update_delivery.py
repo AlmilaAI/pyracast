@@ -71,7 +71,7 @@ from tests.support.api import verified_admin
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
-from tests.support.method_email import HOUR, TOMORROW, enroll_reminder, issue
+from tests.support.method_email import HOUR, TOMORROW, enroll_reminder, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_groups import group, member
 from tests.support.notification_transmission import OpeningBackend, replying
@@ -96,6 +96,7 @@ def site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, PlantMethodFacts]:
     monkeypatch.setattr(Clock, "elapsed", lambda self: 0.0)
     system, _ = configured()
     facts = enroll_reminder(system, monkeypatch, at=NOW)
+    finished_morning(facts.plant)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     issue(facts, TOMORROW, SLOT - HOUR, 50)
     return system, facts
@@ -599,7 +600,7 @@ def test_no_repeat_after_a_notice_for_a_different_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    enroll_reminder(system, monkeypatch, at=NOW)
+    finished_morning(enroll_reminder(system, monkeypatch, at=NOW).plant)
     (pk,) = enqueue_due(SLOT)
     assert process_notification(pk, SLOT)
     enqueue_due(SLOT + timedelta(days=1))
@@ -1086,6 +1087,7 @@ def test_idle_update_sweep_filters_expired_rows_in_sql_and_closes_past_cutoff(
     assert len(delivery_selects) == 1
     assert '"cutoff_at" <' in delivery_selects[0]
 
+    _configure(system, ["alerts@example.com"], enabled=False, now=NOW)
     _configure(system, ["alerts@example.com"], now=NOW)
     row = _pending(facts)
     assert row.method_issue_id is None
@@ -1159,9 +1161,10 @@ def test_restored_update_delivery_shows_unknown_recipients_and_overview_loads_re
         now=at + MINUTE,
     )
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 1})
-    enqueue_due(SLOT + HOUR)
+    next_send = SLOT + timedelta(days=1)
+    enqueue_due(next_send)
     with CaptureQueriesContext(connection) as overview_queries:
-        overview = reminder_overview(row.schedule, SLOT + HOUR, administrator=True)
+        overview = reminder_overview(row.schedule, next_send, administrator=True)
     assert len(overview.deliveries) == 2
     assert any(d.recipient_count == 0 for d in overview.deliveries)
     assert not any(

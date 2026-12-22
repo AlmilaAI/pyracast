@@ -174,11 +174,12 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
     for job in collections:
         assert job.status == "succeeded"
         assert worker.collections[job.pk][0] > first_issue_at
+    latest = morning.rows().filter(target_date=TOMORROW, slot_at__lte=SEND).latest("slot_at")
     delivery = NotificationDelivery.objects.get(scheduled_for__gte=REFERENCE)
     assert (delivery.scheduled_for, delivery.status, delivery.method_issue_id) == (
         SEND,
         "sent",
-        first.pk,
+        latest.pk,
     )
     assert len(mail.outbox) == 1
 

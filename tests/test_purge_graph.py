@@ -433,6 +433,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
         actor=system.admin,
         first_day=NOW.date(),
         last_day=NOW.date(),
+        times=["09:50"],
         created_at=NOW,
     )
     unit = retrospective.units.create(target_date=NOW.date(), slot_at=previous, available_at=NOW)

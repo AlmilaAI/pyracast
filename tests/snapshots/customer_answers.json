@@ -2060,7 +2060,6 @@
               "support-parity-viewer@example.test"
             ]
           },
-          "daily_reminder_limit": 10,
           "deliveries": [
             {
               "collected_at": null,
@@ -2091,16 +2090,12 @@
           "include_workspace_members": true,
           "language": "tr",
           "member_set": "49a64717d5d4cb19952e6eac2946415cf6879adacf9908e7d872332d32c6e684",
-          "morning_update": null,
           "recipient_count": 2,
           "recipient_limit": 5,
           "recipient_limit_exceeded": false,
           "revision": 1,
+          "send_time": "09:30",
           "state": "sending",
-          "times": [
-            "09:15",
-            "13:30"
-          ],
           "workspace_member_count": 1
         }
       ],
@@ -2135,22 +2130,18 @@
               "support-parity-viewer@example.test"
             ]
           },
-          "daily_reminder_limit": 10,
           "deliveries": [],
           "enabled": true,
           "hide_recipients": true,
           "include_workspace_members": false,
           "language": "en",
           "member_set": "49a64717d5d4cb19952e6eac2946415cf6879adacf9908e7d872332d32c6e684",
-          "morning_update": null,
           "recipient_count": 1,
           "recipient_limit": 5,
           "recipient_limit_exceeded": false,
           "revision": 1,
+          "send_time": "09:30",
           "state": "waiting_for_approval",
-          "times": [
-            "09:15"
-          ],
           "workspace_member_count": 1
         }
       ],
@@ -4332,7 +4323,6 @@
         200,
         {
           "addresses": null,
-          "daily_reminder_limit": 10,
           "deliveries": [
             {
               "collected_at": null,
@@ -4356,16 +4346,12 @@
           "include_workspace_members": true,
           "language": "tr",
           "member_set": null,
-          "morning_update": null,
           "recipient_count": 2,
           "recipient_limit": 5,
           "recipient_limit_exceeded": false,
           "revision": 1,
+          "send_time": "09:30",
           "state": "sending",
-          "times": [
-            "09:15",
-            "13:30"
-          ],
           "workspace_member_count": 1
         }
       ],
@@ -4373,22 +4359,18 @@
         200,
         {
           "addresses": null,
-          "daily_reminder_limit": 10,
           "deliveries": [],
           "enabled": true,
           "hide_recipients": true,
           "include_workspace_members": false,
           "language": "en",
           "member_set": null,
-          "morning_update": null,
           "recipient_count": 1,
           "recipient_limit": 5,
           "recipient_limit_exceeded": false,
           "revision": 1,
+          "send_time": "09:30",
           "state": "waiting_for_approval",
-          "times": [
-            "09:15"
-          ],
           "workspace_member_count": 1
         }
       ],
@@ -5005,8 +4987,7 @@
             "expected_revision": "This field is required.",
             "include_workspace_members": "This field is required.",
             "language": "This field is required.",
-            "recipients": "This field is required.",
-            "times": "This field is required."
+            "recipients": "This field is required."
           },
           "message": "Check the highlighted values and try again."
         }
@@ -5135,8 +5116,7 @@
             "expected_revision": "This field is required.",
             "include_workspace_members": "This field is required.",
             "language": "This field is required.",
-            "recipients": "This field is required.",
-            "times": "This field is required."
+            "recipients": "This field is required."
           },
           "message": "Check the highlighted values and try again."
         }

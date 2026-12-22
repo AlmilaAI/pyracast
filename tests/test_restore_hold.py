@@ -468,7 +468,7 @@ def test_a_lift_after_midnight_records_the_previous_days_slots(
     now: Now, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive = restored_archive(now)
-    now.at = local("01:00", day=1)
+    now.at = local("03:00", day=1)
     lift(archive.plant.operator, archive.recovery, local("10:40"))
 
     dispatch(monkeypatch)

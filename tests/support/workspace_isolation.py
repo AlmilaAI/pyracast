@@ -1911,7 +1911,6 @@ PLANT_VALUES = (
 )
 REMINDER_INPUTS = {
     "/recipients/*": ADDRESS,
-    "/times/*": TIME,
     "/expected_revision": VERSION,
     "/expected_member_set": VERSION,
     "/address_roles/*/address": ADDRESS,
@@ -4246,7 +4245,7 @@ def withdrawal_twin(
         issue = scenario.rows().get(target_date=TOMORROW)
         run = HostedRun.objects.get(pk=next(iter(issue.inputs["target_runs"].values()))["id"])
         original = list(scenario.rows().values())
-        at = REFERENCE + 20 * MINUTE
+        at = REFERENCE + 50 * MINUTE
         scenario.cycle(at)
         delivery = NotificationDelivery.objects.get(scheduled_for=at)
         before = prepared_message(delivery.pk, at)

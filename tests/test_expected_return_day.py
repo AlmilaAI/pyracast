@@ -75,7 +75,7 @@ from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import System, make_system
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.invariants import stored_again
-from tests.support.method_email import MORNING, TODAY, TOMORROW, issue
+from tests.support.method_email import MORNING, TODAY, TOMORROW, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_issues import (
@@ -872,7 +872,8 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
 
     day_14 = date(2026, 12, 14)
     day_16 = date(2026, 12, 16)
-    send_at = local_dt(day_16, 10, 0, zone)
+    send_at = local_dt(day_16, 9, 30, zone)
+    finished_morning(plant, send_at)
     issue_14_at = local_dt(date(2026, 12, 13), 8, 40, zone)
     issue_15_at = local_dt(day_14, 8, 40, zone)
     issue_today_at = local_dt(date(2026, 12, 15), 8, 40, zone)
@@ -952,7 +953,7 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
 
     # Before 16 Dec (on 14 Dec), a future expected_return_on changes ZERO mail bytes compared
     # to the same loss with expected_return_on=None.
-    pre_at = local_dt(day_14, 10, 0, zone)
+    pre_at = local_dt(day_14, 9, 30, zone)
     ctx_without_future = compose(pre_delivery, pre_at).context
     msg_without_future = render_message(
         pre_delivery, ctx_without_future, prepared_at=pre_at, stale=False
@@ -962,7 +963,7 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
         queued, ctx_still_so_on_16, prepared_at=send_at, stale=False
     )
 
-    # Enter expected_return_on later (14 Dec 09:00, before pre_at = 10:00).
+    # Enter expected_return_on later (14 Dec 09:00, before pre_at = 09:30).
     set_clock(monkeypatch, local_dt(day_14, 9, 0, zone))
     save_incident(
         *scope,

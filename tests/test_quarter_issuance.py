@@ -797,7 +797,7 @@ def test_method_quarter_failure_is_isolated_and_preserves_hourly_issue_and_email
                 for record in caplog.records
                 if "method_quarter_payload_failed" in record.getMessage()
             ]
-            when = REFERENCE + 20 * MINUTE
+            when = REFERENCE + 50 * MINUTE
             scene.cycle(when)
             delivery = NotificationDelivery.objects.get(
                 schedule__region_id=scene.system.region.pk, scheduled_for=when
