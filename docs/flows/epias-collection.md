@@ -11,8 +11,9 @@
   and consent under both edition locks; unverifiable receipts need reconfirmation
   ([plant-onboarding-and-approval](plant-onboarding-and-approval.md),
   [plant-trash-and-restore](plant-trash-and-restore.md)).
-- Platform disconnects hold codes until resolved/replaced; live rechecks stay private. Only that
-  meter retains omitted settlement IDs. Manual reviews check both directories; ambiguous reconnects
+- Platform disconnects hold codes until resolved/replaced; live rechecks stay private. Screens hide a
+  held meter's readings; forecasts keep learning from those stored until the code is removed. Only
+  that meter retains omitted settlement IDs. Manual reviews check both directories; ambiguous reconnects
   (including holds) need operator choice and confirmation.
 - PostgreSQL locks connections at read committed; knowledge advances per connection. Openings check
   prior revision evidence; absent settlement switches need recorded-actor activation. Updates need
@@ -33,12 +34,10 @@
   Nightly refreshes cover 7 days and 2 completed months (3 Mondays) unless acquired complete that
   night, repairing 31 older gaps newest-first. Sent pages count unless refused for credentials/429;
   three charged nights without valid replies open an incident; valid incomplete replies leave gaps
-  (empty means unpublished, never zero). Ordinary checks get three attempts (pre-send aborts and
-  lease loss keep retries); yesterday retries half-hourly until 08:55 (in-flight calls finish past
-  09:00), older rolling days get three publication checks, settlement waits for scheduled runs and
+  (empty means unpublished, never zero). Ordinary checks get three attempts; yesterday retries half-hourly
+  until 08:55, older rolling days get three publication checks, settlement waits for scheduled runs and
   reopening restores unfinished checks.
-- Acquisition logs sends, commits whole periods with permit settlement, stamps publications
-  separately and recovers missing stamps/settlements without resending. Identical replies share an
+- Acquisition commits whole periods and recovers missing stamps/settlements without resending. Identical replies share an
   edition; conflicting revisions/lost hours quarantine while last admitted receipt stays
   projectable until replaced/withdrawn; only `withdraw_meter_edition` withdraws hours. Current
   directories attest request codes; omissions/ambiguities/contradictions pause feeds (keeping
@@ -65,8 +64,7 @@
   on save/read; misses pass, ambiguity/failure blocks, contradictions block save or mask covered
   days (including shadowed automatic links) until revoked.
 - Reconnects need fresh verification even under manual
-  overrides; automatic discovery rechecks when overrides end. Console lookups spend one attempt early
-  respecting pauses, budgets and incidents; interactive refusals return form errors.
+  overrides; automatic discovery rechecks when overrides end.
 - Complete unit-days commit independently by unit EIC and day; identical answers add a receipt,
   empty replies stay unpublished, and invalid or conflicting replies quarantine and keep
   `official_schedule_incidents` open across retries, rechecks and link changes until a validated
@@ -74,7 +72,8 @@
 - Plants check membership and capacity independently. EPİAŞ names no revision, so several
   units or pages give no KGÜP total but withheld receipts with
   edition links, allowing rechecks without totals. Sibling failures keep committed editions without
-  partial receipts; retries reuse them. Newer editions retry; legacy snapshots stay private.
+  partial receipts; retries reuse them. A stored day takes a newer shared edition without another
+  request. Legacy snapshots stay private.
 - `retrieved_at` marks provider observation; `ScheduleKnowledge.available_at` gates private
   visibility/screen times; `src/pyracast/metering/official_schedule_knowledge.py` orders per-plant
   decisions by `sequence`. Rechecks need fresh observation.
@@ -85,9 +84,7 @@
   history takes idle turns. Corrections add rows.
 
 ## Checks
-- Platform admins run read-only checks (one logical call per permit), yielding to due work with
-  counts and fixed outcomes.
+- Platform admins run read-only checks that yield to due work.
 - `check_market_responses` compares real-time, plan and settlement periods with current period/link
-  records (latest before `--stored-before DAY`); withheld receipts block older totals.
-  `check_settlement_corrections` bounds settlement changes across reads, rereading three months past
-  nightly runs and skipping empty months.
+  records (latest before `--stored-before DAY`).
+  `check_settlement_corrections` bounds settlement changes across reads.

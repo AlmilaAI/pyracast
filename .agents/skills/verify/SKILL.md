@@ -3,20 +3,14 @@ name: verify
 description: Verify Pyracast code or tooling changes and distinguish local checks from unverified provider and platform behavior.
 ---
 
-Use `uv run --locked python scripts/check.py` for the shared formatting, lint, type,
-Django and test checks; after `npm ci` in `web/` it also checks the API schema, the
-generated types and the web static checks, and without `web/node_modules` it says
-`SKIPPED web`. `--static-only` skips pytest, `--tests-only` compiles the gettext catalogs and runs pytest, and
-arguments after `--` go to pytest unchanged; pass `--no-cov` with a narrowed run, because the
-coverage floor applies to the whole suite (`check.py --tests-only -- --no-cov tests/test_api.py`).
-`PYTEST_XDIST_AUTO_NUM_WORKERS` overrides the worker cap of six. Every stage prints
-its duration. Each test is bound to 360 s (`timeout` in `pyproject.toml`): the worker ends and
-the test is reported as `[worker ended]`; pass `-o timeout=0` after `--` to lift the bound while
-debugging. `tests/settings.py` fixes every settings-derived `PYRACAST_*` value; a local
-`.env` still supplies `PG*`,
-`PYRACAST_RABBITMQ_URL` and the live-test gates. Build packaging changes with `uv build --no-sources`; CI also
-imports the resulting wheel outside the checkout. Settings belong in
-`pyproject.toml`, not duplicated command-line policies.
+Run `scripts/check.py` as `AGENTS.md` says; without `web/node_modules` it says `SKIPPED web`.
+`PYTEST_XDIST_AUTO_NUM_WORKERS` overrides the worker cap. Time limits per test are in
+`docs/flows/developer-quality-gate.md` (migration modules have a longer one): at the limit the
+worker ends and the test is reported as `[worker ended]`; pass `-o timeout=0` after `--` to lift
+the limit while debugging. `tests/settings.py` fixes every settings-derived `PYRACAST_*` value; a local
+`.env` still supplies `PG*`, `PYRACAST_RABBITMQ_URL` and the live-test gates. Build packaging
+changes with `uv build --no-sources`; CI also imports the resulting wheel outside the checkout.
+Settings belong in `pyproject.toml`, not duplicated command-line policies.
 
 During iteration, run affected tests first. Use the full suite for coverage
 claims and run long verification in CI as described in `AGENTS.md`. A targeted

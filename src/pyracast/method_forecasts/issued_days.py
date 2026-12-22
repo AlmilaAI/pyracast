@@ -4,7 +4,8 @@ from datetime import date, datetime
 
 from pyracast.plants.issue_choice import forward_issues_with_version
 from pyracast.plants.issued_forecasts import issues_by_id, versions_by_id
-from pyracast.plants.models import MethodIssue, MethodIssueVersion
+from pyracast.plants.method_outlook import provisional_record_days
+from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueVersion
 
 type IssueKey = tuple[int, int | None]
 
@@ -19,15 +20,30 @@ class ForwardIdentity:
         return self.issue.pk, self.version_id
 
 
+def _provisional(identity: ForwardIdentity) -> bool:
+    if identity.issue.version != ForecastSeries.OPEN_BLEND_V5:
+        return False
+    version = (
+        None
+        if identity.version_id is None
+        else MethodIssueVersion.objects.only("diagnostics").get(pk=identity.version_id)
+    )
+    return provisional_record_days(identity.issue, version) is not None
+
+
 def forward_identity(plant_id: int, day: date, at: datetime) -> ForwardIdentity | None:
-    """Select only the keys and call clock, without loading payloads under locks."""
+    """The forecast an email may carry; none while it is provisional. Selects only the keys and
+    call clock, without loading payloads under locks."""
     rows = (
         forward_issues_with_version(plant_id, day, day, known_by=at, slot_until=at)
         .select_related(None)
-        .only("pk", "plant_id", "reference_at", "slot_at", "target_date")
+        .only("pk", "plant_id", "version", "reference_at", "slot_at", "target_date")
     )
     issue = next(iter(rows), None)
-    return ForwardIdentity(issue, getattr(issue, "latest_version_id", None)) if issue else None
+    if issue is None:
+        return None
+    identity = ForwardIdentity(issue, getattr(issue, "latest_version_id", None))
+    return None if _provisional(identity) else identity
 
 
 @dataclass(frozen=True, slots=True)

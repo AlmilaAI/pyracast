@@ -591,7 +591,10 @@ def _wake_forecast_updates_if_behind(
         and newer_inc_id not in row.inputs.get("incident_revision_ids", ())
         for row in live_rows
     )
-    if behind_cap or behind_inc:
+    behind_configuration = any(
+        row.configuration_id != job.plant.current_configuration_id for row in live_rows
+    )
+    if behind_cap or behind_inc or behind_configuration:
         Plant.objects.filter(pk=plant_id, forecast_updates_dirty_since__isnull=True).update(
             forecast_updates_dirty_since=now
         )

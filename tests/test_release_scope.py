@@ -484,6 +484,7 @@ WORKFLOW_FILES = frozenset(
         "image-rescan.yml",
         "release.yml",
         "sonar-main.yml",
+        "time-of-day.yml",
     }
 )
 JOBS_THAT_NEED_EVERY_PATH = frozenset(
@@ -503,6 +504,7 @@ JOBS_THAT_NEED_EVERY_PATH = frozenset(
         "codeql.yml analyze",
         "dependency-audit.yml audit",
         "sonar-main.yml sonar",
+        "time-of-day.yml python_tests",
     }
 )
 

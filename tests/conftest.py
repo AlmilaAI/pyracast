@@ -133,6 +133,7 @@ SUBPROCESS = frozenset(
         "test_stuck_worker_restart",
         "test_test_settings",
         "test_translations",
+        "test_version_pins",
     }
 )
 

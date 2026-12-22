@@ -50,7 +50,13 @@ from tests.support.forecast_replay import (
     without,
 )
 from tests.support.hosted_weather import seed_hosted_runs
-from tests.support.method_issues import FACTS, HISTORY_FROM, LIVE_SLOT, VERSION
+from tests.support.method_issues import (
+    FACTS,
+    HISTORY_FROM,
+    LIVE_SLOT,
+    VERSION,
+    accept_any_record,
+)
 from tests.support.morning import hold_run
 
 if TYPE_CHECKING:
@@ -1541,6 +1547,7 @@ def _seed_real_history_for_replay(
             )
     ProductionObservation.objects.bulk_create(observations)
 
+    accept_any_record(replay.monkeypatch)
     if record_version is not None:
 
         def _pick(_layouts: object) -> str:
@@ -1691,6 +1698,42 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
             InverterAcInService(local_hour(HISTORY_DAYS[1], 0), None),
         )
     ]
+
+
+@pytest.mark.parametrize(("level", "status"), [(1.05, "issued"), (1.06, "facts_incomplete")])
+def test_replay_refuses_a_new_base_day_above_the_declared_power(
+    replay: ReplayPlant, level: float, status: str
+) -> None:
+    from types import MappingProxyType
+
+    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.method_forecasts import replay_versions
+    from pyracast.shared_correction.version import NewBaseDiagnostics
+    from tests.support.forecast_replay import hourly_method
+
+    def at_level(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
+        return tuple(
+            replace(
+                day,
+                diagnostics=NewBaseDiagnostics(
+                    **vars(day.diagnostics) | {"levels": dict.fromkeys(day.members_used, level)}
+                ),
+            )
+            for day in days
+        )
+
+    def new_base(inputs: MethodInput, _inverter_ac: object) -> MethodOutput:
+        return hourly_method("open-blend-v5", None, reshape=at_level)(inputs)
+
+    recorded_morning(replay)
+    replay.monkeypatch.setattr(
+        replay_versions, "_NEW_BASE", MappingProxyType({"open-blend-v5": new_base})
+    )
+    replay.at(READ_AT)
+
+    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v5")
+
+    assert document["days"][0]["b"]["status"] == status
 
 
 def test_replay_refuses_candidate_v4_on_v4_only_and_stand_in_only_spans(

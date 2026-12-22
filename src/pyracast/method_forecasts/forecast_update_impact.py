@@ -22,6 +22,7 @@ from .forecast_update_scope import (
     effective_layouts_series,
     eligible_live_issues,
     merge_time_spans,
+    reads_inverter_ac,
     recorded_meter_window_end,
     value_on_day,
 )
@@ -152,6 +153,7 @@ def incident_forecast_impact(
             "target_date",
             "reference_at",
             "slot_at",
+            "version",
             "facts__history_from",
         )
         .order_by("target_date", "reference_at", "slot_at", "pk")
@@ -164,9 +166,12 @@ def incident_forecast_impact(
     direct_changed: set[date] = set()
     for day in distinct_days:
         day_start, day_end = local_day_bounds(day, zone)
+        by_ac = reads_inverter_ac(row for row in issues if row.target_date == day)
         try:
-            before_facts = call_facts(cap_rows, before_incidents, zone, basis, day, day)
-            after_facts = call_facts(cap_rows, after_incidents, zone, basis, day, day)
+            before_facts, after_facts = (
+                call_facts(cap_rows, incidents, zone, basis, day, day, inverter_ac=by_ac)
+                for incidents in (before_incidents, after_incidents)
+            )
         except ValueError:
             direct_changed.add(day)
             continue
@@ -197,11 +202,17 @@ def incident_forecast_impact(
             rep.reference_at, inputs_map, call_days, zone
         )
         try:
-            before_facts = call_facts(
-                cap_rows, before_incidents, zone, basis, rep.facts.history_from, max(call_days)
-            )
-            after_facts = call_facts(
-                cap_rows, after_incidents, zone, basis, rep.facts.history_from, max(call_days)
+            before_facts, after_facts = (
+                call_facts(
+                    cap_rows,
+                    incidents,
+                    zone,
+                    basis,
+                    rep.facts.history_from,
+                    max(call_days),
+                    inverter_ac=reads_inverter_ac(call_issues),
+                )
+                for incidents in (before_incidents, after_incidents)
             )
         except ValueError:
             continue

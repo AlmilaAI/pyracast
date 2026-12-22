@@ -189,6 +189,8 @@ def _current_meter_snapshots(
     cutoff: datetime,
     policy: str,
     evidence_id_cutoff: int | None = None,
+    *,
+    through_hold: bool = False,
 ) -> QuerySet[EpiasSnapshot]:
     net_export = [
         row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT
@@ -197,7 +199,11 @@ def _current_meter_snapshots(
         return EpiasSnapshot.objects.none()
     plant_id = net_export[0].plant_id
     identity = meter_identity_at(
-        plant_id, effective_at=cutoff, known_at=cutoff, evidence_id_cutoff=evidence_id_cutoff
+        plant_id,
+        effective_at=cutoff,
+        known_at=cutoff,
+        evidence_id_cutoff=evidence_id_cutoff,
+        through_hold=through_hold,
     )
     if identity is None:
         return EpiasSnapshot.objects.none()
@@ -1145,6 +1151,7 @@ def _provider_selection(
     meter_withdrawal_ids: list[int] | None = None,
     evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
+    through_hold: bool = False,
 ) -> dict[int, tuple[list[Measurement], list[int]]]:
     kinds = _source_kinds(policy)
     snapshots = _latest_meter_snapshots(
@@ -1157,6 +1164,7 @@ def _provider_selection(
         meter_withdrawal_ids=meter_withdrawal_ids,
         evidence=evidence,
         policy=policy,
+        through_hold=through_hold,
     )
     return {
         pk: _provider_rows(rows, _readings_by_kind(rows, start, end, cutoff), kinds)
@@ -1175,11 +1183,14 @@ def _latest_meter_snapshots(
     meter_withdrawal_ids: list[int] | None = None,
     evidence: MeterEvidence | None = None,
     policy: str = MEASUREMENT_POLICY,
+    through_hold: bool = False,
 ) -> dict[int, list[EpiasSnapshot]]:
     kinds = _source_kinds(policy)
     grouped: dict[int, list[EpiasSnapshot]] = {row.pk: [] for row in configurations}
     if production_snapshot_ids is None:
-        snapshots = _current_meter_snapshots(configurations, cutoff, policy, evidence_id_cutoff)
+        snapshots = _current_meter_snapshots(
+            configurations, cutoff, policy, evidence_id_cutoff, through_hold=through_hold
+        )
     else:
         eligible = (
             [row for row in configurations if row.measurement_basis == MeasurementBasis.NET_EXPORT]
@@ -1343,6 +1354,7 @@ def pre_exclusion_meter_evidence(
         meter_withdrawal_ids=meter_withdrawal_ids,
         evidence=evidence,
         policy=policy,
+        through_hold=True,
     )
     return evidence
 
@@ -1374,6 +1386,7 @@ def select_configuration_provider_hours(
         meter_withdrawal_ids=meter_withdrawal_ids,
         evidence=evidence,
         policy=policy,
+        through_hold=True,
     )
     return merge_configuration_provider_hours(
         [selected_providers[configuration.pk][0] for configuration in net_export]

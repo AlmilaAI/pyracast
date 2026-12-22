@@ -73,7 +73,7 @@ def question_for_update(
         or mailed_the_question(plant.pk, closes_at) & recipient_keys(delivery_addresses(delivery))
     ):
         return None
-    return zero_price_hours(plant, now)
+    return zero_price_hours(plant, now, by_mail=True)
 
 
 def question_recipients(schedule: ReminderSchedule, limit: int) -> list[str]:

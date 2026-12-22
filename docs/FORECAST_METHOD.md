@@ -1,10 +1,8 @@
 # The forecast method
 
-The forecast calculation: a plant's hourly generation estimated from several Open-Meteo weather models and
-fitted to its own meter readings, delivered at 60 minutes by default or at 15 minutes when the plant chooses it
-(falling back to the hourly figures when the selected issue has no quarters). `src/pyracast/forecast_method/`
-holds the calculation; when and from which data a forecast is issued is in
-[flows/forecast-issuance.md](flows/forecast-issuance.md).
+A plant's hourly generation, estimated from several Open-Meteo weather models and fitted to its own meter
+readings. `src/pyracast/forecast_method/` holds the calculation; when and from which data a forecast is issued
+is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 
 ## Conventions
 - The method is a pure calculation: it imports no other part of Pyracast, reads no clock and gives the same
@@ -14,24 +12,20 @@ holds the calculation; when and from which data a forecast is issued is in
   morning never imports it.
 - It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
   horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`).
-  `open-blend-v2`, `open-blend-v3` and `open-blend-v4` are registered in
-  `pyracast.forecast_method.method.VERSIONS`; `pyracast.forecast_method.method.choose_version` selects
-  `open-blend-v4` for every computable layout, while `open-blend-v2` (single default tracker
-  `pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`) and `open-blend-v3` remain registered for
-  replaying recorded issues under the legacy 2.0 MW boundary
-  (`pyracast.forecast_method.analog.LEGACY_MIN_REFERENCE_MW`).
-  `pyracast.forecast_method.candidates.CANDIDATES` is empty when no version of this package is under
-  evaluation; one built outside it is listed in `pyracast.method_forecasts.replay_versions`, which only the
-  replay reads. Declarations the method cannot model are refused before compute by one named status
+  `pyracast.forecast_method.method.choose_version` selects `open-blend-v4` for every computable layout; a
+  short record takes [another version](#short-records). `open-blend-v2` (single default tracker
+  `pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`) and `open-blend-v3` stay registered to replay
+  recorded issues under the legacy 2.0 MW boundary
+  (`pyracast.forecast_method.analog.LEGACY_MIN_REFERENCE_MW`). A version built outside the package is listed
+  in `pyracast.method_forecasts.replay_versions`, which only the replay reads. Declarations the method cannot model are refused before compute by one named status
   ([forecast-issuance.md](flows/forecast-issuance.md)).
 - Days are plant-local, so daylight-saving days have 23 or 25 hours, and the plant facts in force apply per
   day.
 - Four intervals stay independent: each stored measurement row carries its own interval (`15`, `30` or `60`
-  minutes), the forecast method calculates hourly, forecast delivery follows the plant's interval (`60` minutes
-  by default, `15` minutes when chosen, or the hourly figures when the selected issue has no quarters), and
-  market periods follow the published contract.
+  minutes), the method calculates hourly, delivery follows the plant's interval, and market periods follow the
+  published contract.
 - The DC per day is the capacity in service: the capacity rows scaled by the recorded partial outages of that
-  day (`pyracast.incidents.capacity_in_service`), carried by the input builder, not by the method. Meter
+  day (`pyracast.incidents.capacity_in_service`). Meter
   hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
   are left out, of a planned one only those without production. The power cap per day comes from `pyracast.plants.layout.method_cap_mw` —
   `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (using `export_limit_mw` when inverter
@@ -50,10 +44,9 @@ holds the calculation; when and from which data a forecast is issued is in
   clear days) is not modelled.
 - Night hours are 0 MW. A daylight hour without an estimate is missing, never zero.
 - A day that lacks members or history returns no hours and a status naming why
-  (`src/pyracast/forecast_method/open_blend.py`). No first forecast is issued from the physical chain alone
-  before meter history reaches both the level (`pyracast.forecast_method.levels.MIN_METER_DAYS`,
-  `MIN_METER_HOURS`, with the `METER_LAG_DAYS` lag) and analog
-  (`pyracast.forecast_method.analog.MIN_HISTORY_HOURS`) thresholds. Under `open-blend-v4`, the analog and
+  (`src/pyracast/forecast_method/open_blend.py`). No forecast is issued from the physical chain alone: the
+  meter history must reach the level thresholds (`pyracast.forecast_method.levels.MIN_METER_DAYS`,
+  `MIN_METER_HOURS`, with the `METER_LAG_DAYS` lag). Under `open-blend-v4`, the analog and
   low-sun boundary for each target local day is `pyracast.forecast_method.analog.MIN_REFERENCE_SHARE`
   of that target day's effective cap (`pyracast.plants.layout.method_cap_mw`),
   applied across that day and its history while each historical day retains its own cap for fitting,
@@ -66,22 +59,26 @@ holds the calculation; when and from which data a forecast is issued is in
   the level fitted on them, whatever day it is issued.
 - Meter readings near the export limit (`pyracast.forecast_method.analog.PLATEAU_SHARE`) count as capped, not
   as true output.
-- A median correction from the nearest historical hours follows the blend; with too little history
-  (`pyracast.forecast_method.analog.MIN_HISTORY_HOURS`) the day is not issued.
+- A median correction from the nearest historical hours follows the blend; under `open-blend-v4` a day with
+  too little history (`pyracast.forecast_method.analog.MIN_HISTORY_HOURS`) is not issued.
 - An issued day records its hourly output after each step with its daylight mask
   (`pyracast.forecast_method.contract.DayStages`), so neighbouring steps can be compared; when they cannot be
   computed the day is still issued without them.
 
-## Versions under evaluation
-`src/pyracast/shared_correction/` holds two versions that the morning does not issue. `open-blend-v5` can be
-stored, and a late record recomputes such a day with it; only the replay runs `open-blend-v5-shared`.
+## Short records
+`src/pyracast/shared_correction/` holds two versions. `open-blend-v5` issues the days with fewer than
+`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days behind them; `open-blend-v5-shared` is under
+evaluation and only the replay runs it.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models. Up to that many days both runs are the same.
-- The step is the one of `open-blend-v4` with the first level also held for the days before it, and an eighth of
-  the record's hours as neighbours, between 30 and 300. Under
+- The step is that of `open-blend-v4` with the first level also held for the days before it, and an eighth of
+  the record's hours as neighbours, 30 to 300. Under
   `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` hours the levelled blend is issued, so only a
   day without two models or two levels is refused.
+- A mean level above `pyracast.method_forecasts.issue.MAX_MEAN_LEVEL` says that the declared power is too low,
+  or a direction, unit or meter point wrong: the day is not issued. A low level is no refusal, because
+  standstills in a short record lower it. A wrong panel direction does not show in the level.
 - In an hour with stations recorded out its power cap is at most the inverter AC still in service
   (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
   with only panels out, the cap stays. `open-blend-v4` always keeps the full cap.

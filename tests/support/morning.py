@@ -24,7 +24,6 @@ from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
-from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
@@ -40,6 +39,7 @@ from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, Product
 from tests.support.domain import System
 from tests.support.hosted_weather import POINT, recorded_history
 from tests.support.method_issues import (
+    accept_any_record,
     enroll,
     fake_version,
     neutral_plant,
@@ -244,7 +244,7 @@ def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Mo
     clock = SimpleNamespace(now=lambda _: scenario.now)
     monkeypatch.setattr("pyracast.forecasts.runtime.datetime", clock)
     monkeypatch.setattr("pyracast.notifications.runtime.datetime", clock)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     scenario.transport()
     return scenario
 
@@ -254,7 +254,6 @@ make_morning = build_morning
 
 def morning_version(scenario: Morning, *, before_return: Callable[[], None] | None = None) -> None:
     from pyracast.forecast_method.contract import MethodInput, MethodOutput
-    from pyracast.method_forecasts import issue
     from tests.support.method_issues import VERSION
 
     fake_version(scenario.monkeypatch, before_return=before_return)

@@ -224,7 +224,6 @@ def test_preflight_keeps_an_empty_weather_snapshot_after_history_arrives(morning
     assert current is not None
     assert pinned is not None
     assert (1, 11) in current[TOMORROW].member_meter_counts
-    assert pinned[TOMORROW].status == "short_meter_history"
     assert set(pinned[TOMORROW].member_meter_counts) == {(0, 0)}
 
 

@@ -4,7 +4,6 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
-from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecast_method.method import choose_version
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding
 from pyracast.incidents.evidence import IncidentEvidence
@@ -35,6 +34,7 @@ from .as_issued_reads import (
     span_truth,
 )
 from .as_issued_scores import CountedIssue, DayEvidence, score_day
+from .computed_day import ComputedDay
 from .inputs import (
     Prepared,
     RecordedCall,
@@ -45,7 +45,6 @@ from .inputs import (
     recorded_call,
     recorded_inputs_match,
 )
-from .issue import checked_output
 from .payloads import hourly_power, power_payload, recorded_steps
 from .replay_hours import ReplayedHours, hourly_report, pair_hours
 from .replay_scores import (
@@ -126,8 +125,8 @@ class _ReplayedDay:
     mismatch: Mismatch | None = None
 
 
-def _day_output(day: DayForecast, site: WeatherSite, rows: Sequence[Row]) -> DayOutput:
-    if day.status != _ISSUED:
+def _day_output(day: ComputedDay, site: WeatherSite, rows: Sequence[Row]) -> DayOutput:
+    if day.status != "issued":
         return DayOutput(day.status, [], {})
     if site.measurement_basis is None:
         raise ValueError("Forecast replay requires a plant measurement basis.")
@@ -152,11 +151,9 @@ def _day_output(day: DayForecast, site: WeatherSite, rows: Sequence[Row]) -> Day
 def run_arm(version: str, prepared: Prepared, site: WeatherSite) -> ArmOutput:
     """The morning's output contract: version, ordered target days and every issued day whole."""
     try:
-        output = checked_output(
-            replay_forecast(version, prepared), version, prepared.inputs.target_days
-        )
+        computed = replay_forecast(version, prepared)
         rows = capacity_rows(site.capacity)
-        return ArmOutput(None, {day.day: _day_output(day, site, rows) for day in output.days})
+        return ArmOutput(None, {day.day: _day_output(day, site, rows) for day in computed})
     except Exception as error:  # The morning turns any failure of a version into method_error.
         return ArmOutput(type(error).__name__, {})
 

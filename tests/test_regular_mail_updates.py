@@ -33,6 +33,7 @@ from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import DeliveryUncertainError, MailFailure, NotSentError
 from pyracast.method_forecasts import forecast_update_scope
+from pyracast.method_forecasts import issue as method_issue
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
@@ -84,6 +85,8 @@ from tests.support.forecast_replay import (
     fixed_history,
     hourly_method,
     replay_plant,
+    rewrite,
+    short_record_method,
     without_reconcile_time_budget,
 )
 from tests.support.invariants import stored_again
@@ -578,6 +581,44 @@ def test_regular_mail_waits_for_due_forecast_update_on_dirty_and_clean_plants(
 # ---------------------------------------------------------------------------
 # Wait release on commit or revert, fixed deadline, and prepared retry waits
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("record_days", [13, 14])
+def test_the_first_mail_waits_for_a_correction_that_can_end_the_provisional_state(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, record_days: int
+) -> None:
+    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-provisional")
+    for row in MethodIssue.objects.filter(plant=rp.plant):
+        rewrite(row, version="open-blend-v5", diagnostics={"method": {"record_days": 13}})
+    slot_at = datetime.combine(LIVE_SLOT.date(), time(10, 0), ISTANBUL).astimezone(UTC)
+    rp.outage(
+        local_day_bounds(LIVE_SLOT.date(), ZONE)[0],
+        None,
+        recorded_at=slot_at - timedelta(minutes=5),
+        effect="reduced_capacity",
+        panels_mw=60.0,
+    )
+    rp.at(slot_at)
+    (delivery_id,) = enqueue_due(slot_at)
+
+    assert not process_notification(delivery_id, slot_at)
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
+    assert (delivery.status, delivery.attempts) == (NotificationDeliveryStatus.PENDING, 0)
+
+    monkeypatch.setattr(method_issue, "open_blend_v5", short_record_method([], record_days))
+    corrected_at = slot_at + timedelta(minutes=1)
+    rp.at(corrected_at)
+    reconcile_forecast_updates(corrected_at)
+    for state in ForecastUpdateState.objects.filter(plant=rp.plant):
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    check_at = slot_at + timedelta(minutes=2)
+    rp.at(check_at)
+
+    assert process_notification(delivery_id, check_at) is (record_days == 14)
+    delivery.refresh_from_db()
+    assert (delivery.status, delivery.last_error) == (
+        ("sent", "") if record_days == 14 else ("skipped", "provisional_forecast")
+    )
 
 
 def test_wait_releases_on_commit_or_revert_and_prepared_retry_waits_without_extending_deadline(

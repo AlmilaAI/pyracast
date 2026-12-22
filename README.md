@@ -1,29 +1,21 @@
 # Pyracast
 
-Multi-tenant irradiance forecasts and daily plant energy estimates: a Django API, a Next.js
-interface for customers and an MFA-protected operations console at `/admin/`. PostgreSQL holds all
-durable state, including jobs and provider quotas; RabbitMQ wakes the Dramatiq workers.
-
-Reconstructed irradiance and plant transfer estimates are model proxies. Fixture tests and
-successful provider requests do not establish measured accuracy.
+Forecasts of solar plant output by the hour or quarter-hour, compared with metered production, with
+outage detection and a daily forecast email: a Django API, a Next.js interface for customers and an
+MFA-protected operations console at `/admin/`. PostgreSQL holds all durable state, including jobs
+and provider quotas; RabbitMQ wakes the Dramatiq workers.
 
 ## Documentation
 
-| Read | For |
-| --- | --- |
-| [docs/README.md](docs/README.md) | Index of every document |
-| [docs/STACK.md](docs/STACK.md) | Versions and the external rules each part relies on |
-| [docs/flows/README.md](docs/flows/README.md) | Area guides: the rules each product and operations area keeps |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System-wide design decisions |
-| [docs/FORECAST_METHOD.md](docs/FORECAST_METHOD.md) | The customer forecast method |
-| [docs/IRRADIANCE.md](docs/IRRADIANCE.md) | Provider data conventions and the Solcast reference path |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Production setup, release and recovery |
-| [AGENTS.md](AGENTS.md) | Working agreement for contributors and coding agents |
+[docs/README.md](docs/README.md) indexes every guide, [AGENTS.md](AGENTS.md) is the working agreement
+for contributors and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers production setup, release and
+recovery.
 
 ## Set up
 
-Install CPython **3.15.2**, [uv](https://docs.astral.sh/uv/getting-started/installation/) and
-Node.js **26.13.0+** with npm. From the repository root:
+On Linux with Docker, install CPython **3.15.2**,
+[uv](https://docs.astral.sh/uv/getting-started/installation/) and Node.js **26.13.0+** with npm. From
+the repository root:
 
 ```text
 uv sync --locked
@@ -50,6 +42,8 @@ image=$(python3 deploy/pinned_image.py deploy/rabbitmq/Dockerfile rabbitmq)
 docker run -d --name pyracast-rabbitmq --hostname pyracast-rabbitmq -v pyracast-rabbitmq-data:/var/lib/rabbitmq -p 127.0.0.1:5672:5672 "$image"
 ```
 
+Later, `docker start pyracast-rabbitmq` starts it again.
+
 The PostgreSQL helper is for development only, listens on loopback and trusts every loopback
 connection.
 
@@ -74,8 +68,9 @@ uv run --locked pyracast fixture_demo --username USERNAME_SHOWN_BY_BOOTSTRAP
 ```
 
 `bootstrap_admin` asks for a password and shows a private authenticator QR code, setup key and
-link; keep them out of logs. `fixture_demo` creates a synthetic plant and its first forecast
-without RabbitMQ or provider requests. Open the printed console workspace path to start a support visit. See
+link; keep them out of logs. The first sign-in asks for a mailed code: with console mail it is in
+`.dev/mailer.log`. `fixture_demo` creates a synthetic plant and its first forecast without RabbitMQ
+or provider requests. Open the printed console workspace path to start a support visit. See
 [platform administrator access](docs/flows/platform-admin-access.md) and, for the demo,
 [local development stack](docs/flows/local-dev-stack.md).
 
@@ -85,11 +80,10 @@ without RabbitMQ or provider requests. Open the printed console workspace path t
 uv run --locked python scripts/check.py
 ```
 
-It runs the static stages, the API schema and web static checks (only when `web/node_modules`
-exists), then parallel pytest at the coverage floor of `pyproject.toml`. `--static-only` skips
-pytest, `--tests-only` runs only pytest, and arguments after `--` go to pytest (add `--no-cov` when
-selecting tests). A direct `pytest` call needs `uv run --locked python scripts/translations.py`
-first. Stages, skips, modes and landing: [developer quality gate](docs/flows/developer-quality-gate.md).
+Options: `uv run --locked python scripts/check.py --help`; stages and landing:
+[developer quality gate](docs/flows/developer-quality-gate.md). The web checks need
+`web/node_modules`. A direct `pytest` call needs `uv run --locked python scripts/translations.py`
+first.
 
 Further checks:
 
@@ -105,7 +99,7 @@ Live checks reach real services and run only on request; the Solcast capture spe
 
 | Command or setting | Checks |
 | --- | --- |
-| `PYRACAST_LIVE_QUEUE=1` with a dedicated `PYRACAST_RABBITMQ_URL`, then `uv run --locked pytest tests/test_live_queue.py tests/test_calibration_runtime.py tests/test_metering_runtime.py tests/test_notifications_runtime.py --no-cov` | Real-broker delivery tests ([background processing](docs/flows/background-processing.md)) |
+| `PYRACAST_LIVE_QUEUE=1` with a dedicated `PYRACAST_RABBITMQ_URL`, then `uv run --locked pytest tests/test_live_queue.py tests/test_calibration_runtime.py tests/test_metering_runtime.py tests/test_notifications_runtime.py tests/test_stuck_worker_restart.py --no-cov` | Real-broker delivery tests ([background processing](docs/flows/background-processing.md)) |
 | `uv run --locked python scripts/check_solcast.py --live --binding-id BINDING_ID --kind settings` (or `--kind forecast`) | One quota-counted Solcast capture per binding, kind and UTC day ([Solcast collection](docs/flows/solcast-collection.md)) |
 | `PYRACAST_EPIAS_LIVE=1`, `EPIAS_LIVE_PLANT_ID` and `EPIAS_LIVE_EIC`, then `uv run --locked pytest tests/test_epias_live.py --no-cov` | Authorized EPİAŞ transparency-service access |
 

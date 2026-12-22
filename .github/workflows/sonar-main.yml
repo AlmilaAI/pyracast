@@ -64,7 +64,11 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
-        run: python3 scripts/sonar_configuration.py
+        run: |
+          for name in SONAR_TOKEN SONAR_PROJECT_KEY SONAR_ORGANIZATION; do
+            [[ -n ${!name} ]] || missing+=" $name"
+          done
+          [[ -z ${missing-} ]] || { echo "::error::Missing Sonar configuration:$missing"; exit 1; }
       - name: Collect the merge queue proof for this landing
         if: *proven
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0

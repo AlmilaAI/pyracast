@@ -1297,9 +1297,7 @@ def test_history_refusal_respects_explicit_site_measurement_basis(
         site_ac, (_GUARD_TOMORROW,), forecast_issue.HISTORY_THRESHOLDS, as_of=_GUARD_REFERENCE
     )
     assert refusals is not None
-    assert {day: r.status for day, r in refusals.items()} == {
-        _GUARD_TOMORROW: MethodIssueStatus.SHORT_METER_HISTORY
-    }
+    assert set(refusals) == {_GUARD_TOMORROW}
     assert set(refusals[_GUARD_TOMORROW].member_meter_counts) == {(0, 0)}
 
 

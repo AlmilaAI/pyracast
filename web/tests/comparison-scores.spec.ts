@@ -30,6 +30,7 @@ const labels = {
         previous: "Previous day",
         next: "Next day",
         provisional: "Provisional production",
+        provisionalForecast: "Provisional forecast",
         outage: "Outage",
         smallNumbers: "Small numbers: forecast − actual.",
         lowerError: "lower error",
@@ -49,6 +50,7 @@ const labels = {
         previous: "Önceki gün",
         next: "Sonraki gün",
         provisional: "Geçici üretim",
+        provisionalForecast: "Geçici tahmin",
         outage: "Kesinti",
         smallNumbers: "Küçük sayılar: tahmin − gerçekleşen.",
         lowerError: "daha az hata",
@@ -125,6 +127,12 @@ for (const language of ["en", "tr"] as const) {
         await page.goto(`${comparison}&start=2026-11-05&end=${methodDate}`);
         await expect(page.locator(".comparison-list")).toBeVisible();
         await expect(notice).toHaveCount(0);
+        await expect(
+            page
+                .locator(".comparison-list-table tbody tr")
+                .filter({ hasText: copy.provisionalForecast })
+                .locator("time"),
+        ).toHaveAttribute("datetime", methodDate);
 
         await page.locator(".comparison-date-button").first().click();
         await expect(notice).toHaveText(
