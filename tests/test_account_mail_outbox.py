@@ -124,6 +124,19 @@ def test_a_password_reset_request_answers_alike_and_mails_only_from_the_worker(
     ]
 
 
+@override_settings(DEFAULT_FROM_EMAIL="Pyracast <info@pyracast.app>")
+def test_every_account_mail_carries_its_own_message_id_of_the_sending_domain(
+    transport: type[Transport],
+) -> None:
+    request_reset(0, member().email)
+    request_reset(1, "absent@example.com")
+
+    assert deliver_mail() == 2
+    ids = [message.extra_headers["Message-ID"] for message in transport.sent]
+    assert len(set(ids)) == 2
+    assert all(message_id.endswith("@pyracast.app>") for message_id in ids)
+
+
 def test_every_account_notice_is_a_kind_of_outbound_mail() -> None:
     from pyracast.accounts.account_mail import NOTICES
     from pyracast.accounts.models import OutboundMailKind
