@@ -18,7 +18,7 @@ jobs:
       # Leaves runners free for a landing.
       max-parallel: 14
       matrix:
-        # Istanbul time: just before the morning mail slot, and across midnight.
+        # Istanbul time: just before the morning mail slot, and the last minutes of the day.
         clock: ['09:20', '23:50']
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     env:
@@ -46,6 +46,8 @@ jobs:
           sudo timedatectl set-ntp false
           sudo date --set 'TZ="Europe/Istanbul" ${{ matrix.clock }}'
       - name: Run the Python tests
+        env:
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/14
-          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1620
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --no-cov --session-timeout=1620

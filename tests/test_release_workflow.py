@@ -619,6 +619,8 @@ def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
         in step(job, "Run the Python tests")["run"]
     )
     assert names[-2:] == ["Set the clock of the runner and its database", "Run the Python tests"]
+    fetch = step(job, "Fetch the released recovery helper the mixed-version control runs")
+    assert fetch["run"] == f"git fetch --no-tags --depth=1 origin {RELEASED_HELPER_SHA}"
 
 
 def test_each_suite_closes_its_own_coverage() -> None:
