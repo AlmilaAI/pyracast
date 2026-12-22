@@ -80,13 +80,13 @@ def test_four_arrays_stay_within_the_time_and_memory_budget() -> None:
 
 
 def test_the_shared_correction_stays_within_the_time_and_memory_budget() -> None:
-    from pyracast.shared_correction.version import open_blend_v5
+    from pyracast.shared_correction.version import open_blend_v5_shared
 
     inputs = _year_of_history()
 
-    result = _within_budget(lambda: open_blend_v5(inputs))
+    result = _within_budget(lambda: open_blend_v5_shared(inputs))
 
-    assert result.version == "open-blend-v5"
+    assert result.version == "open-blend-v5-shared"
 
 
 def test_monthly_layouts_compute_only_the_arrays_in_force_within_the_budget(
