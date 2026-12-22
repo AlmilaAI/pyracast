@@ -293,7 +293,7 @@ def test_scope_series_helpers_and_ineligible_boundaries(
         stations_out=[],
         available_dc_mw=None,
     )
-    assert incident_impact_for_write(rp.plant, (dummy_inc,), early_dt).changed_days == 0
+    assert incident_impact_for_write(rp.plant, dummy_inc, early_dt).changed_days == 0
     assert incident_forecast_impact(rp.plant, (), (), early_dt).changed_days == 0
     # Non-overlapping stop on target day exercises _overlay_spans_on_day end <= start skip.
     old_stop = replace(bad_ev, effect=OutageEffect.PLANT_STOPPED, stations_out=())

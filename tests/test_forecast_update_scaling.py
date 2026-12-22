@@ -251,7 +251,7 @@ def test_incident_impact_projects_only_required_columns_without_loading_blobs(
         available_dc_mw=60.0,
     )
     with CaptureQueriesContext(connection) as queries:
-        impact = incident_impact_for_write(rp.plant, (proposed,), read_at)
+        impact = incident_impact_for_write(rp.plant, proposed, read_at)
 
     assert impact.changed_days == 1
     issue_selects = [

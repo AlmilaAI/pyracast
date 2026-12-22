@@ -213,7 +213,7 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
                 forecast_update_impact = None
             else:
                 forecast_update_impact = incident_impact_for_write(
-                    plant, (prepared,), timezone.now()
+                    plant, prepared, timezone.now()
                 ).impact_payload()
     return {
         **_single_summary(request, authority),

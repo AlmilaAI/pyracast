@@ -84,6 +84,19 @@ def test_a_healthy_day_asks_nothing_and_missing_readings_are_no_stop(site: Stand
     assert site.verdicts() == []
 
 
+def test_impossible_readings_count_neither_as_standing_nor_as_production(
+    site: StandingPlant,
+) -> None:
+    site.measure(MONDAY, range(10, 13), impossible=range(10, 13))
+    site.judge()
+    assert site.verdicts() == []
+    site.measure(MONDAY, range(14, 16), impossible=[16])
+    site.judge()
+    [card] = site.questions()
+    assert (card.starts_at, card.observed_through) == (site.at(MONDAY, 14), site.at(MONDAY, 16))
+    assert (card.status, card.ends_at) == ("ongoing", None)
+
+
 def test_quarter_hours_are_judged_like_hours(site: StandingPlant) -> None:
     site.measure(MONDAY, range(10, 12), minutes=15)
     site.judge()
@@ -205,6 +218,16 @@ def test_a_record_leaves_only_the_proven_hours_beyond_it(
     assert [card.starts_at for card in site.questions()] == [
         site.at(MONDAY, last) for verdict in verdicts if verdict == "asked"
     ]
+
+
+def test_a_planned_stop_is_not_asked_about(site: StandingPlant) -> None:
+    site.clock(site.at(MONDAY - DAY, 12))
+    assert site.record(site.at(MONDAY, 13), site.at(MONDAY, 17)).planned
+    site.clock(site.at(TUESDAY, 3))
+    site.measure(MONDAY, range(13, 17))
+    site.judge()
+    assert (site.questions(), site.verdicts()) == ([], ["recorded"])
+    assert open_loss_prompts_known_at(site.plant.pk, timezone.now(), ISTANBUL) == ()
 
 
 def test_recording_the_stop_by_hand_closes_its_question(site: StandingPlant) -> None:

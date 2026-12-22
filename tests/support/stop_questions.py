@@ -109,14 +109,16 @@ class StandingPlant:
         standing: Iterable[int] = (),
         *,
         missing: Iterable[int] = (),
+        impossible: Iterable[int] = (),
         minutes: int = 60,
         plant: Plant | None = None,
         system: System | None = None,
     ) -> None:
-        """Store the day's readings, at zero in the `standing` hours; earlier ones are corrected."""
+        """Store the day's readings, at zero in the `standing` hours; earlier ones are corrected.
+        The `impossible` hours keep their reading, marked invalid."""
         plant = plant or self.plant
         midnight, end = local_day_bounds(day, self.zone)
-        idle, silent = set(standing), set(missing)
+        idle, silent, faulty = set(standing), set(missing), set(impossible)
         step = timedelta(minutes=minutes)
         heads = dict(
             plant.productionobservation_set.filter(starts_at__gte=midnight, starts_at__lt=end)
@@ -132,7 +134,13 @@ class StandingPlant:
                 continue
             power = PRODUCING_MW if hour in LIT and hour not in idle else 0.0
             changes.append(
-                edit(start, power * minutes / 60, minutes=minutes, revision_id=heads.get(start))
+                edit(
+                    start,
+                    power * minutes / 60,
+                    minutes=minutes,
+                    revision_id=heads.get(start),
+                    quality="invalid" if hour in faulty else "valid",
+                )
             )
         write(system or self.system, plant, changes)
 
