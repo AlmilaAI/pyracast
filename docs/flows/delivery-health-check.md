@@ -16,7 +16,7 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   affected plants under their current configuration and capacity until a successful projection
   for that day or a later one.
 - Each check in `pyracast.orchestration.delivery_health.CHECKS` shares one condition for count and
-  console list, uses the window only through mapped values and alarms only when operators must act
+  console list, reads the time only from its window and alarms only when operators must act
   (an empty or over-limit customer recipient list never pages).
 - Production file imports count exhausted attempts (`stopped` / `attempts_exhausted` finished in the last 24
   hours), expired leases (`analysing` / `writing`, unexpired and unfenced) and unstarted waits past the

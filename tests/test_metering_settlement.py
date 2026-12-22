@@ -72,6 +72,7 @@ from tests.support.metering import (
     disconnect,
     run_admitted_epias_job,
     unconnected,
+    unfinished_jobs,
 )
 from tests.support.metering_settlement import (
     SETTLEMENT,
@@ -1117,7 +1118,6 @@ def test_a_directory_reply_cannot_overwrite_newer_evidence_for_the_same_activati
 ) -> None:
     from pyracast.metering.meter_periods import settlement_collection_eligible
     from pyracast.metering.models import EpiasMeterEvidence
-    from pyracast.metering.status import epias_connection_status
 
     link = paused_pair(monkeypatch)
     night = NEXT_NIGHT + timedelta(days=1)
@@ -1177,7 +1177,7 @@ def test_a_directory_reply_cannot_overwrite_newer_evidence_for_the_same_activati
     ]
     link.refresh_from_db()
     assert not settlement_collection_eligible(link)
-    assert epias_connection_status(link).pending_jobs == 90
+    assert unfinished_jobs(link).count() == 90
     assert (
         not EpiasCollectionJob.objects.filter(connection=link, source_kind="settlement_injection")
         .exclude(status="superseded")

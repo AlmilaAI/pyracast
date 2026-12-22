@@ -524,6 +524,9 @@ msgstr "Başka bir santralin hesabı yapılıyor."
 msgid "Answer"
 msgstr "Yanıt"
 
+msgid "Answer about a stop taken back"
+msgstr "Duruş yanıtı geri alındı"
+
 msgid "Any status"
 msgstr "Tüm durumlar"
 
@@ -1912,6 +1915,9 @@ msgstr "Bir santral bulun ve açın."
 
 msgid "Find market units"
 msgstr "Piyasa birimlerini bul"
+
+msgid "Find the missing production readings"
+msgstr "Eksik üretim verisini bulun"
 
 msgid "Finished"
 msgstr "Tamamlandı"
@@ -6509,6 +6515,9 @@ msgstr "Geri çekilen hava gözlemi"
 
 msgid "Without a verified mapping"
 msgstr "Doğrulanmış eşlemesi olmayan"
+
+msgid "Work is late"
+msgstr "İşler gecikti"
 
 msgid "Workers"
 msgstr "Arka plan işleri"

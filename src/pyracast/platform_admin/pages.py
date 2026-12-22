@@ -12,6 +12,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods, require_safe
 
 from pyracast.accounts.authorization import Platform
+from pyracast.accounts.support import has_live_support_visit
 from pyracast.method_forecasts.weather_history_operations import (
     retry_weather_extension,
     retry_weather_feed,
@@ -70,7 +71,10 @@ def operations(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse
         request,
         "operations",
         _("Operations"),
-        operations_context(request.GET.get("issue", "")[:80], request.GET),
+        {
+            **operations_context(request.GET.get("issue", "")[:80], request.GET),
+            "can_change_market": not has_live_support_visit(cast(User, request.user).pk),
+        },
     )
 
 

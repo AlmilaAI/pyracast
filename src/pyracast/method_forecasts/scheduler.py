@@ -19,6 +19,7 @@ from pyracast.background.failures import (
     log_failure,
     publish_after,
     published_count,
+    run_steps,
 )
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
@@ -407,10 +408,19 @@ def pending_shadow_job_ids(now: datetime) -> list[int]:
 def dispatch_method_issues(
     weather: Actor[[int], None], actor: Actor[[int], None], now: datetime
 ) -> PhaseOutcome:
-    reconcile_weather_availability()
-    sweep_expired_weather_claims()
     published = 0
     failures = []
+    try:
+        run_steps(
+            (
+                ("weather_availability", reconcile_weather_availability),
+                ("expired_weather_claims", sweep_expired_weather_claims),
+            ),
+            logger=logger,
+            phase="method",
+        )
+    except Exception as error:
+        failures.append(type(error).__name__)
     for group, schedule, pending, target in (
         ("points", schedule_morning_opportunities, pending_morning_opportunity_ids, weather),
         ("plants", _schedule_enrolled, pending_method_job_ids, actor),

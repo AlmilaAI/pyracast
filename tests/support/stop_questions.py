@@ -17,6 +17,7 @@ from pyracast.incidents.candidates import (
     RejectCandidate,
     review_candidate,
     sync_signals,
+    take_back_refusal,
 )
 from pyracast.incidents.models import (
     OutageCandidate,
@@ -46,6 +47,8 @@ ISTANBUL = "Europe/Istanbul"
 # A clear November day at the plant: local hours in which every satellite sees a bright sky.
 LIT = range(8, 17)
 PRODUCING_MW = 30.0
+
+RUNNING = RejectCandidate("")
 
 # Receives the satellite product and the start of an hour.
 type Sky = Callable[[str, datetime], float | None]
@@ -168,6 +171,17 @@ class StandingPlant:
             decision=decision,
         )
 
+    def take_back(self, card: OutageCandidate) -> OutageCandidate:
+        card.refresh_from_db()
+        return take_back_refusal(
+            Member(self.system.member),
+            self.system.tenant.pk,
+            self.system.region.pk,
+            self.plant.pk,
+            candidate_id=card.pk,
+            expected_revision=card.revision,
+        )
+
     def installed(self) -> Row:
         return capacity_rows(current_capacity(self.plant.pk))[0]
 
@@ -239,3 +253,39 @@ class StandingPlant:
     def marks(self) -> tuple[datetime | None, datetime | None]:
         self.plant.refresh_from_db()
         return self.plant.stops_unjudged_since, self.plant.stop_judgement_due_at
+
+
+def asked_stop(plant: Plant, starts_at: datetime, ends_at: datetime) -> OutageCandidate:
+    """An open question about a judged stop that no reading has ended yet."""
+    now = timezone.now()
+    Plant.objects.filter(pk=plant.pk).update(stop_evidence_changed_since=None)
+    card = OutageCandidate.objects.create(
+        plant=plant,
+        kind=OutageCandidateKind.FULL_STOP,
+        status="ongoing",
+        priority="red",
+        starts_at=starts_at,
+        observed_through=ends_at,
+        actual_mwh=0,
+        expected_mwh=30,
+        severity=1,
+        evidence={},
+        evidence_start=starts_at,
+        evidence_end=ends_at,
+        evaluated_at=now,
+        algorithm_version="stops-1",
+        tracked_from=starts_at,
+        tracked_through=ends_at,
+    )
+    StopDecision.objects.create(
+        plant=plant,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        still_standing=True,
+        verdict="asked",
+        evidence={"proven": [starts_at.isoformat()]},
+        engine_version="stops-1",
+        candidate=card,
+        decided_at=now,
+    )
+    return card

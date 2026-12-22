@@ -45,7 +45,8 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   require atomic confirmation (`409 outage_update_confirmation_required`, retried with
   `confirm_large_update=true` on the same idempotency key); pending proposals show `forecast_update_impact`.
 - Detection only proposes. An administrator answers each card: a new outage, one already recorded or no outage;
-  a reviewed candidate never changes. A [full stop](full-stops.md) asks its own question.
+  a reviewed candidate never changes. A [full stop](full-stops.md) asks its own question, and only its answer
+  `The plant was running` can be taken back.
 - A candidate confirmed as or linked to a partial outage does not cover a further loss on those days; a
   pending candidate takes later figures and recovery before a reviewed one.
 - A partial-outage write changing scanned-day detection inputs owes a restart. Until it runs, replaced

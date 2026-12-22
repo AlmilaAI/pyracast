@@ -1,5 +1,5 @@
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any, Literal, TypedDict, cast
 
@@ -23,6 +23,7 @@ from pyracast.hosted_weather.selection import admissible_runs, at_point, summari
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.capacity_timeline import CapacityPeriod, capacity_timeline
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
+from pyracast.incidents.stop_decisions import false_zeros
 from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
@@ -73,7 +74,7 @@ from .assemble import (
 )
 from .gate import HOUR, cycle_at, history_candidates
 from .models import RetrospectiveRequest
-from .standing_hours import stood_hours, without_hours
+from .standing_hours import ExplainedZeros, LeftOut, explained_zeros, stood_hours, without_hours
 
 _ISSUE_DIGESTS = ("history_sha256", "meter_sha256")
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
@@ -278,17 +279,16 @@ def _outages_read(
     )
 
 
-def _stood_hours(
-    site: WeatherSite, window: MeterWindow, meter: Sequence[Measurement]
-) -> tuple[Span, ...]:
-    return stood_hours(
-        site.facts.plant_id,
-        capacity_rows(site.capacity),
-        site.plant.timezone,
-        meter,
-        window.start,
-        window.end,
-        window.cutoff,
+def _left_out(
+    site: WeatherSite, window: MeterWindow, meter: Sequence[Measurement], known_at: datetime
+) -> LeftOut:
+    plant_id, zone = site.facts.plant_id, site.plant.timezone
+    rows, period = capacity_rows(site.capacity), (window.start, window.end, known_at)
+    return LeftOut(
+        stood_hours(plant_id, rows, zone, meter, *period),
+        tuple(
+            explained_zeros(zeros, rows, zone, meter) for zeros in false_zeros(plant_id, *period)
+        ),
     )
 
 
@@ -327,7 +327,7 @@ def history_refusal(
         meter_policy=MeterHourPolicy.COMPLETE_HOURS,
         policy=MEASUREMENT_POLICY,
     )
-    learnt = without_hours(rows, _stood_hours(site, window, rows))
+    learnt = without_hours(rows, _left_out(site, window, rows, window.cutoff).spans)
     meter_starts = tuple(row.starts_at for row in learnt)
     weather = (
         visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids) if meter_starts else ()
@@ -353,7 +353,8 @@ def prepare(
     meter_incident_revision_ids: list[int] | None = None,
     measurement_selection_policy: str = MEASUREMENT_POLICY,
     max_meter_end: datetime | None = None,
-    recorded_stood_hours: tuple[Span, ...] | None = None,
+    recorded_left_out: LeftOut | None = None,
+    stops_known_at: datetime | None = None,
 ) -> Prepared:
     if measurement_selection_policy not in MEASUREMENT_POLICIES:
         raise ValueError("Unknown measurement selection policy")
@@ -406,10 +407,12 @@ def prepare(
             meter_policy=meter_policy,
             policy=measurement_selection_policy,
         )
-    stood = (
-        _stood_hours(site, window, rows) if recorded_stood_hours is None else recorded_stood_hours
+    left_out = (
+        _left_out(site, window, rows, stops_known_at or window.cutoff)
+        if recorded_left_out is None
+        else recorded_left_out
     )
-    learnt = without_hours(rows, stood)
+    learnt = without_hours(rows, left_out.spans)
     meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in learnt)
     snapshot = visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
     chosen_ids = chosen_weather_ids(plant, slot, first, days, snapshot)
@@ -451,13 +454,18 @@ def prepare(
         "weather_ids": [row.id for row in snapshot],
         "meter_sha256": meter_digest(inputs.meter),
         "meter_snapshot_ids": sorted(snapshot_pins),
-        "stood_hours": [[start.isoformat(), end.isoformat()] for start, end in stood],
+        "stood_hours": _encoded(left_out.stood),
         "incident_revision_ids": revision_ids,
         "facts_sha256": facts_digest(inputs.plant.facts_by_date),
         "layout_sha256": layout_digest(canonical_layout_rows(capacity_rows(site.capacity))),
         "measurement_selection_policy": measurement_selection_policy,
         "provider_outcomes": errors,
     }
+    if left_out.false_zeros:
+        manifest["false_zeros"] = [
+            {"asked": _encoded((zeros.asked,))[0], "left_out": _encoded(zeros.left_out)}
+            for zeros in left_out.false_zeros
+        ]
     if meter_evidence_id_cutoff is not None:
         manifest["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
     if extra := evidence.unpublished_ids - snapshot_pins:
@@ -500,7 +508,7 @@ class RecordedCall:
     meter_evidence_id_cutoff: int | None = None
     meter_withdrawal_ids: list[int] | None = None
     # An issue made before stops were left out holds none and is replayed with every hour.
-    stood_hours: tuple[Span, ...] = ()
+    left_out: LeftOut = field(default_factory=LeftOut)
 
     @property
     def window(self) -> MeterWindow:
@@ -512,8 +520,10 @@ class RecordedCall:
         incident_revision_ids: list[int] | None = None,
         meter_incident_revision_ids: list[int] | None = None,
         max_meter_end: datetime | None = None,
+        stops_known_at: datetime | None = None,
     ) -> Prepared:
-        """Other revision ids replay a counterfactual; by default the issue's own are read."""
+        """Other revision ids or a later knowledge of the stops replay a counterfactual; by
+        default the issue's own are read."""
         effective_max_end = max_meter_end
         if effective_max_end is None and incident_revision_ids is not None:
             days = (
@@ -541,7 +551,8 @@ class RecordedCall:
             meter_incident_revision_ids=meter_incident_revision_ids,
             measurement_selection_policy=self.measurement_selection_policy,
             max_meter_end=effective_max_end,
-            recorded_stood_hours=self.stood_hours,
+            recorded_left_out=self.left_out if stops_known_at is None else None,
+            stops_known_at=stops_known_at,
         )
 
 
@@ -560,9 +571,23 @@ def _recorded_days(value: object) -> tuple[date, ...]:
     return tuple(date.fromisoformat(day) for day in value)
 
 
+def _encoded(spans: Iterable[Span]) -> list[list[str]]:
+    return [[start.isoformat(), end.isoformat()] for start, end in spans]
+
+
 def _recorded_spans(value: Iterable[tuple[str, str]]) -> tuple[Span, ...]:
     return tuple(
         (datetime.fromisoformat(start), datetime.fromisoformat(end)) for start, end in value
+    )
+
+
+def recorded_left_out(inputs: Mapping[str, Any]) -> LeftOut:
+    return LeftOut(
+        _recorded_spans(inputs.get("stood_hours", [])),
+        tuple(
+            ExplainedZeros(_recorded_spans([zeros["asked"]])[0], _recorded_spans(zeros["left_out"]))
+            for zeros in inputs.get("false_zeros", [])
+        ),
     )
 
 
@@ -604,7 +629,7 @@ def recorded_call(
         policy,
         source.get("meter_evidence_id_cutoff"),
         pinned_ids(source["meter_withdrawal_ids"]) if "meter_withdrawal_ids" in source else None,
-        _recorded_spans(source.get("stood_hours", [])),
+        recorded_left_out(source),
     )
 
 
@@ -659,28 +684,31 @@ def prepare_counterfactual_call(
     capacity: PlantCapacity,
     incident_revision_ids: list[int],
     max_meter_end: datetime | None = None,
+    stops_known_at: datetime | None = None,
 ) -> tuple[RecordedCall, Prepared]:
     """Prepare a counterfactual replay using current records, falling back to the union of
-    original and current meter exclusions whenever the issue lacks a complete pre-exclusion pin."""
+    original and current meter exclusions whenever the issue lacks a complete pre-exclusion pin.
+    The stops are read again only where a person has since answered about other zeros."""
     changed = recorded_call(row, capacity=capacity)
     meter_revision_ids: list[int] | None = None
     if not has_complete_pre_exclusion_meter_pin(row):
         original_stops = original_stop_revision_ids(row, recorded_call(row))
         meter_revision_ids = sorted({*incident_revision_ids, *original_stops})
-    if meter_revision_ids is None and max_meter_end is None:
-        prepared = changed.prepare(incident_revision_ids=incident_revision_ids)
-    elif meter_revision_ids is None:
-        prepared = changed.prepare(
-            incident_revision_ids=incident_revision_ids,
-            max_meter_end=max_meter_end,
-        )
-    else:
-        prepared = changed.prepare(
-            incident_revision_ids=incident_revision_ids,
-            meter_incident_revision_ids=meter_revision_ids,
-            max_meter_end=max_meter_end,
-        )
+    prepared = changed.prepare(
+        incident_revision_ids=incident_revision_ids,
+        meter_incident_revision_ids=meter_revision_ids,
+        max_meter_end=max_meter_end,
+        stops_known_at=stops_known_at
+        if stops_known_at is not None and _answered_since(row, changed, stops_known_at)
+        else None,
+    )
     return changed, prepared
+
+
+def _answered_since(row: MethodIssue, call: RecordedCall, known_at: datetime) -> bool:
+    window = call.window
+    known = false_zeros(row.plant_id, window.start, window.end, known_at)
+    return tuple(zeros.asked for zeros in known) != call.left_out.asked
 
 
 def prepare_recorded_issue(

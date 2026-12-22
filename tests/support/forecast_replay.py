@@ -130,7 +130,7 @@ def hourly_method(
     return forecast
 
 
-type NewBase = Callable[["MethodInput", Sequence["InverterAcInService"]], "MethodOutput"]
+type NewBase = Callable[[MethodInput, Sequence[InverterAcInService]], MethodOutput]
 
 
 def short_record_method(
