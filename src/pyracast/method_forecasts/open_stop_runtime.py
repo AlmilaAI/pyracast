@@ -39,7 +39,7 @@ def check_open_stops(now: datetime) -> None:
     _check_each(list(due.values_list("pk", flat=True)[:PLANTS_PER_CYCLE]), now)
 
 
-def check_changed_plant(*, plant_id: int, **_signal: object) -> None:
+def check_changed_plant(plant_id: int) -> None:
     """Settle the stop right after the write that may end it, before the next mail is composed."""
     with suppress(ItemsFailedError):
         _check_each([plant_id], timezone.now())
