@@ -31,8 +31,8 @@
   batches fail while applied batches replay. Mean power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
   on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
-  (1 Wh, half away from zero; `-0` → `0`). Editors never round
-  stored or typed values.
+  (1 Wh, half away from zero; `-0` → `0`). Editors never round stored or typed
+  values.
 - Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals (never crossing
   midnight); removals skip alignment for legacy off-grid entries.
 - Edits, removals, previews, proposals and imports never leave a pre-meter (`code_run == 0`) or
@@ -47,7 +47,7 @@
   when editing is granted.
 - Times are plant-local (offsets distinguish repeated hours); midnight-ending intervals belong to the
   prior day. Semicolon CSV and Excel text accept commas and unambiguous points (`0.250`), refusing
-  `12.345`. Energy or mean power converts to `numeric(15,6)` MWh.
+  `12.345`.
 - Only a unique capacity match preselects; low-output columns keep their unit; single time columns
   need a start/end choice. Conflicting meter points stop import; EN/TR exports keep status and source;
   mixed statuses fail.
