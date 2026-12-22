@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from math import fsum, isfinite
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, Protocol, TypedDict, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -178,6 +179,18 @@ _QUICK_TRANSIENT_CODES = frozenset(
 _IMPORT_ACTIVE_STATUSES = (
     ProductionImportJobStatus.QUEUED,
     ProductionImportJobStatus.WRITING,
+)
+
+
+type SnapshotOutcome = Literal[
+    "stale", "waiting", "area_unsupported", "paired_unavailable", "fit_not_established", "ready"
+]
+_EARLY_REFUSALS: Mapping[SnapshotOutcome, OutageReferenceUnresolvedReason] = MappingProxyType(
+    {
+        "area_unsupported": OutageReferenceUnresolvedReason.SATELLITE_AREA_UNSUPPORTED,
+        "paired_unavailable": OutageReferenceUnresolvedReason.PAIRED_REFERENCE_UNAVAILABLE,
+        "fit_not_established": OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
+    }
 )
 
 
@@ -790,18 +803,26 @@ def cached_satellite_series(
     return SatelliteSeries(ghi_wm2, grid_lat, grid_lon, latest_fetched)
 
 
+def _hours_to_gather(
+    configuration: PlantConfiguration, gather_first: date, evidence_last: date
+) -> tuple[datetime, ...]:
+    zone = configuration.timezone
+    first = max(local_day_bounds(gather_first, zone)[0].astimezone(UTC), ARCHIVE_START)
+    return _full_hours(first, local_day_bounds(evidence_last, zone)[1].astimezone(UTC))
+
+
 def _cached_series_for_scoring(
     batches: Sequence[Mapping[str, Any]],
     configuration: PlantConfiguration,
     gather_first: date,
     evidence_last: date,
 ) -> SatelliteSeries:
-    zone = configuration.timezone
-    req_start = max(local_day_bounds(gather_first, zone)[0].astimezone(UTC), ARCHIVE_START)
-    req_end = local_day_bounds(evidence_last, zone)[1].astimezone(UTC)
-    required = _full_hours(req_start, req_end)
     covered = _covered_ghi(batches)
-    present = [hour for hour in required if hour in covered]
+    present = [
+        hour
+        for hour in _hours_to_gather(configuration, gather_first, evidence_last)
+        if hour in covered
+    ]
     ghi_wm2 = {hour: val for hour in present if (val := covered[hour][0]) is not None}
     newest = max(present, key=lambda hour: covered[hour][1])
     grid_lat, grid_lon = covered[newest][2]
@@ -816,13 +837,10 @@ def _ghi_coverage_digest(
 ) -> str:
     if gather_first is None or gather_first > evidence_last:
         return ""
-    zone = configuration.timezone
-    req_start = max(local_day_bounds(gather_first, zone)[0].astimezone(UTC), ARCHIVE_START)
-    req_end = local_day_bounds(evidence_last, zone)[1].astimezone(UTC)
     covered = _covered_ghi(batches)
     entries = [
         [hour.isoformat(), covered[hour][0]]
-        for hour in _full_hours(req_start, req_end)
+        for hour in _hours_to_gather(configuration, gather_first, evidence_last)
         if hour in covered
     ]
     return sha256(canonical_json(entries).encode("utf-8")).hexdigest()
@@ -836,19 +854,14 @@ def _has_retryable_recent_gap(
     today: date,
     now: datetime,
 ) -> bool:
-    zone = configuration.timezone
-    req_start = max(local_day_bounds(gather_first, zone)[0].astimezone(UTC), ARCHIVE_START)
-    req_end = local_day_bounds(evidence_last, zone)[1].astimezone(UTC)
-    recent_floor = max(
-        req_start, local_day_bounds(today - RECENT_RETRY_DAYS, zone)[0].astimezone(UTC)
-    )
+    recent_floor, _ = local_day_bounds(today - RECENT_RETRY_DAYS, configuration.timezone)
     covered = _covered_ghi(batches)
     return any(
         hour in covered
         and hour >= recent_floor
         and covered[hour][0] is None
         and now - covered[hour][1] >= RECHECK
-        for hour in _full_hours(req_start, req_end)
+        for hour in _hours_to_gather(configuration, gather_first, evidence_last)
     )
 
 
@@ -861,17 +874,12 @@ def _next_missing_batch(
     now: datetime,
 ) -> SatelliteRequest | None:
     zone = configuration.timezone
-    req_start = max(local_day_bounds(gather_first, zone)[0].astimezone(UTC), ARCHIVE_START)
-    req_end = local_day_bounds(evidence_last, zone)[1].astimezone(UTC)
-    required = _full_hours(req_start, req_end)
+    recent_floor, _ = local_day_bounds(today - RECENT_RETRY_DAYS, zone)
     covered = _covered_ghi(batches)
-    recent_floor = max(
-        req_start, local_day_bounds(today - RECENT_RETRY_DAYS, zone)[0].astimezone(UTC)
-    )
     first_missing = next(
         (
             hour
-            for hour in required
+            for hour in _hours_to_gather(configuration, gather_first, evidence_last)
             if hour not in covered
             or (
                 hour >= recent_floor
@@ -1249,14 +1257,7 @@ class _SnapshotInputs:
     solcast_map: dict[datetime, tuple[Any, ...]]
     batches: list[dict[str, Any]]
     input_fingerprint: str
-    early_outcome: Literal[
-        "stale",
-        "waiting",
-        "area_unsupported",
-        "paired_unavailable",
-        "fit_not_established",
-        "ready",
-    ]
+    early_outcome: SnapshotOutcome
 
 
 def cap_supported(
@@ -1304,9 +1305,188 @@ def _trim_collecting_days(
     return evidence_last
 
 
+@dataclass(frozen=True, slots=True)
+class _Evidence:
+    """What the plant measured from `first` through `last`; `last` before `first` is no day."""
+
+    first: date
+    last: date
+    start: datetime
+    end: datetime
+    in_service: tuple[DatedInService, ...] = ()
+    incident_revision_ids: tuple[int, ...] = ()
+    measured: dict[datetime, PowerEvidence] = field(default_factory=dict)
+    meter_snapshot_ids: tuple[int, ...] = ()
+    meter_withdrawal_ids: tuple[int, ...] = ()
+
+    def suffices(self) -> bool:
+        energy = {
+            hour: row.value_mwh
+            for hour, row in self.measured.items()
+            if self.start <= hour < self.end and row.value_mwh is not None
+        }
+        weeks = {iso_week_start(hour) for hour in energy}
+        return self.first <= self.last and coverage_suffices(
+            len(energy), len(weeks), fsum(energy.values())
+        )
+
+
+def _outage_inputs(
+    plant_id: int, start: datetime, end: datetime
+) -> tuple[tuple[int, ...], DetectionInputs]:
+    revision_ids = current_incident_revision_ids(plant_id, start, end)
+    return revision_ids, detection_inputs(pinned_incidents(plant_id, list(revision_ids)))
+
+
+def _measured_evidence(
+    configuration: PlantConfiguration,
+    rows: tuple[Row, ...],
+    meter: OutageMeter,
+    first: date,
+    last: date,
+    now: datetime,
+) -> _Evidence:
+    zone = configuration.timezone
+    plant_id = configuration.plant_id
+    if first > last:
+        today_start, _ = local_day_bounds(last + DAY, zone)
+        return _Evidence(first, last, today_start, today_start)
+    start = local_day_bounds(first, zone)[0]
+    end = local_day_bounds(last, zone)[1]
+    revision_ids, inputs = _outage_inputs(plant_id, start, end)
+    raw_measurements, _ = measurements.select_measurements(
+        configuration,
+        start,
+        end,
+        now,
+        incident_revision_ids=list(revision_ids),
+        marks_outage=hides_detection_hours,
+    )
+    measured = measured_hours(raw_measurements)
+    link = (
+        EpiasConnection.objects.filter(plant_id=plant_id).first()
+        if meter.identity is not None
+        else None
+    )
+    collecting = (
+        expected_meter_delivery_days(link, configuration, first, last, now)
+        if link is not None
+        else frozenset()
+    )
+    collected_through = _trim_collecting_days(configuration, last, measured, inputs, collecting)
+    if collected_through < first:
+        return _Evidence(first, collected_through, start, start)
+    if collected_through != last:
+        last = collected_through
+        end = local_day_bounds(last, zone)[1]
+        revision_ids, inputs = _outage_inputs(plant_id, start, end)
+        measured = {hour: row for hour, row in measured.items() if start <= hour < end}
+    snapshot_ids, withdrawal_ids = measurements.effective_meter_evidence(
+        configuration, start, end, now
+    )
+    return _Evidence(
+        first,
+        last,
+        start,
+        end,
+        capacity_in_service(rows, inputs.partial, zone),
+        revision_ids,
+        measured,
+        snapshot_ids,
+        withdrawal_ids,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ReferenceNeed:
+    """Whether the evidence calls for satellite light, and from which day."""
+
+    outcome: SnapshotOutcome
+    gather_first: date | None = None
+    solcast_start: datetime | None = None
+    solcast_map: dict[datetime, tuple[Any, ...]] = field(default_factory=dict)
+    solcast_snapshot_ids: tuple[int, ...] = ()
+
+
+def _reference_need(
+    configuration: PlantConfiguration,
+    rows: tuple[Row, ...],
+    evidence: _Evidence,
+    now: datetime,
+) -> _ReferenceNeed:
+    if not evidence.suffices():
+        return _ReferenceNeed("waiting")
+    if not satellite_area_supported(configuration.latitude, configuration.longitude):
+        return _ReferenceNeed("area_unsupported")
+    binding = _binding_of(configuration)
+    if binding is not None and not _binding_available(binding):
+        return _ReferenceNeed("paired_unavailable")
+    first = max(evidence.first, SATELLITE_FIRST_DAY)
+    if first > evidence.last:
+        return _ReferenceNeed("waiting")
+    if binding is None:
+        return _ReferenceNeed("ready", first)
+    return _paired_reference_need(configuration, rows, evidence, first, now)
+
+
+def _paired_reference_need(
+    configuration: PlantConfiguration,
+    rows: tuple[Row, ...],
+    evidence: _Evidence,
+    first: date,
+    now: datetime,
+) -> _ReferenceNeed:
+    solcast_start = local_day_bounds(first, configuration.timezone)[0]
+    solcast_map, solcast_ids = solcast_hours_with_ids(
+        configuration, solcast_start, evidence.end, now, evidence.in_service, rows
+    )
+    references = ReferenceHours(solcast_map, None)
+    days: list[HistoryDay] = []
+    for day in day_iterator(first, evidence.last):
+        dc_mw = covering(evidence.in_service, day).dc_mw
+        hours = outage_sources.comparable_day(
+            configuration,
+            day,
+            evidence.measured,
+            references,
+            source=SOLCAST_SOURCE,
+            dc_capacity_mw=dc_mw,
+            rows=rows,
+        )
+        cap_mw = cast(float, power_limit(configuration, covering(rows, day)))
+        days.append(HistoryDay(day, dc_mw, cap_mw, hours))
+    outcome = _solcast_outcome(days)
+    gather_first = None
+    if outcome == "ready":
+        gather_first = next(
+            (entry.day for entry in days if any(hour.reference for hour in entry.hours)), first
+        )
+    return _ReferenceNeed(outcome, gather_first, solcast_start, solcast_map, solcast_ids)
+
+
+def _solcast_outcome(days: Sequence[HistoryDay]) -> SnapshotOutcome:
+    """Satellite light is worth buying once Solcast has a fit and enough hours after it."""
+    fit = fit_source_history(days)
+    if fit.freeze_day is None or fit.factor is None:
+        return "fit_not_established" if fit.compared_days >= SEED_DAYS else "waiting"
+    actual_mwh: list[float] = []
+    weeks: set[date] = set()
+    for entry in days:
+        if entry.day <= fit.freeze_day:
+            continue
+        for hour in entry.hours:
+            pair = comparable_hour(hour, factor=fit.factor, dc_mw=entry.dc_mw, cap_mw=entry.cap_mw)
+            if pair is not None:
+                actual_mwh.append(pair[0])
+                weeks.add(iso_week_start(hour.starts_at))
+    if not coverage_suffices(len(actual_mwh), len(weeks), fsum(actual_mwh)):
+        return "waiting"
+    return "ready"
+
+
 def _read_reference_snapshot(claim: ScanClaim) -> _SnapshotInputs:
     with nullcontext() if connection.in_atomic_block else read_snapshot():
-        snapshot_now = timezone.now()
+        now = timezone.now()
         plant = (
             eligible_plants()
             .filter(pk=claim.configuration.plant_id)
@@ -1318,9 +1498,8 @@ def _read_reference_snapshot(claim: ScanClaim) -> _SnapshotInputs:
             or plant.current_configuration is None
             or (capacity := latest_capacity(plant.pk)) is None
         ):
-            return _stale_snapshot(claim, snapshot_now)
+            return _stale_snapshot(claim, now)
         configuration = plant.current_configuration
-        rows = capacity_rows(capacity)
         meter = meter_identity(configuration)
         activation = plant_activation(plant)
         if (
@@ -1330,318 +1509,64 @@ def _read_reference_snapshot(claim: ScanClaim) -> _SnapshotInputs:
             or meter.replacement_starts_at != claim.meter_starts_at
             or activation != claim.measured_activation
         ):
-            return _stale_snapshot(claim, snapshot_now)
-        zone = configuration.timezone
-        today = snapshot_now.astimezone(ZoneInfo(zone)).date()
+            return _stale_snapshot(claim, now)
+        rows = capacity_rows(capacity)
+        today = local_day(now, configuration.timezone)
         current_models = current_reference_models(configuration, rows)
         scope_sha256 = scope_digest(plant.pk, configuration.pk, meter.identity)
         batches = compatible_batches(claim.reference_work, configuration)
-        ev_first = evidence_floor(configuration, today, meter.replacement_starts_at, rows=rows)
-        ev_last = today - DAY
-        if ev_first > ev_last:
-            obs_watermark = _observation_watermark(plant.pk, configuration, snapshot_now)
-            fp = _input_fingerprint(
-                scope_sha256=scope_sha256,
-                current_models=current_models,
-                capacity_id=capacity.pk,
-                evidence_first=ev_first,
-                evidence_last=ev_last,
-                gather_first=None,
-                incident_revision_ids=(),
-                observation_watermark=obs_watermark,
-                effective_meter_snapshot_ids=(),
-                meter_withdrawal_ids=(),
-                eligible_solcast_snapshot_ids=(),
-                ghi_coverage_digest="",
-            )
-            return _SnapshotInputs(
-                snapshot_now=snapshot_now,
-                configuration=configuration,
-                capacity_id=capacity.pk,
-                rows=rows,
-                in_service=(),
-                meter=meter,
-                activation=activation,
-                current_models=current_models,
-                scope_sha256=scope_sha256,
-                today=today,
-                evidence_first=ev_first,
-                evidence_last=ev_last,
-                start=local_day_bounds(today, zone)[0],
-                end=local_day_bounds(today, zone)[0],
-                solcast_start=None,
-                gather_first=None,
-                incident_revision_ids=(),
-                observation_watermark=obs_watermark,
-                effective_meter_snapshot_ids=(),
-                meter_withdrawal_ids=(),
-                eligible_solcast_snapshot_ids=(),
-                measured={},
-                solcast_map={},
-                batches=batches,
-                input_fingerprint=fp,
-                early_outcome="waiting",
-            )
-        start = local_day_bounds(ev_first, zone)[0]
-        end = local_day_bounds(ev_last, zone)[1]
-        incident_revision_ids = current_incident_revision_ids(plant.pk, start, end)
-        inputs = detection_inputs(pinned_incidents(plant.pk, list(incident_revision_ids)))
-        in_service = capacity_in_service(rows, inputs.partial, zone)
-        obs_watermark = _observation_watermark(plant.pk, configuration, snapshot_now)
-        raw_measurements, _ = measurements.select_measurements(
+        observation_watermark = _observation_watermark(plant.pk, configuration, now)
+        evidence = _measured_evidence(
             configuration,
-            start,
-            end,
-            snapshot_now,
-            incident_revision_ids=list(incident_revision_ids),
-            marks_outage=hides_detection_hours,
+            rows,
+            meter,
+            evidence_floor(configuration, today, meter.replacement_starts_at, rows=rows),
+            today - DAY,
+            now,
         )
-        measured = measured_hours(raw_measurements)
-        link = (
-            EpiasConnection.objects.filter(plant_id=plant.pk).first()
-            if meter.identity is not None
-            else None
-        )
-        collecting = (
-            expected_meter_delivery_days(link, configuration, ev_first, ev_last, snapshot_now)
-            if meter.identity is not None and link is not None
-            else frozenset()
-        )
-        trimmed_last = _trim_collecting_days(configuration, ev_last, measured, inputs, collecting)
-        if trimmed_last != ev_last:
-            ev_last = trimmed_last
-            if ev_last >= ev_first:
-                end = local_day_bounds(ev_last, zone)[1]
-                incident_revision_ids = current_incident_revision_ids(plant.pk, start, end)
-                inputs = detection_inputs(pinned_incidents(plant.pk, list(incident_revision_ids)))
-                in_service = capacity_in_service(rows, inputs.partial, zone)
-                measured = {hour: row for hour, row in measured.items() if start <= hour < end}
-            else:
-                end = start
-                incident_revision_ids = ()
-                measured = {}
-        eff_snap_ids, withdrawal_ids = (
-            measurements.effective_meter_evidence(configuration, start, end, snapshot_now)
-            if ev_first <= ev_last
-            else ((), ())
-        )
-        valid_measured = {
-            hour: row.value_mwh
-            for hour, row in measured.items()
-            if start <= hour < end and row.value_mwh is not None
-        }
-        measured_weeks = {iso_week_start(hour) for hour in valid_measured}
-        measured_ok = ev_first <= ev_last and coverage_suffices(
-            len(valid_measured), len(measured_weeks), fsum(valid_measured.values())
-        )
-        if not measured_ok:
-            fp = _input_fingerprint(
-                scope_sha256=scope_sha256,
-                current_models=current_models,
-                capacity_id=capacity.pk,
-                evidence_first=ev_first,
-                evidence_last=ev_last,
-                gather_first=None,
-                incident_revision_ids=incident_revision_ids,
-                observation_watermark=obs_watermark,
-                effective_meter_snapshot_ids=eff_snap_ids,
-                meter_withdrawal_ids=withdrawal_ids,
-                eligible_solcast_snapshot_ids=(),
-                ghi_coverage_digest="",
-            )
-            return _SnapshotInputs(
-                snapshot_now=snapshot_now,
-                configuration=configuration,
-                capacity_id=capacity.pk,
-                rows=rows,
-                in_service=in_service,
-                meter=meter,
-                activation=activation,
-                current_models=current_models,
-                scope_sha256=scope_sha256,
-                today=today,
-                evidence_first=ev_first,
-                evidence_last=ev_last,
-                start=start,
-                end=end,
-                solcast_start=None,
-                gather_first=None,
-                incident_revision_ids=incident_revision_ids,
-                observation_watermark=obs_watermark,
-                effective_meter_snapshot_ids=eff_snap_ids,
-                meter_withdrawal_ids=withdrawal_ids,
-                eligible_solcast_snapshot_ids=(),
-                measured=measured,
-                solcast_map={},
-                batches=batches,
-                input_fingerprint=fp,
-                early_outcome="waiting",
-            )
-        if not satellite_area_supported(configuration.latitude, configuration.longitude):
-            fp = _input_fingerprint(
-                scope_sha256=scope_sha256,
-                current_models=current_models,
-                capacity_id=capacity.pk,
-                evidence_first=ev_first,
-                evidence_last=ev_last,
-                gather_first=None,
-                incident_revision_ids=incident_revision_ids,
-                observation_watermark=obs_watermark,
-                effective_meter_snapshot_ids=eff_snap_ids,
-                meter_withdrawal_ids=withdrawal_ids,
-                eligible_solcast_snapshot_ids=(),
-                ghi_coverage_digest="",
-            )
-            return _SnapshotInputs(
-                snapshot_now=snapshot_now,
-                configuration=configuration,
-                capacity_id=capacity.pk,
-                rows=rows,
-                in_service=in_service,
-                meter=meter,
-                activation=activation,
-                current_models=current_models,
-                scope_sha256=scope_sha256,
-                today=today,
-                evidence_first=ev_first,
-                evidence_last=ev_last,
-                start=start,
-                end=end,
-                solcast_start=None,
-                gather_first=None,
-                incident_revision_ids=incident_revision_ids,
-                observation_watermark=obs_watermark,
-                effective_meter_snapshot_ids=eff_snap_ids,
-                meter_withdrawal_ids=withdrawal_ids,
-                eligible_solcast_snapshot_ids=(),
-                measured=measured,
-                solcast_map={},
-                batches=batches,
-                input_fingerprint=fp,
-                early_outcome="area_unsupported",
-            )
-        solcast_map: dict[datetime, tuple[Any, ...]] = {}
-        solcast_ids: tuple[int, ...] = ()
-        solcast_start: datetime | None = None
-        initial_gather = max(ev_first, SATELLITE_FIRST_DAY)
-        gather_first: date | None = initial_gather
-        early_outcome: Literal[
-            "stale",
-            "waiting",
-            "area_unsupported",
-            "paired_unavailable",
-            "fit_not_established",
-            "ready",
-        ] = "ready"
-        binding = _binding_of(configuration)
-        if binding is not None:
-            if not _binding_available(binding):
-                early_outcome = "paired_unavailable"
-                gather_first = None
-            elif initial_gather > ev_last:
-                early_outcome = "waiting"
-                gather_first = None
-            else:
-                solcast_start_day = initial_gather
-                solcast_start = local_day_bounds(solcast_start_day, zone)[0]
-                solcast_map, solcast_ids = solcast_hours_with_ids(
-                    configuration, solcast_start, end, snapshot_now, in_service, rows
-                )
-                solcast_refs = ReferenceHours(solcast_map, None)
-                solcast_days: list[HistoryDay] = []
-                first_solcast_day: date | None = None
-                for day in day_iterator(solcast_start_day, ev_last):
-                    day_in_service = covering(in_service, day)
-                    day_cap = cast(float, power_limit(configuration, covering(rows, day)))
-                    day_hours = outage_sources.comparable_day(
-                        configuration,
-                        day,
-                        measured,
-                        solcast_refs,
-                        source=SOLCAST_SOURCE,
-                        dc_capacity_mw=day_in_service.dc_mw,
-                        rows=rows,
-                    )
-                    if first_solcast_day is None and any(hour.reference for hour in day_hours):
-                        first_solcast_day = day
-                    solcast_days.append(HistoryDay(day, day_in_service.dc_mw, day_cap, day_hours))
-                solcast_fit = fit_source_history(solcast_days)
-                if solcast_fit.freeze_day is None or solcast_fit.factor is None:
-                    early_outcome = (
-                        "fit_not_established"
-                        if solcast_fit.compared_days >= SEED_DAYS
-                        else "waiting"
-                    )
-                    gather_first = None
-                else:
-                    post_hours = 0
-                    post_weeks: set[date] = set()
-                    post_actual = 0.0
-                    for entry in solcast_days:
-                        if entry.day <= solcast_fit.freeze_day:
-                            continue
-                        for hour in entry.hours:
-                            pair = comparable_hour(
-                                hour,
-                                factor=solcast_fit.factor,
-                                dc_mw=entry.dc_mw,
-                                cap_mw=entry.cap_mw,
-                            )
-                            if pair is not None:
-                                post_hours += 1
-                                post_weeks.add(iso_week_start(hour.starts_at))
-                                post_actual += pair[0]
-                    if not coverage_suffices(post_hours, len(post_weeks), post_actual):
-                        early_outcome = "waiting"
-                        gather_first = None
-                    else:
-                        gather_first = max(
-                            first_solcast_day or solcast_start_day, SATELLITE_FIRST_DAY
-                        )
-        elif initial_gather > ev_last:
-            early_outcome = "waiting"
-            gather_first = None
-        fp = _input_fingerprint(
-            scope_sha256=scope_sha256,
-            current_models=current_models,
-            capacity_id=capacity.pk,
-            evidence_first=ev_first,
-            evidence_last=ev_last,
-            gather_first=gather_first,
-            incident_revision_ids=incident_revision_ids,
-            observation_watermark=obs_watermark,
-            effective_meter_snapshot_ids=eff_snap_ids,
-            meter_withdrawal_ids=withdrawal_ids,
-            eligible_solcast_snapshot_ids=solcast_ids,
-            ghi_coverage_digest=_ghi_coverage_digest(batches, configuration, gather_first, ev_last),
-        )
+        need = _reference_need(configuration, rows, evidence, now)
         return _SnapshotInputs(
-            snapshot_now=snapshot_now,
+            snapshot_now=now,
             configuration=configuration,
             capacity_id=capacity.pk,
             rows=rows,
-            in_service=in_service,
+            in_service=evidence.in_service,
             meter=meter,
             activation=activation,
             current_models=current_models,
             scope_sha256=scope_sha256,
             today=today,
-            evidence_first=ev_first,
-            evidence_last=ev_last,
-            start=start,
-            end=end,
-            solcast_start=solcast_start,
-            gather_first=gather_first,
-            incident_revision_ids=incident_revision_ids,
-            observation_watermark=obs_watermark,
-            effective_meter_snapshot_ids=eff_snap_ids,
-            meter_withdrawal_ids=withdrawal_ids,
-            eligible_solcast_snapshot_ids=solcast_ids,
-            measured=measured,
-            solcast_map=solcast_map,
+            evidence_first=evidence.first,
+            evidence_last=evidence.last,
+            start=evidence.start,
+            end=evidence.end,
+            solcast_start=need.solcast_start,
+            gather_first=need.gather_first,
+            incident_revision_ids=evidence.incident_revision_ids,
+            observation_watermark=observation_watermark,
+            effective_meter_snapshot_ids=evidence.meter_snapshot_ids,
+            meter_withdrawal_ids=evidence.meter_withdrawal_ids,
+            eligible_solcast_snapshot_ids=need.solcast_snapshot_ids,
+            measured=evidence.measured,
+            solcast_map=need.solcast_map,
             batches=batches,
-            input_fingerprint=fp,
-            early_outcome=early_outcome,
+            input_fingerprint=_input_fingerprint(
+                scope_sha256=scope_sha256,
+                current_models=current_models,
+                capacity_id=capacity.pk,
+                evidence_first=evidence.first,
+                evidence_last=evidence.last,
+                gather_first=need.gather_first,
+                incident_revision_ids=evidence.incident_revision_ids,
+                observation_watermark=observation_watermark,
+                effective_meter_snapshot_ids=evidence.meter_snapshot_ids,
+                meter_withdrawal_ids=evidence.meter_withdrawal_ids,
+                eligible_solcast_snapshot_ids=need.solcast_snapshot_ids,
+                ghi_coverage_digest=_ghi_coverage_digest(
+                    batches, configuration, need.gather_first, evidence.last
+                ),
+            ),
+            early_outcome=need.outcome,
         )
 
 
@@ -1673,6 +1598,28 @@ def _stale_snapshot(claim: ScanClaim, snapshot_now: datetime) -> _SnapshotInputs
         batches=[],
         input_fingerprint="",
         early_outcome="stale",
+    )
+
+
+def _finish_refused(
+    claim: ScanClaim,
+    snapshot: _SnapshotInputs,
+    reason: OutageReferenceUnresolvedReason,
+    now: datetime,
+    *,
+    work_updates: Mapping[str, Any] | None = None,
+) -> None:
+    _finish_unverified(
+        claim,
+        next_scan_at=now + RECHECK,
+        set_evaluated_at=True,
+        set_unresolved=(
+            reason,
+            snapshot.configuration,
+            snapshot.meter.identity,
+            snapshot.current_models,
+        ),
+        work_updates=work_updates,
     )
 
 
@@ -1942,6 +1889,9 @@ def advance_outage_reference(
             clear_unresolved=clear_actionable,
         )
         return
+    work_updates: dict[str, object] = {"scope": snapshot.scope_sha256, "backoff_failures": 0}
+    if snapshot.early_outcome != "paired_unavailable":
+        work_updates["input_fingerprint"] = snapshot.input_fingerprint
     if snapshot.early_outcome == "waiting":
         clear_refusal = _should_clear_standing_refusal(
             claim,
@@ -1956,62 +1906,12 @@ def advance_outage_reference(
             next_scan_at=now + RECHECK,
             set_evaluated_at=True,
             clear_unresolved=clear_refusal,
-            work_updates={
-                "scope": snapshot.scope_sha256,
-                "input_fingerprint": snapshot.input_fingerprint,
-                "backoff_failures": 0,
-            },
+            work_updates=work_updates,
         )
         return
-    if snapshot.early_outcome == "area_unsupported":
-        _finish_unverified(
-            claim,
-            next_scan_at=now + RECHECK,
-            set_evaluated_at=True,
-            set_unresolved=(
-                OutageReferenceUnresolvedReason.SATELLITE_AREA_UNSUPPORTED,
-                snapshot.configuration,
-                snapshot.meter.identity,
-                snapshot.current_models,
-            ),
-            work_updates={
-                "scope": snapshot.scope_sha256,
-                "input_fingerprint": snapshot.input_fingerprint,
-                "backoff_failures": 0,
-            },
-        )
-        return
-    if snapshot.early_outcome == "paired_unavailable":
-        _finish_unverified(
-            claim,
-            next_scan_at=now + RECHECK,
-            set_evaluated_at=True,
-            set_unresolved=(
-                OutageReferenceUnresolvedReason.PAIRED_REFERENCE_UNAVAILABLE,
-                snapshot.configuration,
-                snapshot.meter.identity,
-                snapshot.current_models,
-            ),
-            work_updates={"scope": snapshot.scope_sha256, "backoff_failures": 0},
-        )
-        return
-    if snapshot.early_outcome == "fit_not_established":
-        _finish_unverified(
-            claim,
-            next_scan_at=now + RECHECK,
-            set_evaluated_at=True,
-            set_unresolved=(
-                OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
-                snapshot.configuration,
-                snapshot.meter.identity,
-                snapshot.current_models,
-            ),
-            work_updates={
-                "scope": snapshot.scope_sha256,
-                "input_fingerprint": snapshot.input_fingerprint,
-                "backoff_failures": 0,
-            },
-        )
+    refusal = _EARLY_REFUSALS.get(snapshot.early_outcome)
+    if refusal is not None:
+        _finish_refused(claim, snapshot, refusal, now, work_updates=work_updates)
         return
 
     gather_first = cast(date, snapshot.gather_first)
@@ -2059,16 +1959,11 @@ def advance_outage_reference(
     if next_batch is not None:
         blocker, transient = _satellite_access_probe(now, next_batch)
         if blocker is not None:
-            _finish_unverified(
+            _finish_refused(
                 claim,
-                next_scan_at=now + RECHECK,
-                set_evaluated_at=True,
-                set_unresolved=(
-                    OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE,
-                    snapshot.configuration,
-                    snapshot.meter.identity,
-                    snapshot.current_models,
-                ),
+                snapshot,
+                OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE,
+                now,
             )
             return
         if transient is not None:
@@ -2105,16 +2000,11 @@ def advance_outage_reference(
         except OpenMeteoError as error:
             now = timezone.now()
             if error.code in SATELLITE_ACCESS_BLOCKER_CODES:
-                _finish_unverified(
+                _finish_refused(
                     claim,
-                    next_scan_at=now + RECHECK,
-                    set_evaluated_at=True,
-                    set_unresolved=(
-                        OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE,
-                        snapshot.configuration,
-                        snapshot.meter.identity,
-                        snapshot.current_models,
-                    ),
+                    snapshot,
+                    OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE,
+                    now,
                 )
                 return
             backoff_at, inc = _quiet_backoff_for_code(error.code, now)
