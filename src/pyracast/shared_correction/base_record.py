@@ -16,7 +16,7 @@ from pyracast.forecast_method.contract import (
     MethodInput,
 )
 from pyracast.forecast_method.levels import METER_LAG_DAYS
-from pyracast.forecast_method.method import _member_weather, _validated_inputs
+from pyracast.forecast_method.method import _member_weather, _utc, _validated_inputs
 from pyracast.forecast_method.open_blend import (
     World,
     _utc_second,
@@ -40,7 +40,8 @@ class InverterAcInService:
 
 
 def _validate_inverter_ac(entries: Sequence[InverterAcInService]) -> None:
-    if any(left.starts_at >= right.starts_at for left, right in pairwise(entries)):
+    starts = [_utc(entry.starts_at, "Inverter capacity start") for entry in entries]
+    if any(left >= right for left, right in pairwise(starts)):
         raise ValueError("Inverter capacities in service must be strictly increasing in time")
     if any(e.ac_mw is not None and not (isfinite(e.ac_mw) and e.ac_mw > 0) for e in entries):
         raise ValueError("Inverter capacity in service must be finite and positive")

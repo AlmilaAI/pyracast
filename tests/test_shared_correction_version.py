@@ -397,6 +397,25 @@ def test_unsound_inverter_ac_is_refused(
         open_blend_v5(inputs, out)
 
 
+def test_inverter_ac_needs_a_time_zone() -> None:
+    noon = datetime(2026, 12, 22, 12)
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        open_blend_v5(invented_plant(TARGETS[:1], 8), (InverterAcInService(noon, 10.0),))
+
+
+def test_inverter_ac_is_ordered_by_instant_when_the_clock_goes_back() -> None:
+    """Out from the first 02:00 to the second, one hour later."""
+    inputs = BASE_CASES["hours_25"]().inputs
+    first = datetime(2026, 10, 25, 2, tzinfo=ZoneInfo("Europe/Berlin"))
+    out = (InverterAcInService(first, 10.0), InverterAcInService(first.replace(fold=1), None))
+
+    record = BaseRecord(inputs, out)
+
+    lowered = record.world.starts[record.world.cap_mw == 10.0]
+    assert lowered.tolist() == [datetime(2026, 10, 25)]
+
+
 @pytest.mark.parametrize(
     ("whole_days", "scarce_members", "model"),
     [(59, 0, None), (60, 0, "long"), (60, 2, "long"), (60, 3, None)],
