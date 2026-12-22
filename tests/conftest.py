@@ -282,11 +282,11 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 def pytest_collection_finish() -> None:
-    # The collected suite lives as long as the session; without this every full garbage
-    # collection walks it again, a tenth of the time of a database test.
-    gc.collect()
-    gc.freeze()
-    gc.set_threshold(50_000)
+    # Every full garbage collection walks the collected suite again, a tenth of the time of a
+    # database test. The young generations keep their pace, because tests measure memory, and
+    # nothing is frozen, because Hypothesis looks up referrers.
+    young, middle, _ = gc.get_threshold()
+    gc.set_threshold(young, middle, 1000)
 
 
 @pytest.hookimpl(wrapper=True)
