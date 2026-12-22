@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tomllib
 from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -18,7 +19,13 @@ from typing import Any
 import pytest
 import yaml
 
-from deploy import ci_images, release_authorization, release_scope, release_unit
+from deploy import (
+    ci_images,
+    release_authorization,
+    release_record,
+    release_scope,
+    release_unit,
+)
 from scripts import ci_result
 from scripts.check_stages import run_command
 from tests.support.isolated_git import git
@@ -1068,7 +1075,7 @@ def test_the_release_waits_for_the_ci_result_job_alone() -> None:
 
     assert release_authorization.REQUIRED_CI_JOB in ci_job_names(ci_jobs())
     assert "const required" not in release_text()
-    assert step(authorize, "Authorize the current main commit against its exact CI run")["run"] == (
+    assert step(authorize, "Authorize the commit against its exact CI run")["run"] == (
         'python3 deploy/release_authorization.py authorize "$RUNNER_TEMP/release-facts.json" '
         '"$RUNNER_TEMP/merge-proof.json"'
     )
@@ -1077,7 +1084,7 @@ def test_the_release_waits_for_the_ci_result_job_alone() -> None:
     )
 
 
-def test_only_the_deploy_job_is_serialized_so_superseded_runs_skip_at_once() -> None:
+def test_only_the_deploy_job_is_serialized_and_no_waiting_release_is_cancelled() -> None:
     document = workflow("release.yml")
     jobs = release_jobs()
 
@@ -1085,8 +1092,30 @@ def test_only_the_deploy_job_is_serialized_so_superseded_runs_skip_at_once() -> 
     assert jobs["deploy"]["concurrency"] == {
         "group": "production-release",
         "cancel-in-progress": False,
+        "queue": "max",
     }
     assert [name for name, job in jobs.items() if "concurrency" in job] == ["deploy"]
+    assert "cancelWorkflowRun" not in release_text()
+
+
+def test_the_deployment_record_names_the_released_commit_and_how_its_deployment_ended() -> None:
+    deploy = release_jobs()["deploy"]
+    steps = deploy["steps"]
+    start = step(deploy, "Record that this commit is being deployed")
+    transfer = step(deploy, TRANSFER)
+    end = steps[-1]
+    script = " ".join((ROOT / DEPLOYMENT_RECORD).read_text(encoding="utf-8").split())
+
+    assert deploy["environment"] == {"name": "production", "deployment": False}
+    assert "startDeployment({ github, context }, process.env.RELEASE_SHA)" in str(start["with"])
+    assert "ref: sha, environment: 'production', auto_merge: false, required_contexts: []" in script
+    assert steps.index(start) + 1 == steps.index(transfer)
+    assert end["name"] == "Record how the deployment of this commit ended"
+    assert end["if"] == "always() && steps.deployment.outputs.id != ''"
+    assert end["env"]["STATE"] == (
+        "${{ job.status != 'success' && 'failure' || "
+        "steps.transfer.outputs.installed == 'true' && 'success' || 'inactive' }}"
+    )
 
 
 def test_each_job_runs_only_after_the_decision_before_it() -> None:
@@ -1099,6 +1128,8 @@ def test_each_job_runs_only_after_the_decision_before_it() -> None:
     assert jobs["deploy"]["needs"] == ["authorize", "scan"]
     assert jobs["deploy"]["if"] == "needs.scan.outputs.current == 'true'"
     assert jobs["cleanup"]["needs"] == ["authorize", "deploy"]
+    assert jobs["cleanup"]["if"] == "needs.deploy.outputs.installed == 'true'"
+    assert jobs["deploy"]["outputs"] == {"installed": "${{ steps.transfer.outputs.installed }}"}
     for name in (
         "Find the commit of the newest production deployment when it succeeded",
         "Classify the changes since the deployed commit",
@@ -1161,19 +1192,21 @@ HANDED_TO_SMOKE = [
 ]
 
 AUTOMATIC = "github.event_name == 'workflow_run'"
-FIND_DEPLOYMENTS = "Find the production deployments of this commit"
-FIND_BEFORE_DOWNLOAD = "Find the production deployments of this commit before the download"
-READ_BEFORE_DOWNLOAD = "Read the current main commit before the download"
+RELEASE_FACTS = ".github/scripts/release_facts.cjs"
+DEPLOYMENT_RECORD = ".github/scripts/deployment_record.cjs"
+FIND_RELEASES = "Find the other releases"
+FIND_BEFORE_DOWNLOAD = "Find the other releases before the download"
 DECIDE_BEFORE_DOWNLOAD = "Decide before the download whether this release is still needed"
+DECIDE = "Decide whether this release is still needed"
+NEEDED = "steps.before.outputs.current == 'true'"
+CURRENT = "steps.current.outputs.current == 'true'"
+INSTALLED = "steps.transfer.outputs.installed == 'true'"
 CURRENT_WITH_RECORDS = (
-    'python3 deploy/release_authorization.py current "$MAIN_SHA" "$RELEASE_SHA" '
-    '--deployments "$RUNNER_TEMP/release-deployments.json" --since "$CI_STARTED_AT" '
-    '--deployment-lookup "$DEPLOYMENT_LOOKUP"'
+    'python3 deploy/release_authorization.py current "$RELEASE_SHA" '
+    '"$RUNNER_TEMP/release-deployments.json" "$RUNNER_TEMP/release-unfinished.json" '
+    '--since "$CI_STARTED_AT" --lookup "$RELEASE_LOOKUP"'
 )
-CURRENT_ENVIRONMENT = {
-    "MAIN_SHA": "${{ steps.main.outputs.sha }}",
-    "CI_STARTED_AT": "${{ needs.authorize.outputs.ci_started_at }}",
-}
+CURRENT_ENVIRONMENT = {"CI_STARTED_AT": "${{ needs.authorize.outputs.ci_started_at }}"}
 
 
 def first_download(job: dict[str, Any]) -> int:
@@ -1183,7 +1216,7 @@ def first_download(job: dict[str, Any]) -> int:
 def test_every_image_is_scanned_before_any_cloud_credential_exists() -> None:
     jobs = release_jobs()
     scan = jobs["scan"]
-    current = step(scan, "Skip a release that main has moved past")
+    current = step(scan, DECIDE)
 
     assert "environment" not in scan
     assert scan["permissions"] == {"contents": "read", "actions": "read", "deployments": "read"}
@@ -1208,38 +1241,40 @@ def test_every_image_is_scanned_before_any_cloud_credential_exists() -> None:
     assert "scan-images.sh" not in commands(jobs["deploy"])
 
 
-def test_a_later_release_ends_before_its_downloads_once_the_commit_is_released() -> None:
+def test_a_release_decides_before_its_download_whether_it_is_still_needed() -> None:
     jobs = release_jobs()
-    for identifier, stop in (
-        ("scan", None),
-        ("deploy", "Cancel a release that is no longer needed before the download"),
-    ):
+    for identifier in ("scan", "deploy"):
         job = jobs[identifier]
         steps = job["steps"]
         find = step(job, FIND_BEFORE_DOWNLOAD)
-        read = step(job, READ_BEFORE_DOWNLOAD)
         decision = step(job, DECIDE_BEFORE_DOWNLOAD)
         download = steps[first_download(job)]
 
         assert find["if"] == AUTOMATIC, identifier
         assert find["continue-on-error"] is True, identifier
-        assert "getBranch" in read["with"]["script"], identifier
         assert decision["id"] == "before", identifier
-        assert decision["env"] == {
-            "MAIN_SHA": "${{ steps.main-before.outputs.sha }}",
-            "CI_STARTED_AT": "${{ needs.authorize.outputs.ci_started_at }}",
-        }, identifier
+        assert decision["env"] == CURRENT_ENVIRONMENT, identifier
         assert decision["run"] == CURRENT_WITH_RECORDS, identifier
-        assert steps.index(find) < steps.index(read) < steps.index(decision) < steps.index(download)
+        assert steps.index(find) < steps.index(decision) < steps.index(download)
         assert step_index(job, "actions/checkout@") < steps.index(find), identifier
-        if stop is None:
-            assert download["if"] == "steps.before.outputs.current == 'true'"
-        else:
-            cancel = step(job, stop)
-            assert cancel["if"] == "steps.before.outputs.current != 'true'"
-            assert "cancelWorkflowRun" in cancel["with"]["script"]
-            assert steps.index(decision) + 1 == steps.index(cancel) < steps.index(download)
-            assert "if" not in download
+        assert download["if"] == NEEDED, identifier
+
+
+def test_a_contained_release_skips_every_later_step_of_the_deploy_job_and_ends_green() -> None:
+    steps = release_jobs()["deploy"]["steps"]
+    names = [candidate.get("name") for candidate in steps]
+    before, current = names.index(DECIDE_BEFORE_DOWNLOAD), names.index(DECIDE)
+    transfer = names.index(TRANSFER)
+    conditions = {
+        NEEDED,
+        f"{NEEDED} && {AUTOMATIC}",
+        "failure() && steps.download.outcome == 'failure' && "
+        "steps.before.outputs.deployments == 'unknown'",
+    }
+
+    assert {candidate["if"] for candidate in steps[before + 1 : current + 1]} == conditions
+    assert {candidate["if"] for candidate in steps[current + 1 : transfer + 1]} == {CURRENT}
+    assert {candidate["if"] for candidate in steps[transfer + 1 : -1]} == {INSTALLED}
 
 
 def test_a_later_scan_ends_without_failing_when_a_finished_release_removed_its_images() -> None:
@@ -1250,16 +1285,8 @@ def test_a_later_scan_ends_without_failing_when_a_finished_release_removed_its_i
 
     assert download["id"] == "download"
     assert download["continue-on-error"] == f"${{{{ {AUTOMATIC} }}}}"
-    assert (
-        step(scan, FIND_DEPLOYMENTS)["if"]
-        == f"steps.before.outputs.current == 'true' && ({AUTOMATIC})"
-    )
-    assert (
-        step(scan, "Read the current main commit")["if"] == "steps.before.outputs.current == 'true'"
-    )
-    assert step(scan, "Skip a release that main has moved past")["if"] == (
-        "steps.before.outputs.current == 'true'"
-    )
+    assert step(scan, FIND_RELEASES)["if"] == f"{NEEDED} && {AUTOMATIC}"
+    assert step(scan, DECIDE)["if"] == NEEDED
     assert refuse["if"] == (
         "steps.download.outcome == 'failure' && steps.current.outputs.current == 'true'"
     )
@@ -1288,9 +1315,7 @@ def test_a_failed_download_after_an_unreadable_deployment_lookup_says_so_and_fai
     assert deploy["steps"].index(explain) == deploy["steps"].index(download) + 1
 
 
-def test_an_operator_dispatch_asks_for_no_deployment_lookup_and_fails_at_a_failed_download() -> (
-    None
-):
+def test_an_operator_dispatch_looks_up_no_release_and_fails_at_a_failed_download() -> None:
     jobs = release_jobs()
     for identifier in ("scan", "deploy"):
         job = jobs[identifier]
@@ -1302,18 +1327,16 @@ def test_an_operator_dispatch_asks_for_no_deployment_lookup_and_fails_at_a_faile
         finds = [
             candidate
             for candidate in job["steps"]
-            if str(candidate.get("name", "")).startswith(FIND_DEPLOYMENTS)
+            if str(candidate.get("name", "")).startswith(FIND_RELEASES)
         ]
 
-        assert job["env"]["DEPLOYMENT_LOOKUP"] == f"${{{{ {AUTOMATIC} }}}}", identifier
+        assert job["env"]["RELEASE_LOOKUP"] == f"${{{{ {AUTOMATIC} }}}}", identifier
         assert len(decisions) == 2, identifier
         for decision in decisions:
             assert decision["run"] == CURRENT_WITH_RECORDS, identifier
         assert len(finds) == 2, identifier
         for find in finds:
-            assert str(find["if"]).endswith(AUTOMATIC) or str(find["if"]).endswith(
-                f"({AUTOMATIC})"
-            ), identifier
+            assert str(find["if"]).endswith(AUTOMATIC), identifier
     scan, deploy = jobs["scan"], jobs["deploy"]
     refuse = step(scan, "Refuse images that vanished without a release of this commit")
 
@@ -1615,30 +1638,17 @@ def test_with_its_reader_setting_the_image_rescan_scans_the_deployed_digests() -
     )
 
 
-def test_the_serialized_deploy_cancels_a_release_main_moved_past_just_before_the_transfer() -> None:
+def test_the_serialized_deploy_decides_again_just_before_the_transfer() -> None:
     deploy = release_jobs()["deploy"]
     steps = deploy["steps"]
-    read = step(deploy, "Read the current main commit")
-    current = step(deploy, "Decide whether main has moved past this release")
-    cancel = step(deploy, "Cancel a release that main has moved past")
-    transfer = step(deploy, TRANSFER)
+    current = step(deploy, DECIDE)
 
-    assert "getBranch" in read["with"]["script"]
-    assert current["env"] == {
-        "MAIN_SHA": "${{ steps.main.outputs.sha }}",
-        "CI_STARTED_AT": "${{ needs.authorize.outputs.ci_started_at }}",
-    }
+    assert current["env"] == CURRENT_ENVIRONMENT
     assert current["run"] == CURRENT_WITH_RECORDS
-    assert cancel["if"] == "steps.current.outputs.current != 'true'"
-    assert "cancelWorkflowRun" in cancel["with"]["script"]
-    assert "core.setFailed" in cancel["with"]["script"]
-    assert [steps.index(read), steps.index(current), steps.index(cancel)] == [
-        steps.index(transfer) - 3,
-        steps.index(transfer) - 2,
-        steps.index(transfer) - 1,
+    assert [steps.index(step(deploy, FIND_RELEASES)), steps.index(current)] == [
+        steps.index(step(deploy, TRANSFER)) - 3,
+        steps.index(step(deploy, TRANSFER)) - 2,
     ]
-    assert "if" not in transfer
-    assert deploy["permissions"]["actions"] == "write"
 
 
 def test_the_installer_runs_in_a_transient_unit_that_the_job_only_follows() -> None:
@@ -1662,10 +1672,12 @@ def test_the_installer_runs_in_a_transient_unit_that_the_job_only_follows() -> N
     assert "if sudo systemctl is-active --quiet '$unit'; then" in transfer
     assert 'unit="${stage#/run/}.service"' in transfer
     assert transfer.index("trap cleanup EXIT") < transfer.index("git archive")
-    assert transfer.endswith('trap - EXIT\ncleanup\nexit "$status"\n')
+    assert transfer.index("trap - EXIT\ncleanup\n") < transfer.index("if (( status == 4 ))")
+    assert transfer.endswith('exit "$status"\n')
 
 
 RELEASED_SHA = "c" * 40
+MAIN_SHA = "d" * 40
 RUN_STAGE = f"/run/pyracast-release-{RELEASED_SHA}-77-1"
 FAKE_GCLOUD = """
 import json
@@ -1703,9 +1715,16 @@ raise SystemExit(answer)
 
 
 class Transfer:
-    def __init__(self, result: subprocess.CompletedProcess[str], calls: list[list[str]]) -> None:
+    def __init__(
+        self, result: subprocess.CompletedProcess[str], calls: list[list[str]], state: Path
+    ) -> None:
         self.result = result
         self.calls = calls
+        self.state = state
+
+    def written(self, name: str) -> str:
+        path = self.state / name
+        return path.read_text(encoding="utf-8") if path.exists() else ""
 
     def remote(self, fragment: str) -> list[str]:
         return [
@@ -1757,6 +1776,8 @@ def run_transfer(tmp_path: Path, answers: dict[str, list[object]], automatic: st
         "TMPDIR": str(tmp_path / "tmp"),
         "FAKE_STATE": str(state),
         "RELEASE_SHA": RELEASED_SHA,
+        "GITHUB_OUTPUT": str(state / "output"),
+        "GITHUB_STEP_SUMMARY": str(state / "summary"),
         "GITHUB_RUN_ID": "77",
         "GITHUB_RUN_ATTEMPT": "1",
         "GCP_INSTANCE": "pyracast",
@@ -1771,7 +1792,7 @@ def run_transfer(tmp_path: Path, answers: dict[str, list[object]], automatic: st
     )
     lines = (state / "calls.jsonl").read_text(encoding="utf-8").splitlines()
     assert list((tmp_path / "tmp").iterdir()) == []
-    return Transfer(result, [json.loads(line) for line in lines])
+    return Transfer(result, [json.loads(line) for line in lines], state)
 
 
 @pytest.mark.parametrize(
@@ -1802,6 +1823,57 @@ def test_the_job_tries_the_same_release_once_more_only_when_asked_to(
     )
     retried = "The release did not run to its end; trying the same release once more."
     assert (retried in transfer.result.stdout) is (tries == 2)
+    assert transfer.written("output") == ("installed=true\n" if status == 0 else "")
+
+
+def test_a_release_the_host_finds_older_than_production_ends_green_and_installs_nothing(
+    tmp_path: Path,
+) -> None:
+    transfer = run_transfer(tmp_path, {"start": [release_record.OVERTAKEN]}, "true")
+
+    assert transfer.result.returncode == 0
+    assert transfer.started_stages() == transfer.cleaned_stages() == [f"{RUN_STAGE}-1"]
+    assert transfer.written("output") == ""
+    assert transfer.written("summary") == (
+        f"Superseded: production already runs a commit that contains {RELEASED_SHA}; "
+        "nothing was changed.\n"
+    )
+
+
+def test_the_host_receives_every_commit_the_release_contains_with_the_bundle(
+    tmp_path: Path, main_with_a_side_branch: dict[str, str]
+) -> None:
+    lines = [
+        line.strip()
+        for line in step(release_jobs()["deploy"], TRANSFER)["run"].splitlines()
+        if line.strip().startswith(("git rev-list", "git archive"))
+    ]
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / "a.sh").write_text("", encoding="utf-8")
+    git(tmp_path, "add", "deploy")
+    git(tmp_path, "commit", "-q", "-m", "bundle")
+    release = git(tmp_path, "rev-parse", "HEAD")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    bash = shutil.which("bash")
+    assert bash is not None
+
+    subprocess.run(  # noqa: S603 -- Resolved bash on the step's own lines.
+        [bash, "-ec", "\n".join(lines)],
+        cwd=tmp_path,
+        env={"PATH": os.environ["PATH"], "local_stage": str(stage), "RELEASE_SHA": release},
+        check=True,
+    )
+
+    with tarfile.open(stage / "release.tar.gz") as bundle:
+        assert bundle.getnames() == ["deploy", "deploy/a.sh", "commits"]
+        listed = bundle.extractfile("commits")
+        assert listed is not None
+        contained = listed.read().decode().split()
+    main = [main_with_a_side_branch[name] for name in ("head", "ancestor")]
+    assert contained == [release, *main]
+    installer = (ROOT / "deploy" / "install-release.sh").read_text(encoding="utf-8")
+    assert 'admission=(--commits "$bundle/commits")\n' in installer
 
 
 def test_a_lost_stage_after_a_lost_connection_tries_the_release_once_more(
@@ -1872,7 +1944,6 @@ def test_every_release_probes_the_public_origin_or_warns_that_none_is_set() -> N
     probe = step(deploy, "Probe the public origin through the edge")
     outputs = (ROOT / "infra" / "terraform" / "outputs.tf").read_text(encoding="utf-8")
 
-    assert "if" not in probe
     assert probe["env"] == {"PYRACAST_PUBLIC_ORIGIN": "${{ vars.PYRACAST_PUBLIC_ORIGIN }}"}
     assert probe["run"] == 'python3 deploy/probe_origin.py "$PYRACAST_PUBLIC_ORIGIN"'
     assert deploy["steps"].index(probe) > deploy["steps"].index(step(deploy, TRANSFER))
@@ -3140,9 +3211,16 @@ def test_the_release_collects_the_proof_with_the_step_of_the_first_job_of_a_push
         "require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, "
         "JSON.stringify(proof));"
     )
-    assert collected == ci_collected
-    assert collected["continue-on-error"] is True
-    assert collected["env"] == {"SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}"}
+    assert " ".join(collected["with"]["script"].split()) == script.replace(
+        "{ github, context }",
+        "{ github, context: { repo: context.repo, sha: process.env.RELEASE_SHA, } }",
+    )
+    assert collected["uses"] == ci_collected["uses"]
+    assert collected["continue-on-error"] is ci_collected["continue-on-error"] is True
+    assert collected["env"] == {
+        "SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}",
+        "RELEASE_SHA": "${{ steps.facts.outputs.release_sha }}",
+    }
     assert authorize["steps"].index(collected) < step_index(authorize, "authorize")
     assert release_authorization.PROOF_FILE == "merge-proof.json"
 
@@ -3815,7 +3893,7 @@ def test_the_tree_check_reads_the_tree_of_the_pull_request_merge_without_reposit
 
 def test_the_release_collects_the_facts_of_the_ci_run_that_triggered_it() -> None:
     authorize = release_jobs()["authorize"]
-    collect = step(authorize, "Collect the CI run of the current main commit")
+    collect = step(authorize, "Collect the CI run of the commit to release")
     script = " ".join(collect["with"]["script"].split())
 
     assert "const runs = await github.paginate(github.rest.actions.listWorkflowRuns" not in script
@@ -3828,6 +3906,9 @@ def test_the_release_collects_the_facts_of_the_ci_run_that_triggered_it() -> Non
     assert ".map(artifact =>" not in script
     assert script.count("getWorkflowRunAttempt(") == 1
     assert "...judged, deployments, };" in script
+    assert "const releaseSha = source ? source.head_sha : context.sha;" in script
+    assert "release_sha: releaseSha," in script
+    assert "getBranch" not in script
     assert "env" not in collect
     assert authorize["permissions"] == {
         "contents": "read",
@@ -3848,38 +3929,38 @@ def test_a_release_is_classified_by_the_event_that_started_it() -> None:
     )
 
 
-def deployment_lookups() -> list[tuple[str, dict[str, Any]]]:
-    return [
+def test_every_release_reads_the_deployments_and_the_unfinished_releases_with_one_script() -> None:
+    lookups = [
         (identifier, candidate)
         for identifier, job in release_jobs().items()
         for candidate in job["steps"]
-        if str(candidate.get("name", "")).startswith(FIND_DEPLOYMENTS)
+        if str(candidate.get("name", "")).startswith(FIND_RELEASES)
     ]
-
-
-def test_every_release_reads_the_deployments_of_its_commit_with_every_status_and_its_id() -> None:
-    lookups = deployment_lookups()
-    scripts = {" ".join(candidate["with"]["script"].split()) for _, candidate in lookups}
-    (script,) = scripts
-    collect = step(release_jobs()["authorize"], "Collect the CI run of the current main commit")
-    collected = " ".join(collect["with"]["script"].split())
-    kept = "statuses: statuses.map(({ id, state, created_at }) => ({ id, state, created_at }))"
+    (script,) = {" ".join(candidate["with"]["script"].split()) for _, candidate in lookups}
+    facts = " ".join((ROOT / RELEASE_FACTS).read_text(encoding="utf-8").split())
 
     assert [identifier for identifier, _ in lookups] == ["scan", "scan", "deploy", "deploy"]
     for _, candidate in lookups:
         assert candidate["continue-on-error"] is True
         assert candidate["timeout-minutes"] == 1
-    assert script.startswith(
-        "const fs = require('fs'); "
-        "const path = `${process.env.RUNNER_TEMP}/release-deployments.json`; "
-        "fs.rmSync(path, { force: true });"
-    )
-    assert "environment: 'production', sha: process.env.RELEASE_SHA" in script
-    assert kept in script
-    assert kept in collected
-    assert "fs.writeFileSync(path, JSON.stringify(records));" in script
-    assert "Date.parse" not in script
-    assert "Date.parse" not in collected
+    assert script.index("fs.rmSync(path, { force: true });") < script.index("fs.writeFileSync(")
+    for name in (release_authorization.DEPLOYMENTS_FILE, release_authorization.UNFINISHED_FILE):
+        assert f"`${{process.env.RUNNER_TEMP}}/{name}`" in script
+    assert "if (run.status === 'completed' || run.id === context.runId) continue;" in facts
+    assert "name: run.display_title," in facts
+
+
+def test_the_release_reads_the_commit_of_another_release_from_its_run_name() -> None:
+    judged, dispatched = re.findall(r"format\('([^']*)'", RELEASE_RUN_NAME)
+
+    named = release_authorization.RELEASE_NAME.fullmatch(judged.format(71, 2, MAIN_SHA))
+    assert named is not None
+    assert named["judged"] == MAIN_SHA
+    named = release_authorization.RELEASE_NAME.fullmatch(dispatched.format(MAIN_SHA))
+    assert named is not None
+    assert named["dispatched"] == MAIN_SHA
+    assert {"scan", "deploy"} <= set(release_jobs())
+    assert not any("name" in release_jobs()[identifier] for identifier in ("scan", "deploy"))
 
 
 def test_the_deployed_baseline_takes_the_newest_deployment_and_status_by_time_then_by_id() -> None:
@@ -3896,19 +3977,12 @@ def test_the_deployed_baseline_takes_the_newest_deployment_and_status_by_time_th
     ) in script
 
 
-def test_an_automatic_release_transfers_nothing_for_a_commit_released_since_its_ci_run() -> None:
-    deploy = release_jobs()["deploy"]
-    find = step(deploy, FIND_DEPLOYMENTS)
-    current = step(deploy, "Decide whether main has moved past this release")
-
-    assert find["if"] == AUTOMATIC
-    assert deploy["steps"].index(find) < deploy["steps"].index(current)
-    assert step(deploy, FIND_BEFORE_DOWNLOAD)["if"] == AUTOMATIC
-    assert deploy["permissions"] == {
+def test_the_deploy_job_may_record_deployments_and_change_nothing_else_on_github() -> None:
+    assert release_jobs()["deploy"]["permissions"] == {
         "contents": "read",
-        "actions": "write",
+        "actions": "read",
         "id-token": "write",
-        "deployments": "read",
+        "deployments": "write",
     }
 
 
@@ -4195,7 +4269,8 @@ API_SCOPES = {
     "actions.listWorkflowRuns": ("actions", "read"),
     "pulls.get": ("pull-requests", "read"),
     "pulls.list": ("pull-requests", "read"),
-    "repos.getBranch": ("contents", "read"),
+    "repos.createDeployment": ("deployments", "write"),
+    "repos.createDeploymentStatus": ("deployments", "write"),
     "repos.listDeploymentStatuses": ("deployments", "read"),
     "repos.listDeployments": ("deployments", "read"),
     "repos.listPullRequestsAssociatedWithCommit": ("pull-requests", "read"),
@@ -4344,12 +4419,14 @@ def test_every_release_job_that_lists_deployments_may_read_them() -> None:
     listing = [
         identifier
         for identifier, job in release_jobs().items()
-        if "listDeployments" in str(job["steps"])
+        if any(
+            call == "repos.listDeployments"
+            for item in job["steps"]
+            for call, _ in needed_scopes(item)
+        )
     ]
 
     assert listing == ["authorize", "scan", "deploy"]
-    for identifier in listing:
-        assert release_jobs()[identifier]["permissions"]["deployments"] == "read", identifier
 
 
 def test_no_workflow_runs_for_pull_request_targets_and_every_action_is_pinned_by_commit() -> None:

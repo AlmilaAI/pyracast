@@ -54,8 +54,8 @@
 - A failed or cancelled queue run drops that entry, leaves `main` unchanged and rebuilds entries behind it.
   Fix the branch if the failure is its own, and re-enqueue only after its PR run passes and Sonar re-scans
   its head (the queue scan replaced the PR's).
-- Nothing waits for an earlier entry's push run or Release: landing before a release ends skips its deploy,
-  and a grouped commit deploys with the group's head ([release-pipeline.md](release-pipeline.md)). Enqueue
+- Nothing waits for an earlier entry's push run or Release: a landing never stops an earlier release, and a
+  grouped commit deploys with the group's head ([release-pipeline.md](release-pipeline.md)). Enqueue
   a PR needing an earlier one deployed only after that release ends.
 - After a failed release, stop enqueueing; entries already queued still land, and while production is blocked
   their automatic releases install nothing. Land only what its recovery in

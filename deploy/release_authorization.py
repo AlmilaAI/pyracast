@@ -51,6 +51,13 @@ CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 FACTS_FILE = "release-facts.json"
 PROOF_FILE = "merge-proof.json"
 DEPLOYMENTS_FILE = "release-deployments.json"
+UNFINISHED_FILE = "release-unfinished.json"
+RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml"
+# The run-name of release.yml: the commit a Release judges, which its own head can be newer than.
+RELEASE_NAME = re.compile(
+    r"Release of (?:CI run [1-9][0-9]* attempt [1-9][0-9]* at (?P<judged>[0-9a-f]{40})"
+    r"|(?P<dispatched>[0-9a-f]{40}) by dispatch)"
+)
 RELEASED_EVENTS = frozenset({"push", "workflow_dispatch"})
 # GitHub names a merge group's branch pr-<number>-<commit> after the pull request it tests.
 QUEUE_BRANCH = re.compile(r"gh-readonly-queue/main/pr-([1-9][0-9]{0,9})-[0-9a-f]{40}")
@@ -126,6 +133,13 @@ class Authorized:
 
 
 @dataclass(frozen=True)
+class Records:
+    deployments: Path
+    unfinished: Path
+    since: str
+
+
+@dataclass(frozen=True)
 class Superseded:
     reason: str
 
@@ -140,14 +154,12 @@ class UnprovenError(Exception):
 
 def _commit(value: JSONValue) -> str:
     if not isinstance(value, str) or SHA.fullmatch(value) is None:
-        raise RefusedError(f"Unreadable main commit: {value!r}")
+        raise RefusedError(f"Unreadable commit: {value!r}")
     return value
 
 
-def _superseded(older: str, main_sha: str) -> Superseded:
-    return Superseded(
-        f"main moved from {older} to {main_sha}; the release for {main_sha} deploys it."
-    )
+def _in_production(sha: str, deployed: str) -> str:
+    return f"{sha} is contained in {deployed}, which already reached production."
 
 
 def _instant(value: object) -> datetime:
@@ -213,31 +225,38 @@ def _successful_repository_ci(run: Mapping[str, Any] | None, facts: Mapping[str,
 
 
 def decide(facts: Mapping[str, Any]) -> Authorized | Superseded:
-    main_sha = _commit(facts["main_sha"])
+    sha = _commit(facts["release_sha"])
     run: Mapping[str, Any] | None = facts["run"]
-    # The deployment record names the event's commit, so only that commit may be deployed.
-    for candidate in (facts["event_sha"], run and run["head_sha"]):
-        if candidate and candidate != main_sha:
-            return _superseded(str(candidate), main_sha)
-    if run is None or not _successful_repository_ci(run, facts):
-        raise RefusedError(
-            "Only the current main SHA with successful repository CI may be released"
+    if facts.get("on_main") is not True:
+        raise RefusedError(f"{sha} is not a commit of main")
+    if run is None or run["head_sha"] != sha or not _successful_repository_ci(run, facts):
+        raise RefusedError("Only a commit of main with successful repository CI may be released")
+    automatic = facts["event"] == "workflow_run"
+    deployed = facts.get("deployed_descendant")
+    if automatic and deployed:
+        return Superseded(_in_production(sha, deployed))
+    changed_since = facts.get("changed_since")
+    if changed_since is None:
+        raise RefusedError(f"Git could not compare {sha} with the commit of this Release workflow")
+    # GitHub runs the newest Release workflow, whose steps would call the older scripts of sha.
+    if RELEASE_WORKFLOW_PATH in changed_since:
+        return Superseded(
+            f"The Release workflow changed after {sha}; the release of a newer commit contains it."
         )
     results = [job["conclusion"] for job in facts["jobs"] if job["name"] == REQUIRED_CI_JOB]
     if results != ["success"]:
         raise RefusedError(f"The {REQUIRED_CI_JOB} job of CI run {run['id']} did not pass")
-    proof = _proof_of_skipped_jobs(facts, main_sha, run)
+    proof = _proof_of_skipped_jobs(facts, sha, run)
     builder = facts if proof is None else _proving_run(facts["proof"], proof)
-    since = _release_baseline(builder["run"], builder["artifacts"], main_sha)
+    since = _release_baseline(builder["run"], builder["artifacts"], sha)
     # Only a release that succeeded counts: one still running holds the serialized deploy job,
     # whose own check decides after it, and one that failed leaves this release to deploy.
-    automatic = facts["event"] == "workflow_run"
-    if automatic and released_since(facts.get("deployments"), main_sha, since, {"success"}):
+    if automatic and released_since(facts.get("deployments"), sha, since, {"success"}):
         return Superseded(
-            f"{main_sha} is already released from the images of CI run {builder['run']['id']}."
+            f"{sha} is already released from the images of CI run {builder['run']['id']}."
         )
-    images = _built_images(builder, main_sha)
-    return Authorized(main_sha, images.run, images.attempt, images.artifact, since, proof)
+    images = _built_images(builder, sha)
+    return Authorized(sha, images.run, images.attempt, images.artifact, since, proof)
 
 
 def _run_of(candidates: Sequence[Mapping[str, Any]], identifier: int) -> Mapping[str, Any]:
@@ -607,6 +626,57 @@ def cleanup_order(artifacts: Sequence[Mapping[str, Any]], sha: str, run_attempt:
     return [identifier for _, identifier in built]
 
 
+def _contains(root: Path, newer: str, older: str) -> bool:
+    # False also when Git cannot tell: the host compares again before anything changes.
+    if SHA.fullmatch(newer) is None or SHA.fullmatch(older) is None:
+        return False
+    try:
+        _git(root, "merge-base", "--is-ancestor", older, newer)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def _deployed_descendant(root: Path, records: object, sha: str) -> str | None:
+    if not isinstance(records, list):
+        return None
+    try:
+        return next(
+            (
+                deployed
+                for record in records
+                if (deployed := str(record["sha"])) != sha
+                and _newest_state(record["statuses"]) == "success"
+                and _contains(root, deployed, sha)
+            ),
+            None,
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _waits_to_deploy(jobs: Sequence[Mapping[str, Any]]) -> bool:
+    # GitHub may not list a job yet that waits for its turn.
+    scans = [job["conclusion"] for job in jobs if job["name"] == "scan"]
+    deploys = [job["status"] for job in jobs if job["name"] == "deploy"]
+    return scans == ["success"] and not {"in_progress", "completed"} & set(deploys)
+
+
+def _waiting_descendant(root: Path, releases: object, sha: str) -> str | None:
+    if not isinstance(releases, list):
+        return None
+    try:
+        waiting = [
+            match["judged"] or match["dispatched"]
+            for release in releases
+            if (match := RELEASE_NAME.fullmatch(release["name"]))
+            and _waits_to_deploy(release["jobs"])
+        ]
+    except (KeyError, TypeError):
+        return None
+    return next((other for other in waiting if other != sha and _contains(root, other, sha)), None)
+
+
 def _git(root: Path, *arguments: str) -> str:
     git = shutil.which("git")
     if git is None:
@@ -633,6 +703,13 @@ def landed_paths(root: Path, base: str, sha: str) -> list[str] | None:
     except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
         return None
     return [path for path in changed.split("\0") if path]
+
+
+def _main_commit(root: Path) -> str:
+    try:
+        return _git(root, "rev-parse", "--verify", "HEAD").strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def commit_tree(root: Path, sha: str) -> str | None:
@@ -703,9 +780,12 @@ def _authorize(facts_path: Path, proof_path: Path, environ: Mapping[str, str], r
     try:
         facts = json.loads(facts_path.read_text(encoding="utf-8"))
         facts["proof"] = _read_records(proof_path)
-        main_sha = str(facts.get("main_sha"))
-        facts["landed"] = _paths_main_gained(root, facts["proof"], main_sha)
-        facts["tree"] = commit_tree(root, main_sha)
+        sha = str(facts.get("release_sha"))
+        facts["landed"] = _paths_main_gained(root, facts["proof"], sha)
+        facts["tree"] = commit_tree(root, sha)
+        facts["on_main"] = _contains(root, _main_commit(root), sha)
+        facts["changed_since"] = landed_paths(root, sha, environ.get("GITHUB_WORKFLOW_SHA", ""))
+        facts["deployed_descendant"] = _deployed_descendant(root, facts.get("deployments"), sha)
         decision = decide(facts)
     except RefusedError as refused:
         _append(output, "authorized=false")
@@ -800,38 +880,38 @@ def _read_records(path: Path | None) -> object:
 
 
 def _current(
-    main_sha: str,
     release_sha: str,
     environ: Mapping[str, str],
-    deployments: Path | None,
-    since: str | None,
+    root: Path,
+    records: Records | None,
 ) -> int:
     output = environ.get("GITHUB_OUTPUT")
     summary = environ.get("GITHUB_STEP_SUMMARY")
     try:
-        resolved_main = _commit(main_sha)
         release = _commit(release_sha)
     except RefusedError as refused:
         _append(output, "current=false")
         _append(summary, f"Refused: {refused}")
         return 1
-    if resolved_main != release:
-        _append(output, "current=false")
-        _append(summary, f"Superseded: {_superseded(release, resolved_main).reason}")
+    if records is None:
+        _append(output, "current=true")
         return 0
+    deployments = _read_records(records.deployments)
     # Deploy jobs are serialized, so a success recorded here belongs to another, finished release.
-    released = _released_state(_read_records(deployments), release, since, {"success"})
+    released = _released_state(deployments, release, records.since, {"success"})
+    reason = None
     if released:
+        reason = f"{release} was already deployed after its CI run started; nothing is transferred."
+    elif deployed := _deployed_descendant(root, deployments, release):
+        reason = _in_production(release, deployed)
+    elif waiting := _waiting_descendant(root, _read_records(records.unfinished), release):
+        reason = f"{release} is contained in {waiting}, whose release waits to deploy both."
+    if reason is not None:
         _append(output, "current=false")
-        _append(
-            summary,
-            f"Already released: {release} was deployed after its CI run started; "
-            "nothing is transferred.",
-        )
+        _append(summary, f"Superseded: {reason}")
         return 0
     _append(output, "current=true")
-    if deployments is not None:
-        _append(output, f"deployments={'unknown' if released is None else 'read'}")
+    _append(output, f"deployments={'unknown' if released is None else 'read'}")
     return 0
 
 
@@ -848,12 +928,12 @@ def main(
     prove = commands.add_parser("prove")
     prove.add_argument("proof", type=Path)
     current = commands.add_parser("current")
-    current.add_argument("main_sha")
     current.add_argument("release_sha")
-    current.add_argument("--deployments", type=Path)
-    current.add_argument("--since")
-    # An operator's dispatch looks up no deployments, so it reports no deployment state.
-    current.add_argument("--deployment-lookup", choices=("true", "false"), default="true")
+    current.add_argument("deployments", type=Path)
+    current.add_argument("unfinished", type=Path)
+    current.add_argument("--since", required=True)
+    # An operator's dispatch always releases, so it looks up no other release.
+    current.add_argument("--lookup", choices=("true", "false"), required=True)
     options = parser.parse_args(arguments)
     runner_temp = environ.get("RUNNER_TEMP")
     if options.command == "authorize":
@@ -864,10 +944,14 @@ def main(
         proof = _runner_file(parser, runner_temp, options.proof, PROOF_FILE)
         _prove(proof, environ, root or Path.cwd())
         return 0
-    deployments = None
-    if options.deployment_lookup == "true" and options.deployments is not None:
-        deployments = _runner_file(parser, runner_temp, options.deployments, DEPLOYMENTS_FILE)
-    return _current(options.main_sha, options.release_sha, environ, deployments, options.since)
+    records = None
+    if options.lookup == "true":
+        records = Records(
+            _runner_file(parser, runner_temp, options.deployments, DEPLOYMENTS_FILE),
+            _runner_file(parser, runner_temp, options.unfinished, UNFINISHED_FILE),
+            options.since,
+        )
+    return _current(options.release_sha, environ, root or Path.cwd(), records)
 
 
 if __name__ == "__main__":

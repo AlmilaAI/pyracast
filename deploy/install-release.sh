@@ -23,7 +23,8 @@ for image in backend web gateway postgres rabbitmq; do
 done
 [[ -f "$bundle/deploy/compose.yaml" && -f "$migration" ]] || refuse 'Missing release bundle or migration secret.'
 # The Release job names its run and try; admit lets a later try act only on its run's maintenance.
-admission=()
+# The commits this release contains: it never replaces one that is not among them.
+admission=(--commits "$bundle/commits")
 if [[ ${RELEASE_AUTOMATIC:-} == 1 ]]; then admission+=(--automatic "$revision"); fi
 if [[ -n ${PYRACAST_RELEASE_RUN:-} ]]; then
   admission+=(--run "$PYRACAST_RELEASE_RUN")
