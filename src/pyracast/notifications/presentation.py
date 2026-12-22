@@ -73,6 +73,7 @@ class Figure:
     without_outage: float | None
     gap: Literal["", "incomplete", "missing"]
     outage: Literal["", "included", "excluded", "unknown"]
+    outage_planned: bool = False
 
 
 def figure(day: ReportDay) -> Figure:
@@ -84,7 +85,7 @@ def figure(day: ReportDay) -> Figure:
         return Figure(day.total, None, "", "unknown")
     if day.outage_total is None:
         return Figure(day.total, None, "", "excluded")
-    return Figure(day.outage_total, day.total, "", "included")
+    return Figure(day.outage_total, day.total, "", "included", day.outage_status == "planned")
 
 
 def interval_value(item: ReportInterval, shown: Figure) -> float | None:

@@ -164,6 +164,10 @@ msgid "Hourly values"
 msgstr "Saatlik değerler"
 
 #, python-format
+msgid "Includes the planned full outage. Without it: %(energy)s."
+msgstr "Planlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
+
+#, python-format
 msgid "Includes the recorded full outage. Without it: %(energy)s."
 msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
 
@@ -241,6 +245,9 @@ msgstr "%(day)s itibarıyla %(state)s sayılıyor. Hâlâ böyle mi?"
 
 msgid "Suppressed after database recovery"
 msgstr "Veritabanı kurtarması sonrası bastırıldı"
+
+msgid "The Forecast column includes the planned full outage."
+msgstr "Tahmin sütunu planlı tam kesintiyi içerir."
 
 msgid "The Forecast column includes the recorded full outage."
 msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."

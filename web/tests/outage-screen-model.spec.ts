@@ -35,6 +35,7 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         notes: "",
         starts_at: "2026-11-09T08:00:00Z",
         ends_at: null,
+        planned: false,
         expected_return_on: null,
         effect,
         stations_out: [],

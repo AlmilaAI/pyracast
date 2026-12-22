@@ -33,14 +33,13 @@ from pyracast.plants.compared_hours import (
     rounded_mwh,
 )
 from pyracast.plants.comparison_figure import Figure, comparison_figure
+from pyracast.plants.day_overlays import Overlays, overlays_by_day
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import DisplayUnits, plant_display_units_and_configuration
 from pyracast.plants.forecasting import require_resolution
 from pyracast.plants.history import PendingCallsReader
 from pyracast.plants.incident_forecasts import (
-    IncidentEvidence,
     has_incident_revisions,
-    overlay_records,
 )
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import (
@@ -360,21 +359,9 @@ def production_comparison(
             has_incidents_out=has_incidents,
             versions_out=versions,
         )
-        overlays_by_day: dict[date, tuple[IncidentEvidence, ...]] = {}
+        overlays: dict[date, Overlays] = {}
         if production.days and has_incidents and has_incidents[0]:
-            range_start, _ = local_day_bounds(production.days[0].date, zone_name)
-            _, range_end = local_day_bounds(production.days[-1].date, zone_name)
-            all_overlays = overlay_records(plant.pk, range_start, range_end, now)
-            if all_overlays:
-                for prod_day in production.days:
-                    d_start, d_end = local_day_bounds(prod_day.date, zone_name)
-                    day_overlays = tuple(
-                        row
-                        for row in all_overlays
-                        if row.starts_at < d_end and (row.ends_at is None or row.ends_at > d_start)
-                    )
-                    if day_overlays:
-                        overlays_by_day[prod_day.date] = day_overlays
+            overlays = overlays_by_day(plant, all_dates, now, production_by_day)
 
     selected_options: dict[date, ForecastOption] = {}
     selected_resolutions: dict[date, int] = {}
@@ -389,7 +376,7 @@ def production_comparison(
             raw_pool, day="past", forecast_id=None, at=forecast_time, zone=zone
         )
         pools_by_day[day] = pool
-        excluded_spans = tuple((row.starts_at, row.ends_at) for row in overlays_by_day.get(day, ()))
+        excluded_spans = tuple((row.starts_at, row.ends_at) for row in overlays.get(day, ()))
         sel_res = day_selection_resolution(
             requested, prod_day, pool, quarter_intervals, plan_day=plan_day
         )
@@ -428,7 +415,7 @@ def production_comparison(
     issues = comparison_issues_by_id(
         plant.pk,
         {opt.forecast_id for opt in selected_options.values()},
-        with_overlay_fields=bool(overlays_by_day),
+        with_overlay_fields=bool(overlays),
     )
     figures: dict[date, Figure] = {
         day: comparison_figure(
@@ -438,7 +425,7 @@ def production_comparison(
             version=versions.get(opt.version_id) if opt.version_id is not None else None,
             plant=plant,
             now=now,
-            overlays=overlays_by_day.get(day, ()),
+            overlays=overlays.get(day, ()),
         )
         for day, opt in selected_options.items()
     }
@@ -451,7 +438,7 @@ def production_comparison(
             picked_option=selected_options.get(prod_day.date),
             all_opts=available.get(prod_day.date, ()),
             pool=pools_by_day[prod_day.date],
-            day_overlays=overlays_by_day.get(prod_day.date, ()),
+            day_overlays=overlays.get(prod_day.date, ()),
             plan_day=prod_day.date in plan_days,
             linked_day=prod_day.date in linked_days,
             compatible_plan_hours=plan_hours_by_day.get(prod_day.date),
@@ -508,7 +495,7 @@ def production_comparison(
                         picked_option=selected_options.get(row.date),
                         all_opts=available.get(row.date, ()),
                         pool=pools_by_day[row.date],
-                        day_overlays=overlays_by_day.get(row.date, ()),
+                        day_overlays=overlays.get(row.date, ()),
                         plan_day=row.date in plan_days,
                         linked_day=row.date in linked_days,
                         compatible_plan_hours=plan_hours_by_day.get(row.date),
@@ -745,7 +732,7 @@ def _build_compared_day(
     picked_option: ForecastOption | None,
     all_opts: tuple[ForecastOption, ...],
     pool: tuple[ForecastOption, ...],
-    day_overlays: tuple[IncidentEvidence, ...],
+    day_overlays: Overlays,
     plan_day: bool,
     linked_day: bool,
     compatible_plan_hours: Mapping[IntervalKey, Decimal] | None,
@@ -947,7 +934,7 @@ def _uncompared_reason(
     *,
     daylight_keys: Sequence[IntervalKey],
     actual_map: Mapping[IntervalKey, tuple[Decimal | None, bool, bool]],
-    day_overlays: tuple[IncidentEvidence, ...],
+    day_overlays: Overlays,
     waiting: set[date],
     plan_day: bool,
     is_late_request: bool,

@@ -13,7 +13,7 @@ from pyracast.plants.models import (
 )
 from pyracast.update_clock import morning_of
 
-from .as_issued_reads import HOUR, _scored_hours, counted_figure, span_truth
+from .as_issued_reads import _scored_hours, counted_figure, span_truth
 from .intraday_scores import IntradayAccuracyReport, ShadowPairEvidence, score_intraday_pairs
 
 
@@ -102,11 +102,7 @@ def intraday_accuracy_report(
                     shadow.inputs.get("meter_sha256") != baseline.inputs.get("meter_sha256")
                 ),
                 scored_hours=hours,
-                outage_hours=frozenset(
-                    hour
-                    for hour in hours
-                    if any(outage.overlaps(hour, hour + HOUR) for outage in truth.outages)
-                ),
+                outage_hours=truth.outage_hours(hours),
                 morning_forecast=counted_figure(baseline, context="intraday_accuracy"),
                 shadow_forecast=counted_figure(shadow, context="intraday_accuracy"),
                 provisional=truth.meters.provisional,

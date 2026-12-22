@@ -34,6 +34,8 @@ from pyracast.plants.api import ScopedView
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
 from pyracast.plants.serializers import AwareDateTime
 
+MOST_FURTHER_PERIODS = 5
+
 
 class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
     changed_days = serializers.IntegerField()
@@ -58,7 +60,7 @@ def _impact_checker(
 
 class IncidentInput(InputSerializer):
     kind = serializers.ChoiceField(choices=IncidentKind.choices)
-    title = serializers.CharField(max_length=200)
+    title = serializers.CharField(max_length=200, allow_blank=True)
     notes = serializers.CharField(max_length=2000, allow_blank=True, default="")
     starts_at = AwareDateTime()
     ends_at = AwareDateTime(allow_null=True, default=None)
@@ -77,7 +79,13 @@ class IncidentInput(InputSerializer):
         return sorted(set(value))
 
 
+class PeriodInput(InputSerializer):
+    starts_at = AwareDateTime()
+    ends_at = AwareDateTime()
+
+
 class IncidentCreate(IncidentInput):
+    further_periods = PeriodInput(many=True, max_length=MOST_FURTHER_PERIODS, default=list)
     idempotency_key = serializers.UUIDField(required=False)
     confirm_large_update = serializers.BooleanField(default=False)
 
@@ -133,9 +141,13 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
 
     @extend_schema_field(serializers.ChoiceField(choices=IncidentStatus.choices))
     def get_status(self, obj: PlantIncident) -> str:
+        now = timezone.now()
         if obj.cancelled_at:
             return IncidentStatus.CANCELLED
-        return IncidentStatus.RESOLVED if obj.ends_at else IncidentStatus.ACTIVE
+        if obj.starts_at > now:
+            return IncidentStatus.PLANNED
+        ended = obj.ends_at is not None and obj.ends_at <= now
+        return IncidentStatus.RESOLVED if ended else IncidentStatus.ACTIVE
 
     class Meta:
         model = PlantIncident
@@ -147,6 +159,7 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
             "notes",
             "starts_at",
             "ends_at",
+            "planned",
             "expected_return_on",
             "effect",
             "stations_out",
@@ -301,9 +314,15 @@ class IncidentsView(ScopedView[PlantIncident]):
         data.is_valid(raise_exception=True)
         values = data.validated_data.copy()
         confirm = values.pop("confirm_large_update")
+        first = {"starts_at": values.pop("starts_at"), "ends_at": values.pop("ends_at")}
+        periods = [
+            (period["starts_at"], period["ends_at"])
+            for period in (first, *values.pop("further_periods"))
+        ]
         receipts: list[dict[str, object] | None] = []
-        row = operations.create_incident(
+        row, *_further = operations.create_incidents(
             *scope,
+            periods=periods,
             check_impact=_impact_checker(confirm_large_update=confirm, holder=receipts),
             **values,
         )

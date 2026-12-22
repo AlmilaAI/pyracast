@@ -1,15 +1,16 @@
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
-from pyracast.incidents.evidence import IncidentEvidence, select_incidents
+from pyracast.incidents.evidence import select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.official_schedules import official_schedule_hours
 from pyracast.plants.comparison_figure import issued_hourly_forecast
 from pyracast.plants.issued_forecasts import day_ahead_issues
 from pyracast.plants.measurements import MeterHoursBySource, meter_hours_by_source
+from pyracast.plants.meter_outages import MeterOutages, meter_outages
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.regions.models import Region
@@ -34,7 +35,18 @@ class SpanTruth:
     location: PlantConfiguration | Region
     meters: MeterHoursBySource
     plans: Mapping[date, Mapping[datetime, float]]
-    outages: Sequence[IncidentEvidence]
+    outages: MeterOutages
+
+    def outage_hours(self, hours: Iterable[datetime]) -> frozenset[datetime]:
+        return frozenset(
+            hour
+            for hour in hours
+            if self.outages.cover(
+                hour,
+                hour + HOUR,
+                self.meters.settlement.get(hour, self.meters.provisional.get(hour, 0.0)),
+            )
+        )
 
 
 def span_truth(plant: Plant, first: date, last: date, now: datetime) -> SpanTruth:
@@ -45,7 +57,7 @@ def span_truth(plant: Plant, first: date, last: date, now: datetime) -> SpanTrut
         location=configuration or plant.region,
         meters=meter_hours_by_source(plant, start, end, now),
         plans=_matching_plans(plant, configuration, start, end, now),
-        outages=select_incidents(plant.pk, start, end, now),
+        outages=meter_outages(plant.pk, select_incidents(plant.pk, start, end, now), now),
     )
 
 
@@ -96,11 +108,7 @@ def day_evidence(
         day=day,
         issue=issue,
         scored_hours=hours,
-        outage_hours=frozenset(
-            hour
-            for hour in hours
-            if any(outage.overlaps(hour, hour + HOUR) for outage in truth.outages)
-        ),
+        outage_hours=truth.outage_hours(hours),
         forecast=forecast,
         provisional=truth.meters.provisional,
         settlement=truth.meters.settlement,

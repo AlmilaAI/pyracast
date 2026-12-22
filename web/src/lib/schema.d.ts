@@ -2176,6 +2176,7 @@ export interface components {
             stations_out?: number[];
             /** Format: double */
             available_dc_mw?: number | null;
+            further_periods?: components["schemas"]["PeriodInput"][];
             /** Format: uuid */
             idempotency_key?: string;
             /** @default false */
@@ -2200,12 +2201,21 @@ export interface components {
         /**
          * @description * `inverter` - Inverter
          *     * `panels` - Panels
+         *     * `maintenance` - Maintenance
          *     * `grid` - Grid
+         *     * `price` - Price
          *     * `other` - Other
          *     * `multiple` - Multiple
          * @enum {string}
          */
-        IncidentKindEnum: "inverter" | "panels" | "grid" | "other" | "multiple";
+        IncidentKindEnum:
+            | "inverter"
+            | "panels"
+            | "maintenance"
+            | "grid"
+            | "price"
+            | "other"
+            | "multiple";
         IncidentListOutput: {
             readonly id: number;
             readonly revision: number;
@@ -2216,6 +2226,7 @@ export interface components {
             readonly starts_at: string;
             /** Format: date-time */
             readonly ends_at: string | null;
+            readonly planned: boolean;
             /** Format: date */
             readonly expected_return_on: string | null;
             readonly effect: components["schemas"]["OutageEffectEnum"];
@@ -2250,6 +2261,7 @@ export interface components {
             readonly starts_at: string;
             /** Format: date-time */
             readonly ends_at: string | null;
+            readonly planned: boolean;
             /** Format: date */
             readonly expected_return_on: string | null;
             readonly effect: components["schemas"]["OutageEffectEnum"];
@@ -2290,12 +2302,13 @@ export interface components {
             confirm_large_update?: boolean;
         };
         /**
-         * @description * `active` - Active
+         * @description * `planned` - Planned
+         *     * `active` - Active
          *     * `resolved` - Resolved
          *     * `cancelled` - Cancelled
          * @enum {string}
          */
-        IncidentStatusEnum: "active" | "resolved" | "cancelled";
+        IncidentStatusEnum: "planned" | "active" | "resolved" | "cancelled";
         IncidentUpdate: {
             kind: components["schemas"]["IncidentKindEnum"];
             title: string;
@@ -2792,10 +2805,11 @@ export interface components {
         };
         /**
          * @description * `estimated` - estimated
+         *     * `planned` - planned
          *     * `unknown_impact` - unknown_impact
          * @enum {string}
          */
-        OutageScenarioStatusEnum: "estimated" | "unknown_impact";
+        OutageScenarioStatusEnum: "estimated" | "planned" | "unknown_impact";
         PaginatedChangeRequestSummaryOutputList: {
             /** @example 123 */
             count: number;
@@ -3024,6 +3038,12 @@ export interface components {
                 | null;
             display_units: components["schemas"]["DisplayUnitsOutput"];
             days: components["schemas"]["PerformanceDay"][];
+        };
+        PeriodInput: {
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
         };
         /**
          * @description * `none` - none

@@ -220,6 +220,7 @@ def _scenario_envelope(
     evidence_changed: bool,
 ) -> dict[str, object]:
     unknown = any(impact_unknown(row) for row in incidents)
+    planned = all(row.starts_at > known_at for row in incidents)
     provenance = normal.get("provenance")
     result["provenance"] = {
         **(provenance if isinstance(provenance, dict) else {}),
@@ -237,7 +238,7 @@ def _scenario_envelope(
     )
     return {
         "evaluated_at": known_at.isoformat(),
-        "status": "unknown_impact" if unknown else "estimated",
+        "status": "unknown_impact" if unknown else "planned" if planned else "estimated",
         "incident_revision_ids": [row.revision_id for row in incidents],
         "incidents": [{**asdict(row), "id": row.incident_id} for row in incidents],
         "result": result,
@@ -259,12 +260,11 @@ def scenario_records(
     plant_id: int, start: datetime, end: datetime, known_at: datetime
 ) -> tuple[IncidentEvidence, ...]:
     """The stops and records of unknown effect known at `known_at` that make a scenario for
-    [start, end): none unless the day is over or one of them is ongoing then. A partial outage
-    makes none: the issued forecast already carries it."""
+    [start, end): none unless the day is over or one of them is ongoing or still to come then. A
+    partial outage makes none: the issued forecast already carries it."""
     incidents = overlay_records(plant_id, start, end, known_at)
     needed = known_at >= end or any(
-        row.starts_at <= known_at and (row.ends_at is None or row.ends_at > known_at)
-        for row in incidents
+        row.ends_at is None or row.ends_at > known_at for row in incidents
     )
     return incidents if needed else ()
 

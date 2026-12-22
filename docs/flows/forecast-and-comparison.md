@@ -51,7 +51,8 @@ Customers read issued forecasts in Forecast and score them against measured prod
   accepts only `start_date`, `end_date` and `forecast_time`.
 - Intervals overlapping a full stop or unknown-effect outage stay visible (`outage=true`, `scored=false`,
   empty differences) and leave scored sums on live and retrospective ranges; partial unknown-effect days with
-  scored intervals compare normally, while full-day stops report `full_outage`. Default range picks the latest
+  scored intervals compare normally, while full-day stops report `full_outage`. A
+  [planned outage](outage-management.md) counts only where the plant then stood still. Default range picks the latest
   of the last 7 days with `compared_intervals > 0` (even with missing hours), else yesterday; a multi-day
   range where every day has zero comparisons and the same reason collapses to the range line and one notice.
 - With an official KGÜP link (`src/pyracast/metering/official_schedules.py`) and matching basis and plant

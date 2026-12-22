@@ -279,6 +279,7 @@ const outage: Schemas["IncidentOutput"] = {
     notes: "line one\nline two",
     starts_at: "2026-11-11T08:00:00Z",
     ends_at: null,
+    planned: false,
     expected_return_on: null,
     effect: "stations_out",
     stations_out: [10, 12],

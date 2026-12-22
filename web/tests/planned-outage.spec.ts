@@ -1,0 +1,201 @@
+import { expect, test, type Page } from "./support/test";
+import { accessibilityViolations } from "./support/accessibility";
+import {
+    publishedForecast,
+    routeHourlyForecast,
+} from "./support/forecast-series";
+import {
+    activeOutage,
+    answers,
+    now,
+    openPlant,
+    serveOutageProposals,
+    serveOutageWrites,
+    signIn,
+} from "./support/plant-screens";
+
+test.use({ timezoneId: "America/New_York" });
+
+const plannedOutage = {
+    ...activeOutage,
+    kind: "maintenance",
+    title: "",
+    status: "planned",
+    planned: true,
+    starts_at: "2026-11-11T07:00:00Z",
+    ends_at: "2026-11-11T11:00:00Z",
+} as const;
+
+test.beforeEach(({ page }) => page.clock.setFixedTime(now));
+
+async function planOutage(page: Page) {
+    await page
+        .getByRole("button", { name: "Plan an outage", exact: true })
+        .click();
+}
+
+const times = (page: Page, name: "Start" | "End") =>
+    page.getByLabel(name, { exact: true });
+
+test("an administrator plans two intervals of tomorrow and sees them in plant time", async ({
+    page,
+}) => {
+    await signIn(page);
+    const server = await serveOutageWrites(page, answers());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openPlant(page, "Outages");
+    await planOutage(page);
+    await expect(page.getByLabel("Title")).toHaveCount(0);
+    await expect(times(page, "Start")).toHaveAttribute(
+        "min",
+        "2026-11-10T15:00",
+    );
+    await expect(times(page, "End")).toHaveAttribute("max", "2026-11-25T00:00");
+    await page.getByLabel("Reason").selectOption({ label: "Low price" });
+    await times(page, "Start").fill("2026-11-11T10:00");
+    await expect(times(page, "End")).toHaveValue("2026-11-11T11:00");
+    const another = page.getByRole("button", { name: "Add another time" });
+    await another.click();
+    await expect(times(page, "Start").nth(1)).toHaveValue("2026-11-11T12:00");
+    await times(page, "End").nth(1).fill("2026-11-11T15:00");
+    await another.click();
+    await page.getByRole("button", { name: "Remove" }).last().click();
+    expect(await accessibilityViolations(page)).toEqual([]);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+
+    await expect(
+        page.getByRole("heading", { name: "Low price", exact: true }),
+    ).toHaveCount(2);
+    await expect(page.getByText("Planned", { exact: true })).toHaveCount(2);
+    await expect(
+        page.getByText("Planned full outage", { exact: true }),
+    ).toHaveCount(2);
+    expect(server.writes).toHaveLength(1);
+    expect(server.writes[0]!.body).toMatchObject({
+        kind: "price",
+        title: "",
+        effect: "plant_stopped",
+        starts_at: "2026-11-11T07:00:00.000Z",
+        ends_at: "2026-11-11T08:00:00.000Z",
+        further_periods: [
+            {
+                starts_at: "2026-11-11T09:00:00.000Z",
+                ends_at: "2026-11-11T12:00:00.000Z",
+            },
+        ],
+    });
+});
+
+test("a planned outage is changed and cancelled in one step each", async ({
+    page,
+}) => {
+    await signIn(page);
+    const server = await serveOutageWrites(page, answers(), [plannedOutage]);
+    await openPlant(page, "Outages");
+    await expect(page.getByRole("button", { name: "End outage" })).toHaveCount(
+        0,
+    );
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await expect(
+        page.getByRole("button", { name: "Add another time" }),
+    ).toHaveCount(0);
+    await times(page, "End").fill("2026-11-11T09:00");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page
+            .getByRole("alert")
+            .filter({ hasText: "Choose an end after the start." }),
+    ).toBeVisible();
+    await times(page, "End").fill("2026-11-11T16:00");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => server.outages()[0]!.revision).toBe(2);
+    expect(server.outages()[0]).toMatchObject({
+        status: "planned",
+        starts_at: "2026-11-11T07:00:00.000Z",
+        ends_at: "2026-11-11T13:00:00.000Z",
+    });
+
+    await page.getByText("Cancel planned outage", { exact: true }).click();
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await page
+        .getByRole("button", { name: "Cancel planned outage", exact: true })
+        .click();
+    await expect(page.getByText("1 cancelled", { exact: true })).toBeVisible();
+    expect(server.writes.at(-1)!.body).toMatchObject({ expected_revision: 2 });
+});
+
+test("a planned outage that has begun is ended like any other", async ({
+    page,
+}) => {
+    await signIn(page);
+    await serveOutageWrites(page, answers(), [
+        {
+            ...plannedOutage,
+            status: "active",
+            starts_at: "2026-11-10T10:00:00Z",
+        },
+    ]);
+    await openPlant(page, "Outages");
+    await expect(page.getByText("Ongoing", { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "End outage", exact: true }),
+    ).toBeVisible();
+});
+
+test("a viewer proposes one planned interval", async ({ page }) => {
+    await signIn(page, { role: "viewer" });
+    const proposals = await serveOutageProposals(page, answers());
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Propose a planned outage", exact: true })
+        .click();
+    await times(page, "Start").fill("2026-11-11T10:00");
+    await expect(
+        page.getByRole("button", { name: "Add another time" }),
+    ).toHaveCount(0);
+    await page
+        .getByRole("button", { name: "Send for approval", exact: true })
+        .click();
+    await expect.poll(() => proposals.requests.length).toBe(1);
+    expect(proposals.requests[0]).toMatchObject({
+        action: "create",
+        values: {
+            kind: "maintenance",
+            effect: "plant_stopped",
+            starts_at: "2026-11-11T07:00:00.000Z",
+            ends_at: "2026-11-11T08:00:00.000Z",
+        },
+    });
+    expect(proposals.direct).toEqual([]);
+});
+
+for (const [language, without, included] of [
+    ["en", "Without full outage", "With planned full outage"],
+    ["tr", "Tam kesinti olmadan", "Planlı tam kesinti dahil"],
+] as const) {
+    test(`the forecast names a planned outage beside the day without it (${language})`, async ({
+        page,
+    }) => {
+        await signIn(page, { language });
+        await routeHourlyForecast(page, () => {
+            const forecast = publishedForecast(60);
+            return {
+                ...forecast,
+                outage_scenario: {
+                    evaluated_at: now.toISOString(),
+                    status: "planned",
+                    incident_revision_ids: [1],
+                    incidents: [],
+                    result: forecast.result,
+                },
+            };
+        });
+        await openPlant(page);
+        for (const name of [without, included])
+            await expect(
+                page.locator(".stat").getByText(name, { exact: true }),
+            ).toBeVisible();
+    });
+}

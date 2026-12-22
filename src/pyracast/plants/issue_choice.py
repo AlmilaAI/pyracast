@@ -27,7 +27,8 @@ from pyracast.forecasts.selection import (
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import actual_interval_decimal, common_interval_minutes
-from pyracast.plants.incident_forecasts import has_incident_revisions, overlay_records
+from pyracast.plants.day_overlays import overlays_by_day
+from pyracast.plants.incident_forecasts import has_incident_revisions
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issued_forecasts import (
     _forward_eligible_issues,
@@ -350,19 +351,10 @@ def _select_past_and_live_days(
 
     outage_spans_by_day: dict[date, tuple[tuple[datetime, datetime | None], ...]] = {}
     if scoring_days and has_incidents and has_incidents[0]:
-        range_start, _ = local_day_bounds(min(scoring_days), zone_name)
-        _, range_end = local_day_bounds(max(scoring_days), zone_name)
-        overlays = overlay_records(plant.pk, range_start, range_end, now)
-        if overlays:
-            for target in scoring_days:
-                d_start, d_end = local_day_bounds(target, zone_name)
-                day_spans = tuple(
-                    (row.starts_at, row.ends_at)
-                    for row in overlays
-                    if row.starts_at < d_end and (row.ends_at is None or row.ends_at > d_start)
-                )
-                if day_spans:
-                    outage_spans_by_day[target] = day_spans
+        outage_spans_by_day = {
+            day: tuple((row.starts_at, row.ends_at) for row in rows)
+            for day, rows in overlays_by_day(plant, scoring_days, now, prod_by_day).items()
+        }
 
     plan_hours_by_day: dict[date, dict[IntervalKey, Decimal]] = {}
     linked_scoring = [day for day in scoring_days if day in linked_days]

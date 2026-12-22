@@ -335,7 +335,7 @@ def production_history(
         raise ValidationError({"resolution_minutes": [UNEXPECTED]})
     revert_index = (
         RevertPreviewIndex(
-            configuration.code_run, selected.eligible_manual, providers, selected.incidents
+            configuration.code_run, selected.eligible_manual, providers, selected.outages
         )
         if configuration is not None
         else None

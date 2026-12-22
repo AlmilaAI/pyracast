@@ -235,7 +235,7 @@ function forecastValues(
             ],
             ["power_mw", (row) => powerCell(row.mean_power_mw)],
         ];
-    const outage = scenario === "estimated" ? "full_outage" : "outage";
+    const outage = scenario === "unknown_impact" ? "outage" : "full_outage";
     return [
         [
             `without_${outage}_mwh`,

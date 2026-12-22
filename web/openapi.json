@@ -9977,6 +9977,12 @@
                         "minimum": 0,
                         "nullable": true
                     },
+                    "further_periods": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PeriodInput"
+                        }
+                    },
                     "idempotency_key": {
                         "type": "string",
                         "format": "uuid"
@@ -10039,9 +10045,17 @@
                 "required": ["effect", "kind", "starts_at", "title"]
             },
             "IncidentKindEnum": {
-                "enum": ["inverter", "panels", "grid", "other", "multiple"],
+                "enum": [
+                    "inverter",
+                    "panels",
+                    "maintenance",
+                    "grid",
+                    "price",
+                    "other",
+                    "multiple"
+                ],
                 "type": "string",
-                "description": "* `inverter` - Inverter\n* `panels` - Panels\n* `grid` - Grid\n* `other` - Other\n* `multiple` - Multiple"
+                "description": "* `inverter` - Inverter\n* `panels` - Panels\n* `maintenance` - Maintenance\n* `grid` - Grid\n* `price` - Price\n* `other` - Other\n* `multiple` - Multiple"
             },
             "IncidentListOutput": {
                 "type": "object",
@@ -10080,6 +10094,10 @@
                         "format": "date-time",
                         "readOnly": true,
                         "nullable": true
+                    },
+                    "planned": {
+                        "type": "boolean",
+                        "readOnly": true
                     },
                     "expected_return_on": {
                         "type": "string",
@@ -10180,6 +10198,7 @@
                     "open_loss_question",
                     "pending_request_id",
                     "pending_return_request_id",
+                    "planned",
                     "revision",
                     "starts_at",
                     "stations_out",
@@ -10225,6 +10244,10 @@
                         "format": "date-time",
                         "readOnly": true,
                         "nullable": true
+                    },
+                    "planned": {
+                        "type": "boolean",
+                        "readOnly": true
                     },
                     "expected_return_on": {
                         "type": "string",
@@ -10295,6 +10318,7 @@
                     "id",
                     "kind",
                     "notes",
+                    "planned",
                     "revision",
                     "starts_at",
                     "stations_out",
@@ -10380,9 +10404,9 @@
                 "required": ["action", "idempotency_key"]
             },
             "IncidentStatusEnum": {
-                "enum": ["active", "resolved", "cancelled"],
+                "enum": ["planned", "active", "resolved", "cancelled"],
                 "type": "string",
-                "description": "* `active` - Active\n* `resolved` - Resolved\n* `cancelled` - Cancelled"
+                "description": "* `planned` - Planned\n* `active` - Active\n* `resolved` - Resolved\n* `cancelled` - Cancelled"
             },
             "IncidentUpdate": {
                 "type": "object",
@@ -11495,9 +11519,9 @@
                 ]
             },
             "OutageScenarioStatusEnum": {
-                "enum": ["estimated", "unknown_impact"],
+                "enum": ["estimated", "planned", "unknown_impact"],
                 "type": "string",
-                "description": "* `estimated` - estimated\n* `unknown_impact` - unknown_impact"
+                "description": "* `estimated` - estimated\n* `planned` - planned\n* `unknown_impact` - unknown_impact"
             },
             "PaginatedChangeRequestSummaryOutputList": {
                 "type": "object",
@@ -11985,6 +12009,20 @@
                     "timezone",
                     "workspace_name"
                 ]
+            },
+            "PeriodInput": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                },
+                "required": ["ends_at", "starts_at"]
             },
             "PlanComparisonStateEnum": {
                 "enum": ["none", "paired", "missing", "late"],

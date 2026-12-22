@@ -417,7 +417,9 @@
             "panels": "Panels",
             "grid": "Grid",
             "other": "Other",
-            "multiple": "Several faults"
+            "multiple": "Several faults",
+            "maintenance": "Maintenance",
+            "price": "Low price"
         },
         "ObservationQuality": {
             "valid": "Normal",
@@ -485,7 +487,8 @@
         "IncidentStatus": {
             "active": "Ongoing",
             "resolved": "Ended",
-            "cancelled": "Entered in error"
+            "cancelled": "Cancelled",
+            "planned": "Planned"
         },
         "OutageEffect": {
             "plant_stopped": "Full outage",

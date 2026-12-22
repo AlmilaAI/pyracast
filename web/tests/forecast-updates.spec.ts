@@ -1035,6 +1035,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             notes: "",
             starts_at: "2026-09-15T21:00:00Z",
             ends_at: null,
+            planned: false,
             expected_return_on: null,
             effect: "reduced_capacity",
             stations_out: [],

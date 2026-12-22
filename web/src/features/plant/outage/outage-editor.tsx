@@ -41,6 +41,7 @@ import {
     LargeUpdateConfirmNotice,
     type LargeUpdateConfirmation,
 } from "@/ui/forecast-update-feedback";
+import { PlanFields, plannedValues } from "./plan-fields";
 import { ProposalReason } from "./proposal-reason";
 import { isPartial, type Effect } from "@/lib/outages";
 import {
@@ -62,7 +63,9 @@ export type Ceilings = {
 const INCIDENT_KINDS = [
     "inverter",
     "panels",
+    "maintenance",
     "grid",
+    "price",
     "other",
     "multiple",
 ] as const satisfies readonly components["schemas"]["IncidentKindEnum"][];
@@ -175,6 +178,7 @@ export function plantInstant(
     name: OutageTimeName,
     timezone: string,
     t: Translate,
+    { ahead = false }: { ahead?: boolean } = {},
 ): string | null {
     const value = formText(data, name);
     if (!value) return null;
@@ -184,7 +188,7 @@ export function plantInstant(
             ? original
             : fromPlantInput(value, timezone);
     if (!instant) throw new DisplayError(t("nonexistentTime"));
-    if (Date.parse(instant) > Date.now())
+    if (!ahead && Date.parse(instant) > Date.now())
         throw new DisplayError(t("invalidTime"));
     return instant;
 }
@@ -229,12 +233,13 @@ export function outageValues(
     const effect = EFFECTS.find((value) => value === data.get("effect"));
     if (!effect) throw new DisplayError(t("chooseAValidOutageType"));
     const partial = isPartial(effect);
+    const planning = { ahead: effect === "plant_stopped" };
     const starts = partial
         ? plantMidnight(data, "starts_at", timezone, t)
-        : plantInstant(data, "starts_at", timezone, t);
+        : plantInstant(data, "starts_at", timezone, t, planning);
     const ends = partial
         ? plantMidnight(data, "ends_at", timezone, t)
-        : plantInstant(data, "ends_at", timezone, t);
+        : plantInstant(data, "ends_at", timezone, t, planning);
     if (!starts)
         throw new DisplayError(
             t(partial ? "chooseFirstDay" : "enterTheOutageStart"),
@@ -416,7 +421,7 @@ export function OutageFields({
                     label={t("incidentTitle")}
                     name="title"
                     defaultValue={outage?.title ?? candidate?.title}
-                    required
+                    required={outage?.title !== ""}
                 />
             </div>
             <Select
@@ -557,6 +562,7 @@ export function OutageFields({
 
 export function OutageEditor({
     outage,
+    planning,
     stale,
     timezone,
     ceilings,
@@ -572,6 +578,7 @@ export function OutageEditor({
     onClose,
 }: {
     outage?: Outage;
+    planning: boolean;
     stale: Stale | null;
     timezone: string;
     ceilings?: Ceilings;
@@ -606,18 +613,25 @@ export function OutageEditor({
     const section = useRef<HTMLElement>(null);
     const closeButton = useRef<HTMLButtonElement>(null);
     useHeldFocus(hold, section, closeButton);
-    const heading = outage ? t("editOutage") : t("reportOutage");
+    const heading = planning
+        ? t(outage ? "editPlan" : "planOutage")
+        : t(outage ? "editOutage" : "reportOutage");
     const submitLabel = direct
         ? outage
             ? t("saveOutageChanges")
             : t("saveOutage")
         : proposals("send");
     const changeOf = (data: FormData): OutageChange => {
-        const values = outageValues(data, timezone, t, inputUnits.scale);
+        const { values, further } = planning
+            ? plannedValues(data, timezone, t, outage)
+            : {
+                  values: outageValues(data, timezone, t, inputUnits.scale),
+                  further: [],
+              };
         const reason = formText(data, "reason");
         return outage
             ? { action: "update", outage, values, reason }
-            : { action: "create", values, reason };
+            : { action: "create", values, further, reason };
     };
     const closeAction = (
         <button
@@ -704,22 +718,30 @@ export function OutageEditor({
                     return onSubmit(changeOf(data));
                 }}
             >
-                <OutageFields
-                    outage={outage}
-                    timezone={timezone}
-                    ceilings={ceilings}
-                    inputUnits={inputUnits}
-                    dotIssue={dotIssue}
-                    onPanelsChange={() => {
-                        setConfirmedDecimal(null);
-                        setDotIssue(null);
-                        onFormEdit?.();
-                    }}
-                    onConfirmDecimal={(typed) => {
-                        setConfirmedDecimal(typed);
-                        setDotIssue(null);
-                    }}
-                />
+                {planning ? (
+                    <PlanFields
+                        outage={outage}
+                        timezone={timezone}
+                        several={direct && !outage}
+                    />
+                ) : (
+                    <OutageFields
+                        outage={outage}
+                        timezone={timezone}
+                        ceilings={ceilings}
+                        inputUnits={inputUnits}
+                        dotIssue={dotIssue}
+                        onPanelsChange={() => {
+                            setConfirmedDecimal(null);
+                            setDotIssue(null);
+                            onFormEdit?.();
+                        }}
+                        onConfirmDecimal={(typed) => {
+                            setConfirmedDecimal(typed);
+                            setDotIssue(null);
+                        }}
+                    />
+                )}
                 {!direct && <ProposalReason />}
             </ActionForm>
             {!controls.editable && (

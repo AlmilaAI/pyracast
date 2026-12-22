@@ -990,6 +990,9 @@ msgstr "Alıcılardaki her adres için rolü bir kez seçin."
 msgid "Choose a saved day with a current verified mapping."
 msgstr "Geçerli ve doğrulanmış bir eşlemeye sahip arşivlenmiş bir gün seçin."
 
+msgid "Choose a time within the next 14 days."
+msgstr "Önümüzdeki 14 gün içinde bir zaman seçin."
+
 msgid "Choose a unit from the EPİAŞ catalog"
 msgstr "EPİAŞ kataloğundan bir birim seçin"
 
@@ -998,6 +1001,9 @@ msgstr "Geçerli bir katalog tarihi seçin."
 
 msgid "Choose a valid effective date range."
 msgstr "Geçerli bir tarih aralığı seçin."
+
+msgid "Choose a whole hour."
+msgstr "Tam saat seçin."
 
 msgid ""
 "Choose an outage period that overlaps the potential outage's observed "
@@ -1744,6 +1750,9 @@ msgstr "Müşterinin okuyacağı gerekçeyi yazın."
 
 msgid "Enter when the outage ended."
 msgstr "Kesintinin bittiği zamanı girin."
+
+msgid "Enter when the outage will end."
+msgstr "Kesintinin biteceği zamanı girin."
 
 msgid "Enter zero or a positive number."
 msgstr "Sıfır veya pozitif bir sayı girin."

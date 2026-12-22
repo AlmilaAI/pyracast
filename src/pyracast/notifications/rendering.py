@@ -106,10 +106,12 @@ def _amount(value: float, units: DisplayUnits, space: str) -> str:
 
 def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
     if shown.outage == "included":
-        return [
-            _("Includes the recorded full outage. Without it: %(energy)s.")
-            % {"energy": _amount(shown.without_outage or 0, units, space)}
-        ]
+        note = (
+            _("Includes the planned full outage. Without it: %(energy)s.")
+            if shown.outage_planned
+            else _("Includes the recorded full outage. Without it: %(energy)s.")
+        )
+        return [note % {"energy": _amount(shown.without_outage or 0, units, space)}]
     if shown.outage in ("excluded", "unknown"):
         return [_("The recorded outage is not included in this figure.")]
     return []

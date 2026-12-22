@@ -40,6 +40,7 @@ from pyracast.plants.measurements import (
     select_plant_meter,
     select_production_measurements,
 )
+from pyracast.plants.meter_outages import NO_OUTAGES
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.observations import run_values
 from pyracast.plants.operations import revise_plant
@@ -2205,7 +2206,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                 )
             )
         assert len(run_values(obs_rows, 1)) == hours
-        index = RevertPreviewIndex(1, obs_rows, (), ())
+        index = RevertPreviewIndex(1, obs_rows, (), NO_OUTAGES)
         for row in obs_rows:
             if row.code_run == 1:
                 assert len(index.overlapping_after_revert(row.id, row.starts_at, row.ends_at)) == 1

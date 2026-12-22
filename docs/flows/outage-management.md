@@ -7,6 +7,12 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   capacity in service (stored in MWp; shown and entered in `dc_power`), or effect unknown. Periods are
   half-open; open outages have no end. Full and unknown-effect outages cannot overlap each other; partial
   ones cover whole plant days and may overlap anything.
+- A full outage may be planned: whole plant hours, up to 14 days ahead, one or several intervals, named by
+  its reason (maintenance, grid work, low price, other). Until its end it is an intention (`planned`):
+  forecasts and mails count it at once, and it may overlap a recorded outage. Once the hours pass, it holds
+  only where the meter shows at most 2 % of the AC capacity or no reading; hours that produced are scored
+  against the forecast without it, and the record stays worded as planned. It ends by itself; ending it
+  earlier turns it into a recorded outage. `create_incidents` records the intervals of one plan together.
 - Daily capacity in service scales the row's panels by distinct stations out, capped by the lowest panel
   total; every station out is refused. Capacity edits keep station records within one count and panel totals
   under the row's panels. Training per effect: [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the
