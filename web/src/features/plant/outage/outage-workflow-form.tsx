@@ -1,6 +1,7 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { ActionForm, type Submitted } from "@/ui/form";
 import {
     LargeUpdateConfirmNotice,
@@ -75,7 +76,7 @@ export function OutageWorkflowForm({
 }: OutageFormState & {
     stale: Stale | null;
     saveLabel: string;
-    // Selects the field that takes the focus once the large-update confirmation is dismissed.
+    // Selects the control of the form that takes the focus once the large-update confirmation is dismissed.
     dismissFocus: string;
     changeOf: (data: FormData) => OutageChange;
     onSubmit: (data: FormData) => Promise<Submitted>;
@@ -118,8 +119,9 @@ export function OutageWorkflowForm({
                     pending={!!controls.pending}
                     onConfirm={onConfirmLarge}
                     onEditDate={() => {
-                        onDismissConfirm();
+                        flushSync(onDismissConfirm);
                         container.current
+                            ?.querySelector("form")
                             ?.querySelector<HTMLElement>(dismissFocus)
                             ?.focus();
                     }}
