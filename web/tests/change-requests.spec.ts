@@ -745,9 +745,9 @@ test.describe("mobile admin review in UTC", () => {
                     ],
                     warnings: [
                         {
-                            code: "provider_hour_incomplete",
+                            code: "energy_exceeds_capacity",
                             starts_at: "2026-11-09T08:00:00+03:00",
-                            ends_at: "2026-11-09T09:00:00+03:00",
+                            ends_at: "2026-11-09T08:30:00+03:00",
                         },
                     ],
                 },
@@ -816,7 +816,9 @@ test.describe("mobile admin review in UTC", () => {
         ).toBeVisible();
         const detail = page.locator(".inbox-detail");
         await expect(
-            detail.getByText(/The rest of the hour will have no value/),
+            detail.getByText(
+                "This value is more than the plant can produce. Check the unit.",
+            ),
         ).toBeVisible();
         await detail.getByText("Meter readings", { exact: true }).click();
         await expect(detail.locator("details li")).toHaveText(
@@ -4751,7 +4753,29 @@ test.describe("quarter request review in UTC", () => {
             ],
         };
 
+        const wrongUnit = {
+            ...threeHours,
+            id: 204,
+            production_items: threeHours.production_items.map((row) =>
+                row.id === 311
+                    ? {
+                          ...row,
+                          warnings: [
+                              {
+                                  code: "energy_exceeds_capacity",
+                                  starts_at: row.starts_at,
+                                  ends_at: row.ends_at,
+                              },
+                          ],
+                      }
+                    : row,
+            ),
+        };
+
         const account = await mockApi(page);
+        await page.route("**/change-requests/204/", (route) =>
+            route.fulfill({ json: wrongUnit }),
+        );
         await page.route("**/change-requests/?*", (route) =>
             route.fulfill({ json: paged([oneHour, groupRemoval, threeHours]) }),
         );
@@ -4808,6 +4832,16 @@ test.describe("quarter request review in UTC", () => {
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(390);
 
+        // An hour with a value the plant cannot produce opens by itself.
+        await page.goto("/app/w/1/inbox/?request=204");
+        await expect(h08Toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(h09Toggle).toHaveAttribute("aria-expanded", "true");
+        await expect(
+            linked.getByText(/This value is more than the plant can produce/),
+        ).toHaveCount(1);
+        await h09Toggle.click();
+        await expect(h09Toggle).toHaveAttribute("aria-expanded", "false");
+
         // 4. Turkish grouped removal and hour total wording.
         account.current = accountWith({ language_preference: "tr" });
         await page.route("**/api/session/", (route) =>
@@ -4824,6 +4858,11 @@ test.describe("quarter request review in UTC", () => {
         );
         await page.goto("/app/w/1/inbox/?request=201");
         await expect(linkedTr).toContainText("Saat toplamı");
+        await page.goto("/app/w/1/inbox/?request=204");
+        await expect(linkedTr).toContainText(
+            "Bu değer santralin üretebileceğinden yüksek. Birimi kontrol edin.",
+        );
+        await page.goto("/app/w/1/inbox/?request=201");
         await expect(linkedTr).toContainText("182,000 → 186,700\u00a0kWh");
     });
 });

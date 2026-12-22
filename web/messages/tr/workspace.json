@@ -619,7 +619,7 @@
         "atDecision": "Karar anındaki değer",
         "currentChanged": "Gönderildikten sonra değişti.",
         "automaticIntervals": "Sayaç değerleri",
-        "providerHourIncomplete": "Bu düzeltme, {start} – {end} aralığının yalnızca bir kısmını kapsıyor. Saatin kalanında değer olmayacak.",
+        "energyExceedsCapacity": "Bu değer santralin üretebileceğinden yüksek. Birimi kontrol edin.",
         "pages": "Değişiklik talebi sayfaları",
         "page": "Sayfa {page}",
         "previous": "Önceki",

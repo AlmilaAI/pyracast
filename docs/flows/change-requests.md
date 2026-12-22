@@ -13,6 +13,8 @@ Members propose production values or outage changes; administrators decide (`src
   refused as `request_conflict`.
 - Approval runs the same operation as a direct edit, acting as the administrator; the request keeps its
   proposer ([production-values](production-values.md)).
+- The review marks a proposed value above the plant's capacity; approving it is the confirmation a direct
+  edit asks.
 - A repeated decision returns the first; an opposite one or a withdrawn request is refused. Rejection needs a
   reason. A decided request shows the context frozen at its decision.
 - Requests of a plant in the recycle bin are invisible and do not count.

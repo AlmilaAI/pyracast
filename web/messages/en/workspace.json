@@ -619,7 +619,7 @@
         "currentChanged": "Changed since it was sent.",
         "atDecision": "Value at decision",
         "automaticIntervals": "Meter readings",
-        "providerHourIncomplete": "This correction covers only part of {start} – {end}. The rest of the hour will have no value.",
+        "energyExceedsCapacity": "This value is more than the plant can produce. Check the unit.",
         "pages": "Change request pages",
         "page": "Page {page}",
         "previous": "Previous",

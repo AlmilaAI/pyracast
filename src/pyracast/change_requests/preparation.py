@@ -39,6 +39,7 @@ from pyracast.plants.production import slot_value
 from pyracast.plants.production_changes import (
     PreparedChange,
     ProductionChange,
+    capacity_warnings,
     effective_manual_after_changes,
     local_hour_span,
     lock_production_configuration,
@@ -227,7 +228,7 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
         for row in items
     ]
     manual_after = effective_manual_after_changes(target, start, end, now, prepared)
-    warnings: list[dict[str, Any]] = []
+    warnings = capacity_warnings(target, prepared)
     after_revert = (
         combine_with_incidents(target, start, end, now, manual_after, providers)
         if any(row.reverted for row in prepared)
