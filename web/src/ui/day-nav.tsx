@@ -18,6 +18,11 @@ export function DayNav({
     onSelect: (day: string) => void;
 }) {
     const t = useTranslations("ProductionHistory");
+    const step = (days: number) => {
+        const day = shiftDay(stepFrom, days);
+        if (first && day < first) return first;
+        return day > last ? last : day;
+    };
     return (
         <div className="archive-date-nav">
             <button
@@ -25,7 +30,7 @@ export function DayNav({
                 type="button"
                 aria-label={t("previous_day")}
                 disabled={disabled || (!!first && stepFrom <= first)}
-                onClick={() => onSelect(shiftDay(stepFrom, -1))}
+                onClick={() => onSelect(step(-1))}
             >
                 ←
             </button>
@@ -45,7 +50,7 @@ export function DayNav({
                 type="button"
                 aria-label={t("next_day")}
                 disabled={disabled || stepFrom >= last}
-                onClick={() => onSelect(shiftDay(stepFrom, 1))}
+                onClick={() => onSelect(step(1))}
             >
                 →
             </button>

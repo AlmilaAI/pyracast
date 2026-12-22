@@ -43,7 +43,7 @@ browserTest(
 );
 
 browserTest(
-    "the arrows step one day and stop at the first and last forecast day",
+    "the arrows step one day, stop at the first and last forecast day and lead back to them",
     async ({ page }) => {
         await page.clock.setFixedTime(new Date("2026-11-10T12:00:00Z"));
         await mockPublishedForecast(page, "en");
@@ -64,6 +64,12 @@ browserTest(
         await expect(next).toBeEnabled();
         await day.fill("2025-11-09");
         await expect(previous).toBeDisabled();
+        await next.click();
+        await expect(day).toHaveValue("2025-11-10");
+        await page.goto(`${plantPath}/forecast/?date=2026-11-13`);
+        await expect(next).toBeDisabled();
+        await previous.click();
+        await expect(day).toHaveValue("2026-11-12");
     },
 );
 

@@ -432,24 +432,31 @@ test("Back and Forward restore Actual production when Comparison was still loadi
     await expect(actual).toHaveAttribute("aria-current", "page");
 });
 
-test("a second day step taken while the first loads continues from the day being navigated to", async ({
-    page,
-}) => {
-    const button = await openPlant(page, "production/?date=2026-03-25");
-    const day = page.getByLabel("Day", { exact: true });
-    await expect(day).toHaveValue("2026-03-25");
-    const production = await holdNavigation(page, "production");
-    await button("Previous day").click();
-    await production.requested;
-    await button("Previous day").click();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-23$/);
-    await production.release();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-23$/);
-    await expect(day).toHaveValue("2026-03-23");
-    await button("Next day").click();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-24$/);
-    await expect(day).toHaveValue("2026-03-24");
-});
+for (const section of ["forecast", "production"])
+    test(`a second ${section} day step taken while the first loads continues from the day being navigated to`, async ({
+        page,
+    }) => {
+        const button = await openPlant(page, `${section}/?date=2026-03-25`);
+        const day = page.getByLabel("Day", { exact: true });
+        await expect(day).toHaveValue("2026-03-25");
+        const navigation = await holdNavigation(page, section);
+        await button("Previous day").click();
+        await navigation.requested;
+        await button("Previous day").click();
+        await expect(page).toHaveURL(
+            new RegExp(`/${section}/\\?date=2026-03-23$`),
+        );
+        await navigation.release();
+        await expect(page).toHaveURL(
+            new RegExp(`/${section}/\\?date=2026-03-23$`),
+        );
+        await expect(day).toHaveValue("2026-03-23");
+        await button("Next day").click();
+        await expect(page).toHaveURL(
+            new RegExp(`/${section}/\\?date=2026-03-24$`),
+        );
+        await expect(day).toHaveValue("2026-03-24");
+    });
 
 test("Back while section changes load leaves the restored section in charge of its controls", async ({
     page,

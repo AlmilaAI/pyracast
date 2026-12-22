@@ -34,6 +34,7 @@ export function ForecastSection({
     forecastInterval,
     productionFromFiles = false,
     date,
+    baseDay,
     forecast,
     show,
     replaceCurrent,
@@ -46,6 +47,7 @@ export function ForecastSection({
     forecastInterval: number;
     productionFromFiles?: boolean;
     date: string;
+    baseDay: string;
     forecast: PlantAddress["forecast"];
     show: (next: PlantAddress) => void;
     replaceCurrent: (next: PlantAddress) => boolean;
@@ -180,7 +182,7 @@ export function ForecastSection({
             <div className="forecast-controls">
                 <DayNav
                     date={date}
-                    stepFrom={clampDate(date, bounds)}
+                    stepFrom={baseDay}
                     first={bounds.min}
                     last={bounds.max}
                     onSelect={(next) =>
