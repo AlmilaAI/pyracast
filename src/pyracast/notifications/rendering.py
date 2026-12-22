@@ -43,7 +43,7 @@ from pyracast.notifications.zero_price_question import (
     question_action,
     question_advice,
 )
-from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.display_units import DisplayUnits, round_energy_decimal
 from pyracast.plants.report_identity import MailIdentity
 
 
@@ -116,10 +116,12 @@ def _previous_total(
 ) -> list[str]:
     if previous is None or shown.value is None:
         return []
-    before = _amount(previous, units, space)
-    if before == _amount(shown.value, units, space):
+    scale, decimals = units.scale, units.summary_decimals
+    if round_energy_decimal(previous, scale=scale, decimals=decimals) == round_energy_decimal(
+        shown.value, scale=scale, decimals=decimals
+    ):
         return []
-    return [_("In the previous email: %(energy)s") % {"energy": before}]
+    return [_("In the previous email: %(energy)s") % {"energy": _amount(previous, units, space)}]
 
 
 def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
