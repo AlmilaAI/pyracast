@@ -30,7 +30,7 @@ test("mock contract: signs in with CSRF, selects region, and signs out", async (
     await page.locator("form").getByRole("button", { name: "Sign in" }).click();
     await expect(page.getByRole("heading", { name: "Plants" })).toBeVisible();
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
         page.getByText("No forecast for this day.", { exact: true }),
@@ -104,7 +104,7 @@ test("one plant request saves location and technical details before approval", a
     await page.getByLabel("Latitude").fill("36.5");
     await page.getByLabel("Longitude").fill("30.2");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel(/On land, fixed/).check();
+    await page.getByLabel(/On the ground, fixed/).check();
     await page.getByLabel(/^Not sure$/).check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("radio", { name: /^Licensed/ }).check();
@@ -148,7 +148,9 @@ test("one plant request saves location and technical details before approval", a
     await page
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
-    await expect(page.getByText(/Panel capacity 130\u00a0MWp/)).toBeVisible();
+    await expect(
+        page.getByText(/Panel power \(DC\) 130\u00a0MWp/),
+    ).toBeVisible();
     await expect(page.getByText("Capacity and mounting guide")).toHaveCount(0);
     expect(writes).toBe(1);
 });
@@ -179,7 +181,7 @@ test("technical details validate, save and clear inverter capacity", async ({
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Upload production file" }).click();
@@ -188,7 +190,7 @@ test("technical details validate, save and clear inverter capacity", async ({
     await page
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
-    await page.getByRole("radio", { name: "On land, fixed" }).check();
+    await page.getByRole("radio", { name: "On the ground, fixed" }).check();
     const inverter = page.getByLabel("Inverter capacity (MW AC, optional)");
     await inverter.fill("4,2.5");
     await page.getByRole("button", { name: "Save technical details" }).click();
@@ -211,7 +213,7 @@ test("technical details validate, save and clear inverter capacity", async ({
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
     await expect(inverter).toHaveValue("4.25");
-    await page.getByRole("radio", { name: "On land, sun-tracking" }).check();
+    await page.getByRole("radio", { name: "On the ground, tracking" }).check();
     await inverter.fill("");
     await page.getByRole("button", { name: "Save technical details" }).click();
     await expect.poll(() => bodies.length).toBe(2);
@@ -239,7 +241,7 @@ test("a day without plant configuration shows the empty forecast", async ({
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
         page.getByText("No forecast for this day.", { exact: true }),
@@ -621,7 +623,7 @@ test("forecast crops edge zeros, retains gaps and downloads the full day", async
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     const table = page.getByRole("table");
     await expect(table.getByRole("row")).toHaveCount(4);
@@ -682,7 +684,7 @@ test("all-zero forecasts keep known zero values visible", async ({ page }) => {
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(
         page.getByRole("table").getByRole("cell", {
@@ -699,7 +701,7 @@ test("mock contract: saves cached forecast reminders without provider queries", 
     await mockApi(page);
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Forecast email" }).click();
@@ -809,7 +811,7 @@ test("mock contract: follows tenant pagination and keeps missing intervals visib
         fullPage: true,
     });
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(page.getByRole("status")).toHaveText(
         "Data is missing for some hours.",
@@ -870,7 +872,7 @@ test("comparison hides the Excel download while a selected range is loading", as
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Comparison", exact: true }).click();
@@ -952,7 +954,7 @@ test("the forecast comparison shows its metrics, days not compared and the selec
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Comparison", exact: true }).click();
@@ -1068,7 +1070,7 @@ test.describe("recycle bin restore in Europe/Istanbul", () => {
         });
         await page.goto("/app/");
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .click();
         await page
             .getByRole("button", { name: "Settings", exact: true })
@@ -1135,7 +1137,7 @@ test.describe("recycle bin restore in Europe/Istanbul", () => {
             .getByRole("button", { name: "Plants", exact: true })
             .click();
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .click();
         await expect(
             page.getByRole("heading", { name: plant.name, exact: true }),
@@ -1386,7 +1388,7 @@ test("a failed portfolio refresh keeps the plant cards until access is denied", 
               : route.fallback(),
     );
     await page.goto("/app/");
-    const card = page.getByRole("button", { name: /East array/ });
+    const card = page.getByRole("link", { name: /East array/ });
     await expect(card).toBeVisible();
     outcome = "busy";
     await page.clock.fastForward(30_000);

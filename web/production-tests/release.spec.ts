@@ -235,7 +235,7 @@ test("after a release a navigation in an open window takes the new build's paylo
     await page.clock.setFixedTime(now);
     await signInWithSession(page);
     await page.goto("/app/");
-    const plant = page.getByRole("button", { name: /East array/ });
+    const plant = page.getByRole("link", { name: /East array/ });
     await expect(plant).toBeVisible();
     expect(await documentBuilds(page)).toEqual(["first"]);
     await markDocument(page);

@@ -453,9 +453,7 @@ test("waits while a modal dialog is open, then shows and announces the notice on
     }));
 
     await page.goto("/app/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     await recordAnnouncements(page);
 
     await page
@@ -534,9 +532,7 @@ test("aborts a hanging version check after ten seconds and supersedes an outstan
     });
 
     await page.goto("/app/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     await markDocument(page);
 
     // Request 1 starts while hidden and hangs on an old response.

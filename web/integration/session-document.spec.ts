@@ -33,7 +33,7 @@ test("a sign-in on an open sign-in screen loads a fresh document, and the next a
         "Tenant",
         "+ New workspace",
     ]);
-    await expect(page.getByRole("button", { name: /Site/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Site/ })).toBeVisible();
 
     await markDocument(page);
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
@@ -48,10 +48,10 @@ test("a sign-in on an open sign-in screen loads a fresh document, and the next a
         page.getByText("You do not have access to this workspace."),
     ).toBeVisible();
     expect(await isMarked(page)).toBe(false);
-    await expect(page.getByRole("button", { name: /Site/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Site/ })).toHaveCount(0);
     await workspaces(page).selectOption({ label: "Other" });
     await expect(page.getByRole("button", { name: /Private/ })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Site/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Site/ })).toHaveCount(0);
     await expect(workspaces(page).locator("option")).toHaveText([
         "Other",
         "+ New workspace",

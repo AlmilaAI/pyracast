@@ -447,7 +447,7 @@ test("quarter forecast opens an initially closed zero hour between producing hou
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
 
     await expect(page.getByLabel("Show full day")).toHaveCount(0);
@@ -569,7 +569,7 @@ test("quarter forecast with mixed full-stop and unknown-impact outages preserves
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
 
     await expect(page.locator(".stat")).toHaveCount(0);

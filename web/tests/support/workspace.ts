@@ -1608,7 +1608,7 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
 export async function openReminders(page: Page) {
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByLabel("Forecast date").waitFor();
     await page.getByRole("button", { name: "Settings", exact: true }).click();

@@ -115,7 +115,7 @@ async function openForecast(
         };
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     return requests;
 }
 
@@ -469,7 +469,7 @@ for (const language of ["en", "tr"] as const) {
             },
         }));
         await page.goto("/app/");
-        await page.getByRole("button", { name: /East array/ }).click();
+        await page.getByRole("link", { name: /East array/ }).click();
         const table = page.getByRole("table", {
             name: language === "tr" ? "Saatlik değerler" : "Hourly values",
         });

@@ -165,7 +165,7 @@ test("plants hidden by a refusal stay hidden through a later lost read until a r
               : route.fallback(),
     );
     await page.goto("/app/");
-    const card = page.getByRole("button", { name: /East array/ });
+    const card = page.getByRole("link", { name: /East array/ });
     await expect(card).toBeVisible();
     outcome = "denied";
     await page.clock.runFor(30_000);
@@ -299,9 +299,7 @@ test("plants refused in one language are not shown again from another language's
         });
     });
     await page.goto("/app/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     session.changeLanguage("en");
     await focusWindow(page);
     const denial = page

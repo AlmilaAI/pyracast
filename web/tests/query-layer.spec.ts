@@ -42,7 +42,7 @@ function countApiRequests(page: Page) {
 
 async function openPlant(page: Page, section?: string) {
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     if (section)
         await page.getByRole("button", { name: section, exact: true }).click();
 }
@@ -198,7 +198,7 @@ test("a portfolio of 101 plants over three pages keeps the request budget while 
     const requests = countApiRequests(page);
     await page.goto("/app/");
     await expect(page.getByRole("button", { name: /Array 100/ })).toBeVisible();
-    await expect(page.locator(".region-card")).toHaveCount(101);
+    await expect(page.locator(".plant-row")).toHaveCount(101);
     expect(siteReads).toBe(3);
     await page.clock.runFor(FIVE_MINUTES);
     await pollRead;

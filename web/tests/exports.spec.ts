@@ -653,7 +653,7 @@ test("the technical details file names the location and technical details as the
             "Latitude (°)",
             "Longitude (°)",
             "Time zone",
-            "Panel capacity (MWp)",
+            "Panel power (DC, MWp)",
             "Inverter capacity (MW AC)",
             "Grid export limit (MW)",
             "Meter point",
@@ -681,7 +681,7 @@ test("the technical details file names the location and technical details as the
         "Enlem (°)",
         "Boylam (°)",
         "Saat dilimi",
-        "Panel kurulu gücü (MWp)",
+        "Panel gücü (DC, MWp)",
         "İnverter gücü (MW AC)",
         "Şebekeye veriş sınırı (MW)",
         "Ölçüm noktası",
@@ -733,7 +733,7 @@ test("an unlicensed plant's technical details are in kWp, kW AC and kW", () => {
     );
     const [header, row] = lines(details);
     expect(header?.slice(4, 7)).toEqual([
-        "Panel capacity (kWp)",
+        "Panel power (DC, kWp)",
         "Inverter capacity (kW AC)",
         "Grid export limit (kW)",
     ]);

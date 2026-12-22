@@ -297,7 +297,7 @@ for (const { language, width, height } of MATRIX) {
         await page.goto("/app/w/1/");
         await expect(page.getByText("800\u00a0kWp")).toBeVisible();
         await expectNoHorizontalOverflow(page);
-        await page.getByRole("button", { name: /Roof 800 kW/ }).click();
+        await page.getByRole("link", { name: /Roof 800 kW/ }).click();
 
         await expect(
             page.getByText(tr ? "3.457\u00a0kWh" : "3,457\u00a0kWh"),
@@ -1116,12 +1116,12 @@ for (const { language, width, height } of MATRIX) {
         await page
             .getByRole("button", {
                 name: tr
-                    ? /Veriş sınırı 600 kW · Panel gücü 800 kWp/
-                    : /Export limit 600 kW · Panel capacity 800 kWp/,
+                    ? /Şebekeye veriş sınırı 600 kW · Panel gücü \(DC\) 800 kWp/
+                    : /Export limit 600 kW · Panel power \(DC\) 800 kWp/,
             })
             .click();
         const dcInput = page.getByLabel(
-            tr ? "Panel kurulu gücü (kWp)" : "Panel capacity (kWp)",
+            tr ? "Panel gücü (DC, kWp)" : "Panel power (DC, kWp)",
         );
         await expect(
             page.getByLabel(
@@ -1145,8 +1145,8 @@ for (const { language, width, height } of MATRIX) {
             exact: true,
         });
         const crossCheckText = tr
-            ? "Veriş sınırı panel gücünü aşıyor. İki değeri kontrol edin."
-            : "Export limit exceeds panel capacity. Check both values.";
+            ? "Şebekeye veriş sınırı panel gücünü aşıyor. İki değeri kontrol edin."
+            : "Export limit exceeds panel power. Check both values.";
 
         // V3: pending 1.200 must not trigger contradictory limit-above-panels warning
         await dcInput.fill("1.200");
@@ -1182,8 +1182,8 @@ for (const { language, width, height } of MATRIX) {
         await expect(
             page.getByText(
                 tr
-                    ? "Veriş sınırı 600\u00a0kW · Panel gücü 1.000\u00a0kWp"
-                    : "Export limit 600\u00a0kW · Panel capacity 1,000\u00a0kWp",
+                    ? "Şebekeye veriş sınırı 600\u00a0kW · Panel gücü (DC) 1.000\u00a0kWp"
+                    : "Export limit 600\u00a0kW · Panel power (DC) 1,000\u00a0kWp",
             ),
         ).toBeVisible();
         expect(capacityPayloads).toEqual([

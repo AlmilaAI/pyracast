@@ -64,7 +64,7 @@ async function plantList(
 
 async function openEmail(page: Page) {
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Forecast email", exact: true })
@@ -271,8 +271,10 @@ for (const [state, label, line, status] of STATES) {
         await plantList(page, { state, last_delivery: LAST }, status);
         await reminders(page, state);
         await page.goto("/app/");
-        const card = page.getByRole("button", { name: /East array/ });
-        await expect(card.locator(".fine")).toHaveText(line ? [line] : []);
+        const card = page.getByRole("link", { name: /East array/ });
+        await expect(card.locator(".plant-row-problem")).toHaveText(
+            line ? [line] : [],
+        );
         await card.click();
         await expect(page.getByLabel("Forecast date")).toBeVisible();
         await page
@@ -282,11 +284,13 @@ for (const [state, label, line, status] of STATES) {
             .getByRole("button", { name: "Forecast email", exact: true })
             .click();
         const panel = page.getByRole("region", { name: "Forecast email" });
-        await expect(panel.getByText(label, { exact: true })).toBeVisible();
+        await expect(panel.getByText(label, { exact: true })).toHaveCount(
+            state === "sending" ? 0 : 1,
+        );
         const last = panel.getByRole("status").filter({
             hasText: "Last email",
         });
-        await expect(last).toContainText("Last email: Not sent");
+        await expect(last).toContainText(/^Last email: .+ · Not sent\. /);
         await expect(last).toContainText("The email was rejected.");
     });
 }
@@ -297,7 +301,7 @@ test("a plant whose forecast email was never saved shows no forecast email line"
     await mockApi(page);
     await plantList(page, null);
     await page.goto("/app/");
-    const card = page.getByRole("button", { name: /East array/ });
+    const card = page.getByRole("link", { name: /East array/ });
     await expect(card).toBeVisible();
     await expect(card).not.toContainText("Forecast email");
 });
@@ -315,10 +319,8 @@ for (const [status, outcome] of [
             last_delivery: status && { ...LAST, status, last_error: "" },
         });
         await page.goto("/app/");
-        const card = page.getByRole("button", { name: /East array/ });
-        await expect(card.locator("p")).toHaveText(["5 MWp"]);
-        await expect(card).toContainText("Open plant");
-        await expect(card).not.toContainText("Istanbul");
+        const card = page.getByRole("link", { name: /East array/ });
+        await expect(card).toHaveText(/^East array 5\sMWp\s*$/);
     });
 
 test("a plant whose forecast email is on and not known to have been sent says so", async ({
@@ -330,7 +332,7 @@ test("a plant whose forecast email is on and not known to have been sent says so
         last_delivery: { ...LAST, status: "uncertain", last_error: "" },
     });
     await page.goto("/app/");
-    const card = page.getByRole("button", { name: /East array/ });
+    const card = page.getByRole("link", { name: /East array/ });
     await expect(card).toContainText("Forecast email: Not known whether sent");
 });
 
@@ -347,22 +349,22 @@ for (const [status, lastError] of [
             last_delivery: { ...LAST, status, last_error: lastError },
         });
         await page.goto("/app/");
-        const card = page.getByRole("button", { name: /East array/ });
-        await expect(card.locator("p")).toHaveText([
-            "5 MWp",
+        const card = page.getByRole("link", { name: /East array/ });
+        await expect(card.locator(".plant-row-problem")).toHaveText(
             "Forecast email: Not sent",
-        ]);
+        );
     });
 
-for (const [status, attention, reason] of [
-    ["rejected", "review_rejected", "Pyracast did not approve this plant."],
+for (const [status, attention, tag, reason] of [
+    ["rejected", "review_rejected", "Not approved", null],
     [
         "suspended",
         "suspended",
+        "Suspended",
         "Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
     ],
 ] as const)
-    test(`a ${status} plant whose forecast email waits shows only the plant's own reason`, async ({
+    test(`a ${status} plant whose forecast email waits shows only the plant's own state`, async ({
         page,
     }) => {
         await mockApi(page);
@@ -383,11 +385,11 @@ for (const [status, attention, reason] of [
             }),
         );
         await page.goto("/app/");
-        const card = page.getByRole("button", { name: /East array/ });
-        await expect(card.locator("p")).toHaveText([
-            "5 MWp",
-            `Needs action: ${reason}`,
-        ]);
+        const card = page.getByRole("link", { name: /East array/ });
+        await expect(card.locator(".tag")).toHaveText(tag);
+        await expect(card.locator(".plant-row-problem")).toHaveText(
+            reason ? [reason] : [],
+        );
     });
 
 test("a member sees the pending approval status without email settings controls", async ({
@@ -492,9 +494,8 @@ test("a plant whose last forecast email was recorded after a recovery says it is
         last_delivery: { ...LAST, status: "skipped", last_error: "restored" },
     });
     await page.goto("/app/");
-    const card = page.getByRole("button", { name: /East array/ });
-    await expect(card.locator("p")).toHaveText([
-        "5 MWp",
+    const card = page.getByRole("link", { name: /East array/ });
+    await expect(card.locator(".plant-row-problem")).toHaveText(
         "Forecast email: Not known whether sent",
-    ]);
+    );
 });

@@ -1505,7 +1505,7 @@ for (const language of ["en", "tr"] as const)
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
-        await page.getByLabel(/On land, sun-tracking/).check();
+        await page.getByLabel(/On the ground, tracking/).check();
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();

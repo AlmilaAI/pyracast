@@ -450,7 +450,7 @@ for (const width of [320, 390, 768, 1440]) {
         const audit = width === 390;
         await page.goto("/app/");
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .waitFor();
         await fits(page, "Overview", audit);
         await page.screenshot({
@@ -465,12 +465,12 @@ for (const width of [320, 390, 768, 1440]) {
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
-        await page.getByLabel(/On land, fixed/).check();
+        await page.getByLabel(/On the ground, fixed/).check();
         await page.getByLabel(/^South$/).check();
         await fits(page, "Plant mount", audit);
         await page.getByRole("button", { name: "Cancel", exact: true }).click();
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .click();
         await page
             .getByRole("button", { name: "Settings", exact: true })

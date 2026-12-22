@@ -185,7 +185,7 @@ async function servedStatuses(page: Page, html: string) {
 }
 
 const plantCard = (page: Page, name = /East array/) =>
-    page.getByRole("button", { name });
+    page.getByRole("link", { name });
 
 test("a signed-in launch reaches the plants through one navigation behind the launch card", async ({
     page,

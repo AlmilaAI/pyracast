@@ -116,7 +116,7 @@ export async function serveProduction(
 
 export async function openPlant(page: Page, section?: string) {
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await expect(
         page.getByRole("heading", { level: 1, name: "East array" }),
     ).toBeVisible();

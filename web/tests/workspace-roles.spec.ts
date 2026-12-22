@@ -149,7 +149,7 @@ test("viewer reads shared settings without write controls or requests", async ({
         page.getByRole("button", { name: "Deleted plants", exact: true }),
     ).toHaveCount(0);
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
@@ -194,9 +194,7 @@ test("viewer reads shared settings without write controls or requests", async ({
         name: "Forecast email",
         exact: true,
     });
-    await expect(email.getByRole("status")).toHaveText(
-        "No email has been scheduled yet.",
-    );
+    await expect(email.getByRole("status")).toHaveCount(0);
     await expect(email.getByText("Off", { exact: true })).toBeVisible();
     await expect(email.locator("input, select, button")).toHaveCount(0);
     for (const label of ["Email language", "Recipients"]) {

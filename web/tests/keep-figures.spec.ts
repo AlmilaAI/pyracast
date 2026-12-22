@@ -1148,7 +1148,7 @@ test("a plant opened a moment ago is read at once and is the most recently opene
     await page.clock.fastForward(minute);
     expect(requests).toHaveLength(0);
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(plantHeading(page)).toBeVisible();
     await expect.poll(() => requests.length).toBe(1);

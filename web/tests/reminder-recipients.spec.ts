@@ -103,10 +103,10 @@ test("the saved count follows the saved workspace members and typed addresses, o
     const toggle = page.getByLabel("All members", {
         exact: true,
     });
-    const count = page.locator("p.recipient-count");
-    await expect(count).toHaveText("1 recipient (at most 5)");
+    const count = page.locator("legend", { hasText: "Recipients" });
+    await expect(count).toHaveText("Recipients (1 of at most 5)");
     await toggle.check();
-    await expect(count).toHaveText("1 recipient (at most 5)");
+    await expect(count).toHaveText("Recipients (1 of at most 5)");
     await page.getByText("Members (2)", { exact: true }).click();
     await expect(
         page.getByRole("listitem").filter({ hasText: "second@example.test" }),
@@ -126,12 +126,12 @@ test("the saved count follows the saved workspace members and typed addresses, o
         include_workspace_members: true,
         recipients: ["MEMBER@example.test", "extra@example.test"],
     });
-    await expect(count).toHaveText("3 recipients (at most 5)");
+    await expect(count).toHaveText("Recipients (3 of at most 5)");
     await expect(toggle).toBeChecked();
     await toggle.uncheck();
-    await expect(count).toHaveText("3 recipients (at most 5)");
+    await expect(count).toHaveText("Recipients (3 of at most 5)");
     await page.getByRole("button", { name: "Save" }).click();
-    await expect(count).toHaveText("2 recipients (at most 5)");
+    await expect(count).toHaveText("Recipients (2 of at most 5)");
     expect(
         await page.evaluate(
             () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -180,7 +180,7 @@ test("automatic-only recipients persist without capturing the saving administrat
     });
     await expect(address).toHaveValue("");
     await expect(
-        page.getByText("1 recipient (at most 5)", { exact: true }),
+        page.getByText("Recipients (1 of at most 5)", { exact: true }),
     ).toBeVisible();
     await page
         .locator("summary", { hasText: "Forecast email history" })
@@ -267,7 +267,7 @@ test("an oversized automatic group preserves every member and can be turned off"
     });
     await openReminders(page);
     await expect(
-        page.getByText("7 recipients (at most 5)", { exact: true }),
+        page.getByText("Recipients (7 of at most 5)", { exact: true }),
     ).toBeVisible();
     await expect(
         page.getByText("Sending is paused", { exact: false }),
@@ -304,7 +304,7 @@ for (const state of ["over_recipient_limit", "waiting_for_approval"] as const)
         });
         await openReminders(page);
         await expect(
-            page.getByText("6 recipients (at most 5)", { exact: true }),
+            page.getByText("Recipients (6 of at most 5)", { exact: true }),
         ).toBeVisible();
         await expect(
             page.getByText(
@@ -351,7 +351,7 @@ test("Turkish automatic recipient labels preserve readable characters", async ({
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(page.getByLabel("Tahmin tarihi")).toBeVisible();
     await page.getByRole("button", { name: "Ayarlar", exact: true }).click();
@@ -726,8 +726,8 @@ test("a read that fails after a refused save leaves the reader's one Try again a
     const retry = panel.getByRole("button", { name: "Try again", exact: true });
     await expect(retry).toHaveCount(1);
     await retry.click();
-    await expect(page.locator("p.recipient-count")).toHaveText(
-        "1 recipient (at most 5)",
+    await expect(page.locator("legend", { hasText: "Recipients" })).toHaveText(
+        "Recipients (1 of at most 5)",
     );
     await expect(retry).toHaveCount(0);
     expect(errors).toEqual([]);

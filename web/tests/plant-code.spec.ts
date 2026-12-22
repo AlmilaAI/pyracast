@@ -160,6 +160,7 @@ async function setupAdminSettings(
         language = "en",
         role = "admin",
         marketCode = null,
+        licenceKind,
         initialState = codeState("v0"),
         onPost,
         onGet,
@@ -167,6 +168,7 @@ async function setupAdminSettings(
         language?: "en" | "tr";
         role?: "admin" | "viewer";
         marketCode?: { code: string; registered_name: string } | null;
+        licenceKind?: "licensed" | "unlicensed";
         initialState?: MockCodeState;
         onPost?: (body: Record<string, unknown>) => {
             status: number;
@@ -194,6 +196,17 @@ async function setupAdminSettings(
     const mockPlant = {
         ...plant,
         market_code: marketCode,
+        regime: licenceKind && {
+            revision: 1,
+            rows: [
+                {
+                    entry: 1,
+                    first_day: "2026-01-01",
+                    state: "current",
+                    licence_kind: licenceKind,
+                },
+            ],
+        },
     };
     await page.route("**/api/tenants/1/sites/", (route) =>
         route.fulfill({ json: paged([{ ...region, plant: mockPlant }]) }),
@@ -249,6 +262,66 @@ async function setupAdminSettings(
         puts,
     };
 }
+
+for (const role of ["admin", "viewer"] as const)
+    for (const [licenceKind, code, shown] of [
+        ["licensed", null, true],
+        [undefined, null, true],
+        ["unlicensed", null, false],
+        ["unlicensed", { code: CODE_A, registered_name: NAME_A }, true],
+    ] as const)
+        test(`the EIC code of ${licenceKind ?? "an undeclared"} plant ${code ? "with" : "without"} a code is ${shown ? "shown to" : "hidden from"} ${role}`, async ({
+            page,
+        }) => {
+            await setupAdminSettings(page, {
+                role,
+                licenceKind,
+                marketCode: code,
+                initialState: code
+                    ? codeState("v1", {
+                          state: "connected",
+                          revision: 1,
+                          ...code,
+                      })
+                    : codeState("v0"),
+            });
+            const read =
+                role === "admin"
+                    ? page.waitForResponse(`**${CODE_PATH}`)
+                    : null;
+            await page.goto(SETTINGS_URL);
+            await read;
+            await expect(
+                page.getByRole("button", {
+                    name: "Download technical details (Excel)",
+                }),
+            ).toBeVisible();
+            const label =
+                role === "admin"
+                    ? page.getByRole("heading", { name: "EIC code" })
+                    : page.locator("dt", { hasText: "EIC code" });
+            await expect(label).toHaveCount(shown ? 1 : 0);
+        });
+
+test("an unlicensed plant keeps the EIC code in sight while a proposal is open and after it is withdrawn", async ({
+    page,
+}) => {
+    await setupAdminSettings(page, {
+        licenceKind: "unlicensed",
+        initialState: codeState(
+            "v1",
+            { state: "none" },
+            { state: "not_found", id: 7, code: CODE_B },
+        ),
+        onPost: () => ({ status: 200, json: codeState("v2") }),
+    });
+    await page.goto(SETTINGS_URL);
+    const heading = page.getByRole("heading", { name: "EIC code" });
+    await expect(heading).toBeVisible();
+    await page.getByRole("button", { name: TEXT.en.withdraw }).click();
+    await expect(codeField(page, TEXT.en.eicLabel)).toBeVisible();
+    await expect(heading).toBeVisible();
+});
 
 test("technical details carry no EIC code field and save in one tap", async ({
     page,

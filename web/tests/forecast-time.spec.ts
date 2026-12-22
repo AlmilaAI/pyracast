@@ -108,7 +108,7 @@ async function openForecast(page: Page, date: string) {
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByLabel("Forecast date").fill(date);
     const panel = page.locator("section.panel");
