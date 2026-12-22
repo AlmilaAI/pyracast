@@ -99,7 +99,7 @@ async function openDay(page: Page, start = "2026-11-14T20:59:40Z") {
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     const requested = forecastRead(page);
     await page.getByLabel("Day", { exact: true }).fill("2026-11-14");

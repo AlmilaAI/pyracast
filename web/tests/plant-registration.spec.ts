@@ -2920,7 +2920,7 @@ test("abandoned arrival marker clears after failed refresh navigation and does n
     failSitesGet = false;
     await page.getByRole("button", { name: "All plants" }).click();
     await expect(page).toHaveURL(/\/app\/w\/1\/$/);
-    const plantCard = page.getByRole("button", { name: /Abandoned Arrival/ });
+    const plantCard = page.getByRole("link", { name: /Abandoned Arrival/ });
     await expect(plantCard).toBeVisible();
     await plantCard.click();
 

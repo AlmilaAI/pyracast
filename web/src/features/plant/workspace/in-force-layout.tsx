@@ -64,8 +64,7 @@ export function InForceLayout({
         const showShare = multiGroup && Number.isFinite(shareValue);
         return [
             multiGroup && t("arrayNumber", { number: position }),
-            `${mountLabel}${badge(s.mount)}`,
-            `${t(`placement.${placement}`)}${badge(s.placement)}`,
+            `${t(`placement.${placement}`)}${badge(s.placement)}, ${mountLabel}${badge(s.mount)}`,
             showShare &&
                 Number.isFinite(dc) &&
                 dc > 0 &&
@@ -231,7 +230,10 @@ export function InForceLayout({
                         {badge(rowSources.inverter_capacity_mw)}
                     </dd>
                 </div>
-                {stations.length > 0 && (
+                {stations.some(
+                    ({ name, ac_capacity_mw: ac, inverter_make: make }) =>
+                        name || ac !== null || make,
+                ) && (
                     <div className={wideCls}>
                         <dt>{t("inverterStations")}</dt>
                         <dd>
