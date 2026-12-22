@@ -76,14 +76,29 @@ def no_forecast_subject(plant: MailIdentity, day: date) -> str:
     return _("%(plant)s: no forecast for %(date)s · %(workspace)s") % _subject_values(plant, day)
 
 
-def not_ready_text(later_mail_by: datetime | None, timezone: str) -> str:
-    not_ready = _("Tomorrow's forecast is not ready yet.")
+def _gap_text(gap: str, promise: str, later_mail_by: datetime | None, timezone: str) -> str:
     if later_mail_by is None:
-        return not_ready
-    later = _("If it becomes ready, we will email you again by %(time)s.") % {
-        "time": later_mail_by.astimezone(ZoneInfo(timezone)).strftime("%H:%M")
-    }
-    return f"{not_ready} {later}"
+        return gap
+    clock = later_mail_by.astimezone(ZoneInfo(timezone)).strftime("%H:%M")
+    return f"{gap} {promise % {'time': clock}}"
+
+
+def not_ready_text(later_mail_by: datetime | None, timezone: str) -> str:
+    return _gap_text(
+        _("Tomorrow's forecast is not ready yet."),
+        _("If it becomes ready, we will email you again by %(time)s."),
+        later_mail_by,
+        timezone,
+    )
+
+
+def _incomplete_text(later_mail_by: datetime | None, timezone: str) -> str:
+    return _gap_text(
+        _("Data is missing for part of the day, so no daily total is given."),
+        _("If it is completed, a new email follows by %(time)s."),
+        later_mail_by,
+        timezone,
+    )
 
 
 def _subject(report: ForecastReport, shown: Figure) -> str:
@@ -138,12 +153,6 @@ def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
     if shown.outage in ("excluded", "unknown"):
         return [_("The recorded outage is not included in this figure.")]
     return []
-
-
-def _gap(shown: Figure, missing: str) -> str:
-    if shown.gap == "incomplete":
-        return _("Data is missing for part of the day, so no daily total is given.")
-    return missing
 
 
 def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
@@ -269,10 +278,16 @@ def _day(
     timezone: str,
     today: date,
     missing: str,
+    later_mail_by: datetime | None = None,
     previous_total: float | None = None,
     include_hours: bool = False,
 ) -> dict[str, object]:
     shown = figure(day)
+    gap = {
+        "": "",
+        "incomplete": _incomplete_text(later_mail_by, timezone),
+        "missing": missing,
+    }[shown.gap]
     notes, text_notes = (
         _previous_total(previous_total, shown, units, space) + _notes(shown, units, space)
         for space in (NBSP, " ")
@@ -286,7 +301,7 @@ def _day(
         "value": ""
         if shown.value is None
         else energy_number(shown.value, scale=units.scale, decimals=units.summary_decimals),
-        "gap": "" if shown.value is not None else _gap(shown, missing),
+        "gap": gap,
         "notes": notes,
         "text_notes": text_notes,
         "hours": _hourly_rows(day, shown, units, timezone) if include_hours else [],
@@ -368,6 +383,7 @@ def _render_report_bodies(
             timezone=report.timezone,
             today=today.day,
             missing=not_ready,
+            later_mail_by=report.later_mail_by,
             previous_total=report.previous_total,
             include_hours=True,
         ),

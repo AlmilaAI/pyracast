@@ -99,7 +99,10 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
         "Today's forecast · Tuesday 10 November 2026: Data is missing for part of the day"
         in message.body
     )
-    assert "Tomorrow · Wed 11 Nov 2026: Data is missing for part of the day" in message.body
+    assert (
+        "Tomorrow · Wed 11 Nov 2026: Data is missing for part of the day, so no daily total is "
+        "given. If it is completed, a new email follows by 15:25."
+    ) in message.body
     assert message.subject == "Site: forecast for Wed 11 Nov is incomplete · Tenant"
     sheet = attached_sheet(message)
     for day in (10, 11):

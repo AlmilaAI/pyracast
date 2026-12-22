@@ -18,8 +18,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - A local day gets one regular email. One that could not leave at 09:30 leaves as soon as it can the same
   day; after local midnight it is recorded as missed.
 - It waits up to 15 minutes for the morning forecast job. When that ends without a forecast, the email
-  carries the saved forecast with a note. Without a figure for tomorrow it has no file and says by when
-  an update can still follow.
+  carries the saved forecast with a note. Without a total for tomorrow it says by when an update can
+  still follow; without any figure it has no file.
 - A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, the regular email
   is skipped as `provisional_forecast`, after the wait for a correction under way.
 - A refused attempt is tried again for about 90 minutes. Once transmission starts, an [uncertain send](../ARCHITECTURE.md#background-work) is

@@ -81,7 +81,7 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
             "Open plant in Pyracast:",
         ),
         "tr": (
-            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini haz\u0131rlanamad\u0131",
+            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini henüz yok",
             "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
             "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz.",
             "Santrali Pyracast'te aç:",
@@ -109,8 +109,7 @@ def test_the_failure_notice_says_no_forecast_was_prepared_and_links_to_the_plant
         (
             "unavailable",
             "tr",
-            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini haz\u0131rlanamad\u0131 "
-            "· Footer workspace",
+            "Kayseri solar park: 11 Kas\u0131m Çarşamba tahmini henüz yok · Footer workspace",
         ),
     ],
 )

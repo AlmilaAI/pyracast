@@ -269,7 +269,7 @@ def test_tomorrow_leads_with_two_grouped_decimals_and_today_follows(
         (
             "missing",
             "tr",
-            "Example solar plant: 16 Kas\u0131m Pazartesi tahmini haz\u0131rlanamad\u0131",
+            "Example solar plant: 16 Kas\u0131m Pazartesi tahmini henüz yok",
         ),
     ],
 )
@@ -372,6 +372,24 @@ def test_a_day_without_a_total_shows_a_sentence_and_no_partial_sum(
         assert "coverage" not in part
         assert "Partial" not in part
         assert "Unavailable" not in part
+
+
+@pytest.mark.parametrize(
+    ("language", "promise"),
+    [
+        ("en", "no daily total is given. If it is completed, a new email follows by 15:25."),
+        ("tr", "toplam verilmedi. Tamamlan\u0131rsa 15:25'e kadar yeni e-posta gelir."),
+    ],
+)
+def test_only_an_incomplete_tomorrow_says_by_when_a_new_email_follows(
+    language: str, promise: str
+) -> None:
+    source = context(payload(missing=True), today=payload(missing=True))
+    assert promise not in unescape(rendered(source, language)["html"])
+    source["later_mail_by"] = "2026-11-15T12:25:00+00:00"
+    message = rendered(source, language)
+    for part in (unescape(message["html"]), message["body"]):
+        assert part.count(promise) == 1
 
 
 @pytest.mark.parametrize(

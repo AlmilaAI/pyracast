@@ -71,7 +71,7 @@ def test_schedule_pins_explicit_language_for_every_recipient_and_defaults_to_eng
         ),
         (
             "tr",
-            "11 Kas\u0131m Çarşamba tahmini haz\u0131rlanamad\u0131",
+            "11 Kas\u0131m Çarşamba tahmini henüz yok",
             "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
             "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz.",
         ),

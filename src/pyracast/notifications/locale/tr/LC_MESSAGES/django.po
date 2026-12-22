@@ -56,7 +56,7 @@ msgstr "%(plant)s: üretim tahmini"
 
 #, python-format
 msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
-msgstr "%(plant)s: %(date)s tahmini hazırlanamadı · %(workspace)s"
+msgstr "%(plant)s: %(date)s tahmini henüz yok · %(workspace)s"
 
 #, python-format
 msgctxt "forecast mail update subject"
@@ -180,6 +180,10 @@ msgstr "Saatlik değerler"
 #, python-format
 msgid "If it becomes ready, we will email you again by %(time)s."
 msgstr "Hazır olursa en geç %(time)s'te yeniden e-posta göndeririz."
+
+#, python-format
+msgid "If it is completed, a new email follows by %(time)s."
+msgstr "Tamamlanırsa %(time)s'e kadar yeni e-posta gelir."
 
 #, python-format
 msgid "In the previous email: %(energy)s"

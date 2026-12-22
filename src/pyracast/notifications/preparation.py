@@ -476,9 +476,8 @@ def compose(
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
-    if not _has_data(cast(dict[str, object] | None, tomorrow_row["normal"])) and (
-        later := later_mail_by(delivery, now)
-    ):
+    tomorrow_figures = report_summary(cast(dict[str, object] | None, tomorrow_row["normal"]))
+    if tomorrow_figures.get("energy_mwh") is None and (later := later_mail_by(delivery, now)):
         context["later_mail_by"] = later.isoformat()
     return PreparedForecast(
         issue=issue,

@@ -441,6 +441,7 @@ def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
         assert first.forecast_complete
     elif anchor == "partial":
         assert first.forecast_complete is False
+        assert "a new email follows by 15:25." in str(mail.outbox[-1].body)
     else:
         assert first.forecast_kind == "unavailable"
         assert first.prepared_message
