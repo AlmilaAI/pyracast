@@ -97,8 +97,9 @@ def _synced_stations(
 
 
 def _with_corrections_since(row: Row, shown: Row | None, latest: Row) -> Row:
-    """An untouched value of the form follows what was corrected after the form was opened."""
-    if shown is None:
+    """An untouched value of the form follows what was corrected after the form was opened. A day
+    that has its own row by now is compared with it as the form sent it."""
+    if shown is None or latest.first_day == row.first_day:
         return row
     return replace(
         row,
@@ -130,8 +131,11 @@ def _keeping_layout(row: Row, source: Row, stations: tuple[CapacityStation, ...]
 
 
 def _is_permitted_power(source: Row, row: Row) -> bool:
-    """A first limit on what leaves an own site is not the power the plant was permitted."""
-    return bool(source.export_limit_mw) and bool(row.export_limit_mw)
+    """A limit below the assumed inverter power is one on what leaves an own site, not the power
+    the plant was permitted."""
+    return bool(row.export_limit_mw) and (source.export_limit_mw or 0) >= (
+        source.inverter_capacity_mw or 0
+    )
 
 
 def _prepare_workspace_operation(

@@ -888,6 +888,17 @@ def test_concurrent_adds_cannot_save_two_rows_for_the_same_day(capacity_site: Ca
     )
 
 
+def test_an_add_for_a_day_just_taken_is_not_confirmed_with_other_values(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    taken = FUTURE | {"export_limit_mw": 90}
+    assert site.save("add", **taken).status_code == 200
+    refused = site.save("add", **(taken | {"dc_capacity_mw": SECOND["dc_capacity_mw"]}))
+    assert refused.status_code == 400, refused.content
+    assert refused.json()["entry"] == 3
+
+
 @pytest.mark.parametrize(
     ("model_name", "scope", "updates"),
     [

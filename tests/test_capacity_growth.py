@@ -142,6 +142,27 @@ def test_only_an_assumed_inverter_power_follows_the_permitted_power(
 
 
 @pytest.mark.parametrize(
+    ("limit", "kept"), [(0.3, 0.8), (1.6, 1.6)], ids=["surplus-limit", "grown-before"]
+)
+def test_a_later_edit_tells_a_surplus_limit_from_a_permitted_power(
+    morning: Morning, limit: float, kept: float
+) -> None:
+    provenance = {"inverter_capacity_mw": "assumed"}
+    held = Row(1, HISTORY_FROM, limit, 1.0, inverter_capacity_mw=0.8, provenance=provenance)
+    enrol_capacity(morning.plant, morning.system.admin, REFERENCE - 3 * DAY, (held,))
+    save_capacity(
+        WorkspaceMember(morning.system.member),
+        morning.system.tenant.pk,
+        morning.system.region.pk,
+        morning.plant.pk,
+        capacity_of(morning.plant).revision,
+        Correct(Row(1, HISTORY_FROM, limit, 2.0)),
+    )
+    (row,) = capacity_rows(capacity_of(morning.plant))
+    assert (row.inverter_capacity_mw, row.provenance) == (kept, provenance)
+
+
+@pytest.mark.parametrize(
     ("operation", "confirmed_in_settings"), [("add", False), ("correct", False), ("add", True)]
 )
 def test_a_raised_permitted_power_lifts_the_forecast_past_the_assumed_inverter_power(
