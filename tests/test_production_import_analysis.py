@@ -352,6 +352,12 @@ def test_the_capacity_of_each_day_decides_what_stands_still() -> None:
     assert (result.review["standing_still"], result.review["frozen_invalid"]) == (8, 8)
 
 
+def test_a_reading_just_under_half_a_percent_stands_whatever_the_capacity_rounds_to() -> None:
+    capacity = Row(1, date(2025, 1, 1), 13.33326, 16, inverter_capacity_mw=13.33326)
+    text = production_file(held(9, 17, 0.066666), minutes=60)
+    assert analyse(text, capacity, timestamp_edge="start").review["standing_still"] == 8
+
+
 @pytest.mark.parametrize(
     ("hourly_mw", "expected"),
     [
