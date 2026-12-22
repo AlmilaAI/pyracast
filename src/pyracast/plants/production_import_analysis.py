@@ -1,7 +1,7 @@
 import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import groupby, pairwise
@@ -30,6 +30,16 @@ from pyracast.plants.production_import_reader import (
     number,
     timestamp,
     unguarded,
+)
+from pyracast.plants.sensor_readings import (
+    SensorColumn,
+    SensorSeries,
+    Site,
+    fullest_temperature,
+    light_choices,
+    read_series,
+    sensor_columns,
+    summary,
 )
 from pyracast.plants.standing import within_standing_power
 from pyracast.solar import TimeWindows, daylight_window
@@ -74,6 +84,7 @@ class Analysis:
     review: dict[str, Any] = field(default_factory=dict)
     rows: list[Reading] = field(default_factory=list)
     refused: list[Refusal] = field(default_factory=list)
+    sensors: list[SensorSeries] = field(default_factory=list)
     hours: int = 0
 
     def count_refusals(self) -> None:
@@ -486,6 +497,37 @@ def _clean(
     result.count_refusals()
 
 
+def _with_production(table: Table, others: set[int | None]) -> Table:
+    """Leave out rows that only carry sensor readings, such as quarters beside hourly production."""
+    producing = [i for i in range(len(table.columns)) if i not in others]
+    rows = [r for r in table.rows if any(r.text(i).strip() for i in producing)]
+    return replace(table, rows=rows) if rows else table
+
+
+def _sensor_series(
+    table: Table,
+    column: SensorColumn,
+    first: int,
+    last: int | None,
+    edge: str,
+    site: Site,
+    cutoff: datetime,
+) -> SensorSeries | None:
+    samples = [
+        (record, value)
+        for record, value in zip(table.rows, column.values, strict=True)
+        if value is not None
+    ]
+    measured = replace(table, rows=[record for record, _ in samples])
+    try:
+        times, minutes = _stamps(measured, ZoneInfo(site.timezone), first, last)
+    except FileRefused:
+        return None
+    shift = minutes * MINUTE if edge == "end" else timedelta()
+    values = (value for _, value in samples)
+    return read_series(column, zip(times, values, strict=True), minutes, shift, site, cutoff)
+
+
 def analyse_file(
     table: Table,
     answers: dict[str, str],
@@ -514,6 +556,15 @@ def analyse_file(
         )
     )
     last = keys.index("end") if "end" in keys and "start" in keys else None
+    whole = table
+    sensors = sensor_columns(table)
+    described = {i for i, key in enumerate(keys) if key in {"quality", "source", "timezone"}}
+    others = {first, last, *described, *(column.index for column in sensors)}
+    if len(others - {None}) == len(keys):
+        # Without another column the file may hold production under an unusual heading.
+        sensors, others = [], {first, last, *described}
+    if sensors:
+        table = _with_production(table, others)
     times, minutes = _stamps(table, tz, first, last)
     edge = answers.get("timestamp_edge", "") if last is None else ""
     shift = minutes * MINUTE if edge == "end" else timedelta()
@@ -556,11 +607,7 @@ def analyse_file(
         review["refusal_code"] = "zero_power_ceiling"
         return result
     exported = [i for i, key in enumerate(keys) if key in {"kWh", "MWh"}]
-    indices = exported or [
-        i
-        for i, key in enumerate(keys)
-        if i not in {first, last} and key not in {"quality", "source", "timezone"}
-    ]
+    indices = exported or [i for i in range(len(keys)) if i not in others]
     options = [
         opt
         for i in indices
@@ -583,6 +630,13 @@ def analyse_file(
         return result
     if last is None and not edge:
         review["questions"].append("timestamp_edge")
+    lights = light_choices(sensors)
+    light = next((c for c in lights if c.heading == answers.get("light_column")), None)
+    if len(lights) == 1:
+        light = lights[0]
+    elif lights and light is None:
+        review["questions"].append("light_column")
+        review["light_options"] = [c.heading for c in lights]
     if option is None:
         return result
     unit = answers.get("unit") or option["inferred_unit"]
@@ -599,4 +653,11 @@ def analyse_file(
         result, table, keys, times, first, index, tz, shift, minutes, unit, cutoff, dated
     )
     _clean(result, grouped, dated, ceilings, meter, zone, latitude, longitude, edge)
+    site = Site(zone, latitude, longitude)
+    result.sensors = [
+        series
+        for column in (light, fullest_temperature(sensors))
+        if column and (series := _sensor_series(whole, column, first, last, edge, site, cutoff))
+    ]
+    review["sensors"] = [summary(series, site) for series in result.sensors]
     return result

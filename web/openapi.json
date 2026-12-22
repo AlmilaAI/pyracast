@@ -6473,7 +6473,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/ReviewVersionInput"
+                                "$ref": "#/components/schemas/ImportConfirmInput"
                             }
                         }
                     },
@@ -9769,6 +9769,10 @@
                         "type": "string",
                         "maxLength": 512
                     },
+                    "light_column": {
+                        "type": "string",
+                        "maxLength": 512
+                    },
                     "timestamp_edge": {
                         "$ref": "#/components/schemas/TimestampEdgeEnum"
                     },
@@ -9785,6 +9789,20 @@
                 "enum": ["MWh", "kWh", "kW", "MW"],
                 "type": "string",
                 "description": "* `MWh` - MWh\n* `kWh` - kWh\n* `kW` - kW\n* `MW` - MW"
+            },
+            "ImportConfirmInput": {
+                "type": "object",
+                "properties": {
+                    "review_version": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "sensors_only": {
+                        "type": "boolean",
+                        "default": false
+                    }
+                },
+                "required": ["review_version"]
             },
             "IncidentBeforeOutput": {
                 "type": "object",
@@ -13255,6 +13273,9 @@
                     "has_refused_rows": {
                         "type": "boolean"
                     },
+                    "sensors_only": {
+                        "type": "boolean"
+                    },
                     "duplicate_of_existing": {
                         "type": "boolean"
                     },
@@ -13280,6 +13301,7 @@
                     "progress",
                     "review",
                     "review_version",
+                    "sensors_only",
                     "status",
                     "stop_reason",
                     "timezone"
@@ -15162,16 +15184,6 @@
                     }
                 },
                 "required": ["intervals", "token"]
-            },
-            "ReviewVersionInput": {
-                "type": "object",
-                "properties": {
-                    "review_version": {
-                        "type": "integer",
-                        "minimum": 1
-                    }
-                },
-                "required": ["review_version"]
             },
             "SavedProductionDayOutput": {
                 "type": "object",
