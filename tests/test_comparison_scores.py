@@ -397,9 +397,7 @@ def test_the_closer_side_of_a_row_follows_its_shown_differences(series_reads: Se
     noon, afternoon = 12, 13
     read.meter(-1, 0, by_hour={noon: 1.0004, afternoon: 1.0004})
     read.issue(-1, issued_at=_morning(-1), power_mw=0, by_hour={noon: 1.0026, afternoon: 1.0026})
-    official_day(
-        read, mapping, -1, energy={noon: Decimal("0.9970"), afternoon: Decimal("0.9980")}
-    )
+    official_day(read, mapping, -1, energy={noon: Decimal("0.9970"), afternoon: Decimal("0.9980")})
     [day] = read.read("performance", **_range_query(-1, -1))["days"]
     shown = [
         (hour["forecast_error_mwh"], hour["plan_error_mwh"], hour["lower_error"])
