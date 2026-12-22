@@ -57,8 +57,9 @@
   rounded values (`src/pyracast/plants/plan_comparison.py`). Paired days set `plan_matches_forecast` when every
   compared hour equals the compared or newest pre-15:30 forecast version rounded half-up to plan decimals (0–3)
   with `>= 4` positive plan hours: a compared match shows one shared card row, a note and no highlights;
-  a match at another time names it and keeps them; both mark `"Aynı"`/`"Same"` in the day list. Times `>= 15:30` score the current version (`plan_state="late"`, `"15:30 sonrası"`/`"After
-  15:30"`) without KGÜP columns.
+  a match at another time names it and keeps them; both mark `"Aynı"`/`"Same"` in the day list. Times
+  `>= 15:30` score the current version (`plan_state="late"`, `"15:30 sonrası"`/`"After 15:30"`) without KGÜP
+  columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
 - Company plans stay immutable; operator/lab reads keep their 12:00 cutoff in
