@@ -232,6 +232,16 @@ def test_forecasts_and_future_publications_are_no_reference(
     assert len(reference_intervals(configuration, DAY, NOW)) == 48
 
 
+def test_a_plant_without_a_provider_connection_has_no_reference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    saved_actuals(system, DAY)
+    plant.configurations.update(binding=None)
+    assert reference_intervals(plant.configurations.get(), DAY, NOW) == ()
+    assert len(production_history(plant, start_date=DAY, end_date=DAY)["intervals"]) == 24
+
+
 def test_a_suspended_region_refuses_entry(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch)
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
