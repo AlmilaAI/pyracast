@@ -562,3 +562,20 @@ def test_an_export_is_read_only_inside_its_trusted_root(tmp_path: Path) -> None:
     outside.mkdir()
     with pytest.raises(ValueError, match="trusted directory"):
         read_trusted_file(path, suffixes=suffixes, trusted_root=outside)
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", "other_suffix", "link_outside"])
+def test_an_input_that_is_not_an_export_file_of_the_trusted_root_is_refused(
+    tmp_path: Path, kind: str
+) -> None:
+    root = tmp_path / "trusted"
+    root.mkdir()
+    path = root / ("note.txt" if kind == "other_suffix" else "export.json")
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "other_suffix":
+        path.write_text("{}", encoding="utf-8")
+    elif kind == "link_outside":
+        path.symlink_to(power_file(tmp_path))
+    with pytest.raises(ValueError, match="existing JSON file within the trusted directory"):
+        read_trusted_file(path, suffixes=frozenset({".json"}), trusted_root=root)
