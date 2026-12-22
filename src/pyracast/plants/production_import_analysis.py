@@ -497,9 +497,24 @@ def _clean(
     result.count_refusals()
 
 
-def _with_production(table: Table, others: set[int | None]) -> Table:
-    """Leave out rows that only carry sensor readings, such as quarters beside hourly production."""
-    producing = [i for i in range(len(table.columns)) if i not in others]
+def _has_number(table: Table, index: int) -> bool:
+    for record in table.rows:
+        try:
+            number(record.cells[index], table.decimal_comma)
+        except RowRefusedError:
+            continue
+        return True
+    return False
+
+
+def _with_production(table: Table, candidates: list[int], chosen: str | None) -> Table:
+    """Leave out rows without production, such as quarters of light beside hourly production."""
+    numeric = [i for i in candidates if _has_number(table, i)]
+    producing = (
+        [i for i in numeric if table.columns[i] == chosen]
+        or [i for i in numeric if _unit(table.columns[i])]
+        or numeric
+    )
     rows = [r for r in table.rows if any(r.text(i).strip() for i in producing)]
     return replace(table, rows=rows) if rows else table
 
@@ -563,8 +578,11 @@ def analyse_file(
     if len(others - {None}) == len(keys):
         # Without another column the file may hold production under an unusual heading.
         sensors, others = [], {first, last, *described}
+    exported = [i for i, key in enumerate(keys) if key in {"kWh", "MWh"}]
+    indices = exported or [i for i in range(len(keys)) if i not in others]
+    chosen = answers.get("column")
     if sensors:
-        table = _with_production(table, others)
+        table = _with_production(table, indices, chosen)
     times, minutes = _stamps(table, tz, first, last)
     edge = answers.get("timestamp_edge", "") if last is None else ""
     shift = minutes * MINUTE if edge == "end" else timedelta()
@@ -606,8 +624,6 @@ def analyse_file(
     if ceilings and max(ceilings.values()) <= 0:
         review["refusal_code"] = "zero_power_ceiling"
         return result
-    exported = [i for i, key in enumerate(keys) if key in {"kWh", "MWh"}]
-    indices = exported or [i for i in range(len(keys)) if i not in others]
     options = [
         opt
         for i in indices
@@ -617,7 +633,6 @@ def analyse_file(
     review["column_options"] = options
     if not options:
         raise FileRefused("incompatible_columns")
-    chosen = answers.get("column")
     option = (
         next((o for o in options if o["column"] == chosen), None)
         if chosen or len(options) > 1

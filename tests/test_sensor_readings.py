@@ -167,6 +167,28 @@ def test_hourly_production_keeps_quarter_hour_light() -> None:
     assert (found.interval_minutes, len(found.readings)) == (15, 96)
 
 
+@pytest.mark.parametrize("beside", ["Ortam sicakligi", "Alarm"])
+@pytest.mark.parametrize("unit", ["kW", "kWh"])
+def test_other_quarter_hour_columns_do_not_shorten_hourly_production(
+    beside: str, unit: str
+) -> None:
+    rows = [f"Tarih,Uretim ({unit}),Isinim,{beside}"]
+    for i in range(96):
+        moment = JULY + i * QUARTER
+        power = "" if moment.minute else f"{8000 * sunlight(moment):.1f}"
+        other = "normal" if beside == "Alarm" else temperature(moment)
+        rows.append(f"{moment},{power},{light(moment)},{other}")
+    text = "\n".join(rows)
+    first = analyse(text)
+    assert first.review["interval_minutes"] == 60
+    assert first.review["column_options"][0]["inferred_unit"] == unit
+    assert first.review["questions"] == ([] if beside == "Alarm" else ["column"])
+    result = analyse(text, column=f"Uretim ({unit})")
+    assert (len(result.rows), result.review["refused"]) == (24, 0)
+    assert float(max(r.energy_mwh for r in result.rows)) == pytest.approx(8)
+    assert len(result.sensors[0].readings) == 96
+
+
 def test_end_stamps_shift_each_series_by_its_own_length() -> None:
     rows = ["Tarih,Uretim (kW),Isinim"]
     for i in range(1, 97):
