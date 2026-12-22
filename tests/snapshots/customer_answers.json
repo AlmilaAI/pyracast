@@ -1419,26 +1419,17 @@
       "/api/tenants/1/regions/1/plants/1/production/?start_date=2026-11-09&end_date=2026-11-09": [
         200,
         {
-          "available_end_date": null,
-          "available_start_date": null,
           "configuration_id": 1,
-          "daylight_policy": "astral-3.2-sea-level-v1",
           "days": [
             {
-              "available_count": 0,
               "complete": false,
               "date": "2026-11-09",
-              "daylight_status": "normal",
               "daylight_windows": [
                 {
                   "ends_at": "2026-11-09T14:52:52.240146Z",
                   "starts_at": "2026-11-09T04:42:12.507001Z"
                 }
               ],
-              "missing_count": 0,
-              "recorded_count": 1,
-              "sunrise": "2026-11-09T04:42:12.507001Z",
-              "sunset": "2026-11-09T14:52:52.240146Z",
               "total_mwh": null
             }
           ],
@@ -1878,7 +1869,6 @@
           "native_intervals": false,
           "plant_id": 1,
           "resolution_minutes": 60,
-          "slot_scope": "full_day",
           "start_date": "2026-11-09",
           "timezone": "Europe/Istanbul"
         }
@@ -3894,26 +3884,17 @@
       "/api/tenants/1/regions/1/plants/1/production/?start_date=2026-11-09&end_date=2026-11-09": [
         200,
         {
-          "available_end_date": null,
-          "available_start_date": null,
           "configuration_id": 1,
-          "daylight_policy": "astral-3.2-sea-level-v1",
           "days": [
             {
-              "available_count": 0,
               "complete": false,
               "date": "2026-11-09",
-              "daylight_status": "normal",
               "daylight_windows": [
                 {
                   "ends_at": "2026-11-09T14:52:52.240146Z",
                   "starts_at": "2026-11-09T04:42:12.507001Z"
                 }
               ],
-              "missing_count": 0,
-              "recorded_count": 1,
-              "sunrise": "2026-11-09T04:42:12.507001Z",
-              "sunset": "2026-11-09T14:52:52.240146Z",
               "total_mwh": null
             }
           ],
@@ -4353,7 +4334,6 @@
           "native_intervals": false,
           "plant_id": 1,
           "resolution_minutes": 60,
-          "slot_scope": "full_day",
           "start_date": "2026-11-09",
           "timezone": "Europe/Istanbul"
         }

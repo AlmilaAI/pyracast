@@ -55,8 +55,6 @@ test("labelled controls are reachable by their visible labels", async ({
                   json: {
                       configuration_id: 31,
                       timezone: "Europe/Istanbul",
-                      available_start_date: "2026-01-01",
-                      available_end_date: "2026-01-01",
                       start_date: "2026-01-01",
                       end_date: "2026-01-01",
                       days: [
