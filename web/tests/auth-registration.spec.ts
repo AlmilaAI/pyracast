@@ -375,7 +375,7 @@ test("the code stage names the address and leaving it ends the pending sign-up o
         .getByRole("button", { name: "Use a different address", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Welcome back", exact: true }),
+        page.getByRole("heading", { name: "Create account", exact: true }),
     ).toBeVisible();
     expect(stage.ended()).toBe(1);
 });
@@ -421,7 +421,11 @@ for (const [flow, title, guide, leave] of [
         ).toHaveCount(0);
         await page.getByRole("button", { name: leave, exact: true }).click();
         await expect(
-            page.getByRole("heading", { name: "Welcome back", exact: true }),
+            page.getByRole("heading", {
+                name:
+                    flow === "verify_email" ? "Create account" : "Welcome back",
+                exact: true,
+            }),
         ).toBeVisible();
         expect(stage.ended()).toBe(1);
         await expect(
@@ -430,7 +434,7 @@ for (const [flow, title, guide, leave] of [
     });
 }
 
-test("a verification the server no longer holds shows an ended stage that starts again from sign-in", async ({
+test("a verification the server no longer holds shows an ended stage that starts again from sign-up", async ({
     page,
 }) => {
     const stage = await pendingStage(page, "verify_email");
@@ -460,7 +464,7 @@ test("a verification the server no longer holds shows an ended stage that starts
         .getByRole("button", { name: "Start again", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Welcome back", exact: true }),
+        page.getByRole("heading", { name: "Create account", exact: true }),
     ).toBeVisible();
     expect(stage.ended()).toBe(1);
 });
@@ -502,7 +506,7 @@ test("a rate-limited verification shows a wait stage that returns to the code or
         .getByRole("button", { name: "Use a different address", exact: true })
         .click();
     await expect(
-        page.getByRole("heading", { name: "Welcome back", exact: true }),
+        page.getByRole("heading", { name: "Create account", exact: true }),
     ).toBeVisible();
     expect(stage.ended()).toBe(1);
 });
@@ -756,7 +760,10 @@ test("resend is disabled with a countdown after a code is sent", async ({
 
 for (const [status, text] of [
     [429, "Wait a minute before asking for another code."],
-    [409, "No more codes can be sent. Sign in again to get a new code."],
+    [
+        409,
+        "No more codes can be sent. Create your account again to get a new code.",
+    ],
 ] as const) {
     test(`a resend answered with ${status} explains what to do next`, async ({
         page,
@@ -779,7 +786,7 @@ for (const [status, text] of [
     });
 }
 
-test("a resend that ends the pending sign-in asks to sign in again", async ({
+test("a resend that ends the pending sign-up asks to create the account again", async ({
     page,
 }) => {
     await pendingVerification(page);
@@ -802,7 +809,7 @@ test("a resend that ends the pending sign-in asks to sign in again", async ({
     });
     await resend.click();
     await expect(page.locator("form").getByRole("alert")).toContainText(
-        "No more codes can be sent. Sign in again to get a new code.",
+        "No more codes can be sent. Create your account again to get a new code.",
     );
     await expect(resend).toBeDisabled();
 });

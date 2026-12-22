@@ -34,7 +34,7 @@
         "resendCode": "E-posta kodunu tekrar gönder",
         "resendIn": "{seconds} sn sonra kodu tekrar gönder",
         "resendWait": "Yeni bir kod istemeden önce bir dakika bekleyin.",
-        "resendLimit": "Daha fazla kod gönderilemez. Yeni bir kod almak için yeniden giriş yapın.",
+        "resendLimit": "Daha fazla kod gönderilemez. Yeni bir kod almak için yeniden hesap oluşturun.",
         "tooManyAttempts": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin veya şifrenizi sıfırlayın.",
         "tooManyRequests": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
         "codeRequested": "Yeni kod için e-postanızı kontrol edin.",

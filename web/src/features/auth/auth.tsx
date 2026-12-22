@@ -145,7 +145,8 @@ export function Auth({
         forgetProviderLanding();
         await signOut();
         setAddress("");
-        enter("login");
+        // A password sign-in never mails a code for an address that is not confirmed.
+        enter(mode === "verify" ? "register" : "login");
     }
 
     async function finish(result: AuthResult) {

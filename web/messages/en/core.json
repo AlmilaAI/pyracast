@@ -34,7 +34,7 @@
         "resendCode": "Send email code again",
         "resendIn": "Send code again in {seconds} s",
         "resendWait": "Wait a minute before asking for another code.",
-        "resendLimit": "No more codes can be sent. Sign in again to get a new code.",
+        "resendLimit": "No more codes can be sent. Create your account again to get a new code.",
         "tooManyAttempts": "Too many attempts. Wait a few minutes and try again, or reset your password.",
         "tooManyRequests": "Too many attempts. Wait a few minutes and try again.",
         "codeRequested": "Check your email for a new code.",
