@@ -29,10 +29,9 @@ const isSplit = () => window.matchMedia(SPLIT_VIEW_QUERY).matches;
 
 function revealHeading(heading: HTMLHeadingElement | null, focus: boolean) {
     if (focus) heading?.focus({ preventScroll: true });
-    heading?.parentElement?.scrollIntoView({
-        behavior: "instant",
-        block: "start",
-    });
+    heading
+        ?.closest(".comparison-day-heading")
+        ?.scrollIntoView({ behavior: "instant", block: "start" });
 }
 
 export function DailyComparison({

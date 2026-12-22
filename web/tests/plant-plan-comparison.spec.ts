@@ -320,6 +320,14 @@ for (const language of ["en", "tr"] as const) {
         });
         const next = page.getByRole("button", { name: nextLabel, exact: true });
 
+        // On a screen shorter than the day, opening it keeps the way back in view.
+        await back.click();
+        await page.setViewportSize({ width: 390, height: 400 });
+        await rowButtons.first().click();
+        await expect(dayHeading).toBeInViewport({ ratio: 1 });
+        await expect(back).toBeInViewport({ ratio: 1 });
+        await page.setViewportSize({ width: 390, height: 844 });
+
         await back.focus();
         await page.keyboard.press("Tab");
         await expect(previous).toBeFocused();
@@ -760,4 +768,37 @@ test("visibility refresh updates error figures and lower-error highlight cleanly
     await expect(
         card.locator("tbody tr").nth(0).locator("td").first(),
     ).toHaveText("5.00");
+});
+
+test("the days table marks the smaller shown average and neither when both show equal", async ({
+    page,
+}) => {
+    const day = (on: string, forecast: number, plan: number) => ({
+        ...scoredPlanDay,
+        date: on,
+        forecast_error_average_mwh: forecast,
+        plan_error_average_mwh: plan,
+        lower_error: "plan" as const,
+        hours: [comparisonHour(on, 10, 18.0, 15.0, { planned: 19.0 })],
+    });
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...hourlyComparison(),
+        start_date: previousDate,
+        end_date: date,
+        requested_days: 2,
+        compared_days: 2,
+        plan_state: "paired" as const,
+        days: [day(previousDate, 1.404, 1.394), day(date, 1.404, 1.396)],
+    }));
+    await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${comparison}&start=${previousDate}&end=${date}`);
+    const rows = page.locator(".comparison-list-table tbody tr");
+    await expect(rows.nth(0).locator("td")).toHaveText(["1.40", "1.40"]);
+    await expect(rows.nth(0).locator("strong")).toHaveCount(0);
+    await expect(rows.nth(1).locator("td")).toHaveText([
+        "1.40",
+        "1.39 lower error",
+    ]);
+    await expect(rows.nth(1).locator("strong")).toHaveCount(1);
 });
