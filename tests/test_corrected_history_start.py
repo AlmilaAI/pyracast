@@ -146,6 +146,21 @@ def test_a_start_is_recorded_once_and_never_by_the_passing_of_days(
     assert len(set(altitudes)) == 1
 
 
+def test_a_corrected_start_opens_no_day_before_the_year_that_is_learnt_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 8, 10, tzinfo=UTC)
+    first_learnt = date(2025, 12, 8)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    seed_run(*CELL_A, fetched_at=now)
+    member, *_, plant = make_site(first_day=first_learnt, approved_at=now)
+    operator.reconcile_method_facts(now)
+    now += HOUR
+    correct(member, plant)
+    assert operator.reconcile_method_facts(now) == []
+    assert starts(plant) == [first_learnt]
+
+
 def test_a_start_that_a_person_set_stays(monkeypatch: pytest.MonkeyPatch) -> None:
     now = datetime(2026, 12, 8, 10, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)

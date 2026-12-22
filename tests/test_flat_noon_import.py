@@ -102,6 +102,11 @@ def test_a_meter_frozen_at_the_top_of_its_day_is_known_by_the_days_around_it() -
     assert invalid(month({12: 6.6})) == ["6.600000"] * 10
 
 
+def test_a_hazy_flat_noon_stays_valid_while_the_inverter_power_is_not_known() -> None:
+    unknown_inverters = Row(1, date(2025, 1, 1), None, 14)
+    assert invalid(month({12: 6.6}, unknown_inverters)) == []
+
+
 def test_weeks_at_a_lower_limit_are_the_usual_peak_of_the_plant() -> None:
     assert invalid(month(dict.fromkeys(range(30), 8.0))) == []
 
