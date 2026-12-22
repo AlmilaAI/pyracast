@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.contrib.auth.models import User
 from django.test import Client
+from django.utils import translation
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -147,6 +148,68 @@ def _days_table(sheet: Worksheet) -> tuple[int, tuple[Any, ...], list[tuple[Any,
     header = all_rows[header_idx]
     body = [row for row in all_rows[header_idx + 1 :] if row and row[0] is not None]
     return header_idx + 1, header, body
+
+
+@pytest.mark.parametrize(
+    ("language", "interval_minutes", "error", "total", "average", "forecast_time"),
+    [
+        ("tr", 60, "saatlik hata", "toplam", "ortalama", "Tahmin saati"),
+        ("tr", 15, "15 dakikalık hata", "toplam", "ortalama", "Tahmin saati"),
+        ("en", 60, "hourly error", "total", "average", "Forecast time"),
+        ("en", 15, "15-minute error", "total", "average", "Forecast time"),
+    ],
+)
+def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
+    language: str, interval_minutes: int, error: str, total: str, average: str, forecast_time: str
+) -> None:
+    start = datetime(2026, 11, 11, 9, tzinfo=UTC)
+    third = Decimal(1) / Decimal(3)
+    hour = ComparedInterval(
+        start=start,
+        end=start + timedelta(minutes=interval_minutes),
+        actual_energy_mwh=Decimal(1),
+        forecast_energy_mwh=Decimal(1) + third,
+        planned_energy_mwh=Decimal(1),
+        forecast_error_mwh=third,
+        plan_error_mwh=Decimal(0),
+        lower_error="plan",
+        provisional_production=False,
+        outage=False,
+        scored=True,
+    )
+    result = replace(
+        _synthetic_result(
+            day=start.date(),
+            timezone_name="Europe/Istanbul",
+            interval_minutes=interval_minutes,
+            hours=(hour,),
+            forecast_slot_at=None,
+        ),
+        plan_state="paired",
+        plan_error_total_mwh=Decimal(0),
+        plan_error_average_mwh=Decimal(0),
+    )
+
+    def summary(data: ComparisonResult) -> dict[str, Any]:
+        with translation.override(language):
+            book = load_workbook(BytesIO(comparison_workbook(data)))
+        try:
+            sheet = book.worksheets[0]
+            assert sheet.column_dimensions["A"].width == 40
+            rows = _rows(sheet)
+            return {str(row[0]): row[1] for row in rows[: rows.index((None,) * len(rows[0]))]}
+        finally:
+            book.close()
+
+    automatic = summary(result)
+    assert list(automatic)[-4:] == [
+        f"{name} {error}, {figure} (MWh)"
+        for name in ("Pyracast", "KGÜP")
+        for figure in (total, average)
+    ]
+    assert automatic[f"Pyracast {error}, {average} (MWh)"] == pytest.approx(1 / 3, abs=1e-12)
+    assert not {forecast_time, "Unit", "Birim"} & automatic.keys()
+    assert summary(replace(result, forecast_time="09:50"))[forecast_time] == "09:50"
 
 
 @pytest.fixture(params=["MWh", "kWh"])
@@ -364,7 +427,7 @@ def test_unlicensed_kwh_workbook_scales_full_precision_decimal_cells() -> None:
     try:
         assert wb.sheetnames == ["Days", "Hours"]
         days_sheet, hours_sheet = wb.worksheets
-        assert days_sheet["B5"].value == "kWh"
+        assert days_sheet["A6"].value == "Pyracast hourly error, total (kWh)"
         assert hours_sheet["C2"].value == pytest.approx(200.4)
         assert hours_sheet["D2"].value == pytest.approx(250.8)
         assert hours_sheet["E2"].value == pytest.approx(50.4)
@@ -426,8 +489,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Tarih",
                 "Tahmin saati",
                 "Karş\u0131laşt\u0131r\u0131lan saat",
-                "Pyracast hata (MWh)",
-                "KGÜP hata (MWh)",
+                "Pyracast saatlik hata, toplam (MWh)",
+                "KGÜP saatlik hata, toplam (MWh)",
                 "Geçici",
                 "Durum",
             )
@@ -448,8 +511,8 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Pyracast error (MWh)",
-                "KGÜP error (MWh)",
+                "Pyracast hourly error, total (MWh)",
+                "KGÜP hourly error, total (MWh)",
                 "Provisional",
                 "Status",
             )
@@ -557,7 +620,7 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
         assert "ComparisonIntervals" in hourly.tables
         assert daily["B2"].data_type == "s"
         assert daily["B2"].value == f"=1+1 Çam (#{read.plant.region_id})"
-        assert daily["B6"].value == "08:50"
+        assert daily["B5"].value == "08:50"
         assert isinstance(daily.cell(header_row_num + 1, 1).value, datetime)
         assert isinstance(daily.cell(header_row_num + 1, 2).value, datetime)
         assert hourly["A2"].is_date

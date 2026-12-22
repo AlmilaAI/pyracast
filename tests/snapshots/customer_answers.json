@@ -1328,22 +1328,6 @@
                 null
               ],
               [
-                "Unit",
-                "MWh",
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Forecast time",
-                "Automatic",
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Coverage",
                 "0 days · 0 hours",
                 null,
@@ -1352,7 +1336,7 @@
                 null
               ],
               [
-                "Pyracast — Total (MWh)",
+                "Pyracast hourly error, total (MWh)",
                 null,
                 null,
                 null,
@@ -1360,7 +1344,7 @@
                 null
               ],
               [
-                "Pyracast — Average (MWh)",
+                "Pyracast hourly error, average (MWh)",
                 null,
                 null,
                 null,
@@ -1379,7 +1363,7 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Pyracast error (MWh)",
+                "Pyracast hourly error, total (MWh)",
                 "Provisional",
                 "Status"
               ],
@@ -3793,22 +3777,6 @@
                 null
               ],
               [
-                "Unit",
-                "MWh",
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Forecast time",
-                "Automatic",
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Coverage",
                 "0 days · 0 hours",
                 null,
@@ -3817,7 +3785,7 @@
                 null
               ],
               [
-                "Pyracast — Total (MWh)",
+                "Pyracast hourly error, total (MWh)",
                 null,
                 null,
                 null,
@@ -3825,7 +3793,7 @@
                 null
               ],
               [
-                "Pyracast — Average (MWh)",
+                "Pyracast hourly error, average (MWh)",
                 null,
                 null,
                 null,
@@ -3844,7 +3812,7 @@
                 "Date",
                 "Forecast time",
                 "Compared hours",
-                "Pyracast error (MWh)",
+                "Pyracast hourly error, total (MWh)",
                 "Provisional",
                 "Status"
               ],
