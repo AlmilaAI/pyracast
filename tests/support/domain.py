@@ -28,6 +28,11 @@ def plant_today() -> date:
     return local_day(timezone.now(), ISTANBUL_ZONE)
 
 
+def established_start() -> date:
+    """A production start early enough that an outage of the last hours never precedes it."""
+    return plant_today() - timedelta(days=5)
+
+
 def declared_start(plant: Plant) -> date:
     record = declaration(plant)
     assert record is not None
