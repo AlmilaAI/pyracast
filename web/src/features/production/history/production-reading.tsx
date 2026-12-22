@@ -1,11 +1,11 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
-import { productionSource, qualityOf } from "@/lib/production";
 import type { Vocabulary } from "@/lib/vocabulary";
 import { usePlantUnits } from "@/ui/plant-units";
 import { useLabel } from "@/ui/vocabulary";
-import { sameInterval, type Interval } from "./model";
+import { sameInterval, type Interval, type SourceMark } from "./model";
+import styles from "./production-table.module.css";
 
 export type ProviderOriginalReading = Interval["provider_originals"][number];
 
@@ -50,11 +50,13 @@ export function ProviderOriginal({
 
 export function ProductionReading({
     row,
+    mark,
     basis,
     time,
     hideOriginals,
 }: {
     row: Interval;
+    mark: SourceMark | null;
     basis?: Vocabulary["MeasurementBasis"];
     time: (value: string) => string;
     hideOriginals?: ReadonlySet<string>;
@@ -64,49 +66,42 @@ export function ProductionReading({
     const units = usePlantUnits();
     const label = useLabel();
     const effective = row.effective;
-    const entered = row.observation != null || effective?.aggregated === true;
     const originals = row.provider_originals;
     const other = row.other_basis_observations;
-    const corrected = entered && originals.length > 0;
     const visibleOriginals = hideOriginals
         ? originals.filter(
               (original) => !hideOriginals.has(providerOriginalKey(original)),
           )
         : originals;
-    const source = productionSource(row);
-    const quality = effective?.quality;
     const basisName = (value: Vocabulary["MeasurementBasis"]) =>
         label("MeasurementBasis", value);
     return (
         <>
-            <div className="production-value">
-                {effective == null
-                    ? t("missing")
-                    : format.hourly(effective.energy_mwh, units)}
-                {effective &&
-                    (corrected ? (
-                        <>
-                            {" "}
-                            <span className="production-correction">
-                                {t("corrected")}
-                            </span>
-                        </>
-                    ) : source !== "settlement" ? (
-                        <>
-                            {" "}
-                            <span className="fine">{t(source)}</span>
-                        </>
-                    ) : null)}
+            <div className={`production-value ${styles.value}`}>
+                <span>
+                    {effective == null
+                        ? t("missing")
+                        : format.hourly(effective.energy_mwh, units)}
+                </span>
+                {mark && (
+                    <>
+                        {" "}
+                        <span
+                            className={
+                                mark === "corrected"
+                                    ? "production-correction"
+                                    : "fine"
+                            }
+                        >
+                            {t(mark)}
+                        </span>
+                    </>
+                )}
             </div>
             {other.length > 0 && basis && (
                 <div className="fine">{basisName(basis)}</div>
             )}
-            {quality && quality !== "valid" && (
-                <div className="fine">
-                    {label("ObservationQuality", qualityOf(quality))}
-                </div>
-            )}
-            {corrected &&
+            {mark === "corrected" &&
                 visibleOriginals.map((original) => (
                     <ProviderOriginal
                         key={providerOriginalKey(original)}

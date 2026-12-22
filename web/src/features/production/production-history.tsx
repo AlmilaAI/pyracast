@@ -35,6 +35,7 @@ import {
     revertibleHourGroup,
     sameInterval,
     saveFailure,
+    sharedMark,
     type GroupRevertOutcome,
     type History,
     type Interval,
@@ -74,6 +75,7 @@ export function ProductionHistory({
     scope,
     configuration,
     basis,
+    marketReadings,
     timezone,
     day: requestedDay,
     baseDay,
@@ -85,6 +87,8 @@ export function ProductionHistory({
     scope: PlantScope;
     configuration?: number;
     basis?: Vocabulary["MeasurementBasis"];
+    // Whether the plant's production also arrives from the market's meter.
+    marketReadings: boolean;
     timezone: string;
     day?: string;
     baseDay: string | undefined;
@@ -124,9 +128,11 @@ export function ProductionHistory({
             : "none";
     const [screen, setScreen] = useState(() => initialScreen(date, access));
     // Each message replaces the spoken node, so a message said again is announced again.
-    const [message, setSaid] = useState({ text: "", count: 0 });
-    const setMessage = (text: string) =>
-        setSaid((said) => ({ text, count: said.count + 1 }));
+    const [message, setSaid] = useState({ text: "", spoken: false, count: 0 });
+    const setMessage = (text: string, spoken = false) =>
+        setSaid((said) => ({ text, spoken, count: said.count + 1 }));
+    // What changes in the panel of the unsent correction is seen there.
+    const announce = (text: string) => setMessage(text, true);
     // Saves whose reload of these rows is still running; no export is built from rows being reloaded.
     const [reloads, setReloads] = useState(0);
     const scopeKey = `${scope.plant_id}:${date}`;
@@ -147,6 +153,7 @@ export function ProductionHistory({
             else next.add(key);
             return { scopeKey, keys: next };
         });
+    const [entryDay, setEntryDay] = useState<string>();
     const editButtons = useRef(new Map<string, HTMLButtonElement>());
     const pendingFocus = useRef<string | null>(null);
     const summaryRef = useRef<HTMLDivElement>(null);
@@ -228,7 +235,7 @@ export function ProductionHistory({
         pendingFocus.current = null;
         if (button && !button.disabled) button.focus();
         else summaryRef.current?.focus();
-    }, [editor.status, history]);
+    }, [editor.status, history, entryDay]);
     useEffect(() => {
         const active = document.activeElement;
         // The editor's form is gone, so a focus lost with it moves to the editor's one control left.
@@ -375,12 +382,16 @@ export function ProductionHistory({
     function cancel(key: string) {
         if (request({ type: "cancel" })) pendingFocus.current = key;
     }
+    // The panel of the first staged interval takes the focus itself.
+    function focusAfterStaging(key: string) {
+        if (draft) pendingFocus.current = key;
+    }
     function stage(row: Interval, action: "set" | "revert") {
         const key = intervalKey(row);
         const next = request({ type: "stage", row, action, locale });
         if (next?.editor.status !== "closed") return;
-        pendingFocus.current = key;
-        setMessage(
+        focusAfterStaging(key);
+        announce(
             proposals(staged.has(key) ? "stagedUpdated" : "staged", {
                 interval: intervalLabel(row),
             }),
@@ -392,8 +403,8 @@ export function ProductionHistory({
     ) {
         const next = request({ type: "stageGroupRevert", rows: group.rows });
         if (next?.editor.status !== "closed") return;
-        pendingFocus.current = intervalKey(row);
-        setMessage(
+        focusAfterStaging(intervalKey(row));
+        announce(
             proposals("staged", {
                 interval: intervalLabel(group.hour),
             }),
@@ -405,7 +416,7 @@ export function ProductionHistory({
     ) {
         const next = request({ type: "stageGroupRevert", rows: groupRows });
         if (!next) return;
-        setMessage(
+        announce(
             proposals("staged", {
                 interval: intervalLabel(hour),
             }),
@@ -415,17 +426,13 @@ export function ProductionHistory({
         const item = draft?.items.find((item) => item.key === key);
         const next = item && request({ type: "remove", key });
         if (!item || !next) return;
-        setMessage(
-            proposals("stagedRemoved", { interval: intervalLabel(item) }),
-        );
+        announce(proposals("stagedRemoved", { interval: intervalLabel(item) }));
         if (!next.draft) summaryRef.current?.focus();
     }
     function unstageGroup(hour: Bounds, keys: readonly string[]) {
         const next = request({ type: "removeMany", keys });
         if (!next) return;
-        setMessage(
-            proposals("stagedRemoved", { interval: intervalLabel(hour) }),
-        );
+        announce(proposals("stagedRemoved", { interval: intervalLabel(hour) }));
         if (!next.draft) summaryRef.current?.focus();
     }
     function finish(text: string) {
@@ -620,9 +627,13 @@ export function ProductionHistory({
             ? row.can_edit
             : access === "propose" && canStage(row, "set");
     const noneAvailable =
-        propose &&
+        (canManage || propose) &&
         rows.length > 0 &&
-        !rows.some((row) => row.can_propose || row.can_propose_revert);
+        !rows.some((row) =>
+            canManage
+                ? row.can_edit || row.can_revert
+                : row.can_propose || row.can_propose_revert,
+        );
     const isUnsupported = (row: Interval) =>
         Boolean(configuration) &&
         unavailableCode(row) === "unsupported_interval";
@@ -631,7 +642,9 @@ export function ProductionHistory({
         access !== "none" &&
         visibleIntervals.some((row) => !canSet(row) && isUnsupported(row));
     const rowUnavailable = (row: Interval) =>
-        isUnsupported(row) || noneAvailable ? "" : unavailable(row);
+        isUnsupported(row) || noneAvailable || access === "none"
+            ? ""
+            : unavailable(row);
     const orphaned = {
         unavailable: t("interval_changed"),
         held: t("interval_held"),
@@ -657,6 +670,20 @@ export function ProductionHistory({
     const historyLoading = reading.loading || resyncing;
     const hasValues = rows.some((row) => row.effective != null);
     const emptyDay = Boolean(history && !hasValues);
+    const officialReadings =
+        marketReadings || rows.some((row) => row.provider_originals.length > 0);
+    const dayMark = sharedMark(rows, officialReadings);
+    const firstEditable = visibleIntervals.find((row) => canAct(access, row));
+    const tableShown =
+        hasValues ||
+        entryDay === date ||
+        editor.status !== "closed" ||
+        (draft !== null && !derived.away) ||
+        rows.some(
+            (row) =>
+                row.pending_request_id != null ||
+                row.other_basis_observations.length > 0,
+        );
     const exportDownload =
         history && hasValues ? (
             <ExportDownload
@@ -712,6 +739,15 @@ export function ProductionHistory({
                                         unit: units.energy,
                                     })}
                         </strong>
+                        {dayMark && (
+                            <span>
+                                {t(
+                                    dayMark === "provisional"
+                                        ? "all_provisional"
+                                        : dayMark,
+                                )}
+                            </span>
+                        )}
                         {!emptyDay && missing > 0 && (
                             <span>
                                 {t("missing_intervals", { count: missing })}
@@ -735,13 +771,28 @@ export function ProductionHistory({
         </>
     );
     const historyTable =
-        !historyLoading && history && rows.length > 0 ? (
+        historyLoading || !history || rows.length === 0 ? null : !tableShown ? (
+            firstEditable && (
+                <button
+                    className="text-button"
+                    type="button"
+                    onClick={() => {
+                        pendingFocus.current = intervalKey(firstEditable);
+                        setEntryDay(date);
+                    }}
+                >
+                    {t("enter_values")}
+                </button>
+            )
+        ) : (
             <ProductionTable
                 tenantId={scope.tenant_id}
                 visibleGroups={visibleGroups}
                 openHours={openHours}
                 onToggleHour={toggleHour}
                 stagedKeys={staged}
+                officialReadings={officialReadings}
+                dayMark={dayMark}
                 basis={basis}
                 time={time}
                 intervalLabel={intervalLabel}
@@ -835,7 +886,7 @@ export function ProductionHistory({
                     );
                 }}
             />
-        ) : null;
+        );
     return (
         <section className="panel production-workspace">
             <h2 className="sr-only">{t("actuals")}</h2>
@@ -856,11 +907,16 @@ export function ProductionHistory({
                     />
                 )}
             </div>
-            {message.text && (
-                <Notice>
-                    <span key={message.count}>{message.text}</span>
-                </Notice>
-            )}
+            {message.text &&
+                (message.spoken ? (
+                    <p className="sr-only" role="status">
+                        <span key={message.count}>{message.text}</span>
+                    </p>
+                ) : (
+                    <Notice>
+                        <span key={message.count}>{message.text}</span>
+                    </Notice>
+                ))}
             {editor.status === "editing" && editor.reloaded && (
                 <Notice>{t("reloaded_draft_preserved")}</Notice>
             )}
@@ -937,12 +993,42 @@ export function ProductionHistory({
                     footerAction={exportDownload}
                     primaryUpload={emptyDay}
                     historyLoading={historyLoading}
+                    editing={editor.status !== "closed"}
                 >
                     {historyTable}
                 </ProductionImport>
             ) : (
                 <>
                     {historySummary}
+                    {configuration && draft && (
+                        <ProposalDraft
+                            key={draft.day}
+                            scope={scope}
+                            configuration={configuration}
+                            timezone={zone}
+                            draft={draft}
+                            controls={derived}
+                            rows={history?.intervals}
+                            intervalLabel={intervalLabel}
+                            request={request}
+                            onEvent={apply}
+                            onEdit={editStaged}
+                            onRemove={unstage}
+                            onRemoveGroup={unstageGroup}
+                            onGroupStageRevert={stageDraftGroupRevert}
+                            onReturn={() => onKeepDay(draft.day)}
+                            onDiscard={() => {
+                                if (request({ type: "discard" }))
+                                    finish(proposals("discarded"));
+                            }}
+                            onReload={reading.reload}
+                            onSent={(status) => {
+                                apply({ type: "sent" });
+                                finish(receipt(status));
+                                void reloadAfterSave();
+                            }}
+                        />
+                    )}
                     {historyTable}
                     {exportDownload && (
                         <div className="production-footer">
@@ -950,35 +1036,6 @@ export function ProductionHistory({
                         </div>
                     )}
                 </>
-            )}
-            {configuration && draft && (
-                <ProposalDraft
-                    key={draft.day}
-                    scope={scope}
-                    configuration={configuration}
-                    timezone={zone}
-                    draft={draft}
-                    controls={derived}
-                    rows={history?.intervals}
-                    intervalLabel={intervalLabel}
-                    request={request}
-                    onEvent={apply}
-                    onEdit={editStaged}
-                    onRemove={unstage}
-                    onRemoveGroup={unstageGroup}
-                    onGroupStageRevert={stageDraftGroupRevert}
-                    onReturn={() => onKeepDay(draft.day)}
-                    onDiscard={() => {
-                        if (request({ type: "discard" }))
-                            finish(proposals("discarded"));
-                    }}
-                    onReload={reading.reload}
-                    onSent={(status) => {
-                        apply({ type: "sent" });
-                        finish(receipt(status));
-                        void reloadAfterSave();
-                    }}
-                />
             )}
         </section>
     );

@@ -13,13 +13,14 @@
 - Only `net_export` with EPİAŞ enabled uses provider readings ([epias-collection.md](epias-collection.md)),
   applying cutoff, matching snapshot/job and delivery floor (latest of production start,
   subscription floor and replacement); issues and replays pin equal-timestamp evidence.
-  Shared-code peers never alter readings, entries or training. Settlement (UEVM) outranks real-time;
-  outages mark overlapping valid readings, a planned one only those without production.
+  Shared-code peers never alter readings, entries or training. Settlement (UEVM) outranks real-time.
+- Outages mark overlapping valid readings, a planned one only those without production; the production
+  page leaves out partial losses.
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else
   latest partial with readings (including zeros). Editions combine only on withdrawn hours (eligible
   same-kind answers, then real-time or gap; identical rereads never restore them).
-- Corrections show originals' intervals, values, sources and provisional status (plus quality in the
-  API); snapshot IDs, acquisition/availability times, payloads and digests stay private.
+- Corrections show originals' intervals, values, sources and provisional status; snapshot IDs, times,
+  payloads and digests stay private.
 - All readers share one policy; replays keep the recorded one.
 
 ## Entering and correcting values
@@ -37,8 +38,8 @@
 - Edits, removals, previews, proposals and imports never leave a pre-meter (`code_run == 0`) or
   provider reading partially masked (`production_partial_hour_coverage`). Where single removal would
   break an hour's coverage, admins and viewers remove all its entries together after a preview.
-- Native reads return stored intervals and gaps, inferring an empty day's cadence from recent data.
-  Grid reads sum complete finer intervals and refuse finer grids than effective rows.
+- Native reads return stored intervals and gaps, inferring an empty day's cadence from recent data;
+  grid reads sum complete finer intervals and refuse finer grids.
 
 ## File imports
 
@@ -48,8 +49,7 @@
   prior day. Semicolon CSV and Excel text accept commas and unambiguous points (`0.250`), refusing
   `12.345`. Energy or mean power converts to MWh.
 - Only a unique capacity match preselects; low-output columns keep their unit; single time columns
-  need a start/end choice. Conflicting meter points stop import; EN/TR exports keep status and source;
-  mixed statuses fail.
+  need a start/end choice. Conflicting meter points stop import; mixed statuses fail.
 - Each day uses dated capacity (zero export ceiling stops export imports) and refuses well-covered
   solar days shifted by ≥1 hour. For panels, night readings and daytime negatives within 0.5% of ceiling
   become zero. The 110% and spike checks below are for panels alone.
@@ -73,7 +73,8 @@
 
 - The browser writes value `.xlsx` files (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
   Production cells keep storage scale (3 kWh or 6 MWh decimals, half away from zero) and show
-  `hourly_decimals`; files upload back unchanged. Gaps are skipped.
+  `hourly_decimals`; files upload back unchanged, status and source words in both languages included.
+  Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset.
 - Omit provenance, internal ids and Solcast data.
-- The server writes the refused-rows `.xlsx` with row numbers and translated reasons.
+- The server writes the refused-rows `.xlsx` with translated reasons.
