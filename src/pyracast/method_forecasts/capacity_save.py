@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from math import isfinite
 from typing import cast
 
@@ -96,6 +96,44 @@ def _synced_stations(
     return sync_stations(existing, count, inverter_capacity_mw)
 
 
+def _with_corrections_since(row: Row, shown: Row | None, latest: Row) -> Row:
+    """An untouched value of the form follows what was corrected after the form was opened."""
+    if shown is None:
+        return row
+    return replace(
+        row,
+        **{
+            name: getattr(latest, name)
+            for name in ("dc_capacity_mw", "export_limit_mw", "inverter_station_count")
+            if getattr(row, name) == getattr(shown, name)
+        },
+    )
+
+
+def _keeping_layout(row: Row, source: Row, stations: tuple[CapacityStation, ...]) -> Row:
+    """What the capacity form does not show stays as in the source row."""
+    permitted, inverter = row.export_limit_mw, source.inverter_capacity_mw
+    provenance = dict(source.provenance)
+    if permitted != source.export_limit_mw:
+        provenance.pop("export_limit_mw", None)
+    if provenance.get("inverter_capacity_mw") == "assumed" and _is_permitted_power(source, row):
+        inverter = permitted
+    return replace(
+        row,
+        inverter_capacity_mw=inverter,
+        arrays=source.arrays,
+        stations=_synced_stations(stations, row.inverter_station_count, inverter),
+        storage=source.storage,
+        other_generation=source.other_generation,
+        provenance=provenance,
+    )
+
+
+def _is_permitted_power(source: Row, row: Row) -> bool:
+    """A first limit on what leaves an own site is not the power the plant was permitted."""
+    return bool(source.export_limit_mw) and bool(row.export_limit_mw)
+
+
 def _prepare_workspace_operation(
     operation: Operation,
     base: tuple[Row, ...],
@@ -106,31 +144,17 @@ def _prepare_workspace_operation(
         raise DomainError(ErrorCode.INVALID_REQUEST)
     if isinstance(operation, Add):
         inherited = in_force(before, operation.row.first_day) or before[0]
-        limit = operation.row.export_limit_mw
+        row = _with_corrections_since(
+            operation.row, in_force(base, operation.row.first_day), inherited
+        )
+        limit = row.export_limit_mw
         if (limit is None or limit <= 0) and limit != inherited.export_limit_mw:
             raise DomainError(ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw")
         highest = PlantCapacityRow.objects.filter(capacity__plant=plant).aggregate(
             last=Max("entry")
         )["last"]
-        row = operation.row
         if not row.arrays:
-            provenance = (
-                {k: v for k, v in inherited.provenance.items() if k != "export_limit_mw"}
-                if limit != inherited.export_limit_mw
-                else dict(inherited.provenance)
-            )
-            row = replace(
-                row,
-                entry=highest + 1,
-                inverter_capacity_mw=inherited.inverter_capacity_mw,
-                arrays=inherited.arrays,
-                stations=_synced_stations(
-                    (), row.inverter_station_count, inherited.inverter_capacity_mw
-                ),
-                storage=inherited.storage,
-                other_generation=inherited.other_generation,
-                provenance=provenance,
-            )
+            row = _keeping_layout(replace(row, entry=highest + 1), inherited, ())
         else:
             row = replace(
                 row,
@@ -154,25 +178,7 @@ def _prepare_workspace_operation(
                     ErrorCode.INVALID_REQUEST, POSITIVE_CAPACITY, field="export_limit_mw"
                 )
             if not operation.row.arrays:
-                provenance = (
-                    {k: v for k, v in target.provenance.items() if k != "export_limit_mw"}
-                    if limit != target.export_limit_mw
-                    else dict(target.provenance)
-                )
-                row = replace(
-                    operation.row,
-                    inverter_capacity_mw=target.inverter_capacity_mw,
-                    arrays=target.arrays,
-                    stations=_synced_stations(
-                        target.stations,
-                        operation.row.inverter_station_count,
-                        target.inverter_capacity_mw,
-                    ),
-                    storage=target.storage,
-                    other_generation=target.other_generation,
-                    provenance=provenance,
-                )
-                return Correct(row)
+                return Correct(_keeping_layout(operation.row, target, target.stations))
             return Correct(
                 replace(
                     operation.row,
@@ -228,10 +234,25 @@ def save_capacity(
             plant=plant,
         )
         if after is not None:
+            _advance_changed_form(plant, before, after, now)
             record_capacity_change(
                 actor, plant, latest.revision + 1, operation, before, after, now, origin=origin
             )
         return plant
+
+
+def _advance_changed_form(
+    plant: Plant, before: Sequence[Row], after: Sequence[Row], now: datetime
+) -> None:
+    """An open Technical details form that shows a value this save changed is out of date."""
+    today = local_day(now, plant.region.timezone)
+    if _technical_details(before, today) != _technical_details(after, today):
+        plant.parameters_revision += 1
+        plant.save(update_fields=("parameters_revision",))
+
+
+def _technical_details(rows: Sequence[Row], today: date) -> tuple[float | None, str | None]:
+    return (in_force(rows, today) or rows[-1]).inverter_capacity_mw, simple_assumed_mounting(rows)
 
 
 def revise_plant_declaration(
@@ -309,7 +330,8 @@ def revise_plant_declaration(
                             k: v for k, v in row.provenance.items() if k != "inverter_capacity_mw"
                         },
                     )
-                    if row.inverter_capacity_mw == previous_ac
+                    if row.first_day >= current_row.first_day
+                    and row.inverter_capacity_mw == previous_ac
                     else row
                     for row in updated_rows
                 ]
@@ -334,7 +356,7 @@ def revise_plant_declaration(
         )
         if layout_changed:
             check_rows(updated_rows, today, parameters.production_start)
-            if not saved_params:
+            if plant.parameters_revision == before_revision:
                 plant.parameters_revision += 1
                 plant.save(update_fields=("parameters_revision",))
             record_capacity_change(
@@ -363,6 +385,7 @@ def revise_pending_declaration(
     revision, before = capacity
     operation = Correct(first_row)
     now = timezone.now()
+    form_revision = plant.parameters_revision
     after = apply(
         operation,
         before,
@@ -376,10 +399,12 @@ def revise_pending_declaration(
         plant,
         region,
         parameters,
-        expected_revision=plant.parameters_revision,
+        expected_revision=form_revision,
         earliest_day=(after or before)[0].first_day,
     )
     if after is not None:
+        if plant.parameters_revision == form_revision:
+            _advance_changed_form(plant, before, after, now)
         record_capacity_change(
             actor,
             plant,

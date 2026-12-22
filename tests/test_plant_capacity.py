@@ -775,6 +775,61 @@ def test_concurrent_saves_keep_edits_to_different_capacity_rows(
     }
 
 
+@pytest.mark.parametrize(
+    ("corrected", "typed"),
+    [
+        ({"dc_capacity_mw": 131}, {"export_limit_mw": 90}),
+        ({"export_limit_mw": 95}, {"dc_capacity_mw": 140}),
+        ({"inverter_station_count": 28}, {"export_limit_mw": 90}),
+    ],
+    ids=["panel-power", "export-limit", "station-count"],
+)
+def test_an_add_from_a_form_opened_earlier_does_not_undo_a_correction(
+    capacity_site: CapacitySite, corrected: dict[str, Any], typed: dict[str, Any]
+) -> None:
+    site = capacity_site
+    opened = SECOND | {"first_day": FUTURE["first_day"]}
+    first = site.save("correct", entry=2, **(SECOND | corrected))
+    assert first.status_code == 200, first.content
+
+    added = site.save("add", **(opened | typed))
+
+    if added.status_code == 409:
+        assert added.json()["code"] == "capacity_entry_changed"
+        return
+    assert added.status_code == 200, added.content
+    planned = next(row for row in added.json()["capacity"]["rows"] if row["entry"] == 3)
+    assert {name: planned[name] for name in corrected} == corrected
+
+
+def test_an_add_that_waits_for_a_correction_takes_the_corrected_value(
+    capacity_site: CapacitySite,
+) -> None:
+    site = capacity_site
+    other = replace(site, client=Client())
+    other.client.force_login(site.system.member)
+    opened = SECOND | {"first_day": FUTURE["first_day"], "export_limit_mw": 90}
+
+    corrected, added = behind_open_transaction(
+        lambda: site.save("correct", entry=2, **(SECOND | {"dc_capacity_mw": 131})),
+        lambda: other.save("add", **opened),
+        expect_waiter="blocks",
+    )
+
+    assert corrected.status_code == added.status_code == 200, added.content
+    planned = next(row for row in added.json()["capacity"]["rows"] if row["entry"] == 3)
+    assert (planned["dc_capacity_mw"], planned["export_limit_mw"]) == (131, 90)
+
+
+def test_a_capacity_change_the_details_form_does_not_show_leaves_it_current(
+    capacity_site: CapacitySite,
+) -> None:
+    before = capacity_site.plant.parameters_revision
+    assert capacity_site.save("add", **FUTURE).status_code == 200
+    capacity_site.plant.refresh_from_db()
+    assert capacity_site.plant.parameters_revision == before
+
+
 def test_a_stale_same_row_edit_conflicts_after_administrator_transfer(
     capacity_site: CapacitySite,
 ) -> None:

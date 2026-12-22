@@ -25,7 +25,8 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - Workspace admins manage rows under Capacity, keeping `0` export limits read-only, letting
   unknown (`null`) export limits become positive, and preserving declared arrays, storage, other generation and
   stations (breaking a full station-AC sum clears per-station AC only). Editing `export_limit_mw` or
-  `inverter_capacity_mw` drops `assumed`. All roles read the in-force layout under Capacity.
+  `inverter_capacity_mw` drops `assumed`; an assumed inverter AC follows a changed permitted power.
+  All roles read the in-force layout under Capacity.
 - Platform admins declare any row's layout in the console (`DeclareLayout`), converting per-array DC powers
   via Hamilton largest-remainder (`dc_share` `derived`). `first_day` and `dc_capacity_mw` stay read-only there
   (before first approval, edit row 1 on Edit plant).
