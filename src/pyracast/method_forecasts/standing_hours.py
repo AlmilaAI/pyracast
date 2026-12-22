@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pyracast.incidents.stop_decisions import proven_stops
 from pyracast.openmeteo.satellite import HOUR
 from pyracast.outage_engine.stops import Span
-from pyracast.plants.capacity import Row, in_force, local_day
+from pyracast.plants.capacity import Row, covering, in_force, local_day
 from pyracast.plants.measurements import Measurement
 from pyracast.plants.standing import produced
 
@@ -24,12 +24,11 @@ def stood_hours(
     stops = tuple(
         stop
         for stop in proven_stops(plant_id, start, end, known_at)
-        if all(_only_panels_of_known_power(installations, moment, zone) for moment in stop)
+        if all(_fed_by_panels_alone(installations, moment, zone) for moment in stop)
     )
     standing = _hours_touched(stops)
     for hour in reversed(meter):
-        installed = in_force(installations, local_day(hour.starts_at, zone))
-        if installed is not None and produced(hour.energy_mwh, installed):
+        if produced(hour.energy_mwh, covering(installations, local_day(hour.starts_at, zone))):
             return stops
         if hour.starts_at in standing:
             # Without the older zeros too, a plant that stands for days is forecast far too high.
@@ -42,11 +41,10 @@ def without_hours(meter: Sequence[Measurement], stops: Iterable[Span]) -> list[M
     return [hour for hour in meter if hour.starts_at not in standing]
 
 
-def _only_panels_of_known_power(installations: Sequence[Row], moment: datetime, zone: str) -> bool:
+def _fed_by_panels_alone(installations: Sequence[Row], moment: datetime, zone: str) -> bool:
     installed = in_force(installations, local_day(moment, zone))
     return (
         installed is not None
-        and installed.inverter_capacity_mw is not None
         and not installed.storage.present
         and not installed.other_generation.present
     )

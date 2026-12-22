@@ -540,9 +540,7 @@ def _recorded_days(value: object) -> tuple[date, ...]:
     return tuple(date.fromisoformat(day) for day in value)
 
 
-def _recorded_spans(value: object) -> tuple[Span, ...]:
-    if not isinstance(value, list):
-        raise TypeError("Recorded standing hours are not a list of spans.")
+def _recorded_spans(value: Iterable[tuple[str, str]]) -> tuple[Span, ...]:
     return tuple(
         (datetime.fromisoformat(start), datetime.fromisoformat(end)) for start, end in value
     )

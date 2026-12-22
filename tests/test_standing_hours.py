@@ -250,19 +250,30 @@ def test_a_stop_over_midnight_is_left_out_from_its_first_to_its_last_hour(
     [
         {"storage": StorageSpec(present=True)},
         {"other_generation": OtherGenerationSpec(present=True)},
-        {"inverter_capacity_mw": None, "inverter_station_count": None},
     ],
-    ids=["battery", "second source", "unknown AC capacity"],
+    ids=["battery", "second source"],
 )
 def test_a_meter_that_cannot_show_a_stop_leaves_nothing_out(
     site: StandingPlant, installed: dict[str, Any]
 ) -> None:
-    changed = replace(site.installed(), stations=(), **installed)
+    changed = replace(site.installed(), **installed)
     enrol_capacity(site.plant, site.system.admin, timezone.now(), (changed,))
     site.measure(MONDAY, range(10, 13))
     site.judge()
-    assert len(site.verdicts()) == 1
+    assert site.verdicts() == ["shared_meter"]
     assert left_out(site, MONDAY) == []
+
+
+def test_a_plant_known_by_its_panels_and_export_limit_alone_is_served_too(
+    site: StandingPlant,
+) -> None:
+    unknown = replace(
+        site.installed(), inverter_capacity_mw=None, inverter_station_count=None, stations=()
+    )
+    enrol_capacity(site.plant, site.system.admin, timezone.now(), (unknown,))
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert left_out(site, MONDAY) == hours(MONDAY, 10, 11, 12)
 
 
 def test_a_battery_keeps_the_hours_beside_a_record_in_the_history(site: StandingPlant) -> None:
@@ -295,8 +306,6 @@ def issuing(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> ReplayPl
     rp = replay_plant(monkeypatch, settings)
     rp.register()
     fixed_history(date(2026, 11, 23), 5)
-    rows = capacity_rows(capacity_of(rp.plant))
-    rp.capacity(tuple(replace(row, inverter_capacity_mw=80) for row in rows), BEFORE_SLOT)
     return rp
 
 
