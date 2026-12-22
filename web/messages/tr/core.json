@@ -344,6 +344,7 @@
         },
         "microsoftHint": "Outlook, Microsoft 365, iş veya okul hesabınızı kullanın.",
         "emailDivider": "veya e-posta ile",
+        "providersUnread": "Diğer giriş yolları yüklenemedi. Yeniden deneniyor.",
         "completeSignup": "Hesabınızı tamamlayın",
         "signupHint": "Pyracast hesabınız varsa giriş yapın ve bu hesabı Hesap → Bağlı hesaplar bölümünden bağlayın.",
         "connectFailed": "Bu hesap bağlanamadı. Tekrar deneyin.",
