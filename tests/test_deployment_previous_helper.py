@@ -1562,9 +1562,110 @@ def test_a_claimed_restore_refuses_a_release_with_the_step_the_broker_evidence_a
     assert all(any(read in " ".join(call) for read in reads) for call in broker.calls)
 
 
+SERVING_COMMIT = SERVING.partition("-")[0]
+FAILED_COMMIT = "f" * 40
+
+
+@pytest.fixture
+def commits(tmp_path: Path) -> Callable[..., list[str]]:
+    def listed(*contained: str) -> list[str]:
+        path = tmp_path / "commits"
+        path.write_text("".join(f"{commit}\n" for commit in contained), encoding="utf-8")
+        return ["--commits", str(path)]
+
+    return listed
+
+
+@pytest.mark.parametrize("marker", [None, "helper", "installer"])
+@pytest.mark.parametrize("retry", [False, True])
+def test_a_release_that_does_not_contain_the_serving_commit_is_never_admitted(
+    gate: Gate,
+    capsys: pytest.CaptureFixture[str],
+    commits: Callable[..., list[str]],
+    marker: str | None,
+    retry: bool,
+) -> None:
+    if marker is not None:
+        gate.mark(marker)
+    options = [*commits(HELD_REVISION), "--automatic", HELD_REVISION, "--run", RUN]
+
+    assert admitted(capsys, *options, *(["--retry"] if retry else [])) == (
+        release_record.OVERTAKEN,
+        f"Production runs {SERVING_COMMIT}, which this release does not contain; "
+        "nothing was changed.\n",
+    )
+
+    assert gate.claimed() is None
+
+
+def test_a_release_that_contains_the_serving_commit_or_is_it_is_admitted(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    for contained in ([HELD_REVISION, SERVING_COMMIT], [SERVING_COMMIT]):
+        assert admitted(capsys, *commits(*contained), "--run", RUN) == (0, "")
+    assert gate.claimed() == f"{RUN}\n".encode()
+
+
+def test_the_first_release_of_a_host_is_admitted(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    gate.host.release.unlink()
+
+    assert admitted(capsys, *commits(HELD_REVISION), "--run", RUN) == (0, "")
+
+
+def test_a_release_is_refused_while_the_serving_release_cannot_be_named(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    gate.host.release.unlink()
+    gate.host.release.symlink_to(gate.host.release.parent / "releases")
+
+    status, text = admitted(capsys, *commits(HELD_REVISION), "--run", RUN)
+
+    assert (status, gate.claimed()) == (2, None)
+    assert "names no release (releases)" in text
+
+
+@pytest.mark.parametrize("content", [None, "", "HEAD\n"])
+def test_a_release_whose_commits_cannot_be_read_is_refused(
+    gate: Gate, tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None
+) -> None:
+    path = tmp_path / "commits"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+
+    status, text = admitted(capsys, "--commits", str(path), "--run", RUN)
+
+    assert (status, gate.claimed()) == (2, None)
+    assert text.startswith("The commits of this release cannot be read (")
+
+
+def test_an_operator_never_installs_a_release_older_than_the_one_that_failed(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    gate.mark("installer")
+
+    status, text = admitted(capsys, *commits(HELD_REVISION, SERVING_COMMIT), "--run", RUN)
+
+    assert (status, gate.claimed()) == (2, None)
+    assert text.startswith(f"The release of {FAILED_COMMIT} holds this maintenance")
+    contained = commits(HELD_REVISION, FAILED_COMMIT, SERVING_COMMIT)
+    assert admitted(capsys, *contained, "--run", RUN) == (0, "")
+
+
+def test_an_operator_releases_over_a_marker_that_names_no_release(
+    gate: Gate, capsys: pytest.CaptureFixture[str], commits: Callable[..., list[str]]
+) -> None:
+    gate.mark("helper")
+
+    assert admitted(capsys, *commits(SERVING_COMMIT), "--run", RUN) == (0, "")
+
+
 @pytest.mark.parametrize(
     "options",
     [
+        ["--commits"],
+        ["--run", RUN, "--commits", "commits"],
         ["--run", RUN + "x"],
         ["--run", RUN[:-1]],
         ["--run", "A" * 40 + "-77-1"],
