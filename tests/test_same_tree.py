@@ -99,20 +99,9 @@ def test_only_earlier_active_or_passed_runs_of_another_pull_request_publish_a_du
             id="invalid earlier pull",
         ),
         pytest.param(
-            '{"current":{"number":7,"run_id":100,"base_ref":"main"},"runs":['
-            '{"id":97,"status":"queued","pulls":[8],"base_ref":"main"},'
-            '{"id":98,"status":"queued","pulls":[]}]}',
-            id="unreadable candidate after a match",
-        ),
-        pytest.param(
             '{"current":{"number":7,"run_id":100,"base_ref":"main"},'
             '"runs":[{"id":99,"status":"completed","conclusion":null}]}',
             id="completed run without a conclusion",
-        ),
-        pytest.param(
-            '{"current":{"number":7,"run_id":100,"base_ref":"main"},'
-            '"runs":[{"id":99,"status":"queued","pulls":[]}]}',
-            id="ambiguous pull request",
         ),
     ],
 )
@@ -140,6 +129,39 @@ def test_unreadable_tree_facts_fail_and_leave_the_duplicate_output_unset(
     assert message in capsys.readouterr().out
     assert message in summary.read_text(encoding="utf-8")
     assert "Re-run failed jobs" in summary.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "pulls",
+    [{}, {"pulls": None}, {"pulls": []}, {"pulls": [8, 9]}],
+    ids=["absent", "null", "closed", "several"],
+)
+@pytest.mark.parametrize("another_run_matches", [False, True])
+def test_an_earlier_run_without_exactly_one_pull_request_is_skipped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pulls: dict[str, list[int] | None],
+    another_run_matches: bool,
+) -> None:
+    skipped = {"id": 98, "status": "completed", "conclusion": "success", **pulls}
+    match = {"id": 99, "status": "queued", "pulls": [8], "base_ref": "main"}
+    facts = tmp_path / "facts.json"
+    facts.write_text(
+        json.dumps(
+            {
+                "current": {"number": 7, "run_id": 100, "base_ref": "main"},
+                "runs": [skipped, match] if another_run_matches else [skipped],
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "output"
+    output.touch()
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+    assert main(facts) == 0
+    assert output.read_text(encoding="utf-8") == ("duplicate=true\n" if another_run_matches else "")
 
 
 @pytest.mark.parametrize("missing_base", ["current", "earlier"])

@@ -54,9 +54,10 @@ def duplicate(path: Path) -> tuple[int, int] | None:
         run_id = positive_id(run["id"])
         if run_id >= current_run or not checks_tree(run):
             continue
-        pulls = run["pulls"]
-        if not isinstance(pulls, list) or len(pulls) != 1:
-            raise ValueError(f"Run {run_id} has no unique pull request")
+        # GitHub drops a closed pull request from its runs, and a rerun would read the same.
+        pulls = run.get("pulls") or []
+        if len(pulls) != 1:
+            continue
         pull = positive_id(pulls[0])
         if base_branch(run["base_ref"]) == current_base and pull != current_pull:
             matches.append((pull, run_id))
