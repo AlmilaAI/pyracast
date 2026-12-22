@@ -104,6 +104,8 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     PlantProductionPlan,
     PlantProductionPlanHour,
+    PlantSensorReading,
+    ProductionImport,
     ProductionObservation,
 )
 from pyracast.plants.production_changes import ObservationInput
@@ -289,6 +291,8 @@ FOREIGN_KEYS = {
     ("plants.PlantRegimeRow", "plant"): ORDERED,
     ("plants.PlantRegimeRow", "regime"): ORDERED,
     ("plants.PublishedSeries", "plant"): ORDERED,
+    ("plants.PlantSensorReading", "plant"): ORDERED,
+    ("plants.PlantSensorReading", "production_import"): ORDERED,
     ("plants.PlantSubmission", "base_configuration"): ORDERED,
     ("plants.PlantSubmission", "plant"): ORDERED,
     ("plants.ProductionImportJob", "production_import"): ORDERED,
@@ -1021,6 +1025,15 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     assert set(
         ProductionObservation.objects.filter(plant=plant).values_list("starts_at", flat=True)
     ) == {start - hour, start}
+    PlantSensorReading.objects.create(
+        plant=plant,
+        production_import=ProductionImport.objects.get(plant=plant),
+        quantity="light",
+        plane="unknown",
+        starts_at=start,
+        interval_minutes=60,
+        value=0,
+    )
     from pyracast.epias import EpiasDay
     from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
     from tests.support.meter_periods import Meter, attach

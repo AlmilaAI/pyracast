@@ -3,7 +3,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
-from math import isfinite
+from math import cos, isfinite, radians
 from typing import Literal
 
 from astral import Observer, refraction_at_zenith
@@ -152,6 +152,14 @@ def daylight_window(day: date, timezone: str, latitude: float, longitude: float)
         end,
         sun_up=_sun_is_up(observer, start + (end - start) / 2),
     )
+
+
+def noon_sun_sine(daylight: Daylight, latitude: float, longitude: float) -> float:
+    """Sine of the sun's height in the middle of the day's light; 0 without daylight."""
+    if not daylight.windows:
+        return 0.0
+    begin, end = daylight.windows[0][0], daylight.windows[-1][1]
+    return cos(radians(zenith(Observer(latitude, longitude), begin + (end - begin) / 2)))
 
 
 def _height(observer: Observer, moment: datetime) -> float:

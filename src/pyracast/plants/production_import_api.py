@@ -45,9 +45,14 @@ class ReviewVersionInput(InputSerializer):
 
 class ImportAnswersInput(ReviewVersionInput):
     column = serializers.CharField(max_length=512, required=False)
+    light_column = serializers.CharField(max_length=512, required=False)
     timestamp_edge = serializers.ChoiceField(choices=("start", "end"), required=False)
     unit = serializers.ChoiceField(choices=ProductionImportUnit.choices, required=False)
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices, required=False)
+
+
+class ImportConfirmInput(ReviewVersionInput):
+    sensors_only = serializers.BooleanField(default=False)
 
 
 class ProductionImportOutput(serializers.Serializer[dict[str, Any]]):
@@ -63,6 +68,7 @@ class ProductionImportOutput(serializers.Serializer[dict[str, Any]]):
     review = serializers.DictField()
     progress = serializers.DictField()
     has_refused_rows = serializers.BooleanField()
+    sensors_only = serializers.BooleanField()
     duplicate_of_existing = serializers.BooleanField()
     finished_at = serializers.DateTimeField(allow_null=True)
     display_units = DisplayUnitsOutput()
@@ -109,6 +115,7 @@ def _data(
             review={},
             progress={},
             has_refused_rows=False,
+            sensors_only=False,
             finished_at=job.created_at,
             timezone=plant.region.timezone,
         )
@@ -124,6 +131,7 @@ def _data(
             finished_at=job.finished_at,
             timezone=job.configuration.timezone,
             has_refused_rows=getattr(job, "has_refused_rows", False),
+            sensors_only=job.sensors_only,
         )
     return dict(ProductionImportOutput(result).data)
 
@@ -214,9 +222,9 @@ class ImportAnswersView(ImportView):
 
 
 class ImportConfirmView(ImportView):
-    @extend_schema(request=ReviewVersionInput, responses=ProductionImportOutput)
+    @extend_schema(request=ImportConfirmInput, responses=ProductionImportOutput)
     def post(self, request: Request, **_kwargs: Any) -> Response:
-        return self.update(request, "confirm", ReviewVersionInput(data=request.data))
+        return self.update(request, "confirm", ImportConfirmInput(data=request.data))
 
 
 class ImportCancelView(ImportView):

@@ -2138,7 +2138,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     **_noted(
         PLANT + "production/imports/<int:job_id>/answers/",
         "POST",
-        _body({"/column": TEXT, "/review_version": VERSION}),
+        _body({"/column": TEXT, "/light_column": TEXT, "/review_version": VERSION}),
     ),
     **_noted(
         PLANT + "production/imports/<int:job_id>/confirm/",
