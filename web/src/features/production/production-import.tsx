@@ -16,6 +16,7 @@ import { plantFilename, XLSX } from "@/lib/export-file";
 import { useFormat } from "@/lib/format/use-format";
 import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
+import { saveFile } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -603,12 +604,7 @@ export function ProductionImport({
                 path: { ...scope, job_id },
             });
             const { blob } = await sendDownload(url, XLSX, language);
-            const link = Object.assign(document.createElement("a"), {
-                href: URL.createObjectURL(blob),
-                download: plantFilename(plant.name, t("file")),
-            });
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+            saveFile(blob, plantFilename(plant.name, t("file")));
             setAction({ kind: "idle" });
         } catch (error) {
             report(error);

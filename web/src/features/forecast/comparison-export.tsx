@@ -5,6 +5,7 @@ import { apiUrl } from "@/lib/api/client";
 import { displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
 import { XLSX } from "@/lib/export-file";
+import { saveFile } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { exportStem } from "@/lib/identity";
 import type { components } from "@/lib/schema";
@@ -54,16 +55,11 @@ export function ComparisonExport({
                 XLSX,
                 language,
             );
-            const object = URL.createObjectURL(blob);
-            const link = document.createElement("a");
-            link.href = object;
-            link.download =
+            saveFile(
+                blob,
                 filenamePattern.exec(disposition ?? "")?.[2] ??
-                `${exportStem(plant)}-${data.start_date}-${data.end_date}-${t("file")}.xlsx`;
-            document.body.append(link);
-            link.click();
-            link.remove();
-            setTimeout(() => URL.revokeObjectURL(object), 1000);
+                    `${exportStem(plant)}-${data.start_date}-${data.end_date}-${t("file")}.xlsx`,
+            );
             setState({ status: "started" });
         } catch (error) {
             setState({

@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from io import BytesIO, TextIOWrapper
 
 from openpyxl import Workbook
-from openpyxl.cell.cell import WriteOnlyCell
+from openpyxl.cell.cell import Cell, WriteOnlyCell
 from openpyxl.styles import Alignment
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet._write_only import WriteOnlyWorksheet
@@ -16,13 +16,13 @@ from pyracast.plants.report_identity import safe_text
 _WIDTHS = (18, 10, 24, 24, 28, 40)
 
 
-def _text(sheet: WriteOnlyWorksheet, value: str) -> WriteOnlyCell:
+def _text(sheet: WriteOnlyWorksheet, value: str) -> Cell:
     cell = WriteOnlyCell(sheet, safe_text(value))
     cell.data_type = "s"
     return cell
 
 
-def _title(sheet: WriteOnlyWorksheet, value: str) -> WriteOnlyCell:
+def _title(sheet: WriteOnlyWorksheet, value: str) -> Cell:
     cell = _text(sheet, value)
     cell.font = HEADER_FONT
     cell.fill = HEADER_FILL
