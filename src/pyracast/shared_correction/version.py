@@ -68,14 +68,17 @@ def _hours(record: BaseRecord, target: BoolArray, base: BaseDay) -> tuple[HourFo
 def _base_forecast(record: BaseRecord, day: date) -> DayForecast:
     world = record.world
     index = world.days.index(day)
+    target = world.day_index == index
     record_days = record.base.counted_days(index)
+    lowest_cap_mw = float(world.cap_mw[target].min())
     base = record.base.on(index)
     if base is None:
         refused = issue_day(world, record.chains, day)
-        known = {**vars(refused.diagnostics), "record_days": record_days}
-        return replace(refused, diagnostics=NewBaseDiagnostics(**known))
+        diagnostics = NewBaseDiagnostics(
+            **vars(refused.diagnostics), record_days=record_days, lowest_cap_mw=lowest_cap_mw
+        )
+        return replace(refused, diagnostics=diagnostics)
 
-    target = world.day_index == index
     hours = _hours(record, target, base)
     blend = base.blend_mw[world.daylight[target] & np.isfinite(base.blend_mw)]
     read = np.isfinite(world.meter_mwh) & (world.day_index <= index - METER_LAG_DAYS)
@@ -87,7 +90,7 @@ def _base_forecast(record: BaseRecord, day: date) -> DayForecast:
         meter_days=len(np.unique(world.day_index[read])),
         record_days=record_days,
         recent_from=base.recent_from,
-        lowest_cap_mw=float(world.cap_mw[target].min()),
+        lowest_cap_mw=lowest_cap_mw,
     )
     complete = all(hour.power_mw is not None for hour in hours)
     return DayForecast(

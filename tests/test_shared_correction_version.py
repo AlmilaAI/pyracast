@@ -469,6 +469,19 @@ def test_only_a_day_v4_refuses_for_its_models_or_levels_is_refused() -> None:
         assert diagnostics(without_level).mean_level is None
 
 
+def test_a_refused_day_still_names_its_lowest_cap() -> None:
+    inputs = without_runs(
+        invented_plant(TARGETS[:1], 20),
+        lambda run: run.day == TARGETS[0] and run.member is not Member.GFS,
+    )
+    out = (InverterAcInService(midnight(inputs, TARGETS[0]), 0.4 * AC_MW),)
+
+    (day,) = open_blend_v5(inputs, out).days
+
+    assert day.status == "too_few_members"
+    assert diagnostics(day).lowest_cap_mw == pytest.approx(0.4 * AC_MW)
+
+
 def test_own_misses_cover_fourteen_and_sixty_days_up_to_two_days_before() -> None:
     """Without a forecast or reading elsewhere, one noon reading shows in the spans that hold it."""
     record = BaseRecord(invented_plant(TARGETS[:1], 130))
