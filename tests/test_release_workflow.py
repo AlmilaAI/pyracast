@@ -2891,7 +2891,8 @@ DEPENDENT_CONDITIONS = AFTER_IMAGES | {
 }
 
 
-PROOF_EVENTS = "github.event_name == 'push' || github.event_name == 'merge_group'"
+PROOF_EVENTS = "${{ github.event_name != 'workflow_dispatch' && !github.event.pull_request.draft }}"
+PROOF_HISTORY = "${{ github.event_name == 'pull_request' && 1 || 0 }}"
 UNPROVEN = (
     "${{ !cancelled() && !github.event.pull_request.draft && "
     "needs.merge_proof.outputs.proven != 'true' }}"
@@ -2907,7 +2908,7 @@ PROOF_CONDITIONS = dict.fromkeys(PROVEN_JOB_IDS, UNPROVEN) | {
 SONAR_CONDITION = (
     "vars.SONAR_ENABLED == 'true' && !cancelled() && "
     "((needs.python_coverage.result == 'success' && needs.web_coverage.result == 'success') || "
-    "(github.event_name == 'merge_group' && needs.merge_proof.outputs.proven == 'true') || "
+    "(github.event_name != 'push' && needs.merge_proof.outputs.proven == 'true') || "
     "(github.event_name == 'pull_request' && "
     "(needs.python_coverage.result == 'success' || "
     "needs.python_coverage.outputs.coverage != '') && "
@@ -2997,7 +2998,7 @@ def proof_rule_problems(document: dict[str, Any]) -> list[str]:
         problems.append("first job on other events")
     if proof.get("permissions") != PROOF_READS:
         problems.append("first job with other permissions")
-    if len(checkouts) != 1 or checkouts[0]["with"].get("fetch-depth") != 0:
+    if len(checkouts) != 1 or checkouts[0]["with"].get("fetch-depth") != PROOF_HISTORY:
         problems.append("first job without the history of main")
     if len(decisions) != 1 or proof.get("outputs") != {
         name: f"${{{{ steps.{decisions[0].get('id')}.outputs.{name} }}}}" for name in PROOF_OUTPUTS
@@ -3033,7 +3034,7 @@ def test_a_push_skips_every_job_its_merge_queue_run_passed_on_the_same_commit() 
     assert set(needed_jobs(jobs["sonar"])) == {PROOF_JOB, "python_coverage", "web_coverage"}
 
 
-def test_a_group_records_the_pull_request_run_it_reuses_after_its_decision() -> None:
+def test_a_run_records_the_pull_request_run_it_reuses_after_its_decision() -> None:
     proof = ci_jobs()[PROOF_JOB]
     decision, record = proof["steps"][-2:]
 
@@ -3062,6 +3063,15 @@ def test_a_group_skips_only_what_its_pull_request_run_passed() -> None:
     marker = step(jobs["same_tree"], "Publish this run's tree marker")["with"]
     assert marker["name"].startswith(release_authorization.TREE_MARKER_PREFIX)
     assert marker["retention-days"] * 24 > release_authorization.PULL_REQUEST_PROOF_HOURS
+
+
+def test_a_repeated_tree_skips_every_job_but_its_tree_check_and_sonar() -> None:
+    jobs = ci_jobs()
+    reused = ci_result.reused_jobs("pull_request")
+
+    assert reused == RELEASE_TESTED_JOBS - {"same_tree", "shipped_web"}
+    names = {str(jobs[identifier]["name"]) for identifier in (*reused, "shipped_web")}
+    assert names == release_authorization.REPEATED_TREE_JOBS
 
 
 PROOF_BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] = [
@@ -3184,8 +3194,20 @@ def test_the_merge_proof_collector_reads_every_merge_queue_run_of_the_commit() -
     ) in script
     assert (
         "number: pull.number, head_sha: pull.head.sha, base_ref: pull.base.ref, "
-        "merged: pull.merged, head_repository: pull.head.repo?.full_name ?? null, runs: tested,"
+        "merged: pull.merged, head_repository: pull.head.repo?.full_name ?? null, runs,"
     ) in script
+    assert (
+        "if (context.eventName === 'pull_request') { proof.runs.push({ "
+        "...await runById(github, repository, context.runId), "
+        "pull_request: await pullRequestOnThisTree(github, repository, context), }); "
+        "return proof; } proof.landings = "
+    ) in script
+    assert (
+        "github.rest.actions.listArtifactsForRepo, { ...repository, "
+        f"name: `{release_authorization.TREE_MARKER_PREFIX}${{commit.tree.sha}}`, "
+        "per_page: 100, });"
+    ) in script
+    assert f"/^{release_authorization.REUSED_RUN_PREFIX}([0-9]+)$/.exec(name)" in script
     assert "return proof;" in script
     assert "} catch (error) { return { error: error.message }; }" in script
     assert "listPullRequestsAssociatedWithCommit" not in script
@@ -4193,6 +4215,7 @@ API_SCOPES = {
     "actions.listJobsForWorkflowRunAttempt": ("actions", "read"),
     "actions.listWorkflowRunArtifacts": ("actions", "read"),
     "actions.listWorkflowRuns": ("actions", "read"),
+    "git.getCommit": ("contents", "read"),
     "pulls.get": ("pull-requests", "read"),
     "pulls.list": ("pull-requests", "read"),
     "repos.getBranch": ("contents", "read"),
@@ -4263,8 +4286,12 @@ def test_the_merge_proof_collector_uses_the_permissions_of_its_job() -> None:
     job = document["jobs"][PROOF_JOB]
 
     assert needed_scopes(step(job, COLLECT_PROOF)) == [
+        ("actions.getWorkflowRun", ("actions", "read")),
         ("pulls.get", ("pull-requests", "read")),
         ("actions.listWorkflowRuns", ("actions", "read")),
+        ("pulls.get", ("pull-requests", "read")),
+        ("git.getCommit", ("contents", "read")),
+        ("actions.listArtifactsForRepo", ("actions", "read")),
         ("actions.getWorkflow", ("actions", "read")),
         ("actions.listWorkflowRuns", ("actions", "read")),
         ("actions.listWorkflowRuns", ("actions", "read")),
@@ -4277,7 +4304,9 @@ def test_the_merge_proof_collector_uses_the_permissions_of_its_job() -> None:
     _, violations = workflow_scope_violations(document)
 
     assert violations == [
+        (PROOF_JOB, "actions.getWorkflowRun"),
         (PROOF_JOB, "actions.listWorkflowRuns"),
+        (PROOF_JOB, "actions.listArtifactsForRepo"),
         (PROOF_JOB, "actions.getWorkflow"),
         (PROOF_JOB, "actions.listWorkflowRuns"),
         (PROOF_JOB, "actions.listWorkflowRuns"),

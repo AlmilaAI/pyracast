@@ -76,13 +76,15 @@ def skippable(
         base |= {"same_tree"}
     if not releasable(event, ref):
         base |= {SHIPPED_JOB}
-    if event not in {"push", "merge_group"}:
+    if event not in {"push", "merge_group", "pull_request"}:
         return base | {PROOF_JOB}
     return base | reused_jobs(event) if proven(needs) else base
 
 
 def reused_jobs(event: str) -> frozenset[str]:
-    return PROVEN_JOBS if event == "push" else PROVEN_JOBS - QUEUE_JOBS
+    if event == "merge_group":
+        return PROVEN_JOBS - QUEUE_JOBS
+    return PROVEN_JOBS if event == "push" else PROVEN_JOBS - {SHIPPED_JOB}
 
 
 def failures(
@@ -142,6 +144,12 @@ def report_failed_jobs(
             print(table, f"[CI run]({run})", sep="\n\n", file=output)
 
 
+def proving_run(needs: Mapping[str, Mapping[str, Any]], event: str) -> str:
+    if event == "push":
+        return "merge queue run"
+    return f"pull request run {needs[PROOF_JOB]['outputs']['run']}"
+
+
 def report_result(
     needs: Mapping[str, Mapping[str, Any]], event: str, environ: Mapping[str, str]
 ) -> int:
@@ -154,9 +162,8 @@ def report_result(
         report_failed_jobs(needs, failed, applicable, environ)
         return 1
     proved = skipped & reused_jobs(event) if proven(needs) else frozenset()
-    source = "merge queue run" if event == "push" else "pull request run"
     counts = (
-        f"Jobs verified by the {source}: {len(proved)}. "
+        f"Jobs verified by the {proving_run(needs, event)}: {len(proved)}. "
         f"Other jobs skipped: {len(skipped - proved)}."
         if proved
         else f"Jobs skipped: {len(skipped)}."
