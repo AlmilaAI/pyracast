@@ -487,6 +487,8 @@ def main(argv: list[str] | None = None) -> int:
     coverage = settings["tool"]["coverage"]
     coverage_floor = coverage["report"]["fail_under"]
     environment = os.environ.copy()
+    # A cache shared by checkouts reports one branch's errors on another.
+    environment["MYPY_CACHE_DIR"] = str(root / ".mypy_cache")
     if args.combine_shards:
         return combine_shards(
             args.combine_shards,

@@ -263,11 +263,22 @@ def _visible_change(old: Decimal, new: Decimal, units: DisplayUnits, *, hourly: 
     ) != round_energy_decimal(new, scale=units.scale, decimals=decimals)
 
 
+def _only_effect_unknown(
+    hour: tuple[datetime, datetime],
+    told: tuple[IncidentEvidence, ...],
+    live: tuple[IncidentEvidence, ...],
+) -> bool:
+    return any(row.effect_unknown and row.overlaps(*hour) for row in live) and not any(
+        row.stops_plant and row.overlaps(*hour) for row in (*told, *live)
+    )
+
+
 def material_energy_change(
     previous: ReportDay,
     current: ReportDay,
     units: DisplayUnits,
-    overlays: tuple[IncidentEvidence, ...],
+    told: tuple[IncidentEvidence, ...],
+    live: tuple[IncidentEvidence, ...],
 ) -> bool:
     old, new = figure(previous), figure(current)
     if old.value is None or new.value is None:
@@ -277,7 +288,7 @@ def material_energy_change(
     before = hourly_decimal_values(previous, old)
     after = hourly_decimal_values(current, new)
     return any(
-        not any(row.overlaps(*hour) for row in overlays)
+        not _only_effect_unknown(hour, told, live)
         and _visible_change(before[hour], after[hour], units, hourly=True)
         for hour in before.keys() & after.keys()
     )
@@ -371,12 +382,7 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
             gap = figure(before).gap
             if gap == "missing":
                 return Assessment(key, reason=Reason.UNCOMPARABLE_PREDECESSOR)
-            if (
-                not gap
-                and overlay_record_signature(previous, *bounds)
-                == overlay_record_signature(live, *bounds)
-                and not material_energy_change(before, candidate, key.units, live)
-            ):
+            if not gap and not material_energy_change(before, candidate, key.units, previous, live):
                 return Assessment(key)
     changed = {
         item[0]
