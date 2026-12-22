@@ -150,32 +150,13 @@ function Groups({ to, cc, hidden }: RecipientGroups) {
     );
 }
 
-function SavedView({
-    answer,
-    addresses,
-}: {
-    answer: Answer;
-    addresses: Addresses;
-}) {
+function VisibleRecipients({ answer }: { answer: Answer }) {
     const t = useTranslations("Reminders");
-    const count = answer.recipient_count;
-    const shown =
-        !answer.hide_recipients && count > 0 ? groupsOf(answer) : null;
+    const shown = groupsOf(answer);
     return (
         <div className={styles.summary}>
             <h3>{t("whoSeesWhat")}</h3>
-            <p className="recipient-count fine">
-                {t("quotaCount", { count, limit: answer.recipient_limit })}
-            </p>
-            {answer.state === "over_recipient_limit" && (
-                <Notice>
-                    {t("recipientLimitExceeded", {
-                        limit: answer.recipient_limit,
-                    })}
-                </Notice>
-            )}
-            {answer.hide_recipients && <p>{t("hiddenToday")}</p>}
-            {shown && (
+            {answer.recipient_count > 0 ? (
                 <>
                     <Groups {...shown} />
                     {!shown.to.length && !shown.cc.length && (
@@ -184,8 +165,30 @@ function SavedView({
                         </p>
                     )}
                 </>
+            ) : (
+                <p>{t("nobodyReceives")}</p>
             )}
-            {!count && <p>{t("nobodyReceives")}</p>}
+        </div>
+    );
+}
+
+function RecipientProblems({
+    answer,
+    addresses,
+}: {
+    answer: Answer;
+    addresses: Addresses;
+}) {
+    const t = useTranslations("Reminders");
+    return (
+        <>
+            {answer.state === "over_recipient_limit" && (
+                <Notice warning>
+                    {t("recipientLimitExceeded", {
+                        limit: answer.recipient_limit,
+                    })}
+                </Notice>
+            )}
             {addresses.added
                 .filter((item) => !item.eligible)
                 .map((item, index) => (
@@ -193,7 +196,7 @@ function SavedView({
                         {t("addsNoRecipient", { address: item.address })}
                     </p>
                 ))}
-        </div>
+        </>
     );
 }
 
@@ -312,12 +315,14 @@ function RoleControl({
 }
 
 function RecipientSection({
+    answer,
     addresses,
     form,
     controls,
     draft,
     update,
 }: {
+    answer: Answer;
     addresses: Addresses;
     form: Form;
     controls: Map<string, Control>;
@@ -376,14 +381,19 @@ function RecipientSection({
     );
     return (
         <fieldset className={styles.fieldset}>
-            <legend>{t("emailRecipients")}</legend>
+            <legend>
+                {t("recipientsOfLimit", {
+                    count: answer.recipient_count,
+                    limit: answer.recipient_limit,
+                })}
+            </legend>
+            <RecipientProblems answer={answer} addresses={addresses} />
             <CheckboxField
                 label={t("hideRecipients")}
                 name="hide_recipients"
                 checked={form.hide}
                 onChange={(hide) => update((now) => ({ ...now, hide }))}
             />
-            {visible && <p className="fine">{t("addressingRule")}</p>}
             <CheckboxField
                 label={t("includeWorkspaceMembers")}
                 name="include_workspace_members"
@@ -660,7 +670,7 @@ export function ReminderEditor({
 
     return (
         <>
-            <SavedView answer={answer} addresses={addresses} />
+            {!answer.hide_recipients && <VisibleRecipients answer={answer} />}
             <div ref={wrapper}>
                 <ActionForm
                     submit={t("saveReminders")}
@@ -682,6 +692,7 @@ export function ReminderEditor({
                         <Notice>{t("approvalRequired")}</Notice>
                     )}
                     <RecipientSection
+                        answer={answer}
                         addresses={addresses}
                         form={form}
                         controls={controls}

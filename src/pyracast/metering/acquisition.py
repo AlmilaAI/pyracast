@@ -418,6 +418,10 @@ def _receipt_cause(stored: MeterReceipt) -> EpiasError:
     )
 
 
+def _may_retry(req: MeterRequirement, stored: MeterReceipt) -> bool:
+    return stored.retryable or (stored.http_status is not None and req.retry_until is not None)
+
+
 def _retry_at(
     req: MeterRequirement,
     now: datetime,
@@ -555,7 +559,7 @@ def _settle_stored(claim: Claim, clock: Clock, stored: MeterReceipt) -> bool:
             at,
             terminal=not free
             and not cancelled
-            and (str(outcome) in RESPONSE_FAULTS or not stored.retryable),
+            and (str(outcome) in RESPONSE_FAULTS or not _may_retry(req, stored)),
         )
         return False
 

@@ -1,3 +1,8 @@
+import {
+    comparisonHour,
+    hourlyComparison,
+    mockHourlyComparison,
+} from "./support/forecast-series";
 import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
@@ -1984,9 +1989,7 @@ test("a proven stop leads from the forecast to a question with its hours filled 
         });
     });
     await openPlant(page);
-    await expect(
-        page.getByText(/^The plant produced nothing from/),
-    ).toBeVisible();
+    await expect(page.getByText(/^No production since/)).toBeVisible();
     await page.getByRole("link", { name: "Answer in Outages" }).click();
 
     const card = article(page, "The plant produced nothing");
@@ -2088,7 +2091,9 @@ test("a viewer reads on the forecast when the plant stood still and who answers"
     await serveCandidates(page, () => candidatePage([ended]));
     await openPlant(page);
     await expect(
-        page.getByText(/^The plant produced nothing from .*14:00.* to .*17:00/),
+        page.getByText(
+            "No production on 9 Nov 2026, 14:00–17:00. Was it an outage?",
+        ),
     ).toBeVisible();
     await expect(
         page.getByRole("link", { name: "View in Outages" }),
@@ -2111,8 +2116,66 @@ test("the forecast keeps quiet about an older stop", async ({ page }) => {
     await openPlant(page);
     await answered;
     await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
-    await expect(page.getByText(/^The plant produced nothing/)).toHaveCount(0);
+    await expect(page.getByText(/^No production since/)).toHaveCount(0);
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`an opened day of the comparison asks about the stop in its hours, however old, in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        const [stoppedDay, nextDay] = ["2026-10-20", "2026-10-21"] as const;
+        await mockHourlyComparison(page, language, "admin", () => {
+            const data = hourlyComparison();
+            const day = data.days.at(-1)!;
+            return {
+                ...data,
+                start_date: stoppedDay,
+                end_date: nextDay,
+                requested_days: 2,
+                compared_days: 2,
+                compared_intervals: 2,
+                days: [stoppedDay, nextDay].map((date) => ({
+                    ...day,
+                    date,
+                    provisional_production: "none" as const,
+                    compared_intervals: 1,
+                    hours: [comparisonHour(date, 11, 12, 0)],
+                })),
+            };
+        });
+        await serveCandidates(page, () =>
+            candidatePage([
+                {
+                    ...stopped,
+                    status: "recovered",
+                    starts_at: "2026-10-20T07:00:00Z",
+                    ends_at: "2026-10-20T11:00:00Z",
+                    observed_through: "2026-10-20T11:00:00Z",
+                },
+            ]),
+        );
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(
+            `/app/w/1/plants/11/production/?view=comparison&start=${stoppedDay}&end=${nextDay}`,
+        );
+        await expect(page.locator(".comparison-list")).toBeVisible();
+        const notice = page.locator(".notice.warning");
+        await expect(notice).toHaveCount(0);
+
+        await page.locator(".comparison-date-button").last().click();
+        await expect(notice).toHaveText(
+            tr
+                ? "20 Ekim 2026, 10:00–14:00 arasında üretim yok. Kesinti miydi? Kesinti olarak kaydedilirse bu saatler hataya sayılmaz. Kesintilerde yanıtla"
+                : "No production on 20 Oct 2026, 10:00–14:00. Was it an outage? If recorded as an outage, these hours do not count as error. Answer in Outages",
+        );
+        await page
+            .getByRole("button", { name: tr ? "Sonraki gün" : "Next day" })
+            .click();
+        await expect(page.locator(".comparison-hours")).toBeVisible();
+        await expect(notice).toHaveCount(0);
+    });
+}
 
 for (const [language, words] of [
     [

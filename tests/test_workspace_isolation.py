@@ -3561,7 +3561,6 @@ def _meter_twin(together: bool) -> dict[str, Any]:
             _publish(
                 rt_head,
                 _validated(
-                    DirectoryScope.REALTIME,
                     (
                         EpiasPlant(72, CODE, "Solar 72", "72"),
                         EpiasPlant(83, OTHER_CODE, "Solar 83", "83"),

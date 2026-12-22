@@ -1,9 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { balanceGroupPeriodLabel } from "../src/features/workspace/balance-group-period";
+import { balanceGroupPeriodLabel } from "../src/features/plant/workspace/balance-group-period";
 import {
     endsBeforeFromLastDay,
     lastDayFromEndsBefore,
-} from "../src/features/workspace/members/balance-group-input";
+} from "../src/features/plant/workspace/balance-group-input";
 
 test("inclusive last day converts to and from exclusive ends_before across month and year boundaries", () => {
     expect(lastDayFromEndsBefore(null)).toBe("");

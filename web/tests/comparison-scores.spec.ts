@@ -20,10 +20,10 @@ test.use({ hasTouch: true });
 const comparison = `${plantPath}/production/?view=comparison`;
 const labels = {
     en: {
-        errorTitle: "Hourly error (MWh)",
+        errorTitle: "Hourly error",
         hours: "Hours (MWh)",
-        days: "Days (MWh)",
-        back: "← Days",
+        days: "Average hourly error (MWh)",
+        back: "Back to days",
         waiting: "Production not in yet",
         noForecast: "No forecast",
         export: "Download Excel",
@@ -32,18 +32,15 @@ const labels = {
         provisional: "Provisional production",
         provisionalForecast: "Provisional forecast",
         outage: "Outage",
-        smallNumbers: "Small numbers: forecast − actual.",
+        smallNumbers:
+            "Small numbers: difference from the actual. Bold: closer.",
         lowerError: "lower error",
-        pyracast: "Pyracast",
-        plantPlan: "Plant plan (KGÜP)",
-        total: "Total",
-        average: "Average",
     },
     tr: {
-        errorTitle: "Saatlik hata (MWh)",
+        errorTitle: "Saatlik hata",
         hours: "Saatler (MWh)",
-        days: "Günler (MWh)",
-        back: "← Günler",
+        days: "Ortalama saatlik hata (MWh)",
+        back: "Günlere dön",
         waiting: "Üretim henüz gelmedi",
         noForecast: "Tahmin yok",
         export: "Excel indir",
@@ -52,12 +49,8 @@ const labels = {
         provisional: "Geçici üretim",
         provisionalForecast: "Geçici tahmin",
         outage: "Kesinti",
-        smallNumbers: "Küçük sayılar: tahmin − gerçekleşen.",
+        smallNumbers: "Küçük sayılar: gerçekleşenden fark. Kalın: daha yakın.",
         lowerError: "daha az hata",
-        pyracast: "Pyracast",
-        plantPlan: "Santral planı (KGÜP)",
-        total: "Toplam",
-        average: "Ortalama",
     },
 } as const;
 
@@ -97,7 +90,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.locator(".comparison-error-card")).toHaveCount(0);
         await expect(page.locator(".comparison-error-summary")).toHaveText(
             tr
-                ? "Ortalama 3,50 MWh · üretime oranı %26,4"
+                ? "Ortalama 3,50 MWh · üretime göre %26,4"
                 : "Average 3.50 MWh · 26.4% of production",
         );
         await expect(
@@ -251,7 +244,9 @@ for (const language of ["en", "tr"] as const) {
             page.getByRole("heading", { name: copy.days, exact: true }),
         ).toBeVisible();
         await expect(page.locator(".comparison-coverage")).toHaveText(
-            tr ? "7 günden 6 gün · 12 saat" : "6 of 7 days · 12 hours",
+            tr
+                ? "7 günden 6 gün · 12 saat · 11 Kasım 2026 tarihinden beri üretim geçici"
+                : "6 of 7 days · 12 hours · production provisional since 11 Nov 2026",
         );
         await expect(
             page.locator(".comparison-list-table tbody"),
@@ -311,7 +306,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(heading).toBeFocused();
         await expect(back).toBeVisible();
         await expect(back).toHaveText(copy.back);
-        await expect(previous).toHaveText("‹");
+        await expect(previous).toHaveText("←");
         await expect(
             daySection.getByRole("heading", { name: copy.hours, exact: true }),
         ).toBeVisible();
@@ -321,17 +316,17 @@ for (const language of ["en", "tr"] as const) {
         ).toBeLessThanOrEqual(390);
         expect(await accessibilityViolations(page)).toEqual([]);
 
-        // Clicking Previous day (‹) skips non-openable 10 Nov and lands on 9 Nov.
+        // Clicking Previous day (←) skips non-openable 10 Nov and lands on 9 Nov.
         await previous.click();
         await expect(page).toHaveURL(/day=2026-11-09/);
         await expect(next).toBeVisible();
-        await expect(next).toHaveText("›");
+        await expect(next).toHaveText("→");
         expect(await page.evaluate(() => window.history.length)).toBe(
             initialHistory,
         );
         expect(requests).toHaveLength(initialRequests);
 
-        // Clicking ← Days restores range card & list, clears aria-current, and moves focus to 9 Nov's row button.
+        // Clicking Back to days restores range card & list, clears aria-current, and moves focus to 9 Nov's row button.
         await back.click();
         await expect(page).not.toHaveURL(/day=/);
         await expect(rangeOverview).toBeVisible();
@@ -351,7 +346,9 @@ for (const language of ["en", "tr"] as const) {
         await expect(listSection.locator("[aria-current='true']")).toHaveCount(
             1,
         );
-        await expect(page.locator(".comparison-day-nav")).toHaveCount(0);
+        await expect(
+            page.locator(".comparison-day .archive-date-nav"),
+        ).toHaveCount(0);
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(1280);
@@ -433,20 +430,29 @@ for (const language of ["en", "tr"] as const) {
                 tr ? ["5,00", "2,50"] : ["5.00", "2.50"],
             );
 
-            // Days list row matches 2 hours, 3.00 (bold) vs 5.00; full-outage day shows Outage/Kesinti.
+            // The day's row repeats the averages of its card and names the hours they rest on; a full-outage day shows Outage/Kesinti.
             const listRows = page.locator(".comparison-list-table tbody tr");
-            await expect(listRows.nth(0).locator("td").nth(0)).toHaveText("2");
+            await expect(listRows.nth(0).locator("th .fine")).toHaveText(
+                tr ? "2/4 saat" : "2 of 4 hours",
+            );
             await expect(
-                listRows.nth(0).locator("td").nth(1).locator("strong"),
-            ).toContainText(tr ? "3,00" : "3.00");
-            await expect(listRows.nth(0).locator("td").nth(2)).toHaveText(
-                tr ? "5,00" : "5.00",
+                listRows.nth(0).locator("td").nth(0).locator("strong"),
+            ).toContainText(tr ? "1,50" : "1.50");
+            await expect(listRows.nth(0).locator("td").nth(1)).toHaveText(
+                tr ? "2,50" : "2.50",
             );
             await expect(listRows.nth(1).locator("td")).toHaveText(copy.outage);
 
             if (width === 390) {
                 await listRows.nth(0).getByRole("button").tap();
             }
+            await expect(
+                page.locator(".comparison-day .comparison-error-card tbody td"),
+            ).toHaveText(
+                tr
+                    ? ["3,00", "1,50", "5,00", "2,50"]
+                    : ["3.00", "1.50", "5.00", "2.50"],
+            );
 
             // Open hourly table: one muted note explains small numbers; no repeated Fark/Difference in rows;
             // hour 3 has Kesinti/Outage; hour 4 has —.
@@ -604,7 +610,7 @@ for (const language of ["en", "tr"] as const) {
             .locator(".comparison-list-table tbody tr")
             .first();
         await expect(waitingRow.locator("td")).toHaveText(copy.waiting);
-        await expect(waitingRow.locator("td")).toHaveAttribute("colspan", "3");
+        await expect(waitingRow.locator("td")).toHaveAttribute("colspan", "2");
         await waitingRow.getByRole("button").click();
         await expect(page.locator(".comparison-day > p")).toHaveText([
             copy.waiting,
@@ -788,12 +794,12 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.locator(".comparison-error-card")).toHaveCount(0);
         await expect(page.locator(".comparison-error-summary")).toHaveText(
             tr
-                ? "Ortalama 5 kWh · üretime oranı %3,1"
+                ? "Ortalama 5 kWh · üretime göre %3,1"
                 : "Average 5 kWh · 3.1% of production",
         );
-        await expect(page.locator(".comparison-list-table")).toContainText(
-            copy.pyracast,
-        );
+        await expect(
+            page.locator(".comparison-list-table thead th"),
+        ).toHaveText(tr ? ["Tarih", "Hata"] : ["Date", "Error"]);
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(390);
