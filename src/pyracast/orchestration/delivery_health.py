@@ -72,7 +72,10 @@ from pyracast.method_forecasts.background_admission import (
     PRODUCTION_IMPORT_WAITING,
     actionable_production_import,
 )
-from pyracast.method_forecasts.forecast_update_reconcile import overdue_forecast_update_region_ids
+from pyracast.method_forecasts.forecast_update_reconcile import (
+    failed_forecast_update_regions,
+    overdue_forecast_update_region_ids,
+)
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
@@ -692,6 +695,11 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: _regions(overdue_forecast_update_region_ids(window.now)),
         alarm=True,
+    ),
+    Check(
+        "failed_forecast_updates",
+        "plants",
+        lambda _: Q(pk__in=failed_forecast_update_regions()),
     ),
 )
 _BY_KEY = {item.key: item for item in CHECKS}

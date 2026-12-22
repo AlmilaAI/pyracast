@@ -42,6 +42,10 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   their current location and basis and a computable layout. Approved plants refused by `LAYOUT_REFUSALS` or
   awaiting weather data, method facts or warm-up in a supported time zone before their first live paid issue
   appear under `plants_not_forecast_yet` (`alarm=False`).
+- A forward forecast update that spent its attempts is retried hourly while its day is ahead.
+  `failed_forecast_updates` alarms from the spent attempts, so a new try never clears it: only success, a
+  changed target, a refusal, the day's end or the plant's removal does. `overdue_forecast_updates` leaves
+  these rows out.
 - `plants_not_forecast_yet` count and console explanations share `src/pyracast/method_forecasts/readiness.py`
   reasons, including plants awaiting production data.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
