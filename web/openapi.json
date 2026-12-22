@@ -11726,6 +11726,11 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "forecast_error_share": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "plan_error_total_mwh": {
                         "type": "number",
                         "format": "double",
@@ -11747,6 +11752,14 @@
                             }
                         ]
                     },
+                    "plan_matches_forecast": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/PlanForecastMatchOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "hours": {
                         "type": "array",
                         "items": {
@@ -11758,12 +11771,14 @@
                     "compared_intervals",
                     "date",
                     "forecast_error_average_mwh",
+                    "forecast_error_share",
                     "forecast_error_total_mwh",
                     "forecast_slot_at",
                     "hours",
                     "lower_error",
                     "plan_error_average_mwh",
                     "plan_error_total_mwh",
+                    "plan_matches_forecast",
                     "plan_state",
                     "provisional_production",
                     "reason"
@@ -11928,6 +11943,11 @@
                         "format": "double",
                         "nullable": true
                     },
+                    "forecast_error_share": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
                     "plan_error_total_mwh": {
                         "type": "number",
                         "format": "double",
@@ -11970,6 +11990,7 @@
                     "end_date",
                     "evaluated_at",
                     "forecast_error_average_mwh",
+                    "forecast_error_share",
                     "forecast_error_total_mwh",
                     "forecast_time",
                     "forecast_times",
@@ -11990,6 +12011,25 @@
                 "enum": ["none", "paired", "missing", "late"],
                 "type": "string",
                 "description": "* `none` - none\n* `paired` - paired\n* `missing` - missing\n* `late` - late"
+            },
+            "PlanForecastMatchOutput": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "$ref": "#/components/schemas/PlanForecastMatchOutputKindEnum"
+                    },
+                    "forecast_time": {
+                        "type": "string",
+                        "nullable": true,
+                        "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9](?![\\s\\S])"
+                    }
+                },
+                "required": ["forecast_time", "kind"]
+            },
+            "PlanForecastMatchOutputKindEnum": {
+                "enum": ["compared", "other"],
+                "type": "string",
+                "description": "* `compared` - compared\n* `other` - other"
             },
             "PlantCodeConflict": {
                 "type": "object",

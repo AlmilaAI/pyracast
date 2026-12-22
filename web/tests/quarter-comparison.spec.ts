@@ -70,9 +70,11 @@ function quarterDay(
         compared_intervals: count,
         forecast_error_total_mwh: diff * count,
         forecast_error_average_mwh: diff,
+        forecast_error_share: actualMwh > 0 ? diff / actualMwh : null,
         plan_error_total_mwh: null,
         plan_error_average_mwh: null,
         lower_error: null,
+        plan_matches_forecast: null,
         hours,
     };
 }
@@ -90,6 +92,15 @@ function quarterPerformance(
         (sum, day) => sum + (day.forecast_error_total_mwh ?? 0),
         0,
     );
+    const totalActual = days.reduce(
+        (sum, day) =>
+            sum +
+            day.hours.reduce(
+                (daySum, hour) => daySum + (hour.actual_energy_mwh ?? 0),
+                0,
+            ),
+        0,
+    );
     return {
         ...base,
         display_units: units,
@@ -104,6 +115,7 @@ function quarterPerformance(
         forecast_error_total_mwh: totalError,
         forecast_error_average_mwh:
             totalIntervals > 0 ? totalError / totalIntervals : null,
+        forecast_error_share: totalActual > 0 ? totalError / totalActual : null,
         plan_error_total_mwh: null,
         plan_error_average_mwh: null,
         lower_error: null,
@@ -167,7 +179,11 @@ for (const language of ["en", "tr"] as const) {
                     exact: true,
                 }),
             ).toBeVisible();
-            await expect(card.locator("tbody tr td")).toHaveText(["4", "1"]);
+            await expect(card.locator(".comparison-error-summary")).toHaveText(
+                tr
+                    ? "Ortalama 1 kWh · üretime oranı %10,0"
+                    : "Average 1 kWh · 10.0% of production",
+            );
             await expect(
                 page.getByRole("heading", {
                     name: tr ? "15 dakika (kWh)" : "15 minutes (kWh)",

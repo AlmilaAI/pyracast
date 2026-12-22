@@ -1496,3 +1496,60 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
     stored_again(corrupt, payloads=bad_payloads)
     at_0950 = read.read("performance", **_range_query(-2, -2), forecast_time="09:50")
     assert at_0950["days"][0]["reason"] == "invalid_forecast_data"
+
+
+def test_error_share_uses_scored_totals_handles_zero_outages_and_quarters(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.incidents.operations import save_incident
+
+    read = series_reads
+    # Day -2: actual 10 MWh/h, forecast 12 MWh/h across 11 daylight hours -> 22/110 = 0.200
+    # Day -1: actual 50 MWh/h, forecast 51 MWh/h with 1 outage hour excluded -> 10/500 = 0.020
+    # Range: 32/610 = 0.052459... -> 0.052 (not average of daily shares)
+    read.meter(-2, 10.0)
+    read.issue(-2, issued_at=_morning(-2), power_mw=12.0)
+    read.meter(-1, 50.0)
+    read.issue(-1, issued_at=_morning(-1), power_mw=51.0)
+    outage_start = plan_day_start(read, -1) + 12 * HOUR
+    save_incident(
+        Member(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind="grid",
+        title="Noon stop",
+        notes="",
+        starts_at=outage_start,
+        ends_at=outage_start + HOUR,
+        effect="plant_stopped",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    # Day -3: zero measured production across all scored hours -> share is None.
+    read.meter(-3, 0.0)
+    read.issue(-3, issued_at=_morning(-3), power_mw=3.0)
+
+    ranged = read.read("performance", **_range_query(-2, -1))
+    assert ranged["plan_state"] == "none"
+    assert ranged["forecast_error_share"] == pytest.approx(0.052)
+    day_m2, day_m1 = ranged["days"]
+    assert day_m2["forecast_error_share"] == pytest.approx(0.2)
+    assert day_m1["compared_intervals"] == 10
+    assert day_m1["forecast_error_share"] == pytest.approx(0.02)
+
+    zero_day = read.read("performance", **_range_query(-3, -3))
+    assert zero_day["plan_state"] == "none"
+    assert zero_day["forecast_error_average_mwh"] == pytest.approx(3.0)
+    assert zero_day["forecast_error_share"] is None
+    assert zero_day["days"][0]["forecast_error_share"] is None
+
+    # 15-minute plant: actual 1.0 MWh/q, forecast 1.0315 MWh/q -> 0.0315 rounds half-up to 0.032.
+    _set_interval(read, 15)
+    _quarter_meter(read, -4, Decimal("1.000000"))
+    q_issue = read.issue(-4, issued_at=_morning(-4), power_mw=4.126)
+    _attach_quarter_payload(q_issue, plan_day_start(read, -4), default_quarter_mwh=1.0315)
+    quarter = read.read("performance", **_range_query(-4, -4))
+    assert quarter["comparison_interval_minutes"] == 15
+    assert quarter["forecast_error_share"] == pytest.approx(0.032)
+    assert quarter["days"][0]["forecast_error_share"] == pytest.approx(0.032)

@@ -97,9 +97,11 @@ def _synthetic_result(
         compared_intervals=len(scored),
         forecast_error_total_mwh=fc_total,
         forecast_error_average_mwh=fc_avg,
+        forecast_error_share=None,
         plan_error_total_mwh=None,
         plan_error_average_mwh=None,
         lower_error=None,
+        plan_matches_forecast=None,
         hours=hours,
     )
     return ComparisonResult(
@@ -123,6 +125,7 @@ def _synthetic_result(
         all_provisional=False,
         forecast_error_total_mwh=fc_total,
         forecast_error_average_mwh=fc_avg,
+        forecast_error_share=None,
         plan_error_total_mwh=None,
         plan_error_average_mwh=None,
         lower_error=None,

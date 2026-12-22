@@ -38,7 +38,7 @@ const labels = {
         reason: "Bu saatte tahmin yok",
         download: "Excel indir",
         count: "2 gün · 2 saat",
-        partialCount: "1/2 gün · 1 saat",
+        partialCount: "2 günden 1 gün · 1 saat",
         back: "← Günler",
         after1530: "15:30 sonrası",
         suffix: "karsilastirma",
