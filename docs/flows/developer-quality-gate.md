@@ -8,9 +8,9 @@
 - Python parts run one xdist worker per vCPU; reduce the count if jobs wait for runners.
   `scripts/pytest_shard.py` weights modules by recorded seconds (or mean time per measured test times test
   count when unmeasured), splits measured modules above the mean part load into the fewest equal pieces at or
-  below it, keeps other modules whole and places pieces longest first onto the lightest part. Refresh
-  `tests/support/test-durations.json` from a passing `test-durations` artifact when `Python coverage` reports
-  uneven parts or missing modules.
+  below it, keeps other modules whole and places pieces longest first onto the lightest part. When `Python
+  coverage` reports uneven parts or missing modules, run `uv run --locked python -m scripts.refresh_test_durations`:
+  it takes the table measured by the newest successful run.
 - Ordinary tests have a 360 s limit (`pyproject.toml`); the `migration` marker on `test_*_migration.py` and
   `test_*_migrations.py` (`tests/conftest.py`) gives 900 s unless overridden (`timeout`, `--timeout`,
   `PYTEST_TIMEOUT`, `-o timeout=...`). The fault handler dumps stacks after 300 s.
