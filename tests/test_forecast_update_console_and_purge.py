@@ -62,7 +62,7 @@ def test_console_operations_summary_overdue_alarm_and_trash_purge_order(
     ctx = operations_context()
     assert "forecast_updates" in ctx
     assert ctx["forecast_updates"]["due_count"] == 1
-    assert ctx["forecast_updates"]["oldest_due_at"] == now - timedelta(minutes=35)
+    assert ctx["forecast_updates"]["oldest_due"]["at"] == now - timedelta(minutes=35)
 
     # Create version and refusal rows, trash region past retention, and verify purge succeeds.
     version_model.objects.create(
