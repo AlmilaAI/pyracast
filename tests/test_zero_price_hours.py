@@ -170,23 +170,20 @@ def propose_stop(
             "en",
             [
                 "Site: The price is zero in 8 hours tomorrow",
-                "Hours: 09:00\u201312:00, 13:00\u201318:00",
-                "Expected in these hours: 400.00 MWh",
-                "Tomorrow's total: 550.00 MWh",
-                "Total without these hours: 150.00 MWh",
-                "Enter stop hours: ",
+                "The price is zero tomorrow 09:00\u201312:00, 13:00\u201318:00; 400.00 MWh is "
+                "expected. If the plant will stop, add a planned outage; otherwise the forecast "
+                "stays the same.",
+                "Add planned outage: ",
             ],
         ),
         (
             "tr",
             [
                 "Site: Yarın 8 saatte fiyat sıfır",  # noqa: RUF001 -- Turkish copy.
-                "Saatler: 09:00\u201312:00, 13:00\u201318:00",
-                "Bu saatlerde beklenen: 400,00 MWh",
-                "Yarın toplam: 550,00 MWh",  # noqa: RUF001 -- Turkish copy.
-                "Bu saatler olmadan toplam: 150,00 MWh",
-                "Santral duracaksa saatleri girin. Girmezseniz tahmin değişmez.",
-                "Duruş saatlerini gir: ",
+                "Yarın 09:00\u201312:00, 13:00\u201318:00 saatlerinde fiyat sıfır; 400,00 MWh "  # noqa: RUF001 -- Turkish copy.
+                "bekleniyor. Santral duracaksa planlı kesinti ekleyin; eklemezseniz tahmin "  # noqa: RUF001 -- Turkish copy.
+                "değişmez.",
+                "Planlı kesinti ekle: ",  # noqa: RUF001 -- Turkish copy.
             ],
         ),
     ],
@@ -503,9 +500,9 @@ def test_an_updated_forecast_due_within_a_quarter_of_an_hour_asks_too(
     message = mail.outbox[-1]
     assert isinstance(message, EmailMultiAlternatives)
     wanted = (
-        ["The price is zero in 8 hours tomorrow", "480.00 MWh", "Enter stop hours:"]
+        ["The price is zero tomorrow 09:00", "480.00 MWh is expected.", "Add planned outage:"]
         if language == "en"
-        else ["Yarın 8 saatte fiyat sıfır", "480,00 MWh", "Duruş saatlerini gir:"]  # noqa: RUF001 -- Turkish copy.
+        else ["saatlerinde fiyat sıfır; 480,00 MWh", "Planlı kesinti ekle:"]  # noqa: RUF001 -- Turkish copy.
     )
     for text in wanted:
         assert text in message.body
@@ -669,7 +666,7 @@ def test_a_saved_answer_gives_the_announced_total_and_closes_the_question(
     assert "zero_price_hours" not in client.get(f"{root}/outages/").json()
     forecast = client.get(f"{root}/forecast/", {"date": TOMORROW.isoformat()}).json()
     total = forecast["outage_scenario"]["result"]["energy_mwh"]
-    assert total == pytest.approx(offered.total_without_mwh)
+    assert total == pytest.approx(offered.total_mwh - offered.energy_mwh)
     with pytest.raises(DomainError, match="already covers"):
         plan_stop(plant, "14:11", (9, 12), (13, 18))
 

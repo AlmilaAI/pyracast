@@ -1,10 +1,12 @@
 import re
 from base64 import b64decode
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from html import unescape
 from io import BytesIO
 from math import nextafter
 from typing import cast
 from zipfile import ZipFile
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.utils import translation
@@ -221,18 +223,21 @@ def test_no_part_of_the_mail_says_how_a_figure_is_composed(source_kind: str, lan
         (
             "en",
             "Tomorrow · Mon 16 Nov 2026",
-            "Today · Sun 15 Nov 2026",
+            "Today&#x27;s forecast · Sunday 15 November 2026",
             "1,284.25",
-            ("Tomorrow (Mon 16 Nov 2026): 1,284.25 MWh", "Today (Sun 15 Nov 2026): 1.25 MWh"),
+            (
+                "Tomorrow · Mon 16 Nov 2026: 1,284.25 MWh",
+                "Today's forecast · Sunday 15 November 2026: 1.25 MWh",
+            ),
         ),
         (
             "tr",
             "Yar\u0131n · 16 Kas\u0131m 2026 Pazartesi",
-            "Bugün · 15 Kas\u0131m 2026 Pazar",
+            "Bugünün tahmini · 15 Kas\u0131m 2026 Pazar",
             "1.284,25",
             (
-                "Yar\u0131n (16 Kas\u0131m 2026 Pazartesi): 1.284,25 MWh",
-                "Bugün (15 Kas\u0131m 2026 Pazar): 1,25 MWh",
+                "Yar\u0131n · 16 Kas\u0131m 2026 Pazartesi: 1.284,25 MWh",
+                "Bugünün tahmini · 15 Kas\u0131m 2026 Pazar: 1,25 MWh",
             ),
         ),
     ],
@@ -277,7 +282,9 @@ def test_the_subject_names_the_plant_first_and_tomorrows_state(
     message = rendered(source, language)
     subject += " · Delta"
     assert message["subject"] == subject
-    assert message["attachment_name"] == "example-solar-plant-2026-11-16.xlsx"
+    assert message.get("attachment_name") == (
+        None if kind == "missing" else "example-solar-plant-2026-11-16.xlsx"
+    )
     assert f'aria-label="{subject}"' in message["html"]
 
 
@@ -372,12 +379,14 @@ def test_a_day_without_a_total_shows_a_sentence_and_no_partial_sum(
     [
         (
             "en",
-            "The forecast for Monday 16 November 2026 could not be prepared.",
+            "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again "
+            "by 15:25.",
             "Open plant in Pyracast",
         ),
         (
             "tr",
-            "16 Kas\u0131m 2026 Pazartesi için üretim tahmini haz\u0131rlanamad\u0131.",
+            "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
+            "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz.",
             "Santrali Pyracast&#x27;te aç",
         ),
     ],
@@ -386,16 +395,106 @@ def test_without_any_data_the_mail_has_no_figure_and_no_file(
     language: str, sentence: str, label: str
 ) -> None:
     source = context(empty(), today=empty())
+    source["later_mail_by"] = "2026-11-15T12:25:00+00:00"
     message = rendered(source, language)
     assert "attachment_base64" not in message
     assert "attachment_name" not in message
-    assert sentence in message["html"]
+    assert sentence in unescape(message["html"])
     assert sentence in message["body"]
     assert f'<a href="{PLANT_URL}" ' in message["html"]
     assert f">{label}</a>" in message["html"]
     assert f"{PLANT_URL}\n" in message["body"]
     assert "MWh" not in message["html"] + message["body"]
     assert "Excel" not in message["html"] + message["body"]
+
+
+@pytest.mark.parametrize("today", [None, "empty"], ids=["with today", "without today"])
+def test_a_mail_after_the_last_update_promises_no_other_and_carries_no_file(
+    today: str | None,
+) -> None:
+    message = rendered(context(None, today=empty() if today else None))
+    for part in (unescape(message["html"]), message["body"]):
+        assert "Tomorrow's forecast is not ready yet." in part
+        assert "email you again" not in part
+        assert ("Today's forecast" in part) is (today is None)
+    assert "attachment_name" not in message
+
+
+@pytest.mark.parametrize(
+    ("previous", "language", "line"),
+    [
+        (3.456, "en", "In the previous email: 3.46 MWh"),
+        (3.456, "tr", "Önceki e-postada: 3,46 MWh"),
+        (2.501, "en", None),
+        (None, "en", None),
+    ],
+    ids=["other", "other in Turkish", "same shown figure", "unknown"],
+)
+def test_an_updated_mail_says_what_the_total_was(
+    previous: float | None, language: str, line: str | None
+) -> None:
+    source = context(payload())
+    source["previous_total_mwh"] = previous
+    message = rendered(source, language)
+    html = unescape(message["html"]).replace("\u00a0", " ")
+    for part in (html, message["body"]):
+        if line is None:
+            assert "previous email" not in part
+        else:
+            assert part.index("2.50" if language == "en" else "2,50") < part.index(line)
+            assert part.index(line) < part.index("Today" if language == "en" else "Bugünün")
+
+
+@pytest.mark.parametrize(
+    ("day", "hours"),
+    [(date(2026, 11, 16), 24), (date(2026, 3, 29), 23), (date(2026, 10, 25), 25)],
+    ids=["usual day", "23 hours", "25 hours"],
+)
+def test_the_file_lists_every_hour_of_tomorrow_and_leaves_a_missing_one_empty(
+    day: date, hours: int
+) -> None:
+    zone = ZoneInfo("Europe/Berlin")
+    start = datetime.combine(day, time(), zone).astimezone(UTC)
+    sunrise = datetime.combine(day, time(8), zone).astimezone(UTC)
+    data = payload(missing=True)
+    data["intervals"] = [
+        {
+            "start": (sunrise + timedelta(hours=hour)).isoformat(),
+            "end": (sunrise + timedelta(hours=hour + 1)).isoformat(),
+            "energy_mwh": 1.5,
+            "coverage_fraction": 1,
+            "complete": True,
+        }
+        for hour in (0, 2)
+    ]
+    cast(dict[str, object], data["daylight"])["windows"] = [
+        {"start": sunrise.isoformat(), "end": (sunrise + timedelta(hours=3)).isoformat()}
+    ]
+    source = context(data)
+    source["timezone"] = "Europe/Berlin"
+    cast(list[dict[str, object]], source["days"])[1]["date"] = day.isoformat()
+    message = rendered(source)
+    book = load_workbook(BytesIO(b64decode(message["attachment_base64"])))
+    cells = list(book.worksheets[0].iter_rows(values_only=True))
+    first = next(row for row, values in enumerate(cells) if values[0] == "Hourly values") + 4
+    listed = cells[first : first + hours]
+    assert cells[first + hours][0] is None
+    assert [(row[0], row[1]) for row in listed] == [
+        tuple(
+            (start + timedelta(hours=hour + step)).astimezone(zone).replace(tzinfo=None)
+            for step in (0, 1)
+        )
+        for hour in range(hours)
+    ]
+    dawn = int((sunrise - start) / timedelta(hours=1))
+    assert [row[2] for row in listed] == [
+        *[0] * dawn,
+        1.5,
+        None,
+        1.5,
+        *[0] * (hours - dawn - 3),
+    ]
+    assert "00:00" not in message["body"]
 
 
 def test_the_only_link_opens_the_plants_forecast_for_tomorrow() -> None:

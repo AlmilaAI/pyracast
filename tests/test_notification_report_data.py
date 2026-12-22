@@ -135,7 +135,7 @@ def test_both_plants_with_the_same_subject_label_show_their_own_number(
             subject=short + number,
             forecast=forecast,
         )
-        plain, _ = build_unavailable_message(item)
+        plain, _ = build_unavailable_message(item, SLOT)
         assert plain.subject == f"{short}{number}: no forecast for Wed 11 Nov · Tenant"
         assert plain.body.splitlines()[:2] == [full + number, "Workspace: Tenant"]
 
@@ -251,7 +251,7 @@ def empty(values: list[Any]) -> bool:
     return all(value is None for value in values)
 
 
-def test_the_sent_workbook_lists_the_daylight_hours_of_both_days_under_the_totals(
+def test_the_sent_workbook_lists_all_of_tomorrow_and_todays_daylight_under_the_totals(
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
     system, _, delivery, facts = method_email
@@ -292,6 +292,10 @@ def test_the_sent_workbook_lists_the_daylight_hours_of_both_days_under_the_total
         sunrise = datetime.combine(day, time(9))
         sunset = datetime.combine(day, time(11))
         assert rows == sorted(rows)
+        if day == tomorrow:
+            assert len(rows) == 24
+            assert all(value == 0 for start, _, value in rows if not sunrise <= start < sunset)
+            continue
         for start, end, _ in rows:
             assert start < end
             assert start < sunset

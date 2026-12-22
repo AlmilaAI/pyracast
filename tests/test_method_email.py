@@ -131,14 +131,10 @@ def test_failed_and_free_issues_leave_method_days_missing(
     assert context["days"][1]["slot_at"] is None
     assert "no forecast for" in mail.outbox[0].subject
     if today_available:
-        assert "No forecast data for this day." in mail.outbox[0].body
-        sheet = attached_sheet(mail.outbox[0])
-        assert sheet["C7"].value is None
-        assert "Wed 11 Nov 2026: no forecast data." in [cell.value for cell in sheet["A"]]
-    else:
+        assert "Today's forecast \u00b7 Tuesday 10 November 2026: 160.00 MWh" in mail.outbox[0].body
         assert (
-            "The forecast for Wednesday 11 November 2026 could not be prepared."
-            in mail.outbox[0].body
+            "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again "
+            "by 15:25." in mail.outbox[0].body
         )
         assert not mail.outbox[0].attachments
 
@@ -160,7 +156,7 @@ def test_email_shows_both_days_from_the_latest_update(
     rows = selected.prepared_message["report_context"]["days"]
     assert [row["issue_id"] for row in rows] == [today.pk, tomorrow.pk]
     (message,) = mail.outbox
-    assert message.body.index("Tomorrow (") < message.body.index("Today (")
+    assert message.body.index("Tomorrow \u00b7") < message.body.index("Today's forecast")
     assert "150.00 MWh" in message.body
     assert "110.00 MWh" in message.body
     assert "Forecast data:" not in message.body
@@ -275,15 +271,15 @@ def test_email_shows_the_figure_and_names_the_missing_day(
     (message,) = mail.outbox
     subject = "no forecast for" if missing == TOMORROW else ": forecast for"
     assert subject in message.subject
-    assert message.body.count("No forecast data for this day.") == 1
     assert "150.00 MWh" in message.body
-    sheet = attached_sheet(message)
-    assert [sheet["C7"].value, sheet["C8"].value] == (
-        [None, 150] if missing == TOMORROW else [150, None]
-    )
-    assert f"{('Wed 11' if missing == TOMORROW else 'Tue 10')} Nov 2026: no forecast data." in [
-        cell.value for cell in sheet["A"]
-    ]
+    if missing == TOMORROW:
+        assert "Tomorrow's forecast is not ready yet." in message.body
+        assert not message.attachments
+    else:
+        assert message.body.count("No forecast data for this day.") == 1
+        sheet = attached_sheet(message)
+        assert [sheet["C7"].value, sheet["C8"].value] == [150, None]
+        assert "Tue 10 Nov 2026: no forecast data." in [cell.value for cell in sheet["A"]]
     assert delivery.forecast_kind == ("unavailable" if missing == TOMORROW else "current")
     assert delivery.method_issue_id == (None if missing == TOMORROW else selected.pk)
     assert delivery.today_issue_id == (selected.pk if missing == TOMORROW else None)
@@ -299,7 +295,10 @@ def test_email_without_either_day_has_no_figures_or_workbook(
     assert delivered
     delivery.refresh_from_db()
     (message,) = mail.outbox
-    assert "The forecast for Wednesday 11 November 2026 could not be prepared." in message.body
+    assert (
+        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
+        "15:25." in message.body
+    )
     assert not message.attachments
     assert delivery.forecast_kind == "unavailable"
 
@@ -319,7 +318,10 @@ def test_email_without_figures_does_not_link_the_same_day_issue(
     assert delivery.prepared_message is not None
     assert delivery.prepared_message["report_context"]["days"][0]["issue_id"] == today.pk
     (message,) = mail.outbox
-    assert "The forecast for Wednesday 11 November 2026 could not be prepared." in message.body
+    assert (
+        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
+        "15:25." in message.body
+    )
     assert not message.attachments
     assert delivery.today_issue_id is None
 
@@ -432,17 +434,16 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     assert not message.attachments
     link = f"/app/w/{system.tenant.pk}/plants/{system.region.pk}/outages/"
     for text in (message.body, str(message.alternatives[0][0]).replace("\xa0", " ")):
-        assert text.count("Since 8 Nov 2026, 1 inverter station out counted. Still so?") == 2
+        assert text.count("1 inverter station out since 8 Nov 2026. Still out?") == 2
         assert (
-            text.count("Since 8 Nov 2026, 80 MWp of panel capacity in service counted. Still so?")
-            == 1
+            text.count("Only 80 MWp of panel capacity in service since 8 Nov 2026. Still so?") == 1
         )
         assert text.count(link) == 1
         assert not any(
             secret in text
             for secret in ("Private inverter", "Private note", "station 17", "Elsewhere", "token=")
         )
-    assert link not in unavailable_text(delivery)[1]
+    assert link not in unavailable_text(delivery, SLOT)[1]
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=16))
     for record in records:
         finish_incident(
@@ -652,19 +653,20 @@ def test_rendered_mail_matrix_en_and_tr(
     for language, station, panels, label in (
         (
             "en",
-            "Since 1 Dec 2026, 2 inverter stations out counted. Still so?",
-            "Since 7 Dec 2026, 122 MWp of panel capacity in service counted. Still so?",
+            "2 inverter stations out since 1 Dec 2026. Still out?",
+            "Only 122 MWp of panel capacity in service since 7 Dec 2026. Still so?",
             "Update outages",
         ),
         (
             "tr",
             (
-                "1 Aral\u0131k 2026 itibar\u0131yla 2 inverter istasyonu devre d\u0131\u015f\u0131 "
-                "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                "1 Aral\u0131k 2026 tarihinden beri 2 inverter istasyonu devre d\u0131\u015f\u0131."
+                " H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
             ),
             (
-                "7 Aral\u0131k 2026 itibar\u0131yla 122 MWp panel g\u00fcc\u00fc devrede "
-                "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel g\u00fcc\u00fc "
+                "devrede."
+                " H\u00e2l\u00e2 b\u00f6yle mi?"
             ),
             "Kesintileri g\u00fcncelle",
         ),
@@ -1154,25 +1156,26 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
     expected_by_language: dict[str, tuple[list[str], str]] = {
         "en": (
             [
-                "Since 1 Dec 2026, 1 inverter station out counted. Still so?",
-                "Since 5 Dec 2026, 2 inverter stations out counted. Still so?",
-                "Since 7 Dec 2026, 122 MWp of panel capacity in service counted. Still so?",
+                "1 inverter station out since 1 Dec 2026. Still out?",
+                "2 inverter stations out since 5 Dec 2026. Still out?",
+                "Only 122 MWp of panel capacity in service since 7 Dec 2026. Still so?",
             ],
             "Update outages",
         ),
         "tr": (
             [
                 (
-                    "1 Aral\u0131k 2026 itibar\u0131yla 1 inverter istasyonu "
-                    "devre d\u0131\u015f\u0131 say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                    "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu "
+                    "devre d\u0131\u015f\u0131. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
                 ),
                 (
-                    "5 Aral\u0131k 2026 itibar\u0131yla 2 inverter istasyonu "
-                    "devre d\u0131\u015f\u0131 say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                    "5 Aral\u0131k 2026 tarihinden beri 2 inverter istasyonu "
+                    "devre d\u0131\u015f\u0131. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
                 ),
                 (
-                    "7 Aral\u0131k 2026 itibar\u0131yla 122 MWp panel g\u00fcc\u00fc devrede "
-                    "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                    "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel "
+                    "g\u00fcc\u00fc devrede."
+                    " H\u00e2l\u00e2 b\u00f6yle mi?"
                 ),
             ],
             "Kesintileri g\u00fcncelle",
@@ -1263,17 +1266,18 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
     kwp_units = display_units_for(0.5, "unlicensed").as_dict()
     station_line, kwp_line = {
         "en": (
-            "Since 1 Dec 2026, 1 inverter station out counted. Still so?",
-            "Since 7 Dec 2026, 450.5 kWp of panel capacity in service counted. Still so?",
+            "1 inverter station out since 1 Dec 2026. Still out?",
+            "Only 450.5 kWp of panel capacity in service since 7 Dec 2026. Still so?",
         ),
         "tr": (
             (
-                "1 Aral\u0131k 2026 itibar\u0131yla 1 inverter istasyonu devre d\u0131\u015f\u0131 "
-                "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu devre d\u0131\u015f\u0131."
+                " H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
             ),
             (
-                "7 Aral\u0131k 2026 itibar\u0131yla 450,5 kWp panel g\u00fcc\u00fc devrede "
-                "say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 450,5 kWp panel "
+                "g\u00fcc\u00fc devrede."
+                " H\u00e2l\u00e2 b\u00f6yle mi?"
             ),
         ),
     }[language]
@@ -1340,7 +1344,7 @@ def test_loss_recorded_after_morning_issue_follows_decision_while_assumes_follow
     # Send at the preparation deadline once the late-loss update wait window closes.
     assert process_notification(delivery.pk, delivery.preparation_deadline)
     (asked_msg,) = mail.outbox
-    expected_question = "Since 8 Nov 2026, 122 MWp of panel capacity in service counted. Still so?"
+    expected_question = "Only 122 MWp of panel capacity in service since 8 Nov 2026. Still so?"
     assert "Assumes:" not in str(asked_msg.body)
     assert expected_question in str(asked_msg.body)
     assert "/outages/" in str(asked_msg.body)
@@ -1466,9 +1470,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
         (before_answer - timedelta(minutes=20)).isoformat(),
     )
     before_body = str(mail.outbox[-1].body)
-    assert (
-        "Since 7 Dec 2026, 122 MWp of panel capacity in service counted. Still so?" in before_body
-    )
+    assert "Only 122 MWp of panel capacity in service since 7 Dec 2026. Still so?" in before_body
     call_command(
         "preview_forecast_email",
         "--username",
@@ -1481,7 +1483,7 @@ def test_mail_omits_answered_open_loss_through_day_seven_and_restores_on_day_eig
         composed_at.isoformat(),
     )
     after_body = str(mail.outbox[-1].body)
-    assert "Since 1 Dec 2026, 1 inverter station out counted. Still so?" in after_body
+    assert "1 inverter station out since 1 Dec 2026. Still out?" in after_body
     assert "122 MWp" not in after_body
 
     # A loss-state edit ends the hold: the email asks again from the next day.
@@ -1619,7 +1621,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     frozen_prepared_at = delivery.prepared_at
     frozen_method_issue_id = delivery.method_issue_id
     frozen_today_issue_id = delivery.today_issue_id
-    station_line = "Since 8 Nov 2026, 1 inverter station out counted. Still so?"
+    station_line = "1 inverter station out since 8 Nov 2026. Still out?"
     assert frozen_body.count(station_line) == 2
 
     # Variant D (removal-only): making an already-pinned loss newly askable after freeze
@@ -1745,7 +1747,10 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert "/outages/" not in str(late_msg.body)
     assert "Sent late (due at 09:30)." in str(late_msg.body)
     assert "Sent late (due at 09:30)." in str(late_msg.alternatives[0][0])
-    assert "The forecast for Friday 13 November 2026 could not be prepared." in str(late_msg.body)
+    assert (
+        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
+        "15:25." in str(late_msg.body)
+    )
 
 
 def test_delivery_loaded_before_rename_keeps_agreeing_footer_across_preparation_and_refresh(

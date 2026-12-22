@@ -1,6 +1,6 @@
 from base64 import b64encode
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -29,6 +29,7 @@ from pyracast.notifications.presentation import (
     figure,
     interval_value,
     present_report,
+    with_every_hour,
 )
 from pyracast.notifications.report_notes import (
     NBSP,
@@ -41,8 +42,6 @@ from pyracast.notifications.workbook import build_workbook
 from pyracast.notifications.zero_price_question import (
     question_action,
     question_advice,
-    question_details,
-    question_headline,
 )
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.report_identity import MailIdentity
@@ -77,8 +76,14 @@ def no_forecast_subject(plant: MailIdentity, day: date) -> str:
     return _("%(plant)s: no forecast for %(date)s · %(workspace)s") % _subject_values(plant, day)
 
 
-def no_forecast_sentence(day: date) -> str:
-    return _("The forecast for %(date)s could not be prepared.") % {"date": long_day(day)}
+def not_ready_text(later_mail_by: datetime | None, timezone: str) -> str:
+    not_ready = _("Tomorrow's forecast is not ready yet.")
+    if later_mail_by is None:
+        return not_ready
+    later = _("If it becomes ready, we will email you again by %(time)s.") % {
+        "time": later_mail_by.astimezone(ZoneInfo(timezone)).strftime("%H:%M")
+    }
+    return f"{not_ready} {later}"
 
 
 def _subject(report: ForecastReport, shown: Figure) -> str:
@@ -106,6 +111,17 @@ def _amount(value: float, units: DisplayUnits, space: str) -> str:
     return f"{formatted}{space}{units.energy}"
 
 
+def _previous_total(
+    previous: float | None, shown: Figure, units: DisplayUnits, space: str
+) -> list[str]:
+    if previous is None or shown.value is None:
+        return []
+    before = _amount(previous, units, space)
+    if before == _amount(shown.value, units, space):
+        return []
+    return [_("In the previous email: %(energy)s") % {"energy": before}]
+
+
 def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
     if shown.outage == "included":
         note = (
@@ -122,10 +138,10 @@ def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
     return []
 
 
-def _gap(shown: Figure) -> str:
+def _gap(shown: Figure, missing: str) -> str:
     if shown.gap == "incomplete":
         return _("Data is missing for part of the day, so no daily total is given.")
-    return _("No forecast data for this day.")
+    return missing
 
 
 def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
@@ -136,7 +152,7 @@ def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
             prompt.stations_out_count,
         ) % {"count": prompt.stations_out_count}
     if prompt.effect == OutageEffect.REDUCED_CAPACITY and prompt.panels_mwp is not None:
-        return _("%(panels)s of panel capacity in service") % {
+        return _("Only %(panels)s of panel capacity in service") % {
             "panels": panels_text(prompt.panels_mwp, units)
         }
     raise ValueError("Invalid open-loss prompt.")
@@ -161,11 +177,17 @@ def _loss_line(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
     if prompt.question == OpenLossQuestionKind.EXPECTED_RETURN:
         if prompt.expected_return_on is None:
             raise ValueError("Invalid expected-return open-loss prompt.")
-        return _(
-            "Since %(day)s, %(state)s counted. %(expected_day)s was given as the expected "
-            "return. Is it back in service?"
-        ) % {"day": day, "state": state, "expected_day": since_day_text(prompt.expected_return_on)}
-    return _("Since %(day)s, %(state)s counted. Still so?") % {"day": day, "state": state}
+        return _("%(state)s since %(day)s; expected return %(expected_day)s. Back to normal?") % {
+            "day": day,
+            "state": state,
+            "expected_day": since_day_text(prompt.expected_return_on),
+        }
+    question = (
+        _("%(state)s since %(day)s. Still out?")
+        if prompt.effect == OutageEffect.STATIONS_OUT
+        else _("%(state)s since %(day)s. Still so?")
+    )
+    return question % {"day": day, "state": state}
 
 
 def _loss_prompt(
@@ -193,9 +215,7 @@ def _zero_price_question(report: ForecastReport, mail: ForecastMail) -> dict[str
     if question is None:
         return {}
     return {
-        "zero_price_headline": question_headline(question),
-        "zero_price_details": question_details(question, report.display_units, report.timezone),
-        "zero_price_advice": question_advice(),
+        "zero_price_advice": question_advice(question, report.display_units, report.timezone),
         "zero_price_action": question_action(),
         "zero_price_url": stop_hours_url(mail.outages_url, question.day),
     }
@@ -241,27 +261,30 @@ def _hourly_rows(
 
 def _day(
     day: ReportDay,
-    word: str,
+    heading: str,
     units: DisplayUnits,
     *,
     timezone: str,
     today: date,
+    missing: str,
+    previous_total: float | None = None,
     include_hours: bool = False,
 ) -> dict[str, object]:
     shown = figure(day)
-    notes = _notes(shown, units, NBSP)
-    text_notes = _notes(shown, units, " ")
+    notes, text_notes = (
+        _previous_total(previous_total, shown, units, space) + _notes(shown, units, space)
+        for space in (NBSP, " ")
+    )
     status_line = update_status_line(day, timezone=timezone, today=today)
     if status_line:
         notes.append(status_line)
         text_notes.append(status_line.replace(NBSP, " "))
     return {
-        "word": word,
-        "date": day_text(day.day),
+        "heading": heading,
         "value": ""
         if shown.value is None
         else energy_number(shown.value, scale=units.scale, decimals=units.summary_decimals),
-        "gap": "" if shown.value is not None else _gap(shown),
+        "gap": "" if shown.value is not None else _gap(shown, missing),
         "notes": notes,
         "text_notes": text_notes,
         "hours": _hourly_rows(day, shown, units, timezone) if include_hours else [],
@@ -273,7 +296,7 @@ def _preheader(shown: Figure, value: str, unit: str) -> str:
         return _("Tomorrow: %(value)s %(unit)s") % {"value": value, "unit": unit}
     if shown.gap == "incomplete":
         return _("Tomorrow's forecast is incomplete")
-    return _("Forecast could not be prepared")
+    return _("Tomorrow's forecast is not ready yet.")
 
 
 def render_no_forecast(
@@ -282,6 +305,7 @@ def render_no_forecast(
     mail: ForecastMail,
     open_losses: tuple[OpenLossPrompt, ...] = (),
     *,
+    not_ready: str,
     units: DisplayUnits,
     subject: str | None = None,
     loss_prompt: Mapping[str, object] | None = None,
@@ -294,12 +318,12 @@ def render_no_forecast(
     context = {
         **resolved_loss_prompt,
         "subject": resolved_subject,
-        "preheader": _("Forecast could not be prepared"),
+        "preheader": _("Tomorrow's forecast is not ready yet."),
         "heading": text_heading(label),
         "workspace": workspace_line(plant),
         "kind": _("Generation forecast"),
         "plant": label,
-        "no_data": no_forecast_sentence(tomorrow),
+        "no_data": not_ready,
         "due_line": mail.due_line,
         "action_label": _("Open plant in Pyracast"),
         "url": mail.plant_url,
@@ -318,38 +342,40 @@ def _render_report_bodies(
     mail: ForecastMail,
     subject: str | None = None,
     loss_prompt: Mapping[str, object] | None = None,
-) -> tuple[dict[str, str], bool]:
+) -> dict[str, str]:
     today, tomorrow = report.days
+    not_ready = not_ready_text(report.later_mail_by, report.timezone)
     if all(figure(day).gap == "missing" for day in report.days):
-        return (
-            render_no_forecast(
-                report,
-                tomorrow.day,
-                mail,
-                report.open_losses,
-                units=report.display_units,
-                subject=subject,
-                loss_prompt=loss_prompt,
-            ),
-            True,
+        return render_no_forecast(
+            report,
+            tomorrow.day,
+            mail,
+            report.open_losses,
+            not_ready=not_ready,
+            units=report.display_units,
+            subject=subject,
+            loss_prompt=loss_prompt,
         )
     tomorrow_shown = figure(tomorrow)
     resolved_subject = _subject(report, tomorrow_shown) if subject is None else subject
     days = [
         _day(
             tomorrow,
-            _("Tomorrow"),
+            f"{_('Tomorrow')} · {day_text(tomorrow.day)}",
             report.display_units,
             timezone=report.timezone,
             today=today.day,
+            missing=not_ready,
+            previous_total=report.previous_total,
             include_hours=True,
         ),
         _day(
             today,
-            _("Today"),
+            f"{_("Today's forecast")} · {long_day(today.day)}",
             report.display_units,
             timezone=report.timezone,
             today=today.day,
+            missing=_("No forecast data for this day."),
         ),
     ]
     stale, stale_time = stale_notice(report)
@@ -391,14 +417,11 @@ def _render_report_bodies(
         "url": forecast_day_url(mail.plant_url, tomorrow.day),
         "footer": mail.footer,
     }
-    return (
-        {
-            "subject": resolved_subject,
-            "body": render_to_string("notifications/forecast.txt", template_context).strip(),
-            "html": render_to_string("notifications/forecast.html", template_context),
-        },
-        False,
-    )
+    return {
+        "subject": resolved_subject,
+        "body": render_to_string("notifications/forecast.txt", template_context).strip(),
+        "html": render_to_string("notifications/forecast.html", template_context),
+    }
 
 
 def render_forecast_bodies(
@@ -410,8 +433,7 @@ def render_forecast_bodies(
     subject: str | None = None,
 ) -> dict[str, str]:
     report = present_report(report_context, prepared_at=prepared_at, stale=stale)
-    rendered, _no_forecast = _render_report_bodies(report, mail=mail, subject=subject)
-    return rendered
+    return _render_report_bodies(report, mail=mail, subject=subject)
 
 
 def render_forecast(
@@ -423,13 +445,14 @@ def render_forecast(
     loss_prompt: Mapping[str, object] | None = None,
 ) -> dict[str, str]:
     report = present_report(report_context, prepared_at=prepared_at, stale=stale)
-    rendered, no_forecast = _render_report_bodies(report, mail=mail, loss_prompt=loss_prompt)
-    if no_forecast:
+    rendered = _render_report_bodies(report, mail=mail, loss_prompt=loss_prompt)
+    today, tomorrow = report.days
+    if figure(tomorrow).gap == "missing":
         return {"format": PreparedMessageFormat.XLSX, **rendered}
-    tomorrow = report.days[-1]
+    listed = replace(report, days=(today, with_every_hour(tomorrow, report.timezone)))
     return {
         "format": PreparedMessageFormat.XLSX,
         **rendered,
         "attachment_name": file_name(report, tomorrow.day, mail.edition),
-        "attachment_base64": b64encode(build_workbook(report)).decode("ascii"),
+        "attachment_base64": b64encode(build_workbook(listed)).decode("ascii"),
     }
