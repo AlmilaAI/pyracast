@@ -21,7 +21,7 @@ from pyracast.openmeteo.access import access_for
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.plants.models import MethodIssue
 from tests.support.hosted_weather import POINT
-from tests.support.late_morning import SECOND, plant_at_the_same_point, reminder
+from tests.support.late_morning import SECOND, SEND, plant_at_the_same_point, reminder
 from tests.support.morning import (
     CATCH_UP,
     DAY,
@@ -43,7 +43,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 def test_a_busy_opportunity_defers_private_work_before_the_lease(morning: Morning) -> None:
     morning_version(morning)
-    start = REFERENCE + 20 * MINUTE
+    start = SEND
     morning.cycle(start, deliver=False)
     row = MorningOpportunity.objects.get()
     lease = collection._claim(row.pk)
@@ -75,7 +75,7 @@ def test_a_busy_opportunity_defers_private_work_before_the_lease(morning: Mornin
     runtime.deliver_method_issue(job.pk, wait_budget=SECOND, wait=finish)
     assert waits == [0.25]
     assert not morning.received
-    assert morning.checks().get().check_at == WINDOW[-1]
+    assert morning.checks().get().check_at == CATCH_UP[0]
 
 
 @pytest.mark.parametrize("mode", ["wrong", "invalid"])
