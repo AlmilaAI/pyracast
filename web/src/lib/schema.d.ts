@@ -868,14 +868,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/refused.csv": {
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/imports/{job_id}/refused.xlsx": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get: operations["tenants_regions_plants_production_imports_refused.csv_retrieve"];
+        get: operations["tenants_regions_plants_production_imports_refused.xlsx_retrieve"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3502,7 +3502,7 @@ export interface components {
             progress: {
                 [key: string]: unknown;
             };
-            has_refused_csv: boolean;
+            has_refused_rows: boolean;
             duplicate_of_existing: boolean;
             /** Format: date-time */
             finished_at: string | null;
@@ -9153,7 +9153,7 @@ export interface operations {
             };
         };
     };
-    "tenants_regions_plants_production_imports_refused.csv_retrieve": {
+    "tenants_regions_plants_production_imports_refused.xlsx_retrieve": {
         parameters: {
             query?: never;
             header?: never;
@@ -9172,7 +9172,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/csv": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
                 };
             };
             /** @description Sign-in is required. */

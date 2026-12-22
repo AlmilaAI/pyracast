@@ -1619,7 +1619,7 @@ test("a finished import persists until dismissed and downloads its refused rows 
         "sheet,row,timestamp,raw_value,reason_code,reason\r\nCSV,3,t,?,unreadable_value,unreadable value\r\n";
     await page.route("**/production/imports/**", (route) => {
         const request = route.request();
-        if (request.url().endsWith("/refused.csv")) {
+        if (request.url().endsWith("/refused.xlsx")) {
             expect(request.method()).toBe("GET");
             expect(request.headers()["accept-language"]).toBe("en");
             return route.fulfill({
@@ -1635,7 +1635,7 @@ test("a finished import persists until dismissed and downloads its refused rows 
                     status: state,
                     file_name: "history.csv",
                     display_units: defaultDisplayUnits,
-                    has_refused_csv: state === "succeeded",
+                    has_refused_rows: state === "succeeded",
                     review: {},
                     progress:
                         state === "succeeded"
@@ -1697,7 +1697,7 @@ test("a stale import confirmation shows the terminal settings change after refre
                         stop_reason: "configuration_changed",
                         progress: { written: 0 },
                         review: {},
-                        has_refused_csv: false,
+                        has_refused_rows: false,
                     },
                 },
             }),

@@ -73,10 +73,10 @@
 
 ## Download
 
-- The browser writes `.xlsx` (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
+- The browser writes value `.xlsx` files (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
   Production cells keep storage scale (3 kWh or 6 MWh decimals, half away from zero) and show
   `hourly_decimals`; files with one interval length upload back unchanged. Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset, which
   the upload reads.
 - Omit provenance, internal ids and Solcast data.
-- Refused-rows downloads include stable reason codes and translated headings and reasons.
+- The server writes the refused-rows `.xlsx`: stable reason codes, translated headings and reasons.

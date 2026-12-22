@@ -12,9 +12,11 @@ import { api, apiUrl } from "@/lib/api/client";
 import { ApiError, displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
 import { useApiQuery } from "@/lib/api/query";
+import { plantFilename, XLSX } from "@/lib/export-file";
 import { useFormat } from "@/lib/format/use-format";
 import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
+import { useExportPlant } from "@/ui/export-plant";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
@@ -509,6 +511,7 @@ export function ProductionImport({
     primaryUpload?: boolean;
     historyLoading?: boolean;
 }) {
+    const plant = useExportPlant();
     const t = useTranslations("ProductionImport");
     const language = useLocale();
     const { write } = useWorkspaceCapabilities();
@@ -596,13 +599,13 @@ export function ProductionImport({
     async function download(job_id: number) {
         setAction({ kind: "downloading" });
         try {
-            const url = apiUrl(`${jobPath}refused.csv`, {
+            const url = apiUrl(`${jobPath}refused.xlsx`, {
                 path: { ...scope, job_id },
             });
-            const { blob } = await sendDownload(url, "text/csv", language);
+            const { blob } = await sendDownload(url, XLSX, language);
             const link = Object.assign(document.createElement("a"), {
                 href: URL.createObjectURL(blob),
-                download: "refused.csv",
+                download: plantFilename(plant.name, t("file")),
             });
             link.click();
             setTimeout(() => URL.revokeObjectURL(link.href), 1000);
@@ -616,7 +619,7 @@ export function ProductionImport({
     const progress = job?.progress as Progress | undefined;
     const controls = job && (
         <>
-            {job.has_refused_csv && path && (
+            {job.has_refused_rows && path && (
                 <button
                     type="button"
                     className="button secondary"

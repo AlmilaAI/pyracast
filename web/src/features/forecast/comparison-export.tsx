@@ -4,13 +4,12 @@ import type { PlantScope } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { displayMessage } from "@/lib/api/errors";
 import { sendDownload } from "@/lib/api/lane";
+import { XLSX } from "@/lib/export-file";
 import { useExportPlant } from "@/ui/export-plant";
 import { exportStem } from "@/lib/identity";
 import type { components } from "@/lib/schema";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 
-const XLSX =
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const exportPath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/export/";
 const filenamePattern =

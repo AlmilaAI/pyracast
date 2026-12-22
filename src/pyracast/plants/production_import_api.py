@@ -1,17 +1,11 @@
-import csv
-import gzip
-from collections.abc import Iterator
-from io import BytesIO, StringIO
-from itertools import batched
 from typing import Any
 
 from django.db.models import BooleanField, Case, QuerySet, Value, When
-from django.http import Http404, StreamingHttpResponse
+from django.http import Http404, HttpResponse
 from django.utils.translation import gettext
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
-from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.parsers import MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -19,7 +13,8 @@ from rest_framework.response import Response
 from pyracast.accounts.authorization import authorize
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.api.serializers import InputSerializer
-from pyracast.plants.api import ScopedView
+from pyracast.plants.api import ScopedView, WorkbookNegotiation
+from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.models import (
     OPEN_IMPORT_STATUSES,
@@ -31,6 +26,7 @@ from pyracast.plants.models import (
     ProductionImportUnit,
 )
 from pyracast.plants.production_import_jobs import review_action, summaries, upload
+from pyracast.plants.refused_rows_workbook import refused_rows_workbook
 from pyracast.plants.serializers import DisplayUnitsOutput
 
 
@@ -66,7 +62,7 @@ class ProductionImportOutput(serializers.Serializer[dict[str, Any]]):
     review_version = serializers.IntegerField()
     review = serializers.DictField()
     progress = serializers.DictField()
-    has_refused_csv = serializers.BooleanField()
+    has_refused_rows = serializers.BooleanField()
     duplicate_of_existing = serializers.BooleanField()
     finished_at = serializers.DateTimeField(allow_null=True)
     display_units = DisplayUnitsOutput()
@@ -112,7 +108,7 @@ def _data(
             review_version=0,
             review={},
             progress={},
-            has_refused_csv=False,
+            has_refused_rows=False,
             finished_at=job.created_at,
             timezone=plant.region.timezone,
         )
@@ -127,7 +123,7 @@ def _data(
             progress={k: v for k, v in job.progress.items() if k != "fingerprints"},
             finished_at=job.finished_at,
             timezone=job.configuration.timezone,
-            has_refused_csv=getattr(job, "has_refused_csv", False),
+            has_refused_rows=getattr(job, "has_refused_rows", False),
         )
     return dict(ProductionImportOutput(result).data)
 
@@ -144,7 +140,7 @@ class ImportView(ScopedView[Plant]):
             .filter(plant=plant)
             .select_related("configuration")
             .annotate(
-                has_refused_csv=Case(
+                has_refused_rows=Case(
                     When(refused_csv_gz__isnull=False, then=Value(True)),
                     default=Value(False),
                     output_field=BooleanField(),
@@ -229,14 +225,6 @@ class ImportCancelView(ImportView):
         return self.update(request, "cancel", None)
 
 
-class CsvNegotiation(DefaultContentNegotiation):
-    def get_accept_list(self, request: Request) -> list[str]:
-        return [
-            "application/json" if media.partition(";")[0].strip() == "text/csv" else media
-            for media in super().get_accept_list(request)
-        ]
-
-
 def refusal_reasons() -> dict[str, str]:
     return {
         "unreadable_timestamp": gettext("Unreadable time"),
@@ -256,24 +244,11 @@ def refusal_reasons() -> dict[str, str]:
     }
 
 
-def _download(data: bytes, header: list[str], reasons: dict[str, str]) -> Iterator[str]:
-    output = StringIO(newline="")
-    output.write("\ufeff")
-    writer = csv.writer(output)
-    writer.writerow(header)
-    with gzip.open(BytesIO(data), "rt", encoding="utf-8", newline="") as rows:
-        for batch in batched(csv.reader(rows), 256, strict=False):
-            writer.writerows([*row, reasons[row[-1]]] for row in batch)
-            yield output.getvalue()
-            output.seek(0)
-            output.truncate()
-
-
 class RefusedRowsView(ImportView):
-    content_negotiation_class = CsvNegotiation
+    content_negotiation_class = WorkbookNegotiation
 
-    @extend_schema(responses={(200, "text/csv"): OpenApiTypes.BINARY})
-    def get(self, request: Request, **_kwargs: Any) -> StreamingHttpResponse:
+    @extend_schema(responses={(200, XLSX_MIME): OpenApiTypes.BINARY})
+    def get(self, request: Request, **_kwargs: Any) -> HttpResponse:
         plant = self.authorized_plant()
         job = ProductionImportJob.objects.only("refused_csv_gz").get(
             pk=self.kwargs["job_id"], plant=plant
@@ -288,11 +263,11 @@ class RefusedRowsView(ImportView):
             gettext("Reason code"),
             gettext("Reason"),
         ]
-        return StreamingHttpResponse(
-            _download(bytes(job.refused_csv_gz), header, refusal_reasons()),
-            content_type="text/csv; charset=utf-8",
+        return HttpResponse(
+            refused_rows_workbook(bytes(job.refused_csv_gz), header, refusal_reasons()),
+            content_type=XLSX_MIME,
             headers={
                 "Cache-Control": "private, no-store",
-                "Content-Disposition": 'attachment; filename="refused.csv"',
+                "Content-Disposition": 'attachment; filename="refused-rows.xlsx"',
             },
         )

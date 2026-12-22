@@ -541,7 +541,7 @@ CUSTOMER_FIELDS = {
     "file",
     "file_unit",
     "finished_at",
-    "has_refused_csv",
+    "has_refused_rows",
     "interval_minutes",
     "job_id",
     "latest",
@@ -1057,11 +1057,12 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                 response = read.client.get(path, query, headers={"Accept-Language": language})
                 assert response.status_code == 200, (surface, response.content)
                 assert response.headers["Content-Language"] == language, surface
-                if route.endswith("/refused.csv"):
-                    content = b"".join(response).decode("utf-8-sig")
-                    assert "formula_cell" in content
-                    keys = set(content.splitlines()[0].split(","))
-                    strings = {content}
+                if route.endswith("/refused.xlsx"):
+                    sheet = load_workbook(BytesIO(response.content)).worksheets[0]
+                    cells = [str(value) for row in sheet.values for value in row]
+                    assert "formula_cell" in cells
+                    content = "\n".join([sheet.title, *cells])
+                    keys, strings = set(cells), {content}
                 elif route == COMPARISON_EXPORT_ROUTE:
                     strings = _workbook_strings(
                         response.content,

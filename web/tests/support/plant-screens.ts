@@ -583,7 +583,7 @@ export async function serveImport(
         display_units: options.units ?? defaultDisplayUnits,
         file_unit: "kWh",
         interval_minutes: 30,
-        has_refused_csv: false,
+        has_refused_rows: false,
         progress: { written: status === "succeeded" ? written : 0, unchanged },
         review: {
             column_options: [
