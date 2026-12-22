@@ -258,7 +258,8 @@
         "zero_power_ceiling": "Bu santralin mevcut ölçüm noktası için izin verilen şebeke sınırı 0 olduğundan üretim geçmişi buraya yüklenemez. Santralin ölçüm noktasını veya şebeke sınırını kontrol edin.",
         "sun_offset_exceeded": "Üretim saatleri yerel gün ışığından {minutes} dakika sapıyor (örneğin santral saati yerine UTC kullanılmış olabilir). Saatleri düzeltip yeniden yükleyin.",
         "wrong_meter_basis": "Bu dosya {fileBasis} için, ancak santral {plantBasis} olarak ayarlı.",
-        "unsupported_interval": "Tüm satırlar 15, 30 veya 60 dakikalık tek bir aralık kullanmalıdır.",
+        "unsupported_interval": "Her satır 15, 30 veya 60 dakikayı kapsamalıdır.",
+        "mixed_days": "Aynı gün içinde farklı aralıklar var: {days}. Günün tamamını tek aralıkla, örneğin saatlik, düzenleyip dosyayı yeniden yükleyin.",
         "no_sensor_readings": "Bu dosyadaki üretim daha önce yüklenmişti; dosyada ışık veya panel sıcaklığı ölçümü yok.",
         "no_valid_rows": "Bu dosyadan geçerli hiçbir değer yüklenemedi. Ayrıntılar için reddedilen satırları indirin.",
         "counts": {
