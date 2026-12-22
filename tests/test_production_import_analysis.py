@@ -271,7 +271,7 @@ def test_workbook_numeric_cells_use_shortest_double_text_while_csv_keeps_exact_t
 
     csv_text = "Start,End,Actual (kWh)\n2026-05-01 10:00,2026-05-01 11:00,1.2344999999999999\n"
     csv_table = read_file(csv_text.encode(), "csv")
-    assert number(csv_table.rows[0].cells[2], csv_table.decimal_comma) == Decimal(
+    assert number(csv_table.rows[0].cells[2], csv_table.decimal_comma(2)) == Decimal(
         "1.2344999999999999"
     )
     csv_result = analyse(csv_text, unit="kWh")

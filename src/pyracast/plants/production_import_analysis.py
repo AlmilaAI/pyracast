@@ -101,9 +101,9 @@ class Reading:
     energy_mwh: Decimal
     quality: str
     source: str
-    status_stated: bool
+    status_stated: bool = False
     # The energy that one step of the last written digit stands for.
-    last_digit_mwh: Decimal
+    last_digit_mwh: Decimal = ZERO_ENERGY_MWH
 
     @property
     def length(self) -> timedelta:

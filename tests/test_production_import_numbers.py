@@ -42,7 +42,7 @@ def stored(result: Analysis) -> Decimal:
 def workbook(*rows: tuple[object, ...]) -> bytes:
     book = Workbook()
     for row in rows:
-        book.worksheets[0].append(row)
+        book.worksheets[0].append(list(row))
     buffer = BytesIO()
     book.save(buffer)
     return buffer.getvalue()

@@ -36,7 +36,7 @@ def analyse(data: bytes | str, kind: str = "csv", **answers: str) -> Analysis:
 def workbook(rows: Iterable[Sequence[object]]) -> bytes:
     book = Workbook()
     for row in rows:
-        book.worksheets[0].append(row)
+        book.worksheets[0].append(list(row))
     buffer = BytesIO()
     book.save(buffer)
     return buffer.getvalue()
@@ -63,7 +63,8 @@ def csv_file(header: str, row: str) -> str:
 )
 def test_the_time_column_is_found_beside_other_columns(header: str) -> None:
     result = analyse(csv_file(header, "Merkez GES;{at:%d.%m.%Y %H:%M};{kwh}"))
-    assert (len(result.rows), stored(result)) == (240, pytest.approx(TOTAL_MWH))
+    assert len(result.rows) == 240
+    assert stored(result) == pytest.approx(TOTAL_MWH)
 
 
 def test_a_named_time_column_that_cannot_be_read_is_not_replaced_by_another() -> None:
@@ -99,20 +100,23 @@ def test_a_date_and_an_hour_in_two_columns_are_one_time(kind: str, header: Seque
     result = analyse(workbook(rows), "xlsx")
     assert [o["column"] for o in result.review["column_options"]] == ["kWh"]
     assert [row.starts_at.hour for row in result.rows[:4]] == [21, 22, 23, 0]
-    assert (len(result.rows), stored(result)) == (240, pytest.approx(TOTAL_MWH))
+    assert len(result.rows) == 240
+    assert stored(result) == pytest.approx(TOTAL_MWH)
 
 
 def test_the_hour_may_stand_before_its_date_and_a_total_below_both() -> None:
     rows = [(at.hour, f"{at:%d.%m.%Y}", kwh) for at, kwh in READINGS]
     data = workbook([("Saat", "Tarih", "kWh"), *rows, ("", "Toplam", TOTAL_MWH * 1000)])
     result = analyse(data, "xlsx")
-    assert (len(result.rows), stored(result)) == (240, pytest.approx(TOTAL_MWH))
+    assert len(result.rows) == 240
+    assert stored(result) == pytest.approx(TOTAL_MWH)
     assert result.review["refused_by_reason"] == {"unreadable_timestamp": 1}
 
 
 def test_a_whole_time_beside_its_hour_stays_as_it_is() -> None:
     result = analyse(csv_file("Saat;Tarih;kWh", "{at:%H:%M};{at};{kwh}"))
-    assert (len(result.rows), stored(result)) == (240, pytest.approx(TOTAL_MWH))
+    assert len(result.rows) == 240
+    assert stored(result) == pytest.approx(TOTAL_MWH)
 
 
 @pytest.mark.parametrize("last", ["24", "24:00", timedelta(days=1)])

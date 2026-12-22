@@ -1,6 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from math import cos, pi, radians, sin
+from math import cos, pi, pow, radians, sin
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -43,7 +43,7 @@ def light_on(panel: CapacityArray, moment: datetime) -> float:
     up = sin(declination) * sin(latitude) + cos(declination) * cos(latitude) * cos(hour_angle)
     if up <= 0.01:
         return 0.0
-    beam = 1361 * 0.7 ** (up**-0.678)
+    beam = 1361 * pow(0.7, pow(up, -0.678))
     tilt, azimuth = radians(panel.tilt), radians(panel.azimuth)
     facing = sin(tilt) * (east * sin(azimuth) + north * cos(azimuth)) + cos(tilt) * up
     return beam * max(0.0, facing) + 0.1 * beam * (1 + cos(tilt)) / 2
