@@ -1,3 +1,4 @@
+import gc
 import logging
 import math
 import os
@@ -12,6 +13,7 @@ from django.db.backends.base.base import NO_DB_ALIAS, BaseDatabaseWrapper
 from django.db.backends.signals import connection_created
 from django.utils.log import configure_logging
 from hypothesis import settings
+from pytest_django import DjangoDbBlocker
 
 from pyracast import provider_retry
 
@@ -238,6 +240,7 @@ MODULE_MARKERS = {
 
 
 MIGRATION_TIMEOUT_SECONDS = 900
+DATABASE_FIXTURES = frozenset({"db", "transactional_db", "live_server"})
 
 
 def _should_apply_migration_timeout(config: pytest.Config) -> bool:
@@ -256,7 +259,16 @@ def _should_apply_migration_timeout(config: pytest.Config) -> bool:
     return math.isfinite(configured) and 0 < configured < MIGRATION_TIMEOUT_SECONDS
 
 
+def uses_database(item: pytest.Item) -> bool:
+    fixtures: list[str] = getattr(item, "fixturenames", [])
+    return item.get_closest_marker("django_db") is not None or not DATABASE_FIXTURES.isdisjoint(
+        fixtures
+    )
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    # xdist hands out the order in even runs, so some workers have work while one migrates.
+    items.sort(key=uses_database)
     apply_migration_timeout = _should_apply_migration_timeout(config)
     for item in items:
         for marker in MODULE_MARKERS.get(item.path.stem, ()):
@@ -267,6 +279,14 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             and item.get_closest_marker("timeout") is None
         ):
             item.add_marker(pytest.mark.timeout(MIGRATION_TIMEOUT_SECONDS))
+
+
+def pytest_collection_finish() -> None:
+    # Every full garbage collection walks the collected suite again, a tenth of the time of a
+    # database test. The young generations keep their pace, because tests measure memory, and
+    # nothing is frozen, because Hypothesis looks up referrers.
+    young, middle, _ = gc.get_threshold()
+    gc.set_threshold(young, middle, 1000)
 
 
 @pytest.hookimpl(wrapper=True)
@@ -329,8 +349,8 @@ def pyracast_logs(
     return caplog
 
 
-@pytest.fixture(name="django_db_modify_db_settings", scope="session")
-def database_maintenance_timeout(django_db_modify_db_settings: None) -> Iterator[None]:
+@pytest.fixture(scope="session")
+def database_maintenance_timeout() -> Iterator[None]:
     def set_maintenance_deadline(connection: BaseDatabaseWrapper, **kwargs: object) -> None:
         if connection.vendor == "postgresql" and connection.alias == NO_DB_ALIAS:
             with connection.cursor() as cursor:
@@ -342,6 +362,50 @@ def database_maintenance_timeout(django_db_modify_db_settings: None) -> Iterator
         yield
     finally:
         connection_created.disconnect(set_maintenance_deadline)
+
+
+def is_xdist_worker(config: pytest.Config) -> bool:
+    return hasattr(config, "workerinput")
+
+
+@pytest.fixture(scope="session")
+def run_directory(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The directory all workers of this run share."""
+    own = tmp_path_factory.getbasetemp()
+    return own.parent if is_xdist_worker(request.config) else own
+
+
+@pytest.fixture(scope="session")
+def migrated_template_database(
+    run_directory: Path, django_db_blocker: DjangoDbBlocker, database_maintenance_timeout: None
+) -> str:
+    from tests.support.shared_databases import migrated_database, shared_database
+
+    with django_db_blocker.unblock():
+        return shared_database(run_directory, "migrated", migrated_database)
+
+
+@pytest.fixture(scope="session")
+def django_db_modify_db_settings(
+    request: pytest.FixtureRequest,
+    django_db_modify_db_settings: None,
+    django_db_keepdb: bool,
+    django_db_use_migrations: bool,
+    database_maintenance_timeout: None,
+) -> None:
+    if is_xdist_worker(request.config) and django_db_use_migrations and not django_db_keepdb:
+        template = request.getfixturevalue("migrated_template_database")
+        connections["default"].settings_dict["TEST"]["TEMPLATE"] = template
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    # Runs once per run: xdist's controller finishes after its workers dropped their copies.
+    if not is_xdist_worker(session.config):
+        from tests.support.shared_databases import drop_shared_databases
+
+        directories: pytest.TempPathFactory = vars(session.config)["_tmp_path_factory"]
+        drop_shared_databases(directories.getbasetemp())
 
 
 @pytest.fixture(autouse=True)

@@ -1,12 +1,12 @@
+from functools import cache
 from itertools import chain
 from typing import Any
 
 from django.apps import apps
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
-from django.core.management.color import no_style
 from django.core.management.commands.flush import Command as DjangoFlushCommand
-from django.db import connections
+from django.db import connections, transaction
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models.signals import post_migrate
 from psycopg import sql
@@ -31,6 +31,11 @@ REFERENCE_FINGERPRINT = sql.SQL(
 ).format(
     content_types=sql.Identifier(ContentType._meta.db_table),
     permissions=sql.Identifier(Permission._meta.db_table),
+)
+
+TABLES_WITH_STORAGE = (
+    "SELECT relname FROM pg_class WHERE relkind = 'r'"
+    " AND relnamespace = 'public'::regnamespace AND pg_relation_size(oid) > 0"
 )
 
 type Fingerprint = tuple[str, str]
@@ -58,13 +63,39 @@ def reference_fingerprint(connection: BaseDatabaseWrapper) -> Fingerprint:
     return content_types, permissions
 
 
+@cache
+def emptied_tables(database: str) -> frozenset[str]:
+    tables = connections[database].introspection.django_table_names(include_views=False)
+    return frozenset(tables) - REFERENCE_TABLES
+
+
+def tables_with_storage(connection: BaseDatabaseWrapper) -> list[str]:
+    with connection.cursor() as cursor:
+        cursor.execute(TABLES_WITH_STORAGE)
+        return [table for (table,) in cursor.fetchall()]
+
+
 def empty_all_but_reference_tables(connection: BaseDatabaseWrapper) -> None:
-    tables = connection.introspection.django_table_names(only_existing=True, include_views=False)
-    connection.ops.execute_sql_flush(
-        connection.ops.sql_flush(
-            no_style(), [table for table in tables if table not in REFERENCE_TABLES]
-        )
-    )
+    tables = [
+        sql.Identifier(table)
+        for table in tables_with_storage(connection)
+        if table in emptied_tables(connection.alias)
+    ]
+    if not tables:
+        return
+    listed = sql.SQL(", ").join(tables)
+    with connection.cursor() as cursor:
+        with transaction.atomic(using=connection.alias):
+            # Waits, as TRUNCATE does, for a transaction another connection left open.
+            cursor.execute(sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE").format(listed))
+            # Neither foreign keys nor row triggers see these deletes.
+            cursor.execute("SET LOCAL session_replication_role = replica")
+            cursor.execute(
+                sql.SQL("; ").join(sql.SQL("DELETE FROM {}").format(table) for table in tables)
+            )
+        # Gives the storage back, so the next teardown skips these tables and rows keep the
+        # physical order they are written in.
+        cursor.execute(sql.SQL("VACUUM (SKIP_DATABASE_STATS) {}").format(listed))
 
 
 class Command(DjangoFlushCommand):

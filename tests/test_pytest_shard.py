@@ -1459,19 +1459,19 @@ def test_exact_multiple_of_mean_gets_exact_piece_count(tmp_path: Path) -> None:
     assert decimal_parts == {"tests/heavy.py": 2, "tests/other.py": 3}
 
 
-def test_twenty_parts_assign_every_collected_test_exactly_once(
+def test_the_hosted_parts_assign_every_collected_test_exactly_once(
     collected_repository_inventory: list[str],
 ) -> None:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 20
+    assert part_count == 14
     project = Path(__file__).resolve().parents[1]
     partition_and_check_rule(collected_repository_inventory, part_count, project / DURATIONS)
 
 
-def test_committed_durations_balance_twenty_parts_within_fifteen_percent(
+def test_committed_durations_balance_the_hosted_parts_within_fifteen_percent(
     collected_repository_inventory: list[str],
 ) -> None:
-    part_count = 20
+    part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
     project = Path(__file__).resolve().parents[1]
     collected = collected_repository_inventory
     durations = project / DURATIONS
@@ -1787,13 +1787,13 @@ def step_file(tmp_path: Path, name: str) -> str:
     return unescape(path.read_text(encoding="utf-8")) if path.is_file() else ""
 
 
-def test_the_closer_combines_twenty_parts_in_numeric_order_and_rejects_extras(
+def test_the_closer_combines_the_hosted_parts_in_numeric_order_and_rejects_extras(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     part_count = len(ci_jobs()["python_part"]["strategy"]["matrix"]["part"])
-    assert part_count == 20
-    assert parse_shard("20/20") == (20, 20)
-    for invalid in ("0/20", "21/20"):
+    assert part_count == 14
+    assert parse_shard("14/14") == (14, 14)
+    for invalid in ("0/14", "15/14"):
         with pytest.raises(ValueError, match="shard"):
             parse_shard(invalid)
 
@@ -1816,9 +1816,9 @@ def test_the_closer_combines_twenty_parts_in_numeric_order_and_rejects_extras(
     assert re.findall(r"Part (\d+):", summary) == [str(i) for i in range(1, part_count + 1)]
     assert f"Not in the table: {modules[-1]}" in summary
 
-    (parts / "python-part-21").mkdir()
+    (parts / "python-part-15").mkdir()
     assert check.main(command) == 2
-    assert "Invalid test part artifact: python-part-21" in capsys.readouterr().err
+    assert "Invalid test part artifact: python-part-15" in capsys.readouterr().err
 
 
 def test_the_closer_reports_coverage_while_tests_failed(

@@ -97,7 +97,7 @@ class _Server(socketserver.ThreadingTCPServer):
 @contextmanager
 def loopback_smtp(script: Script) -> Iterator[int]:
     server = _Server(script)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         yield server.server_address[1]

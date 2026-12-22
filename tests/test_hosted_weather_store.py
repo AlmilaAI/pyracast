@@ -23,6 +23,7 @@ from tests.support.hosted_weather import (
     read_answer,
     recorded_history,
     refuse_socket,
+    seed_hosted_runs,
 )
 from tests.support.openmeteo import clock, recorded
 
@@ -475,3 +476,38 @@ def test_wire_contract_rejects_ambiguous_or_altered_parameters(
     point = Point(float(value), POINT.longitude) if key == "latitude" else POINT
     with pytest.raises(SeriesMismatch):
         store_series(item, replace(series, requests=(altered,)), point)
+
+
+@pytest.mark.django_db
+def test_seeded_runs_hold_the_numbers_and_gaps_they_were_given() -> None:
+    from pyracast.hosted_weather.models import HostedRun, HostedRunEvidence
+
+    gapped = [0.1 + hour / 3 for hour in range(23)] + [None]
+    full = [15.0] * 24
+    run = HostedRun(
+        model=Model.ICON_GLOBAL,
+        kind="fixed_24h",
+        first_hour=FIXED_DAY,
+        hour_count=24,
+        latitude=POINT.latitude,
+        longitude=POINT.longitude,
+        mode="paid",
+        cell_latitude=POINT.latitude,
+        cell_longitude=POINT.longitude,
+        elevation_m=1000,
+        ghi=full,
+        dni=gapped,
+        dhi=full,
+        temperature_2m=full,
+        wind_speed_10m=full,
+        request={},
+        fetched_at=FIXED_DAY + timedelta(days=9),
+        sha256="0" * 64,
+    )
+
+    seed_hosted_runs([run])
+
+    assert (run.ghi, run.dni) == (full, gapped)
+    stored = HostedRun.objects.get(pk=run.pk)
+    assert (stored.ghi, stored.dni, stored.dhi) == (full, gapped, full)
+    assert HostedRunEvidence.objects.filter(run=stored).exists()
