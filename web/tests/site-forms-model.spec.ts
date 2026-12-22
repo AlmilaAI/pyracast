@@ -20,6 +20,8 @@ import {
     unplacedFields,
 } from "../src/features/portfolio/onboarding-steps";
 import { decimalValue } from "../src/features/portfolio/decimal";
+import type { DraftAnswers } from "../src/features/portfolio/registration-draft";
+import { stepErrors } from "../src/features/portfolio/step-errors";
 import {
     ambiguousThousandsDot,
     otherUnitEquivalent,
@@ -341,6 +343,91 @@ test("a chosen decimal power is written with one reading in its language", () =>
             9,
         );
     }
+});
+
+test("each registration step names the answers it still needs", () => {
+    const complete: DraftAnswers = {
+        name: "Konya",
+        latitude: "37,8",
+        longitude: "32.5",
+        mount_card: "roof",
+        direction: "south",
+        mount_other: "",
+        licence_choice: "licensed",
+        seller: "self",
+        seller_other: "",
+        eic: "",
+        dc_capacity_text: "1200",
+        permitted_power_mode: "enter",
+        permitted_power_text: "1000",
+        surplus_to_grid: "",
+        production_start: "2026-01-02",
+        site_equipment: "none",
+    };
+    const errors = (
+        step: Parameters<typeof stepErrors>[0],
+        change: Partial<DraftAnswers> = {},
+        existing = false,
+    ) =>
+        stepErrors(
+            step,
+            { ...complete, ...change },
+            { existing, powerUnit: "kW", locale: "en", today: "2026-01-02" },
+        );
+    for (const step of onboardingSteps(false)) expect(errors(step)).toEqual({});
+
+    expect(errors("where", { latitude: "91", name: " " })).toEqual({
+        latitude: "coordinate",
+        name: "enterPlantName",
+    });
+    expect(errors("mount", { name: "" })).toEqual({});
+    expect(errors("mount", { name: "", mount_card: "" }, true)).toEqual({
+        name: "enterPlantName",
+        mount_card: "chooseOne",
+    });
+    expect(errors("mount", { direction: "" })).toEqual({
+        direction: "chooseOne",
+    });
+    expect(errors("mount", { mount_card: "other" })).toEqual({
+        mount_other: "writeOneSentence",
+    });
+    expect(errors("mount", { mount_card: "tracker", direction: "" })).toEqual(
+        {},
+    );
+    expect(errors("licence", { licence_choice: "" })).toEqual({
+        licence_choice: "chooseOne",
+    });
+    expect(errors("licence", { seller: "", eic: "40W" })).toEqual({
+        seller: "chooseOne",
+        eic: { kind: "eic", reason: "length" },
+    });
+    expect(errors("licence", { seller: "other" })).toEqual({
+        seller_other: "writeOneSentence",
+    });
+    expect(
+        errors("size", {
+            licence_choice: "unlicensed_own_site",
+            dc_capacity_text: "",
+            permitted_power_text: "1,000",
+            production_start: "2026-01-03",
+        }),
+    ).toEqual({
+        dc_capacity_mw: "positiveNumberRequired",
+        permitted_power_mw: {
+            kind: "single_comma",
+            typed: "1,000",
+            whole: "1000",
+            decimal: 1,
+        },
+        surplus_to_grid: "chooseOne",
+        production_start: "productionStartNotFuture",
+    });
+    expect(
+        errors("size", { permitted_power_mode: "", production_start: "" }),
+    ).toEqual({
+        permitted_power_mw: "chooseOne",
+        production_start: "chooseProductionStart",
+    });
 });
 
 test("forecast notices follow server facts, role and the date of the refusal", () => {

@@ -1,19 +1,12 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import {
-    useCallback,
-    useEffect,
-    useId,
-    useMemo,
-    useRef,
-    useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Site } from "@/lib/api";
 import { api } from "@/lib/api/client";
 import { ApiError, displayMessage } from "@/lib/api/errors";
 import { useRefresh } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
-import { BinEntry, useTrash } from "@/features/trash/bin";
+import { useTrash } from "@/features/trash/bin";
 import { useFormat } from "@/lib/format/use-format";
 import {
     submission,
@@ -39,9 +32,9 @@ import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
 import { useForgetDeletion } from "@/features/trash/recent-deletion";
+import { BinnedPlantOffer, type BinOffer } from "./binned-plant-offer";
 import { ChoiceCards } from "./choice-cards";
 import { CoordinateField } from "./coordinate-field";
-import { normalizeEic } from "./eic";
 import {
     ambiguousPower,
     decimalPowerText,
@@ -50,7 +43,6 @@ import {
     powerToMw,
     refusalTarget,
     unplacedFields,
-    type OnboardingStep,
 } from "./onboarding-steps";
 import { EicField } from "./plant-configuration-fields";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
@@ -58,18 +50,19 @@ import {
     clearCreatedPlantArrivalFor,
     markCreatedPlantArrival,
 } from "./power-unit-memory";
+import { buildPlantBody } from "./registration-body";
 import {
     canKeepDraft,
     clearDraft,
     readDraft,
     writeDraft,
     type DraftAnswers,
-    type DraftOverride,
     type DraftPolicy,
     type DraftScope,
     type MountCardValue,
     type PanelDirectionValue,
     type PowerUnit,
+    type RegistrationDraft,
     type RegistrationLicenceValue,
     type RegistrationSellerValue,
     type SiteEquipmentValue,
@@ -85,9 +78,7 @@ import {
 import { stepErrors, type StepError } from "./step-errors";
 
 type Schemas = components["schemas"];
-type Trashed = Schemas["TrashedRegionOutput"];
 type PreviewBody = Schemas["SitePreviewInput"];
-type PlantBody = Schemas["PlantRegistrationInput"];
 
 type Status =
     | { kind: "idle" | "checking" | "saved" }
@@ -103,13 +94,6 @@ type Status =
 // The server's review warns from the same sizes (HIGH_DC_MW).
 const highDcMw = { licensed: 1000, unlicensed: 25 } as const;
 
-type Found = { row: Trashed; others: number; label: string };
-type Offer =
-    | { kind: "none" }
-    | ({ kind: "offered" } & Found)
-    | ({ kind: "restoring"; submission: Submission } & Found)
-    | ({ kind: "failed"; message: string } & Found);
-
 function holderOf(error: unknown): number | null {
     if (
         !(error instanceof ApiError) ||
@@ -122,24 +106,31 @@ function holderOf(error: unknown): number | null {
     return typeof region_id === "number" ? region_id : null;
 }
 
-function emptyAnswers(existing?: Site): DraftAnswers {
+function emptyDraft(existing?: Site): RegistrationDraft {
     return {
-        name: existing?.name ?? "",
-        latitude: existing ? String(existing.latitude) : "",
-        longitude: existing ? String(existing.longitude) : "",
-        mount_card: "",
-        direction: "",
-        mount_other: "",
-        licence_choice: "",
-        seller: "",
-        seller_other: "",
-        eic: "",
-        dc_capacity_text: "",
-        permitted_power_mode: "",
-        permitted_power_text: "",
-        surplus_to_grid: "",
-        production_start: "",
-        site_equipment: "none",
+        step: existing ? "mount" : "where",
+        checkedLocation: null,
+        powerUnit: "MW",
+        powerUnitExplicit: false,
+        answers: {
+            name: existing?.name ?? "",
+            latitude: existing ? String(existing.latitude) : "",
+            longitude: existing ? String(existing.longitude) : "",
+            mount_card: "",
+            direction: "",
+            mount_other: "",
+            licence_choice: "",
+            seller: "",
+            seller_other: "",
+            eic: "",
+            dc_capacity_text: "",
+            permitted_power_mode: "",
+            permitted_power_text: "",
+            surplus_to_grid: "",
+            production_start: "",
+            site_equipment: "none",
+        },
+        overrides: [],
     };
 }
 
@@ -209,60 +200,6 @@ type WizardProps = {
     onOpen: (site: number) => void;
 };
 
-function buildPlantBody(
-    answers: DraftAnswers,
-    powerUnit: PowerUnit,
-    overrides: DraftOverride[],
-    locale: string,
-): PlantBody | null {
-    if (!answers.mount_card || !answers.licence_choice) return null;
-    const dcMw = powerToMw(answers.dc_capacity_text, powerUnit, locale);
-    if (dcMw === undefined || Number.isNaN(dcMw)) return null;
-    let permittedMw: number | null = null;
-    if (answers.permitted_power_mode === "enter") {
-        const parsed = powerToMw(
-            answers.permitted_power_text,
-            powerUnit,
-            locale,
-        );
-        if (parsed === undefined || Number.isNaN(parsed)) return null;
-        permittedMw = parsed;
-    } else if (answers.permitted_power_mode !== "not_sure") {
-        return null;
-    }
-    const normalizedEic =
-        answers.licence_choice === "licensed" ? normalizeEic(answers.eic) : "";
-    return {
-        name: answers.name.trim(),
-        mount_card: answers.mount_card,
-        ...(answers.mount_card === "roof" ||
-        answers.mount_card === "ground_fixed"
-            ? { direction: answers.direction || null }
-            : {}),
-        ...(answers.mount_card === "other"
-            ? { mount_other: answers.mount_other.trim() }
-            : {}),
-        licence_choice: answers.licence_choice,
-        ...(answers.licence_choice === "licensed"
-            ? {
-                  seller: answers.seller || null,
-                  ...(answers.seller === "other"
-                      ? { seller_other: answers.seller_other.trim() }
-                      : {}),
-                  ...(normalizedEic ? { eic: normalizedEic } : {}),
-              }
-            : {}),
-        dc_capacity_mw: dcMw,
-        permitted_power_mw: permittedMw,
-        ...(answers.licence_choice === "unlicensed_own_site"
-            ? { surplus_to_grid: answers.surplus_to_grid || null }
-            : {}),
-        production_start: answers.production_start,
-        site_equipment: answers.site_equipment,
-        ...(overrides.length > 0 ? { array_overrides: overrides } : {}),
-    };
-}
-
 export function PlantOnboarding({
     tenant,
     existing,
@@ -272,10 +209,7 @@ export function PlantOnboarding({
 }: WizardProps & { existing?: Site }) {
     const t = useTranslations("PlantOnboarding");
     const locale = useLocale();
-    const offerHeadingId = useId();
-    const deadlineId = useId();
     const dashboard = useTranslations("Dashboard");
-    const bin = useTranslations("RecycleBin");
     const { regions, plantLabel } = useTrash(tenant, !existing, false);
     const config = useTranslations("PlantConfiguration");
     const coord = useTranslations("CoordinateField");
@@ -317,33 +251,20 @@ export function PlantOnboarding({
             : null,
     );
 
-    const [step, setStep] = useState(() => {
-        if (!initialDraft) return 0;
-        const found = steps.indexOf(initialDraft.step);
-        return found >= 0 ? found : 0;
-    });
-    const [answers, setAnswers] = useState<DraftAnswers>(
-        () => initialDraft?.answers ?? emptyAnswers(existing),
+    const [draft, setDraft] = useState<RegistrationDraft>(
+        () => initialDraft ?? emptyDraft(existing),
     );
-    const [checkedLocation, setCheckedLocation] = useState<{
-        latitude: number;
-        longitude: number;
-    } | null>(() => initialDraft?.checkedLocation ?? null);
-    const [powerUnit, setPowerUnit] = useState<PowerUnit>(
-        () => initialDraft?.powerUnit ?? "MW",
-    );
-    const [powerUnitExplicit, setPowerUnitExplicit] = useState<boolean>(
-        () => initialDraft?.powerUnitExplicit ?? false,
-    );
-    const [overrides, setOverrides] = useState<DraftOverride[]>(
-        () => initialDraft?.overrides ?? [],
-    );
+    const { answers, checkedLocation, powerUnit, overrides } = draft;
+    const currentStep = draft.step;
+    const step = steps.indexOf(currentStep);
     const [coordResetKey, setCoordResetKey] = useState(0);
     const [eicResetKey, setEicResetKey] = useState(0);
     const [entered, setEntered] = useState(() => Boolean(initialDraft));
     const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
     const [status, setStatus] = useState<Status>({ kind: "idle" });
-    const [offer, setOffer] = useState<Offer>({ kind: "none" });
+    const [offer, setOffer] = useState<BinOffer | { kind: "none" }>({
+        kind: "none",
+    });
     const [previewResult, setPreviewResult] = useState<{
         key: string;
         outcome:
@@ -358,14 +279,9 @@ export function PlantOnboarding({
     >(null);
     const [previewAttempt, setPreviewAttempt] = useState(0);
     const [returnToReview, setReturnToReview] = useState(false);
-    const [clearedSnapshot, setClearedSnapshot] = useState<{
-        step: number;
-        answers: DraftAnswers;
-        checkedLocation: { latitude: number; longitude: number } | null;
-        powerUnit: PowerUnit;
-        powerUnitExplicit: boolean;
-        overrides: DraftOverride[];
-    } | null>(null);
+    const [clearedDraft, setClearedDraft] = useState<RegistrationDraft | null>(
+        null,
+    );
 
     const running = useRef(false);
     const open = useRef(true);
@@ -376,7 +292,6 @@ export function PlantOnboarding({
     const previewSeq = useRef(0);
     const stepHeadingRef = useRef<HTMLHeadingElement>(null);
     const formRef = useRef<HTMLFormElement>(null);
-    const restoreButton = useRef<HTMLButtonElement>(null);
     const existingButton = useRef<HTMLButtonElement>(null);
     const errorAlert = useRef<HTMLDivElement>(null);
 
@@ -393,8 +308,8 @@ export function PlantOnboarding({
     );
     // A power typed in one language can have two readings in the other, so a stored draft or a language
     // change may leave the review without a plant to show.
-    if (steps[step] === "review" && !plantBody) setStep(steps.indexOf("size"));
-    const currentStep: OnboardingStep = steps[step] ?? steps[0]!;
+    if (currentStep === "review" && !plantBody)
+        setDraft({ ...draft, step: "size" });
     const rejected = existing?.status === "rejected";
     const savesDetails = !!existing && existing.status !== "pending";
     const timezone = existing?.timezone ?? "Europe/Istanbul";
@@ -407,30 +322,10 @@ export function PlantOnboarding({
             return;
         writeDraft(
             draftScope,
-            {
-                sessionTag,
-                step: currentStep,
-                checkedLocation,
-                powerUnit,
-                powerUnitExplicit,
-                answers,
-                overrides,
-            },
+            { ...draft, sessionTag },
             { policy: draftPolicy },
         );
-    }, [
-        entered,
-        draftScope,
-        sessionTag,
-        draftPolicy,
-        status.kind,
-        currentStep,
-        checkedLocation,
-        powerUnit,
-        powerUnitExplicit,
-        answers,
-        overrides,
-    ]);
+    }, [entered, draftScope, sessionTag, draftPolicy, status.kind, draft]);
 
     const focusFormField = useCallback((field: string): boolean => {
         const resolved =
@@ -465,11 +360,6 @@ export function PlantOnboarding({
     }, [focusRequest, focusFormField]);
 
     useEffect(() => {
-        if (offer.kind === "offered" || offer.kind === "failed")
-            restoreButton.current?.focus();
-    }, [offer.kind]);
-
-    useEffect(() => {
         if (status.kind !== "error") return;
         if (status.holder !== null) existingButton.current?.focus();
         else if (!refusalTarget(Object.keys(status.fields), !!existing))
@@ -478,8 +368,10 @@ export function PlantOnboarding({
 
     const move = useCallback(
         (next: number, field?: string) => {
-            if (steps[next] !== "review") setLastPreview(null);
-            setStep(next);
+            const target = steps[next];
+            if (!target) return;
+            if (target !== "review") setLastPreview(null);
+            setDraft((current) => ({ ...current, step: target }));
             setLocalErrors({});
             setFocusRequest((prev) => ({ field, seq: (prev?.seq ?? 0) + 1 }));
         },
@@ -615,106 +507,100 @@ export function PlantOnboarding({
                   })
             : "";
 
-    function updateAnswers(
-        patch: Partial<DraftAnswers> | ((cur: DraftAnswers) => DraftAnswers),
+    function changeDraft(
+        change: (current: RegistrationDraft) => Partial<RegistrationDraft>,
     ) {
         setEntered(true);
-        setClearedSnapshot(null);
-        setAnswers((cur) =>
-            typeof patch === "function" ? patch(cur) : { ...cur, ...patch },
-        );
+        setClearedDraft(null);
+        setDraft((current) => ({ ...current, ...change(current) }));
+    }
+
+    function clearErrors() {
         setLocalErrors({});
         if (status.kind === "error") setStatus({ kind: "idle" });
     }
 
-    function changeMountCard(next: MountCardValue) {
-        updateAnswers((cur) => ({
-            ...cur,
-            mount_card: next,
-            direction:
-                next === "roof" || next === "ground_fixed" ? cur.direction : "",
-            mount_other: next === "other" ? cur.mount_other : "",
+    function updateAnswers(patch: Partial<DraftAnswers>) {
+        changeDraft((current) => ({
+            answers: { ...current.answers, ...patch },
         }));
-        setOverrides([]);
-        if (
-            !powerUnitExplicit &&
-            !answers.dc_capacity_text.trim() &&
-            !answers.permitted_power_text.trim()
-        ) {
-            setPowerUnit(next === "roof" ? "kW" : "MW");
-        }
+        clearErrors();
     }
 
-    function changeDirection(next: PanelDirectionValue) {
-        updateAnswers({ direction: next });
-        setOverrides([]);
+    function changeMountCard(next: MountCardValue) {
+        changeDraft((current) => {
+            const { answers, powerUnitExplicit } = current;
+            const unitUndecided =
+                !powerUnitExplicit &&
+                !answers.dc_capacity_text.trim() &&
+                !answers.permitted_power_text.trim();
+            return {
+                answers: {
+                    ...answers,
+                    mount_card: next,
+                    direction:
+                        next === "roof" || next === "ground_fixed"
+                            ? answers.direction
+                            : "",
+                    mount_other: next === "other" ? answers.mount_other : "",
+                },
+                overrides: [],
+                ...(unitUndecided
+                    ? { powerUnit: next === "roof" ? "kW" : "MW" }
+                    : {}),
+            };
+        });
+        clearErrors();
+    }
+
+    function changeDirection(direction: PanelDirectionValue) {
+        changeDraft((current) => ({
+            answers: { ...current.answers, direction },
+            overrides: [],
+        }));
+        clearErrors();
     }
 
     function changeLicenceChoice(next: RegistrationLicenceValue) {
-        updateAnswers((cur) => ({
-            ...cur,
+        const licensed = next === "licensed";
+        updateAnswers({
             licence_choice: next,
-            seller: next === "licensed" ? cur.seller : "",
-            seller_other: next === "licensed" ? cur.seller_other : "",
-            eic: next === "licensed" ? cur.eic : "",
-            surplus_to_grid:
-                next === "unlicensed_own_site" ? cur.surplus_to_grid : "",
-        }));
-        if (next !== "licensed") setEicResetKey((key) => key + 1);
+            ...(licensed ? {} : { seller: "", seller_other: "", eic: "" }),
+            ...(next === "unlicensed_own_site" ? {} : { surplus_to_grid: "" }),
+        });
+        if (!licensed) setEicResetKey((key) => key + 1);
     }
 
     function changePowerUnit(next: PowerUnit) {
         if (next === powerUnit) return;
-        setEntered(true);
-        setClearedSnapshot(null);
-        setPowerUnitExplicit(true);
-        setPowerUnit(next);
+        changeDraft(() => ({ powerUnit: next, powerUnitExplicit: true }));
         setLocalErrors({});
     }
 
+    function showDraft(next: RegistrationDraft) {
+        setDraft(next);
+        setCoordResetKey((key) => key + 1);
+        setEicResetKey((key) => key + 1);
+        move(steps.indexOf(next.step));
+    }
+
     function startOver() {
-        setClearedSnapshot(
-            entered
-                ? {
-                      step,
-                      answers,
-                      checkedLocation,
-                      powerUnit,
-                      powerUnitExplicit,
-                      overrides,
-                  }
-                : null,
-        );
+        setClearedDraft(entered ? draft : null);
         if (draftScope) clearDraft(draftScope);
-        setAnswers(emptyAnswers(existing));
-        setCheckedLocation(null);
-        setPowerUnit("MW");
-        setPowerUnitExplicit(false);
-        setOverrides([]);
         setEntered(false);
-        setLocalErrors({});
         setStatus({ kind: "idle" });
         setOffer({ kind: "none" });
         setPreviewResult(null);
         setLastPreview(null);
         setReturnToReview(false);
-        setCoordResetKey((key) => key + 1);
-        setEicResetKey((key) => key + 1);
-        move(0);
+        showDraft(emptyDraft(existing));
     }
 
     function undoStartOver() {
-        if (!clearedSnapshot) return;
-        setAnswers(clearedSnapshot.answers);
-        setCheckedLocation(clearedSnapshot.checkedLocation);
-        setPowerUnit(clearedSnapshot.powerUnit);
-        setPowerUnitExplicit(clearedSnapshot.powerUnitExplicit);
-        setOverrides(clearedSnapshot.overrides);
+        if (!clearedDraft) return;
         setEntered(true);
-        setCoordResetKey((key) => key + 1);
-        setEicResetKey((key) => key + 1);
-        setClearedSnapshot(null);
-        move(clearedSnapshot.step);
+        setClearedDraft(null);
+        showDraft(clearedDraft);
     }
 
     async function checkWhere(declineRestore = false) {
@@ -762,7 +648,7 @@ export function PlantOnboarding({
                 setStatus({ kind: "idle" });
                 return;
             }
-            setCheckedLocation(place);
+            setDraft((current) => ({ ...current, checkedLocation: place }));
             setStatus({ kind: "idle" });
             advanceFromStep();
         } catch (error) {
@@ -1041,7 +927,7 @@ export function PlantOnboarding({
                 </div>
             </div>
 
-            {clearedSnapshot && (
+            {clearedDraft && (
                 <Notice>
                     <p>{t("draftCleared")}</p>
                     <div className="button-group">
@@ -1090,59 +976,11 @@ export function PlantOnboarding({
             )}
 
             {offer.kind !== "none" && (
-                <div
-                    role="group"
-                    aria-labelledby={offerHeadingId}
-                    className="notice"
-                >
-                    <BinEntry
-                        plant={offer.label}
-                        deadline={offer.row.purge_after}
-                        headingId={offerHeadingId}
-                        deadlineId={deadlineId}
-                    />
-                    {!offer.row.restore_blocker && <p>{bin("restoreHelp")}</p>}
-                    {offer.others > 0 && <p>{t("inBinMore")}</p>}
-                    {offer.kind === "failed" && (
-                        <Notice error focus={!!offer.row.restore_blocker}>
-                            {offer.row.restore_blocker
-                                ? bin(`blockers.${offer.row.restore_blocker}`)
-                                : offer.message}
-                        </Notice>
-                    )}
-                    <div className="button-group">
-                        {!offer.row.restore_blocker && (
-                            <button
-                                ref={restoreButton}
-                                aria-label={
-                                    offer.kind === "restoring"
-                                        ? undefined
-                                        : bin("restore", { name: offer.label })
-                                }
-                                aria-describedby={deadlineId}
-                                type="button"
-                                className="button"
-                                disabled={offer.kind === "restoring"}
-                                onClick={() => void restoreBinned()}
-                            >
-                                {offer.kind === "restoring"
-                                    ? bin("restoring")
-                                    : bin("restoreAction")}
-                            </button>
-                        )}
-                        {offer.row.restore_blocker !==
-                            "location_already_exists" && (
-                            <button
-                                type="button"
-                                className="button secondary"
-                                disabled={offer.kind === "restoring"}
-                                onClick={() => void checkWhere(true)}
-                            >
-                                {t("addNewPlant")}
-                            </button>
-                        )}
-                    </div>
-                </div>
+                <BinnedPlantOffer
+                    offer={offer}
+                    onRestore={() => void restoreBinned()}
+                    onAddNew={() => void checkWhere(true)}
+                />
             )}
 
             {status.kind === "error" && (failure || unplaced.length > 0) && (
@@ -1485,9 +1323,9 @@ export function PlantOnboarding({
                                     }
                                 }}
                                 onApplyOverride={(updater) => {
-                                    setEntered(true);
-                                    setClearedSnapshot(null);
-                                    setOverrides(updater);
+                                    changeDraft((current) => ({
+                                        overrides: updater(current.overrides),
+                                    }));
                                 }}
                             />
                         )}
