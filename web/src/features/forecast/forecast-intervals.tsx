@@ -5,6 +5,7 @@ import { MISSING } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
+import { HourToggle } from "./hour-toggle";
 import type { QuarterHourGroup, ScenarioNames } from "./panel/model";
 
 export type ForecastInterval = {
@@ -196,37 +197,21 @@ export function ForecastIntervals({
                                       <Fragment key={group.key}>
                                           <tr className="forecast-hour-row">
                                               <th scope="row">
-                                                  <button
-                                                      type="button"
-                                                      className="forecast-hour-toggle"
-                                                      aria-expanded={open}
-                                                      aria-controls={
-                                                          open
-                                                              ? rowIds.join(" ")
-                                                              : undefined
-                                                      }
-                                                      onClick={() =>
+                                                  <HourToggle
+                                                      open={open}
+                                                      rowIds={rowIds}
+                                                      onToggle={() =>
                                                           toggleHour(group.key)
                                                       }
                                                   >
-                                                      <span
-                                                          className="forecast-hour-chevron"
-                                                          aria-hidden="true"
-                                                      >
-                                                          {open ? "▾" : "▸"}
-                                                      </span>
-                                                      <span>
-                                                          <TimeSpan
-                                                              start={
-                                                                  group.start
-                                                              }
-                                                              end={group.end}
-                                                              formatTime={
-                                                                  formatTime
-                                                              }
-                                                          />
-                                                      </span>
-                                                  </button>
+                                                      <TimeSpan
+                                                          start={group.start}
+                                                          end={group.end}
+                                                          formatTime={
+                                                              formatTime
+                                                          }
+                                                      />
+                                                  </HourToggle>
                                               </th>
                                               <td>
                                                   <IntervalValue

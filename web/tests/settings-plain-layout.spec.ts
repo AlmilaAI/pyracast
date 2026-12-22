@@ -1,5 +1,12 @@
+import { sessionAnswer } from "./support/session";
 import { expect, test } from "./support/test";
-import { mockApi, paged, plant, region } from "./support/workspace";
+import {
+    firstAccount,
+    mockApi,
+    paged,
+    plant,
+    region,
+} from "./support/workspace";
 
 test("Settings opens Forecast email first with one-line deliveries and labeled quota", async ({
     page,
@@ -86,9 +93,9 @@ test("Settings opens Forecast email first with one-line deliveries and labeled q
         page.getByRole("heading", { name: "Forecast email" }),
     ).toHaveClass(/sr-only/);
 
-    await expect(page.locator("p.recipient-count")).toHaveText(
-        "2 recipients (at most 20)",
-    );
+    await expect(
+        page.getByText("Recipients (2 of at most 20)", { exact: true }),
+    ).toBeVisible();
     await expect(
         page.getByText("If a member changes their sign-in email", {
             exact: false,
@@ -210,10 +217,10 @@ test("Technical details includes location row, forecast period, registration mou
         page.getByRole("heading", { name: "Forecast period" }),
     ).toBeVisible();
     await expect(
-        page.getByRole("radio", { name: "On land, sun-tracking" }),
+        page.getByRole("radio", { name: "On the ground, tracking" }),
     ).toBeVisible();
     await expect(
-        page.getByRole("radio", { name: "On land, fixed" }),
+        page.getByRole("radio", { name: "On the ground, fixed" }),
     ).toBeVisible();
     await expect(page.getByText("Storage on site")).toHaveCount(0);
     await expect(page.getByText("Other generation on site")).toHaveCount(0);
@@ -223,6 +230,32 @@ test("Technical details includes location row, forecast period, registration mou
         }),
     ).toBeVisible();
 });
+
+for (const language of ["en", "tr"] as const)
+    test(`the three settings tabs stand in one row on a phone (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await mockApi(page);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionAnswer(firstAccount, null), language },
+            }),
+        );
+        for (const view of ["reminders", "sales"]) {
+            await page.goto(`/app/w/1/plants/11/settings/?view=${view}`);
+            const tabs = page.locator(".subnav button");
+            await expect(tabs).toHaveCount(3);
+            const boxes = await tabs.evaluateAll((all) =>
+                all.map((tab) => {
+                    const { top, height } = tab.getBoundingClientRect();
+                    return [top, height];
+                }),
+            );
+            expect(new Set(boxes.map(([top]) => top)).size).toBe(1);
+            for (const [, height] of boxes) expect(height).toBeLessThan(50);
+        }
+    });
 
 test("Licence and sales shows only product-read fields and a plain empty state", async ({
     page,
@@ -248,11 +281,10 @@ test("Licence and sales shows only product-read fields and a plain empty state",
 
     await page.getByRole("radio", { name: "Unlicensed", exact: true }).check();
     await expect(page.getByLabel("Call letter reference")).toHaveCount(0);
-    await expect(page.locator(".field-static")).toContainText("Distribution");
-    await expect(page.locator(".field-static")).toContainText("Assumed");
+    await expect(page.getByText("Grid connection level")).toHaveCount(0);
     await expect(
         page.getByRole("group", {
-            name: "Feeds a consumer at the same connection point?",
+            name: "Does its own site use the energy first?",
         }),
     ).toBeVisible();
 });

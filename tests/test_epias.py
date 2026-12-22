@@ -242,11 +242,10 @@ def test_changing_total_between_pages_is_rejected() -> None:
         {"powerPlantId": True},
         {"total": "1"},
         {"total": True},
-        {"total": -1},
         {"total": float("nan")},
         {"total": float("inf")},
         {"total": 10**309},
-        {"sun": -1},
+        {"sun": True},
     ],
 )
 def test_invalid_intervals_energy_and_wrong_plants_are_rejected(changes: dict[str, object]) -> None:
@@ -356,7 +355,7 @@ def test_invalid_plant_list_is_rejected(items: object) -> None:
     assert_plants_error({"items": items})
 
 
-@pytest.mark.parametrize("missing_eic", [{"eic": None}, {}])
+@pytest.mark.parametrize("missing_eic", [{"eic": None}, {}, {"eic": ""}, {"eic": " "}])
 def test_plant_list_preserves_missing_eic_without_hiding_identifiable_plants(
     missing_eic: dict[str, object],
 ) -> None:
@@ -383,9 +382,28 @@ def test_plant_list_preserves_missing_eic_without_hiding_identifiable_plants(
     assert plants == (EpiasPlant(2213, None, "ABATEKS TEKSTIL", "ABATEKS"), PLANT)
 
 
-@pytest.mark.parametrize("eic", ["", " ", 123, True])
+@pytest.mark.parametrize("eic", [123, True, []])
 def test_nonmissing_invalid_eic_remains_rejected(eic: object) -> None:
     assert_plants_error({"items": [{"id": 2213, "eic": eic, "name": "n", "shortName": "s"}]})
+
+
+@pytest.mark.parametrize("key", ["name", "shortName"])
+def test_a_plant_name_may_be_blank_but_not_of_another_type_or_absent(key: str) -> None:
+    plant = {"id": 2213, "eic": "e", "name": "n", "shortName": "s"}
+    for blank in ("", " ", None):
+        answer = httpx.Response(200, json={"items": [plant | {key: blank}]})
+        transport = httpx.MockTransport(
+            lambda request, answer=answer: (
+                httpx.Response(201, text=TICKET) if str(request.url) == AUTH_URL else answer
+            )
+        )
+        with httpx.Client(transport=transport) as http:
+            client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+            (listed,) = client.list_settlement_plants()
+        assert not {"name": listed.name, "shortName": listed.short_name}[key].strip()
+    assert_plants_error({"items": [plant | {key: 5}]})
+    del plant[key]
+    assert_plants_error({"items": [plant]})
 
 
 def assert_plants_error(value: object) -> None:

@@ -240,13 +240,13 @@ def test_discovery_archives_dated_plant_evidence_and_audits_basis_separately(
 @pytest.mark.parametrize(
     ("issue", "code"),
     [
-        ("missing_plant", "unmatched"),
-        ("duplicate_plant", "ambiguous"),
-        ("missing_pms_unit", "unmatched"),
-        ("missing_eic", "ambiguous"),
-        ("partial_orgs", "unmatched"),
-        ("duplicate_org_match", "ambiguous"),
-        ("duplicate_organization", "ambiguous"),
+        ("missing_plant", "schedule_discovery_unmatched"),
+        ("duplicate_plant", "schedule_discovery_ambiguous"),
+        ("missing_pms_unit", "request_failed"),
+        ("missing_eic", "schedule_discovery_ambiguous"),
+        ("partial_orgs", "schedule_discovery_unmatched"),
+        ("duplicate_org_match", "schedule_discovery_ambiguous"),
+        ("duplicate_organization", "schedule_discovery_ambiguous"),
     ],
 )
 def test_missing_or_conflicting_identity_never_creates_a_mapping(
@@ -270,11 +270,11 @@ def test_missing_or_conflicting_identity_never_creates_a_mapping(
         server.organizations.append(501)
     with httpx.Client(transport=httpx.MockTransport(server.respond)) as http:
         provider = EpiasClient(http, username=USERNAME, password=PASSWORD)
-        with pytest.raises(EpiasError, match=f"epias_schedule_discovery_{code}") as error:
+        with pytest.raises(EpiasError, match=f"epias_{code}") as error:
             discover_official_schedule_mapping(
                 revision.connection_id, revision.revision, now=NOW, client=provider
             )
-    assert not error.value.retryable
+    assert error.value.retryable is (issue == "missing_pms_unit")
     assert OfficialScheduleMapping.objects.count() == 0
     assert OfficialScheduleSnapshot.objects.count() == 0
 

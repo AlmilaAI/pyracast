@@ -104,6 +104,24 @@ def _coverage_label(data: ComparisonResult, *, is_quarter: bool) -> str:
     return label
 
 
+def _error_total_label(name: str, units: DisplayUnits, *, is_quarter: bool) -> str:
+    text = (
+        _("%(name)s 15-minute error, total (%(unit)s)")
+        if is_quarter
+        else _("%(name)s hourly error, total (%(unit)s)")
+    )
+    return text % {"name": name, "unit": units.energy}
+
+
+def _error_average_label(name: str, units: DisplayUnits, *, is_quarter: bool) -> str:
+    text = (
+        _("%(name)s 15-minute error, average (%(unit)s)")
+        if is_quarter
+        else _("%(name)s hourly error, average (%(unit)s)")
+    )
+    return text % {"name": name, "unit": units.energy}
+
+
 def _finite_scaled(units: DisplayUnits, value: Decimal | None) -> Decimal | None:
     scaled = units.scale_decimal_mwh(value)
     if scaled is None or not scaled.is_finite() or not isfinite(float(scaled)):
@@ -116,23 +134,21 @@ def _summary_rows(
 ) -> tuple[tuple[str, Decimal | str | None, str], ...]:
     identity = _identity(data)
     period = f"{data.start_date}\u2013{data.end_date}"
-    energy_unit = {"unit": units.energy}
     summary_format = units.excel_summary_format
     rows: list[tuple[str, Decimal | str | None, str]] = [
         (_("Workspace"), identity.workspace_label, ""),
         (_("Plant"), identity.plant_label, ""),
         (_("Period"), period, ""),
         (_("Time zone"), data.timezone, ""),
-        (_("Unit"), units.energy, ""),
-        (_("Forecast time"), data.forecast_time or _("Automatic"), ""),
+        *([(_("Forecast time"), data.forecast_time, "")] if data.forecast_time else []),
         (_("Coverage"), _coverage_label(data, is_quarter=is_quarter), ""),
         (
-            _("Pyracast \u2014 Total (%(unit)s)") % energy_unit,
+            _error_total_label("Pyracast", units, is_quarter=is_quarter),
             _finite_scaled(units, data.forecast_error_total_mwh),
             summary_format,
         ),
         (
-            _("Pyracast \u2014 Average (%(unit)s)") % energy_unit,
+            _error_average_label("Pyracast", units, is_quarter=is_quarter),
             _finite_scaled(units, data.forecast_error_average_mwh),
             summary_format,
         ),
@@ -152,8 +168,16 @@ def _summary_rows(
             plan_format = summary_format
         rows.extend(
             (
-                (_("KGÜP \u2014 Total (%(unit)s)") % energy_unit, plan_total, plan_format),
-                (_("KGÜP \u2014 Average (%(unit)s)") % energy_unit, plan_average, plan_format),
+                (
+                    _error_total_label("KGÜP", units, is_quarter=is_quarter),
+                    plan_total,
+                    plan_format,
+                ),
+                (
+                    _error_average_label("KGÜP", units, is_quarter=is_quarter),
+                    plan_average,
+                    plan_format,
+                ),
             )
         )
     return tuple(rows)
@@ -188,19 +212,18 @@ def _write_summary(
 def _day_columns(
     units: DisplayUnits, *, show_plan_columns: bool, is_quarter: bool
 ) -> tuple[Column, ...]:
-    energy_unit = {"unit": units.energy}
     summary_format = units.excel_summary_format
     count_title = _("Compared quarter hours") if is_quarter else _("Compared hours")
     plan_column: tuple[Column, ...] = (
-        ((_("KGÜP error (%(unit)s)") % energy_unit, 22, summary_format),)
+        ((_error_total_label("KGÜP", units, is_quarter=is_quarter), 24, summary_format),)
         if show_plan_columns
         else ()
     )
     return (
-        (_("Date"), 18, _DATE),
+        (_("Date"), 40, _DATE),
         (_("Forecast time"), 26, ""),
         (count_title, 22, "0"),
-        (_("Pyracast error (%(unit)s)") % energy_unit, 24, summary_format),
+        (_error_total_label("Pyracast", units, is_quarter=is_quarter), 24, summary_format),
         *plan_column,
         (_("Provisional"), 14, ""),
         (_("Status"), 28, ""),

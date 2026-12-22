@@ -276,7 +276,7 @@ function ReminderSettings({ scope, region, focusFallback }: ReminderProps) {
                 <h2 id={headingId} className="sr-only">
                     {t("emailReminders")}
                 </h2>
-                {answer && (
+                {answer && !(access && answer.state === "sending") && (
                     <div className={styles.stateRow}>
                         <StatusTag group="ReminderState" value={answer.state} />
                     </div>
@@ -330,22 +330,19 @@ function ReminderPanel({
     scope,
     region,
 }: ReminderProps & { answer: Answer; desk: Desk }) {
-    const t = useTranslations("Reminders");
     const addresses = useWorkspaceCapabilities().manage
         ? answer.addresses
         : null;
     return (
         <>
-            <p className="fine" role="status">
-                {answer.deliveries[0] ? (
+            {answer.deliveries[0] && (
+                <p className="fine" role="status">
                     <ReminderOutcome
                         outcome={answer.deliveries[0]}
                         timezone={region.timezone}
                     />
-                ) : (
-                    t("noEmailYet")
-                )}
-            </p>
+                </p>
+            )}
             {addresses ? (
                 <ReminderEditor
                     answer={answer}

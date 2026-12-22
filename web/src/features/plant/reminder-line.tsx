@@ -18,14 +18,13 @@ export function ReminderOutcome({
     const t = useTranslations("Reminders");
     const format = useFormat();
     const label = useLabel();
-    return (
-        <>
-            {t("lastEmail", {
-                status: label("NotificationDeliveryStatus", outcome.status),
-                scheduled: format.time(outcome.scheduled_for, timezone),
-            })}
-            {outcome.last_error &&
-                ` ${label("NotificationDeliveryError", outcome.last_error)}`}
-        </>
-    );
+    const reason =
+        outcome.last_error &&
+        label("NotificationDeliveryError", outcome.last_error);
+    if (reason && outcome.last_error === "provisional_forecast") return reason;
+    const line = t("lastEmail", {
+        status: label("NotificationDeliveryStatus", outcome.status),
+        scheduled: format.time(outcome.scheduled_for, timezone),
+    });
+    return reason ? `${line}. ${reason}` : line;
 }

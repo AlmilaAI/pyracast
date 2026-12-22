@@ -83,6 +83,16 @@ export function groupByLocalHour<T extends Bounds>(
         .sort((a, b) => a.hour.startMs - b.hour.startMs);
 }
 
+/** Sums in whole watt-hours, so that shown energies add up without binary remainders. */
+export function sumMwh(values: readonly number[]): number {
+    return (
+        values.reduce(
+            (totalWh, value) => totalWh + Math.round(value * 1e6),
+            0,
+        ) / 1e6
+    );
+}
+
 export function hourTotalMwh(
     hourStartMs: number,
     hourEndMs: number,
@@ -95,11 +105,7 @@ export function hourTotalMwh(
             slice.energy_mwh == null || slice.quality === "invalid"
                 ? null
                 : slice.energy_mwh,
-        sum: (values) =>
-            values.reduce(
-                (totalWh, value) => totalWh + Math.round(value * 1e6),
-                0,
-            ) / 1e6,
+        sum: sumMwh,
     }).total;
 }
 
