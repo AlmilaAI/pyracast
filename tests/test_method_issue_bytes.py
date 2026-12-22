@@ -260,6 +260,7 @@ def test_each_prepared_day_names_its_issue_and_no_value_the_mail_leaves_out(
     assert delivery.prepared_message
     report = delivery.prepared_message["report_context"]
     assert report["tenant_id"] == morning.system.tenant.pk
+    assert {"assumed_state", "forecast_basis"}.isdisjoint(report)
     for day in report["days"]:
         assert day["issue_id"]
         assert {"assumed_state", "forecast_basis"}.isdisjoint(day)
