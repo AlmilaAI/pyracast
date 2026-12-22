@@ -1587,7 +1587,7 @@ def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
                 assert not operation().error
             per_phase[name] = len(phase_statements)
     broker.close()
-    assert len(total) <= 140, (len(total), per_phase)
+    assert len(total) <= 143, (len(total), per_phase)
     assert per_phase["reconcile"] <= 21, per_phase
     assert per_phase["metering"] <= 52, per_phase
 
@@ -1606,7 +1606,7 @@ def test_idle_one_plant_busy_window_cycle_stays_within_statement_budget(
                 assert not operation().error
             per_phase[name] = len(phase_statements)
     broker.close()
-    assert len(total) <= 112, (len(total), per_phase)
+    assert len(total) <= 115, (len(total), per_phase)
     assert per_phase["metering"] <= 42, per_phase
 
 
@@ -1627,7 +1627,7 @@ def test_idle_one_plant_shadow_cycle_stays_within_statement_budget(
                 assert not operation().error
             per_phase[name] = len(phase_statements)
     broker.close()
-    assert len(total) <= 148, (len(total), per_phase)
+    assert len(total) <= 149, (len(total), per_phase)
     assert per_phase["method"] <= 24, per_phase
 
 

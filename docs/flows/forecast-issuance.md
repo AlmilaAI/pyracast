@@ -25,9 +25,9 @@ per plant for today and the following two days.
 - One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
   the job and keep issues; missed checks collapse until local midnight).
 - From `2026-12-20`, `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase
-  `phase='shadow'` job at `10:15 UTC` reading held `00 UTC` runs with zero provider HTTP calls; without
-  a newer run or same-day baseline it ends `no_new_run` (`no_baseline`). Same-day unpublished shadow
-  issues (`origin='shadow'`, `phase='shadow'`) are distinct from outage-detection shadow scoring
+  `phase='shadow'` job at `10:15 UTC` reading held `00 UTC` runs; without a newer run or
+  same-day baseline it ends `no_new_run` (`no_baseline`). Unpublished shadow issues
+  (`origin='shadow'`, `phase='shadow'`) are distinct from outage-detection shadow scoring
   (`outage_shadow` / `OutageShadowSample`).
 - Every customer reader calls `MethodIssue.objects.customer_visible()`, and a PostgreSQL trigger on
   `notifications_notificationdelivery` forbids linking `origin='shadow'` issues to email.
@@ -67,13 +67,12 @@ per plant for today and the following two days.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios (with `"15"` omitted on
   legacy archive rows refused by `pyracast.plants.layout.layout_refusal`, and omitted with `"60"`
   unchanged when building it fails, logged as `method_quarter_payload_failed` for issues or
-  `archive_quarter_payload_failed` for archive); no flat-split `"30"` payload is stored.
+  `archive_quarter_payload_failed` for archive).
 - `forecast_method_status` inspects morning and shadow slots read-only (`--export-inputs --origin shadow`
-  replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores paired morning and
-  shadow issues on common post-lead daylight hours read-only, adding excess energy only when
-  `--tolerance-percent` is passed. `day_ahead_accuracy`, fresh outage-shadow scoring and enrollment
+  replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores morning and shadow
+  issues on common post-lead daylight hours, with excess energy when `--tolerance-percent` is passed. `day_ahead_accuracy`, fresh outage-shadow scoring and enrollment
   select paid live issues on the current basis (screens, stored shadow decisions, retrospective runs
   and frozen comparisons keep their recorded basis).
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or
-  record sets, and fails on drift. Run `bash deploy/one-off.sh pyracast replay_forecast_method` outside
-  `api`.
+  record sets per day and hour, and fails on drift. Run
+  `bash deploy/one-off.sh pyracast replay_forecast_method` outside `api`.

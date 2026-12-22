@@ -234,7 +234,7 @@ jobs:
         run: >-
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint sh
           rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
-          -c 'shellcheck deploy/*.sh'
+          -c 'shellcheck deploy/*.sh .github/scripts/*.sh'
       - name: Verify release failure recovery without cloud access
         id: release_recovery
         if: *after-checkout
@@ -544,7 +544,7 @@ jobs:
         run: npm ci --ignore-scripts
       - id: chromium
         if: &after-web-dependencies ${{ !cancelled() && steps.web_dependencies.outcome == 'success' }}
-        run: npx --no-install playwright install --with-deps chromium
+        run: bash ../.github/scripts/install_chromium.sh
       - id: build
         if: *after-web-dependencies
         run: npm run build
@@ -874,7 +874,7 @@ jobs:
         working-directory: web
       - name: Install Chromium
         id: chromium
-        run: npx --no-install playwright install --with-deps chromium
+        run: bash ../.github/scripts/install_chromium.sh
         working-directory: web
       - name: Build and run the web coverage tests
         id: build_and_test
@@ -931,7 +931,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6]
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
@@ -944,7 +944,7 @@ jobs:
         working-directory: web
       - name: Install Chromium
         id: chromium
-        run: npx --no-install playwright install --with-deps chromium
+        run: bash ../.github/scripts/install_chromium.sh
         working-directory: web
       - name: Build the web as it ships
         id: build
@@ -1010,7 +1010,7 @@ jobs:
         id: chromium
         if: *after-web-dependencies
         working-directory: web
-        run: npx --no-install playwright install --with-deps chromium
+        run: bash ../.github/scripts/install_chromium.sh
       - name: Build the app for the browser scenarios
         id: build
         if: *after-web-dependencies

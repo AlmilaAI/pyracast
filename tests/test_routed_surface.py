@@ -130,7 +130,7 @@ CONSOLE_ROUTES = sorted(
     [
         "admin/",
         "admin/(?P<url>.*)$",
-        "admin/^(?P<app_label>notifications|forecasts|regions|plants|connections|accounts)/$",
+        "admin/^(?P<app_label>notifications|forecasts|regions|plants|connections|accounts|incidents)/$",
         "admin/confirm/",
         "admin/jsi18n/",
         "admin/language/",
@@ -192,6 +192,7 @@ RECORD_BROWSER_MODELS = {
     "forecasts.collectionjob",
     "forecasts.dispatcherstatus",
     "forecasts.requestattempt",
+    "incidents.stopdecision",
     "notifications.notificationdelivery",
     "notifications.notificationsettings",
     "notifications.outboundmail",

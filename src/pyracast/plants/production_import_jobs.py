@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from typing import Any
 
@@ -11,6 +11,7 @@ from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.background.lease import release
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import current_capacity
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
@@ -35,6 +36,12 @@ from pyracast.regions.models import Region
 
 def summaries() -> QuerySet[ProductionImportJob]:
     return ProductionImportJob.objects.defer("file_bytes", "refused_csv_gz")
+
+
+def nothing_to_write() -> dict[str, Any]:
+    return dict.fromkeys(
+        ("days_total", "days_done", "written", "unchanged", "refused", "gap_intervals"), 0
+    )
 
 
 def _lock_plant(tenant_id: int, region_id: int, plant_id: int) -> Plant:
@@ -107,7 +114,8 @@ def finish(
             },
         )
     if written and reason != Reason.TRASHED:
-        readings_changed(job.plant_id)
+        first_day = date.fromisoformat(job.review["period"]["first_day"])
+        readings_changed(job.plant_id, local_day_bounds(first_day, job.configuration.timezone)[0])
 
 
 def stop_if_changed(job: ProductionImportJob, now: datetime) -> bool:
@@ -163,8 +171,10 @@ def upload(
             if current.file_sha256 == fingerprint:
                 return current, False
             raise ConflictError(ErrorCode.PRODUCTION_IMPORT_IN_PROGRESS)
-        if done := jobs.filter(status=Status.SUCCEEDED, file_sha256=fingerprint).first():
-            return done, False
+        finished = jobs.filter(status=Status.SUCCEEDED, file_sha256=fingerprint)
+        saved = finished.filter(sensors_only=False).first()
+        if saved and ("sensors" in saved.review or finished.filter(sensors_only=True).exists()):
+            return saved, False
         legacy = (
             ProductionImport.objects.filter(plant=plant, file_sha256=fingerprint)
             .filter(
@@ -172,7 +182,7 @@ def upload(
             )
             .first()
         )
-        if legacy:
+        if legacy and not saved:
             return legacy, False
         now = timezone.now()
         return ProductionImportJob.objects.create(
@@ -187,6 +197,9 @@ def upload(
             file_sha256=fingerprint,
             file_size=len(data),
             file_bytes=bytes(data),
+            # Files saved before sensor columns were read are read again for those alone.
+            sensors_only=saved is not None,
+            answers=saved.answers if saved else {},
             cutoff_at=now,
             expires_at=now + timedelta(days=1),
             available_at=now,
@@ -223,10 +236,17 @@ def review_action(
             if job.status == Status.REVIEW and not stop_if_changed(job, now):
                 if action == "answers":
                     answers = {k: v for k, v in values.items() if k != "review_version"}
-                    if not answers or (
-                        "column" in answers
-                        and answers["column"]
-                        not in {o["column"] for o in job.review["column_options"]}
+                    if (
+                        not answers
+                        or (
+                            "column" in answers
+                            and answers["column"]
+                            not in {o["column"] for o in job.review["column_options"]}
+                        )
+                        or (
+                            "light_column" in answers
+                            and answers["light_column"] not in job.review.get("light_options", [])
+                        )
                     ):
                         raise DomainError(ErrorCode.INVALID_REQUEST)
                     job.answers = job.answers | answers
@@ -235,6 +255,12 @@ def review_action(
                     job.refused_csv_gz = None
                     job.review = {}
                 elif not job.review["questions"] and not job.review.get("refusal_code"):
+                    if values.get("sensors_only") and not job.sensors_only:
+                        if not job.review.get("sensors"):
+                            raise DomainError(ErrorCode.INVALID_REQUEST)
+                        job.sensors_only = True
+                        job.progress = nothing_to_write()
+                        job.refused_csv_gz = None
                     job.confirmed_at = now
                     job.status = Status.QUEUED
                 else:

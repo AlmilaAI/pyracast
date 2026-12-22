@@ -298,6 +298,34 @@ HISTORY_NO_DATA_THRESHOLD = 20
 DEFAULT_HISTORY_POINT_REPAIR_CALLS = 500
 
 
+class SatelliteLightDay(models.Model):
+    """One UTC day of the light that satellites saw at a weather point, shared by its plants."""
+
+    latitude = models.DecimalField(max_digits=5, decimal_places=2)
+    longitude = models.DecimalField(max_digits=5, decimal_places=2)
+    utc_date = models.DateField()
+    # Satellite product to the mean W/m2 of its 24 hours, null where it gave no possible value.
+    ghi_wm2 = models.JSONField()
+    cell_latitude = models.FloatField()
+    cell_longitude = models.FloatField()
+    request = models.JSONField()
+    fetched_at = models.DateTimeField()
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=("latitude", "longitude", "utc_date"), name="%(class)s_point_day_uniq"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(latitude__range=(-90, 90), longitude__range=(-180, 180)),
+                name="%(class)s_point_chk",
+            ),
+        ]
+        indexes: ClassVar[list[models.Index]] = [
+            models.Index(fields=("utc_date",), name="satellitelightday_date_idx")
+        ]
+
+
 class WeatherFeedStatus(models.TextChoices):
     ACTIVE = "active"
     COLLECTING = "collecting"

@@ -1,6 +1,5 @@
 from dataclasses import asdict
 from datetime import date
-from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
@@ -12,26 +11,10 @@ from pyracast.operator_commands import active_plant, operator
 from ...assemble import canonical_json
 from ...intraday_reads import intraday_accuracy_report
 from ...intraday_scores import report_text
-from ...operator import require_market_zone, require_past_days, require_span
+from ...operator import require_market_zone, require_past_days, require_span, tolerance_percent
 
 MAX_SPAN_DAYS = 92
 MIN_LEAD_MINUTES = 60
-
-
-def _parse_tolerance(raw: str | None) -> Decimal | None:
-    if raw is None:
-        return None
-    try:
-        value = Decimal(raw)
-    except InvalidOperation as error:
-        raise CommandError(
-            "--tolerance-percent must be a finite number between 0 and 100.", returncode=2
-        ) from error
-    if not value.is_finite() or value < Decimal("0") or value > Decimal("100"):
-        raise CommandError(
-            "--tolerance-percent must be a finite number between 0 and 100.", returncode=2
-        )
-    return value
 
 
 class Command(BaseCommand):
@@ -56,7 +39,8 @@ class Command(BaseCommand):
         lead_minutes: int = options["lead_minutes"]
         if lead_minutes < MIN_LEAD_MINUTES:
             raise CommandError(f"--lead-minutes must be at least {MIN_LEAD_MINUTES}.", returncode=2)
-        tolerance = _parse_tolerance(options["tolerance_percent"])
+        raw_tolerance: str | None = options["tolerance_percent"]
+        tolerance = None if raw_tolerance is None else tolerance_percent(raw_tolerance)
         now = timezone.now()
         with read_snapshot():
             plant = active_plant(options["plant_id"])

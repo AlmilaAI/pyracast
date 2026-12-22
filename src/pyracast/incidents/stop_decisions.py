@@ -1,0 +1,383 @@
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+
+from django.db.models import Q
+from django.db.models.functions import Coalesce
+
+from pyracast.epias import TIMEZONE as MARKET_ZONE
+from pyracast.incidents.models import (
+    WHOLE_PLANT_EFFECTS,
+    OutageCandidate,
+    OutageCandidateEvidence,
+    OutageCandidateKind,
+    OutageCandidateStatus,
+    OutagePriority,
+    OutageReviewStatus,
+    PlantIncident,
+    StopDecision,
+    StopVerdict,
+)
+from pyracast.metering.market_prices import day_ahead_prices
+from pyracast.outage_engine.stops import (
+    ENGINE_VERSION,
+    Proof,
+    Reading,
+    Span,
+    Stop,
+    find_stops,
+    silenced,
+)
+from pyracast.plants.stop_checks import request_stop_judgement, stop_evidence_changed
+
+DAY = timedelta(days=1)
+# Older stops, which a file of past production brings, no longer change a plan.
+RECENT = timedelta(days=7)
+OLDER_QUESTIONS = 5
+
+
+@dataclass(frozen=True, slots=True)
+class PlantReadings:
+    readings: Sequence[Reading]
+    # By the start of each reading: what the meter measured, and what the panels could have made.
+    energy_mwh: Mapping[datetime, tuple[float, float]]
+    # Days on which a battery or another source fed the meter, so that it cannot prove a stop.
+    shared_meter_days: frozenset[date]
+
+
+@dataclass(slots=True)
+class _Judged:
+    stop: Stop
+    verdict: StopVerdict
+    # Open cards for partial losses that show nothing but this stop.
+    replaced: Sequence[OutageCandidate] = ()
+    decision: StopDecision | None = None
+
+
+def judged_from(plant_id: int, day_start: datetime) -> datetime:
+    """The start of the earliest stop that may go on at `day_start`, over the night before it."""
+    going_on = (
+        StopDecision.objects.filter(
+            plant_id=plant_id, withdrawn_at__isnull=True, ends_at__gt=day_start - DAY
+        )
+        .order_by("starts_at")
+        .values_list("starts_at", flat=True)
+        .first()
+    )
+    return min(day_start - DAY, going_on or day_start)
+
+
+def stop_waiting_for_light(plant_id: int, ended_after: datetime) -> datetime | None:
+    """The start of the earliest recent stop that too few satellites saw to prove it."""
+    return (
+        StopDecision.objects.filter(
+            plant_id=plant_id,
+            withdrawn_at__isnull=True,
+            verdict=StopVerdict.LIGHT_MISSING,
+            ends_at__gt=ended_after,
+        )
+        .order_by("starts_at")
+        .values_list("starts_at", flat=True)
+        .first()
+    )
+
+
+def whole_plant_record_changed(plant_id: int, starts_at: datetime, now: datetime) -> None:
+    """Judge decided stops again after a person recorded, changed or cancelled their hours."""
+    if (first := _first_decided_after(plant_id, starts_at)) is not None:
+        request_stop_judgement(plant_id, first, now)
+
+
+def capacity_behind_stops_changed(plant_id: int, since: datetime, now: datetime) -> None:
+    """Judge decided stops again after the capacity or another source behind the meter changed."""
+    if (first := _first_decided_after(plant_id, since)) is not None:
+        stop_evidence_changed(plant_id, first, now)
+
+
+def _first_decided_after(plant_id: int, moment: datetime) -> datetime | None:
+    return (
+        StopDecision.objects.filter(
+            plant_id=plant_id, withdrawn_at__isnull=True, ends_at__gt=moment
+        )
+        .order_by("starts_at")
+        .values_list("starts_at", flat=True)
+        .first()
+    )
+
+
+def decide_stops(plant_id: int, measured: PlantReadings, now: datetime) -> None:
+    """Store what becomes of every stop in the readings; the caller holds the plant lock."""
+    held = StopDecision.objects.filter(
+        plant_id=plant_id,
+        withdrawn_at__isnull=True,
+        ends_at__gt=measured.readings[0].starts_at,
+        starts_at__lt=measured.readings[-1].ends_at,
+    ).select_related("candidate")
+    # What a person answered stays as it was asked, whatever the meter says later.
+    answered = [row for row in held if _answered(row)]
+    unanswered = [row for row in held if not _answered(row)]
+    judged = []
+    for item in _judge(plant_id, measured, now):
+        same_event = [
+            row for row in answered if _touches(item.stop, [(row.starts_at, row.ends_at)])
+        ]
+        for row in same_event:
+            _follow_refused(row, item.stop)
+        if not same_event:
+            judged.append(item)
+    for row in unanswered:
+        for item in judged:
+            if item.decision is None and _touches(item.stop, [(row.starts_at, row.ends_at)]):
+                item.decision = row
+                break
+        else:
+            _withdraw(row, now)
+    _limit_older_questions(plant_id, judged, measured, now)
+    for item in judged:
+        _store(plant_id, item, measured, now)
+
+
+def _answered(row: StopDecision) -> bool:
+    return row.candidate is not None and row.candidate.review_status != OutageReviewStatus.PENDING
+
+
+def _follow_refused(row: StopDecision, stop: Stop) -> None:
+    """A refusal speaks for the whole event, so its hours go on for as long as the plant stands."""
+    if (
+        row.candidate is None
+        or row.candidate.review_status != OutageReviewStatus.REJECTED
+        or stop.ends_at <= row.ends_at
+    ):
+        return
+    row.ends_at = stop.ends_at
+    row.still_standing = _stands_still(stop)
+    row.save(update_fields=("ends_at", "still_standing"))
+
+
+def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judged]:
+    first, last = measured.readings[0].starts_at, measured.readings[-1].ends_at
+    recorded = _recorded_spans(plant_id, first, last, now)
+    left = find_stops(silenced(measured.readings, recorded))
+    # Only hours that are proven without the recorded ones are worth another question.
+    asking_more = [stop.span for stop in left if stop.proof is Proof.PROVEN]
+    explained = [
+        stop
+        for stop in (find_stops(measured.readings) if recorded else ())
+        if _touches(stop, recorded) and not _touches(stop, asking_more)
+    ]
+    refused, open_cards = _partial_loss_cards(plant_id, first, last)
+    asking_wider = [
+        (card.starts_at, card.ends_at or card.observed_through)
+        for card in open_cards
+        if not any(_shows_only(card, stop) for stop in left)
+    ]
+
+    def verdict(stop: Stop) -> StopVerdict:
+        if stop.proof is not Proof.PROVEN:
+            return StopVerdict(stop.proof.value)
+        if measured.shared_meter_days.intersection(row.day for row in stop.standing):
+            return StopVerdict.SHARED_METER
+        if _touches(stop, refused):
+            return StopVerdict.ANSWERED
+        if _touches(stop, asking_wider):
+            return StopVerdict.OPEN_QUESTION
+        return StopVerdict.PRICE if _priced_at_zero(stop) else StopVerdict.ASKED
+
+    judged = [_Judged(stop, StopVerdict.RECORDED) for stop in explained]
+    spans = [stop.span for stop in explained]
+    judged += [
+        _Judged(stop, verdict(stop), [card for card in open_cards if _shows_only(card, stop)])
+        for stop in left
+        if not _touches(stop, spans)
+    ]
+    return sorted(judged, key=lambda item: item.stop.starts_at)
+
+
+def _stands_still(stop: Stop) -> bool:
+    return stop.until_dusk and not stop.resumed
+
+
+def _overlap(one: Span, other: Span) -> bool:
+    return one[0] < other[1] and one[1] > other[0]
+
+
+def _touches(stop: Stop, spans: Iterable[Span]) -> bool:
+    return any(_overlap(stop.span, span) for span in spans)
+
+
+def _recorded_spans(plant_id: int, first: datetime, last: datetime, now: datetime) -> list[Span]:
+    """Hours for which a person stated that the whole plant stood, or took that back."""
+    records = (
+        PlantIncident.objects.filter(
+            Q(ends_at__isnull=True) | Q(ends_at__gt=first),
+            plant_id=plant_id,
+            effect__in=WHOLE_PLANT_EFFECTS,
+            starts_at__lt=last,
+        )
+        # A cancelled plan says nothing about a stop that came all the same.
+        .exclude(planned=True, cancelled_at__isnull=False)
+        .values_list("starts_at", Coalesce("ends_at", now))
+    )
+    return [(start, end) for start, end in records if start < end]
+
+
+def _shows_only(card: OutageCandidate, stop: Stop) -> bool:
+    return bool(card.tracked_support) and all(
+        _touches(stop, [(datetime.fromisoformat(start), datetime.fromisoformat(end))])
+        for start, end in card.tracked_support
+    )
+
+
+def _partial_loss_cards(
+    plant_id: int, first: datetime, last: datetime
+) -> tuple[list[Span], list[OutageCandidate]]:
+    """The hours a person refused on cards for partial losses, and the cards still open."""
+    refused: list[Span] = []
+    still_open: list[OutageCandidate] = []
+    cards = (
+        OutageCandidate.objects.filter(
+            plant_id=plant_id,
+            kind=OutageCandidateKind.SHORT_STOP,
+            retired_at__isnull=True,
+            review_status__in=(OutageReviewStatus.PENDING, OutageReviewStatus.REJECTED),
+            starts_at__lt=last,
+        )
+        .annotate(through=Coalesce("ends_at", "observed_through"))
+        .filter(through__gt=first)
+    )
+    for card in cards:
+        if card.review_status == OutageReviewStatus.REJECTED:
+            refused.append((card.starts_at, card.ends_at or card.observed_through))
+        else:
+            still_open.append(card)
+    return refused, still_open
+
+
+def _priced_at_zero(stop: Stop) -> bool:
+    """Whether most of the proven time was worth nothing on the market, a reason to stand."""
+    days = {reading.starts_at.astimezone(MARKET_ZONE).date() for reading in stop.proven}
+    worthless = [
+        (price.starts_at, price.starts_at + timedelta(hours=1))
+        for day in days
+        for price in day_ahead_prices(day)
+        if price.price <= 0
+    ]
+    unpaid = sum(
+        any(_overlap((reading.starts_at, reading.ends_at), hour) for hour in worthless)
+        for reading in stop.proven
+    )
+    return unpaid * 2 > len(stop.proven)
+
+
+def _limit_older_questions(
+    plant_id: int, judged: Sequence[_Judged], measured: PlantReadings, now: datetime
+) -> None:
+    older = [
+        item
+        for item in judged
+        if item.verdict is StopVerdict.ASKED and item.stop.ends_at <= now - RECENT
+    ]
+    fresh = [item for item in older if item.decision is None or item.decision.candidate is None]
+    already_open = OutageCandidate.objects.filter(
+        plant_id=plant_id,
+        kind=OutageCandidateKind.FULL_STOP,
+        review_status=OutageReviewStatus.PENDING,
+        retired_at__isnull=True,
+        observed_through__lte=now - RECENT,
+    ).count()
+    fresh.sort(key=lambda item: _energy(item.stop, measured)[1], reverse=True)
+    for item in fresh[max(OLDER_QUESTIONS - already_open, 0) :]:
+        item.verdict = StopVerdict.OLDER
+
+
+def _energy(stop: Stop, measured: PlantReadings) -> tuple[float, float]:
+    pairs = [measured.energy_mwh[reading.starts_at] for reading in stop.standing]
+    return max(sum(pair[0] for pair in pairs), 0.0), sum(pair[1] for pair in pairs)
+
+
+def _store(plant_id: int, judged: _Judged, measured: PlantReadings, now: datetime) -> None:
+    stop, verdict = judged.stop, judged.verdict
+    actual_mwh, expected_mwh = _energy(stop, measured)
+    row = judged.decision or StopDecision(plant_id=plant_id)
+    values: dict[str, object] = {
+        "starts_at": stop.starts_at,
+        "ends_at": stop.ends_at,
+        "still_standing": _stands_still(stop),
+        "verdict": verdict,
+        "engine_version": ENGINE_VERSION,
+        "evidence": {
+            "proven": [reading.starts_at.isoformat() for reading in stop.proven],
+            "light_wm2": [list(reading.light_wm2) for reading in stop.proven],
+            "actual_mwh": round(actual_mwh, 3),
+            "expected_mwh": round(expected_mwh, 3),
+        },
+    }
+    if verdict in (StopVerdict.ASKED, StopVerdict.PRICE):
+        for replaced in judged.replaced:
+            _retire(replaced, now)
+    card = row.candidate
+    if verdict is StopVerdict.ASKED:
+        row.candidate = _ask(plant_id, card, stop, actual_mwh, expected_mwh, now)
+    elif card is not None:
+        _retire(card, now)
+        row.candidate = None
+    if row.pk is None or any(getattr(row, name) != value for name, value in values.items()):
+        for name, value in values.items():
+            setattr(row, name, value)
+        row.decided_at = now
+        row.save()
+
+
+def _ask(
+    plant_id: int,
+    card: OutageCandidate | None,
+    stop: Stop,
+    actual_mwh: float,
+    expected_mwh: float,
+    now: datetime,
+) -> OutageCandidate:
+    values: dict[str, object] = {
+        "status": OutageCandidateStatus.RECOVERED
+        if stop.resumed
+        else OutageCandidateStatus.ONGOING,
+        "starts_at": stop.starts_at,
+        "ends_at": stop.ends_at if stop.resumed else None,
+        "observed_through": stop.ends_at,
+        "actual_mwh": actual_mwh,
+        "expected_mwh": expected_mwh,
+        "severity": max(1 - actual_mwh / expected_mwh, 0.0),
+    }
+    if card is None:
+        card = OutageCandidate(
+            plant_id=plant_id,
+            kind=OutageCandidateKind.FULL_STOP,
+            priority=OutagePriority.RED,
+            evidence={},
+            revision=0,
+        )
+    elif all(getattr(card, name) == value for name, value in values.items()):
+        return card
+    support = [[stop.starts_at.isoformat(), stop.ends_at.isoformat()]]
+    for name, value in values.items():
+        setattr(card, name, value)
+    card.algorithm_version = ENGINE_VERSION
+    card.evidence_start = card.tracked_from = stop.starts_at
+    card.evidence_end = card.tracked_through = stop.ends_at
+    card.tracked_support = support
+    card.evaluated_at = now
+    card.revision += 1
+    card.save()
+    OutageCandidateEvidence.objects.create(candidate=card, revision=card.revision, support=support)
+    return card
+
+
+def _withdraw(row: StopDecision, now: datetime) -> None:
+    if row.candidate is not None:
+        _retire(row.candidate, now)
+    row.withdrawn_at = now
+    row.save(update_fields=("withdrawn_at",))
+
+
+def _retire(card: OutageCandidate, now: datetime) -> None:
+    card.retired_at = now
+    card.save(update_fields=("retired_at",))

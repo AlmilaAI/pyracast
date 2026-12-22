@@ -31,21 +31,19 @@
   batches fail while applied batches replay. Mean power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
   on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
-  (1 Wh, half away from zero; `-0` → `0`). Editors prefill at least `hourly_decimals` up to storage
-  scale (never rounding), send typed values unrounded and keep untouched MWh verbatim.
+  (1 Wh, half away from zero; `-0` → `0`). Editors never round values.
 - Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals (never crossing
   midnight); removals skip alignment for legacy off-grid entries.
 - Edits, removals, previews, proposals and imports never leave a pre-meter (`code_run == 0`) or
   provider reading partially masked (`production_partial_hour_coverage`). Where single removal would
   break an hour's coverage, admins and viewers remove all its entries together after a preview.
-- Native reads return stored 15-minute intervals and gaps, inferring an empty day's cadence from
-  recent data (default 60). Grid reads accept 15, 30 or 60 minutes (default 60), sum complete finer
-  intervals without splitting and refuse finer grids than effective rows.
+- Native reads return stored intervals and gaps, inferring an empty day's cadence from recent data.
+  Grid reads sum complete finer intervals and refuse finer grids than effective rows.
 
 ## File imports
 
-- Workspace admins upload one CSV or `.xlsx` per plant; support reviews during a visit, or uploads
-  when editing is granted.
+- Workspace admins upload one CSV or `.xlsx` per plant; support reviews and downloads refused rows
+  during a visit, or uploads when editing is granted.
 - Times are plant-local (offsets distinguish repeated hours); midnight-ending intervals belong to the
   prior day. Semicolon CSV and Excel text accept commas and unambiguous points (`0.250`), refusing
   `12.345`. Energy or mean power converts to `numeric(15,6)` MWh.
@@ -58,15 +56,18 @@
 - `reading_checks.py` marks readings above 110% of the ceiling, lone spikes and frozen daylight values
   invalid; the review names each kind with its days, and days without production, which stay valid. A
   value held below 0.5% of AC capacity is a standing plant unless it spans a night (stopped logger).
-  `check_stored_readings` counts earlier uploads by the same rule; `--apply` marks them.
+  `check_stored_readings` counts earlier uploads; `--apply` marks them.
 - Confirmation names the review version. Each day group rechecks configuration, code run, capacity,
   readings and hidden protected rows under the coverage rule; mismatches stop (`revisions_changed`).
   Progress survives requeues; stopping keeps saved days.
 - One `ProductionImport` links revisions; equal values keep source; repeated files replay by digest.
-  Length changes must fully cover displaced entries, pre-meter and provider readings; absent intervals
-  stay gaps.
-- Files require one interval length (15, 30 or 60 minutes); incomplete hours contribute nothing to
-  totals. Forecasts use complete contiguous valid UTC hours (`complete_utc_hours_v3`).
+  Length changes must fully cover displaced entries, pre-meter and provider readings; absent
+  intervals stay gaps.
+- Production has one interval length (15, 30 or 60 minutes); incomplete hours contribute nothing to
+  totals. Forecasts use complete valid UTC hours (`complete_utc_hours_v3`).
+- Light and panel temperature columns are kept at their own step (`sensor_readings.py`); values, not
+  headings, decide W or kW. Suspect readings are marked; later files replace what they
+  measure. An older file uploaded again adds only these.
 
 ## Download
 

@@ -271,6 +271,13 @@ msgstr ""
 "%(day)s tahmini %(time)s itibarıyla güncellendi; %(previous_time)s "
 "e-postasının yerine geçer."
 
+#, python-format
+msgid ""
+"The plant has produced nothing since %(day)s %(time)s. Is it producing "
+"again?"
+msgstr ""
+"Santral %(day)s %(time)s itibarıyla üretmiyor. Üretim yeniden başladı mı?"
+
 msgid "The plant is in the recycle bin."
 msgstr "Santral geri dönüşüm kutusunda."
 
@@ -280,6 +287,14 @@ msgid ""
 "resumed?"
 msgstr ""
 "Kayıtlara göre santral %(day)s %(time)s itibarıyla duruyor. Üretim yeniden "
+"başladı mı?"
+
+#, python-format
+msgid ""
+"The plant produced nothing yesterday from %(time)s until the evening. Is it "
+"producing again?"
+msgstr ""
+"Santral dün %(time)s sonrasında akşama kadar üretmedi. Üretim yeniden "
 "başladı mı?"
 
 msgid "The recorded outage is not included in this figure."

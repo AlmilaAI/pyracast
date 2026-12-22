@@ -23,7 +23,9 @@ from django.utils import translation
 from pyracast import trash, update_clock
 from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
+from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.evidence import pinned_incidents
+from pyracast.incidents.models import OutageCandidate, StopDecision
 from pyracast.incidents.open_losses import OpenLossQuestionKind
 from pyracast.incidents.operations import record_open_loss_answer
 from pyracast.irradiance import local_day_bounds
@@ -57,6 +59,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
 )
 from pyracast.plants.operations import set_plant_forecast_interval
+from pyracast.plants.outage_signals import OutageSignal
 from pyracast.regions.models import Region
 from pyracast.update_clock import SHADOW_SCHEDULES, morning_of, shadow_slots_for
 from tests.support.admin_setup import setup_url
@@ -1100,6 +1103,50 @@ def test_a_parked_update_never_changes_the_only_regular_edition(morning: Morning
     m.update(DUE)
     assert row.predecessor
     assert edition(row.predecessor) is None
+
+
+def test_only_the_regular_mail_asks_about_a_stop_nobody_recorded(morning: Morning) -> None:
+    question = "Is it producing again?"
+    dusk = local_day_bounds(TODAY, "Europe/Istanbul")[0] - 8 * HOUR
+    proven = OutageSignal(
+        "full_stop",  # type: ignore[arg-type]
+        dusk - 3 * HOUR,
+        None,
+        dusk,
+        1.0,
+        0.0,
+        90.0,
+        "ongoing",
+        {"comparison_intervals": [[(dusk - 3 * HOUR).isoformat(), dusk.isoformat()]]},
+        "stops-1",
+    )
+    judged_at = SLOT - 2 * HOUR
+    sync_signals(
+        morning.facts.plant_id,
+        signals=[proven],
+        evaluated_at=judged_at,
+        evidence_start=proven.starts_at,
+        evidence_end=dusk,
+    )
+    StopDecision.objects.create(
+        plant_id=morning.facts.plant_id,
+        starts_at=proven.starts_at,
+        ends_at=dusk,
+        still_standing=True,
+        verdict="asked",
+        evidence={},
+        engine_version="stops-1",
+        candidate=OutageCandidate.objects.get(),
+        decided_at=judged_at,
+    )
+    update = morning.change()
+    regular = update.predecessor
+    assert regular is not None
+    assert question in str(regular.prepared_message)
+    assert process_notification(update.pk, DUE)
+    update.refresh_from_db()
+    assert update.status == "sent"
+    assert question not in str(update.prepared_message)
 
 
 def test_a_stop_that_production_ended_sends_one_update_with_the_full_forecast(

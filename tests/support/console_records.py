@@ -16,6 +16,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.change_requests.operations import submit_incident
 from pyracast.forecasts.models import CollectionJob, DispatcherStatus, ForecastResult
+from pyracast.incidents.models import StopDecision
 from pyracast.incidents.operations import save_incident
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.operations import configure_reminders
@@ -223,6 +224,16 @@ def console_records(monkeypatch: pytest.MonkeyPatch) -> ConsoleRecords:
     }
     outage = save_incident(*case.scope(system.member), **values)
     assert (outage.title, outage.notes) == (MARKER_OUTAGE_TITLE, MARKER_OUTAGE_NOTE)
+    StopDecision.objects.create(
+        plant=outage.plant,
+        starts_at=NOW - timedelta(hours=2),
+        ends_at=NOW - timedelta(hours=1),
+        still_standing=False,
+        verdict="recorded",
+        evidence={"actual_mwh": MARKER_METER},
+        engine_version="stops-1",
+        decided_at=NOW,
+    )
     proposal = submit_incident(
         *case.scope(case.proposer),
         action="create",

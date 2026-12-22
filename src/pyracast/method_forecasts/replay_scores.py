@@ -12,12 +12,10 @@ from .as_issued_scores import (
     VariantSummary,
     summarise_variant,
 )
+from .replay_hours import GROUPS, Group, HourlyReport
 
-type Group = Literal["recorded", "stand_in"]
 type StandInReason = Literal["before_first_morning", "missed"]
 type OutageRecords = Literal["pinned", "receipt_time"]
-
-GROUPS: tuple[Group, ...] = ("recorded", "stand_in")
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +103,7 @@ class ReplayReport:
     days: tuple[DayReplay, ...]
     replay_check: ReplayCheck
     summary: Mapping[str, Mapping[str, GroupComparison]]
+    hourly: HourlyReport
 
 
 def unpaired() -> dict[str, PairedScore | None]:

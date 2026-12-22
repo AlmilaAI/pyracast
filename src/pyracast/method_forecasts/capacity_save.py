@@ -16,6 +16,8 @@ from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.incidents.capacity_in_service import check_capacity_change
 from pyracast.incidents.operations import live_partial_outages
+from pyracast.incidents.stop_decisions import capacity_behind_stops_changed
+from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
 from pyracast.method_forecasts.outage_sources import current_reference_models
 from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
@@ -465,3 +467,12 @@ def record_capacity_change(
     ) != current_reference_models(configuration, after)
     if past_limit_change is not None or models_changed:
         recheck_capacity_history(plant, past_limit_change, now, models_changed=models_changed)
+    metered_differently = first_difference(before, after, key=_shown_by_the_meter)
+    if metered_differently is not None:
+        since = local_day_bounds(metered_differently, plant.region.timezone)[0]
+        capacity_behind_stops_changed(plant.pk, since, now)
+
+
+def _shown_by_the_meter(row: Row) -> tuple[object, ...]:
+    """What decides how a reading of the whole plant is told from a standstill."""
+    return *row.limits, row.storage.present, row.other_generation.present

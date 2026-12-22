@@ -46,6 +46,7 @@ def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
         "finished_mail": timedelta(days=7),
         "closed_invitations": timedelta(days=90),
         "rendered_reminder_mail": timedelta(days=90),
+        "satellite_light": timedelta(days=150),
     }
     assert SWEEP_BATCH == 500
 

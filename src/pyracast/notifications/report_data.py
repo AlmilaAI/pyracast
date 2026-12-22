@@ -9,7 +9,11 @@ from django.utils import translation
 from pyracast.background.failures import log_failure
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.incidents.evidence import IncidentEvidence
-from pyracast.incidents.open_losses import OpenLossPrompt, open_loss_prompts_known_at
+from pyracast.incidents.open_losses import (
+    OpenLossPrompt,
+    StopQuestionKind,
+    open_loss_prompts_known_at,
+)
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import assumed_state_payload
 from pyracast.method_forecasts.issue_basis import forecast_basis_payload
@@ -54,7 +58,7 @@ def isolate_open_loss_prompt[T](
 
 
 def _load_open_losses(
-    delivery_id: int | None,
+    delivery: NotificationDelivery,
     plant_id: int,
     known_at: datetime,
     timezone: str,
@@ -62,15 +66,17 @@ def _load_open_losses(
 ) -> list[OpenLossPromptData]:
     def load() -> list[OpenLossPromptData]:
         try:
+            prompts = open_loss_prompts_known_at(plant_id, known_at, timezone)
             return [
                 serialize_open_loss_prompt(prompt)
-                for prompt in open_loss_prompts_known_at(plant_id, known_at, timezone)
+                for prompt in prompts
+                if not (delivery.is_update and isinstance(prompt.question, StopQuestionKind))
             ]
         except DamagedStoredDataError as damage:
             log_fault("plant", plant_id, tomorrow, "open_losses", damage)
             return []
 
-    return isolate_open_loss_prompt(delivery_id, load, [])
+    return isolate_open_loss_prompt(delivery.pk, load, [])
 
 
 class ReportDay(TypedDict):
@@ -238,7 +244,7 @@ def report_context(
         else display_units_for(None, None)
     )
     losses = (
-        _load_open_losses(delivery.pk, plant.pk, known_at, timezone, tomorrow)
+        _load_open_losses(delivery, plant.pk, known_at, timezone, tomorrow)
         if plant is not None
         else []
     )

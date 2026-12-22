@@ -24,7 +24,8 @@ def steady(ghi_wm2: float, gti_wm2: float) -> Answer:
 def satellite_provider(
     answer: Answer, requests: list[httpx.Request] | None = None
 ) -> httpx.MockTransport:
-    """The provider's archive answering every hourly variable a request names."""
+    """The provider's archive answering every hourly variable a request names, by model when it
+    names several."""
 
     def send(request: httpx.Request) -> httpx.Response:
         if requests is not None:
@@ -35,7 +36,12 @@ def satellite_provider(
             for name in ("start_hour", "end_hour")
         )
         stamps = [first + index * HOUR for index in range((last - first) // HOUR + 1)]
-        variables = params["hourly"].split(",")
+        models = params["models"].split(",")
+        variables = [
+            variable if len(models) == 1 else f"{variable}_{model}"
+            for variable in params["hourly"].split(",")
+            for model in models
+        ]
         return httpx.Response(
             200,
             json={

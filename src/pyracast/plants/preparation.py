@@ -226,9 +226,9 @@ def request_preparation(plant_ids: Iterable[int], now: datetime | None = None) -
     transaction.on_commit(partial(_prepare_after_commit, identifiers, now))
 
 
-def readings_changed(plant_id: int, now: datetime | None = None) -> None:
-    """Record in the caller's transaction that the plant holds new production readings."""
-    readings_arrived(plant_id, now or timezone.now())
+def readings_changed(plant_id: int, since: datetime, now: datetime | None = None) -> None:
+    """Record in the caller's transaction that the plant's readings from `since` on changed."""
+    readings_arrived(plant_id, since, now or timezone.now())
     request_preparation([plant_id], now)
 
 
