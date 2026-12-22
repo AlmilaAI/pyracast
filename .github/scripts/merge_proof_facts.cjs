@@ -1,4 +1,4 @@
-const { describeRun, attemptJobs, runArtifacts } = require('./run_facts.cjs');
+const { runFacts } = require('./run_facts.cjs');
 
 module.exports = async ({ github, context }) => {
   try {
@@ -23,11 +23,7 @@ module.exports = async ({ github, context }) => {
       ...repository, workflow_id: workflow.id, event: 'merge_group', head_sha: context.sha, per_page: 100,
     });
     for (const run of runs) {
-      proof.runs.push({
-        run: describeRun(run),
-        jobs: await attemptJobs(github, repository, run),
-        artifacts: await runArtifacts(github, repository, run),
-      });
+      proof.runs.push(await runFacts(github, repository, run));
     }
     return proof;
   } catch (error) {
