@@ -392,6 +392,7 @@ class OutboundMailKind(models.TextChoices):
         gettext_lazy("Workspace administrator role moved away"),
     )
     PURGE_WARNING = "plant_purge_warning", "Plant deletion warning"
+    ZERO_PRICE_HOURS = "zero_price_hours", "Zero-price hours tomorrow"
 
 
 PLANT_NOTICE_MAIL = (
@@ -404,6 +405,7 @@ EVENT_MAIL = (
     *PLANT_NOTICE_MAIL,
     OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED,
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED,
+    OutboundMailKind.ZERO_PRICE_HOURS,
 )
 CODED_MAIL = (
     OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
