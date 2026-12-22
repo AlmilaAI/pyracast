@@ -520,6 +520,44 @@ test("removing an optional authenticator requires confirmation and cancellation 
     expect(state.removals).toBe(1);
 });
 
+test("removing the authenticator resumes once after the authenticator confirms", async ({
+    page,
+}) => {
+    const state = await mockTwoFactor(page, { enabled: true });
+    let verified = false;
+    let attempts = 0;
+    await page.route(`**${authenticatorsPath}/totp`, (route) => {
+        attempts += 1;
+        return verified ? route.fallback() : route.fulfill(askAuthenticator);
+    });
+    await page.route(
+        "**/api/auth/browser/v1/auth/2fa/reauthenticate",
+        (route) => {
+            verified = true;
+            return route.fulfill({ json: { status: 200 } });
+        },
+    );
+    await openSettings(page);
+    const panel = twoFactorPanel(page);
+    const remove = panel.getByRole("button", {
+        name: "Remove authenticator app",
+        exact: true,
+    });
+    await remove.click();
+    await remove.click();
+    await panel
+        .getByLabel("Authenticator code or recovery code")
+        .fill("012345");
+    await expect(panel.getByText(/Authenticator app removed/)).toHaveCount(0);
+    expect(state.removals).toBe(0);
+    await panel.getByRole("button", { name: "Confirm code" }).click();
+    await expect(
+        panel.getByRole("button", { name: "Set up authenticator" }),
+    ).toBeVisible();
+    expect(attempts).toBe(2);
+    expect(state.removals).toBe(1);
+});
+
 test("a platform administrator manages factors in the console, not with customer two-step controls", async ({
     page,
 }) => {
