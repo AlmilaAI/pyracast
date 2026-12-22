@@ -3482,6 +3482,12 @@ msgstr "Kısmi veri"
 msgid "Partial forecast"
 msgstr "Kısmi tahmin"
 
+msgid "One value far above its neighbours"
+msgstr "Komşularından çok yüksek tek değer"
+
+msgid "Same value repeated for hours"
+msgstr "Saatlerce tekrarlanan aynı değer"
+
 msgid "Partially overlaps saved hour"
 msgstr "Kayıtlı saatle kısmen çakışıyor"
 

@@ -255,14 +255,15 @@
         "start": "Aralığın başını",
         "end": "Aralığın sonunu",
         "unit": "Üretim değerlerinin birimi nedir?",
-        "sun_offset_warning": "Üretim saatleri yerel gün ışığından {minutes} dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin.",
+        "sun_offset_warning": "Üretim saatleri {periods, select, none {} other {({periods}) }}yerel gün ışığından {minutes} dakika kaymış görünüyor. Onaylamadan önce saatleri kontrol edin.",
         "timestamp_edge_sun_mismatch": "Gün ışığı saatleri diğer seçeneğe daha iyi uyuyor. Onaylamadan önce seçiminizi kontrol edin.",
+        "formula_column": "Saat veya üretim sütunu formül içeriyor. Excel'de sütunu kopyalayıp aynı yere değer olarak yapıştırın ve dosyayı yeniden yükleyin.",
         "no_unit_fits": "Değerler kW, MW, kWh veya MWh birimlerinin hiçbirinde bu santralin kurulu gücüyle uyuşmuyor. Dosyayı ve kurulu gücü kontrol edin.",
         "zero_power_ceiling": "Bu santralin mevcut ölçüm noktası için izin verilen şebeke sınırı 0 olduğundan üretim geçmişi buraya yüklenemez. Santralin ölçüm noktasını veya şebeke sınırını kontrol edin.",
-        "sun_offset_exceeded": "Üretim saatleri yerel gün ışığından {minutes} dakika sapıyor (örneğin santral saati yerine UTC kullanılmış olabilir). Saatleri düzeltip yeniden yükleyin.",
+        "sun_offset_exceeded": "Üretim saatleri {periods, select, none {} other {({periods}) }}yerel gün ışığından {minutes} dakika sapıyor. Dosyadaki saatler UTC veya kış saati değil, santral saati olmalı. Aralığın başı veya sonu seçiminizi ve panel yönünü de kontrol edip dosyayı yeniden yükleyin.",
         "wrong_meter_basis": "Bu dosya {fileBasis} için, ancak santral {plantBasis} olarak ayarlı.",
         "unsupported_interval": "Her satır 15, 30 veya 60 dakikayı kapsamalıdır.",
-        "mixed_days": "Aynı gün içinde farklı aralıklar var: {days}. Günün tamamını tek aralıkla, örneğin saatlik, düzenleyip dosyayı yeniden yükleyin.",
+        "mixed_days": "Bu günlerin satırları tek bir 15, 30 veya 60 dakikalık aralıkta değil: {days}. Günün tamamını tek aralıkla, örneğin saatlik, düzenleyip dosyayı yeniden yükleyin.",
         "no_sensor_readings": "Bu dosyadaki üretim daha önce yüklenmişti; dosyada ışık veya panel sıcaklığı ölçümü yok.",
         "no_valid_rows": "Bu dosyadan geçerli hiçbir değer yüklenemedi. Ayrıntılar için reddedilen satırları indirin.",
         "counts": {
@@ -275,9 +276,9 @@
             "gap_intervals": "Eksik değerler"
         },
         "findings": {
-            "above_capacity": "Santralin üretebileceğinin üstünde; geçersiz sayılacak",
-            "spike": "Komşularından çok yüksek tek değer; geçersiz sayılacak",
-            "frozen": "Saatlerce tekrarlanan aynı değer; geçersiz sayılacak",
+            "above_capacity": "Santralin üretebileceğinin üstünde; yüklenmeyecek",
+            "spike": "Komşularından çok yüksek tek değer; yüklenmeyecek",
+            "frozen": "Saatlerce tekrarlanan aynı değer; yüklenmeyecek",
             "night_output": "Gece üretimi; sıfır sayılacak",
             "no_production": "Santralin üretmediği günler",
             "days": "{days}{more, plural, =0 {} other { ve # gün daha}}"
@@ -296,6 +297,8 @@
             "uncovered_capacity_date": "Kurulu güç kaydından önceki tarih",
             "below_zero": "Sıfırın altında",
             "exceeds_capacity": "Santralin kurulu gücünün üstünde",
+            "spike": "Komşularından çok yüksek tek değer",
+            "frozen": "Saatlerce tekrarlanan aynı değer",
             "partial_interval_overlap": "Kayıtlı saatle kısmen çakışıyor"
         },
         "actions": {
@@ -317,7 +320,7 @@
         "retry": "Tekrar dene",
         "minutes": "{minutes} dakika",
         "read_error": "Tarihleri ve sütun başlıklarını kontrol edip dosyayı yeniden yükleyin.",
-        "file_limits": "Dosyayı daha küçük dosyalara bölüp tekrar deneyin.",
+        "file_limits": "Bu dosya okunamayacak kadar büyük. Yalnız saat ve üretim sütunlarını yeni bir dosyaya kopyalayın veya dosyayı bölüp tekrar deneyin.",
         "rows": "{count, number} değer",
         "period": "Dosya {first} – {last} arasını kapsıyor ({days, number} gün).",
         "editWarning": "Dosyanın kapsadığı dönemde bir değeri değiştirmek yüklemeyi durdurur.",
@@ -325,7 +328,7 @@
         "stopQuestion": "Yükleme durdurulsun mu?",
         "stopEffect": "Kaydedilen günler kalır.",
         "samples": "Örnekler: dosyadaki → kaydedilecek",
-        "no_times": "Bu dosyada tarih ve saat okunamadı. Üretim dosyanızı seçtiğinizden emin olun; tarih ve saat aynı sütunda, 31.12.2026 13:00 biçiminde olmalı."
+        "no_times": "Bu dosyada tarih ve saat okunamadı. Üretim dosyanızı seçtiğinizden emin olun; tarih ve saat 31.12.2026 13:00 biçiminde olmalı."
     },
     "DataSource": {
         "forecast_time": "Tahmin saati",

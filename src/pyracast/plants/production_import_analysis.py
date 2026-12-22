@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from math import isfinite
-from statistics import median, median_low
+from statistics import median_low
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -18,21 +18,32 @@ from pyracast.energy import (
 from pyracast.plants.capacity import Row, in_force
 from pyracast.plants.forecasting import power_ceiling_mw
 from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
+from pyracast.plants.production_import_clock import (
+    WARNED_MINUTES,
+    TimeShift,
+    time_shift,
+)
+from pyracast.plants.production_import_columns import heading_keys, time_columns
 from pyracast.plants.production_import_reader import (
-    HEADERS,
     QUALITIES,
     SOURCES,
     FileRefused,
     Record,
     RowRefusedError,
     Table,
-    number,
+    plain,
     unguarded,
 )
-from pyracast.plants.production_import_slots import MINUTE, Slot, read_slots
+from pyracast.plants.production_import_slots import (
+    MINUTE,
+    Slot,
+    read_slots,
+    refuse_unsupported_steps,
+)
 from pyracast.plants.reading_checks import (
     HOUR,
     DayConditions,
+    Fault,
     day_conditions,
     held_by_logger,
     judge_readings,
@@ -55,6 +66,15 @@ UNITS = ("kW", "MW", "kWh", "MWh")
 ENERGY_UNITS = ("kWh", "MWh")
 NAMED_DAYS = 3
 DAY = timedelta(days=1)
+# kWh is also written kW/h, kW·h, kW-h, kW h or kW saat.
+_ENERGY_UNIT = re.compile(r"(?<![a-z])(k|M)W\s*[/\u00b7.*-]?\s*(?:h|saat)(?![a-z])", re.I)
+_POWER_UNIT = re.compile(r"(?<![a-z])(k|M)W(?![a-z])", re.I)
+_GAP_MARK = re.compile(r"[-\u2013\u2014]*|nan|null|#?n/?a", re.I)
+_REFUSED_FAULTS = {
+    Fault.ABOVE_CAPACITY: "exceeds_capacity",
+    Fault.SPIKE: "spike",
+    Fault.FROZEN: "frozen",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +101,9 @@ class Reading:
     energy_mwh: Decimal
     quality: str
     source: str
+    status_stated: bool
+    # The energy that one step of the last written digit stands for.
+    last_digit_mwh: Decimal
 
     @property
     def length(self) -> timedelta:
@@ -113,9 +136,10 @@ class Analysis:
 
 
 def _unit(header: str) -> str:
-    for unit in UNITS:
-        if re.search(rf"(?<![a-z]){unit}(?![a-z])", header, re.I):
-            return unit
+    if energy := _ENERGY_UNIT.search(header):
+        return "kWh" if energy[1].lower() == "k" else "MWh"
+    if power := _POWER_UNIT.search(header):
+        return "kW" if power[1].lower() == "k" else "MW"
     return ""
 
 
@@ -144,17 +168,28 @@ def _option(
     explicit: bool,
 ) -> dict[str, Any] | None:
     label = table.columns[index]
+    if table.holds_formulas(index):
+        # Its values are unknown, so nothing says that it is not the production.
+        return {
+            "column": label,
+            "non_empty": 0,
+            "samples": [],
+            "example_producing_row": {},
+            "inferred_unit": "",
+            "unit_choices": [],
+            "fits_capacity": True,
+            "refusal_code": "formula_column",
+        }
     header = _unit(label)
     as_power: dict[date, list[float]] = defaultdict(list)
     as_energy: dict[date, list[float]] = defaultdict(list)
     best = None
     samples: list[str] = []
     count = 0
-    for record, slot in zip(table.rows, slots, strict=True):
-        try:
-            value = float(number(record.cells[index], table.decimal_comma))
-        except RowRefusedError:
+    for record, slot, written in zip(table.rows, slots, table.numbers(index), strict=True):
+        if isinstance(written, str):
             continue
+        value = float(written)
         raw = record.text(index)
         count += 1
         if len(samples) < 3:
@@ -219,12 +254,12 @@ def _quality(record: Record, keys: list[str]) -> tuple[str, str]:
     quality = "valid"
     source = "meter"
     if "quality" in keys:
-        quality = QUALITIES.get(record.text(keys.index("quality")).strip().lower(), "")
+        quality = QUALITIES.get(plain(record.text(keys.index("quality"))), "")
         if quality == "mixed":
             raise RowRefusedError("mixed_status")
     if "source" in keys:
         source = unguarded(record.text(keys.index("source"))).strip()
-        source = SOURCES.get(source.lower(), source)
+        source = SOURCES.get(plain(source), source)
     if not quality or not source or len(source) > 200:
         raise RowRefusedError("invalid_status_or_source")
     return quality, source
@@ -244,7 +279,7 @@ def _readings(
 ) -> dict[date, list[Reading]]:
     groups: dict[datetime, list[Reading]] = defaultdict(list)
     supplied: dict[datetime, Slot] = {}
-    for record, slot in zip(table.rows, slots, strict=True):
+    for record, slot, number in zip(table.rows, slots, table.numbers(index), strict=True):
         raw = record.text(index)
         label = record.text(first)
         try:
@@ -263,13 +298,14 @@ def _readings(
                 raise RowRefusedError("uncovered_capacity_date")
             supplied[start] = slot
             quality, source = _quality(record, keys)
-            parsed = number(record.cells[index], table.decimal_comma)
+            if isinstance(number, str):
+                raise RowRefusedError(number)
             try:
                 value = quantize_interval_energy_mwh(
-                    parsed, cast(EnergyInputUnit, unit), slot.minutes, allow_negative=True
+                    number, cast(EnergyInputUnit, unit), slot.minutes, allow_negative=True
                 )
             except ValueError as exc:
-                raise RowRefusedError("below_zero" if parsed < 0 else "exceeds_capacity") from exc
+                raise RowRefusedError("below_zero" if number < 0 else "exceeds_capacity") from exc
             groups[start].append(
                 Reading(
                     record,
@@ -281,6 +317,12 @@ def _readings(
                     value,
                     quality,
                     source,
+                    status_stated="quality" in keys,
+                    last_digit_mwh=interval_energy_to_mwh(
+                        Decimal(1).scaleb(cast(int, number.as_tuple().exponent)),
+                        cast(EnergyInputUnit, unit),
+                        slot.minutes,
+                    ),
                 )
             )
         except RowRefusedError as exc:
@@ -321,22 +363,27 @@ def _gaps(slots: Iterable[Slot], first: date, last: date, zone: ZoneInfo) -> int
     return gaps + empty // (usual * MINUTE)
 
 
-def _offset(rows: list[Reading], ceiling: float, noon: datetime) -> float | None:
-    values = [mean_power_mw(row) for row in rows]
-    read = sum((row.length for row in rows), timedelta())
-    floor = max(0.0, _percentile(values.copy(), 0.1)) if read >= 18 * HOUR else 0.0
-    swing = max(values) - floor
-    if min(values) == max(values) or swing <= 0.005 * ceiling:
-        return None
-    threshold = floor + max(0.005 * ceiling, 0.1 * swing)
-    producing = [r for r, v in zip(rows, values, strict=True) if v > threshold]
-    if len(producing) < 4:
-        return None
-    start = producing[0].starts_at
-    span = producing[-1].ends_at - start
-    if span < 3 * HOUR:
-        return None
-    return (start + span / 2 - noon) / MINUTE
+def _judge_times(
+    review: dict[str, Any], shift: TimeShift | None, step_minutes: int, edge: str
+) -> None:
+    if shift is None:
+        review["warnings"].append("sun_check_skipped")
+        return
+    review["offset_minutes"] = round(shift.minutes)
+    if shift.periods:
+        review["offset_periods"] = [
+            {"first_day": first.isoformat(), "last_day": last.isoformat()}
+            for first, last in shift.periods
+        ]
+    if shift.refused:
+        review["refusal_code"] = "sun_offset_exceeded"
+        return
+    late = abs(shift.minutes)
+    if late >= WARNED_MINUTES:
+        review["warnings"].append("sun_offset_warning")
+    opposite = shift.minutes + (step_minutes if edge == "end" else -step_minutes)
+    if edge and not shift.periods and late >= 20 and late - abs(opposite) >= step_minutes / 2:
+        review["warnings"].append("timestamp_edge_sun_mismatch")
 
 
 def _clean(
@@ -344,35 +391,15 @@ def _clean(
     days: dict[date, list[Reading]],
     conditions: dict[date, DayConditions],
     edge: str,
+    site: Site,
 ) -> None:
     review = result.review
-    offsets: list[float] = []
-    steps: list[int] = []
-    for day, rows in days.items():
-        if not conditions[day].solar_only:
-            offsets = []
-            break
-        daylight, ceiling = conditions[day].daylight, conditions[day].ceiling_mw
-        if daylight and ceiling > 0:
-            begin, end = daylight[0][0], daylight[-1][1]
-            offset = _offset(rows, ceiling, begin + (end - begin) / 2)
-            if offset is not None:
-                offsets.append(offset)
-                steps.append(rows[0].length // MINUTE)
-    if len(offsets) >= 3:
-        delta = median(offsets)
-        review["offset_minutes"] = round(delta)
-        if abs(delta) >= 60:
-            review["refusal_code"] = "sun_offset_exceeded"
-            return
-        if abs(delta) >= 45:
-            review["warnings"].append("sun_offset_warning")
-        minutes = median_low(steps)
-        opposite = delta + (minutes if edge == "end" else -minutes)
-        if edge and abs(delta) >= 20 and abs(delta) - abs(opposite) >= minutes / 2:
-            review["warnings"].append("timestamp_edge_sun_mismatch")
-    else:
-        review["warnings"].append("sun_check_skipped")
+    steps = [rows[0].length // MINUTE for rows in days.values()]
+    _judge_times(
+        review, time_shift(days, conditions, site), median_low(steps) if steps else 0, edge
+    )
+    if "refusal_code" in review:
+        return
     held = held_by_logger(days, conditions)
     found: dict[str, list[date]] = defaultdict(list)
     cleaned = {
@@ -386,11 +413,12 @@ def _clean(
     for day, rows in cleaned.items():
         for row in rows:
             if fault := judgement.faults.get(row.starts_at):
-                row.quality = "invalid"
+                result.refused.append(row.refusal(_REFUSED_FAULTS[fault]))
                 found[fault].append(day)
+            else:
+                result.rows.append(row)
         if produced_nothing(rows, conditions[day]):
             found["no_production"].append(day)
-        result.rows.extend(rows)
     review["findings"] = {kind: named_days(dates) for kind, dates in found.items()}
     result.count_refusals()
 
@@ -432,14 +460,13 @@ def _is_empty(table: Table, index: int) -> bool:
     return not any(record.text(index).strip() for record in table.rows)
 
 
+def _states_status(table: Table, index: int) -> bool:
+    """Whether a column speaks of the plant; a historian's own codes say nothing about it."""
+    return any(plain(record.text(index)) in QUALITIES for record in table.rows)
+
+
 def _has_number(table: Table, index: int) -> bool:
-    for record in table.rows:
-        try:
-            number(record.cells[index], table.decimal_comma)
-        except RowRefusedError:
-            continue
-        return True
-    return False
+    return any(isinstance(number, Decimal) for number in table.numbers(index))
 
 
 def _with_production(table: Table, candidates: list[int], chosen: str | None) -> Table:
@@ -450,7 +477,11 @@ def _with_production(table: Table, candidates: list[int], chosen: str | None) ->
         or [i for i in numeric if _unit(table.columns[i])]
         or numeric
     )
-    rows = [r for r in table.rows if any(r.text(i).strip() for i in producing)]
+    rows = [
+        record
+        for record in table.rows
+        if any(not _GAP_MARK.fullmatch(record.text(i).strip()) for i in producing)
+    ]
     return replace(table, rows=rows) if rows else table
 
 
@@ -490,40 +521,33 @@ def analyse_file(
 ) -> Analysis:
     tz = ZoneInfo(zone)
     meter = Meter(basis)
-    keys = [HEADERS.get(c.lower(), c.lower()) for c in table.columns]
-    first = (
-        keys.index("start")
-        if "start" in keys
-        else next(
-            (
-                i
-                for i, key in enumerate(keys)
-                if key
-                in {"time", "timestamp", "datetime", "date", "tarih", "tarih saat", "zaman", "saat"}
-            ),
-            0,
-        )
-    )
-    last = keys.index("end") if "end" in keys and "start" in keys else None
-    whole = table
+    keys = heading_keys(table)
+    times = time_columns(table, keys, tz)
+    table = whole = times.table
+    first, last = times.first, times.last
     sensors = sensor_columns(table)
     described = {i for i, key in enumerate(keys) if key in {"quality", "source", "timezone"}}
-    others = {first, last, *described, *(column.index for column in sensors)}
-    if len(others - {None}) == len(keys):
+    spoken_for = {first, last, times.hour, *described} - {None}
+    others = spoken_for | {column.index for column in sensors}
+    if len(others) == len(keys):
         # Without another column the file may hold production under an unusual heading.
-        sensors, others = [], {first, last, *described}
+        sensors, others = [], spoken_for
     written = [
-        "" if key in {"quality", "source"} and _is_empty(table, i) else key
+        ""
+        if (key == "quality" and not _states_status(table, i))
+        or (key == "source" and _is_empty(table, i))
+        else key
         for i, key in enumerate(keys)
     ]
     exported = [i for i, key in enumerate(keys) if key in {"kWh", "MWh"}]
     indices = exported or [i for i in range(len(keys)) if i not in others]
     chosen = answers.get("column")
-    if sensors:
-        table = _with_production(table, indices, chosen)
+    table = _with_production(table, indices, chosen)
     edge = answers.get("timestamp_edge", "") if last is None else ""
     slots = read_slots(table, tz, first, last, edge)
     read = [slot for slot in slots if isinstance(slot, Slot)]
+    if last is None:
+        refuse_unsupported_steps(read, tz)
     days = {slot.starts_at.astimezone(tz).date() for slot in read}
     lengths = sorted({s.minutes for s in read if s.on_grid(tz)} or {s.minutes for s in read})
     first_day, last_day = min(days), max(days)
@@ -570,7 +594,9 @@ def analyse_file(
         for i in indices
         if (opt := _option(table, i, slots, tz, ceilings, bool(exported))) is not None
     ]
-    options = [o for o in options if o["non_empty"]] or options
+    options = [
+        o for o in options if o["non_empty"] or o.get("refusal_code") == "formula_column"
+    ] or options
     review["column_options"] = options
     if not options:
         raise FileRefused("incompatible_columns")
@@ -609,8 +635,8 @@ def analyse_file(
     conditions = day_conditions(
         meter, {day: dated[day] for day in grouped}, zone, latitude, longitude
     )
-    _clean(result, grouped, conditions, edge)
     site = Site(zone, latitude, longitude)
+    _clean(result, grouped, conditions, edge, site)
     result.sensors = [
         series
         for column in (light, fullest_temperature(sensors))

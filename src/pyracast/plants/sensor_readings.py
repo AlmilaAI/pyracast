@@ -1,5 +1,4 @@
 import re
-import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -11,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from pyracast.plants.intervals import runs
 from pyracast.plants.models import LightPlane, SensorMark, SensorQuantity
-from pyracast.plants.production_import_reader import RowRefusedError, Table, number
+from pyracast.plants.production_import_reader import Table, plain
 from pyracast.plants.production_import_slots import MINUTE, Slot
 from pyracast.solar import Daylight, daylight_window, noon_sun_sine
 
@@ -106,13 +105,8 @@ class SensorSeries:
         return lengths.pop() if len(lengths) == 1 else None
 
 
-def _plain(heading: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", heading.casefold().replace("_", " "))
-    return "".join(c for c in decomposed if not unicodedata.combining(c)).replace("\u0131", "i")
-
-
 def _meaning(heading: str) -> tuple[SensorQuantity, str] | None:
-    words = _plain(heading)
+    words = plain(heading)
     if _PRODUCTION.search(words):
         return None
     if _TEMPERATURE.search(words):
@@ -152,12 +146,7 @@ def sensor_columns(table: Table) -> list[SensorColumn]:
         if (meaning := _meaning(heading)) is None:
             continue
         quantity, plane = meaning
-        values: list[float | None] = []
-        for record in table.rows:
-            try:
-                values.append(float(number(record.cells[index], table.decimal_comma)))
-            except RowRefusedError:
-                values.append(None)
+        values = [None if isinstance(n, str) else float(n) for n in table.numbers(index)]
         scale = _scale(quantity, [v for v in values if v is not None])
         scaled = () if scale is None else tuple(v if v is None else v * scale for v in values)
         found.append(SensorColumn(index, heading, quantity, plane, scaled))
