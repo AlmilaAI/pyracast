@@ -65,6 +65,7 @@ VARIANTS = (
     "provisional_all_hours",
     "provisional_without_outages",
 )
+WHOLE = "settlement_all_hours"
 RECORDS_AT = READ_AT - timedelta(hours=2)
 LATE_RECORD = datetime(2026, 12, 1, 12, tzinfo=UTC)
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
@@ -194,6 +195,10 @@ def test_a_changed_issued_version_is_a_loud_output_mismatch_and_the_day_is_unpai
     (day,) = document["days"]
     assert unpaired(day)
     assert day["a"]["score"] == accuracy(replay, FIRST, FIRST)["days"][0]
+    assert document["hourly"]["days"] == [{"day": FIRST.isoformat(), "variants": None}]
+    recorded = document["hourly"]["summary"]["recorded"]
+    assert recorded["unpaired_days"] == [FIRST.isoformat()]
+    assert all(recorded["variants"][key]["paired_hours"] == 0 for key in VARIANTS)
 
 
 def test_a_changed_meter_policy_is_an_input_mismatch(replay: ReplayPlant) -> None:
@@ -525,6 +530,42 @@ def test_two_versions_pair_per_slot_on_the_same_hours_and_truth(replay: ReplayPl
     assert missed["a"]["status"] == missed["b"]["status"] == "issued"
     assert missed["a"]["score"]["variants"]["settlement_all_hours"]["meter_mwh"] is None
     assert unpaired(missed)
+
+
+def test_two_versions_are_compared_by_the_hour_within_the_chosen_tolerance(
+    replay: ReplayPlant,
+) -> None:
+    recorded_morning(replay)
+    pick = ("--candidate", CANDIDATE)
+
+    usual = replay.replay_json(FIRST, FIRST, *pick)
+    wider = replay.replay_json(FIRST, FIRST, *pick, "--tolerance-percent", "10")
+
+    # A forecasts 70 MW and B 35 MW in six hours and nothing in the rest; the meter reads 19 MWh.
+    hours = usual["days"][0]["a"]["score"]["variants"][WHOLE]["hours"]
+    idle = hours - 6
+    assert usual["hourly"]["tolerance_percent"] == 8
+    figures = usual["hourly"]["summary"]["recorded"]["variants"][WHOLE]
+    assert usual["hourly"]["days"] == [
+        {
+            "day": FIRST.isoformat(),
+            "variants": usual["hourly"]["summary"]["recorded"]["variants"],
+        }
+    ]
+    assert (figures["paired_hours"], figures["missing_hours"]) == (hours, 0)
+    assert figures["a"] == {
+        "mean_absolute_error_mw": round((6 * 51 + idle * 19) / hours, 4),
+        "mean_error_mw": round((6 * 51 - idle * 19) / hours, 4),
+        "beyond_tolerance_mwh": round(6 * (51 - 5.6) + idle * 19, 4),
+    }
+    assert figures["b_less_a"] == {
+        "mean_absolute_error_mw": round(-6 * 35 / hours, 4),
+        "mean_error_mw": round(-6 * 35 / hours, 4),
+        "beyond_tolerance_mwh": round(-6 * (35 - 2.8), 4),
+    }
+    wider_figures = wider["hourly"]["summary"]["recorded"]["variants"][WHOLE]
+    assert wider_figures["a"]["beyond_tolerance_mwh"] == round(6 * (51 - 7) + idle * 19, 4)
+    assert usual["summary"] == wider["summary"]
 
 
 def without_night_hour(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
@@ -1094,6 +1135,10 @@ def test_the_command_refuses_what_it_cannot_replay(replay: ReplayPlant) -> None:
     assert refusal(
         replay, yesterday, yesterday, "--records-known-at", (READ_AT + HOUR).isoformat()
     ) == ("--records-known-at must not be after the read time.")
+    for tolerance in ("-1", "101", "nan", "abc"):
+        assert refusal(replay, yesterday, yesterday, *pick, f"--tolerance-percent={tolerance}") == (
+            "--tolerance-percent must be a finite number between 0 and 100."
+        )
     _, unknown = replay.replay(yesterday, yesterday, "--candidate", "unknown-version")
     assert "invalid choice: 'unknown-version'" in str(unknown)
     zone = "The day-ahead decision time is defined only for plants in Europe/Istanbul."

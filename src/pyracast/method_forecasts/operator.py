@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 from math import isfinite
 from typing import Literal, cast
 from zoneinfo import ZoneInfo
@@ -86,6 +87,16 @@ def require_span(first: date, last: date, *, max_days: int) -> None:
         raise _refuse("--from must not be after --to.")
     if (last - first).days + 1 > max_days:
         raise _refuse(f"The span must be between 1 and {max_days} days.")
+
+
+def tolerance_percent(raw: str) -> Decimal:
+    try:
+        value = Decimal(raw)
+    except InvalidOperation:
+        value = Decimal("NaN")
+    if not value.is_finite() or not 0 <= value <= 100:
+        raise _refuse("--tolerance-percent must be a finite number between 0 and 100.")
+    return value
 
 
 def require_past_days(last: date, plant: Plant, now: datetime) -> None:
