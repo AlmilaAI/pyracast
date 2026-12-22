@@ -18,7 +18,6 @@ from pyracast.plants.capacity import (
     CapacityArray,
     CapacityConflictError,
     CapacityStation,
-    Correct,
     DeclareLayout,
     Delete,
     OtherGenerationSpec,
@@ -55,7 +54,6 @@ from pyracast.plants.parameters import declared_parameters
 from pyracast.plants.serializers import PlantOutput
 from pyracast.regions.models import RegionStatus
 from pyracast.regions.templatetags.capacity_format import layout_summary
-from tests.support.admin_setup import submitted_plant
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, make_system
 from tests.support.method_issues import enroll
@@ -760,22 +758,6 @@ def test_capacity_save_and_check_edge_branches(monkeypatch: pytest.MonkeyPatch) 
                 other_generation=OtherGenerationSpec(),
             ),
         )
-
-    # Platform admin can correct a pending plant's earliest row without supplying arrays.
-    pending_sys = make_system(label="pending-cap")
-    pending_plant = submitted_plant(pending_sys)
-    (pending_row,) = capacity_rows(current_capacity(pending_plant.pk))
-    save_capacity(
-        Platform(pending_sys.admin),
-        pending_sys.tenant.pk,
-        pending_sys.region.pk,
-        pending_plant.pk,
-        1,
-        Correct(Row(pending_row.entry, pending_row.first_day, 3.5, 4.5)),
-    )
-    (corrected_pending,) = capacity_rows(current_capacity(pending_plant.pk))
-    assert (corrected_pending.export_limit_mw, corrected_pending.dc_capacity_mw) == (3.5, 4.5)
-    assert corrected_pending.arrays == pending_row.arrays
 
     # Bare plant without declaration raises CONFIGURATION_UNAVAILABLE.
     bare_sys = make_system(approved=True, label="bare-cap")

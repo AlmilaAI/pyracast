@@ -207,14 +207,8 @@ def save_capacity(
             raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         latest = cast(PlantCapacity, _load_capacity(plant))
         before = capacity_rows(latest)
-        if origin == CapacityOrigin.PLATFORM:
-            allowed_pending_correct = (
-                isinstance(operation, Correct)
-                and plant.current_configuration_id is None
-                and operation.row.entry == before[0].entry
-            )
-            if not isinstance(operation, DeclareLayout) and not allowed_pending_correct:
-                raise DomainError(ErrorCode.INVALID_REQUEST)
+        if origin == CapacityOrigin.PLATFORM and not isinstance(operation, DeclareLayout):
+            raise DomainError(ErrorCode.INVALID_REQUEST)
         if revision == latest.revision:
             base = before
         else:
@@ -224,23 +218,6 @@ def save_capacity(
             base = capacity_rows(original)
         if origin == CapacityOrigin.WORKSPACE:
             operation = _prepare_workspace_operation(operation, base, before, plant)
-        elif isinstance(operation, Correct) and not operation.row.arrays:
-            target = before[0]
-            operation = Correct(
-                replace(
-                    operation.row,
-                    inverter_capacity_mw=target.inverter_capacity_mw,
-                    arrays=target.arrays,
-                    stations=sync_stations(
-                        target.stations,
-                        operation.row.inverter_station_count,
-                        target.inverter_capacity_mw,
-                    ),
-                    storage=target.storage,
-                    other_generation=target.other_generation,
-                    provenance=target.provenance,
-                )
-            )
         now = timezone.now()
         after = apply(
             operation,
