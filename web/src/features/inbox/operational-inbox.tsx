@@ -1112,9 +1112,10 @@ function QuarterProductionReview({
                     );
                 }
 
-                const opensItself =
-                    defaultOpen || group.rows.some(exceedsCapacity);
-                const open = opensItself !== toggled.has(group.key);
+                const exceeds = group.rows.some(exceedsCapacity);
+                const toggleKey = `${group.key}:${exceeds}`;
+                const open =
+                    (defaultOpen || exceeds) !== toggled.has(toggleKey);
                 const panelId = `${reviewId}-h${index}`;
                 const currentTotal = hourTotalMwh(
                     group.hour.startMs,
@@ -1176,7 +1177,7 @@ function QuarterProductionReview({
                             className={styles.hourToggle}
                             aria-expanded={open}
                             aria-controls={panelId}
-                            onClick={() => toggle(group.key)}
+                            onClick={() => toggle(toggleKey)}
                         >
                             <span className={styles.hourHeading}>
                                 <span

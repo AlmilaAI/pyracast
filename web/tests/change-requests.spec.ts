@@ -4773,8 +4773,13 @@ test.describe("quarter request review in UTC", () => {
         };
 
         const account = await mockApi(page);
+        let refreshable: object = {
+            ...threeHours,
+            id: 204,
+            conflict: { code: "request_conflict", message: "Check again." },
+        };
         await page.route("**/change-requests/204/", (route) =>
-            route.fulfill({ json: wrongUnit }),
+            route.fulfill({ json: refreshable }),
         );
         await page.route("**/change-requests/?*", (route) =>
             route.fulfill({ json: paged([oneHour, groupRemoval, threeHours]) }),
@@ -4831,6 +4836,19 @@ test.describe("quarter request review in UTC", () => {
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(390);
+
+        // An hour opened by hand stays open when a refresh finds a value the plant cannot produce.
+        await page.goto("/app/w/1/inbox/?request=204");
+        await h09Toggle.click();
+        await expect(h09Toggle).toHaveAttribute("aria-expanded", "true");
+        refreshable = wrongUnit;
+        await linked
+            .getByRole("button", { name: "Refresh details", exact: true })
+            .click();
+        await expect(
+            linked.getByText(/This value is more than the plant can produce/),
+        ).toBeVisible();
+        await expect(h09Toggle).toHaveAttribute("aria-expanded", "true");
 
         // An hour with a value the plant cannot produce opens by itself.
         await page.goto("/app/w/1/inbox/?request=204");
