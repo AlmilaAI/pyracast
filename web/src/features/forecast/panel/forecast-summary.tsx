@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import { forecastExport } from "@/lib/exports";
 import { AppLink } from "@/ui/app-link";
-import { CsvDownload } from "@/ui/csv-download";
+import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { plantDay } from "@/lib/format/time";
 import { routes } from "@/lib/routes";
@@ -119,9 +119,9 @@ export function ForecastSummary({
                 date={forecast.date}
                 actions={
                     <div className="button-group">
-                        <CsvDownload
+                        <ExportDownload
                             build={() =>
-                                forecastExport(plant, forecast, rows, {
+                                forecastExport(plant, forecast.date, rows, {
                                     scenario: scenario?.status ?? null,
                                     fetchedAt: collected,
                                     file: t("generation_file"),

@@ -31,6 +31,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.metering.directory_models import DirectoryHead
 from pyracast.metering.models import MarketAccount
+from pyracast.migration_history import HISTORY
 from pyracast.schema_catalog import differences, read_catalog, serialized
 from tests.support.shared_databases import drop_database, server_session, shared_database
 
@@ -47,6 +48,7 @@ SEED_MODELS: tuple[type[models.Model], ...] = (
     DirectoryHead,
 )
 FINAL_SEED_TABLES = frozenset(model._meta.db_table for model in SEED_MODELS)
+METERING_FROM_0025 = [key for key in HISTORY if key[0] == "metering" and key[1] >= "0025"]
 DJANGO_METADATA_TABLES = frozenset({"django_migrations", "django_content_type", "auth_permission"})
 
 
@@ -222,11 +224,7 @@ def _capture_pre_migrate() -> Iterator[list[object]]:
     ("removed", "expected_named", "forbidden_named"),
     [
         pytest.param(
-            [
-                ("metering", "0025_meter_collection"),
-                ("metering", "0026_market_dispatch_cleanup"),
-                ("metering", "0027_independent_connections"),
-            ],
+            METERING_FROM_0025,
             "metering.0025_meter_collection",
             (
                 "metering.0026_market_dispatch_cleanup",
@@ -332,9 +330,7 @@ def test_uncertain_or_corrupt_partial_state_is_refused(
                     "DELETE FROM django_migrations WHERE app = %s AND name = %s",
                     [
                         ("hosted_weather", "0002_hostedrun_version"),
-                        ("metering", "0025_meter_collection"),
-                        ("metering", "0026_market_dispatch_cleanup"),
-                        ("metering", "0027_independent_connections"),
+                        *METERING_FROM_0025,
                     ],
                 )
         elif case == "broken_prefix_unknown_key":
@@ -353,11 +349,7 @@ def test_uncertain_or_corrupt_partial_state_is_refused(
             with db.cursor() as cursor:
                 cursor.executemany(
                     "DELETE FROM django_migrations WHERE app = %s AND name = %s",
-                    [
-                        ("metering", "0025_meter_collection"),
-                        ("metering", "0026_market_dispatch_cleanup"),
-                        ("metering", "0027_independent_connections"),
-                    ],
+                    METERING_FROM_0025,
                 )
                 cursor.execute("DROP TABLE hosted_weather_weatherhistorysettings CASCADE")
         else:
@@ -760,7 +752,7 @@ def test_non_retired_backward_migrations_stay_reversible(migrated_template_datab
             cursor.execute("SELECT to_regclass('epiasconnection_held_code_uniq')")
             assert cursor.fetchone() != (None,)
 
-        call_command("migrate", "metering", "0027", database=alias, interactive=False, verbosity=0)
+        call_command("migrate", "metering", database=alias, interactive=False, verbosity=0)
         assert _ledger_keys(db) == before_ledger
         assert read_catalog(db) == before_catalog
 

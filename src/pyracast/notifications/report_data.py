@@ -1,8 +1,7 @@
 import logging
 from collections.abc import Callable, Mapping
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import TypedDict, cast
-from zoneinfo import ZoneInfo
 
 from django.db import DatabaseError
 from django.utils import translation
@@ -15,6 +14,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import assumed_state_payload
 from pyracast.method_forecasts.issue_basis import forecast_basis_payload
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
+from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.display_units import (
     DisplayUnitsPayload,
@@ -226,8 +226,7 @@ def report_context(
 ) -> dict[str, object]:
     requested = plant_forecast_interval(plant, resolution_minutes)
     timezone = delivery.schedule.region.timezone
-    today = delivery.scheduled_for.astimezone(ZoneInfo(timezone)).date()
-    tomorrow = today + timedelta(days=1)
+    today, tomorrow = slot_days(delivery)
     statuses = update_statuses or {}
     units = (
         plant_display_units(plant, today=today)

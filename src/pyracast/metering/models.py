@@ -62,6 +62,9 @@ from pyracast.metering.market_calls import EpiasJobStatus as EpiasJobStatus
 from pyracast.metering.market_calls import MarketCall
 from pyracast.metering.market_calls import OfficialScheduleCall as OfficialScheduleCall
 from pyracast.metering.market_calls import refusal_constraints as refusal_constraints
+from pyracast.metering.market_price_models import MarketPrice as MarketPrice
+from pyracast.metering.market_price_models import MarketPriceFeed as MarketPriceFeed
+from pyracast.metering.market_price_models import PriceSeries as PriceSeries
 from pyracast.metering.official_publication_models import OfficialAttempt as OfficialAttempt
 from pyracast.metering.official_publication_models import OfficialEdition as OfficialEdition
 from pyracast.metering.official_publication_models import OfficialIncident as OfficialIncident

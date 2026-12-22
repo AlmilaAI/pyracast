@@ -63,6 +63,8 @@ from pyracast.metering.models import (
     MarketAccount,
     MarketDispatchCleanup,
     MarketDispatchKind,
+    MarketPrice,
+    MarketPriceFeed,
     MeterCollection,
     MeterEdition,
     MeterIncident,
@@ -92,6 +94,8 @@ from pyracast.metering.official_schedule_models import (
 from pyracast.notifications.models import (
     DeliveryRecipient,
     ForecastMailUpdateStatus,
+    ForecastUpdateGate,
+    ForecastUpdateMailReason,
     NotificationDelivery,
     PreparedMessageFormat,
     PreparedMessageKind,
@@ -529,6 +533,16 @@ def _directory_notice(patch: pytest.MonkeyPatch) -> DirectoryNameNotice:
         new_name="Second",
         recorded_at=NOW,
     )
+
+
+def _market_price(_patch: pytest.MonkeyPatch) -> MarketPrice:
+    return MarketPrice.objects.create(
+        series="day_ahead", starts_at=NOW, publication=1, price=0, first_seen_at=NOW
+    )
+
+
+def _market_price_feed(_patch: pytest.MonkeyPatch) -> MarketPriceFeed:
+    return MarketPriceFeed.objects.create(series="day_ahead", available_at=NOW)
 
 
 def _directory_refresh(_patch: pytest.MonkeyPatch) -> DirectoryRefresh:
@@ -1165,6 +1179,8 @@ STORED_VOCABULARIES = (
     StoredVocabulary(DirectoryRefresh, "status", _directory_refresh, published=False),
     StoredVocabulary(DirectoryRefresh, "last_call", _directory_refresh, published=False),
     StoredVocabulary(DirectoryRefresh, "last_error", _directory_refresh, published=False),
+    StoredVocabulary(MarketPrice, "series", _market_price, published=False),
+    StoredVocabulary(MarketPriceFeed, "series", _market_price_feed, published=False),
     StoredVocabulary(PlantCodeProposal, "outcome", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "origin", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "accepted_origin", _plant_code_proposal, published=False),
@@ -1293,6 +1309,20 @@ STORED_VOCABULARIES = (
     StoredVocabulary(ReminderRecipient, "role", _reminder_recipient),
     StoredVocabulary(ReminderMemberRole, "role", _member_role),
     StoredVocabulary(DeliveryRecipient, "role", _delivery_recipient),
+    StoredVocabulary(
+        NotificationDelivery,
+        "gate",
+        _notification_delivery,
+        published=False,
+        enumeration=ForecastUpdateGate,
+    ),
+    StoredVocabulary(
+        NotificationDelivery,
+        "update_decision_reason",
+        _notification_delivery,
+        published=False,
+        enumeration=ForecastUpdateMailReason,
+    ),
     StoredVocabulary(NotificationDelivery, "status", _notification_delivery),
     StoredVocabulary(NotificationDelivery, "language", _notification_delivery),
     StoredVocabulary(

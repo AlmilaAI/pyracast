@@ -35,6 +35,7 @@ from pyracast.background.broker import QueueState, queue_states
 from pyracast.background.deadlines import HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding
+from pyracast.epias import kgup_day_bounds
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs import ready as collection_jobs
 from pyracast.forecasts.models import (
@@ -51,6 +52,9 @@ from pyracast.forecasts.models import (
 from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
+from pyracast.metering.market_calendar import PRICE_ALARM, newest_priced_day
+from pyracast.metering.market_prices import missing_price_condition
+from pyracast.metering.market_priority import watched_price_feeds
 from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -91,7 +95,6 @@ from pyracast.method_forecasts.weather_history_progress import (
     attention_conditions,
     weather_counts,
 )
-from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
 from pyracast.notifications.mail_queue import scoped_mail
 from pyracast.notifications.models import (
@@ -102,6 +105,8 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.operations import invalid_recipient_region_ids
+from pyracast.notifications.update_delivery import PARKED
+from pyracast.notifications.update_delivery import WAITING as REMINDER_WAITING
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
@@ -146,6 +151,7 @@ type Scope = Literal[
     "production_imports",
     "market_incidents",
     "market_acquisitions",
+    "market_prices",
     "official_schedules",
 ]
 
@@ -205,6 +211,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "market_acquisitions": lambda: MeterRequirement.objects.filter(
         period__collection__status="active"
     ),
+    "market_prices": watched_price_feeds,
     "collections": lambda: CollectionJob.objects.filter(active_region("binding__region__")),
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
         active_region("schedule__region__")
@@ -469,6 +476,13 @@ CHECKS: tuple[Check, ...] = (
         lambda w: claimable("running", w.now),
     ),
     Check(
+        "missing_market_prices",
+        "market_prices",
+        lambda w: missing_price_condition(
+            newest_priced_day(w.now, PRICE_ALARM), watched_since=w.cutoff
+        ),
+    ),
+    Check(
         "official_schedule_incidents",
         "official_schedules",
         lambda _: Q(status="open") & (Q(resource__isnull=True) | Q(resource__state="active")),
@@ -510,7 +524,10 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "overdue_notifications",
         "deliveries",
-        lambda window: Q(status__in=reminder_jobs.WAITING, available_at__lt=window.cutoff),
+        lambda window: (
+            Q(status__in=REMINDER_WAITING, available_at__lt=window.cutoff)
+            & ~Q(update_decision_reason__in=PARKED)
+        ),
     ),
     Check(
         "interrupted_notifications",
@@ -720,7 +737,14 @@ def _internal(scope: Scope) -> Q:
 
 
 _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
-    ("weather", "grid", "official_schedules", "market_incidents", "market_acquisitions")
+    (
+        "weather",
+        "grid",
+        "official_schedules",
+        "market_incidents",
+        "market_acquisitions",
+        "market_prices",
+    )
 )
 _UNREADABLE_OUTCOMES = (
     RunOutcome.COMPLETE,
@@ -864,6 +888,10 @@ def _sentinel_window(index: int, *, hour: int = 12, minute: int = 34) -> _Compil
     )
 
 
+def _prices_expected_from(now: datetime) -> datetime:
+    return kgup_day_bounds(newest_priced_day(now, PRICE_ALARM))[0]
+
+
 def _tomorrow_day_resolver(zone: str) -> _ParamResolver:
     return lambda inputs: inputs.tomorrow_days[zone]
 
@@ -947,6 +975,13 @@ def _check_sentinel_derivations(
                         ),
                     )
                 )
+    elif item.key == "missing_market_prices":
+        derivations.append(
+            (
+                _prices_expected_from(window.now),
+                ("prices_expected_from", lambda r: _prices_expected_from(r.window.now)),
+            )
+        )
     elif item.key == "overdue_production_imports":
         derivations.append(
             (
@@ -964,6 +999,7 @@ def _expected_dynamic_slots() -> set[str]:
         "recent",
         "stale_before",
         "import_overdue_before",
+        "prices_expected_from",
         "invalid_recipient_ids",
         "waiting_step_ids",
         "shadow_missing_ids",

@@ -63,7 +63,7 @@ from pyracast.plants.plan_comparison import (
     lower_error_summary,
 )
 from pyracast.plants.plan_source import (
-    PLAN_SUBMISSION_TIME,
+    PLAN_GATE_DEADLINE,
     OfficialPlanRead,
     has_official_plan_link,
     is_plan_day,
@@ -306,7 +306,7 @@ def production_comparison(
     all_dates = tuple(production_by_day)
     zone_name = plant.region.timezone
     zone = ZoneInfo(zone_name)
-    is_late_request = forecast_time is not None and forecast_time >= PLAN_SUBMISSION_TIME
+    is_late_request = forecast_time is not None and forecast_time >= PLAN_GATE_DEADLINE
 
     spans: tuple[tuple[date, date | None], ...] = (
         tuple(official_plan_read.spans(plant, known_by=now))

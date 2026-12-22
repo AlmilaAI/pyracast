@@ -6,7 +6,7 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, QuerySet, Subquery
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import UNKNOWN_FORECAST
@@ -38,7 +38,7 @@ from pyracast.plants.issued_forecasts import (
 )
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
 from pyracast.plants.plan_source import (
-    PLAN_SUBMISSION_TIME,
+    PLAN_GATE_DEADLINE,
     OfficialPlanHour,
     OfficialPlanRead,
     compatible_plan_hours_by_day,
@@ -57,14 +57,14 @@ class Chosen:
     version: MethodIssueVersion | None = None
 
 
-def current_forward_days(
+def forward_issues_with_version(
     plant_id: int,
     first: date,
     last: date,
     *,
     known_by: datetime,
     slot_until: datetime | None = None,
-) -> dict[date, Chosen]:
+) -> QuerySet[MethodIssue]:
     latest_version = (
         MethodIssueVersion.objects.filter(
             plant_id=plant_id,
@@ -74,16 +74,25 @@ def current_forward_days(
         .order_by("-version_number")
         .values("pk")[:1]
     )
+    return _forward_eligible_issues(
+        plant_id, first, last, known_by=known_by, slot_until=slot_until
+    ).annotate(latest_version_id=Subquery(latest_version))
+
+
+def current_forward_days(
+    plant_id: int,
+    first: date,
+    last: date,
+    *,
+    known_by: datetime,
+    slot_until: datetime | None = None,
+) -> dict[date, Chosen]:
     issues = list(
         _with_capacity(
-            _forward_eligible_issues(
-                plant_id,
-                first,
-                last,
-                known_by=known_by,
-                slot_until=slot_until,
+            forward_issues_with_version(
+                plant_id, first, last, known_by=known_by, slot_until=slot_until
             )
-        ).annotate(latest_version_id=Subquery(latest_version))
+        )
     )
     version_ids = [
         version_id
@@ -319,7 +328,7 @@ def _select_past_and_live_days(
             target >= today
             or forecast_id is not None
             or target not in plan_days
-            or (at is not None and at >= PLAN_SUBMISSION_TIME)
+            or (at is not None and at >= PLAN_GATE_DEADLINE)
         )
         base = all_opts if use_all else pre_deadline.get(target, ())
         return eligible_selection_pool(

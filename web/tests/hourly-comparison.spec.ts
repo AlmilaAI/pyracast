@@ -330,9 +330,6 @@ test("the Excel download fits the viewport and keeps the results in place", asyn
 
     await expect(result).toBeVisible();
     await expect(download).toHaveCount(1);
-    await expect(
-        page.getByRole("button", { name: /download.*csv/i }),
-    ).toHaveCount(0);
 
     const resultPosition = () =>
         result.evaluate((element) => {

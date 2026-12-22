@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import Papa from "papaparse";
 import { accessibilityViolations } from "../tests/support/accessibility";
+import { downloadedRecords } from "../tests/support/workbook";
 
 const WEEKDAYS =
     "Sunday Monday Tuesday Wednesday Thursday Friday Saturday".split(" ");
@@ -106,10 +106,10 @@ test("a customer manages one plant site through the real API", async ({
         current_configuration: { id: number; revision: number };
     };
     expect(createdPlant.current_configuration.revision).toBe(1);
-    const { id: tenantId, name: workspace } = await page.evaluate(async () => {
+    const { id: tenantId } = await page.evaluate(async () => {
         const response = await fetch("/api/tenants/");
         const tenants = await response.json();
-        return tenants.results[0] as { id: number; name: string };
+        return tenants.results[0] as { id: number };
     });
     const plantUrl = `/api/tenants/${tenantId}/regions/${createdPlant.region_id}/plants/${createdPlant.id}/`;
     await expect(
@@ -193,40 +193,26 @@ test("a customer manages one plant site through the real API", async ({
         .locator("strong");
     await expectShownTotal(dailyTotal, hourlyDaylight.energy_mwh);
     await expect(page.locator(".stat")).toHaveCount(1);
-    async function expectFullForecastCsv() {
+    async function expectFullForecastFile() {
         const download = page.waitForEvent("download");
         await page
-            .getByRole("button", { name: "Download CSV", exact: true })
+            .getByRole("button", { name: "Download Excel", exact: true })
             .first()
             .click();
-        const bytes = await readFile(await (await download).path());
-        expect([...bytes.subarray(0, 3)]).toEqual([239, 187, 191]);
-        const parsed = Papa.parse<Record<string, string>>(
-            bytes.toString("utf8"),
-            { header: true, skipEmptyLines: true },
-        );
-        expect(parsed.errors).toEqual([]);
-        expect(parsed.data).toHaveLength(24);
-        const positive = parsed.data.filter(
-            (row) => Number(row["Average power (MW)"]) > 0,
+        const rows = await downloadedRecords(await download);
+        expect(rows).toHaveLength(24);
+        const positive = rows.filter(
+            (row) => Number(row["Forecast (MWh)"]) > 0,
         );
         expect(positive).toHaveLength(12);
-        expect(parsed.data[0]?.["Average power (MW)"]).toBe("0");
-        expect(parsed.data.at(-1)!["Average power (MW)"]).toBe("0");
-        const localTime = (stamp: string) =>
-            new Intl.DateTimeFormat("en-GB", {
-                timeZone: "Europe/Istanbul",
-                hour: "2-digit",
-                minute: "2-digit",
-                hourCycle: "h23",
-            }).format(new Date(stamp));
-        expect(parsed.data[0]?.Start).toMatch(/\+03:00$/);
-        expect(localTime(parsed.data[0]?.Start ?? "")).toBe("00:00");
-        expect(localTime(parsed.data.at(-1)?.End ?? "")).toBe("00:00");
-        expect(localTime(positive[0]?.Start ?? "")).toBe("06:00");
-        expect(localTime(positive.at(-1)?.End ?? "")).toBe("18:00");
+        expect(rows[0]?.["Forecast (MWh)"]).toBe(0);
+        expect(rows.at(-1)?.["Forecast (MWh)"]).toBe(0);
+        expect(rows[0]?.Start).toMatch(/ 00:00$/);
+        expect(rows.at(-1)?.End).toMatch(/ 00:00$/);
+        expect(positive[0]?.Start).toMatch(/ 06:00$/);
+        expect(positive.at(-1)?.End).toMatch(/ 18:00$/);
     }
-    await expectFullForecastCsv();
+    await expectFullForecastFile();
     const quarterFallback = await daylightForecast(15);
     expect(quarterFallback.resolution_minutes).toBe(60);
     expect(quarterFallback.daylight.energy_mwh).toBe(hourlyDaylight.energy_mwh);
@@ -284,33 +270,17 @@ test("a customer manages one plant site through the real API", async ({
     ).toHaveText("0.00 MWh");
     const outageDownload = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .first()
         .click();
-    const outageCsv = Papa.parse<Record<string, string>>(
-        await readFile(await (await outageDownload).path(), "utf8"),
-        { header: true, skipEmptyLines: true },
+    const outageRows = await downloadedRecords(await outageDownload);
+    expect(outageRows).toHaveLength(24);
+    expect(
+        outageRows.some((row) => Number(row["Without full outage (MWh)"]) > 0),
+    ).toBe(true);
+    expect(outageRows.every((row) => row["With full outage (MWh)"] === 0)).toBe(
+        true,
     );
-    expect(outageCsv.errors).toEqual([]);
-    expect(outageCsv.data).toHaveLength(24);
-    expect(
-        outageCsv.data.some(
-            (row) => Number(row["Average power without full outage (MW)"]) > 0,
-        ),
-    ).toBe(true);
-    expect(
-        outageCsv.data.every(
-            (row) =>
-                row["Average power with full outage (MW)"] === "0" &&
-                row["With full outage (MWh)"] === "0",
-        ),
-    ).toBe(true);
-    expect(outageCsv.data[0]).toMatchObject({
-        Workspace: `${workspace} (#${tenantId})`,
-        Plant: `Browser plant (#${createdPlant.region_id})`,
-        "Panel capacity (MWp)": "130",
-    });
-    expect(outageCsv.data[0]?.Start).toMatch(/\+03:00$/);
     await page.screenshot({
         path: testInfo.outputPath("plant-outage-comparison-desktop.png"),
         fullPage: true,
@@ -385,7 +355,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.locator(".stat").getByText("With full outage", { exact: true }),
     ).toHaveCount(0);
-    await expectFullForecastCsv();
+    await expectFullForecastFile();
     await page.getByLabel("Forecast date").fill(process.env.BROWSER_TODAY!);
     await expectTableRows(
         process.env.BROWSER_TODAY!,
@@ -479,15 +449,16 @@ test("a customer manages one plant site through the real API", async ({
     await page.getByRole("checkbox", { name: "Show full day" }).check();
     const productionDownload = page.waitForEvent("download");
     await page
-        .getByRole("button", { name: "Download CSV", exact: true })
+        .getByRole("button", { name: "Download Excel", exact: true })
         .click();
     const exportedProduction = await readFile(
         await (await productionDownload).path(),
     );
     await page.getByRole("button", { name: "Upload production file" }).click();
     await page.locator("#production-import input").setInputFiles({
-        name: "production-export.csv",
-        mimeType: "text/csv",
+        name: "production-export.xlsx",
+        mimeType:
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         buffer: exportedProduction,
     });
     await expect(page.getByText("Reading your file…")).toBeVisible();

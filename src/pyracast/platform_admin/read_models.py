@@ -1130,7 +1130,14 @@ def _delivery_row(row: Any) -> dict[str, Any]:
         "scheduled_for": row.scheduled_for,
         "sent_at": row.sent_at,
         "last_error": row.last_error,
-        "error_label": error_label(NotificationDeliveryError, row.last_error),
+        "gate": row.gate,
+        "gate_label": row.get_gate_display(),
+        "target_date": row.target_date,
+        "cutoff_at": row.cutoff_at,
+        "predecessor_id": row.predecessor_id,
+        "update_decision_reason": row.update_decision_reason,
+        "error_label": error_label(NotificationDeliveryError, row.last_error)
+        or row.get_update_decision_reason_display(),
         "attempts": row.attempts,
         "review_url": reverse("admin:workspace_plant", args=(row.schedule.region_id,)),
         "forecast_status": (

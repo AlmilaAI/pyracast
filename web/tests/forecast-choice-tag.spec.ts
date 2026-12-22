@@ -20,8 +20,8 @@ const labels = {
         best: "Closest to actual of all forecasts",
         time: "Forecast time",
         data: /^Forecast made at /,
-        download: "Download CSV",
-        file: "generation.csv",
+        download: "Download Excel",
+        file: "generation.xlsx",
         comparison: "Comparison",
     },
     tr: {
@@ -29,8 +29,8 @@ const labels = {
         best: "Tüm tahminlerden gerçeğe en yakın",
         time: "Tahmin saati",
         data: / tahmini$/,
-        download: "CSV indir",
-        file: "uretim.csv",
+        download: "Excel indir",
+        file: "uretim.xlsx",
         comparison: "Karşılaştırma",
     },
 };

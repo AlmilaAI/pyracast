@@ -168,11 +168,13 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
         "scheduled_for",
         "status",
         "attempts",
-        "last_error",
+        "gate",
+        "target_date",
+        "decision_reason",
         "sent_at",
     )
-    list_filter = ("status", region_filter("schedule__region"))
-    list_select_related = ("schedule__region",)
+    list_filter = ("status", "gate", "update_decision_reason", region_filter("schedule__region"))
+    list_select_related = ("schedule__region", "predecessor")
     search_fields = ("display_plant_name", "schedule__region__name")
     readonly_fields = ("plant_name", "recipients")
     ordering = ("-scheduled_for", "-pk")
@@ -180,6 +182,16 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
     fields = (
         "schedule",
         "plant_name",
+        "gate",
+        "target_date",
+        "predecessor",
+        "cutoff_at",
+        "source_changed_at",
+        "update_decision_reason",
+        "method_issue",
+        "method_issue_version",
+        "tomorrow_overlay_revision_ids",
+        "tomorrow_update_status",
         "recipients",
         "scheduled_for",
         "status",
@@ -206,6 +218,14 @@ class NotificationDeliveryAdmin(ReadOnlyAdmin):
     @admin.display(description=gettext_lazy("Plant"))
     def plant_name(self, obj: WithAnnotations[NotificationDelivery, DeliveryAnnotations]) -> str:
         return obj.display_plant_name
+
+    @admin.display(description=gettext_lazy("Decision"))
+    def decision_reason(self, obj: NotificationDelivery) -> str:
+        return " · ".join(
+            str(label)
+            for label in (obj.get_last_error_display(), obj.get_update_decision_reason_display())
+            if label
+        )
 
     @admin.display(description=gettext_lazy("Recipients"))
     def recipients(self, obj: NotificationDelivery) -> int | str:

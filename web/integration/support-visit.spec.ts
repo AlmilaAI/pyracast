@@ -72,7 +72,7 @@ test("the console opens one visit and leave returns to the workspace", async ({
         page.getByRole("button", { name: "Upload production file" }),
     ).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: "Download CSV" }),
+        page.getByRole("button", { name: "Download Excel" }),
     ).toHaveCount(0);
 
     const other = await context.newPage();

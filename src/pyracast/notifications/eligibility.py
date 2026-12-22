@@ -1,6 +1,15 @@
 from collections.abc import Iterable
 
-from pyracast.regions.models import Region, approved_at_current_revision
+from pyracast.regions.models import Region, RegionStatus, approved_at_current_revision
+
+
+def region_can_notify(region: Region, revision: int) -> bool:
+    return (
+        region.deleted_at is None
+        and region.status == RegionStatus.APPROVED
+        and region.approved_revision == region.revision
+        and region.approved_revision == revision
+    )
 
 
 def revision_can_notify(region_id: int, revision: int) -> bool:

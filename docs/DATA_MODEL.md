@@ -1731,6 +1731,12 @@ erDiagram
         varchar_16 today_update_status
         varchar_16 tomorrow_update_status
         timestamp_with_time_zone forecast_update_waited_at "nullable"
+        timestamp_with_time_zone cutoff_at "nullable"
+        varchar_8 gate
+        bigint predecessor_id FK "nullable; references notifications_notificationdelivery.id"
+        timestamp_with_time_zone source_changed_at "nullable"
+        date target_date "nullable"
+        varchar_32 update_decision_reason
     }
     notifications_notificationsettings {
         smallint id PK
@@ -1800,6 +1806,7 @@ erDiagram
     plants_methodissue |o--o{ notifications_notificationdelivery : "today_issue_id"
     plants_methodissueversion |o--o{ notifications_notificationdelivery : "method_issue_version_id"
     plants_methodissueversion |o--o{ notifications_notificationdelivery : "today_issue_version_id"
+    notifications_notificationdelivery |o--o{ notifications_notificationdelivery : "predecessor_id"
     accounts_workspaceinvitation |o--o{ notifications_outboundmail : "invitation_id"
     regions_auditevent |o--o{ notifications_outboundmail : "audit_event_id"
     plants_plant |o--o{ notifications_outboundmail : "plant_id"
@@ -1824,6 +1831,7 @@ erDiagram
 - `notificationdelivery_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'retry', 'sending')`
 - `notificationdelivery_figure_identity_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_notificationdelivery_figure_identity()`
 - `notificationdelivery_forecast_kind_chk`: `CHECK ("forecast_kind" IN ('', 'current', 'saved_complete', 'saved_partial', 'unavailable'))`
+- `notificationdelivery_gate_chk`: `CHECK ("gate" IN ('', 'sale', 'plan'))`
 - `notificationdelivery_language_chk`: `CHECK ("language" IN ('en', 'tr'))`
 - `notificationdelivery_last_error_chk`: `CHECK ("last_error" IN ('', 'missed_schedule', 'delivery_deadline_exceeded', 'cancelled_by_settings_change', 'schedule_or_authority_changed', 'no_recipients', 'invalid_recipient', 'recipient_limit_exceeded', 'definition_trashed', 'interrupted_send', 'interrupted_connection', 'mail_not_sent', 'mail_configuration_invalid', 'mail_credentials_rejected', 'mail_authorization_revoked', 'mail_rate_limited', 'mail_rejected', 'mail_sender_forbidden', 'mail_preparation_failed', 'mail_outcome_uncertain', 'restored'))`
 - `notificationdelivery_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('sending', 'uncertain')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('sending')))))`
@@ -1833,7 +1841,7 @@ erDiagram
 - `notificationdelivery_prepared_at_chk`: `CHECK ((("forecast_complete" IS NULL AND "forecast_kind" = '' AND "prepared_at" IS NULL) OR (NOT ("forecast_kind" = '') AND "prepared_at" IS NOT NULL)))`
 - `notificationdelivery_prepared_format_chk`: `CHECK (("prepared_message" -> 'format') IN ('"xlsx"'::jsonb, '"plain"'::jsonb))`
 - `notificationdelivery_prepared_message_chk`: `CHECK ((NOT ("status" = 'sending') OR "transmit_started_at" IS NULL OR "prepared_message" IS NOT NULL))`
-- `notificationdelivery_schedule_scheduled_for_uniq`: `UNIQUE ("schedule_id", "scheduled_for")`
+- `notificationdelivery_schedule_scheduled_for_uniq`: `UNIQUE INDEX ("schedule_id", "scheduled_for") WHERE "gate" = ''`
 - `notificationdelivery_status_chk`: `CHECK ("status" IN ('pending', 'retry', 'sending', 'sent', 'failed', 'uncertain', 'skipped', 'cancelled'))`
 - `notificationdelivery_today_issue_version_chk`: `CHECK (("today_issue_version_id" IS NULL OR "today_issue_id" IS NOT NULL))`
 - `notificationdelivery_today_overlay_revs_chk`: `CHECK (("today_overlay_revision_ids" IS NULL OR ("today_issue_id" IS NOT NULL AND jsonb_typeof("today_overlay_revision_ids") = 'array')))`
@@ -1842,6 +1850,10 @@ erDiagram
 - `notificationdelivery_tomorrow_overlay_revs_chk`: `CHECK (("tomorrow_overlay_revision_ids" IS NULL OR ("method_issue_id" IS NOT NULL AND jsonb_typeof("tomorrow_overlay_revision_ids") = 'array')))`
 - `notificationdelivery_tomorrow_served_minutes_chk`: `CHECK (("tomorrow_served_minutes" IS NULL OR ("method_issue_id" IS NOT NULL AND "tomorrow_served_minutes" IN (15, 60))))`
 - `notificationdelivery_tomorrow_update_status_chk`: `CHECK ("tomorrow_update_status" IN ('', 'updating', 'failed'))`
+- `notificationdelivery_update_decision_reason_chk`: `CHECK ("update_decision_reason" IN ('', 'deferred_for_regular_slot', 'deferred_for_regular_handoff', 'covered_by_regular_slot', 'no_longer_material', 'after_last_safe_dispatch', 'cutoff_passed', 'ambiguous_predecessor', 'uncomparable_predecessor', 'restored'))`
+- `notificationdelivery_update_gate_shape_chk`: `CHECK ((("cutoff_at" IS NULL AND "gate" = '' AND "predecessor_id" IS NULL AND "source_changed_at" IS NULL AND "target_date" IS NULL AND "update_decision_reason" = '') OR (NOT ("gate" = '') AND "cutoff_at" IS NOT NULL AND "predecessor_id" IS NOT NULL AND "preparation_deadline" <= ("cutoff_at") AND "scheduled_for" <= ("cutoff_at") AND "snapshot_id" IS NULL AND "source_changed_at" IS NOT NULL AND "target_date" IS NOT NULL)))`
+- `notificationdelivery_update_gate_uniq`: `UNIQUE INDEX ("schedule_id", "region_revision", "target_date", "gate") WHERE NOT ("gate" = '')`
+- `notificationdelivery_update_mail_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_notificationdelivery_update_mail()`
 - `notificationdelivery_update_status_requires_issue_chk`: `CHECK ((("today_update_status" = '' OR "today_issue_id" IS NOT NULL) AND ("tomorrow_update_status" = '' OR "method_issue_id" IS NOT NULL)))`
 - column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("region_revision" >= 0)`
@@ -2080,6 +2092,20 @@ erDiagram
         varchar_32 kind
         bigint work_id
         timestamp_with_time_zone dispatched_at
+    }
+    metering_marketprice {
+        bigint id PK
+        varchar_16 series
+        timestamp_with_time_zone starts_at
+        smallint publication
+        numeric_12_6 price
+        timestamp_with_time_zone first_seen_at
+    }
+    metering_marketpricefeed {
+        bigint id PK
+        varchar_16 series
+        timestamp_with_time_zone available_at
+        timestamp_with_time_zone created_at
     }
     metering_metercollection {
         bigint id PK
@@ -2725,7 +2751,7 @@ erDiagram
 #### `metering_directoryrefresh`
 
 - `directoryrefresh_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
-- `directoryrefresh_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `directoryrefresh_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection', 'day_ahead_price'))`
 - `directoryrefresh_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
 - `directoryrefresh_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
 - `directoryrefresh_last_error_chk`: `CHECK ("last_error" IN ('', 'capacity_refused', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data', 'epias_response_changed'))`
@@ -2753,7 +2779,7 @@ erDiagram
 - `epiascollectionjob_connection_revision_chk`: `CHECK ("connection_revision" >= 1)`
 - `epiascollectionjob_due_idx`: `INDEX ("status", "available_at")`
 - `epiascollectionjob_id_connection_configuration_uniq`: `UNIQUE ("id", "connection_id", "configuration_id")`
-- `epiascollectionjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `epiascollectionjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection', 'day_ahead_price'))`
 - `epiascollectionjob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
 - `epiascollectionjob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
 - `epiascollectionjob_last_error_chk`: `CHECK ("last_error" IN ('', 'capacity_refused', 'retry_window_expired', 'attempts_exhausted', 'epias_provider_failure', 'epias_credentials_missing', 'epias_credentials_rejected', 'unpublished_data', 'partial_data', 'epias_response_changed'))`
@@ -2834,7 +2860,7 @@ erDiagram
 
 #### `metering_marketaccount`
 
-- `marketaccount_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `marketaccount_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection', 'day_ahead_price'))`
 - `marketaccount_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
 - `marketaccount_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
 - `marketaccount_paired_lease_chk`: `CHECK ((("lease_expires_at" IS NULL AND "lease_token" IS NULL) OR ("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL)))`
@@ -2846,6 +2872,18 @@ erDiagram
 - `marketdispatchcleanup_key_uniq`: `UNIQUE ("kind", "work_id", "dispatched_at")`
 - `marketdispatchcleanup_kind_chk`: `CHECK ("kind" IN ('collect_first_kgup', 'collect_official_publication', 'discover_first_kgup'))`
 - column check (name generated by PostgreSQL): `CHECK ("work_id" >= 0)`
+
+#### `metering_marketprice`
+
+- `marketprice_publication_chk`: `CHECK ("publication" >= 1)`
+- `marketprice_publication_uniq`: `UNIQUE ("series", "starts_at", "publication")`
+- `marketprice_series_chk`: `CHECK ("series" IN ('day_ahead'))`
+- column check (name generated by PostgreSQL): `CHECK ("publication" >= 0)`
+
+#### `metering_marketpricefeed`
+
+- `marketpricefeed_series_chk`: `CHECK ("series" IN ('day_ahead'))`
+- `marketpricefeed_series_uniq`: `UNIQUE ("series")`
 
 #### `metering_metercollection`
 
@@ -2898,7 +2936,7 @@ erDiagram
 #### `metering_meterreceipt`
 
 - `meterreceipt_call_chk`: `CHECK (("call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$' AND (("call_name" = '' AND "call_status" = '') OR (NOT ("call_status" = '') AND NOT ("call_name" = '')))))`
-- `meterreceipt_call_name_chk`: `CHECK ("call_name" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `meterreceipt_call_name_chk`: `CHECK ("call_name" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection', 'day_ahead_price'))`
 - `meterreceipt_candidate_chk`: `CHECK ((("candidate_content_sha256"::text ~ '^[0-9a-f]{64}$' AND "candidate_raw_items" IS NOT NULL AND "candidate_readings" IS NOT NULL AND "conflicting_edition_id" IS NOT NULL AND "outcome" IN ('quarantined_conflict', 'quarantined_destructive') AND NOT ("quarantine_reason" = '')) OR (NOT ("outcome" IN ('quarantined_conflict', 'quarantined_destructive')) AND "candidate_content_sha256" = '' AND "candidate_raw_items" IS NULL AND "candidate_readings" IS NULL AND "conflicting_edition_id" IS NULL AND "quarantine_reason" = '')))`
 - `meterreceipt_edition_chk`: `CHECK ((("edition_id" IS NOT NULL AND "outcome" = 'admitted') OR (NOT ("outcome" = 'admitted') AND "edition_id" IS NULL)))`
 - `meterreceipt_id_edition_uniq`: `UNIQUE ("id", "edition_id")`
@@ -2923,7 +2961,7 @@ erDiagram
 - `meterrequirement_active_req_chk`: `CHECK (("status" = 'running' OR "active_meter_request_id" IS NULL))`
 - `meterrequirement_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
 - `meterrequirement_key_chk`: `CHECK (NOT ("check_key" = ''))`
-- `meterrequirement_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `meterrequirement_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection', 'day_ahead_price'))`
 - `meterrequirement_last_error_chk`: `CHECK ("last_error" IN ('', 'ok_complete', 'ok_partial', 'ok_empty', 'page_received', 'signed_in', 'rate_limited', 'credentials_missing', 'credentials_rejected', 'retry_window_expired', 'timeout', 'network', 'slow_body', 'http_5xx', 'http_4xx', 'invalid_pagination', 'response_changed', 'identity_mismatch', 'response_too_large', 'unsafe_response'))`
 - `meterrequirement_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('running')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('running')))))`
 - `meterrequirement_one_open_uniq`: `UNIQUE INDEX ("period_id") WHERE "status" IN ('pending', 'running')`
@@ -3158,7 +3196,7 @@ erDiagram
 #### `metering_schedulediscoveryjob`
 
 - `schedulediscoveryjob_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'running')`
-- `schedulediscoveryjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection'))`
+- `schedulediscoveryjob_last_call_chk`: `CHECK ("last_call" IN ('', 'sign_in', 'plant_list', 'units_by_plant', 'units_by_org', 'organization_list', 'unit_check', 'plan', 'realtime_directory', 'settlement_directory', 'realtime_generation', 'settlement_injection', 'day_ahead_price'))`
 - `schedulediscoveryjob_last_call_pair_chk`: `CHECK ((("last_call" = '' AND "last_call_status" = '') OR (NOT ("last_call" = '') AND NOT ("last_call_status" = ''))))`
 - `schedulediscoveryjob_last_call_status_chk`: `CHECK ("last_call_status"::text ~ '^([1-9][0-9]{2}|timeout|network|too_large|slow_body)?$')`
 - `schedulediscoveryjob_last_error_chk`: `CHECK ("last_error" IN ('', 'unmatched', 'ambiguous', 'mapping_changed', 'provider_failure', 'credentials_unavailable', 'revoked'))`

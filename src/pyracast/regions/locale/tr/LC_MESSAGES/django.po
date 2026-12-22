@@ -215,6 +215,13 @@ msgid "A check is pending or was requested within the last hour."
 msgstr "Bekleyen veya son bir saat içinde istenen bir kontrol var."
 
 msgid ""
+"A day's final prices are missing. Collection retries by itself; check the "
+"market account and the worker."
+msgstr ""
+"Bir günün kesinleşmiş fiyatları eksik. Toplama kendiliğinden yeniden "
+"denenir; piyasa hesabını ve çalışanı kontrol edin."
+
+msgid ""
 "A forecast update after an outage or capacity change has waited past its "
 "target time. Check the dispatcher and worker."
 msgstr ""
@@ -2762,6 +2769,9 @@ msgstr "Kaçırılan tahmin e-postası gönderim saatleri"
 
 msgid "Missed schedule"
 msgstr "Planlanan zaman kaçırıldı"
+
+msgid "Missing day-ahead prices"
+msgstr "Eksik gün öncesi fiyatları"
 
 msgid "Missing forecasts"
 msgstr "Eksik tahminler"

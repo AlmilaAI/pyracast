@@ -32,6 +32,10 @@ PROVEN = {
     "Scientific libraries": "skipped",
     "Static checks": "skipped",
     "Browser scenarios": "skipped",
+    "Dependency audit": "skipped",
+    "Deployment checks": "skipped",
+    "Production images": "skipped",
+    "Web production build": "skipped",
     "Sonar quality gate": "skipped",
 }
 
@@ -230,6 +234,7 @@ def facts() -> dict[str, Any]:
             "CI result",
             "Dependency audit",
             "Deployment checks",
+            "Production images",
             "Python coverage",
             "Scientific libraries",
             "Sonar quality gate",
