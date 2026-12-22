@@ -118,10 +118,11 @@ def test_a_stray_time_on_a_short_hourly_day_is_refused_alone(hours: tuple[float,
     assert lengths(result)[date(2026, 5, 2)] == Counter({60: len(few) - 1})
 
 
-def test_a_short_day_that_repeats_a_finer_step_is_read_at_it() -> None:
-    few = day(MAY + DAY, 15, 10, 11)
+@pytest.mark.parametrize("readings", [3, 4])
+def test_a_short_day_that_repeats_a_finer_step_is_read_at_it(readings: int) -> None:
+    few = day(MAY + DAY, 15, 10, 11)[:readings]
     result = analyse(power_file([*day(MAY, 60), *few]), timestamp_edge="start")
-    assert (result.refused, lengths(result)[date(2026, 5, 2)]) == ([], Counter({15: 4}))
+    assert (result.refused, lengths(result)[date(2026, 5, 2)]) == ([], Counter({15: readings}))
 
 
 @pytest.mark.parametrize(
