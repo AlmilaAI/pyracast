@@ -21,6 +21,7 @@ from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
 from pyracast.plants.production_import_reader import (
     HEADERS,
     QUALITIES,
+    SOURCES,
     FileRefused,
     Record,
     RowRefusedError,
@@ -223,6 +224,7 @@ def _quality(record: Record, keys: list[str]) -> tuple[str, str]:
             raise RowRefusedError("mixed_status")
     if "source" in keys:
         source = unguarded(record.text(keys.index("source"))).strip()
+        source = SOURCES.get(source.lower(), source)
     if not quality or not source or len(source) > 200:
         raise RowRefusedError("invalid_status_or_source")
     return quality, source

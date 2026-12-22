@@ -46,7 +46,14 @@ for (const role of ["admin", "viewer"] as const) {
                               provisional: false,
                               aggregated: false,
                           }
-                        : null,
+                        : {
+                              energy_mwh: 0.5,
+                              quality: "valid",
+                              source: "epias",
+                              source_kind: "settlement_injection",
+                              provisional: false,
+                              aggregated: false,
+                          },
                 };
             });
             await route.fulfill({
@@ -110,7 +117,7 @@ for (const role of ["admin", "viewer"] as const) {
             name: "Actual production values",
         });
         const fullDay = page.getByRole("checkbox", { name: "Show full day" });
-        await expect(fullDay).toHaveCount(0);
+        await expect(fullDay).not.toBeChecked();
         const labels = [
             "02:00 (UTC+2)–02:00 (UTC+1)",
             "02:00 (UTC+1)–03:00 (UTC+1)",
@@ -134,7 +141,6 @@ for (const role of ["admin", "viewer"] as const) {
                 await expect(editor).toHaveCount(0);
                 await expect.poll(() => writes.length).toBe(index + 1);
             }
-            await expect(fullDay).not.toBeChecked();
             await fullDay.check();
         } else {
             await expect(
@@ -158,8 +164,8 @@ for (const role of ["admin", "viewer"] as const) {
             ).toBeVisible();
         if (role === "admin") {
             const values = table.locator(".production-value");
-            await expect(values.nth(0)).toHaveText(/^0\.000\s/);
-            await expect(values.nth(1)).toHaveText(/^1\.250\s/);
+            await expect(values.nth(0)).toHaveText("0.000");
+            await expect(values.nth(1)).toHaveText("1.250");
             expect(writes).toEqual([
                 "2026-10-25T00:00:00Z",
                 "2026-10-25T01:00:00Z",

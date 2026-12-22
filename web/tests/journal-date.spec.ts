@@ -49,6 +49,14 @@ for (const role of ["admin", "viewer"] as const) {
                     {
                         starts_at: `${date}T${hour}:00:00Z`,
                         ends_at: `${date}T${String(Number(hour) + 1).padStart(2, "0")}:00:00Z`,
+                        effective: {
+                            energy_mwh: 0.5,
+                            quality: "valid",
+                            source: "epias",
+                            source_kind: "settlement_injection",
+                            provisional: false,
+                            aggregated: false,
+                        },
                     },
                 ]),
             });

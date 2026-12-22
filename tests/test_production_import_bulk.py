@@ -290,6 +290,30 @@ def test_bilingual_exports_keep_status_and_never_replace_equal_values(
     assert ProductionObservation.objects.count() == 4
 
 
+@pytest.mark.parametrize("lang", ["en", "tr"])
+def test_a_downloaded_file_brings_back_the_stored_sources(
+    monkeypatch: pytest.MonkeyPatch, lang: str
+) -> None:
+    screen = Screen(monkeypatch)
+    messages = json.loads(Path(f"web/messages/{lang}/core.json").read_text())["ExportFile"]
+    columns, words = messages["columns"], messages["words"]
+    names = ("start", "end", "actual_mwh", "status", "source")
+    lines = [";".join(columns[name] for name in names)]
+    for index, source in enumerate((words["uploaded"], words["manual"], "SCADA")):
+        start = STAMP + timedelta(hours=index)
+        end = start + timedelta(hours=1)
+        lines.append(f"{start.isoformat()};{end.isoformat()};{10 + index},25;Normal;{source}")
+    screen.upload("\n".join(lines).encode())
+    screen.deliver()
+    assert screen.finish().progress["written"] == 3
+    stored = ProductionObservation.objects.order_by("starts_at")
+    assert [(float(row.energy_mwh), row.source) for row in stored] == [
+        (10.25, "meter"),
+        (11.25, "operator"),
+        (12.25, "SCADA"),
+    ]
+
+
 def test_conflicts_and_formulas_are_downloadable_but_never_written(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -194,6 +194,7 @@ function ImportStatus({
         case "refused": {
             const code = review.refusal_code;
             switch (code) {
+                case "no_times":
                 case "no_sensor_readings":
                 case "no_valid_rows":
                 case "no_unit_fits":
@@ -351,6 +352,7 @@ function ReviewImport({
             </dl>
             <FoundSensors sensors={sensors} />
             {job.sensors_only && <div>{t("sensors.saved")}</div>}
+            {!!review.samples?.length && <h4>{t("samples")}</h4>}
             {review.samples?.map((sample) => (
                 <div key={sample.start} className="import-sample">
                     <span>
@@ -620,6 +622,7 @@ export function ProductionImport({
     footerAction,
     primaryUpload = false,
     historyLoading = false,
+    editing,
 }: {
     scope: PlantScope;
     current: boolean;
@@ -629,6 +632,7 @@ export function ProductionImport({
     footerAction?: ReactNode;
     primaryUpload?: boolean;
     historyLoading?: boolean;
+    editing: boolean;
 }) {
     const plant = useExportPlant();
     const t = useTranslations("ProductionImport");
@@ -643,6 +647,8 @@ export function ProductionImport({
     const { active, latest } = reading.data ?? {};
     const job = active ?? (String(latest?.id) === hidden ? null : latest);
     const reviewing = job?.status === "review";
+    // A value being typed stays in view, and so does the day for a reader who cannot answer the review.
+    const dayShown = !reviewing || editing || !write;
     const previous = useRef<number | null>(null);
     const changed = useEffectEvent(onChanged);
     const reload = useEffectEvent(() => reading.retry());
@@ -878,9 +884,7 @@ export function ProductionImport({
                     </div>
                 )
             )}
-            {(reviewing || running) && (
-                <div className="notice">{t("editWarning")}</div>
-            )}
+            {running && <div className="notice">{t("editWarning")}</div>}
             {showUpload && (
                 <>
                     <button
@@ -914,9 +918,9 @@ export function ProductionImport({
     return (
         <>
             {topActive && importBlock}
-            {summary}
+            {dayShown && summary}
             {!topActive && primaryUpload && importBlock}
-            {children}
+            {dayShown && children}
             {(footerAction || inFooter) && (
                 <div className="production-footer">
                     {footerAction}

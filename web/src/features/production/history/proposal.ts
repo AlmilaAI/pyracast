@@ -55,7 +55,6 @@ export type FieldRefusals = { reason?: string; general: string[] };
 
 export type ProposalSend =
     | { status: "idle" }
-    | { status: "reason_missing" }
     | { status: "sending" }
     | {
           status: "failed";

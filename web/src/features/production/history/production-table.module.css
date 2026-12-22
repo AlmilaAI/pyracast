@@ -1,3 +1,46 @@
+.table tr {
+    position: relative;
+}
+.table :is(th, td):last-child:not(.editorCell) {
+    text-align: right;
+}
+.rowButton {
+    min-height: 44px;
+    margin-block: calc(-1 * var(--space-3));
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.rowButton:disabled {
+    color: var(--muted);
+    cursor: default;
+}
+.rowButton::after {
+    position: absolute;
+    inset: 0;
+    content: "";
+}
+.rowButton:focus-visible {
+    outline: 0;
+}
+.rowButton:focus-visible::after {
+    outline: 2px solid var(--teal-753);
+    outline-offset: -2px;
+}
+.table :global(.pending-approval) {
+    position: relative;
+    z-index: 1;
+}
+.value {
+    display: flex;
+    flex-flow: row-reverse wrap;
+    align-items: baseline;
+    gap: 0 var(--space-1-5);
+}
 .hourRow {
     background: var(--neutral-33);
 }
@@ -35,6 +78,7 @@
 .hourTags {
     display: flex;
     flex-wrap: wrap;
+    justify-content: end;
     gap: var(--space-1);
     margin-top: var(--space-1);
 }
