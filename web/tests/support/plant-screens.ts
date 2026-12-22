@@ -898,6 +898,11 @@ export async function serveOutageProposals(
                             (payload) =>
                                 payload.incident_id === activeOutage.id,
                         ),
+                        pending_return_request_id: proposals.pendingFor(
+                            (payload) =>
+                                payload.incident_id === activeOutage.id &&
+                                payload.action === "resolve",
+                        ),
                     },
                 ],
                 !direct(),

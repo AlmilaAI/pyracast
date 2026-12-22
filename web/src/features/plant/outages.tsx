@@ -378,7 +378,8 @@ export function Outages({
                 pendingLink={placement.card.link}
                 showResolveAction={placement.card.showResolveAction}
                 onLossSlot={
-                    active && isCheckedLoss(outage.effect)
+                    isCheckedLoss(outage.effect) &&
+                    (active || lossActivity.editingId === outage.id)
                         ? registerLossSlot
                         : undefined
                 }

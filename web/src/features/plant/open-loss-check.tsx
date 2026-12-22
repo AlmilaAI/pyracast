@@ -322,6 +322,20 @@ function answerGoverns(rows: OutageRow[], receipt: AnswerReceipt): boolean {
 
 const idle = { kind: "idle" } as const;
 
+// The hour being entered outweighs an end the readings gave meanwhile, so its form stays; the list of open losses
+// no longer names such a stop, and saving still refuses one that a person ended.
+function mayBeEndedFromProduction(
+    entered: OutageRow,
+    current: OutageRow | undefined,
+): boolean {
+    return (
+        entered.effect === "plant_stopped" &&
+        (!current ||
+            (current.ended_from_production &&
+                current.revision === entered.revision + 1))
+    );
+}
+
 function useReturnReceipt(
     outcome: ReturnOutcome | null,
     setOutcome: LossProps["onReturnOutcome"],
@@ -500,15 +514,17 @@ export function OpenLossCheck({
         const current = resource.data?.results.find(
             (row) => row.id === editing.row.id,
         );
-        if (
-            resource.denied ||
+        const closed =
             !current ||
             current.status !== "active" ||
             !isCheckedLoss(current.effect) ||
             !returnOpen(current, timezone, today) ||
-            current.revision !== editing.row.revision ||
+            current.revision !== editing.row.revision;
+        if (
+            resource.denied ||
+            (closed && !mayBeEndedFromProduction(editing.row, current)) ||
             direct !== editing.direct ||
-            (propose && (limit || hasPendingChange(current)))
+            (propose && (limit || (current && hasPendingChange(current))))
         ) {
             setActivity({
                 kind: "idle",
@@ -839,7 +855,7 @@ export function OpenLossCheck({
                         {...{
                             scope,
                             timezone,
-                            row,
+                            row: editing.row,
                             direct,
                             first,
                             today,
