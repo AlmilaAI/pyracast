@@ -137,6 +137,15 @@ export function formatPanelPower(
     return `${number}${UNIT_SPACE}${units.dc_power}`;
 }
 
+/** Panel power for a list of plants, where the size and not the plant's own unit picks kWp or MWp. */
+export function formatPlantSize(locale: string, megawatts: number): string {
+    const [value, unit] =
+        megawatts < 1
+            ? [scaleDecimal(megawatts, 1000), "kWp"]
+            : [megawatts, "MWp"];
+    return `${numberText(locale, value, { maximumFractionDigits: 2 })}${UNIT_SPACE}${unit}`;
+}
+
 export function formatArrayPower(
     locale: string,
     value: unknown,

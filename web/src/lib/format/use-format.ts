@@ -10,6 +10,7 @@ import {
     formatHourlyQuantity,
     formatPanelPower,
     formatPercent,
+    formatPlantSize,
     formatRecorded,
     formatRecordedQuantity,
     formatRecordedQuantityScaled,
@@ -66,6 +67,8 @@ export function useFormat() {
                 value: number,
                 units: SummaryPolicy & { dc_power: string },
             ) => formatPanelPower(locale, value, units),
+            plantSize: (megawatts: number) =>
+                formatPlantSize(locale, megawatts),
             arrayPower: (
                 value: unknown,
                 units: HourlyPolicy & { dc_power: string },
