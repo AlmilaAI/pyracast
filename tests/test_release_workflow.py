@@ -744,7 +744,7 @@ def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence
     assert web["env"] == {"NEXT_TELEMETRY_DISABLED": "1"}
     assert [item["run"] for item in (install, chromium, tests)] == [
         "npm ci --ignore-scripts",
-        "npx --no-install playwright install --with-deps chromium",
+        "bash ../.github/scripts/install_chromium.sh",
         "npm run test:coverage -- --shard=${{ matrix.part }}/${{ strategy.job-total }}",
     ]
     assert all("matrix.part" not in item.get("if", "") for item in (install, chromium, tests))
@@ -849,6 +849,68 @@ BROWSER_DEPENDENCIES = {
 }
 
 
+DEPENDENCIES = "install-deps chromium"
+BROWSER = "install chromium"
+
+
+@pytest.mark.parametrize(
+    ("statuses", "attempts", "expected_status"),
+    [
+        ([0, 0], [f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 0),
+        ([124, 0, 0], [f"90 {DEPENDENCIES}", f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 0),
+        (
+            [137, 124, 0, 124, 0],
+            [
+                *(f"{limit} {DEPENDENCIES}" for limit in (90, 90, 0)),
+                *(f"{limit} {BROWSER}" for limit in (90, 90)),
+            ],
+            0,
+        ),
+        ([100], [f"90 {DEPENDENCIES}"], 100),
+        ([0, 1], [f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 1),
+    ],
+    ids=["first attempt", "one stall", "stalls of both", "failed packages", "failed browser"],
+)
+def test_a_stalled_chromium_installation_is_repeated_and_a_failed_one_is_not(
+    tmp_path: Path, statuses: list[int], attempts: list[str], expected_status: int
+) -> None:
+    fakes = tmp_path / "bin"
+    fakes.mkdir()
+    log = tmp_path / "calls.log"
+    answers = tmp_path / "statuses"
+    answers.write_text("".join(f"{status}\n" for status in statuses), encoding="utf-8")
+    _write_fake_tool(fakes, "sudo", 'exec "$@"')
+    _write_fake_tool(fakes, "node", "exit 1")
+    _write_fake_tool(fakes, "dpkg", 'echo "dpkg $*" >> "$LOG_FILE"')
+    _write_fake_tool(
+        fakes,
+        "timeout",
+        "[[ $3 == */node && $4 == node_modules/.bin/playwright ]]\n"
+        'echo "$2 ${*:5}" >> "$LOG_FILE"\n'
+        'status=$(head -n 1 "$STATUSES")\n'
+        'sed -i 1d "$STATUSES"\n'
+        'exit "$status"',
+    )
+    bash = shutil.which("bash")
+    assert bash is not None
+
+    outcome = run_command(
+        [bash, str(ROOT / ".github" / "scripts" / "install_chromium.sh")],
+        tmp_path,
+        {
+            "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+            "LOG_FILE": str(log),
+            "STATUSES": str(answers),
+        },
+        capture=True,
+    )
+
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert outcome.returncode == expected_status
+    assert [line for line in lines if not line.startswith("dpkg")] == attempts
+    assert lines.count("dpkg --configure -a") == sum(status in (124, 137) for status in statuses)
+
+
 def test_browser_scenarios_run_as_a_standalone_suite_with_their_own_traces() -> None:
     jobs = ci_jobs()
     assert "browser_scenarios" in jobs
@@ -863,7 +925,7 @@ def test_browser_scenarios_run_as_a_standalone_suite_with_their_own_traces() -> 
         "database": DATABASE_START,
         "catalogs": "uv run --locked --no-sync --no-build python scripts/translations.py",
         "web_dependencies": "npm ci --ignore-scripts",
-        "chromium": "npx --no-install playwright install --with-deps chromium",
+        "chromium": "bash ../.github/scripts/install_chromium.sh",
         "build": "npm run build",
         "scenarios": (
             "uv run --locked --no-sync --no-build python -m pytest -p scripts.pytest_shard "
@@ -1371,7 +1433,7 @@ def test_deployment_steps_run_after_their_own_prerequisites() -> None:
     assert_step_dependencies(deployment, DEPLOYMENT_DEPENDENCIES)
     steps = {
         "actionlint": "-c 'actionlint -color'",
-        "shellcheck": "-c 'shellcheck deploy/*.sh'",
+        "shellcheck": "-c 'shellcheck deploy/*.sh .github/scripts/*.sh'",
         "release_recovery": "/source/test-release.sh",
         "boot": "/source/test-boot.sh",
         "systemd": "systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer",
