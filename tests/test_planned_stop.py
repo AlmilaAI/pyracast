@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from uuid import uuid4
@@ -10,16 +11,19 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import ForbiddenError
+from pyracast.forecasts.faults import DamagedStoredDataError
+from pyracast.incidents.evidence import incident_evidence
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import create_incidents, finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.as_issued_reads import span_truth
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.issue_choice import chosen_days
-from pyracast.plants.measurements import select_measurements
+from pyracast.plants.measurements import MeterHoursBySource, select_measurements
 from pyracast.plants.models import MethodIssue, ProductionObservation
 from pyracast.regions.models import Region
 from tests.support.change_request_boundaries import incident_values, make_request_case
@@ -141,8 +145,9 @@ def test_overlapping_intervals_record_nothing(series_reads: SeriesReads) -> None
         (24, 26.25, {}, "ends_at"),
         (15 * 24 - 1, 15 * 24 + 1, {}, "ends_at"),
         (24, 26, {"effect": "unknown", "title": "Loss"}, "starts_at"),
+        (1, 26, {"effect": "unknown", "title": "Loss"}, "ends_at"),
     ],
-    ids=["no end", "half hour", "quarter hour", "fifteenth day", "not a stop"],
+    ids=["no end", "half hour", "quarter hour", "fifteenth day", "not a stop", "running loss"],
 )
 def test_a_plan_outside_its_limits_is_refused_at_its_field(
     series_reads: SeriesReads,
@@ -239,6 +244,12 @@ def test_ending_a_running_plan_early_makes_it_an_observation(
     start = NOW + HOUR
     [row] = plan(read, (start, start + 4 * HOUR))
     at(start + 2 * HOUR)
+    later = send(
+        read,
+        {"expected_revision": 1, "ends_at": (start + 3 * HOUR).isoformat()},
+        f"outages/{row.pk}/resolve",
+    )
+    assert (later.status_code, later.json()["code"]) == (400, "incident_ends_in_future")
     ended = send(
         read,
         {"expected_revision": 1, "ends_at": (start + HOUR).isoformat()},
@@ -335,6 +346,39 @@ def test_only_planned_hours_in_which_the_plant_stood_still_leave_the_error(
     measured = select_measurements(configuration, start, start + 24 * HOUR, NOW)[0]
     usable = {int((row.starts_at - start) / HOUR) for row in measured if row.quality == "valid"}
     assert set(range(24)) - usable == {10, 11}
+
+
+def test_every_past_view_and_the_accuracy_reports_agree_on_the_hours_that_stood_still(
+    series_reads: SeriesReads, at: Clock
+) -> None:
+    read = series_reads
+    start = stop_yesterday(read, at)
+    read.meter(-1, by_hour={10: 0, 11: 0.5}, energy_mwh=20)
+    read.issue(-1, issued_at=start - 5 * HOUR, power_mw=40)
+    read.issue(1, power_mw=40)
+    still = {start + 10 * HOUR, start + 11 * HOUR}
+
+    page = read.forecast(-1)
+    pairs = zip(
+        page["result"]["intervals"], page["outage_scenario"]["result"]["intervals"], strict=True
+    )
+    assert {
+        datetime.fromisoformat(normal["start"])
+        for normal, stopped in pairs
+        if normal["energy_mwh"] != stopped["energy_mwh"]
+    } == still
+    days = {day["date"]: day for day in read.read("days")["forecast"]}
+    rows = days[local_day(-1).isoformat()]["rows"]
+    assert {
+        datetime.fromisoformat(row["start"]) for row in rows if row["affected_mwh"] != row["mwh"]
+    } == still
+    assert days[local_day(1).isoformat()]["affected"] is None
+    metered = {start + hour * HOUR: 20.0 for hour in range(24)} | dict.fromkeys(still, 0.5)
+    truth = replace(
+        span_truth(read.plant, local_day(-1), local_day(-1), NOW),
+        meters=MeterHoursBySource(settlement=metered, provisional={}),
+    )
+    assert truth.outage_hours(start + hour * HOUR for hour in range(24)) == still
 
 
 def test_a_plan_that_did_not_happen_leaves_the_best_forecast_to_all_hours(
@@ -481,3 +525,12 @@ def test_a_plan_entered_a_minute_before_the_market_closes_is_shown_but_not_maile
     plant = morning.facts.plant_id
     assert overlay_records(plant, start, end, closing)
     assert not overlay_records(plant, start, end, closing - 2 * MINUTE)
+
+
+def test_a_stored_plan_flag_that_is_not_a_boolean_is_refused(series_reads: SeriesReads) -> None:
+    start = day_start(series_reads, 1)
+    [row] = plan(series_reads, (start, start + HOUR))
+    revision = row.revisions.get()
+    revision.snapshot["planned"] = "yes"
+    with pytest.raises(DamagedStoredDataError):
+        incident_evidence(revision)
