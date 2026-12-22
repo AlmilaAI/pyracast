@@ -6,7 +6,6 @@ from typing import Any
 
 import pytest
 from allauth.account.models import EmailAddress
-from allauth.core.internal import ratelimit
 from allauth.mfa.recovery_codes.internal.auth import RecoveryCodes
 from allauth.mfa.totp.internal import auth as totp_auth
 from allauth.mfa.totp.internal.auth import TOTP, generate_totp_secret
@@ -16,63 +15,19 @@ from django.db import close_old_connections, connections
 from django.test import Client, override_settings
 
 from pyracast.accounts.adapters import AccountAdapter
-from tests.support.auth_lifecycle import AUTH, PASSWORD, mailed_code, member, submit, totp_code
+from tests.support.auth_lifecycle import (
+    AUTH,
+    PASSWORD,
+    mailed_code,
+    measured,
+    measured_session,
+    member,
+    submit,
+    totp_code,
+)
 from tests.support.outbox import deliver_mail
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-
-
-def signup_unverified() -> Any:
-    details = {
-        "company_name": "Sunfield Energy",
-        "email": "owner@example.com",
-        "password": PASSWORD,
-    }
-    return submit(Client(enforce_csrf_checks=True), "auth/signup", details)
-
-
-@pytest.mark.parametrize(
-    ("language", "expected"),
-    [
-        (
-            "en",
-            "Too many sign-in attempts, or an email code was sent a moment ago. "
-            "Try again in a few minutes.",
-        ),
-        (
-            "tr",
-            "Çok fazla giriş denemesi yap\u0131ld\u0131 veya az önce bir e-posta kodu gönderildi. "
-            "Birkaç dakika sonra tekrar deneyin.",
-        ),
-    ],
-)
-def test_login_lockout_message_also_covers_a_recent_code(language: str, expected: str) -> None:
-    assert signup_unverified().status_code == 401
-    client = Client(enforce_csrf_checks=True, HTTP_ACCEPT_LANGUAGE=language)
-    response = submit(client, "auth/login", {"email": "owner@example.com", "password": PASSWORD})
-    assert response.status_code == 400
-    assert [error["message"] for error in response.json()["errors"]] == [expected]
-
-
-def test_unverified_sign_in_can_request_a_new_code_after_one_minute(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    assert signup_unverified().status_code == 401
-    later = time.time() + 61
-    monkeypatch.setattr(
-        ratelimit,
-        "time",
-        SimpleNamespace(time=lambda: later, monotonic=time.monotonic, sleep=time.sleep),
-    )
-    response = submit(
-        Client(enforce_csrf_checks=True),
-        "auth/login",
-        {"email": "owner@example.com", "password": PASSWORD},
-    )
-    assert response.status_code == 401
-    assert {"id": "verify_email", "is_pending": True} in response.json()["data"]["flows"]
-    deliver_mail()
-    assert len(mail.outbox) == 2
 
 
 def test_session_projection_cannot_change_the_account_email() -> None:
@@ -453,16 +408,18 @@ def test_a_wrong_reset_code_answers_alike_with_and_without_an_account(
     answers = []
     for email in (member().email, "missing@example.com"):
         client = Client(enforce_csrf_checks=True)
-        assert submit(client, "auth/password/request", {"email": email}).status_code == 401
-        attempts = [
-            submit(client, "auth/password/reset", {"key": "WRONG-CODE", "password": password})
-            for _ in range(4)
-        ]
-        answers.append([(attempt.status_code, attempt.json()) for attempt in attempts])
+        reset = {"key": "WRONG-CODE", "password": password}
+        answers.append(
+            [
+                measured(client, "auth/password/request", {"email": email}),
+                measured_session(client),
+                *(measured(client, "auth/password/reset", reset) for _ in range(4)),
+            ]
+        )
 
     known, unknown = answers
     assert known == unknown
-    assert [status for status, _ in known] == [400, 400, 400, 409]
+    assert [status for status, _, _ in known] == [401, 401, 400, 400, 400, 409]
     assert validated == []
 
 

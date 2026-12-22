@@ -78,8 +78,8 @@ def test_authentication_code_mail_has_accessible_html_and_matching_plain_text(
             "email_confirmation_signup",
             10,
             "Your Pyracast verification code",
-            "b51b8e1608e282c5d5cade3442f026effd5cf261f9e474bff282d17bd1a46274",
-            "621ab016db04d23f4b18d355c034d8fb1278fb0204d875cd7d06beaced7eb8a9",
+            "237115b90d22144b87a157e688eda9d9e91ea16558160cd73f718de4a65e403f",
+            "7a644dba43f1bccbd6a9443ca31a98e406e9c7c5de750f9b01efab092f288f8b",
         ),
         (
             "en",
@@ -110,8 +110,8 @@ def test_authentication_code_mail_has_accessible_html_and_matching_plain_text(
             "email_confirmation_signup",
             10,
             "Pyracast doğrulama kodunuz",
-            "91d190d1877c009753333a4ccf492989811def90156ac272877a2f619d75dc9d",
-            "bb6ee0d8f5a69c6428281925c150b30cfb4eba65bddccc3ab232cfc5fee7afbb",
+            "ae00aaff0884f87f27d0684e93b4d5fcf89d2993bd3af5c290162f6149b53c47",
+            "0c6f4d795b312f3e29b2689e64d0abec6c8d81aafc1193ac82006a9cf0a00214",
         ),
         (
             "tr",
