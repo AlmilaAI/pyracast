@@ -19,11 +19,14 @@ from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.incidents.capacity_in_service import (
+    WHOLE_HOUR,
     DetectionInputs,
-    PartialOutage,
     check_partial_outages,
+    check_whole_days,
+    is_whole_plant_hour,
     merged_spans,
 )
+from pyracast.incidents.capacity_timeline import PartialOutage
 from pyracast.incidents.detection_debt import outage_records_changed, wake_unverified_scan
 from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
@@ -128,11 +131,13 @@ def _check_partial(plant: Plant, row: PlantIncident) -> None:
     """Under the plant lock every capacity save and outage write meets the same records."""
     if row.effect not in PARTIAL_EFFECTS:
         return
+    written, zone = partial_outage(row), plant.region.timezone
+    check_whole_days(written, zone)
     check_partial_outages(
         capacity_rows(current_capacity(plant.pk)),
-        partial_outage(row),
+        written,
         live_partial_outages(plant.pk, excluding=row.pk),
-        plant.region.timezone,
+        zone,
         units=plant_display_units(plant),
     )
 
@@ -245,9 +250,8 @@ def _validate_period(values: Mapping[str, Any], now: datetime, zone: ZoneInfo) -
 
 
 def _validate_planned_time(field: str, moment: datetime, now: datetime, zone: ZoneInfo) -> None:
-    local = moment.astimezone(zone)
-    if (local.minute, local.second, local.microsecond) != (0, 0, 0):
-        raise DomainError(ErrorCode.INVALID_REQUEST, _("Choose a whole hour."), field=field)
+    if not is_whole_plant_hour(moment, zone.key):
+        raise DomainError(ErrorCode.INVALID_REQUEST, WHOLE_HOUR, field=field)
     last_day = now.astimezone(zone).date() + timedelta(days=PLANNING_DAYS)
     if moment > local_day_bounds(last_day, zone.key)[1]:
         raise DomainError(

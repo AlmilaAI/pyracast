@@ -7,10 +7,10 @@ from datetime import date, datetime, timedelta
 import pytest
 
 from pyracast.incidents.capacity_in_service import (
-    PartialOutage,
     capacity_in_service,
     dated_facts_in_service,
 )
+from pyracast.incidents.capacity_timeline import PartialOutage
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.plants.capacity import Row, covering

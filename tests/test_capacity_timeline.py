@@ -1,0 +1,178 @@
+from collections.abc import Sequence
+from datetime import date, datetime, timedelta
+
+import pytest
+
+from pyracast.errors import DomainError
+from pyracast.incidents.capacity_in_service import (
+    capacity_in_service,
+    check_capacity_change,
+    check_partial_outages,
+    check_whole_days,
+)
+from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
+from pyracast.irradiance import local_day_bounds
+from pyracast.plants.capacity import Row
+
+ZONE = "Europe/Istanbul"
+FIRST = date(2026, 3, 8)
+MONDAY = date(2026, 12, 7)
+DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
+SITE = Row(1, FIRST, 100, 120, 10)
+
+
+def at(hour: float, day: date = MONDAY, zone: str = ZONE) -> datetime:
+    return local_day_bounds(day, zone)[0] + hour * HOUR
+
+
+def stations(start: datetime, back: datetime | None, *numbers: int) -> PartialOutage:
+    return PartialOutage(start, back, frozenset(numbers), None)
+
+
+def panels(start: datetime, back: datetime | None, mwp: float) -> PartialOutage:
+    return PartialOutage(start, back, frozenset(), mwp)
+
+
+def by_hour(losses: Sequence[PartialOutage], hours: Sequence[float]) -> list[float]:
+    timeline = capacity_timeline((SITE,), losses, ZONE)
+    return [timeline.at(at(hour)).capacity.dc_mw for hour in hours]
+
+
+def test_a_station_back_at_three_leaves_the_morning_loss_in_place() -> None:
+    out = stations(at(0), at(15), 3, 7)
+    assert by_hour([out], [-1, 0, 14, 15, 23]) == [120, 96, 96, 120, 120]
+
+
+def test_overlapping_losses_combine_in_each_hour() -> None:
+    losses = [
+        stations(at(8), at(14), 3, 7),
+        stations(at(10), at(16), 7, 9),
+        panels(at(12), at(13), 80),
+    ]
+    assert by_hour(losses, [7, 8, 10, 12, 13, 14, 16]) == [120, 96, 84, 80, 84, 96, 120]
+
+
+def test_changes_at_one_moment_make_one_period() -> None:
+    larger = Row(2, MONDAY, 100, 150, 10)
+    timeline = capacity_timeline(
+        (SITE, larger), [stations(at(-24), at(0), 1), stations(at(0), None, 2)], ZONE
+    )
+    assert [(period.starts_at, period.capacity.dc_mw) for period in timeline.periods] == [
+        (at(0, FIRST), 120),
+        (at(-24), 108),
+        (at(0), 135),
+    ]
+
+
+def test_a_repeated_clock_hour_is_two_hours_of_the_timeline() -> None:
+    berlin, night = "Europe/Berlin", date(2026, 10, 25)
+    second_two_oclock = at(3, night, berlin)
+    timeline = capacity_timeline((SITE,), [stations(second_two_oclock, None, 1)], berlin)
+    assert timeline.at(second_two_oclock - HOUR).capacity.dc_mw == 120
+    assert timeline.at(second_two_oclock).capacity.dc_mw == 108
+
+
+def test_whole_plant_outages_mark_their_hours_and_keep_the_panels() -> None:
+    timeline = capacity_timeline(
+        (SITE,), [stations(at(0), None, 1)], ZONE, [(at(9.5), at(11)), (at(20), None)]
+    )
+    periods = [timeline.at(at(hour)) for hour in (9, 9.5, 11, 20, 90)]
+    assert [period.whole_plant_out for period in periods] == [False, True, False, True, True]
+    assert {period.capacity.dc_mw for period in periods} == {108}
+
+
+def test_the_timeline_starts_with_the_capacity_list() -> None:
+    timeline = capacity_timeline((SITE,), [panels(at(-24, FIRST), None, 90)], ZONE)
+    assert timeline.at(at(0, FIRST)).capacity.dc_mw == 90
+    with pytest.raises(ValueError, match="capacity list starts after"):
+        timeline.at(at(-1, FIRST))
+
+
+def test_readers_of_whole_days_leave_out_a_loss_of_some_hours() -> None:
+    facts = capacity_in_service(
+        (SITE,), [stations(at(10), at(15), 3), stations(at(10), at(63), 7)], ZONE
+    )
+    assert [(fact.first_day, fact.dc_mw) for fact in facts] == [
+        (FIRST, 120),
+        (MONDAY + DAY, 108),
+        (MONDAY + 2 * DAY, 120),
+    ]
+
+
+def test_an_inferred_return_belongs_only_to_the_systems_own_record() -> None:
+    inferred = PartialOutage(
+        at(0), None, frozenset({3}), None, recorded_by_system=True, inferred_return_at=at(15)
+    )
+    assert by_hour([inferred], [14, 15]) == [108, 120]
+    with pytest.raises(ValueError, match="system's own record"):
+        PartialOutage(at(0), None, frozenset({3}), None, inferred_return_at=at(15))
+
+
+RECOUNTED = (SITE, Row(2, MONDAY, 100, 120, 9))
+
+
+@pytest.mark.parametrize(
+    ("rows", "written", "others", "field", "message"),
+    [
+        pytest.param(
+            (SITE,), stations(at(13 + 1 / 3), None, 3), (), "starts_at", "whole hour", id="start"
+        ),
+        pytest.param(
+            (SITE,), panels(at(9), at(15.25), 90), (), "ends_at", "whole hour", id="return"
+        ),
+        pytest.param(
+            (SITE,),
+            stations(at(9), at(10), 1, 2, 3, 4, 5),
+            (stations(at(0), at(12), 6, 7, 8, 9, 10),),
+            "stations_out",
+            "Every station would be out on 7 December 2026",
+            id="every-station-out-for-one-hour",
+        ),
+        pytest.param(
+            RECOUNTED,
+            stations(at(-24), at(1), 3),
+            (),
+            "ends_at",
+            "changes on 7 December 2026",
+            id="count-changes-on-the-return-day",
+        ),
+    ],
+)
+def test_a_loss_of_some_hours_is_refused_by_name(
+    rows: tuple[Row, ...],
+    written: PartialOutage,
+    others: tuple[PartialOutage, ...],
+    field: str,
+    message: str,
+) -> None:
+    with pytest.raises(DomainError) as refused:
+        check_partial_outages(rows, written, others, ZONE)
+    assert refused.value.field == field
+    assert message in str(refused.value)
+
+
+def test_losses_that_leave_a_station_in_every_hour_are_accepted() -> None:
+    morning = stations(at(6), at(12), 1, 2, 3, 4, 5)
+    afternoon = stations(at(12), at(18), 6, 7, 8, 9, 10)
+    check_partial_outages((SITE,), afternoon, (morning,), ZONE)
+    check_partial_outages(RECOUNTED, stations(at(-24), at(0), 3), (), ZONE)
+
+
+def test_a_capacity_change_meets_a_loss_in_its_last_hours() -> None:
+    returning = stations(at(-24), at(1), 3)
+    with pytest.raises(DomainError) as refused:
+        check_capacity_change((SITE,), RECOUNTED, (returning,), ZONE)
+    assert refused.value.field == "inverter_station_count"
+    check_capacity_change((SITE,), RECOUNTED, (stations(at(-24), at(0), 3),), ZONE)
+
+
+@pytest.mark.parametrize(
+    ("written", "field"),
+    [(stations(at(9), None, 3), "starts_at"), (panels(at(0), at(15), 90), "ends_at")],
+)
+def test_records_of_single_hours_stay_closed(written: PartialOutage, field: str) -> None:
+    with pytest.raises(DomainError) as refused:
+        check_whole_days(written, ZONE)
+    assert refused.value.field == field
+    assert "Choose whole days" in str(refused.value)
