@@ -1,5 +1,5 @@
 from abc import abstractmethod
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from math import fsum
 from typing import Protocol
@@ -117,6 +117,18 @@ def tile_exact[T: Interval](rows: Iterable[T], start: datetime, end: datetime) -
             return None
         cursor = row.ends_at
     return ordered if cursor == end else None
+
+
+def runs[T](rows: Iterable[T], continues: Callable[[T, T], bool]) -> Iterator[list[T]]:
+    """Split ordered rows where a row does not continue the one before it."""
+    run: list[T] = []
+    for row in rows:
+        if run and not continues(run[-1], row):
+            yield run
+            run = []
+        run.append(row)
+    if run:
+        yield run
 
 
 def sum_tiled_energy(values: Iterable[float]) -> float:
