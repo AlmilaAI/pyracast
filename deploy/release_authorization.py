@@ -55,6 +55,8 @@ RELEASED_EVENTS = frozenset({"push", "workflow_dispatch"})
 # GitHub names a merge group's branch pr-<number>-<commit> after the pull request it tests.
 QUEUE_BRANCH = re.compile(r"gh-readonly-queue/main/pr-([1-9][0-9]{0,9})-[0-9a-f]{40}")
 TREE_MARKER_PREFIX = "ci-tree-"
+# A merge queue group names the pull request run it reused, so that main and Release judge that run.
+REUSED_RUN_PREFIX = "reused-run-"
 # What the workflows execute or read to reach a verdict, beyond product and test code. A commit is
 # proven only when the pipeline that judged its merge queue run is the one main last ran
 # successfully.
@@ -365,14 +367,7 @@ def _newest_until(
 
 
 def _pipeline_base(facts: Mapping[str, Any], run_id: int, moment: str) -> str:
-    # A run of main that still works on a changed pipeline ends by itself, so a commit that lands
-    # meanwhile does not repeat it; one that failed or was cancelled leaves the change to the next.
-    earlier = [
-        run
-        for run in facts["main_runs"]
-        if int(run["id"]) < run_id
-        and (run["status"] != "completed" or run["conclusion"] == "success")
-    ]
+    earlier = [run for run in facts["main_runs"] if int(run["id"]) < run_id]
     if not earlier:
         raise UnprovenError(f"No successful CI run of main precedes {moment}")
     return str(max(earlier, key=lambda run: int(run["id"]))["head_sha"])
@@ -401,6 +396,8 @@ def _pull_request_run(
 ) -> Mapping[str, Any]:
     number = int(QUEUE_BRANCH.sub(r"\1", group["run"]["head_branch"]))
     pull = group["pull_request"]
+    if "error" in pull:
+        raise UnprovenError(f"The facts of #{number} are unavailable: {pull['error']}")
     if (pull["number"], pull["base_ref"], pull["head_repository"]) != (
         number,
         "main",
@@ -506,6 +503,8 @@ def _proof(
         raise UnprovenError(
             f"Merge queue run {identifier} was not complete when main reached {main_sha}"
         )
+    if run["run_attempt"] != 1:
+        raise UnprovenError(f"Merge queue run {identifier} was run again")
     # Tests that read the real clock are inherited only from a run of the same day.
     if landed - _instant(run["created_at"]) > timedelta(hours=PROOF_HOURS):
         raise UnprovenError(
@@ -517,8 +516,9 @@ def _proof(
         job["conclusion"] == "skipped" and job["name"] in REUSED_JOBS for job in candidate["jobs"]
     ):
         return Proof(identifier)
-    tested = _pull_request_run(facts, candidate, tree)
-    return Proof(identifier, int(tested["run"]["id"]))
+    reused = int(_pull_request_run(facts, candidate, tree)["run"]["id"])
+    made_artifact(candidate, f"{REUSED_RUN_PREFIX}{reused}", MERGE_PROOF_JOB)
+    return Proof(identifier, reused)
 
 
 def _made_by(
@@ -685,6 +685,12 @@ def _reusable_images(facts: object, proof: Proof, sha: str) -> Images:
             ) from None
 
 
+def _require_sonar_reports(facts: object, proof: Proof) -> None:
+    with _readable(facts) as known:
+        if known["sonar_enabled"] is not False:
+            coverage_artifacts(covering_run(known, proof))
+
+
 def _append(path: str | None, line: str) -> None:
     if path:
         with open(path, "a", encoding="utf-8") as stream:
@@ -746,6 +752,7 @@ def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> None:
             message = _reused(reuse)
         else:
             proof = prove_landing(root, facts, sha)
+            _require_sonar_reports(facts, proof)
             message = _inherited(proof, _reusable_images(facts, proof, sha))
     except UnprovenError as unproven:
         _append(output, "proven=false")

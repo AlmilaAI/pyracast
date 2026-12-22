@@ -2873,7 +2873,7 @@ def test_sonar_labels_coverage_measured_while_tests_failed(
         for index, candidate in enumerate(steps)
         if str(candidate.get("uses", "")).startswith("SonarSource/")
     ]
-    assert steps.index(labelling) == max(downloads) + 1 < scan_first < scan_retry
+    assert max(downloads) < steps.index(labelling) < scan_first < scan_retry
     assert labelling["env"] == {
         "PYTHON_FAILED_TESTS": "${{ needs.python_coverage.outputs.failed-tests }}",
         "WEB_FAILED_TESTS": "${{ needs.web_coverage.outputs.failed-tests }}",
@@ -2961,6 +2961,19 @@ def test_a_push_skips_every_job_its_merge_queue_run_passed_on_the_same_commit() 
     assert PROVEN_JOB_IDS | PROVEN_DEPENDENTS.keys() == ci_result.PROVEN_JOBS
     assert RELEASE_TESTED_JOBS - {"same_tree"} == ci_result.PROVEN_JOBS
     assert set(needed_jobs(jobs["sonar"])) == {PROOF_JOB, "python_coverage", "web_coverage"}
+
+
+def test_a_group_records_the_pull_request_run_it_reuses_after_its_decision() -> None:
+    proof = ci_jobs()[PROOF_JOB]
+    decision, record = proof["steps"][-2:]
+
+    assert decision["run"] == PROVE
+    assert record["if"] == f"steps.{decision['id']}.outputs.run != ''"
+    assert record["continue-on-error"] is True
+    assert record["with"]["name"] == (
+        f"{release_authorization.REUSED_RUN_PREFIX}${{{{ steps.{decision['id']}.outputs.run }}}}"
+    )
+    assert record["with"]["retention-days"] * 24 >= release_authorization.PROOF_HOURS
 
 
 def test_a_group_skips_only_what_its_pull_request_run_passed() -> None:
@@ -3079,9 +3092,9 @@ def test_the_merge_proof_collector_reads_every_merge_queue_run_of_the_commit() -
     ) in script
     assert (
         "github.rest.actions.listWorkflowRuns({ ...repository, workflow_id: workflow.id, "
-        "event: 'push', branch: 'main', per_page: 100, }))"
+        "event: 'push', branch: 'main', status: 'success', per_page: 100, }))"
         ".data.workflow_runs.map(run => ({ id: run.id, head_sha: run.head_sha, "
-        "status: run.status, conclusion: run.conclusion, }))"
+        "created_at: run.created_at }))"
     ) in script
     assert (
         "const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...repository, "
@@ -3090,7 +3103,8 @@ def test_the_merge_proof_collector_reads_every_merge_queue_run_of_the_commit() -
     assert (
         "for (const run of runs) { proof.runs.push({ "
         "...await runFacts(github, repository, run), "
-        "pull_request: await queuedPullRequest(github, repository, workflow, run), }); }"
+        "pull_request: await queuedPullRequest(github, repository, workflow, run) "
+        ".catch(error => ({ error: error.message })), }); }"
     ) in script
     assert (
         "github.rest.pulls.get({ ...repository, pull_number: Number(number) }); "
@@ -3170,7 +3184,11 @@ SONAR_CONFIGURATION_ENV = {
     "SONAR_PROJECT_KEY": "${{ vars.SONAR_PROJECT_KEY }}",
     "SONAR_ORGANIZATION": "${{ vars.SONAR_ORGANIZATION }}",
 }
-SONAR_SCAN_RETRY_WAIT_CONDITION = "${{ success() && steps.scan_first.outcome != 'success' }}"
+SONAR_SCAN_CONDITION = "github.ref != 'refs/heads/main' || steps.tip.outputs.analyse == 'true'"
+SONAR_SCAN_RETRY_WAIT_CONDITION = (
+    "${{ success() && steps.scan_first.outcome != 'success' && "
+    "steps.scan_first.outcome != 'skipped' }}"
+)
 SONAR_SCAN_RETRY_CONDITION = (
     "${{ success() && steps.scan_first.outcome != 'success' && "
     "steps.scan_wait.outcome == 'success' }}"
@@ -3194,8 +3212,8 @@ def sonar_scan_rule_problems(job: dict[str, Any]) -> list[str]:
         problems.append("scan tries do not immediately follow Sonar configuration validation")
     if not str(first.get("uses", "")).startswith("SonarSource/sonarqube-scan-action@"):
         problems.append("first scan is not SonarSource/sonarqube-scan-action")
-    if first.get("id") != "scan_first" or "if" in first:
-        problems.append("first scan does not run unconditionally after prior steps")
+    if first.get("id") != "scan_first" or first.get("if") != SONAR_SCAN_CONDITION:
+        problems.append("first scan is skipped by more than a main that moved")
     if first.get("continue-on-error") is not True:
         problems.append("first scan does not allow retry")
     if first.get("env") != SONAR_CONFIGURATION_ENV or first.get("with") != {
@@ -3263,7 +3281,7 @@ def test_the_sonar_job_retries_the_scan_once_and_passes_only_after_a_scan_succee
         ),
         pytest.param(
             lambda job: job["steps"][-3].update({"if": "${{ always() }}"}),
-            "first scan does not run unconditionally after prior steps",
+            "first scan is skipped by more than a main that moved",
             id="first scan conditional",
         ),
         pytest.param(

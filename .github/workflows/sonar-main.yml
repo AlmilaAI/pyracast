@@ -48,7 +48,7 @@ jobs:
       - name: Check which jobs ran on the landing
         id: landing
         working-directory: routing
-        env: &github-read
+        env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.sonar_main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,8 +104,10 @@ jobs:
       - name: Confirm main has not moved before analysis
         id: tip
         if: *proven
-        env: *github-read
-        run: python3 -m scripts.sonar_main --confirm-tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 -m scripts.sonar_main --confirm-tip "$MAIN_SHA"
       - uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         if: steps.tip.outputs.analyse == 'true'
         env: *sonar-configuration

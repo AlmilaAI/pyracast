@@ -79,7 +79,17 @@ def _owns_follow_up(repository: str, run: LandingRun) -> bool:
     return True
 
 
-def main(*, confirm_tip: bool = False) -> None:
+def _request_analysis() -> None:
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+        print("analyse=true", file=output)
+
+
+def confirm_tip(sha: str) -> None:
+    if _is_main_tip(os.environ["GITHUB_REPOSITORY"], sha):
+        _request_analysis()
+
+
+def main() -> None:
     if os.environ.get("SONAR_ENABLED") != "true":
         print("::notice::Skipping Sonar main because SONAR_ENABLED is not true.")
         return
@@ -89,14 +99,15 @@ def main(*, confirm_tip: bool = False) -> None:
         print("::notice::Skipping Sonar main because CI was cancelled.")
         return
     repository = os.environ["GITHUB_REPOSITORY"]
-    if not _is_main_tip(repository, run["head_sha"]):
-        return
-    if confirm_tip or _owns_follow_up(repository, run):
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-            print("analyse=true", file=output)
+    if _is_main_tip(repository, run["head_sha"]) and _owns_follow_up(repository, run):
+        _request_analysis()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--confirm-tip", action="store_true")
-    main(confirm_tip=parser.parse_args().confirm_tip)
+    parser.add_argument("--confirm-tip", metavar="SHA")
+    tip = parser.parse_args().confirm_tip
+    if tip is None:
+        main()
+    else:
+        confirm_tip(tip)

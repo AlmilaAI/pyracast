@@ -159,15 +159,14 @@ def test_a_cancelled_or_superseded_run_skips_with_a_notice(
 def test_a_commit_superseded_during_report_preparation_cannot_scan(
     landing: tuple[dict[str, Any], Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    responses, event, output = landing
-    write_event(event)
+    responses, _, output = landing
 
-    sonar_main.main(confirm_tip=True)
+    sonar_main.confirm_tip(MAIN)
     assert output.read_text(encoding="utf-8") == "analyse=true\n"
     output.unlink()
     responses[TIP_REF] = {"object": {"sha": HEAD}}
 
-    sonar_main.main(confirm_tip=True)
+    sonar_main.confirm_tip(MAIN)
 
     assert not output.exists()
     assert f"main is now at {HEAD}" in capsys.readouterr().out
@@ -258,12 +257,12 @@ def facts() -> dict[str, Any]:
         "workflow_id": 4,
         "sonar_enabled": True,
         "landings": [{"id": 11, "created_at": "2026-12-07T09:15:00Z"}],
-        "main_runs": [{"id": 5, "head_sha": BASE, "status": "completed", "conclusion": "success"}],
+        "main_runs": [{"id": 5, "head_sha": BASE, "created_at": "2026-12-07T08:00:00Z"}],
         "runs": [
             {
                 "run": {
                     "id": 10,
-                    "run_attempt": 2,
+                    "run_attempt": 1,
                     "workflow_id": 4,
                     "path": ".github/workflows/ci.yml",
                     "repository": REPOSITORY,
@@ -274,7 +273,7 @@ def facts() -> dict[str, Any]:
                     "status": "completed",
                     "conclusion": "success",
                     "created_at": "2026-12-07T09:00:00Z",
-                    "run_started_at": "2026-12-07T09:09:00Z",
+                    "run_started_at": "2026-12-07T09:00:00Z",
                 },
                 "jobs": jobs,
                 "artifacts": [
@@ -356,7 +355,7 @@ def test_reports_come_from_the_pull_request_run_a_group_reused(
     }
 
 
-def test_both_reports_can_be_retained_from_jobs_in_an_earlier_attempt(command_output: Path) -> None:
+def test_the_step_hands_on_both_reports_and_their_run(command_output: Path) -> None:
     sonar_coverage.main()
 
     assert command_output.read_text(encoding="utf-8").splitlines() == [
@@ -414,7 +413,7 @@ def test_the_web_report_must_belong_to_its_successful_job(
         sonar_coverage.select_reports(facts, CHECKOUT, MAIN)
 
 
-def test_a_coverage_report_from_an_earlier_red_attempt_is_not_selected(
+def test_a_coverage_report_from_outside_its_job_is_not_selected(
     facts: dict[str, Any], landed: list[str]
 ) -> None:
     artifacts = facts["runs"][0]["artifacts"]
@@ -696,7 +695,8 @@ def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions
     assert route["id"] == "landing"
     assert run_directory(document, job, route) == routing_checkout["with"]["path"]
     assert route["run"] == "python3 -m scripts.sonar_main"
-    assert route["env"] == confirm["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert route["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert confirm["env"] == {**route["env"], "MAIN_SHA": SOURCE_SHA}
     assert checkout["with"] == {
         "ref": SOURCE_SHA,
         "fetch-depth": 0,
@@ -712,10 +712,26 @@ def test_proven_main_analysis_runs_outside_release_ci_with_read_only_permissions
     assert {run_directory(document, job, candidate) for candidate in run_steps} == {"."}
     assert scan["with"].keys() == {"args"}
     assert report_steps[-1]["run"] == "python3 -m scripts.sonar_coverage --stage"
-    assert confirm["run"] == "python3 -m scripts.sonar_main --confirm-tip"
+    assert confirm["run"] == 'python3 -m scripts.sonar_main --confirm-tip "$MAIN_SHA"'
     assert confirm["id"] == "tip"
     assert scan["if"] == "steps.tip.outputs.analyse == 'true'"
     assert "continue-on-error" not in str(job)
+
+
+def test_ci_analyses_main_in_turn_with_sonar_main_and_only_at_its_tip() -> None:
+    sonar = ci_jobs()["sonar"]
+    confirm = step(sonar, "Confirm main has not moved before analysis")
+
+    assert sonar["concurrency"] == workflow("sonar-main.yml")["jobs"]["sonar"]["concurrency"] | {
+        "group": (
+            "${{ github.ref == 'refs/heads/main' && 'sonar-main' || "
+            "format('sonar-{0}', github.run_id) }}"
+        )
+    }
+    assert confirm["id"] == "tip"
+    assert confirm["if"] == "github.ref == 'refs/heads/main'"
+    assert confirm["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert confirm["run"] == 'python3 -m scripts.sonar_main --confirm-tip "$GITHUB_SHA"'
 
 
 def test_main_and_ci_scan_with_the_same_configuration_and_producer_names() -> None:
