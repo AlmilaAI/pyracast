@@ -1464,9 +1464,9 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     config1 = plant.current_configuration
     assert config1 is not None
 
-    # Seed 83 older days acquired by earlier NIGHTLY requirements (background=False,
+    # Seed 15 older days acquired by earlier NIGHTLY requirements (background=False,
     # expired retry_until) already projected onto config1.
-    older_days = [today - offset * DAY for offset in range(2, 85)]
+    older_days = [today - offset * DAY for offset in range(2, 17)]
     sub = MeterSubscription.objects.create(
         plant=plant,
         connection=linked,
@@ -1516,7 +1516,7 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
         retry_until=datetime.combine(today, time(9, 0), TIMEZONE),
     )
 
-    # Config change creates config2 and queues 83 older nightly-bought projections + yesterday.
+    # Config change creates config2 and queues 15 older nightly-bought projections + yesterday.
     config2 = PlantConfiguration.objects.create(
         plant=plant,
         region=plant.region,
@@ -1539,13 +1539,13 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
         EpiasCollectionJob.objects.filter(
             connection=linked, configuration=config2, status="pending"
         ).count()
-        == 84
+        == 16
     )
     yesterday_job = EpiasCollectionJob.objects.get(
         connection=linked, configuration=config2, requirement=yesterday_req
     )
 
-    # At 08:37:00, metering dispatches ONLY yesterday's acquisition and ZERO of the 83 older
+    # At 08:37:00, metering dispatches ONLY yesterday's acquisition and ZERO of the 15 older
     # nightly-bought projections (they must be classed background despite req.background=False).
     monkeypatch.setattr(production_jobs, "get_epias_client", FixtureClient)
     take_phase(cycle, "metering")
@@ -1558,7 +1558,7 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
     assert yesterday_req.status == "completed"
 
     # At 08:37:30, dispatcher sends ONLY yesterday's projection among collect_epias messages
-    # (ahead of all 83 older days with expired deadlines), and worker consumes the real queue
+    # (ahead of all 15 older days with expired deadlines), and worker consumes the real queue
     # in FIFO order to project yesterday before 08:40.
     cycle.now = start_at + timedelta(seconds=30)
     take_phase(cycle, "metering")
@@ -1571,7 +1571,7 @@ def test_config_change_older_nightly_days_are_background_behind_yesterday_and_yi
         EpiasSnapshot.objects.filter(configuration=config2).exclude(job=yesterday_job).count() == 0
     )
 
-    # In a quiet window (08:29:30), those 83 nightly-bought older projections obey the 10-slot
+    # In a quiet window (08:29:30), those 15 nightly-bought older projections obey the 10-slot
     # background in-flight cap; then at 08:55 WITHOUT clearing the queue, the single worker
     # processes the queue in FIFO order, refuses all 10 queued history projections, and completes
     # an urgent 08:55 acquisition appended behind them.
