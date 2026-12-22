@@ -25,10 +25,6 @@ def images(digit: str, *, web: str | None = None) -> dict[str, str]:
     return values
 
 
-def four_images(digit: str) -> dict[str, str]:
-    return {key: value for key, value in images(digit).items() if key != "RABBITMQ_IMAGE"}
-
-
 class Host:
     def __init__(self, root: Path) -> None:
         self.releases = root / "releases"
@@ -157,11 +153,11 @@ def test_prune_keeps_the_serving_and_the_previous_release_with_their_images(host
     assert not older.exists()
 
 
-def test_prune_removes_a_retired_broker_image_and_keeps_a_four_image_previous_release(
+def test_prune_removes_a_retired_broker_image_and_keeps_the_previous_releases(
     host: Host,
 ) -> None:
     host.release("older", images("1"))
-    previous = host.release("previous", four_images("2"))
+    previous = host.release("previous", images("2"))
     serving = host.release("serving", images("3"))
     release_state.record(host.state, serving, previous)
 

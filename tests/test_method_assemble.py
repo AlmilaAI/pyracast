@@ -9,6 +9,7 @@ from django.conf import LazySettings
 from tests.support.method_issues import SLOT, capacity_of
 
 if TYPE_CHECKING:
+    from pyracast.forecast_method.contract import MemberRun
     from pyracast.method_forecasts.assemble import StoredWeather
 
 TODAY = SLOT.date()
@@ -51,12 +52,20 @@ def weather(
     )
 
 
-def test_one_run_preserves_local_midnights_for_both_target_days() -> None:
-    from pyracast.forecast_method.contract import Site
-    from pyracast.method_forecasts.assemble import select_targets
+def chosen_runs(
+    slot: datetime, days: tuple[date, ...], *rows: StoredWeather
+) -> tuple[MemberRun, ...]:
+    from pyracast.forecast_method.contract import PlantFacts, Site
+    from pyracast.method_forecasts.assemble import assemble_with_weather
 
+    plant = PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", (), ())
+    inputs, _ = assemble_with_weather(plant, slot, days[0], rows, (), as_of=slot, target_days=days)
+    return inputs.runs
+
+
+def test_one_run_preserves_local_midnights_for_both_target_days() -> None:
     row = weather(1, datetime(2026, 11, 28, tzinfo=UTC))
-    targets = select_targets(Site(39, 35, 1000), "Europe/Istanbul", SLOT, (TOMORROW, AFTER), (row,))
+    targets = chosen_runs(SLOT, (TOMORROW, AFTER), row)
     assert tuple(run.day for run in targets) == (TOMORROW, AFTER)
     assert targets[0].hours == row.hours[21:45]
     assert targets[1].hours == row.hours[45:69]
@@ -64,11 +73,7 @@ def test_one_run_preserves_local_midnights_for_both_target_days() -> None:
 
 def test_evening_icon_is_used_only_for_the_day_after_with_the_usual_history() -> None:
     from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
-    from pyracast.method_forecasts.assemble import (
-        assemble_with_weather,
-        history_digest,
-        select_targets,
-    )
+    from pyracast.method_forecasts.assemble import assemble_with_weather, history_digest
 
     reference = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
     today, tomorrow, after = (date(2026, 12, day) for day in (3, 4, 5))
@@ -79,20 +84,16 @@ def test_evening_icon_is_used_only_for_the_day_after_with_the_usual_history() ->
     evening = weather(2, datetime(2026, 12, 2, 18, tzinfo=UTC))
     gate = weather(3, datetime(2026, 12, 3, tzinfo=UTC))
     held = (midnight, evening)
-    assert tuple(
-        (run.day, run.initialised_at) for run in select_targets(site, zone, reference, dates, held)
-    ) == (
+    assert tuple((run.day, run.initialised_at) for run in chosen_runs(reference, dates, *held)) == (
         (today, midnight.initialised_at),
         (tomorrow, midnight.initialised_at),
         (after, evening.initialised_at),
     )
     assert tuple(
-        (run.day, run.initialised_at)
-        for run in select_targets(site, zone, reference, dates, (*held, gate))
+        (run.day, run.initialised_at) for run in chosen_runs(reference, dates, *held, gate)
     ) == tuple((day, gate.initialised_at) for day in dates)
     assert tuple(
-        (run.day, run.initialised_at)
-        for run in select_targets(site, zone, reference, dates, (evening,))
+        (run.day, run.initialised_at) for run in chosen_runs(reference, dates, evening)
     ) == ((after, evening.initialised_at),)
 
     history_start = date(2026, 12, 1)
@@ -122,26 +123,19 @@ def test_evening_icon_is_used_only_for_the_day_after_with_the_usual_history() ->
 def test_daylight_requires_all_radiation_components_and_temperature(
     missing: tuple[str, int] | None, chosen: int
 ) -> None:
-    from pyracast.forecast_method.contract import Site
-    from pyracast.method_forecasts.assemble import select_targets
-
     midnight = datetime(2026, 11, 28, tzinfo=UTC)
     gate = weather(1, midnight, missing=missing)
     fallback = weather(2, midnight - timedelta(days=1))
     too_old = weather(3, midnight - timedelta(days=2))
-    selected = select_targets(
-        Site(39, 35, 1000), "Europe/Istanbul", SLOT, (TOMORROW,), (too_old, fallback, gate)
-    )
+    selected = chosen_runs(SLOT, (TOMORROW,), too_old, fallback, gate)
     assert len(selected) == 1
     assert selected[0].initialised_at == (gate if chosen == 1 else fallback).initialised_at
-    assert (
-        select_targets(Site(39, 35, 1000), "Europe/Istanbul", SLOT, (TOMORROW,), (too_old,)) == ()
-    )
+    assert chosen_runs(SLOT, (TOMORROW,), too_old) == ()
 
 
 def test_history_uses_the_gate_relation_and_retains_fixed_lead_gaps() -> None:
     from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
-    from pyracast.method_forecasts.assemble import assemble, history_digest
+    from pyracast.method_forecasts.assemble import assemble_with_weather, history_digest
 
     midnight = datetime(2026, 11, 28, tzinfo=UTC)
     rows = (
@@ -155,7 +149,7 @@ def test_history_uses_the_gate_relation_and_retains_fixed_lead_gaps() -> None:
     plant = PlantFacts(
         Site(39, 35, 1000), "Europe/Istanbul", (DatedFacts(history_start, 92, 70),), ()
     )
-    result = assemble(plant, SLOT, history_start, rows, (), as_of=SLOT)
+    result, _ = assemble_with_weather(plant, SLOT, history_start, rows, (), as_of=SLOT)
     selected = {run.day: run for run in result.history}
     fixed = selected[history_start]
     assert fixed.kind == "fixed_24h"
@@ -164,10 +158,14 @@ def test_history_uses_the_gate_relation_and_retains_fixed_lead_gaps() -> None:
     assert fixed.hours[15].ghi_wm2 is None
     assert selected[TODAY - timedelta(days=2)].initialised_at == rows[0].initialised_at
     assert selected[TODAY].initialised_at == rows[1].initialised_at
-    reordered = assemble(plant, SLOT, history_start, tuple(reversed(rows)), (), as_of=SLOT)
+    reordered, _ = assemble_with_weather(
+        plant, SLOT, history_start, tuple(reversed(rows)), (), as_of=SLOT
+    )
     assert history_digest(result.history) == history_digest(reordered.history)
     assert result == reordered
-    same_day = assemble(plant, SLOT, history_start, rows, (), as_of=SLOT, target_days=(TODAY,))
+    same_day, _ = assemble_with_weather(
+        plant, SLOT, history_start, rows, (), as_of=SLOT, target_days=(TODAY,)
+    )
     assert same_day.history == tuple(run for run in result.history if run.day < TODAY)
 
 
@@ -185,14 +183,15 @@ def test_history_keeps_night_gaps_and_uses_earlier_runs_for_daylight_gaps(
     missing_hour: int, uses_gate: bool
 ) -> None:
     from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
-    from pyracast.method_forecasts.assemble import assemble
+    from pyracast.method_forecasts.assemble import assemble_with_weather
 
     midnight = datetime.combine(TODAY, datetime.min.time(), UTC)
     gate = weather(1, midnight - timedelta(days=1), missing=("ghi", missing_hour))
     fallback = weather(2, midnight - timedelta(days=2))
     plant = PlantFacts(Site(39, 35, 1000), "UTC", (DatedFacts(TODAY, 92, 70),), ())
 
-    (run,) = assemble(plant, SLOT, TODAY, (gate, fallback), (), as_of=SLOT).history
+    inputs, _ = assemble_with_weather(plant, SLOT, TODAY, (gate, fallback), (), as_of=SLOT)
+    (run,) = inputs.history
 
     chosen = gate if uses_gate else fallback
     start = (midnight - chosen.hours[0].start) // timedelta(hours=1)
