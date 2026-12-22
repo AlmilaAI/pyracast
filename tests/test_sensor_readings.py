@@ -15,12 +15,14 @@ JULY = datetime(2026, 7, 1)
 QUARTER = timedelta(minutes=15)
 
 
-def analyse(text: str, *, zone: str = SITE.timezone, **answers: str) -> Analysis:
+def analyse(
+    text: str, *, zone: str = SITE.timezone, latitude: float = SITE.latitude, **answers: str
+) -> Analysis:
     return analyse_file(
         read_file(text.encode(), "csv"),
         {"timestamp_edge": "start", **answers},
         zone=zone,
-        latitude=SITE.latitude,
+        latitude=latitude,
         longitude=SITE.longitude,
         basis="net_export",
         capacities=(Row(1, date(2025, 1, 1), 10, 12),),
@@ -243,6 +245,8 @@ def test_a_light_level_that_jumps_is_marked_until_it_has_lasted() -> None:
     start = datetime(2026, 3, 1)
 
     def cell(moment: datetime) -> str:
+        if moment == datetime(2026, 6, 3, 13):
+            return "2500"
         return f"{(400 if moment.month < 6 else 1000) * sunlight(moment):.1f}"
 
     (found,) = analyse(day_file("Isinim", cell, days=214, start=start)).sensors
@@ -254,3 +258,30 @@ def test_a_light_level_that_jumps_is_marked_until_it_has_lasted() -> None:
     mark_light_jumps(series, before, SITE)
     jumped = {SITE.day(r.starts_at).month for r in series.readings if r.mark == "jump"}
     assert jumped == {6, 7}
+
+
+def test_a_dark_winter_has_no_daylight_to_cover_or_compare() -> None:
+    result = analyse(
+        day_file("Isinim", lambda m: str(3 + m.hour % 5), start=datetime(2026, 1, 5)), latitude=80
+    )
+    (found,) = result.sensors
+    assert result.review["sensors"][0]["coverage_percent"] == 0
+    mark_light_jumps(found, [], Site(SITE.timezone, 80, SITE.longitude))
+    assert marked(found) == {"": 96}
+
+
+@pytest.mark.parametrize(
+    "readings",
+    [
+        "2026-07-01 14:00,,900\n2026-07-01 14:20,,800\n",
+        "2026-12-01 12:00,,900\n2026-12-01 13:00,,800\n",
+    ],
+    ids=["no usable step", "not measured yet"],
+)
+def test_unusable_light_never_refuses_the_production_beside_it(readings: str) -> None:
+    result = analyse(
+        "Tarih,Uretim (kW),Isinim\n2026-07-01 12:00,8000,\n2026-07-01 13:00,7900,\n" + readings
+    )
+    assert len(result.rows) == 2
+    assert "refusal_code" not in result.review
+    assert result.sensors == []

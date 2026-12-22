@@ -1938,6 +1938,7 @@
                 "unreadable_value": 1
               },
               "samples": [],
+              "sensors": [],
               "standing_still": 0,
               "timestamp_edge": "",
               "timezone": "Europe/Istanbul",
@@ -1946,6 +1947,7 @@
               "writable": 0
             },
             "review_version": 1,
+            "sensors_only": false,
             "status": "refused",
             "stop_reason": "no_valid_rows",
             "timezone": "Europe/Istanbul"
@@ -2018,6 +2020,7 @@
               "unreadable_value": 1
             },
             "samples": [],
+            "sensors": [],
             "standing_still": 0,
             "timestamp_edge": "",
             "timezone": "Europe/Istanbul",
@@ -2026,6 +2029,7 @@
             "writable": 0
           },
           "review_version": 1,
+          "sensors_only": false,
           "status": "refused",
           "stop_reason": "no_valid_rows",
           "timezone": "Europe/Istanbul"

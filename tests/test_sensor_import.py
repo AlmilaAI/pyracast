@@ -215,6 +215,21 @@ def test_an_interrupted_sensor_save_finishes_without_repeating_production(
     assert PlantSensorReading.objects.count() == 8
 
 
+def test_cancelling_before_the_sensor_save_keeps_the_saved_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    uploads = Uploads(monkeypatch)
+    job = uploads.review(FOUR)
+
+    def cancel(*_: Any) -> None:
+        assert uploads.client.post(f"{uploads.root}{job.pk}/cancel/").status_code == 200
+
+    monkeypatch.setattr("pyracast.plants.production_import_runtime.mark_light_jumps", cancel)
+    assert uploads.confirm(job).status == "cancelled"
+    assert len(uploads.production()) == 4
+    assert not PlantSensorReading.objects.exists()
+
+
 def test_the_light_choice_must_name_an_offered_column(monkeypatch: pytest.MonkeyPatch) -> None:
     uploads = Uploads(monkeypatch)
     data = FOUR.replace(b"Panel temp", b"Isinim 2")

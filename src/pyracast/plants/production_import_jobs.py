@@ -254,7 +254,7 @@ def review_action(
                     job.review = {}
                 elif not job.review["questions"] and not job.review.get("refusal_code"):
                     if values.get("sensors_only") and not job.sensors_only:
-                        if not job.review["sensors"]:
+                        if not job.review.get("sensors"):
                             raise DomainError(ErrorCode.INVALID_REQUEST)
                         job.sensors_only = True
                         job.progress = nothing_to_write()
