@@ -42,6 +42,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import NOW, System
 from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.market_prices import leave_out_prices
 from tests.support.method_issues import enroll, neutral_plant
 from tests.support.notification_groups import second_workspace
 from tests.support.series_reads import ROWS
@@ -596,6 +597,7 @@ class FrozenMarketDateTime(datetime):
 
 @pytest.fixture
 def plan_link_world(monkeypatch: pytest.MonkeyPatch) -> PlanLinkWorld:
+    leave_out_prices(monkeypatch)
     system, plant = neutral_plant(monkeypatch, eic=PLANT_CODE)
     enroll(system, plant, monkeypatch, at=NOW - timedelta(days=10), rows=ROWS)
     viewer = User.objects.create(username="viewer")

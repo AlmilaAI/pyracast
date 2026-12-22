@@ -1,5 +1,5 @@
 from calendar import monthrange
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 from pyracast.collection_window import nightly_window
 from pyracast.epias import TIMEZONE
@@ -13,6 +13,12 @@ ROLLING_MONTHS = 3
 # deterministic failure ends visibly; each repair job ends after three requests.
 REPAIR_NIGHTS = 3
 REPAIRS_PER_NIGHT = 31
+# The next day's prices become final at 14:00; the first try follows shortly after.
+PRICES_FINAL = time(14, 2)
+# Prices wait until the plan and meter collection due at 09:00 has ended.
+PRICE_HOURS = (time(9), time(20))
+PRICE_ALARM = time(15)
+PLAN_DEADLINE = time(15, 30)
 
 
 def prior_day(today: date, offset: int) -> date:
@@ -34,6 +40,11 @@ def _completed_month(today: date, offset: int) -> tuple[date, date]:
 
 def completed_months(today: date, count: int) -> tuple[tuple[date, date], ...]:
     return tuple(_completed_month(today, offset) for offset in range(1, count + 1))
+
+
+def newest_priced_day(now: datetime, final_from: time = PRICES_FINAL) -> date:
+    local = now.astimezone(TIMEZONE)
+    return local.date() + timedelta(days=local.time() >= final_from)
 
 
 def istanbul_nightly_window(now: datetime) -> tuple[datetime, datetime] | None:

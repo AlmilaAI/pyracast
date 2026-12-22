@@ -34,6 +34,7 @@ from pyracast.metering.jobs import (
     withdrawal_projection_context,
 )
 from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_prices import watch_market_prices
 from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
@@ -155,6 +156,7 @@ def _schedule_market(now: datetime) -> None:
         partial(enqueue_discovery, now),
         partial(expire_meter_jobs, now),
         partial(reconcile_market_directory, now),
+        partial(watch_market_prices, now),
         reconcile_production,
     ):
         try:

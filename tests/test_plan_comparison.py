@@ -48,6 +48,7 @@ from pyracast.plants.models import MeasurementBasis, ProductionObservation
 from pyracast.plants.performance import plant_production_comparison
 from pyracast.plants.plan_comparison import lower_error_hour, lower_error_summary, rounded_decimal
 from tests.support.domain import NOW
+from tests.support.market_prices import leave_out_prices
 from tests.support.metering import connect
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.official_schedule import single_page_kgup_day
@@ -138,6 +139,7 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     series_reads: SeriesReads,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    leave_out_prices(monkeypatch)
     read = series_reads
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     provider = _SolarScheduleProvider()
