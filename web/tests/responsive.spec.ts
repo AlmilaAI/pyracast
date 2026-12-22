@@ -112,19 +112,11 @@ async function setup(page: Page) {
                 timezone: region.timezone,
                 start_date: date,
                 end_date: date,
-                available_start_date: "2026-01-01",
-                available_end_date: "2026-01-07",
                 days: [
                     {
                         date,
-                        available_count: 23,
-                        recorded_count: 1,
-                        missing_count: 1,
                         total_mwh: null,
                         complete: false,
-                        sunrise: `${date}T05:00:00Z`,
-                        sunset: `${date}T14:00:00Z`,
-                        daylight_status: "normal",
                         daylight_windows: [
                             {
                                 starts_at: `${date}T05:00:00Z`,
@@ -135,8 +127,6 @@ async function setup(page: Page) {
                 ],
                 resolution_minutes: 60,
                 native_intervals: true,
-                slot_scope: "full_day",
-                daylight_policy: "reference_irradiance",
                 intervals: Array.from({ length: 24 }, (_, hour) => {
                     const midnight = Date.parse(`${date}T00:00:00+03:00`);
                     const starts_at = new Date(

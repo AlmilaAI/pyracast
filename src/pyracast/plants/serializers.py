@@ -946,12 +946,6 @@ class DaylightWindowOutput(serializers.Serializer[dict[str, Any]]):
 
 class ProductionDayOutput(serializers.Serializer[dict[str, Any]]):
     date = serializers.DateField()
-    available_count = serializers.IntegerField()
-    recorded_count = serializers.IntegerField()
-    missing_count = serializers.IntegerField()
-    sunrise = serializers.DateTimeField(allow_null=True)
-    sunset = serializers.DateTimeField(allow_null=True)
-    daylight_status = serializers.ChoiceField(choices=("normal", "polar_day", "polar_night"))
     daylight_windows = DaylightWindowOutput(many=True)
     total_mwh = serializers.FloatField(allow_null=True)
     complete = serializers.BooleanField()
@@ -1021,14 +1015,10 @@ class ProductionHistoryOutput(serializers.Serializer[dict[str, Any]]):
     plant_id = serializers.IntegerField()
     configuration_id = serializers.IntegerField(allow_null=True)
     timezone = serializers.CharField()
-    available_start_date = serializers.DateField(allow_null=True)
-    available_end_date = serializers.DateField(allow_null=True)
     start_date = serializers.DateField()
     end_date = serializers.DateField()
     resolution_minutes = serializers.ChoiceField(choices=SUPPORTED_INTERVAL_MINUTES)
     native_intervals = serializers.BooleanField()
-    slot_scope = serializers.ChoiceField(choices=("daylight", "full_day"))
-    daylight_policy = serializers.CharField()
     days = ProductionDayOutput(many=True)
     intervals = ProductionIntervalOutput(many=True)
 
