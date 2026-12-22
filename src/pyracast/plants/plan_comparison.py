@@ -95,19 +95,19 @@ def rounded_decimal(value: Decimal, *, quantum: Decimal) -> Decimal:
     return rounded if rounded else Decimal(0).quantize(quantum)
 
 
+def shown_difference(value: Decimal, actual: Decimal, *, quantum: Decimal) -> Decimal:
+    """The difference of the two rounded figures, so that a row adds up as it is read."""
+    return rounded_decimal(value, quantum=quantum) - rounded_decimal(actual, quantum=quantum)
+
+
 def lower_error_hour(
-    forecast_error_mwh: Decimal | None,
-    plan_error_mwh: Decimal | None,
-    *,
-    quantum: Decimal,
+    forecast_error_mwh: Decimal | None, plan_error_mwh: Decimal | None
 ) -> ComparisonSide | None:
     if forecast_error_mwh is None or plan_error_mwh is None:
         return None
-    shown_forecast = abs(rounded_decimal(forecast_error_mwh, quantum=quantum))
-    shown_plan = abs(rounded_decimal(plan_error_mwh, quantum=quantum))
-    if shown_forecast < shown_plan:
+    if abs(forecast_error_mwh) < abs(plan_error_mwh):
         return "forecast"
-    if shown_plan < shown_forecast:
+    if abs(plan_error_mwh) < abs(forecast_error_mwh):
         return "plan"
     return None
 

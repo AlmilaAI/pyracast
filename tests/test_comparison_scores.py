@@ -361,7 +361,7 @@ def test_rounding_uses_half_away_from_zero_and_preserves_large_values() -> None:
     assert copysign(1, zero) == 1
 
 
-def test_comparison_computes_errors_from_unrounded_values_and_rounds_once(
+def test_a_row_adds_up_while_averages_come_from_unrounded_values(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -375,10 +375,40 @@ def test_comparison_computes_errors_from_unrounded_values_and_rounds_once(
     assert (hour["actual_energy_mwh"], hour["forecast_energy_mwh"], hour["forecast_error_mwh"]) == (
         0.605,
         2.676,
-        2.070,
+        2.071,
     )
     assert Decimal(str(day["forecast_error_average_mwh"])) == Decimal("2.07")
     assert answer["forecast_error_average_mwh"] == day["forecast_error_average_mwh"]
+    export = read.client.get(
+        read.path("performance/export"),
+        _range_query(-1, -1),
+        headers={"Accept-Language": "en"},
+    )
+    wb = load_workbook(BytesIO(export.content))
+    try:
+        assert wb["Hours"]["E6"].value == 2.071
+    finally:
+        wb.close()
+
+
+def test_the_closer_side_of_a_row_follows_its_shown_differences(series_reads: SeriesReads) -> None:
+    read = series_reads
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    noon, afternoon = 12, 13
+    read.meter(-1, 0, by_hour={noon: 1.0004, afternoon: 1.0004})
+    read.issue(-1, issued_at=_morning(-1), power_mw=0, by_hour={noon: 1.0026, afternoon: 1.0026})
+    official_day(
+        read, mapping, -1, energy={noon: Decimal("0.9970"), afternoon: Decimal("0.9980")}
+    )
+    [day] = read.read("performance", **_range_query(-1, -1))["days"]
+    shown = [
+        (hour["forecast_error_mwh"], hour["plan_error_mwh"], hour["lower_error"])
+        for hour in day["hours"]
+        if hour["actual_energy_mwh"]
+    ]
+    assert shown == [(0.003, -0.003, None), (0.003, -0.002, "plan")]
+    # 0.0022 + 0.0022 against 0.0034 + 0.0024
+    assert (day["forecast_error_total_mwh"], day["plan_error_total_mwh"]) == (0.0, 0.01)
 
 
 def test_opposite_tenth_mwh_differences_count_as_equal(series_reads: SeriesReads) -> None:
