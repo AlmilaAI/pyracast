@@ -553,7 +553,7 @@ def waiting_step_actions(now: datetime) -> dict[int, tuple[IssueAction, ...]]:
             _waiting_step_action(step, region_id, unresolved, sent.get(region_id, {}).get(step))
             for step in steps
         )
-        for region_id, steps in waiting_steps(now, unresolved=unresolved).items()
+        for region_id, steps in waiting_steps(now, unresolved=unresolved, approvals=sent).items()
     }
 
 

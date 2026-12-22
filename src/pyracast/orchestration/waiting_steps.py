@@ -109,6 +109,7 @@ def waiting_steps(
     now: datetime,
     *,
     unresolved: Mapping[int, OutageReferenceUnresolvedReason] | None = None,
+    approvals: Mapping[int, Mapping[WaitingStep, datetime]] | None = None,
 ) -> dict[int, tuple[WaitingStep, ...]]:
     """The steps waiting at each region, in WaitingStep order; the health count, its plant list
     and the console's action links all read this one decision."""
@@ -119,8 +120,9 @@ def waiting_steps(
     for region_id, reason in reasons.items():
         if reason in ACTIONABLE_UNRESOLVED_REASONS:
             found_by_region.setdefault(region_id, set()).add(WaitingStep.OUTAGE_REFERENCE_MISSING)
-    for region_id, approvals in approvals_waiting().items():
-        found_by_region.setdefault(region_id, set()).update(approvals)
+    sent = approvals_waiting() if approvals is None else approvals
+    for region_id, steps in sent.items():
+        found_by_region.setdefault(region_id, set()).update(steps)
     return {
         region_id: tuple(step for step in WaitingStep if step in found)
         for region_id, found in sorted(found_by_region.items())
