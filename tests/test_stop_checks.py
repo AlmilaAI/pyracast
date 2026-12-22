@@ -686,6 +686,24 @@ def finish(site: Site, row: PlantIncident, expected_revision: int, **values: Any
     )
 
 
+def test_an_end_a_person_saves_while_the_readings_are_compared_stands(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = resumed_stop(site)
+
+    def interrupted(*args: Any) -> Any:
+        in_threads(lambda: finish(site, row, 1, ends_at=site.at(TUESDAY, 15)))
+        return read_stop(*args)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(open_stop_runtime, "read_stop", interrupted)
+        site.check()
+    site.check()
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision) == (site.at(TUESDAY, 15), 2)
+    assert site.next_check() is None
+
+
 def test_the_end_a_person_was_entering_outweighs_the_end_from_the_readings(site: Site) -> None:
     row = resumed_stop(site)
     site.check()
