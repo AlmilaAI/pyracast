@@ -713,6 +713,5 @@ def test_restore_preview_omits_slots_for_suspended_and_pending_location_plants(
     hold()
     previewed = preview(approved.operator)
 
-    assert f"  {approved.system.region.pk} {local('09:30').isoformat()}" in previewed
-    assert f"  {suspended.system.region.pk} " not in previewed
-    assert f"  {pending_edit.system.region.pk} " not in previewed
+    slots = previewed.partition("(plant, slot):\n")[2].partition("Trashed plants")[0]
+    assert slots == f"  {approved.system.region.pk} {local('09:30').isoformat()}\n"
