@@ -182,6 +182,7 @@ from tests.support.approvals import approve_region
 from tests.support.domain import NOW, address, labelled
 from tests.support.epias import TICKET
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.market_prices import price_rows
 from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
 from tests.support.notifications import confirmed_save
@@ -2981,6 +2982,8 @@ class Market:
             return httpx.Response(201, text=TICKET)
         endpoint = request.url.path.rsplit("/", 1)[1]
         body = json.loads(request.content) if request.content else {}
+        if endpoint == "mcp":
+            return httpx.Response(200, json={"items": price_rows(body)})
         if self.plan_market is not None and endpoint not in (
             "powerplant-list",
             "injection-quantity-powerplant-list",

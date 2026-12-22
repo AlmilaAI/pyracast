@@ -13,7 +13,7 @@ import { localHourBounds, plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import type { Vocabulary } from "@/lib/vocabulary";
-import { CsvDownload } from "@/ui/csv-download";
+import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import {
     CheckboxField,
@@ -657,10 +657,9 @@ export function ProductionHistory({
     const historyLoading = reading.loading || resyncing;
     const hasValues = rows.some((row) => row.effective != null);
     const emptyDay = Boolean(history && !hasValues);
-    const csvDownload =
+    const exportDownload =
         history && hasValues ? (
-            <CsvDownload
-                label={t("download_csv")}
+            <ExportDownload
                 pending={saving || reloads > 0}
                 build={() =>
                     productionExport(
@@ -935,7 +934,7 @@ export function ProductionHistory({
                     current={Boolean(configuration)}
                     onChanged={() => void reloadAfterSave()}
                     summary={historySummary}
-                    footerAction={csvDownload}
+                    footerAction={exportDownload}
                     primaryUpload={emptyDay}
                     historyLoading={historyLoading}
                 >
@@ -945,8 +944,10 @@ export function ProductionHistory({
                 <>
                     {historySummary}
                     {historyTable}
-                    {csvDownload && (
-                        <div className="production-footer">{csvDownload}</div>
+                    {exportDownload && (
+                        <div className="production-footer">
+                            {exportDownload}
+                        </div>
                     )}
                 </>
             )}

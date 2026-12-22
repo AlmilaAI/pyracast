@@ -471,6 +471,7 @@ JOBS_THAT_NEED_EVERY_PATH = frozenset(
         "ci.yml web_part",
         "ci.yml web_coverage",
         "ci.yml web_production",
+        "ci.yml shipped_web",
         "ci.yml scientific",
         "ci.yml audit",
         "ci.yml sonar",

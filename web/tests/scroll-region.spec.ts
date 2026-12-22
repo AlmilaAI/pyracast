@@ -39,7 +39,7 @@ test("wide content supports keyboard scrolling and adapts to viewport width", as
     page,
 }) => {
     const section = await openForecast(page, 390);
-    const download = page.getByRole("button", { name: "Download CSV" });
+    const download = page.getByRole("button", { name: "Download Excel" });
     const scroll = section.locator(".table-scroll");
     await scroll.locator("table").evaluate((table) => {
         table.style.minWidth = "410px";
@@ -125,7 +125,7 @@ test("simplified forecast intervals fit mobile without an extra scroll tab stop"
     page,
 }) => {
     const section = await openForecast(page, 390);
-    const download = page.getByRole("button", { name: "Download CSV" });
+    const download = page.getByRole("button", { name: "Download Excel" });
     const scroll = section.locator(".table-scroll");
     await expect(section.getByRole("columnheader")).toHaveText([
         "Time",

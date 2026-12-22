@@ -43,8 +43,8 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   `updated_at` delivered with each saved day (showing “Updated {when}” on today and later only, never on past
   days and never “Updating”). The saved list
   and plant heading isolate each name so its writing direction cannot reorder the identifiers.
-  Blank names use the saved language's workspace or plant label. Forecast CSVs and comparison
-  downloads name the workspace and plant with both local identifiers.
+  Blank names use the saved language's workspace or plant label. Forecast and comparison
+  file names carry the workspace and plant with both local identifiers.
 - Code removal and plant deletion show the target and consequences before confirmation. The bin,
   Undo and registration use the current purge deadline. A restore refusal refreshes the entry.
   Undo stays available during a temporary failure to load the bin. The server checks the location

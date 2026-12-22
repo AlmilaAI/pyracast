@@ -1,0 +1,482 @@
+import json
+from collections.abc import Callable
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from pyracast.accounts.models import Tenant
+from pyracast.epias import AUTH_URL, DAY_AHEAD_URL, TIMEZONE, EpiasClient, EpiasError
+from pyracast.metering import official_schedules, period_store
+from pyracast.metering.market_admission import grant, reserve
+from pyracast.metering.market_prices import (
+    collect_market_price,
+    day_ahead_prices,
+    watch_market_prices,
+)
+from pyracast.metering.market_priority import PLAN, PRICE, due_requirements, leading
+from pyracast.metering.models import (
+    MarketAccount,
+    MarketPrice,
+    MarketPriceFeed,
+    OfficialScheduleJob,
+    PriceSeries,
+)
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.plants.models import PlantConfiguration
+from tests.support.epias import PASSWORD, TICKET, USERNAME
+from tests.support.market_prices import price_row, price_rows
+from tests.support.meter_acquisition import install_store
+from tests.support.metering import connected, disconnect
+from tests.support.official_schedule_jobs import JobProvider, manual_mapping
+
+TODAY = date(2026, 11, 9)
+TOMORROW = date(2026, 11, 10)
+PRODUCTION_START = date(2025, 10, 23)
+
+
+def at(clock: str, day: date = TODAY) -> datetime:
+    return datetime.combine(day, time.fromisoformat(clock), TIMEZONE)
+
+
+class Market:
+    """The transparency service, holding the days its final price list shows."""
+
+    def __init__(self, published_through: date) -> None:
+        self.published_through = published_through
+        self.prices: dict[tuple[date, int], object] = {}
+        self.refusal: httpx.Response | None = None
+        self.edit: Callable[[list[dict[str, object]]], None] = lambda rows: None
+        self.asked: list[tuple[date, date]] = []
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        assert str(request.url) == f"{DAY_AHEAD_URL}/mcp"
+        body = json.loads(request.content)
+        first, last = (datetime.fromisoformat(body[key]) for key in ("startDate", "endDate"))
+        assert (first.time(), last.time()) == (time(0), time(23))
+        self.asked.append((first.date(), last.date()))
+        if self.refusal is not None:
+            return self.refusal
+        rows = price_rows(
+            body,
+            published_through=self.published_through,
+            price=lambda day, hour: self.prices.get((day, hour), 2500.5 + hour),
+        )
+        self.edit(rows)
+        return httpx.Response(200, json={"items": rows, "statistic": {"priceAvg": 1}})
+
+    def client(self) -> EpiasClient:
+        return EpiasClient(
+            httpx.Client(transport=httpx.MockTransport(self.answer)),
+            username=USERNAME,
+            password=PASSWORD,
+        )
+
+    def visit(self, moment: datetime) -> bool | None:
+        """One dispatch and its run; None when the account gave no turn to prices."""
+        watch_market_prices(moment)
+        work = reserve(moment)
+        if work is None or work[0] != PRICE:
+            return None
+        return collect_market_price(work[1], now=moment, client=self.client())
+
+
+@pytest.fixture
+def plant_connected(monkeypatch: pytest.MonkeyPatch) -> None:
+    connected(monkeypatch)
+    # No meter reads wait for the account.
+    monkeypatch.setattr(period_store, "store", None)
+
+
+def values(day: date, known_at: datetime | None = None) -> list[Decimal]:
+    return [row.price for row in day_ahead_prices(day, known_at=known_at)]
+
+
+def missing_prices(moment: datetime) -> int:
+    return delivery_health(moment, timedelta(minutes=5)).counts["missing_market_prices"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_tomorrow_is_collected_once_the_provisional_prices_are_final() -> None:
+    market = Market(published_through=TODAY)
+    market.prices[TOMORROW, 12] = 0
+
+    assert market.visit(at("14:02")) is True
+    assert market.asked == [(TODAY, TOMORROW)]
+    assert len(values(TODAY)) == 24
+    assert day_ahead_prices(TOMORROW) == ()
+
+    assert market.visit(at("14:06")) is None
+    market.published_through = TOMORROW
+    assert market.visit(at("14:08")) is True
+
+    rows = day_ahead_prices(TOMORROW)
+    assert [row.starts_at for row in rows] == [
+        datetime(2026, 11, 9, 21, tzinfo=UTC) + timedelta(hours=hour) for hour in range(24)
+    ]
+    assert [row.price for row in rows] == [
+        Decimal(0) if hour == 12 else Decimal("2500.5") + hour for hour in range(24)
+    ]
+    assert {row.publication for row in rows} == {1}
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_late_day_waits_from_the_evening_until_the_morning_collection_has_ended() -> None:
+    market = Market(published_through=TODAY)
+    assert market.visit(at("19:59")) is True
+    market.published_through = TOMORROW
+
+    assert market.visit(at("20:05")) is None
+    assert market.visit(at("08:59", TOMORROW)) is None
+    assert market.visit(at("09:00", TOMORROW)) is True
+    assert len(values(TOMORROW)) == 24
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_corrected_price_keeps_what_was_seen_before() -> None:
+    market = Market(published_through=TOMORROW)
+    assert market.visit(at("14:02")) is True
+    first = values(TOMORROW)
+
+    market.published_through = TOMORROW + timedelta(days=1)
+    market.prices[TOMORROW, 5] = 1999.99
+    assert market.visit(at("14:02", TOMORROW)) is True
+
+    corrected = values(TOMORROW)
+    assert corrected[5] == Decimal("1999.99")
+    assert corrected[:5] + corrected[6:] == first[:5] + first[6:]
+    assert values(TOMORROW, known_at=at("14:01", TOMORROW)) == first
+    assert values(TOMORROW, known_at=at("14:01")) == []
+    assert MarketPrice.objects.filter(publication=2).count() == 1
+
+
+def without_an_hour(rows: list[dict[str, object]]) -> None:
+    rows.pop()
+
+
+def without_a_price(rows: list[dict[str, object]]) -> None:
+    rows[-1]["price"] = None
+
+
+def with_a_doubled_hour(rows: list[dict[str, object]]) -> None:
+    rows[-1] = rows[-2]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.parametrize("edit", [without_an_hour, without_a_price, with_a_doubled_hour])
+def test_a_day_with_a_missing_or_doubled_hour_is_refused_and_read_again(
+    edit: Callable[[list[dict[str, object]]], None],
+) -> None:
+    market = Market(published_through=TOMORROW)
+    market.edit = edit
+    market.visit(at("14:02"))
+    assert values(TOMORROW) == []
+
+    market.edit = lambda rows: None
+    assert market.visit(at("14:08")) is True
+    assert len(values(TOMORROW)) == 24
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_pause_of_the_shared_account_holds_the_prices() -> None:
+    market = Market(published_through=TOMORROW)
+    market.refusal = httpx.Response(429, headers={"Retry-After": "1200"})
+    assert market.visit(at("14:02")) is False
+    account = MarketAccount.objects.get()
+    assert (account.last_call, account.last_call_status) == ("day_ahead_price", "429")
+
+    market.refusal = None
+    assert market.visit(at("14:20")) is None
+    assert market.visit(at("14:23")) is True
+    assert len(values(TOMORROW)) == 24
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_repeated_message_sends_nothing() -> None:
+    market = Market(published_through=TOMORROW)
+    assert market.visit(at("14:02")) is True
+    feed = MarketPriceFeed.objects.get()
+    assert not collect_market_price(feed.pk, now=at("14:03"), client=market.client())
+    assert len(market.asked) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_turn_reached_after_the_evening_close_is_given_back() -> None:
+    market = Market(published_through=TOMORROW)
+    watch_market_prices(at("19:59"))
+    work = reserve(at("19:59"))
+    assert work is not None
+    assert not collect_market_price(work[1], now=at("20:01"), client=market.client())
+    assert market.asked == []
+    account = MarketAccount.objects.get()
+    assert (account.kind, account.lease_token) == ("", None)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_an_answer_after_the_turn_was_lost_is_not_stored() -> None:
+    market = Market(published_through=TOMORROW)
+
+    def lose_the_turn(_rows: list[dict[str, object]]) -> None:
+        grant(PRICE, 1, uuid4(), at("14:10"))
+
+    market.edit = lose_the_turn
+    assert market.visit(at("14:02")) is False
+    assert not MarketPrice.objects.exists()
+
+    market.edit = lambda rows: None
+    assert market.visit(at("14:11")) is True
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_an_unexpected_failure_is_raised_and_frees_the_account() -> None:
+    market = Market(published_through=TOMORROW)
+
+    def fail(_rows: list[dict[str, object]]) -> None:
+        raise RuntimeError("unexpected")
+
+    market.edit = fail
+    with pytest.raises(RuntimeError, match="unexpected"):
+        market.visit(at("14:02"))
+
+    market.edit = lambda rows: None
+    assert market.visit(at("14:08")) is True
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_history_reaches_the_first_production_day_and_then_rests() -> None:
+    market = Market(published_through=TOMORROW)
+    moment = at("14:02")
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+
+    assert market.asked[:3] == [
+        (TODAY, TOMORROW),
+        (date(2026, 10, 9), date(2026, 11, 8)),
+        (date(2026, 9, 8), date(2026, 10, 8)),
+    ]
+    assert market.asked[-1][0] == PRODUCTION_START
+    days = (TOMORROW - PRODUCTION_START).days + 1
+    assert MarketPrice.objects.count() == days * 24
+    assert market.visit(at("19:00")) is None
+    market.published_through += timedelta(days=1)
+    assert market.visit(at("14:02", TOMORROW)) is True
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_failed_history_read_waits_an_hour() -> None:
+    market = Market(published_through=TOMORROW)
+    assert market.visit(at("14:02")) is True
+    market.refusal = httpx.Response(500)
+    assert market.visit(at("14:03")) is False
+
+    market.refusal = None
+    assert market.visit(at("15:02")) is None
+    assert market.visit(at("15:04")) is True
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_failed_history_read_does_not_delay_the_next_final_prices() -> None:
+    market = Market(published_through=TODAY)
+    assert market.visit(at("13:29")) is True
+    market.refusal = httpx.Response(500)
+    assert market.visit(at("13:30")) is False
+
+    market.refusal = None
+    market.published_through = TOMORROW
+    assert market.visit(at("14:02")) is True
+    assert market.asked[-1] == (TODAY, TOMORROW)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_day_the_provider_leaves_out_does_not_hold_back_earlier_history() -> None:
+    absent = date(2026, 10, 20)
+
+    def without_the_absent_day(rows: list[dict[str, object]]) -> None:
+        rows[:] = [row for row in rows if not str(row["date"]).startswith(str(absent))]
+
+    market = Market(published_through=TOMORROW)
+    market.edit = without_the_absent_day
+    moment = at("14:02")
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+
+    assert len(values(PRODUCTION_START)) == 24
+    assert missing_prices(moment) == 1
+    asked = len(market.asked)
+    assert market.visit(moment + timedelta(minutes=30)) is None
+
+    market.edit = lambda rows: None
+    assert market.visit(moment + timedelta(minutes=60)) is True
+    assert len(market.asked) == asked + 1
+    assert missing_prices(moment + timedelta(minutes=61)) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_history_does_not_ask_for_days_before_the_market_opened() -> None:
+    PlantConfiguration.objects.update(production_start=date(1990, 1, 1))
+    market = Market(published_through=TOMORROW)
+    assert market.visit(at("14:02")) is True
+    MarketPrice.objects.create(
+        series=PriceSeries.DAY_AHEAD,
+        starts_at=datetime(2011, 12, 20, tzinfo=TIMEZONE),
+        publication=1,
+        price=0,
+        first_seen_at=at("14:02"),
+    )
+
+    assert market.visit(at("14:03")) is True
+    assert market.asked[-1] == (date(2011, 12, 1), date(2011, 12, 19))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_waiting_meter_reads_give_way_to_tomorrow_but_not_to_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_store(monkeypatch)
+    connected(monkeypatch)
+    moment = at("16:00")
+    watch_market_prices(moment)
+    assert (reserve(moment) or ("",))[0] == PRICE
+    market = Market(published_through=TOMORROW)
+    assert collect_market_price(
+        MarketPriceFeed.objects.get().pk,
+        now=moment,
+        client=market.client(),
+    )
+
+    later = moment + timedelta(minutes=1)
+    assert due_requirements(later).filter(background=True).exists()
+    assert reserve(later) is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_history_waits_for_customers_but_not_for_an_internal_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = connected(monkeypatch)
+    monkeypatch.setattr(period_store, "store", None)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    market = Market(published_through=TOMORROW)
+    assert market.visit(at("14:02")) is True
+    OfficialScheduleJob.objects.create(
+        mapping=manual_mapping(system, plant),
+        target_date=TODAY - timedelta(days=1),
+        available_at=at("14:02"),
+    )
+    assert (reserve(at("14:03")) or ("",))[0] == PLAN
+
+    Tenant.objects.update(is_internal=True)
+    assert market.visit(at("14:20")) is True
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.parametrize(
+    ("clock", "deadline"), [("14:02", "15:30"), ("15:29", "15:30"), ("15:30", "20:00")]
+)
+def test_a_late_price_no_longer_outranks_reads_about_to_expire(clock: str, deadline: str) -> None:
+    watch_market_prices(at(clock))
+    candidate = leading(at(clock))
+    assert candidate is not None
+    assert (candidate.priority, candidate.due_at) == (0, at(deadline))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_nothing_is_collected_without_a_connected_plant(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant, _ = connected(monkeypatch)
+    monkeypatch.setattr(period_store, "store", None)
+    market = Market(published_through=TODAY)
+    assert market.visit(at("14:02")) is True
+    disconnect(plant, system.admin)
+
+    assert market.visit(at("14:30")) is None
+    assert missing_prices(at("15:00")) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_the_operator_sees_a_missing_day_from_15_00_until_it_is_collected() -> None:
+    market = Market(published_through=TODAY)
+    assert market.visit(at("14:02")) is True
+    assert missing_prices(at("14:59")) == 0
+    assert missing_prices(at("15:00")) == 1
+
+    # The day after is complete, yet the gap before it stays visible.
+    def without_tomorrow(rows: list[dict[str, object]]) -> None:
+        rows[:] = [row for row in rows if not str(row["date"]).startswith(str(TOMORROW))]
+
+    market.published_through = TOMORROW + timedelta(days=1)
+    market.edit = without_tomorrow
+    assert market.visit(at("14:02", TOMORROW)) is True
+    assert missing_prices(at("15:00", TOMORROW)) == 1
+
+    market.edit = lambda rows: None
+    assert market.visit(at("15:03", TOMORROW)) is True
+    assert missing_prices(at("15:04", TOMORROW)) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_first_day_whose_prices_never_arrive_is_reported_before_plans_close() -> None:
+    watch_market_prices(at("14:58"))
+    assert missing_prices(at("15:00")) == 0
+    assert missing_prices(at("15:04")) == 1
+
+
+def read(payload: dict[str, Any]) -> dict[date, Any]:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        return httpx.Response(200, json=payload)
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        return client.day_ahead_prices(TODAY, TODAY)
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        ({"items": None}, "invalid_epias_schema"),
+        (
+            {"items": [price_row(TODAY, 0, 1)], "page": {"number": 1, "size": 1, "total": 24}},
+            "invalid_epias_pagination",
+        ),
+        ({"items": [price_row(TOMORROW, 0, 1)]}, "invalid_epias_interval"),
+        ({"items": [{**price_row(TODAY, 0, 1), "hour": "01:00"}]}, "invalid_epias_interval"),
+        ({"items": [{**price_row(TODAY, 0, 1), "date": "2026-11-09"}]}, "invalid_epias_interval"),
+        ({"items": [{**price_row(TODAY, 0, 1), "date": "soon"}]}, "invalid_epias_interval"),
+        ({"items": [price_row(TODAY, 0, "2500")]}, "invalid_epias_price"),
+        ({"items": [price_row(TODAY, 0, 1e9)]}, "invalid_epias_price"),
+        (
+            {"items": [{"date": f"{TODAY}T00:00:00+03:00", "hour": "00:00"}]},
+            "epias_response_changed",
+        ),
+    ],
+)
+def test_an_answer_outside_the_documented_shape_is_refused(
+    payload: dict[str, Any], code: str
+) -> None:
+    with pytest.raises(EpiasError, match=code) as error:
+        read(payload)
+    assert error.value.received
+    assert error.value.call == "day_ahead_price"

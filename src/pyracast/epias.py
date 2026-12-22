@@ -28,6 +28,7 @@ MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 SERVICE_URL = "https://seffaflik.epias.com.tr/electricity-service/v1"
 BASE_URL = f"{SERVICE_URL}/generation/data"
 PMS_URL = f"{SERVICE_URL}/markets/data"
+DAY_AHEAD_URL = f"{SERVICE_URL}/markets/dam/data"
 SCHEDULE_ORG_BATCH = 500
 MAX_SCHEDULE_ORGANIZATIONS = 10_000
 TIMEZONE = ZoneInfo("Europe/Istanbul")
@@ -50,6 +51,7 @@ class EpiasCall(StrEnum):
     ORGANIZATION_LIST = "organization_list"
     UNIT_CHECK = "unit_check"
     PLAN = "plan"
+    DAY_AHEAD_PRICE = "day_ahead_price"
 
 
 class EpiasError(Exception):
@@ -81,6 +83,7 @@ RESPONSE_CHANGED_CODES = frozenset(
         "invalid_epias_schema",
         "invalid_epias_interval",
         "invalid_epias_energy",
+        "invalid_epias_price",
         "invalid_epias_pagination",
         "epias_page_revision_mismatch",
         "duplicate_epias_timestamps",
@@ -158,13 +161,15 @@ READ_KEYS: Mapping[EpiasCall, tuple[str, ...]] = {
         "uevcbId",
         *PLAN_OTHER_SOURCES,
     ),
+    EpiasCall.DAY_AHEAD_PRICE: ("date", "hour", "price"),
 }
-# The energy keys each data reader accepts as absent from a row; absent from every row, the
+# The value keys each data reader accepts as absent from a row; absent from every row, the
 # answer changed shape rather than lacking hours.
 TOLERATED_KEYS: Mapping[EpiasCall, tuple[str, ...]] = {
     EpiasCall.REALTIME_GENERATION: ("total",),
     EpiasCall.SETTLEMENT_INJECTION: ("total",),
     EpiasCall.PLAN: ("toplam", "gunes"),
+    EpiasCall.DAY_AHEAD_PRICE: ("price",),
 }
 
 
@@ -250,6 +255,12 @@ class EpiasDay:
     end_day: date | None = None
     pages: tuple[EpiasPageEvidence, ...] = ()
     supplied_revision: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class EpiasPrice:
+    starts_at: datetime
+    price: Decimal
 
 
 @dataclass(frozen=True)
@@ -423,6 +434,30 @@ def _energy(value: object) -> Decimal | None:
     return result
 
 
+def _price(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise EpiasError("invalid_epias_price")
+    price = Decimal(str(value))
+    if not price.is_finite() or abs(price) >= Decimal("1e6") or price != round(price, 6):
+        raise EpiasError("invalid_epias_price")
+    return price
+
+
+def _hour_start(value: object, day: date, end_day: date) -> datetime:
+    try:
+        start = datetime.fromisoformat(_text(value))
+    except ValueError:
+        raise EpiasError("invalid_epias_interval") from None
+    if start.utcoffset() is None:
+        raise EpiasError("invalid_epias_interval")
+    start = start.astimezone(TIMEZONE)
+    if not day <= start.date() <= end_day or start.minute or start.second or start.microsecond:
+        raise EpiasError("invalid_epias_interval")
+    return start
+
+
 def _reading(
     row: dict[str, object],
     day: date,
@@ -430,20 +465,7 @@ def _reading(
     source_kind: SourceKind = "realtime_generation",
     end_day: date | None = None,
 ) -> EpiasReading:
-    try:
-        start = datetime.fromisoformat(_text(row.get("date")))
-    except ValueError:
-        raise EpiasError("invalid_epias_interval") from None
-    if start.utcoffset() is None:
-        raise EpiasError("invalid_epias_interval")
-    start = start.astimezone(TIMEZONE)
-    if (
-        not day <= start.date() <= (end_day or day)
-        or start.minute
-        or start.second
-        or start.microsecond
-    ):
-        raise EpiasError("invalid_epias_interval")
+    start = _hour_start(row.get("date"), day, end_day or day)
     settlement = source_kind == "settlement_injection"
     hour = _integer(row.get("hour")) if settlement else row.get("hour")
     if hour != (start.hour if settlement else start.strftime("%H:%M")):
@@ -578,6 +600,33 @@ def _kgup_day(
         tuple(digests),
         revision,
     )
+
+
+def _whole_price_days(
+    items: Iterable[object], first: date, last: date
+) -> dict[date, tuple[EpiasPrice, ...]]:
+    presence = _TolerantKeyPresence(EpiasCall.DAY_AHEAD_PRICE)
+    seen: set[datetime] = set()
+    days: dict[date, list[EpiasPrice]] = {}
+    for item in items:
+        row = _object(item)
+        presence.add(row)
+        start = _hour_start(row.get("date"), first, last)
+        if row.get("hour") != start.strftime("%H:%M"):
+            raise EpiasError("invalid_epias_interval")
+        instant = start.astimezone(UTC)
+        if instant in seen:
+            raise EpiasError("duplicate_epias_timestamps")
+        seen.add(instant)
+        price = _price(row.get("price"))
+        if price is not None:
+            days.setdefault(start.date(), []).append(EpiasPrice(instant, price))
+    presence.require_each_key()
+    return {
+        day: tuple(sorted(prices, key=lambda price: price.starts_at))
+        for day, prices in days.items()
+        if len(prices) == _hours_between(*kgup_day_bounds(day))
+    }
 
 
 def _wire_decimal(value: Decimal) -> float | str:
@@ -727,7 +776,7 @@ class EpiasClient:
         deadline: float | None = None,
         *,
         call: EpiasCall,
-        pms: bool = False,
+        base: str = BASE_URL,
         evidence: list[EpiasPageEvidence] | None = None,
     ) -> dict[str, object]:
         """``deadline`` is a ``time.monotonic()`` value after which no request is sent."""
@@ -739,7 +788,7 @@ class EpiasClient:
         _before(deadline, send=SendEvent(call, number, size))
         answer = self._request(
             "GET" if body is None else "POST",
-            f"{PMS_URL if pms else BASE_URL}/{endpoint}",
+            f"{base}/{endpoint}",
             call=call,
             headers={"TGT": ticket, "Accept": "application/json"},
             body=body,
@@ -810,7 +859,7 @@ class EpiasClient:
             _day_query(target_date),
             deadline,
             call=EpiasCall.PLANT_LIST,
-            pms=True,
+            base=PMS_URL,
         )
         with _answer(EpiasCall.PLANT_LIST):
             plants = []
@@ -829,7 +878,7 @@ class EpiasClient:
             {"powerPlantId": _schedule_id(pms_plant_id), "startDate": start.isoformat()},
             deadline,
             call=EpiasCall.UNITS_BY_PLANT,
-            pms=True,
+            base=PMS_URL,
         )
         with _answer(EpiasCall.UNITS_BY_PLANT):
             return tuple(_catalog_unit(_object(item)) for item in _catalog_rows(payload))
@@ -930,6 +979,33 @@ class EpiasClient:
             if seen == total:
                 return
             number += 1
+
+    def day_ahead_prices(
+        self, first: date, last: date, *, deadline: float | None = None
+    ) -> dict[date, tuple[EpiasPrice, ...]]:
+        """Final prices in TL/MWh by delivery day; a day with a missing hour is left out.
+
+        The provider lists prices still open to objection in a service of its own, `interim-mcp`.
+        """
+        start, stop = kgup_day_bounds(first)[0], kgup_day_bounds(last)[1]
+        payload = self._data(
+            "mcp",
+            {
+                "startDate": start.isoformat(),
+                "endDate": (stop - timedelta(hours=1)).isoformat(),
+            },
+            deadline,
+            call=EpiasCall.DAY_AHEAD_PRICE,
+            base=DAY_AHEAD_URL,
+        )
+        with _answer(EpiasCall.DAY_AHEAD_PRICE):
+            items = payload.get("items")
+            if not isinstance(items, list):
+                raise EpiasError("invalid_epias_schema")
+            page = payload.get("page")
+            if page is not None and _object(page).get("total") not in (None, len(items)):
+                raise EpiasError("invalid_epias_pagination")
+            return _whole_price_days(items, first, last)
 
     def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
         return self._list_plants("powerplant-list", EpiasCall.REALTIME_DIRECTORY, deadline)

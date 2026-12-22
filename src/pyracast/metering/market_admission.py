@@ -352,7 +352,7 @@ def _claim_has_priority(
     job = candidate_for(kind, work_id, now)
     if (
         job.internal
-        or job.priority == 5
+        or job.priority >= 5
         or kind == DIRECTORY
         or (kind == PUBLICATION and job.priority == 4)
     ) and not history_allowed(now, extra_live_due=extra_live_due):

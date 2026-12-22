@@ -54,6 +54,7 @@ from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.errors import raises_code
 from tests.support.job_states import complete_meter_requirements
 from tests.support.market_directory import UNRELATED, publish
+from tests.support.market_prices import leave_out_prices
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_periods import Meter, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected, day_data
@@ -232,6 +233,7 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
     moment: datetime,
     bounded: bool,
 ) -> None:
+    leave_out_prices(monkeypatch)
     system, _, failing = connected(monkeypatch)
     other_meter = Meter(realtime=8, code="40X0000000000002")
     healthy = connect(

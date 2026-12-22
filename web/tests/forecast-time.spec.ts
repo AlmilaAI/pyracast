@@ -234,19 +234,19 @@ test("the downloads of Automatic and the best forecast are named by the update t
     const { times, panel } = await openForecast(page, "2026-11-11");
     const download = async () => {
         const file = page.waitForEvent("download");
-        await panel.getByRole("button", { name: "Download CSV" }).click();
+        await panel.getByRole("button", { name: "Download Excel" }).click();
         return (await file).suggestedFilename();
     };
     const shown = panel.getByText(/^Forecast made at /);
 
     await expect(shown).toHaveText("Forecast made at 10 Nov, 08:50");
     expect(await download()).toBe(
-        "pyracast-w1-sunfield-energy-p11-east-array-2026-11-11-20261110T0850-generation.csv",
+        "pyracast-w1-sunfield-energy-p11-east-array-2026-11-11-20261110T0850-generation.xlsx",
     );
     await times.selectOption("best");
     await expect(shown).toHaveText("Forecast made at 10 Nov, 09:50");
     expect(await download()).toBe(
-        "pyracast-w1-sunfield-energy-p11-east-array-2026-11-11-20261110T0950-generation.csv",
+        "pyracast-w1-sunfield-energy-p11-east-array-2026-11-11-20261110T0950-generation.xlsx",
     );
 });
 
@@ -433,7 +433,7 @@ for (const language of ["en", "tr"] as const) {
             const download = page.waitForEvent("download");
             await panel
                 .getByRole("button", {
-                    name: language === "tr" ? "CSV indir" : "Download CSV",
+                    name: language === "tr" ? "Excel indir" : "Download Excel",
                 })
                 .click();
             expect((await download).suggestedFilename()).toContain("T0850");

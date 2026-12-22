@@ -211,6 +211,16 @@ PRESENTATION: Mapping[str, Presentation] = {
     "interrupted_market_acquisitions": Presentation(
         gettext_lazy("Interrupted shared meter collection"), RECOVERS, MARKET, "action"
     ),
+    "missing_market_prices": Presentation(
+        gettext_lazy("Missing day-ahead prices"),
+        gettext_lazy(
+            "A day's final prices are missing. Collection retries by itself; "
+            "check the market account and the worker."
+        ),
+        MARKET,
+        "action",
+        recent=False,
+    ),
     "official_schedule_incidents": Presentation(
         gettext_lazy("Official schedule collection incidents"),
         gettext_lazy(
@@ -449,7 +459,7 @@ PRESENTATION: Mapping[str, Presentation] = {
 
 def action_url(key: str) -> str:
     scope = check(key).scope
-    if scope in ("market_acquisitions", "market_incidents"):
+    if scope in ("market_acquisitions", "market_incidents", "market_prices"):
         return reverse("admin:workspace_market_collection")
     if scope == "grid":
         return reverse("admin:workspace_weather_grid")

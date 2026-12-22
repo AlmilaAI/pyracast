@@ -1520,6 +1520,7 @@ def test_delivery_health_compiled_counts_match_listed_across_all_checks_and_boun
         "official_schedules",
         "market_incidents",
         "market_acquisitions",
+        "market_prices",
     }
 
     def assert_parity(at: datetime, lag: timedelta) -> None:
@@ -1586,7 +1587,7 @@ def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
                 assert not operation().error
             per_phase[name] = len(phase_statements)
     broker.close()
-    assert len(total) <= 138, (len(total), per_phase)
+    assert len(total) <= 140, (len(total), per_phase)
     assert per_phase["reconcile"] <= 21, per_phase
     assert per_phase["metering"] <= 52, per_phase
 

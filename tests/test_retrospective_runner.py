@@ -64,6 +64,7 @@ from tests.support.job_states import (
     complete_meter_requirements,
     succeed_schedule_discovery_job,
 )
+from tests.support.market_prices import leave_out_prices
 from tests.support.meter_acquisition import install_store
 from tests.support.metering import connect
 from tests.support.method_issues import (
@@ -113,6 +114,7 @@ def publish_background(actor: Actor[[int], None]) -> int:
 
 @pytest.fixture
 def site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, PlantMethodFacts]:
+    leave_out_prices(monkeypatch)
     install_store(monkeypatch)
     system, plant, facts = retrospective_plant(monkeypatch)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")

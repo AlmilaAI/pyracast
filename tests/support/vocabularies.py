@@ -63,6 +63,8 @@ from pyracast.metering.models import (
     MarketAccount,
     MarketDispatchCleanup,
     MarketDispatchKind,
+    MarketPrice,
+    MarketPriceFeed,
     MeterCollection,
     MeterEdition,
     MeterIncident,
@@ -531,6 +533,16 @@ def _directory_notice(patch: pytest.MonkeyPatch) -> DirectoryNameNotice:
         new_name="Second",
         recorded_at=NOW,
     )
+
+
+def _market_price(_patch: pytest.MonkeyPatch) -> MarketPrice:
+    return MarketPrice.objects.create(
+        series="day_ahead", starts_at=NOW, publication=1, price=0, first_seen_at=NOW
+    )
+
+
+def _market_price_feed(_patch: pytest.MonkeyPatch) -> MarketPriceFeed:
+    return MarketPriceFeed.objects.create(series="day_ahead", available_at=NOW)
 
 
 def _directory_refresh(_patch: pytest.MonkeyPatch) -> DirectoryRefresh:
@@ -1167,6 +1179,8 @@ STORED_VOCABULARIES = (
     StoredVocabulary(DirectoryRefresh, "status", _directory_refresh, published=False),
     StoredVocabulary(DirectoryRefresh, "last_call", _directory_refresh, published=False),
     StoredVocabulary(DirectoryRefresh, "last_error", _directory_refresh, published=False),
+    StoredVocabulary(MarketPrice, "series", _market_price, published=False),
+    StoredVocabulary(MarketPriceFeed, "series", _market_price_feed, published=False),
     StoredVocabulary(PlantCodeProposal, "outcome", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "origin", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "accepted_origin", _plant_code_proposal, published=False),

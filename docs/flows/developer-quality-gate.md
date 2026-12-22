@@ -25,8 +25,8 @@
 - Web check commands run `scripts/check_web.py` outside the project environment; after editing its header,
   relock with `uv lock --no-config --script scripts/check_web.py`. `PLAYWRIGHT_WEB_PORT=<port> npm --prefix web test`
   moves the mocked web server off port 3100 for parallel checkouts.
-- On a push or dispatch of `main`, `Web production build` shards the mocked browser suite against the
-  production build across separate runners (each gating `CI result`) while running the worker scenarios once.
+- In a run that can be released (a merge queue group, or a push or dispatch of `main`), `Shipped web tests` run
+  the mocked browser suite against the production build in parts.
 - A transactional test's teardown empties every table but keeps the content types and permissions while
   they are as Django created them; any other `post_migrate` receiver turns that off
   (`tests/database_teardown`).
