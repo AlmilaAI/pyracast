@@ -11,9 +11,10 @@ import {
     energyValue,
     fitsDecimals,
     intervalKey,
-    isThousandsDotIssue,
+    isTypedValueIssue,
     type Draft,
     type Editor,
+    type EditorIssue,
     type EnergyUnit,
     type GroupRevertOutcome,
     type History,
@@ -258,9 +259,12 @@ function contentOf(editor: Draft, action: "set" | "revert") {
                 editor.quality,
             ]);
         }
-        const energy = energyValue(editor.energy);
-        if (energy === null) return null;
-        return JSON.stringify([action, editor.unit, energy, editor.quality]);
+        return JSON.stringify([
+            action,
+            editor.unit,
+            energyValue(editor.energy),
+            editor.quality,
+        ]);
     }
     return JSON.stringify([action]);
 }
@@ -318,9 +322,7 @@ export function repeatsAttempt(editor: Draft) {
 // The failure of the write that is still outstanding, which a reload or an orphaned editor keeps.
 function outstandingIssue(editor: Editor) {
     return editor.status === "failed" &&
-        editor.issue !== "invalid_energy" &&
-        editor.issue !== "too_many_decimals" &&
-        !isThousandsDotIssue(editor.issue) &&
+        !isTypedValueIssue(editor.issue) &&
         !editor.issue.read &&
         editor.attempt
         ? editor.issue
@@ -433,6 +435,33 @@ export function unsentInput({ draft, editor }: Screen) {
     );
 }
 
+function typedEnergyIssue(open: Draft, locale?: string): EditorIssue | null {
+    if (energyUntouched(open)) return null;
+    const thousands = ambiguousThousandsDot(
+        open.energy,
+        open.unit === "kWh" ? 1000 : 1,
+        open.opened.energy,
+        open.confirmedDecimal,
+        locale,
+    );
+    if (thousands) return thousands;
+    if (energyValue(open.energy) === null) return "invalid_energy";
+    return fitsDecimals(open.energy, open.decimals)
+        ? null
+        : "too_many_decimals";
+}
+
+function withIssue(screen: Screen, open: Draft, issue: EditorIssue): Screen {
+    return {
+        ...screen,
+        editor: {
+            ...withAttempt(open, open.attempt),
+            status: "failed",
+            issue,
+        },
+    };
+}
+
 function editingOn(editor: Editor, row: Interval) {
     return (editor.status === "editing" || editor.status === "failed") &&
         editor.key === intervalKey(row)
@@ -522,9 +551,7 @@ export function reconcileEditor(
     }
     if (
         editor.status === "failed" &&
-        editor.issue !== "invalid_energy" &&
-        editor.issue !== "too_many_decimals" &&
-        !isThousandsDotIssue(editor.issue) &&
+        !isTypedValueIssue(editor.issue) &&
         editor.issue.read
     )
         return { ...values(editor), status: "editing" };
@@ -655,56 +682,16 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
             };
             let change: StagedChange;
             if (event.action === "set") {
-                if (energyUntouched(open)) {
-                    change = {
-                        ...bounds,
-                        action: "set",
-                        preservedEnergyMwh: open.preservedEnergyMwh,
-                        quality: open.quality,
-                    };
-                } else {
-                    const dotIssue = ambiguousThousandsDot(
-                        open.energy,
-                        open.unit === "kWh" ? 1000 : 1,
-                        open.opened.energy,
-                        open.confirmedDecimal,
-                        event.locale,
-                    );
-                    if (dotIssue)
-                        return {
-                            ...screen,
-                            editor: {
-                                ...values(open),
-                                status: "failed",
-                                issue: dotIssue,
-                            },
-                        };
-                    const energy = energyValue(open.energy);
-                    if (energy === null)
-                        return {
-                            ...screen,
-                            editor: {
-                                ...values(open),
-                                status: "failed",
-                                issue: "invalid_energy",
-                            },
-                        };
-                    if (!fitsDecimals(open.energy, open.decimals))
-                        return {
-                            ...screen,
-                            editor: {
-                                ...values(open),
-                                status: "failed",
-                                issue: "too_many_decimals",
-                            },
-                        };
-                    change = {
-                        ...bounds,
-                        action: "set",
-                        energy,
-                        quality: open.quality,
-                    };
-                }
+                const issue = typedEnergyIssue(open, event.locale);
+                if (issue) return withIssue(screen, open, issue);
+                change = {
+                    ...bounds,
+                    action: "set",
+                    quality: open.quality,
+                    ...(energyUntouched(open)
+                        ? { preservedEnergyMwh: open.preservedEnergyMwh }
+                        : { energy: energyValue(open.energy)! }),
+                };
             } else {
                 change = {
                     ...bounds,
@@ -876,52 +863,16 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
             const open = editingOn(editor, event.row);
             if (screen.access !== "direct" || !open) return screen;
             if (event.action === "set" && !event.row.can_edit) return screen;
-            const untouched = event.action === "set" && energyUntouched(open);
-            if (event.action === "set" && !untouched) {
-                const dotIssue = ambiguousThousandsDot(
-                    open.energy,
-                    open.unit === "kWh" ? 1000 : 1,
-                    open.opened.energy,
-                    open.confirmedDecimal,
-                    event.locale,
-                );
-                if (dotIssue)
-                    return {
-                        ...screen,
-                        editor: {
-                            ...values(open),
-                            status: "failed",
-                            issue: dotIssue,
-                        },
-                    };
-            }
+            const issue =
+                event.action === "set"
+                    ? typedEnergyIssue(open, event.locale)
+                    : null;
+            if (issue) return withIssue(screen, open, issue);
             const payload = contentOf(open, event.action);
             const repeat =
                 open.attempt?.payload === payload ? open.attempt : undefined;
             if (event.action === "revert" && !event.row.can_revert && !repeat)
                 return screen;
-            if (payload === null)
-                return {
-                    ...screen,
-                    editor: {
-                        ...values(open),
-                        status: "failed",
-                        issue: "invalid_energy",
-                    },
-                };
-            if (
-                event.action === "set" &&
-                !untouched &&
-                !fitsDecimals(open.energy, open.decimals)
-            )
-                return {
-                    ...screen,
-                    editor: {
-                        ...values(open),
-                        status: "failed",
-                        issue: "too_many_decimals",
-                    },
-                };
             const write =
                 repeat ??
                 writeFor(
