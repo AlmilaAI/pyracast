@@ -2,6 +2,7 @@ import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -58,7 +59,7 @@ class Market:
         assert str(request.url) == f"{DAY_AHEAD_URL}/mcp"
         body = json.loads(request.content)
         first, last = (datetime.fromisoformat(body[key]) for key in ("startDate", "endDate"))
-        assert (first.time(), last.time()) == (time(0), time(23))
+        assert (first.time(), last.time()) == (time(0), time(0))
         self.asked.append((first.date(), last.date()))
         if self.refusal is not None:
             return self.refusal
@@ -198,6 +199,31 @@ def test_a_pause_of_the_shared_account_holds_the_prices() -> None:
     market.refusal = None
     assert market.visit(at("14:20")) is None
     assert market.visit(at("14:23")) is True
+    assert len(values(TOMORROW)) == 24
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_refused_request_is_asked_again_only_after_an_hour() -> None:
+    market = Market(published_through=TOMORROW)
+    market.refusal = httpx.Response(400)
+    assert market.visit(at("14:02")) is False
+
+    market.refusal = None
+    assert market.visit(at("15:01")) is None
+    assert market.visit(at("15:03")) is True
+    assert len(values(TOMORROW)) == 24
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_refused_request_does_not_delay_the_next_final_prices() -> None:
+    market = Market(published_through=TOMORROW)
+    market.refusal = httpx.Response(400)
+    assert market.visit(at("13:30")) is False
+
+    market.refusal = None
+    assert market.visit(at("14:02")) is True
     assert len(values(TOMORROW)) == 24
 
 
@@ -442,15 +468,40 @@ def test_a_first_day_whose_prices_never_arrive_is_reported_before_plans_close() 
     assert missing_prices(at("15:04")) == 1
 
 
-def read(payload: dict[str, Any]) -> dict[date, Any]:
+def read(
+    payload: dict[str, Any],
+    first: date = TODAY,
+    last: date = TODAY,
+    bodies: list[dict[str, Any]] | None = None,
+) -> dict[date, Any]:
     def answer(request: httpx.Request) -> httpx.Response:
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
+        if bodies is not None:
+            bodies.append(json.loads(request.content))
         return httpx.Response(200, json=payload)
 
     with httpx.Client(transport=httpx.MockTransport(answer)) as http:
         client = EpiasClient(http, username=USERNAME, password=PASSWORD)
-        return client.day_ahead_prices(TODAY, TODAY)
+        return client.day_ahead_prices(first, last)
+
+
+def test_the_request_names_whole_days() -> None:
+    bodies: list[dict[str, Any]] = []
+    read({"items": []}, TODAY, TOMORROW, bodies)
+    assert bodies == [
+        {"startDate": "2026-11-09T00:00:00+03:00", "endDate": "2026-11-10T00:00:00+03:00"}
+    ]
+
+
+def test_a_recorded_day_is_read_as_24_prices() -> None:
+    day = date(2026, 5, 30)
+    recorded = Path(__file__).parent / "fixtures" / "epias_day_ahead_prices.json"
+    prices = read(json.loads(recorded.read_text()), day, day)[day]
+    assert [price.starts_at for price in prices] == [
+        datetime(2026, 5, 29, 21, tzinfo=UTC) + timedelta(hours=hour) for hour in range(24)
+    ]
+    assert [price.price for price in prices[:2]] == [Decimal(171), Decimal(165)]
 
 
 @pytest.mark.parametrize(

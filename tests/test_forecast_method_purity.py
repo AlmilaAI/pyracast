@@ -118,3 +118,78 @@ def test_quarter_disaggregation_module_is_pure_and_isolated_from_hourly_method()
             target == f"{PACKAGE}.quarters" or target.startswith(f"{PACKAGE}.quarters.")
             for target in imported
         ), (isolated, imported)
+
+
+FORECAST_RUN_SETUP = """
+import importlib
+import sys
+
+import django
+from django.apps import AppConfig
+from django.conf import settings
+
+
+class Accounts(AppConfig):
+    name = "pyracast.accounts"
+
+
+class HostedWeather(AppConfig):
+    name = "pyracast.hosted_weather"
+
+
+settings.configure(
+    USE_TZ=True,
+    INSTALLED_APPS=[
+        "django.contrib.contenttypes",
+        "django.contrib.auth",
+        "allauth",
+        "allauth.account",
+        "allauth.socialaccount",
+        "allauth.mfa",
+        "__main__.Accounts",
+        "__main__.HostedWeather",
+        "pyracast.regions",
+        "pyracast.connections",
+        "pyracast.forecasts",
+        "pyracast.plants",
+        "pyracast.incidents",
+        "pyracast.metering",
+        "pyracast.method_forecasts",
+        "pyracast.notifications",
+        "pyracast.change_requests",
+        "pyracast.orchestration",
+    ],
+    MIDDLEWARE=["allauth.account.middleware.AccountMiddleware"],
+)
+django.setup()
+for module in (
+    "pyracast.method_forecasts.inputs",
+    "pyracast.plants.capacity",
+    "pyracast.plants.layout",
+    "pyracast.incidents.evidence",
+):
+    importlib.import_module(module)
+unwanted = {
+    "django.contrib.admin.models",
+    "pyracast.accounts.forms",
+    "pyracast.api.serializers",
+    "pyracast.method_forecasts.open_stop_runtime",
+}
+print(*sorted(unwanted & sys.modules.keys()))
+"""
+
+
+def test_the_forecast_method_loads_without_admin_and_http(tmp_path: Path) -> None:
+    environment = os.environ.copy()
+    environment.pop("DJANGO_SETTINGS_MODULE", None)
+    result = subprocess.run(  # noqa: S603 -- fixed source of this module.
+        [sys.executable, "-I", "-c", FORECAST_RUN_SETUP],
+        cwd=tmp_path,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == ""

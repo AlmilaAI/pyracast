@@ -987,12 +987,12 @@ class EpiasClient:
 
         The provider lists prices still open to objection in a service of its own, `interim-mcp`.
         """
-        start, stop = kgup_day_bounds(first)[0], kgup_day_bounds(last)[1]
         payload = self._data(
             "mcp",
+            # Unlike the plan service, this one takes whole days: both ends at midnight.
             {
-                "startDate": start.isoformat(),
-                "endDate": (stop - timedelta(hours=1)).isoformat(),
+                "startDate": kgup_day_bounds(first)[0].isoformat(),
+                "endDate": kgup_day_bounds(last)[0].isoformat(),
             },
             deadline,
             call=EpiasCall.DAY_AHEAD_PRICE,
