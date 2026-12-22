@@ -48,7 +48,7 @@ test("partial generation explains hidden missing hours", async ({ page }) => {
     await expect(page.getByRole("main").getByRole("status")).toHaveText(
         "Data is missing for some hours.",
     );
-    await expect(page.locator("section.panel .stat")).toHaveCount(0);
+    await expect(page.locator("section.panel .day-total")).toHaveCount(0);
     await expect(
         page.getByRole("checkbox", { name: "Show full day" }),
     ).toHaveCount(0);

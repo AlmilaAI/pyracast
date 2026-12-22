@@ -395,7 +395,7 @@ test("generation distinguishes zero from unavailable interval values and gives n
     await expect(
         page.getByText("Data is missing for some hours.", { exact: true }),
     ).toBeVisible();
-    await expect(page.locator("section.panel .stat")).toHaveCount(0);
+    await expect(page.locator("section.panel .day-total")).toHaveCount(0);
     const table = page.getByRole("table");
     await expect(table.getByRole("columnheader")).toHaveText([
         "Time",
