@@ -10,8 +10,8 @@ import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { useSessionState } from "@/lib/session-client";
 import { useKeptFiguresPreference } from "@/features/saved/saved-figures";
-import { PlantIcon } from "./plant-icon";
-import { matchesSearch, siteName } from "./portfolio-search";
+import { PlantList } from "./plant-list";
+import { matchesSearch } from "./portfolio-search";
 import {
     clearDraft,
     readDraft,
@@ -29,16 +29,14 @@ const PlantOnboarding = dynamic(() =>
 );
 import { Field, Select } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
-import { Empty, Notice, RefreshFailed } from "@/ui/ui";
-import { StatusTag, useLabel } from "@/ui/vocabulary";
+import { Empty, Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
+import { useLabel } from "@/ui/vocabulary";
 import { useWorkspace } from "@/features/workspace/workspace-shell";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { DeletedNotice } from "@/features/trash/recent-deletion";
 
-type ReminderSummary = components["schemas"]["ReminderSummaryOutput"];
 type SiteStatus = components["schemas"]["RegionStatusEnum"];
 
-const unsent = new Set(["failed", "skipped", "cancelled"]);
 const FILTER_THRESHOLD = 8;
 const SITE_STATUSES: readonly SiteStatus[] = [
     "pending",
@@ -46,40 +44,6 @@ const SITE_STATUSES: readonly SiteStatus[] = [
     "rejected",
     "suspended",
 ];
-
-function ForecastEmailLine({
-    reminder,
-    status,
-}: {
-    reminder: ReminderSummary;
-    status: SiteStatus;
-}) {
-    const t = useTranslations("Dashboard");
-    const label = useLabel();
-    const { state } = reminder;
-    const last = reminder.last_delivery;
-    // A slot recorded after a restore may have gone out from the older database.
-    const outcome =
-        last?.last_error === "restored" ? "uncertain" : last?.status;
-    const text = (): string | null => {
-        if (status === "rejected" || status === "suspended") return null;
-        if (state === "paused_by_user" || state === "waiting_for_approval")
-            return null;
-        if (state !== "sending")
-            return t("forecastEmail", { state: label("ReminderState", state) });
-        if (outcome === "uncertain")
-            return t("forecastEmail", {
-                state: label("NotificationDeliveryStatus", outcome),
-            });
-        return outcome && unsent.has(outcome)
-            ? t("forecastEmail", {
-                  state: label("NotificationDeliveryStatus", "failed"),
-              })
-            : null;
-    };
-    const line = text();
-    return line && <p className="fine">{line}</p>;
-}
 
 export function Portfolio() {
     const t = useTranslations("Dashboard");
@@ -151,6 +115,16 @@ export function Portfolio() {
         (site) =>
             (activeStatus === "all" || site.status === activeStatus) &&
             matchesSearch(site, activeSearch, locale),
+    );
+    const deletedPlants = canManage && !creating && (
+        <div className="portfolio-footer">
+            <button
+                className="text-button"
+                onClick={() => navigate(routes.trash(tenant.id))}
+            >
+                {t("recycleBin")}
+            </button>
+        </div>
     );
     const narrowed = filtered.length !== rows.length;
     return (
@@ -256,18 +230,7 @@ export function Portfolio() {
             {(creating || Boolean(savedDraft)) && rows.length === 0 ? (
                 <>
                     <RefreshFailed resource={sites} />
-                    {canManage && (
-                        <div className="portfolio-footer">
-                            <button
-                                className="text-button"
-                                onClick={() =>
-                                    navigate(routes.trash(tenant.id))
-                                }
-                            >
-                                {t("recycleBin")}
-                            </button>
-                        </div>
-                    )}
+                    {deletedPlants}
                 </>
             ) : (
                 <section className="panel" aria-label={t("plants")}>
@@ -314,89 +277,12 @@ export function Portfolio() {
                     </p>
                     <RefreshFailed resource={sites} />
                     {sites.error && !sites.data && (
-                        <>
-                            <Notice error>{sites.error}</Notice>
-                            <button
-                                className="button secondary"
-                                onClick={sites.retry}
-                            >
-                                {t("retry")}
-                            </button>
-                        </>
+                        <ReadFailed resource={sites} />
                     )}
                     {sites.loading ? (
                         <p role="status">{t("loadingPlants")}</p>
                     ) : !sites.data ? null : filtered.length ? (
-                        <div className="region-grid">
-                            {filtered.map((site) => {
-                                const current = site.plant?.capacity.rows.find(
-                                    (row) => row.state === "current",
-                                );
-                                return (
-                                    <button
-                                        className="region-card"
-                                        key={site.id}
-                                        onClick={() => open(site.id)}
-                                    >
-                                        <div className="region-card-top">
-                                            <span
-                                                className="location-icon"
-                                                aria-hidden="true"
-                                            >
-                                                <PlantIcon />
-                                            </span>
-                                            {site.status !== "approved" && (
-                                                <StatusTag
-                                                    group="RegionStatus"
-                                                    value={site.status}
-                                                />
-                                            )}
-                                        </div>
-                                        <h2>{siteName(site)}</h2>
-                                        {current && site.plant && (
-                                            <p>
-                                                {format.recordedQuantityScaled(
-                                                    current.dc_capacity_mw,
-                                                    site.plant.display_units
-                                                        .dc_power,
-                                                    site.plant.display_units
-                                                        .scale,
-                                                )}
-                                            </p>
-                                        )}
-                                        {site.attention &&
-                                            site.attention !==
-                                                "setup_incomplete" && (
-                                                <p className="attention">
-                                                    {t("attentionReason", {
-                                                        reason: label(
-                                                            "SiteAttention",
-                                                            site.attention,
-                                                        ),
-                                                    })}
-                                                </p>
-                                            )}
-                                        {site.reminder && (
-                                            <ForecastEmailLine
-                                                reminder={site.reminder}
-                                                status={site.status}
-                                            />
-                                        )}
-                                        <div className="region-card-bottom">
-                                            <span>
-                                                {site.plant ||
-                                                site.edit_blocked_reason
-                                                    ? t("openPlant")
-                                                    : canManage
-                                                      ? t("completeSetup")
-                                                      : t("awaitingSetup")}
-                                            </span>
-                                            <PlantIcon arrow />
-                                        </div>
-                                    </button>
-                                );
-                            })}
-                        </div>
+                        <PlantList tenant={tenant.id} sites={filtered} />
                     ) : (
                         <>
                             {rows.length ? (
@@ -404,36 +290,25 @@ export function Portfolio() {
                                     {t("differentSearch")}
                                 </Empty>
                             ) : offerCreate ? (
-                                <>
-                                    <Empty title={t("firstPlant")}>
-                                        {t("addDetails")}
-                                    </Empty>
-                                    <div className="empty-action">
+                                <Empty
+                                    title={t("firstPlant")}
+                                    action={
                                         <button
                                             className="button"
                                             onClick={() => setCreating(true)}
                                         >
                                             {t("addPlant")}
                                         </button>
-                                    </div>
-                                </>
+                                    }
+                                >
+                                    {t("addDetails")}
+                                </Empty>
                             ) : (
                                 !canManage && <Empty title={t("noPlants")} />
                             )}
                         </>
                     )}
-                    {canManage && (
-                        <div className="portfolio-footer">
-                            <button
-                                className="text-button"
-                                onClick={() =>
-                                    navigate(routes.trash(tenant.id))
-                                }
-                            >
-                                {t("recycleBin")}
-                            </button>
-                        </div>
-                    )}
+                    {deletedPlants}
                     {tenant.support_changed_at && (
                         <p className="fine">
                             {t("supportChanged", {

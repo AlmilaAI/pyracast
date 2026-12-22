@@ -10,7 +10,8 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   details omits mounting and refuses overrides while keeping name, meter point, production start and AC editable.
 - Before approval, edits stay on the submission and apply at approval. New configurations start uncalibrated and
   supersede open calibrations and prior meter jobs ([calibration](calibration.md)).
-- EPİAŞ EIC codes live in Settings ([epias-collection](epias-collection.md)). Proposed codes must pass format
+- EPİAŞ EIC codes live in Settings ([epias-collection](epias-collection.md)), unseen while an unlicensed plant has
+  none. Proposed codes must pass format
   and check-character rules (`src/pyracast/eic.py`), except codes previously connected on that plant skip the
   check-character refusal; non-40W codes only warn.
 - Workspace writers set the forecast interval (`Plant.forecast_interval_minutes`) of active plants in Technical
@@ -48,10 +49,9 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   row changed); explicit `null` clears, and a sent `consumption_sites` list replaces the stored list whole.
   A change also clears omitted fields that no longer apply (`src/pyracast/plants/regime.py`); a declared grid
   level stays.
-- Unlicensed grid level defaults to `distribution` (`assumed`) with effective-date preview; only platform staff
-  change it. The 10-year phase derives from `purchase_start` for `unlicensed_purchase`; warnings compute on read.
-- Each workspace holds one `MarketParticipant` and non-overlapping `BalanceGroupMembership` periods on Members,
-  shown on **Licence and sales** for licensed plants when set. Multi-company workspaces are a later change.
+- Unlicensed grid level defaults to `distribution` (`assumed`); only platform staff change it. The 10-year phase derives from `purchase_start` for `unlicensed_purchase`; warnings compute on read.
+- Each workspace holds one `MarketParticipant` and non-overlapping `BalanceGroupMembership` periods, edited by
+  admins on **Licence and sales** of a licensed plant. Multi-company workspaces are a later change.
 
 ## Display units
 - `src/pyracast/plants/display_units.py` derives units from today's licence row (`unlicensed` →

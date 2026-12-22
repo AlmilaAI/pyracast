@@ -142,9 +142,7 @@ export function SignedInDevices() {
                                 <span className="linked-provider-identity">
                                     <strong>{device}</strong>
                                     {session.is_current && (
-                                        <Tag tone="success">
-                                            {t("thisDevice")}
-                                        </Tag>
+                                        <Tag>{t("thisDevice")}</Tag>
                                     )}
                                     <span className="muted">
                                         {t("details", {
