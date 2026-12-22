@@ -147,6 +147,17 @@ def test_two_intervals_of_tomorrow_are_recorded_once_and_change_only_its_forecas
     assert read.forecast(0)["outage_scenario"] is None
 
 
+def test_every_separate_hour_of_a_day_fits_one_request(series_reads: SeriesReads) -> None:
+    start = day_start(series_reads, 1)
+    first, *further = [
+        {"starts_at": start + hour * HOUR, "ends_at": start + (hour + 1) * HOUR}
+        for hour in range(0, 24, 2)
+    ]
+    body = planned(first["starts_at"], first["ends_at"], further_periods=further)
+    assert send(series_reads, body).status_code == 201
+    assert PlantIncident.objects.count() == 12
+
+
 def test_overlapping_intervals_record_nothing(series_reads: SeriesReads) -> None:
     start = day_start(series_reads, 1)
     again = {"starts_at": start + 11 * HOUR, "ends_at": start + 13 * HOUR}

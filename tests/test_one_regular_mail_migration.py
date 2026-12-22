@@ -63,7 +63,7 @@ def local(day: date, clock: str) -> datetime:
 
 
 def test_the_release_keeps_one_regular_email_a_day_and_the_history() -> None:
-    leaf = [("notifications", "0027_one_regular_forecast_mail")]
+    leaf = MigrationExecutor(connection).loader.graph.leaf_nodes("notifications")
     before = [("notifications", "0026_updated_forecast_mail")]
     expected: dict[int, tuple[str, str, str]] = {}
     MigrationExecutor(connection).migrate(before)

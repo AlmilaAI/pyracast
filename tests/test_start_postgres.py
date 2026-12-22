@@ -11,7 +11,16 @@ import pytest
 
 from scripts import start_postgres
 
-NON_DURABLE = ("-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off")
+NON_DURABLE = (
+    "-c",
+    "fsync=off",
+    "-c",
+    "synchronous_commit=off",
+    "-c",
+    "full_page_writes=off",
+    "-c",
+    "autovacuum=off",
+)
 
 
 def record_commands(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:

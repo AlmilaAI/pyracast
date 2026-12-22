@@ -48,6 +48,7 @@ import {
     type Outage,
     type OutageChange,
     type OutageControls,
+    type Period,
     type Stale,
 } from "./model";
 import styles from "./outage-editor.module.css";
@@ -503,6 +504,7 @@ export function OutageFields({
 export function OutageEditor({
     outage,
     planning,
+    stopHours,
     stale,
     timezone,
     ceilings,
@@ -519,6 +521,7 @@ export function OutageEditor({
 }: {
     outage?: Outage;
     planning: boolean;
+    stopHours?: Period[];
     stale: Stale | null;
     timezone: string;
     ceilings?: Ceilings;
@@ -663,6 +666,7 @@ export function OutageEditor({
                         outage={outage}
                         timezone={timezone}
                         several={direct && !outage}
+                        stopHours={stopHours}
                     />
                 ) : (
                     <OutageFields

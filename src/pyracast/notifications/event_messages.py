@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.template.loader import render_to_string
-from django.utils import translation
+from django.utils import timezone, translation
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.account_mail import mail_time
@@ -22,10 +22,35 @@ from pyracast.accounts.models import (
     WorkspaceAdminChange,
     WorkspaceRole,
 )
-from pyracast.notifications.links import plant_url, reminders_url, workspace_url
+from pyracast.change_requests.zero_price_hours import zero_price_hours
+from pyracast.notifications.links import (
+    outages_url,
+    plant_url,
+    reminders_url,
+    stop_hours_url,
+    workspace_url,
+)
 from pyracast.notifications.models import ReminderSchedule
+from pyracast.notifications.operations import recipient_limit
+from pyracast.notifications.recipients import recipient_key, recipient_keys
+from pyracast.notifications.zero_price_question import (
+    asked_plants,
+    question_action,
+    question_advice,
+    question_details,
+    question_headline,
+    question_recipients,
+)
+from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.models import Plant
-from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus, purge_due_of
+from pyracast.regions.models import (
+    AuditAction,
+    AuditEvent,
+    Region,
+    RegionStatus,
+    approved_at_current_revision,
+    purge_due_of,
+)
 from pyracast.regions.review import REVIEW_DECISIONS
 
 if TYPE_CHECKING:
@@ -218,6 +243,24 @@ def _purge_warning(mail: OutboundMail) -> EventMessage | None:
     )
 
 
+def _zero_price_hours(mail: OutboundMail) -> EventMessage | None:
+    now = timezone.now()
+    plant = asked_plants().filter(pk=int(mail.context["subject_id"])).first()
+    question = zero_price_hours(plant, now) if plant else None
+    if plant is None or question is None:
+        return None
+    region = plant.region
+    units = plant_display_units(plant, today=now.astimezone(ZoneInfo(region.timezone)).date())
+    return EventMessage(
+        region.tenant_id,
+        f"{plant.name}: {question_headline(question)}",
+        question_advice(),
+        question_action(),
+        stop_hours_url(outages_url(region), question.day),
+        (*_plant_details(region), *question_details(question, units, region.timezone)),
+    )
+
+
 COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
     OutboundMailKind.PLANT_APPROVED: _review,
     OutboundMailKind.PLANT_REJECTED: _review,
@@ -225,10 +268,28 @@ COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
     OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED: partial(_role, assigned=True),
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED: partial(_role, assigned=False),
     OutboundMailKind.PURGE_WARNING: _purge_warning,
+    OutboundMailKind.ZERO_PRICE_HOURS: _zero_price_hours,
 }
 
 
+def _receives_forecast(mail: OutboundMail) -> bool:
+    schedule = (
+        ReminderSchedule.objects.filter(
+            approved_at_current_revision("region__"),
+            region__plant=int(mail.context["subject_id"]),
+            enabled=True,
+        )
+        .select_related("region__tenant")
+        .first()
+    )
+    return schedule is not None and recipient_key(mail.recipient) in recipient_keys(
+        question_recipients(schedule, recipient_limit())
+    )
+
+
 def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
+    if mail.kind == OutboundMailKind.ZERO_PRICE_HOURS:
+        return _receives_forecast(mail)
     if mail.kind in PLANT_NOTICE_MAIL:
         if mail.recipient_user_id is None:
             return False

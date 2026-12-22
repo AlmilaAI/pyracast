@@ -13,6 +13,7 @@ from pyracast.accounts.authorization import Authority, WorkspaceAccess, access_o
 from pyracast.api import errors
 from pyracast.api.serializers import FiniteFloat, InputSerializer
 from pyracast.change_requests.queries import OwnPendingOutage, outage_proposal, own_pending_outages
+from pyracast.change_requests.zero_price_hours import zero_price_hours
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents import operations
 from pyracast.incidents.models import (
@@ -37,7 +38,8 @@ from pyracast.plants.api import ScopedView
 from pyracast.plants.models import MOST_INVERTER_STATIONS, Plant
 from pyracast.plants.serializers import AwareDateTime
 
-MOST_FURTHER_PERIODS = 5
+# A day holds at most twelve separate spells of whole hours.
+MOST_FURTHER_PERIODS = 11
 
 
 class ForecastUpdateImpactOutput(serializers.Serializer[dict[str, Any]]):
@@ -281,12 +283,18 @@ class IncidentListQuery(InputSerializer):
     scope = serializers.ChoiceField(choices=("all", "open_loss"), default="all")
 
 
+class ZeroPriceHoursOutput(serializers.Serializer[dict[str, Any]]):
+    periods = PeriodInput(many=True)
+    energy_mwh = serializers.FloatField()
+
+
 class IncidentPage(serializers.Serializer[dict[str, Any]]):
     count = serializers.IntegerField()
     next = serializers.URLField(allow_null=True)
     previous = serializers.URLField(allow_null=True)
     can_propose = serializers.BooleanField()
     proposal_unavailable_reason = serializers.CharField(allow_null=True)
+    zero_price_hours = ZeroPriceHoursOutput(required=False)
     results = IncidentListOutput(many=True)
 
 
@@ -311,6 +319,8 @@ class IncidentsView(ScopedView[PlantIncident]):
         page = cast(list[PlantIncident], self.paginate_queryset(rows))
         response = self.get_paginated_response(outage_rows(authority, plant, page))
         response.data.update(outage_proposal(authority, plant))
+        if question := zero_price_hours(plant, timezone.now()):
+            response.data["zero_price_hours"] = ZeroPriceHoursOutput(question.as_dict()).data
         return response
 
     @extend_schema(

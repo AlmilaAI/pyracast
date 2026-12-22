@@ -5,6 +5,7 @@ from decimal import Decimal
 from math import fsum
 from typing import Any, Literal, cast
 
+from pyracast.change_requests.zero_price_hours import ZeroPriceHours
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import (
     OpenLossPrompt,
@@ -64,6 +65,7 @@ class ForecastReport(MailIdentity):
     update_lead: str = ""
     open_losses: tuple[OpenLossPrompt, ...] = ()
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
+    zero_price_hours: ZeroPriceHours | None = None
 
     @property
     def unit(self) -> str:
@@ -427,4 +429,7 @@ def present_report(
         ),
         stale=stale,
         resolution_minutes=report_interval,
+        zero_price_hours=ZeroPriceHours.from_dict(question)
+        if isinstance(question := context.get("zero_price_hours"), Mapping)
+        else None,
     )
