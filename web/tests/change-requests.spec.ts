@@ -109,7 +109,7 @@ async function member(page: Page, language = "en") {
 async function openPlant(page: Page, tab: string) {
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: tab, exact: true }).click();
 }

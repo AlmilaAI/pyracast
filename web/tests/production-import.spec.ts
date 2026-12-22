@@ -223,8 +223,8 @@ for (const language of ["en", "tr"] as const) {
             await expect(
                 countRow(
                     tr
-                        ? "Santralin üretebileceğinin üstünde; geçersiz sayılacak4 Mayıs 2026, 7 Mayıs 2026, 9 Mayıs 2026 ve 2 gün daha"
-                        : "Above what the plant can deliver; will be marked invalid4 May 2026, 7 May 2026, 9 May 2026 and 2 more days",
+                        ? "Santralin üretebileceğinin üstünde; yüklenmeyecek4 Mayıs 2026, 7 Mayıs 2026, 9 Mayıs 2026 ve 2 gün daha"
+                        : "Above what the plant can deliver; will not be uploaded4 May 2026, 7 May 2026, 9 May 2026 and 2 more days",
                 ),
             ).toHaveText("12");
             await expect(
@@ -1170,7 +1170,7 @@ test("upload validation, conflict reporting and terminal import statuses render 
         "Upload expired after 5 values.",
         "Upload cancelled.",
         "the file has no light or panel temperature readings.",
-        "3 May 2026 and 1 more day. Put the whole day on one interval",
+        "These days do not keep one interval of 15, 30 or 60 minutes: 1 May 2026, 2 May 2026, 3 May 2026 and 1 more day. Put the whole day on one interval",
         "No date and time could be read in this file.",
     ];
     const statusLine = panel.locator("#import-status");
@@ -1179,6 +1179,124 @@ test("upload validation, conflict reporting and terminal import statuses render 
         await expect(statusLine).toContainText(expected);
     }
 });
+
+for (const language of ["en", "tr"] as const) {
+    test(`a phone says why a file is refused and takes a wrapped heading in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        await page.setViewportSize({ width: 390, height: 844 });
+        await signIn(page, { language });
+        await serveProduction(page, [{ can_edit: true }]);
+        const option = (column: string, refusal_code?: string) => ({
+            column,
+            fits_capacity: true,
+            inferred_unit: refusal_code ? "" : "kWh",
+            unit_choices: [],
+            example_producing_row: refusal_code
+                ? {}
+                : { raw: "12:00", start: "12:00–13:00", end: "11:00–12:00" },
+            refusal_code,
+        });
+        const job = {
+            id: 50,
+            status: "review",
+            review_version: 1,
+            file_name: "meter.xlsx",
+            timezone: "Europe/Istanbul",
+            measurement_basis: "net_export",
+            interval_minutes: 60,
+            display_units: unlicensed800KwUnits,
+            progress: {},
+            review: {
+                questions: ["column", "timestamp_edge"],
+                column_options: [
+                    option("Generation\n(kWh)"),
+                    option("Total (kWh)", "formula_column"),
+                ],
+                warnings: [],
+            },
+        };
+        let latest: Record<string, unknown> | null = null;
+        const answers: unknown[] = [];
+        await page.route("**/production/imports/**", (route) => {
+            const url = route.request().url();
+            if (url.endsWith("/answers/"))
+                answers.push(route.request().postDataJSON());
+            return route.fulfill({
+                json: url.endsWith("/imports/")
+                    ? { active: latest ? null : job, latest }
+                    : job,
+            });
+        });
+        const open = () => openPlant(page, tr ? "Üretim" : "Production");
+        const fits = async () =>
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(390);
+        await open();
+        const column = page.getByRole("combobox", {
+            name: tr
+                ? "Üretim değerleri hangi sütunda?"
+                : "Which column holds production?",
+        });
+        const formulas = page.getByText(
+            tr
+                ? "Saat veya üretim sütunu formül içeriyor. Excel'de sütunu kopyalayıp aynı yere değer olarak yapıştırın ve dosyayı yeniden yükleyin."
+                : "The time or production column holds formulas. In Excel, copy the column, paste it back as values, and upload the file again.",
+            { exact: true },
+        );
+        await expect(column).toHaveValue("");
+        await column.selectOption({ index: 2 });
+        await expect(formulas).toBeVisible();
+        await expect(page.getByRole("radio")).toHaveCount(0);
+        await column.selectOption({ index: 1 });
+        await expect(formulas).toHaveCount(0);
+        await page.getByRole("radio", { name: /12:00.*13:00/ }).check();
+        await fits();
+        await page
+            .getByRole("button", {
+                name: tr ? "İncelemeyi güncelle" : "Update review",
+            })
+            .click();
+        await expect
+            .poll(() => answers)
+            .toEqual([
+                {
+                    review_version: 1,
+                    column: "Generation\n(kWh)",
+                    timestamp_edge: "start",
+                },
+            ]);
+
+        for (const [review, text] of [
+            [
+                {
+                    refusal_code: "sun_offset_exceeded",
+                    offset_minutes: -60,
+                    offset_periods: [
+                        { first_day: "2025-01-01", last_day: "2025-03-31" },
+                        { first_day: "2025-11-01", last_day: "2025-12-31" },
+                    ],
+                },
+                tr
+                    ? "Üretim saatleri (1 Ocak 2025 – 31 Mart 2025, 1 Kasım 2025 – 31 Aralık 2025) yerel gün ışığından 60 dakika sapıyor."
+                    : "Production times (1 January 2025 – 31 March 2025, 1 November 2025 – 31 December 2025) are 60 minutes away from local daylight.",
+            ],
+            [
+                { refusal_code: "file_limits" },
+                tr
+                    ? "Bu dosya okunamayacak kadar büyük."
+                    : "This file is too large to read.",
+            ],
+        ] as const) {
+            latest = { ...job, status: "refused", review };
+            await page.reload();
+            await expect(page.locator("#import-status")).toContainText(text);
+            await fits();
+        }
+    });
+}
 
 test("refused rows download recovers from errors and works when browser storage is blocked", async ({
     page,

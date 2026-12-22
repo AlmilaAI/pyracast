@@ -148,9 +148,9 @@ def test_only_solar_nights_are_zero_and_only_daylight_can_freeze() -> None:
     assert result.review["night_zeroed"] > 1
     assert result.review["daylight_rest_zeroed"] == 1
     assert result.review["findings"]["frozen"]["count"] == 12
-    assert result.review["refused_by_reason"] == {"below_zero": 1}
+    assert result.review["refused_by_reason"] == {"below_zero": 1, "frozen": 12}
     assert result.rows[0].energy_mwh == 0
-    assert result.rows[50].quality == "valid"
+    assert result.rows[38].quality == "valid"
     for storage, other in ((True, False), (False, True)):
         row = Row(
             1,
@@ -162,7 +162,7 @@ def test_only_solar_nights_are_zero_and_only_daylight_can_freeze() -> None:
         )
         result = analyse(text, row, timestamp_edge="start")
         assert result.review["night_zeroed"] == 0
-        assert result.review["refused_by_reason"] == {"below_zero": 2}
+        assert result.review["refused_by_reason"] == {"below_zero": 2, "frozen": 12}
         assert result.rows[0].energy_mwh > 0
 
 
@@ -271,7 +271,7 @@ def test_workbook_numeric_cells_use_shortest_double_text_while_csv_keeps_exact_t
 
     csv_text = "Start,End,Actual (kWh)\n2026-05-01 10:00,2026-05-01 11:00,1.2344999999999999\n"
     csv_table = read_file(csv_text.encode(), "csv")
-    assert number(csv_table.rows[0].cells[2], csv_table.decimal_comma) == Decimal(
+    assert number(csv_table.rows[0].cells[2], csv_table.decimal_comma(2)) == Decimal(
         "1.2344999999999999"
     )
     csv_result = analyse(csv_text, unit="kWh")
@@ -352,7 +352,7 @@ def test_the_capacity_of_each_day_decides_what_stands_still() -> None:
         Row(2, date(2026, 5, 2), 14, 16, inverter_capacity_mw=14),
     )
     result = analyse(text, capacities=capacities, timestamp_edge="start")
-    assert {row.day for row in result.rows if row.quality == "invalid"} == {date(2026, 5, 1)}
+    assert {row.stamp[:10] for row in result.refused} == {"2026-05-01"}
     assert standing_and_frozen(result.review) == (8, 8)
 
 
@@ -393,16 +393,15 @@ def findings(text: str, capacity: Row = PLANT_14_MW_AC) -> dict[str, tuple[int, 
     }
 
 
-def test_a_reading_above_what_the_plant_can_deliver_is_kept_as_invalid() -> None:
+def test_a_reading_above_what_the_plant_can_deliver_is_refused() -> None:
     text = production_file({11: 12, 12: 15.4, 36: 15.5, 60: 17}, minutes=60)
     result = analyse(text, PLANT_14_MW_AC, timestamp_edge="start")
     assert result.review["findings"] == {
         "above_capacity": {"count": 2, "days": 2, "first_days": ["2026-05-02", "2026-05-03"]}
     }
-    assert result.review["refused"] == 0
-    assert [row.energy_mwh for row in result.rows if row.quality == "invalid"] == [
-        Decimal("15.5"),
-        Decimal(17),
+    assert [(row.value, row.reason) for row in result.refused] == [
+        ("15.5", "exceeds_capacity"),
+        ("17", "exceeds_capacity"),
     ]
 
 

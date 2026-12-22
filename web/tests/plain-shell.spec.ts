@@ -101,18 +101,17 @@ test("plant list hides normal tags, eyebrow, small-list controls, off/pending em
     );
 
     await page.goto("/app/w/1/");
-    await expect(
-        page.getByRole("heading", { name: "East array", level: 2 }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "East array" })).toBeVisible();
 
     await expect(page.locator(".page-heading .eyebrow")).toHaveCount(0);
     await expect(page.getByLabel("Search plants")).toHaveCount(0);
     await expect(page.getByLabel("Status")).toHaveCount(0);
-    await expect(page.locator(".region-card .tag")).toHaveCount(0);
+    await expect(page.locator(".plant-row .tag")).toHaveCount(0);
     await expect(page.locator("main")).not.toContainText("Forecast email off");
     await expect(page.locator("main")).not.toContainText("needs action");
-    await expect(page.locator(".region-card .attention")).toHaveCount(0);
-    await expect(page.locator("main")).toContainText("Finish adding the plant");
+    await expect(page.locator(".plant-row-problem")).toHaveText([
+        "Finish adding the plant",
+    ]);
 });
 
 test.describe("plant header timezone visibility", () => {
@@ -509,84 +508,6 @@ test("unread decided request shows visual dot and accessible text, clears after 
     );
 });
 
-test("balance group period accepts inclusive last day and stores the following day as ends_before", async ({
-    page,
-}) => {
-    await mockApi(page);
-    let posted: Record<string, unknown> | null = null;
-    let posts = 0;
-    const participant = {
-        revision: 1,
-        organization_id: "1234",
-        name: "Sunfield AS",
-        field_sources: { organization_id: "declared", name: "declared" },
-        balance_groups: [
-            {
-                id: 10,
-                starts_on: "2026-06-15",
-                ends_before: "2026-07-01",
-                group_name: "Alpha DSG",
-                group_code: null,
-                damping_pct: null,
-                field_sources: {
-                    starts_on: "declared",
-                    ends_before: "declared",
-                },
-                warnings: [],
-            },
-        ],
-    };
-    await page.route("**/api/tenants/1/members/", (route) =>
-        route.fulfill({
-            json: answer("WorkspaceMembersOutput", {
-                members: [],
-                plants_at_recipient_limit: 0,
-            }),
-        }),
-    );
-    await page.route("**/api/tenants/1/invitations/", (route) =>
-        route.fulfill({
-            json: answer("WorkspaceInvitationsOutput", { invitations: [] }),
-        }),
-    );
-    await page.route("**/api/tenants/1/market-participant/", (route) =>
-        route.fulfill({ json: participant }),
-    );
-    await page.route(
-        "**/api/tenants/1/market-participant/balance-groups/",
-        async (route) => {
-            posts += 1;
-            posted = route.request().postDataJSON() as Record<string, unknown>;
-            await route.fulfill({ json: participant });
-        },
-    );
-
-    await page.goto("/app/w/1/members/");
-    await expect(
-        page.getByRole("heading", { name: "Market registration", level: 2 }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Fix this period" }).click();
-    const lastDay = page.getByLabel("Last day (optional)");
-    await expect(lastDay).toHaveValue("2026-06-30");
-
-    // Adjacent invalid last day before start date is rejected locally with an inclusive message.
-    await lastDay.fill("2026-06-14");
-    await page
-        .getByRole("button", { name: "Save balance group period" })
-        .click();
-    await expect(
-        page.getByText("Last day must be the start date or later.").first(),
-    ).toBeVisible();
-    expect(posts).toBe(0);
-
-    // Same-day one-day period is valid and submits the following day as ends_before.
-    await lastDay.fill("2026-06-15");
-    await page
-        .getByRole("button", { name: "Save balance group period" })
-        .click();
-    await expect.poll(() => posted?.ends_before).toBe("2026-06-16");
-});
-
 test("pending invitations stays visible with retry when refresh fails after inviting on an empty list", async ({
     page,
 }) => {
@@ -597,17 +518,6 @@ test("pending invitations stays visible with retry when refresh fails after invi
                 members: [],
                 plants_at_recipient_limit: 0,
             }),
-        }),
-    );
-    await page.route("**/api/tenants/1/market-participant/", (route) =>
-        route.fulfill({
-            json: {
-                revision: 1,
-                organization_id: null,
-                name: null,
-                field_sources: {},
-                balance_groups: [],
-            },
         }),
     );
     let mode: "empty" | "fail" | "loaded" = "empty";
@@ -657,6 +567,9 @@ test("pending invitations stays visible with retry when refresh fails after invi
     ).toBeVisible();
     await expect(
         page.getByRole("heading", { name: "Invitations", level: 2 }),
+    ).toHaveCount(0);
+    await expect(
+        page.getByRole("heading", { name: "Market registration" }),
     ).toHaveCount(0);
 
     await page
@@ -708,7 +621,7 @@ test("plant list hides status filter below eight plants, offers only present sta
 
     list = [makeSite(1, "approved"), makeSite(2, "pending")];
     await page.reload();
-    await expect(page.locator(".region-card")).toHaveCount(2);
+    await expect(page.locator(".plant-row")).toHaveCount(2);
     await expect(page.locator("h1 .count")).toHaveText("2");
     await expect(page.getByLabel("Status", { exact: true })).toHaveCount(0);
 

@@ -143,7 +143,7 @@ function fields(page: Page) {
         }),
         date: capacity.getByLabel("Applies from"),
         limit: capacity.getByLabel("Grid export limit (MW)", { exact: true }),
-        panels: capacity.getByLabel("Panel capacity (MWp)", { exact: true }),
+        panels: capacity.getByLabel("Panel power (DC, MWp)", { exact: true }),
         stations: capacity.getByLabel(
             "Number of inverter stations (optional)",
             { exact: true },
@@ -334,7 +334,7 @@ test("only one correction can open and deleting shows the preceding values and s
     await expect(otherDate).toBeVisible();
     await expect(
         form.capacity.getByText(
-            "Export limit 93.01 MW · Panel capacity 121.08 MWp",
+            "Export limit 93.01 MW · Panel power (DC) 121.08 MWp",
             { exact: true },
         ),
     ).toBeVisible();
@@ -349,7 +349,7 @@ test("only one correction can open and deleting shows the preceding values and s
         name: "Delete this change?",
     });
     await expect(confirmation).toContainText(
-        "From 8 March 2026: export limit 93.01 MW · Panel capacity 121.08 MWp.",
+        "From 8 March 2026: export limit 93.01 MW · Panel power (DC) 121.08 MWp.",
     );
     const cancel = confirmation.getByRole("button", { name: "Cancel" });
     await expect(cancel).toBeFocused();
@@ -378,8 +378,8 @@ for (const { scenario, shown, rows, notice, result, listed, kept } of [
         shown: [current, past],
         rows: [{ ...current, dc_capacity_mw: 140 }, past],
         notice: "This change was edited meanwhile. Check the result and delete again.",
-        result: "From 8 March 2026: export limit 93.01 MW · Panel capacity 121.08 MWp.",
-        listed: "Export limit 93.01 MW · Panel capacity 121.08 MWp",
+        result: "From 8 March 2026: export limit 93.01 MW · Panel power (DC) 121.08 MWp.",
+        listed: "Export limit 93.01 MW · Panel power (DC) 121.08 MWp",
         kept: { limit: "100", panels: "140", notice: conflict },
     },
     {
@@ -387,8 +387,8 @@ for (const { scenario, shown, rows, notice, result, listed, kept } of [
         shown: [current, past],
         rows: [current, { ...past, export_limit_mw: 87 }],
         notice: nearbyDelete,
-        result: "From 8 March 2026: export limit 87 MW · Panel capacity 121.08 MWp.",
-        listed: "Export limit 87 MW · Panel capacity 121.08 MWp",
+        result: "From 8 March 2026: export limit 87 MW · Panel power (DC) 121.08 MWp.",
+        listed: "Export limit 87 MW · Panel power (DC) 121.08 MWp",
         kept: { limit: "100", panels: "130.48", notice: nearbyEdit },
     },
     {
@@ -396,8 +396,8 @@ for (const { scenario, shown, rows, notice, result, listed, kept } of [
         shown: [planned, current, past],
         rows: [{ ...planned, dc_capacity_mw: 141 }, current, past],
         notice: nearbyDelete,
-        result: "From 8 March 2026: export limit 93.01 MW · Panel capacity 121.08 MWp.",
-        listed: "Export limit 110 MW · Panel capacity 141 MWp",
+        result: "From 8 March 2026: export limit 93.01 MW · Panel power (DC) 121.08 MWp.",
+        listed: "Export limit 110 MW · Panel power (DC) 141 MWp",
         kept: { limit: "100", panels: "130.48", notice: nearbyEdit },
     },
 ]) {
@@ -459,9 +459,12 @@ test("a delete opened after the list refreshed sends the revision the correction
     listing = snapshot(changed, 4);
     await page.clock.fastForward(120_000);
     await expect(
-        form.capacity.getByText("Export limit 90 MW · Panel capacity 115 MWp", {
-            exact: true,
-        }),
+        form.capacity.getByText(
+            "Export limit 90 MW · Panel power (DC) 115 MWp",
+            {
+                exact: true,
+            },
+        ),
     ).toBeVisible();
     await expect(form.panels).toHaveValue("130.48");
     await form.remove.click();
@@ -510,7 +513,7 @@ test("a delete confirmation follows a polled neighbour change and confirms again
         name: "Delete this change?",
     });
     const continues = (limit: number) =>
-        `From 8 March 2026: export limit ${limit} MW · Panel capacity 121.08 MWp.`;
+        `From 8 March 2026: export limit ${limit} MW · Panel power (DC) 121.08 MWp.`;
     await expect(confirmation).toContainText(continues(90));
     listing = snapshot(preceding(95), 4);
     await page.clock.fastForward(120_000);
@@ -712,7 +715,7 @@ test("a moved correction refused for a nearby change keeps the typed day and val
     await expect(form.limit).toHaveValue("105");
     await expect(
         form.capacity.getByText(
-            "Export limit 100 MW · Panel capacity 130.48 MWp",
+            "Export limit 100 MW · Panel power (DC) 130.48 MWp",
             { exact: true },
         ),
     ).toHaveCount(1);
@@ -919,7 +922,7 @@ test("an open Add uses polled capacity values and keeps the typed limit and focu
     await page.clock.fastForward(120_000);
     await expect(
         form.capacity.getByText(
-            "Export limit 100 MW · Panel capacity 140 MWp",
+            "Export limit 100 MW · Panel power (DC) 140 MWp",
             { exact: true },
         ),
     ).toBeVisible();
@@ -964,7 +967,7 @@ test("an unanswered capacity change can be sent again with the same body and rev
     await page.clock.fastForward(120_000);
     await expect(
         form.capacity.getByText(
-            "Export limit 93.01 MW · Panel capacity 128 MWp",
+            "Export limit 93.01 MW · Panel power (DC) 128 MWp",
             { exact: true },
         ),
     ).toBeVisible();
@@ -1026,7 +1029,7 @@ test("an unanswered capacity delete can be sent again with the confirmed entry a
     await page.clock.fastForward(120_000);
     await expect(
         form.capacity.getByText(
-            "Export limit 93.01 MW · Panel capacity 128 MWp",
+            "Export limit 93.01 MW · Panel power (DC) 128 MWp",
             { exact: true },
         ),
     ).toBeVisible();
@@ -1115,9 +1118,9 @@ test("technical details revise the declaration and keep typed dates and mounting
         }),
     });
     const date = details.getByLabel("Production start date");
-    const fixed = details.getByLabel("On land, fixed", { exact: true });
+    const fixed = details.getByLabel("On the ground, fixed", { exact: true });
     await expect(date).toHaveAttribute("max", "2026-12-11");
-    await expect(details.getByLabel("Panel capacity (MWp)")).toHaveCount(0);
+    await expect(details.getByLabel("Panel power (DC, MWp)")).toHaveCount(0);
     await expect(details.getByLabel(/^Grid export limit/)).toHaveCount(0);
     await date.fill("2025-10-24");
     await fixed.check();
@@ -1264,7 +1267,7 @@ test("Turkish capacity and Location inputs prefill editable decimal commas", asy
     await page.goto(settings);
     await page.getByRole("button", { name: "Değişiklik ekle" }).click();
     await expect
-        .soft(page.getByLabel("Panel kurulu gücü (MWp)"))
+        .soft(page.getByLabel("Panel gücü (DC, MWp)"))
         .toHaveValue("130,48");
     await expect(page.getByLabel("Şebekeye veriş sınırı (MW)")).toHaveValue(
         "100",
@@ -1282,9 +1285,9 @@ test("the portfolio takes panel capacity from the current row", async ({
         rows: [planned, current, past],
     });
     await page.goto("/app/");
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toContainText("130,48 MWp");
+    await expect(page.getByRole("link", { name: /East array/ })).toContainText(
+        "130,48 MWp",
+    );
 });
 
 test("the technical details download contains the current capacities and the declared facts", async ({
@@ -1299,7 +1302,7 @@ test("the technical details download contains the current capacities and the dec
     const [record] = await downloadedRecords(await download);
     expect(Object.keys(record!).join(" ")).not.toMatch(/tilt|azimuth/i);
     expect(record).toMatchObject({
-        "Panel capacity (MWp)": 130.48,
+        "Panel power (DC, MWp)": 130.48,
         "Inverter capacity (MW AC)": 4,
         "Grid export limit (MW)": 100,
         "Production start date": "2025-10-01 00:00",
@@ -1431,12 +1434,12 @@ for (const { language, heading, line } of [
     {
         language: "en",
         heading: "Capacity",
-        line: "Export limit 100 MW · Panel capacity 130.48 MWp · 28 inverter stations",
+        line: "Export limit 100 MW · Panel power (DC) 130.48 MWp · 28 inverter stations",
     },
     {
         language: "tr",
         heading: "Kurulu güç",
-        line: "Veriş sınırı 100 MW · Panel gücü 130,48 MWp · 28 inverter istasyonu",
+        line: "Şebekeye veriş sınırı 100 MW · Panel gücü (DC) 130,48 MWp · 28 inverter istasyonu",
     },
 ] as const) {
     test(`a row shows its station count on a phone in ${language}`, async ({
@@ -1518,11 +1521,11 @@ test("clearing the station count of a row sends it as not declared", async ({
 for (const { before, result } of [
     {
         before: 20,
-        result: "From 8 March 2026: export limit 100 MW · Panel capacity 130.48 MWp · 20 inverter stations.",
+        result: "From 8 March 2026: export limit 100 MW · Panel power (DC) 130.48 MWp · 20 inverter stations.",
     },
     {
         before: null,
-        result: "From 8 March 2026: export limit 100 MW · Panel capacity 130.48 MWp.",
+        result: "From 8 March 2026: export limit 100 MW · Panel power (DC) 130.48 MWp.",
     },
 ]) {
     test(`deleting a row that changed only the station count shows the count that continues (${before ?? "none"})`, async ({
@@ -1774,7 +1777,9 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(
             capacity.getByRole("button", {
-                name: tr ? /Veriş sınırı 2,5\s*MW/ : /Export limit 2\.5\s*MW/,
+                name: tr
+                    ? /Şebekeye veriş sınırı 2,5\s*MW/
+                    : /Export limit 2\.5\s*MW/,
             }),
         ).toBeVisible();
         expect(capWrites).toHaveLength(1);

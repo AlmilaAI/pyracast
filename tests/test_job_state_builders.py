@@ -814,7 +814,6 @@ def _stage_footprint_case(
         publish_directory(
             head,
             validate_directory(
-                DirectoryScope.REALTIME,
                 (EpiasPlant(feed.provider_plant_id, feed.eic, "Solar", "S"),),
                 NOW - HOUR,
             ),

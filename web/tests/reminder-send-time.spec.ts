@@ -180,7 +180,7 @@ for (const [state, unsaved] of [
             exact: true,
         });
         await expect(email.getByRole("status")).toHaveText(
-            unsaved ? "No email has been scheduled yet." : /^Last email: Sent /,
+            unsaved ? [] : [/^Last email: .+ · Sent$/],
         );
         await expect(
             email.getByRole("heading", { name: labels.en.email, exact: true }),

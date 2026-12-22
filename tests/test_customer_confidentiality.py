@@ -1028,7 +1028,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{read.plant.pk}/production/imports/",
         {
             "file": SimpleUploadedFile(
-                "history.csv", b"Start,End,MW\n2026-11-01 11:00,2026-11-01 12:00,=1+1\n"
+                "history.csv", b"Start,End,MW\n2026-11-01 11:00,2026-11-01 12:00,?\n"
             )
         },
     )

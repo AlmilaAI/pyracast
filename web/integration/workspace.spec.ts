@@ -75,7 +75,7 @@ test("a customer manages one plant site through the real API", async ({
     );
     expect(forbidden).toBe(403);
 
-    await page.getByRole("button", { name: /Site/ }).click();
+    await page.getByRole("link", { name: /Site/ }).click();
     await expect(
         page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
@@ -583,8 +583,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByLabel("Email address 1", { exact: true }),
     ).toHaveValue("member@example.com");
-    await expect(reminders.getByText("On", { exact: true })).toBeVisible();
-    await expect(savedReminders).toContainText("1 recipient (at most 5)");
+    await expect(reminders).toContainText("Recipients (1 of at most 5)");
     await expect(savedReminders).toContainText("Bcc: 1 recipient");
     await page
         .getByLabel("Email address 1", { exact: true })
@@ -600,7 +599,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByLabel("Email address 2", { exact: true }),
     ).toHaveValue("forecast-two@example.test");
-    await expect(savedReminders).toContainText("2 recipients (at most 5)");
+    await expect(reminders).toContainText("Recipients (2 of at most 5)");
     await expect(savedReminders).toContainText("Bcc: 2 recipients");
     await expect(
         savedReminders.getByText(
@@ -648,7 +647,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByRole("button", { name: "← All plants", exact: true })
         .click();
-    await page.getByRole("button", { name: /Browser plant/ }).click();
+    await page.getByRole("link", { name: /Browser plant/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -667,9 +666,9 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page.getByRole("heading", { name: "Plants", exact: true }),
     ).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: /Browser plant/ }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Browser plant/ })).toHaveCount(
+        0,
+    );
     await page
         .getByRole("button", { name: "Deleted plants", exact: true })
         .click();
@@ -688,7 +687,7 @@ test("a customer manages one plant site through the real API", async ({
         .getByRole("navigation", { name: "Main navigation" })
         .getByRole("button", { name: "Plants", exact: true })
         .click();
-    await page.getByRole("button", { name: /Browser plant/ }).click();
+    await page.getByRole("link", { name: /Browser plant/ }).click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(page).toHaveURL(/\/production\//);
     await page
@@ -699,7 +698,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByRole("button", { name: "Technical details", exact: true })
         .click();
-    await page.getByRole("radio", { name: "On land, fixed" }).check();
+    await page.getByRole("radio", { name: "On the ground, fixed" }).check();
     await page.getByLabel("Production start date").fill("2024-12-31");
     await page.getByLabel("Inverter capacity (MW AC, optional)").fill("100");
     const configurationSaved = page.waitForResponse(
@@ -712,7 +711,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await page.reload();
     await expect(
-        page.getByRole("radio", { name: "On land, fixed" }),
+        page.getByRole("radio", { name: "On the ground, fixed" }),
     ).toBeChecked();
     await expect(page.getByLabel("Production start date")).toHaveValue(
         "2024-12-31",

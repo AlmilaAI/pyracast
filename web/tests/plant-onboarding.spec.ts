@@ -20,7 +20,7 @@ test("a temporary site refresh failure preserves an open technical draft", async
             : route.fallback(),
     );
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -86,7 +86,7 @@ test("an older pending submission cannot replace a saved technical update", asyn
     );
     await trackReads(page, sites);
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -176,7 +176,7 @@ test("technical details shown before a reload ends follow the reloaded revision"
         });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -229,7 +229,7 @@ test("saves from older revisions in a row keep every edit and name what changed"
               });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -289,7 +289,7 @@ test("a value both sides changed keeps the typed one beside the server's", async
             : route.fulfill({ json: elsewhere(3, 7) });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -521,7 +521,7 @@ test("an existing location without a plant offers complete setup", async ({
         return route.fulfill({ json: plant });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /Finish adding the plant/ }).click();
+    await page.getByRole("link", { name: /Finish adding the plant/ }).click();
     await expect(
         page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
@@ -591,14 +591,14 @@ test("portfolio filters span all pages and a plant section survives refresh", as
         });
     });
     await page.goto("/app/");
-    await expect(page.locator(".region-card")).toHaveCount(9);
+    await expect(page.locator(".plant-row")).toHaveCount(9);
     await page.getByLabel("Status", { exact: true }).selectOption("pending");
-    await expect(page.locator(".region-card")).toHaveCount(1);
-    await expect(page.locator(".region-card")).toContainText("West plant");
+    await expect(page.locator(".plant-row")).toHaveCount(1);
+    await expect(page.locator(".plant-row")).toContainText("West plant");
     await page.getByLabel("Status", { exact: true }).selectOption("all");
     await page.getByLabel("Search plants").fill("East");
-    await expect(page.locator(".region-card")).toHaveCount(1);
-    await page.locator(".region-card").click();
+    await expect(page.locator(".plant-row")).toHaveCount(1);
+    await page.locator(".plant-row").click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await expect(page).toHaveURL("/app/w/1/plants/11/settings/");
     await page
@@ -611,12 +611,12 @@ test("portfolio filters span all pages and a plant section survives refresh", as
     await expect(
         page.getByRole("button", { name: "Settings", exact: true }),
     ).toHaveAttribute("aria-current", "page");
-    await expect(page.getByText(/Panel capacity 5\u00a0MWp/)).toBeVisible();
+    await expect(page.getByText(/Panel power \(DC\) 5\u00a0MWp/)).toBeVisible();
 });
 
 async function openSettings(page: Parameters<typeof mockApi>[0]) {
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })

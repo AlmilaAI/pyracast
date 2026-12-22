@@ -353,7 +353,7 @@ async function workspace(
         await route.fulfill({ json: data });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /Outage plant/ }).click();
+    await page.getByRole("link", { name: /Outage plant/ }).click();
     return {
         reads: () => outageReads,
         partialReads: () => partialReads,
@@ -1291,7 +1291,7 @@ async function memberOutages(
 
 async function openOutages(page: Page) {
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Outages", exact: true }).click();
 }
 

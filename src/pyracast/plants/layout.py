@@ -9,6 +9,7 @@ from pyracast.forecast_method.contract import (
     THERMAL_CLASS_COEFFICIENTS,
     DatedLayout,
     FixedMount,
+    Mount,
     PanelArray,
     SingleAxisMount,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "method_cap_mw",
     "method_serves_plant",
     "method_serves_rows",
+    "panel_mount",
     "plant_version",
     "served_plant_ids",
     "simple_assumed_mounting",
@@ -61,13 +63,12 @@ LAYOUT_REFUSALS: tuple[MethodIssueStatus, ...] = (
 )
 
 
-def _panel_array(array: CapacityArray) -> PanelArray:
-    mount: FixedMount | SingleAxisMount
+def panel_mount(array: CapacityArray) -> Mount:
     if array.mount == MountKind.FIXED:
         if array.tilt is None or array.azimuth is None:
             raise ValueError("Fixed array requires tilt and azimuth.")
-        mount = FixedMount(tilt=array.tilt, azimuth=array.azimuth)
-    elif array.mount == MountKind.SINGLE_AXIS:
+        return FixedMount(tilt=array.tilt, azimuth=array.azimuth)
+    if array.mount == MountKind.SINGLE_AXIS:
         if (
             array.axis_azimuth is None
             or array.gcr is None
@@ -77,14 +78,17 @@ def _panel_array(array: CapacityArray) -> PanelArray:
             raise ValueError(
                 "Single-axis array requires axis azimuth, GCR, max angle and backtrack."
             )
-        mount = SingleAxisMount(
+        return SingleAxisMount(
             axis_azimuth=array.axis_azimuth,
             gcr=array.gcr,
             max_angle=array.max_angle,
             backtrack=array.backtrack,
         )
-    else:
-        raise ValueError(f"Unsupported mount kind for forecast method: {array.mount}.")
+    raise ValueError(f"Unsupported mount kind for forecast method: {array.mount}.")
+
+
+def _panel_array(array: CapacityArray) -> PanelArray:
+    mount = panel_mount(array)
     if array.gamma_pdc is None:
         raise ValueError("Array requires gamma_pdc.")
     if array.thermal_class is None or array.thermal_class not in THERMAL_CLASS_COEFFICIENTS:
