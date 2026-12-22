@@ -493,6 +493,10 @@ STEP_ACTIONS: Mapping[WaitingStep, tuple[StrPromise, Callable[[int], str]]] = {
         gettext_lazy("Check the plant code"),
         lambda region_id: production_review_url(region_id),
     ),
+    WaitingStep.READINGS_MISSING: (
+        gettext_lazy("Find the missing production readings"),
+        lambda region_id: production_review_url(region_id),
+    ),
 }
 
 

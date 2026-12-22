@@ -11,6 +11,7 @@ from pyracast.incidents.detection_state import (
     ACTIONABLE_UNRESOLVED_REASONS,
     OutageReferenceUnresolvedReason,
 )
+from pyracast.incidents.stop_decisions import plants_with_readings_missing
 from pyracast.metering.models import (
     OfficialScheduleMapping,
     PlantCodeProposal,
@@ -33,11 +34,13 @@ class WaitingStep(StrEnum):
     PLAN_BASIS_UNCONFIRMED = "plan_basis_unconfirmed"
     OUTAGE_REFERENCE_MISSING = "outage_reference_missing"
     PLANT_CODE_UNRESOLVED = "plant_code_unresolved"
+    READINGS_MISSING = "readings_missing"
 
 
 class _Candidate(TypedDict):
     in_plan_scope: bool
     code_unresolved: bool
+    readings_missing: bool
 
 
 def plan_linked_plants() -> QuerySet[Plant]:
@@ -58,8 +61,9 @@ def _candidates() -> QuerySet[WithAnnotations[Plant, _Candidate]]:
         .annotate(
             in_plan_scope=Exists(plan_linked_plants().filter(pk=OuterRef("pk"))),
             code_unresolved=Exists(unresolved),
+            readings_missing=Q(pk__in=plants_with_readings_missing()),
         )
-        .filter(Q(in_plan_scope=True) | Q(code_unresolved=True))
+        .filter(Q(in_plan_scope=True) | Q(code_unresolved=True) | Q(readings_missing=True))
         .order_by("pk")
     )
 
@@ -74,6 +78,8 @@ def _plant_steps(plant: WithAnnotations[Plant, _Candidate], now: datetime) -> se
             found.add(WaitingStep.PLAN_BASIS_UNCONFIRMED)
     if plant.code_unresolved:
         found.add(WaitingStep.PLANT_CODE_UNRESOLVED)
+    if plant.readings_missing:
+        found.add(WaitingStep.READINGS_MISSING)
     return found
 
 
