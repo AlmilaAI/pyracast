@@ -374,7 +374,8 @@ def admit(host: Host, admission: Admission) -> int:
         print(
             f"Release {release_commit(admission.release)} was not installed: production is blocked "
             f"by an earlier release or a reset session ({host.marker}). Nothing was changed. "
-            "Recover it as the release log of that attempt says, then dispatch Release or re-run this run.",
+            "Recover it as the release log of that attempt says, then dispatch Release or re-run "
+            "this run.",
             file=sys.stderr,
         )
         return 3
