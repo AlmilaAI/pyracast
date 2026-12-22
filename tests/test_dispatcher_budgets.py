@@ -1651,10 +1651,10 @@ def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
     first, first_phases = measure()
     ordinary, ordinary_phases = measure()
     broker.close()
-    assert first <= 143, (first, first_phases)
+    assert first <= 144, (first, first_phases)
     assert first_phases["reconcile"] <= 20, first_phases
-    assert first_phases["metering"] <= 52, first_phases
-    assert ordinary <= 141, (ordinary, ordinary_phases)
+    assert first_phases["metering"] <= 53, first_phases
+    assert ordinary <= 142, (ordinary, ordinary_phases)
     assert ordinary_phases["reconcile"] <= 18, ordinary_phases
 
 
@@ -1672,8 +1672,8 @@ def test_idle_one_plant_busy_window_cycle_stays_within_statement_budget(
                 assert not operation().error
             per_phase[name] = len(phase_statements)
     broker.close()
-    assert len(total) <= 115, (len(total), per_phase)
-    assert per_phase["metering"] <= 42, per_phase
+    assert len(total) <= 116, (len(total), per_phase)
+    assert per_phase["metering"] <= 43, per_phase
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -1695,7 +1695,7 @@ def test_idle_one_plant_shadow_cycle_stays_within_statement_budget(
             per_phase[name] = len(phase_statements)
     broker.close()
     asked.assert_not_called()
-    assert len(total) <= 146, (len(total), per_phase)
+    assert len(total) <= 147, (len(total), per_phase)
     assert per_phase["method"] <= 12, per_phase
 
 

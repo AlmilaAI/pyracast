@@ -452,12 +452,11 @@ def test_enough_history_is_counted_without_the_stops(issuing: ReplayPlant) -> No
         Mode.PAID,
         issuing.configuration.measurement_basis,
     )
-    seven_hours = HistoryThresholds(2, 3, 1, 7, 0, 2)
+    seven_hours = HistoryThresholds(2, 3, 1, 7, 2)
     assert history_refusal(site, (FIRST,), seven_hours, as_of=LIVE_SLOT) is None
     stood(issuing, STOOD, 9, 12)
     refusals = history_refusal(site, (FIRST,), seven_hours, as_of=LIVE_SLOT)
     assert refusals is not None
-    assert refusals[FIRST].status == "short_meter_history"
     assert set(refusals[FIRST].member_meter_counts) == {(1, 4)}
 
 

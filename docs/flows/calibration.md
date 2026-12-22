@@ -1,7 +1,8 @@
 # Calibration
 
-One factor per plant that scales its Solcast reference transfer to metered production; the customer forecast
-never reads it. `src/pyracast/plants/` owns it; what a fit claims is in [IRRADIANCE.md](../IRRADIANCE.md).
+One factor per plant that scales its stored Solcast archive to metered production; neither the customer
+forecast nor outage detection reads it. Code: `src/pyracast/plants/`; what a fit claims:
+[IRRADIANCE.md](../IRRADIANCE.md).
 
 ## Runs
 - New evidence records a preparation request on the plant in the writer's transaction. Preparation runs after

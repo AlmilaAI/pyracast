@@ -133,7 +133,7 @@ def plant_outlook(
     prepare: Callable[[QuerySet[Plant], datetime], QuerySet[Plant]] | None = None,
     forecast_basis: Callable[[Chosen], Mapping[str, object] | None] | None = None,
     assumed_state: Callable[[Chosen], Mapping[str, object] | None] | None = None,
-    readiness: Callable[[Plant, datetime], Sequence[object]] | None = None,
+    readiness: Callable[[Plant, datetime, date], Sequence[object]] | None = None,
     pending_calls: PendingCallsReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
 ) -> dict[str, object]:
@@ -256,7 +256,7 @@ def plant_outlook(
                         outlook["unavailable_reason"] = "forecast_unavailable"
             if readiness is not None:
                 outlook["forecast_reasons"] = (
-                    readiness(plant, now)
+                    readiness(plant, now, target_date)
                     if target_date >= today
                     and outlook["result"] is None
                     and outlook["retrospective"] is None

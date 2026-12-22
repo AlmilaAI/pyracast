@@ -14,11 +14,11 @@ from pyracast.forecast_method.contract import (
     Member,
     MemberRun,
     MethodInput,
+    TimeArray,
 )
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.method import _member_weather, _utc, _validated_inputs
 from pyracast.forecast_method.open_blend import (
-    World,
     _utc_second,
     build_world,
     in_force_on,
@@ -47,13 +47,15 @@ def _validate_inverter_ac(entries: Sequence[InverterAcInService]) -> None:
         raise ValueError("Inverter capacity in service must be finite and positive")
 
 
-def _cap_in_service(world: World, entries: Sequence[InverterAcInService]) -> FloatArray:
+def cap_in_service(
+    cap_mw: FloatArray, starts: TimeArray, entries: Sequence[InverterAcInService]
+) -> FloatArray:
+    """The power cap of each hour, lowered to the inverter AC an outage leaves at its start."""
     if not entries:
-        return world.cap_mw
-    starts = np.array([_utc_second(entry.starts_at) for entry in entries], "datetime64[s]")
+        return cap_mw
+    changes = np.array([_utc_second(entry.starts_at) for entry in entries], "datetime64[s]")
     ac_mw = np.array([np.nan, *(entry.ac_mw for entry in entries)], np.float64)
-    in_service = ac_mw[starts.searchsorted(world.starts, side="right")]
-    cap: FloatArray = np.fmin(world.cap_mw, in_service)
+    cap: FloatArray = np.fmin(cap_mw, ac_mw[changes.searchsorted(starts, side="right")])
     return cap
 
 
@@ -78,7 +80,7 @@ class BaseRecord:
         )
         self.world = replace(
             world,
-            cap_mw=_cap_in_service(world, inverter_ac),
+            cap_mw=cap_in_service(world.cap_mw, world.starts, inverter_ac),
             runs={(run.member, run.day): run.initialised_at for run in runs},
         )
         by_member: dict[Member, list[MemberRun]] = {}

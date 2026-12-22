@@ -8,6 +8,7 @@ import type { AuthResult } from "@/lib/auth-api";
 import { Notice } from "@/ui/ui";
 import {
     ReauthenticationForm,
+    refreshExpiredSession,
     type ReauthMode,
 } from "./security-reauthentication";
 
@@ -19,9 +20,7 @@ const MODES: Record<string, ReauthMode> = {
 
 // A signed-in refusal names one flow: the strongest factor of the account, which a confirmation
 // must use.
-export function stepUpMode(
-    result: AuthResult<unknown>,
-): ReauthMode | undefined {
+function stepUpMode(result: AuthResult<unknown>): ReauthMode | undefined {
     if (result.status !== 401 || !result.meta?.is_authenticated)
         return undefined;
     const flows = (
@@ -53,13 +52,19 @@ type Pending = {
 export type StepUp = {
     pending?: Pending;
     ask: (mode: ReauthMode, resume: () => Promise<void>) => void;
+    // True when the action may go on; false once the refusal has asked for the confirmation.
+    confirmed: (
+        result: AuthResult<unknown>,
+        resume: () => Promise<void>,
+    ) => Promise<boolean>;
     cancel: () => void;
-    proceed: (confirmed: Pending) => Promise<void>;
+    proceed: (asked: Pending) => Promise<void>;
 };
 
 // One action at a time asks for a confirmation; after the proof only that action runs, once, in
 // this tab and for the session that asked. An action that asks again while it resumes is told so.
 export function useStepUp(): StepUp {
+    const t = useTranslations("Security");
     const [pending, setPending] = useState<Pending>();
     const resuming = useRef(false);
     const ask = useCallback((mode: ReauthMode, resume: () => Promise<void>) => {
@@ -71,19 +76,29 @@ export function useStepUp(): StepUp {
         };
         setPending((current) => current ?? asked);
     }, []);
+    const confirmed = useCallback(
+        async (result: AuthResult<unknown>, resume: () => Promise<void>) => {
+            if (result.status !== 401) return true;
+            const mode = stepUpMode(result);
+            if (!mode) return refreshExpiredSession(t("sessionExpired"));
+            ask(mode, resume);
+            return false;
+        },
+        [ask, t],
+    );
     const cancel = useCallback(() => setPending(undefined), []);
-    const proceed = useCallback(async (confirmed: Pending) => {
+    const proceed = useCallback(async (asked: Pending) => {
         setPending(undefined);
         resuming.current = true;
         try {
-            await confirmed.resume();
+            await asked.resume();
         } finally {
             resuming.current = false;
         }
     }, []);
     return useMemo(
-        () => ({ pending, ask, cancel, proceed }),
-        [pending, ask, cancel, proceed],
+        () => ({ pending, ask, confirmed, cancel, proceed }),
+        [pending, ask, confirmed, cancel, proceed],
     );
 }
 

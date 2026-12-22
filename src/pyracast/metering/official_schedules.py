@@ -982,7 +982,14 @@ def _save_publication(
             outcome,
             edition,
         )
-        if unchanged and (recheck is None or recheck == latest.recheck_requested_at):
+        same_editions = set(latest.inputs.values_list("edition_id", flat=True)) == {
+            edition.pk for edition in read.editions
+        }
+        if (
+            unchanged
+            and same_editions
+            and (recheck is None or recheck == latest.recheck_requested_at)
+        ):
             return latest
     if isinstance(plan, CoherentPlan):
         snapshot = (

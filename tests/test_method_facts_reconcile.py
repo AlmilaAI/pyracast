@@ -1485,7 +1485,7 @@ def test_training_starts_at_private_midnight_and_preserves_missing_weather(
     readings(datetime(2025, 12, 31, 21, tzinfo=UTC), FIRST_HOUR + 3 * DAY)
     refusal = history_refusal(site, (MORNING.date(),), HISTORY_THRESHOLDS, as_of=MORNING)
     assert refusal is not None
-    assert refusal[MORNING.date()].status == "short_meter_history"
+    assert set(refusal) == {MORNING.date()}
     readings(FIRST_HOUR + 3 * DAY, FIRST_HOUR + 365 * DAY)
     prepared = prepare(site, MORNING, {})
     meter = prepared.inputs.meter

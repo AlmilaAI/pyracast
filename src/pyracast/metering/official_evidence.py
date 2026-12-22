@@ -56,10 +56,10 @@ def _revision_token(token: str | None) -> str:
     return token
 
 
-def unit_evidence(day: OfficialKgupDay, unit: UnitIdentity, target: date) -> Evidence | None:
+def check_unit_day(day: OfficialKgupDay, organization_id: int, uevcb_id: int, target: date) -> None:
     if (day.organization_id, day.uevcb_id, day.target_date) != (
-        unit.organization_id,
-        unit.uevcb_id,
+        organization_id,
+        uevcb_id,
         target,
     ):
         raise EpiasError("epias_schedule_identity_mismatch", call=EpiasCall.PLAN, received=True)
@@ -72,7 +72,7 @@ def unit_evidence(day: OfficialKgupDay, unit: UnitIdentity, target: date) -> Evi
     if not day.hours:
         if day.page_count > 1:
             raise EpiasError("epias_official_schedule_partial", call=EpiasCall.PLAN, received=True)
-        return None
+        return
     if day.page_count < 1:
         raise EpiasError("invalid_epias_pagination", call=EpiasCall.PLAN, received=True)
     start, end = (t.astimezone(UTC) for t in kgup_day_bounds(target))
@@ -88,6 +88,12 @@ def unit_evidence(day: OfficialKgupDay, unit: UnitIdentity, target: date) -> Evi
         for h in day.hours
     ):
         raise EpiasError("invalid_epias_energy", call=EpiasCall.PLAN, received=True)
+
+
+def unit_evidence(day: OfficialKgupDay, unit: UnitIdentity, target: date) -> Evidence | None:
+    check_unit_day(day, unit.organization_id, unit.uevcb_id, target)
+    if not day.hours:
+        return None
     payload = [
         [h.interval_start.astimezone(UTC).isoformat(), format(h.planned_mwh, ".6f")]
         for h in day.hours
