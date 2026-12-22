@@ -509,7 +509,6 @@ def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) 
         dated_layouts_if_computable,
         layout_refusal,
         method_serves_plant,
-        plant_layout_refusal,
     )
 
     with pytest.raises(ValueError, match="at least one capacity row"):
@@ -619,4 +618,3 @@ def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) 
     PlantCapacity.objects.filter(plant=plant).delete()
     assert plant_forecast_reasons(plant, now=REFERENCE) == ()
     assert method_serves_plant(plant) is False
-    assert plant_layout_refusal(plant) is None

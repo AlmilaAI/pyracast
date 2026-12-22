@@ -1,5 +1,4 @@
 from collections.abc import Callable
-from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -29,7 +28,7 @@ from pyracast.accounts.operations import remove_workspace_member
 from pyracast.accounts.security import CONFIRMATION
 from pyracast.hosted_weather.models import WeatherService
 from pyracast.method_forecasts.capacity_save import save_capacity
-from pyracast.plants.capacity import Correct, Values, capacity_rows
+from pyracast.plants.capacity import DeclareLayout, Values, capacity_rows
 from pyracast.plants.models import Plant, PlantCapacityRow, PlantSubmission
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -126,9 +125,18 @@ def test_platform_authority_runs_workspace_operations_without_membership() -> No
         region.pk,
         plant.pk,
         declared.revision,
-        Correct(replace(row, dc_capacity_mw=3)),
+        DeclareLayout(
+            entry=row.entry,
+            export_limit_mw=1.5,
+            inverter_capacity_mw=row.inverter_capacity_mw,
+            arrays=row.arrays,
+            stations=row.stations,
+            storage=row.storage,
+            other_generation=row.other_generation,
+            provenance=row.provenance,
+        ),
     )
-    assert [row.dc_capacity_mw for row in capacity_rows(capacity_of(plant))] == [3]
+    assert [row.export_limit_mw for row in capacity_rows(capacity_of(plant))] == [1.5]
     assert Plant.objects.get(pk=plant.pk).name == "Renamed plant"
 
     change = request_location_change(

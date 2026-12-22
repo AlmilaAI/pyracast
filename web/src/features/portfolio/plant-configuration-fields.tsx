@@ -33,22 +33,12 @@ export function meterPointInput(
     return value;
 }
 
-export function MountingField({
-    initial,
-    showFixedDirectionHint = false,
-}: {
-    initial?: Mounting;
-    showFixedDirectionHint?: boolean;
-}) {
+export function MountingField({ initial }: { initial?: Mounting }) {
     const t = useTranslations("PlantConfiguration");
     const [selected, setSelected] = useState(initial);
     const error = useFieldError("mounting_type");
     const id = useId();
-    const notice = showFixedDirectionHint && selected === "fixed";
-    const description =
-        [error && `${id}-error`, notice && `${id}-fixed`]
-            .filter(Boolean)
-            .join(" ") || undefined;
+    const description = error ? `${id}-error` : undefined;
     return (
         <fieldset className="mounting-field" aria-describedby={description}>
             <legend>{t("mountingType")}</legend>
@@ -72,11 +62,6 @@ export function MountingField({
                 <span className="field-error" id={`${id}-error`}>
                     {error}
                 </span>
-            )}
-            {notice && (
-                <p className="fine field-warning" id={`${id}-fixed`}>
-                    {t("forecastNotice.undeclared_array_direction")}
-                </p>
             )}
         </fieldset>
     );

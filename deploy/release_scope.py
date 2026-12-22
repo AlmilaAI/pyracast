@@ -1,11 +1,16 @@
 import argparse
 import os
 import re
-import shutil
 import subprocess
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from deploy.isolated_git import git
 
 # Paths that no image, release bundle, release step or runtime reads. An entry ending in "/**"
 # covers its directory; any other entry matches only that exact path.
@@ -30,8 +35,6 @@ ALLOWLIST = (
     "web/.prettierignore",
 )
 SHA = re.compile(r"[0-9a-f]{40}")
-# Both git calls must finish inside the one-minute limit of the classification step.
-GIT_TIMEOUT_SECONDS = 25
 
 
 @dataclass(frozen=True)
@@ -50,50 +53,31 @@ def unshipped(path: str) -> bool:
     return any(_matches(path, entry) for entry in ALLOWLIST)
 
 
-def _git(root: Path, *arguments: str) -> subprocess.CompletedProcess[bytes]:
-    git = shutil.which("git")
-    if git is None:
-        raise FileNotFoundError("git")
-    environment = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    return subprocess.run(  # noqa: S603 -- Resolved git executable; arguments are validated SHAs.
-        [git, "-C", str(root), *arguments],
-        capture_output=True,
-        check=False,
-        timeout=GIT_TIMEOUT_SECONDS,
-        env=environment,
-    )
-
-
-def _failed(result: subprocess.CompletedProcess[bytes]) -> subprocess.CalledProcessError:
-    return subprocess.CalledProcessError(
-        result.returncode, result.args, result.stdout, result.stderr
-    )
-
-
 def _is_ancestor(root: Path, ancestor: str, descendant: str) -> bool:
-    result = _git(root, "merge-base", "--is-ancestor", ancestor, descendant)
-    if result.returncode not in (0, 1):
-        raise _failed(result)
-    return result.returncode == 0
+    try:
+        git(root, "merge-base", "--is-ancestor", ancestor, descendant)
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1:
+            raise
+        return False
+    return True
 
 
 def _changed_paths(root: Path, base: str, head: str) -> list[str]:
     # Every commit counts, not their sum: the release of a commit that this head reverts may still
     # run, and only a deployment of this head then keeps it out of production.
-    result = _git(
+    changed = git(
         root, "log", "--format=", "--name-only", "--no-renames", "-m", "-z", f"{base}..{head}"
     )
-    if result.returncode != 0:
-        raise _failed(result)
-    return sorted({path for path in result.stdout.decode("utf-8").split("\0") if path})
+    return sorted({path for path in changed.split("\0") if path})
 
 
 def decide(event: str, deployed_sha: str, head_sha: str, root: Path) -> Decision:
     if event != "workflow_run":
         return Decision(True, f"Event {event!r} always releases.")
-    if SHA.fullmatch(deployed_sha) is None:
+    if not SHA.fullmatch(deployed_sha):
         return Decision(True, "No usable deployed commit was found.")
-    if SHA.fullmatch(head_sha) is None:
+    if not SHA.fullmatch(head_sha):
         return Decision(True, "The authorized commit is not a full SHA.")
     try:
         if not _is_ancestor(root, deployed_sha, head_sha):

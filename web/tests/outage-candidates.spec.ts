@@ -1933,6 +1933,17 @@ test("candidate cards offer plain direct decisions without evidence details and 
     await expect(
         panel.getByRole("link", { name: "Add production data", exact: true }),
     ).toHaveAttribute("href", "/app/w/1/plants/11/production/");
+
+    // The scan's new status is announced once; a refresh that changes nothing stays silent.
+    const announced = page.locator("[data-live-region] span");
+    await expect(announced).toHaveText(
+        "We need recent production data to find possible outages.",
+    );
+    await announced.evaluate((node) => node.setAttribute("data-heard", ""));
+    const beforeUnchanged = reads;
+    await page.clock.runFor(125_000);
+    await expect.poll(() => reads).toBeGreaterThan(beforeUnchanged);
+    await expect(announced).toHaveAttribute("data-heard");
 });
 
 const stopped: Candidate = {

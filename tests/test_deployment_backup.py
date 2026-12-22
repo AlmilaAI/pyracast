@@ -2,6 +2,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import signal
@@ -648,6 +649,28 @@ def test_a_dump_left_early_removes_its_files_ends_its_backends_and_reports_the_f
     assert "application_name = 'pyracast-backup'" in command[-1]
     expected = {"reason": "terminated"} if exit_code == 143 else {}
     assert reports == [("pyracast_backup_failed", "ERROR", expected)]
+
+
+@pytest.mark.parametrize("failing", ["fsync", "replace"])
+def test_a_failed_atomic_write_keeps_the_old_content_and_leaves_no_other_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    record = tmp_path / "record.json"
+    record.write_text("old")
+
+    def full(*_arguments: object) -> None:
+        raise OSError("No space left on device")
+
+    if failing == "fsync":
+        monkeypatch.setattr(os, "fsync", full)
+    else:
+        monkeypatch.setattr(Path, "replace", full)
+
+    with pytest.raises(OSError, match="No space"):
+        backup.write_atomically(record, "new")
+
+    assert record.read_text() == "old"
+    assert list(tmp_path.iterdir()) == [record]
 
 
 @pytest.mark.parametrize("unwritable", [host.PRERELEASE_RECORD, "last-backup.json"])

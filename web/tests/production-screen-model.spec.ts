@@ -897,6 +897,37 @@ test("an orphaned editor names why: its interval holds the member's request, wen
     expect(cause(events.back(editingNine))).toBe("closed");
 });
 
+test("an energy with two mistakes is told the thousands mark first, then that it is no energy, then its decimals", () => {
+    const infinite = `${"9".repeat(400)}.55`;
+    for (const [energy, issue] of [
+        ["1.234", { kind: "single_dot" }],
+        ["1.234.567", { kind: "multi_dot" }],
+        [infinite, "invalid_energy"],
+        ["31.7", "too_many_decimals"],
+    ] as const)
+        for (const [access, type, rows] of [
+            ["direct", "save", adminRows(DAY)],
+            ["propose", "stage", dayRows(DAY)],
+        ] as const) {
+            const screen = (
+                [
+                    {
+                        type: "open",
+                        row: rows[0]!,
+                        unit: "kWh",
+                        decimals: 0,
+                    },
+                    { type: "change", energy },
+                    { type, row: rows[0]!, action: "set" },
+                ] satisfies ScreenEvent[]
+            ).reduce(reduceScreen, initialScreen(DAY, access));
+            expect(
+                screen.editor,
+                `${type} ${energy.slice(0, 9)}`,
+            ).toMatchObject({ status: "failed", issue, energy });
+        }
+});
+
 test("an invalid typed energy fails in the editor instead of staging", () => {
     const failed = states["none/failed"].screen.editor;
     expect(failed).toMatchObject({

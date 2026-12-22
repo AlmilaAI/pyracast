@@ -327,7 +327,7 @@ def test_approval_and_move_review_quote_extension_demand_and_reject_concealed_gr
     )
 
 
-def test_extension_preserves_issued_editions_serves_new_issues_and_accounts_prospective_deltas(
+def test_extension_purchases_request_no_recomputed_past_forecasts(
     weather: WeatherScenario,
 ) -> None:
     plant = weather.plant(reference_days=(FIRST,))
@@ -340,17 +340,6 @@ def test_extension_preserves_issued_editions_serves_new_issues_and_accounts_pros
     weather.slice(feed.pk)
     assert HostedRun.objects.filter(first_hour__lt=midnight(ANNUAL_FLOOR - DAY)).count() == 8
     assert (RetrospectiveRequest.objects.count(), RetrospectiveUnit.objects.count()) == before
-    report = StringIO()
-    call_command(
-        "evaluate_earlier_weather",
-        username=weather.admin.username,
-        plant_id=plant.pk,
-        prospective_slot=(AS_OF + DAY).isoformat(),
-        stdout=report,
-    )
-    delta = json.loads(report.getvalue())
-    assert delta["added_weather"] == 8
-    assert delta["added_paired_hours"] > 0
 
 
 def test_inventory_command_counts_records_separates_inactive_demand_and_preserves_rehearsal(
@@ -613,38 +602,6 @@ def test_concurrent_postgres_sessions_race_last_monthly_unit_against_entry_repai
     assert not weather.requests
 
 
-def test_evaluate_earlier_weather_compares_archived_runs_and_holds_on_insufficient_evidence(
-    weather: WeatherScenario,
-) -> None:
-    from pyracast.method_forecasts.weather_extension_evaluation import Comparison, accuracy_gate
-
-    plant = weather.plant()
-    _ready(plant)
-    seed_held(plant, [EARLY])
-    report = StringIO()
-    with pytest.raises(CommandError, match="release decision") as exc:
-        call_command(
-            "evaluate_earlier_weather",
-            username=weather.admin.username,
-            plant_id=plant.pk,
-            stdout=report,
-        )
-    assert exc.value.returncode == 2
-    result = json.loads(report.getvalue())
-    assert result["reason"] == "insufficient_evidence"
-    assert result["held_earlier_days"] == 1
-    assert len(result["evidence"]) == 1
-    assert not weather.requests
-    rows = [
-        Comparison(date(2026, month, day), month == 9, 1, ((0.1,), (0.1,)), (False, False), (0, 0))
-        for month in (4, 7, 9)
-        for day in range(1, 21)
-    ]
-    assert accuracy_gate(rows)["result"] == "PASS"
-    rows[-1] = Comparison(date(2026, 9, 20), True, 1, ((0.1,), (0.2,)), (False, False), (0, 0))
-    assert accuracy_gate(rows)["reason"] == "regression"
-
-
 def test_approval_signs_spans_and_rejects_concealed_growth_while_permitting_reductions(
     weather: WeatherScenario,
 ) -> None:
@@ -753,87 +710,6 @@ def test_retry_and_progress_are_only_available_to_verified_platform_administrato
     assert WeatherPointSpend.objects.get().extension_status == "active"
     assert weather.client.post(url, data).status_code == 302
     assert history_rows("WeatherExtensionDay").filter(status="request_refused").exists()
-
-
-def test_unpaired_and_unchanged_history_leave_figures_refusals_and_rendered_mail_equal(
-    weather: WeatherScenario,
-) -> None:
-    plant = weather.plant()
-    _ready(plant)
-    _facts(weather, plant)
-    for count in (0, 1):
-        report = StringIO()
-        if count:
-            seed_held(plant, [EARLY])
-        call_command(
-            "evaluate_earlier_weather",
-            username=weather.admin.username,
-            plant_id=plant.pk,
-            prospective_slot=(AS_OF + DAY).isoformat(),
-            stdout=report,
-        )
-        delta = json.loads(report.getvalue())
-        assert delta["added_weather"] == count
-        assert len(delta["added_weather_ids"]) == count
-        assert delta["added_paired_hours"] == 0
-        assert delta["figures_equal"]
-        assert delta["refusals_equal"]
-        assert delta["mail_equal"]
-        assert delta["inputs_equal"] == (count == 0)
-        assert delta["result"] == "PASS"
-    assert not weather.requests
-
-
-def test_archived_comparison_preserves_issued_inputs_and_complete_exports(morning: Morning) -> None:
-    from django.db import transaction
-
-    from pyracast.hosted_weather.models import WeatherHistorySettings
-    from pyracast.method_forecasts.status import export_inputs
-    from pyracast.method_forecasts.weather_extension_evaluation import historical
-    from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
-    from pyracast.notifications.models import NotificationDelivery
-    from pyracast.plants.models import MethodIssue
-    from tests.support.method_issues import fake_version
-    from tests.support.morning import REFERENCE, TICK
-
-    WeatherHistorySettings.objects.get_or_create(pk=1)
-    morning.hold_previous()
-    fake_version(morning.monkeypatch)
-    morning.cycle(REFERENCE + TICK)
-    row = morning.rows().first()
-    assert row
-    before = export_inputs(morning.plant, row.slot_at)
-    assert before["digests_equal"]
-    issues = list(MethodIssue.objects.order_by("pk").values())
-    mails = list(NotificationDelivery.objects.order_by("pk").values())
-    feed = _ready(morning.plant)
-    seed_held(
-        morning.plant,
-        [WeatherKey(EARLY.model, midnight(FIRST - 30 * DAY), "fixed_24h")],
-        fetched_at=REFERENCE,
-    )
-    report = historical(morning.plant, feed, REFERENCE + DAY, None)
-    assert report["result"] == "HOLD"
-    assert report["metrics"]["full"][0]["missing"] == 1
-    from pyracast.method_forecasts import issue, weather_extension_evaluation
-
-    morning.monkeypatch.setattr(weather_extension_evaluation, "forecast", issue.forecast)
-    morning.now = REFERENCE + 2 * DAY
-    morning.meter_day(REFERENCE.date() + DAY)
-    paired = historical(morning.plant, feed, REFERENCE + 2 * DAY, None)
-    assert paired["paired_days"] == 1
-    assert paired["metrics"]["full"][0]["coverage"] > 0
-    with transaction.atomic():
-        other = ensure_weather_feed(39, 37, feed.timezone, REFERENCE)
-    assert historical(morning.plant, other, REFERENCE + 2 * DAY, None)["paired_days"] == 0
-    morning.monkeypatch.setattr(
-        weather_extension_evaluation, "recorded_inputs_match", lambda *_: False
-    )
-    with pytest.raises(CommandError, match="did not replay"):
-        historical(morning.plant, feed, REFERENCE + 2 * DAY, None)
-    assert export_inputs(morning.plant, row.slot_at) == before
-    assert list(MethodIssue.objects.order_by("pk").values()) == issues
-    assert list(NotificationDelivery.objects.order_by("pk").values()) == mails
 
 
 def test_unavailable_former_point_is_held_without_opening_a_feed(weather: WeatherScenario) -> None:
@@ -1200,16 +1076,18 @@ def test_simulated_turns_wait_for_the_clock_and_do_not_offer_an_impossible_finis
         AS_OF, 1, monthly=10000, committed=0, points=1, rotation=2, earliest=until - SECOND
     )
     assert arrivals[0] > until
+    window = midnight(TODAY + DAY) + timedelta(hours=5, minutes=30)
+    reopened = window + timedelta(minutes=40)
+    arrivals = simulated_arrivals(
+        AS_OF, 1, monthly=10000, committed=0, points=1, rotation=2, earliest=window - SECOND
+    )
+    assert timedelta() < arrivals[0] - reopened < timedelta(minutes=2)
     assert not initial_requests([], AS_OF)
     verify_extension_preview("", None)
     pending = weather.plant(approved=False)
     assert not earlier_progress(pending, AS_OF)
     assert not retry_weather_extension(Platform(weather.admin), 1, expected_generation=1, now=AS_OF)
     assert initial_requests(declarations(pending.region_id), AS_OF)
-    with pytest.raises(CommandError, match="active weather"):
-        call_command(
-            "evaluate_earlier_weather", username=weather.admin.username, plant_id=pending.pk
-        )
     plant = weather.plant("Active")
     feed = _ready(plant)
     point = point_fields(feed)
@@ -1229,40 +1107,6 @@ def test_simulated_turns_wait_for_the_clock_and_do_not_offer_an_impossible_finis
     estimate = estimate_point_weather(point, AS_OF)
     assert estimate.estimated_days_to_finish is None
     assert estimate.eta_reason == "capacity"
-    weather.limits(2500, 2500)
-    with pytest.raises(CommandError, match="aware slot"):
-        call_command(
-            "evaluate_earlier_weather",
-            username=weather.admin.username,
-            plant_id=plant.pk,
-            prospective_slot="2026-12-11",
-        )
-
-
-def test_prospective_mail_compares_both_issued_days_in_each_language(
-    weather: WeatherScenario,
-) -> None:
-    from pyracast.method_forecasts import issue, weather_extension_evaluation
-    from pyracast.notifications.models import NotificationDelivery
-    from pyracast.plants.models import MethodIssue
-    from tests.support.method_issues import fake_version
-
-    plant = weather.plant()
-    _ready(plant)
-    _facts(weather, plant)
-    fake_version(weather.monkeypatch)
-    weather.monkeypatch.setattr(weather_extension_evaluation, "forecast", issue.forecast)
-    report = StringIO()
-    call_command(
-        "evaluate_earlier_weather",
-        username=weather.admin.username,
-        plant_id=plant.pk,
-        prospective_slot=(AS_OF + DAY).isoformat(),
-        stdout=report,
-    )
-    assert json.loads(report.getvalue())["mail_equal"]
-    assert not MethodIssue.objects.exists()
-    assert not NotificationDelivery.objects.exists()
 
 
 @pytest.mark.parametrize("variant", ["unusable", "gap"])
@@ -1418,32 +1262,6 @@ def test_local_delivery_faults_release_the_extension_lease_and_preserve_ordinary
     assert not weather.requests
 
 
-def test_offline_workbook_comparison_fixes_clock_fields_and_keeps_cell_and_mail_differences() -> (
-    None
-):
-    from base64 import b64encode
-    from io import BytesIO
-    from zipfile import ZipFile, ZipInfo
-
-    from pyracast.notifications.management.commands.evaluate_earlier_weather import _at_slot
-
-    def trial(value: str, year: int, subject: str = "Forecast") -> dict[str, str]:
-        data = BytesIO()
-        with ZipFile(data, "w") as archive:
-            stamp = (year, 1, 1, 0, 0, 0)
-            archive.writestr(
-                ZipInfo("docProps/core.xml", stamp), f"<dcterms:created>{year}</dcterms:created>"
-            )
-            archive.writestr(ZipInfo("xl/worksheets/sheet1.xml", stamp), value)
-        return _at_slot(
-            {"subject": subject, "attachment_base64": b64encode(data.getvalue()).decode()}, AS_OF
-        )
-
-    assert trial("0", 2025) == trial("0", 2026)
-    assert trial("0", 2025) != trial("1", 2026)
-    assert trial("0", 2025) != trial("0", 2026, "Changed")
-
-
 def test_no_earlier_demand_removes_the_feed_binding_but_cannot_authorise_new_spans(
     weather: WeatherScenario,
 ) -> None:
@@ -1552,18 +1370,15 @@ def test_extension_retries_add_boundary_jitter(
     )
 
 
-def test_unserved_declarations_and_unavailable_cutoffs_cannot_authorise_weather(
+def test_unserved_declarations_cannot_authorise_weather(
     weather: WeatherScenario,
 ) -> None:
     from pyracast.method_forecasts.weather_extension_discovery import admit_plant
-    from pyracast.method_forecasts.weather_extension_evaluation import prospective
     from pyracast.method_forecasts.weather_extension_preview import initial_requests
     from pyracast.plants.approval import declarations
 
     plant = weather.plant()
-    feed = _ready(plant)
-    with pytest.raises(CommandError, match="No eligible configuration"):
-        prospective(plant, feed, AS_OF, AS_OF - 1000 * DAY)
+    _ready(plant)
     pending = weather.plant("Proposed", approved=False)
     admit_plant(pending, AS_OF)
     assert not history_rows("WeatherExtensionSpan").exists()
@@ -1667,35 +1482,6 @@ def test_additional_intervals_and_verified_floors_do_not_reopen_a_stopped_point(
     assert after.extension_status == "stopped"
     assert after.extension_next_work_at is None
     assert not weather.publish()
-
-
-def test_an_unexplained_prospective_mail_difference_holds_release_without_sending(
-    weather: WeatherScenario,
-) -> None:
-    from django.core import mail
-
-    from pyracast.notifications.management.commands import evaluate_earlier_weather as comparison
-
-    plant = weather.plant()
-    _ready(plant)
-    _facts(weather, plant)
-    versions = iter(("same", "same", "changed", "same"))
-    weather.monkeypatch.setattr(
-        comparison, "render_forecast", lambda **kwargs: {"subject": next(versions)}
-    )
-    report = StringIO()
-    with pytest.raises(CommandError, match="release decision") as error:
-        call_command(
-            "evaluate_earlier_weather",
-            username=weather.admin.username,
-            plant_id=plant.pk,
-            prospective_slot=(AS_OF + DAY).isoformat(),
-            stdout=report,
-        )
-    assert error.value.returncode == 2
-    assert json.loads(report.getvalue())["reason"] == "unexplained_delta"
-    assert not mail.outbox
-    assert not weather.requests
 
 
 @pytest.mark.parametrize("failure", [ValueError, OperationalError])
@@ -1968,19 +1754,31 @@ def test_shared_point_charges_only_the_union_across_workspaces(
     assert not weather.publish()
 
 
-def test_neighbor_admission_preserves_issued_and_future_results_at_identical_cutoffs(
+def test_unpaired_earlier_weather_and_a_neighbor_change_no_issued_or_future_forecast(
     morning: Morning,
 ) -> None:
+    from base64 import b64decode
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from pyracast.forecast_method.method import choose_version, forecast
+    from pyracast.method_forecasts.inputs import Prepared, prepare
+    from pyracast.method_forecasts.retrospective_runtime import past_weather_site
     from pyracast.method_forecasts.status import export_inputs
     from pyracast.method_forecasts.weather_extension_discovery import admit_plant, admitted_spans
-    from pyracast.method_forecasts.weather_extension_evaluation import prospective
     from pyracast.notifications.jobs import process_notification
     from pyracast.notifications.mail import message_payload, render_message
-    from pyracast.notifications.management.commands.evaluate_earlier_weather import _at_slot
     from pyracast.notifications.models import NotificationDelivery
     from pyracast.notifications.preparation import compose
+    from pyracast.openmeteo.access import Mode
     from pyracast.plants.comparison_figure import comparison_figure
-    from tests.support.method_issues import HISTORY_FROM, fake_version, neutral_plant
+    from tests.support.method_issues import (
+        HISTORY_FROM,
+        capacity_of,
+        fake_version,
+        neutral_plant,
+    )
     from tests.support.morning import MINUTE, REFERENCE, TICK
 
     a = morning.plant
@@ -1996,14 +1794,11 @@ def test_neighbor_admission_preserves_issued_and_future_results_at_identical_cut
     point = point_fields(feed)
     assert admitted_spans(point) == ((HISTORY_FROM, feed.entry_first_day),)
     earlier = HISTORY_FROM - 3 * DAY
-    seed_held(
-        a,
-        [WeatherKey(EARLY.model, midnight(day), "fixed_24h") for day in (earlier, HISTORY_FROM)],
-        fetched_at=when,
+    site = past_weather_site(
+        a, morning.facts, capacity_of(a), REFERENCE + DAY, Mode.PAID, "net_export"
     )
-    slot = REFERENCE + DAY
 
-    def results() -> tuple[object, ...]:
+    def results() -> tuple[Prepared, tuple[object, ...]]:
         delivery.refresh_from_db()
         assert delivery.prepared_message
         context = compose(delivery, when).context
@@ -2012,24 +1807,33 @@ def test_neighbor_admission_preserves_issued_and_future_results_at_identical_cut
             delivery.language = language
             message = render_message(delivery, context, prepared_at=when, stale=False)
             payload = message_payload(message)
-            assert payload["attachment_base64"]
-            messages.append(_at_slot(payload, when))
-        assert messages[0]["subject"] != messages[1]["subject"]
+            workbook = load_workbook(BytesIO(b64decode(payload.pop("attachment_base64"))))
+            cells = [list(sheet.values) for sheet in workbook.worksheets]
+            messages.append((payload, cells))
+        assert messages[0][0]["subject"] != messages[1][0]["subject"]
         rows = list(morning.rows())
         assert len(rows) == 3
         figures = [comparison_figure(row, context="comparison") for row in rows]
-        _, _, future, _ = prospective(a, feed, slot, when)
-        return (
+        future = prepare(site, when, {}, meter_known_by=when)
+        version = choose_version(future.inputs.plant.layouts_by_date)
+        return future, (
             list(morning.rows().values()),
             export_inputs(a, rows[0].slot_at),
             figures,
             delivery.prepared_message,
             messages,
-            future.prepared,
-            future.days,
+            forecast(version, future.inputs).days,
         )
 
+    ordinary, unchanged = results()
+    seed_held(
+        a,
+        [WeatherKey(EARLY.model, midnight(day), "fixed_24h") for day in (earlier, HISTORY_FROM)],
+        fetched_at=when,
+    )
     control = results()
+    assert control[0] != ordinary
+    assert control[1] == unchanged
     with morning.monkeypatch.context() as patch:
         system, b = neutral_plant(patch, label="neighbor")
     assert a.region.tenant_id != b.region.tenant_id

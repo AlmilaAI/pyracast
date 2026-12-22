@@ -1,7 +1,7 @@
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -28,7 +28,6 @@ from pyracast.plants.production_changes import (
     prepare_production_changes,
 )
 from pyracast.plants.reading_checks import (
-    MINUTE,
     Fault,
     day_conditions,
     held_by_logger,
@@ -70,9 +69,7 @@ def faulty_uploads(configuration: PlantConfiguration) -> list[FaultyReading]:
     """
     zone = ZoneInfo(configuration.timezone)
     _, capacities = plant_capacity(configuration.plant)
-    stored: dict[timedelta, dict[date, list[StoredReading]]] = defaultdict(
-        lambda: defaultdict(list)
-    )
+    stored: dict[date, list[StoredReading]] = defaultdict(list)
     for row in (
         ProductionObservation.objects.filter(
             plant=configuration.plant_id,
@@ -85,30 +82,23 @@ def faulty_uploads(configuration: PlantConfiguration) -> list[FaultyReading]:
         .order_by("starts_at")
     ):
         day = row.starts_at.astimezone(zone).date()
-        stored[row.ends_at - row.starts_at][day].append(StoredReading(row, day))
-    faulty = []
-    for length, readings in stored.items():
-        dated = {
-            day: capacity for day in readings if (capacity := in_force(capacities, day)) is not None
-        }
-        days = {day: readings[day] for day in dated}
-        conditions = day_conditions(
-            configuration,
-            dated,
-            configuration.timezone,
-            configuration.latitude,
-            configuration.longitude,
-        )
-        minutes = length // MINUTE
-        held = held_by_logger(days, conditions, minutes)
-        faults = judge_readings(days, conditions, minutes, held).faults
-        faulty += [
-            (row, faults[row.starts_at])
-            for rows in days.values()
-            for row in rows
-            if row.starts_at in faults and row.observation.production_import_id is not None
-        ]
-    return sorted(faulty, key=lambda item: item[0].starts_at)
+        stored[day].append(StoredReading(row, day))
+    dated = {day: capacity for day in stored if (capacity := in_force(capacities, day)) is not None}
+    days = {day: stored[day] for day in dated}
+    conditions = day_conditions(
+        configuration,
+        dated,
+        configuration.timezone,
+        configuration.latitude,
+        configuration.longitude,
+    )
+    faults = judge_readings(days, conditions, held_by_logger(days, conditions)).faults
+    return [
+        (row, faults[row.starts_at])
+        for rows in days.values()
+        for row in rows
+        if row.starts_at in faults and row.observation.production_import_id is not None
+    ]
 
 
 def _batches(rows: list[StoredReading]) -> Iterator[list[StoredReading]]:

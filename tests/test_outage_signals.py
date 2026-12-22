@@ -130,6 +130,8 @@ def test_short_stop_distinguishes_missing_follow_up_from_later_recovery() -> Non
     stale = recover_stop(pending, later.date(), (), **arguments, as_of=later)
     assert stale.status == "stale"
     assert stale.ends_at is None
+    again = recover_stop(stale, START.date(), (), **arguments, as_of=START + DAY)
+    assert again.status == "ongoing"
     [stale_with_no_follow_up] = short_stops(
         START.date(),
         rows,
