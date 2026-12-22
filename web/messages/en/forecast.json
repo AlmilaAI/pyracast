@@ -264,9 +264,16 @@
             "displaced_typed": "Hand-entered values to replace",
             "displaced_saved": "Saved values to replace",
             "standing_still": "Values read while the plant stood still",
-            "frozen_invalid": "Values to mark invalid",
             "refused": "Refused rows",
             "gap_intervals": "Missing intervals"
+        },
+        "findings": {
+            "above_capacity": "Above what the plant can deliver; will be marked invalid",
+            "spike": "One value far above its neighbours; will be marked invalid",
+            "frozen": "Same value repeated for hours; will be marked invalid",
+            "night_output": "Output at night; will be read as zero",
+            "no_production": "Days the plant did not produce",
+            "days": "{days}{more, plural, =0 {} one { and # more day} other { and # more days}}"
         },
         "reasons": {
             "unreadable_timestamp": "Unreadable time",

@@ -158,7 +158,11 @@ def _review(job: ProductionImportJob, result: Analysis) -> dict[str, Any]:
             days += chunk.days
             if not samples:
                 rejected = {r.record for r in changes.refused}
-                examples = [row for row in chunk.rows if row.record not in rejected]
+                examples = [
+                    row
+                    for row in chunk.rows
+                    if row.quality == "valid" and row.record not in rejected
+                ]
                 for row in sorted(examples, key=lambda r: -r.energy_mwh)[:2]:
                     samples.append(
                         {

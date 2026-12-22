@@ -70,6 +70,22 @@ for (const language of ["en", "tr"] as const) {
                     displaced_earlier_entered: 2,
                     displaced_meter: 3,
                     offset_minutes: 45,
+                    findings: {
+                        above_capacity: {
+                            count: 12,
+                            days: 5,
+                            first_days: [
+                                "2026-05-04",
+                                "2026-05-07",
+                                "2026-05-09",
+                            ],
+                        },
+                        no_production: {
+                            count: 1,
+                            days: 1,
+                            first_days: ["2026-06-01"],
+                        },
+                    },
                     ...refusals,
                     samples: [
                         {
@@ -204,6 +220,20 @@ for (const language of ["en", "tr"] as const) {
                         : "Hand-entered values to replace",
                 ),
             ).toHaveText("4");
+            await expect(
+                countRow(
+                    tr
+                        ? "Santralin üretebileceğinin üstünde; geçersiz sayılacak4 Mayıs 2026, 7 Mayıs 2026, 9 Mayıs 2026 ve 2 gün daha"
+                        : "Above what the plant can deliver; will be marked invalid4 May 2026, 7 May 2026, 9 May 2026 and 2 more days",
+                ),
+            ).toHaveText("12");
+            await expect(
+                countRow(
+                    tr
+                        ? "Santralin üretmediği günler1 Haziran 2026"
+                        : "Days the plant did not produce1 June 2026",
+                ),
+            ).toHaveText("1");
             // R9: retained actionable warnings visible, removed informational warnings hidden.
             await expect(
                 review.getByText(
