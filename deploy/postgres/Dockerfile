@@ -1,4 +1,4 @@
-FROM postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+FROM postgres:19.0-alpine3.24@sha256:aa5f1dbf672ed8bedc75f350272ce9614808adb0891aeed17ddcc7178b210cb4
 RUN rm /usr/local/bin/gosu
 # Drop each once the pinned base image carries that version or later.
 # Alpine's server can fail mid-sync, and apk tries no second server for a package it found in an index.
