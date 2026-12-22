@@ -221,7 +221,7 @@ for (const language of ["en", "tr"] as const) {
                 .locator("td")
                 .last()
                 .evaluate((el) => getComputedStyle(el, "::after").content),
-        ).toBe('"›"');
+        ).toBe('"›" / ""');
         expect(
             await listRows
                 .nth(1)

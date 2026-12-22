@@ -1415,7 +1415,7 @@ button.capacity-row:hover {
     .comparison-list-table
         tr:has(.comparison-date-button)
         td:last-child::after {
-        content: "›";
+        content: "›" / "";
         margin-left: var(--space-1-5);
         color: var(--muted);
         font-weight: 400;
