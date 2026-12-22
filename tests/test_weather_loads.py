@@ -32,6 +32,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem, Kind
+from pyracast.hosted_weather.rechecks import MAX_FAILURES
 from pyracast.metering.jobs import run_epias_job
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
@@ -1702,7 +1703,6 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, resolution: str
 ) -> None:
     from pyracast.method_forecasts import weather_history_delivery as delivery
-    from pyracast.method_forecasts.weather_history_attempts import MAX_FAILURES
     from pyracast.method_forecasts.weather_history_reservations import (
         ReservationDecision,
         reserve_weather_call,
@@ -2447,9 +2447,6 @@ def test_a_mature_miss_gets_its_own_recheck_regardless_of_its_sibling(
         ("non-string-reason", "request_refused"),
         ("non-boolean-error", "request_refused"),
         ("generic-refusal", "request_refused"),
-        ("corrupt-schema", "unreadable_response"),
-        ("malformed-empty-column", "unreadable_response"),
-        ("wrong-empty-time-axis", "unreadable_response"),
     ],
 )
 def test_weather_permanent_faults_stop_without_recording_a_recheck(
@@ -2463,13 +2460,6 @@ def test_weather_permanent_faults_stop_without_recording_a_recheck(
     def respond(request: httpx.Request) -> httpx.Response:
         if request_key(request) != faulty:
             return weather_answer(request)
-        if failure == "corrupt-schema":
-            return httpx.Response(200, json={"hourly": ["unexpected response shape"]})
-        if failure in {"malformed-empty-column", "wrong-empty-time-axis"}:
-            payload = weather_answer(request, empty=True).json()
-            column = "time" if failure == "wrong-empty-time-axis" else "direct_normal_irradiance"
-            payload["hourly"][column].pop()
-            return httpx.Response(200, json=payload)
         if failure == "generic-refusal":
             return httpx.Response(501)
         envelopes = {
@@ -3340,7 +3330,8 @@ def test_mismatched_series_from_the_weather_adapter_cannot_be_stored(
     )
     weather.slice(load.pk)
     load.refresh_from_db()
-    assert (load.status, load.stop_reason) == ("stopped", "unreadable_response")
+    assert (load.status, load.stop_reason, load.failures) == ("active", "", 1)
+    assert HostedRunRecheck.objects.get().last_validated_outcome == "malformed_response"
     assert not HostedRun.objects.exists()
     assert _allowance(AS_OF) == len(weather.requests) == 1
 

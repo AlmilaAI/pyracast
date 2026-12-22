@@ -418,6 +418,9 @@ def _status_error(
         ):
             return OpenMeteoError("provider_quota_exceeded", retryable=False, status_code=status)
         return OpenMeteoError("provider_access_denied", retryable=False, status_code=status)
+    if status == 404 and payload is None:
+        # A gateway's own page: the provider refuses in JSON.
+        return OpenMeteoError("invalid_provider_schema", retryable=False, status_code=status)
     reason = _extract_400_reason(payload, key) if status == 400 else None
     refusal = _refusal(status, payload, expected)
     return OpenMeteoError(

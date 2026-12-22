@@ -60,6 +60,7 @@ from .weather_feeds import (
 from .weather_history_attempts import pending_attempt, reconcile_pending_feed_attempt
 from .weather_history_spending import month_start
 from .weather_history_state import lock_history_plant
+from .weather_resumption import resume_stopped_weather
 
 logger = logging.getLogger(__name__)
 BATCH = 20
@@ -319,6 +320,7 @@ def reconcile_weather_feeds(
     outdated = current_point_feeds().exclude(contract_sha256=feed_contract_sha256(Mode.PAID))
     run_steps(
         (
+            ("resumption", partial(resume_stopped_weather, sampled)),
             ("earlier_days_search", partial(_search_earlier_days, now, is_quiet)),
             ("rollovers", partial(_rollovers.visit, outdated, _rollover, now, is_quiet)),
             (

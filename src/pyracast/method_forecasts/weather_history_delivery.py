@@ -43,11 +43,13 @@ from .weather_extension_planning import extension_delivery_items, refresh_extens
 from .weather_feed_planning import delivery_items, refresh_progress
 from .weather_feeds import active_feeds, point_fields
 from .weather_history_attempts import (
+    UNANSWERED,
     fail_extension,
     failed_attempt,
     pending_attempt,
     reconcile_pending_feed_attempt,
     stop_extension,
+    unanswered_reason,
     weather_attempt_at,
 )
 from .weather_history_reservations import (
@@ -346,7 +348,7 @@ def _apply_response(
         ):
             _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE)
             return None
-        if attempt.outcome in (AttemptOutcome.TRANSIENT_FAILURE, AttemptOutcome.RATE_LIMITED):
+        if attempt.outcome in UNANSWERED:
             failure = failed_attempt(
                 feed.failures, reset=previous is DeliveryOutcome.NEW_VERSION_STORED
             )
@@ -356,7 +358,7 @@ def _apply_response(
                     feed,
                     sampled,
                     status=WeatherFeedStatus.STOPPED,
-                    reason=WeatherHistoryStop.PROVIDER_UNAVAILABLE,
+                    reason=unanswered_reason(attempt.outcome),
                 )
             else:
                 _complete(
