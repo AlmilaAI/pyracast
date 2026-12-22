@@ -460,6 +460,24 @@ def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
     assert ("In the previous email" in body) is (anchor == "complete")
 
 
+def test_an_update_leaves_without_the_previous_total_when_the_replaced_mail_is_damaged(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
+    row = morning.change()
+    replaced = row.predecessor
+    assert replaced
+    assert replaced.prepared_message
+    del replaced.prepared_message["report_context"]["days"]
+    Delivery.objects.filter(pk=replaced.pk).update(prepared_message=replaced.prepared_message)
+
+    assert process_notification(row.pk, DUE)
+
+    body = str(mail.outbox[-1].body)
+    assert "replaces the 09:30 email." in body
+    assert "In the previous email" not in body
+    assert f"notification_previous_total_failed delivery_id={row.pk}" in caplog.text
+
+
 def _fail(*args: Any, **kwargs: Any) -> None:
     raise ValueError("Unable to prepare")
 

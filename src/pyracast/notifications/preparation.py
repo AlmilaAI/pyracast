@@ -48,7 +48,9 @@ from pyracast.notifications.rendering import (
     render_forecast_bodies,
 )
 from pyracast.notifications.report_data import (
-    isolate_open_loss_prompt,
+    OPEN_LOSS_PROMPT_FAILED,
+    PREVIOUS_TOTAL_FAILED,
+    isolate_optional_part,
     report_context,
     report_plant,
     serialize_open_loss_prompt,
@@ -650,7 +652,7 @@ def _prepare_loss_prompt(
         with translation.override(delivery.language):
             return format_open_loss_prompt(prompts, units, mail)
 
-    return isolate_open_loss_prompt(delivery.pk, format_prompt, None)
+    return isolate_optional_part(delivery.pk, format_prompt, None, event=OPEN_LOSS_PROMPT_FAILED)
 
 
 def prepare_delivery(
@@ -716,10 +718,16 @@ def _replaced_email(
                 today=today,
             ),
         }
-    mailed = cast(Mapping[str, Any], prior.prepared_message or {}).get("report_context")
+
+    def previous_total() -> float | None:
+        mailed = cast(Mapping[str, Any], prior.prepared_message or {}).get("report_context")
+        return tomorrow_total(mailed) if mailed else None
+
     return {
         "update_lead": lead,
-        "previous_total_mwh": tomorrow_total(mailed) if mailed else None,
+        "previous_total_mwh": isolate_optional_part(
+            delivery.pk, previous_total, None, event=PREVIOUS_TOTAL_FAILED
+        ),
     }
 
 
