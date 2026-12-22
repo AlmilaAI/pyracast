@@ -3,10 +3,10 @@ import {
     chartIntervals,
     chartScale,
     displayedForecastVersion,
-    exportedForecastTime,
     quarterHourGroups,
     scenarioIntervals,
     shownForecastTime,
+    shownUpdateTime,
     singleSeriesScenarioGroups,
     singleSeriesScenarioRows,
 } from "../src/features/forecast/panel/model";
@@ -81,13 +81,10 @@ test("the chart's scale has two or three round values and holds the tallest bar"
     }
 });
 
-test("a download is named by the version it holds", () => {
-    const slotAt = "2026-11-20T05:40:00Z";
+test("only the updated version has an update time", () => {
     const updatedAt = "2026-11-20T08:42:00Z";
-    const name = (showing: boolean, updated: string | null = updatedAt) =>
-        exportedForecastTime({
-            issue: { slot_at: slotAt, issued_at: "2026-11-20T05:45:00Z" },
-            selection: null,
+    const time = (showing: boolean, updated: string | null = updatedAt) =>
+        shownUpdateTime({
             forecast_update: {
                 state: "updated",
                 updated_at: updated,
@@ -95,9 +92,9 @@ test("a download is named by the version it holds", () => {
                 showing_as_issued: showing,
             },
         });
-    expect(name(false)).toBe(updatedAt);
-    expect(name(true)).toBe(slotAt);
-    expect(name(false, null)).toBe(slotAt);
+    expect(time(false)).toBe(updatedAt);
+    expect(time(true)).toBeUndefined();
+    expect(time(false, null)).toBeUndefined();
 });
 
 test("the published issue gives its update time when no forecast time is offered", () => {

@@ -117,13 +117,11 @@ export function displayedForecastVersion(
     return { time, updating, asIssuedToggle };
 }
 
-// The time in the name of the download: each version of a day has its own.
-export function exportedForecastTime(
-    forecast: Pick<Forecast, "issue" | "selection" | "forecast_update">,
-): string | undefined {
-    const update = forecast.forecast_update;
+export function shownUpdateTime({
+    forecast_update: update,
+}: Pick<Forecast, "forecast_update">): string | undefined {
     const isUpdated = update?.as_issued_available && !update.showing_as_issued;
-    return (isUpdated && update.updated_at) || shownForecastTime(forecast);
+    return (isUpdated && update.updated_at) || undefined;
 }
 
 function projectAffectedInterval(row: Interval): Interval {

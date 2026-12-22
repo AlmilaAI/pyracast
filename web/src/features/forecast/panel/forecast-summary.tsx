@@ -19,7 +19,8 @@ import { LatestUsableProductionNotice } from "./latest-usable-production";
 import {
     dayFigure,
     displayedForecastVersion,
-    exportedForecastTime,
+    shownForecastTime,
+    shownUpdateTime,
     type ForecastResult,
     type OutageScenario,
     type ScenarioNames,
@@ -125,7 +126,8 @@ export function ForecastSummary({
                             build={() =>
                                 forecastExport(plant, forecast.date, rows, {
                                     scenario: scenario?.status ?? null,
-                                    fetchedAt: exportedForecastTime(forecast),
+                                    fetchedAt: shownForecastTime(forecast),
+                                    updatedAt: shownUpdateTime(forecast),
                                     file: t("generation_file"),
                                     resolutionMinutes:
                                         result.resolution_minutes,

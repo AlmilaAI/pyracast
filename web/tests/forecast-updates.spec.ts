@@ -374,12 +374,16 @@ test.describe("Forecast update copy and offline contracts", () => {
             return (await file).suggestedFilename();
         };
         await expect(page.getByText("Updated 11:42")).toBeVisible();
-        expect(await fileName()).toContain("-2026-11-12-20261111T1142-");
+        expect(await fileName()).toContain(
+            "-2026-11-12-20261111T0840-20261111T1142-generation",
+        );
         await page
             .getByRole("button", { name: "Show the 08:40 forecast" })
             .click();
         await expect(page.getByText("Forecast made at 08:40")).toBeVisible();
-        expect(await fileName()).toContain("-2026-11-12-20261111T0840-");
+        expect(await fileName()).toContain(
+            "-2026-11-12-20261111T0840-generation",
+        );
     });
 
     test("permanent refusal shows figure time, falls back to selection fetched_at, and past days suppress warnings", async ({
