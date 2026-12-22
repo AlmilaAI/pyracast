@@ -11,7 +11,11 @@ from pyracast.accounts.fairness import band, rotation
 from pyracast.background.admission import try_admission_lock, try_forward_update_lock
 from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import holding
-from pyracast.method_forecasts.background_admission import BackgroundKind, quiet
+from pyracast.method_forecasts.background_admission import (
+    BackgroundKind,
+    CycleAdmission,
+    quiet,
+)
 from pyracast.method_forecasts.background_candidates import (
     has_background_candidates,
     ranked_background_candidates,
@@ -29,20 +33,24 @@ from pyracast.update_clock import in_pre_morning_quiet
 
 
 def dispatch_forward_forecast_updates(
-    actor: Actor[[int], None], *, now: datetime | None = None
+    actor: Actor[[int], None],
+    *,
+    now: datetime | None = None,
+    admission: CycleAdmission | None = None,
 ) -> int:
+    live = live_work_open if admission is None else admission.live_work_open
     moment = timezone.now() if now is None else now
     if in_pre_morning_quiet(moment):
         return 0
     if not ready_forward_forecast_updates(moment).exists():
         return 0
-    if live_work_open(moment):
+    if live(moment):
         return 0
     with transaction.atomic():
         if not try_forward_update_lock():
             return 0
         moment = timezone.now() if now is None else now
-        if in_pre_morning_quiet(moment) or live_work_open(moment):
+        if in_pre_morning_quiet(moment) or live(moment):
             return 0
         recently_dispatched = Q(dispatched_at__gt=moment - DISPATCH_RESERVATION)
         in_flight = (
@@ -88,19 +96,22 @@ def dispatch_forward_forecast_updates(
 
 
 def dispatch_background(
-    actors: Mapping[BackgroundKind, Actor[[int], None]], *, now: datetime | None = None
+    actors: Mapping[BackgroundKind, Actor[[int], None]],
+    *,
+    now: datetime | None = None,
+    admission: CycleAdmission | None = None,
 ) -> int:
-    if not has_background_candidates(now):
+    if not has_background_candidates(now, admission=admission):
         return 0
     with transaction.atomic():
         if not try_admission_lock():
             return 0
         moment = timezone.now() if now is None else now
-        if not quiet(moment):
+        if not quiet(moment, admission=admission):
             return 0
-        for candidate in ranked_background_candidates(moment):
+        for candidate in ranked_background_candidates(moment, admission=admission):
             with transaction.atomic():
-                if reserve_background_candidate(candidate, moment):
+                if reserve_background_candidate(candidate, moment, admission=admission):
                     transaction.on_commit(partial(actors[candidate.kind].send, candidate.job_id))
                     return 1
                 transaction.set_rollback(True)

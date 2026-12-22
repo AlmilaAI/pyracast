@@ -33,6 +33,7 @@ from pyracast.update_clock import in_update_window
 
 from .background_admission import (
     BackgroundKind,
+    CycleAdmission,
     ordinary_background_due,
     quiet,
     ready_background_forecast_updates,
@@ -136,12 +137,12 @@ def _ready_weather_extensions(now: datetime) -> QuerySet[WeatherFeed]:
     )
 
 
-def _extension_candidates(now: datetime) -> Iterator[Candidate]:
+def _extension_candidates(now: datetime, admission: CycleAdmission | None) -> Iterator[Candidate]:
     rows = _ready_weather_extensions(now)
     probe = list(rows[:MAX_RESERVATION_PROBES])
     if (
         not probe
-        or not extension_turn_available(now)
+        or not extension_turn_available(now, admission=admission)
         or not (allowance := background_allowance(now)).endpoints
     ):
         return
@@ -276,7 +277,9 @@ def _forecast_update_candidates(now: datetime, *, internal: bool) -> Iterator[Ca
         yield Candidate(BackgroundKind.FORECAST_UPDATE, job_id, plant_id, tier, False, served_at)
 
 
-def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
+def ranked_background_candidates(
+    now: datetime, *, admission: CycleAdmission | None = None
+) -> Iterator[Candidate]:
     yield from _private(ready_production_imports(now), BackgroundKind.PRODUCTION_IMPORT, False, -1)
     yield from _preparation(now)
     yield from _forecast_update_candidates(now, internal=False)
@@ -284,7 +287,7 @@ def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
     if past and past.tier == 2:
         yield past
         yield from _past_day_probes(now, slice(1, MAX_RESERVATION_PROBES))
-    extensions = list(_extension_candidates(now))
+    extensions = list(_extension_candidates(now, admission))
     if extensions:
         yield from extensions
         return
@@ -296,7 +299,11 @@ def ranked_background_candidates(now: datetime) -> Iterator[Candidate]:
 
 
 def reserve_background_candidate(
-    candidate: Candidate, now: datetime, *, extra_live_due: ExtraLiveDue | None = None
+    candidate: Candidate,
+    now: datetime,
+    *,
+    extra_live_due: ExtraLiveDue | None = None,
+    admission: CycleAdmission | None = None,
 ) -> bool:
     if candidate.tier >= 10 and ordinary_background_due(now):
         return False
@@ -334,7 +341,7 @@ def reserve_background_candidate(
     row = rows.select_for_update(of=("self",), skip_locked=True).first()
     if row is None:
         return False
-    if candidate.extension and not extension_turn_available(timezone.now()):
+    if candidate.extension and not extension_turn_available(timezone.now(), admission=admission):
         return False
     if isinstance(row, WeatherFeed) and not _affordable(
         background_allowance(now, locked=True),
@@ -343,7 +350,7 @@ def reserve_background_candidate(
         extension=candidate.extension,
     ):
         return False
-    if not quiet(timezone.now()):
+    if not quiet(timezone.now(), admission=admission):
         return False
     decision_at = timezone.now()
     if in_update_window(decision_at):
@@ -353,7 +360,9 @@ def reserve_background_candidate(
     return True
 
 
-def has_background_candidates(now: datetime | None = None) -> bool:
+def has_background_candidates(
+    now: datetime | None = None, *, admission: CycleAdmission | None = None
+) -> bool:
     moment = timezone.now() if now is None else now
     weather = (
         ready_weather(moment)
@@ -422,5 +431,5 @@ def has_background_candidates(now: datetime | None = None) -> bool:
         return True
     return "weather" in kinds and (
         next(_weather_candidates(moment), None) is not None
-        or next(_extension_candidates(moment), None) is not None
+        or next(_extension_candidates(moment, admission), None) is not None
     )

@@ -214,12 +214,6 @@ def target_rows(
                 yield run
 
 
-def select_targets(
-    site: Site, zone: str, slot: datetime, days: tuple[date, ...], rows: Iterable[StoredWeather]
-) -> tuple[MemberRun, ...]:
-    return tuple(run for run, _ in target_rows(site, zone, slot, days, WeatherIndex(rows)))
-
-
 def _history(
     plant: PlantFacts, slot: datetime, first: date, end: date, lead_day: date, index: WeatherIndex
 ) -> Iterator[MemberRun]:
@@ -322,22 +316,6 @@ def history_refusal(
             return None
         refusals[day] = HistoryCoverageRefusal(counts)
     return refusals
-
-
-def assemble(
-    plant: PlantFacts,
-    slot: datetime,
-    first: date,
-    rows: Iterable[StoredWeather],
-    meter: tuple[MeterHour, ...],
-    *,
-    as_of: datetime,
-    target_days: tuple[date, ...] | None = None,
-) -> MethodInput:
-    inputs, _ = assemble_with_weather(
-        plant, slot, first, rows, meter, as_of=as_of, target_days=target_days
-    )
-    return inputs
 
 
 def assemble_with_weather(

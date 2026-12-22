@@ -102,11 +102,6 @@ class DisplayUnits:
     def excel_hourly_format(self) -> str:
         return _excel_format(self.hourly_decimals)
 
-    def scale_mwh(self, value: float | None) -> float | None:
-        if value is None or self.scale == 1:
-            return value
-        return float(Decimal(repr(value)).scaleb(3))
-
     def scale_decimal_mwh(self, value: Decimal | None) -> Decimal | None:
         if value is None or self.scale == 1:
             return value

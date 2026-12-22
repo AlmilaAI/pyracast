@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from threading import Barrier
 from typing import Any
 
@@ -89,8 +89,8 @@ def create(system: System) -> Plant:
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
-        PlantParameters(production_start=plant_today(), name="Solar"),
-        Values(10, 10),
+        PlantParameters(production_start=date(2025, 10, 23), name="Solar"),
+        Values(10, 10, plant_today()),
     )
 
 

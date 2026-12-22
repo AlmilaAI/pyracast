@@ -1,6 +1,5 @@
 "use client";
 import { useQueryClient } from "@tanstack/react-query";
-import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
 import { useRef, useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
@@ -17,7 +16,6 @@ import {
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { plantExport } from "@/lib/exports";
-import { sectionUnavailable } from "@/lib/on-demand";
 import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
 import {
     MountingField,
@@ -38,6 +36,7 @@ import {
 } from "@/ui/thousands-dot-warning";
 import { useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import { onDemandSection } from "../on-demand-section";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
 import { CapacityList } from "./capacity-list";
@@ -45,18 +44,14 @@ import { stationsHoldAc } from "./capacity-rows";
 import { ParameterConflict } from "./parameter-conflict";
 import { conflictDraft, loadedDraft } from "./parameters-draft";
 
-const PlantCode = dynamic(() =>
-    import("./plant-code").then(
-        (module) => module.PlantCode,
-        sectionUnavailable,
-    ),
+const plantCode = onDemandSection(() =>
+    import("./plant-code").then((module) => module.PlantCode),
 );
-const RegimeSection = dynamic(() =>
-    import("./regime-section").then(
-        (module) => module.RegimeSection,
-        sectionUnavailable,
-    ),
+const regime = onDemandSection(() =>
+    import("./regime-section").then((module) => module.RegimeSection),
 );
+const PlantCode = plantCode.Section;
+const RegimeSection = regime.Section;
 
 export function SettingsSection({
     plant,
@@ -95,6 +90,10 @@ export function SettingsSection({
     };
     const activeViewRef = useRef<HTMLButtonElement>(null);
     const commonProps = { plant, scope, onSaved, onChanged };
+    const prepareView = (next: PlantView<"settings">) => {
+        if (next === "sales") regime.prepare();
+        else if (next === "configuration" && editable) plantCode.prepare();
+    };
     return (
         <>
             <ViewNav
@@ -103,6 +102,7 @@ export function SettingsSection({
                 current={view}
                 activeRef={activeViewRef}
                 onSelect={(next) => show({ view: next })}
+                onApproach={prepareView}
             />
             <fieldset
                 disabled={leaving}

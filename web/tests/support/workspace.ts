@@ -622,8 +622,6 @@ export async function mockApi(
             data = answer("ProductionHistoryOutput", {
                 configuration_id: 31,
                 timezone: region.timezone,
-                available_start_date: null,
-                available_end_date: null,
                 start_date: "2026-01-01",
                 end_date: "2026-01-07",
                 days: [],

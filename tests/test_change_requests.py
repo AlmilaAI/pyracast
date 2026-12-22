@@ -130,6 +130,35 @@ def test_provider_review_tracks_semantic_values_and_freezes_approval(
     )
 
 
+def test_a_proposed_reading_above_what_the_plant_can_deliver_is_marked_for_review(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+
+    def reviewed(request: ChangeRequest) -> dict[str, Any]:
+        return request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
+
+    plausible = production_request(case, energy=500)
+    assert reviewed(plausible)["production_items"][0]["warnings"] == []
+
+    thousandfold = production_request(case, energy=500_000)
+    marked = [
+        {
+            "code": "energy_exceeds_capacity",
+            "starts_at": NOW - timedelta(hours=1),
+            "ends_at": NOW,
+        }
+    ]
+    before = reviewed(thousandfold)
+    assert before["production_items"][0]["warnings"] == marked
+    capacity = capacity_of(case.plant)
+    larger = replace(capacity_rows(capacity)[0], export_limit_mw=900, dc_capacity_mw=950)
+    save_capacity(*case.scope(case.system.member), capacity.revision, Correct(larger))
+    after = reviewed(thousandfold)
+    assert after["production_items"][0]["warnings"] == []
+    assert after["review_fingerprint"] != before["review_fingerprint"]
+
+
 def test_revert_proposal_restores_approval_time_automatic_value(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

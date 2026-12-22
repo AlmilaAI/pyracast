@@ -5,8 +5,9 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
 
 - Every outage states one effect: full outage, inverter stations out (within the station count), less panel
   capacity in service (stored in MWp; shown and entered in `dc_power`), or effect unknown. Periods are
-  half-open; open outages have no end. Full and unknown-effect outages cannot overlap each other, except a
-  plan and a recorded one; partial ones cover whole plant days and may overlap anything.
+  half-open, from the production start date on; open outages have no end. Full and unknown-effect outages cannot
+  overlap each other, except a plan and a recorded one; partial ones cover whole plant days and may overlap
+  anything.
 - A full outage stated before its end is a plan (`planned`): whole plant hours, up to 14 days ahead, one or
   several intervals, named by its reason. Forecasts and mails count it at once, also beside an open outage.
   Once an hour passes, the plan leaves it when the plant produced, on average above 2 % of that day's AC

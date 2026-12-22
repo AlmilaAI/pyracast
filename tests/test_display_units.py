@@ -1048,8 +1048,6 @@ def test_display_units_for_covers_micro_plant_and_payload_round_trip() -> None:
     assert micro.summary_quantum_mwh == Decimal("0.00001")
     assert micro.excel_summary_format == "#,##0.00"
     assert micro.excel_hourly_format == "#,##0.00"
-    assert micro.scale_mwh(1.001) == 1001.0
-    assert micro.scale_mwh(None) is None
     assert DisplayUnits.from_payload(micro) is micro
     assert DisplayUnits.from_payload(micro.as_dict()) == micro
     assert DisplayUnits.from_payload(None) == display_units_for(None, None)

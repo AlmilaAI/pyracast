@@ -74,8 +74,7 @@ export type DraftOverride = {
     thermal_class?: "freestanding" | "semi_integrated" | "insulated";
 };
 
-export type DraftPayload = {
-    sessionTag: string;
+export type RegistrationDraft = {
     step: DraftStep;
     checkedLocation: { latitude: number; longitude: number } | null;
     powerUnit: PowerUnit;
@@ -83,6 +82,8 @@ export type DraftPayload = {
     answers: DraftAnswers;
     overrides: DraftOverride[];
 };
+
+export type DraftPayload = RegistrationDraft & { sessionTag: string };
 
 export type StoredDraft = DraftPayload & {
     version: 1;

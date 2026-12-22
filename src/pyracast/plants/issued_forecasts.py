@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import reduce
 from operator import or_
-from typing import Any, TypedDict, cast
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from django.db.models import (
@@ -66,12 +66,6 @@ _COMPARISON_FIGURE_FIELDS = (
 @dataclass(frozen=True, slots=True)
 class Issued:
     issue: MethodIssue
-
-
-class _IssueSummary(TypedDict):
-    daylight: object
-    complete: object
-    energy_mwh: object
 
 
 def issue_at_current_basis() -> Q:
