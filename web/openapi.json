@@ -13129,28 +13129,6 @@
                         "type": "string",
                         "format": "date"
                     },
-                    "available_count": {
-                        "type": "integer"
-                    },
-                    "recorded_count": {
-                        "type": "integer"
-                    },
-                    "missing_count": {
-                        "type": "integer"
-                    },
-                    "sunrise": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "sunset": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "daylight_status": {
-                        "$ref": "#/components/schemas/DaylightStatusEnum"
-                    },
                     "daylight_windows": {
                         "type": "array",
                         "items": {
@@ -13167,15 +13145,9 @@
                     }
                 },
                 "required": [
-                    "available_count",
                     "complete",
                     "date",
-                    "daylight_status",
                     "daylight_windows",
-                    "missing_count",
-                    "recorded_count",
-                    "sunrise",
-                    "sunset",
                     "total_mwh"
                 ]
             },
@@ -13240,16 +13212,6 @@
                     "timezone": {
                         "type": "string"
                     },
-                    "available_start_date": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true
-                    },
-                    "available_end_date": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true
-                    },
                     "start_date": {
                         "type": "string",
                         "format": "date"
@@ -13263,12 +13225,6 @@
                     },
                     "native_intervals": {
                         "type": "boolean"
-                    },
-                    "slot_scope": {
-                        "$ref": "#/components/schemas/SlotScopeEnum"
-                    },
-                    "daylight_policy": {
-                        "type": "string"
                     },
                     "days": {
                         "type": "array",
@@ -13284,17 +13240,13 @@
                     }
                 },
                 "required": [
-                    "available_end_date",
-                    "available_start_date",
                     "configuration_id",
-                    "daylight_policy",
                     "days",
                     "end_date",
                     "intervals",
                     "native_intervals",
                     "plant_id",
                     "resolution_minutes",
-                    "slot_scope",
                     "start_date",
                     "timezone"
                 ]
@@ -15778,11 +15730,6 @@
                     "production_start",
                     "site_equipment"
                 ]
-            },
-            "SlotScopeEnum": {
-                "enum": ["daylight", "full_day"],
-                "type": "string",
-                "description": "* `daylight` - daylight\n* `full_day` - full_day"
             },
             "SnapshotSourceKindEnum": {
                 "enum": ["forecast", "estimated_actuals"],

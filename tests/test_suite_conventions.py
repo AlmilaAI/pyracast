@@ -1,4 +1,5 @@
 import ast
+import gc
 import re
 import shutil
 import subprocess
@@ -163,6 +164,24 @@ def test_the_invariant_audit_names_existing_database_modules() -> None:
 def test_selection_markers_are_applied_by_module(request: pytest.FixtureRequest) -> None:
     assert request.node.get_closest_marker("tooling") is not None
     assert request.node.get_closest_marker("migration") is None
+
+
+def test_a_full_garbage_collection_waits_for_the_end_of_a_test() -> None:
+    from tests import conftest
+
+    gc.collect()
+    gc.collect(1)
+    assert list(conftest.pytest_runtest_teardown()) == [None]
+    assert gc.get_count()[2] > 0, "A full collection ran before one was due."
+
+    for _ in range(conftest.FULL_COLLECTION_BETWEEN_TESTS):
+        gc.collect(1)
+    due = gc.get_count()[2]
+    assert conftest.FULL_COLLECTION_BETWEEN_TESTS <= due < gc.get_threshold()[2]
+
+    assert list(conftest.pytest_runtest_teardown()) == [None]
+
+    assert gc.get_count()[2] == 0
 
 
 def test_the_coverage_floor_and_every_scanner_read_the_deployment_code() -> None:

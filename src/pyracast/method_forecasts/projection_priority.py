@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.epias import TIMEZONE
-from pyracast.metering import period_store
 from pyracast.metering.jobs import ProjectionPriority, day_readings_complete, readings_equal
 from pyracast.metering.market_calendar import istanbul_nightly_window
 from pyracast.metering.models import (
@@ -37,10 +36,10 @@ SETTLEMENT = EpiasSourceKind.SETTLEMENT_INJECTION
 
 @dataclass(frozen=True, slots=True)
 class _Incoming:
-    publication_id: int | None
+    publication_id: int
+    edition_id: int
     collected_at: datetime
-    day_completeness: Mapping[str, Mapping[str, object]] | None
-    readings: int | list[dict[str, object]]
+    day_completeness: Mapping[str, Mapping[str, object]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,76 +93,46 @@ def _receipt_id(job: EpiasCollectionJob) -> int | None:
 def _load_incoming(jobs: Sequence[EpiasCollectionJob], now: datetime) -> dict[int, _Incoming]:
     receipt_ids = {rid for job in jobs if (rid := _receipt_id(job)) is not None}
     by_receipt: dict[int, _Incoming] = {}
-    if receipt_ids:
-        for (
-            receipt_id,
-            acquired_at,
-            publication_id,
-            day_completeness,
-            edition_id,
-        ) in MeterReceipt.objects.filter(
-            pk__in=receipt_ids,
-            outcome=MeterReceiptOutcome.ADMITTED,
-            edition_id__isnull=False,
-            edition__publication__available_at__lte=now,
-        ).values_list(
-            "pk",
-            "acquired_at",
-            "edition__publication__pk",
-            "edition__day_completeness",
-            "edition_id",
-        ):
-            by_receipt[receipt_id] = _Incoming(
-                publication_id=publication_id,
-                collected_at=acquired_at,
-                day_completeness=day_completeness if isinstance(day_completeness, Mapping) else {},
-                readings=edition_id,
-            )
-    incoming: dict[int, _Incoming] = {}
-    for job in jobs:
-        job_receipt_id = _receipt_id(job)
-        if job_receipt_id is not None:
-            if found := by_receipt.get(job_receipt_id):
-                incoming[job.pk] = found
-            continue
-        if job.requirement is None or period_store.store is None:
-            continue
-        held = period_store.store.held(job.requirement)
-        if held is None or held.available_at > now:
-            continue
-        incoming[job.pk] = _Incoming(
-            publication_id=held.publication.pk if held.publication is not None else None,
-            collected_at=held.data.collected_at,
-            day_completeness=None,
-            readings=[
-                {
-                    "hour": reading.hour,
-                    "period_start": reading.period_start.isoformat(),
-                    "period_end": reading.period_end.isoformat(),
-                    "total_mwh": str(reading.total) if reading.total is not None else None,
-                    "sun_mwh": str(reading.sun) if reading.sun is not None else None,
-                }
-                for reading in held.data.readings
-            ],
+    for (
+        receipt_id,
+        acquired_at,
+        publication_id,
+        day_completeness,
+        edition_id,
+    ) in MeterReceipt.objects.filter(
+        pk__in=receipt_ids,
+        outcome=MeterReceiptOutcome.ADMITTED,
+        edition_id__isnull=False,
+        edition__publication__available_at__lte=now,
+    ).values_list(
+        "pk",
+        "acquired_at",
+        "edition__publication__pk",
+        "edition__day_completeness",
+        "edition_id",
+    ):
+        by_receipt[receipt_id] = _Incoming(
+            publication_id=publication_id,
+            edition_id=edition_id,
+            collected_at=acquired_at,
+            day_completeness=day_completeness if isinstance(day_completeness, Mapping) else {},
         )
-    return incoming
+    return {
+        job.pk: found
+        for job in jobs
+        if (held := _receipt_id(job)) is not None and (found := by_receipt.get(held))
+    }
 
 
 def _incoming_source_readings(
     incoming: _Incoming,
     edition_cache: dict[int, list[dict[str, object]]],
 ) -> list[dict[str, object]]:
-    if isinstance(incoming.readings, int):
-        edition_id = incoming.readings
-        if edition_id not in edition_cache:
-            raw = (
-                MeterEdition.objects.filter(pk=edition_id)
-                .values_list("readings", flat=True)
-                .first()
-            )
-            edition_cache[edition_id] = list(raw) if raw else []
-        return edition_cache[edition_id]
-    return incoming.readings
+    edition_id = incoming.edition_id
+    if edition_id not in edition_cache:
+        raw = MeterEdition.objects.filter(pk=edition_id).values_list("readings", flat=True).first()
+        edition_cache[edition_id] = list(raw) if raw else []
+    return edition_cache[edition_id]
 
 
 def _overlaps_any(
@@ -241,18 +210,14 @@ def _incoming_day(
     *,
     known: KnownDay | None = None,
 ) -> IncomingDay:
-    day_spans = (
-        [
-            (w.starts_at, w.ends_at)
-            for w in notices.get(incoming.publication_id, ())
-            if w.overlaps_day(day)
-        ]
-        if incoming.publication_id is not None
-        else []
-    )
+    day_spans = [
+        (w.starts_at, w.ends_at)
+        for w in notices.get(incoming.publication_id, ())
+        if w.overlaps_day(day)
+    ]
     day_start_utc = datetime.combine(day, time.min, TIMEZONE).astimezone(UTC)
     clipped = start_bound > day_start_utc
-    if not clipped and not day_spans and incoming.day_completeness is not None:
+    if not clipped and not day_spans:
         info = incoming.day_completeness.get(day.isoformat())
         complete = bool(info.get("complete", False)) if isinstance(info, Mapping) else False
         reported_raw = info.get("reported_hours", 0) if isinstance(info, Mapping) else 0
@@ -262,7 +227,7 @@ def _incoming_day(
             and has_readings
             and not known.withdrawn
             and known.complete == complete
-            and (incoming.publication_id is None or incoming.publication_id != known.publication_id)
+            and incoming.publication_id != known.publication_id
             and incoming.collected_at >= known.collected_at
         )
         rows = (
@@ -323,11 +288,7 @@ def _incoming_eligible_hours(
     notices: Mapping[int, list[MeterWithdrawal]],
     edition_cache: dict[int, list[dict[str, object]]],
 ) -> set[datetime]:
-    own_spans = (
-        [(w.starts_at, w.ends_at) for w in notices.get(incoming.publication_id, ())]
-        if incoming.publication_id is not None
-        else []
-    )
+    own_spans = [(w.starts_at, w.ends_at) for w in notices.get(incoming.publication_id, ())]
     return incoming_eligible_hours(
         _incoming_source_readings(incoming, edition_cache),
         overlap_start,
@@ -528,12 +489,8 @@ def projection_priorities(
             continue
         pub_ids = {
             row.meter_publication_id for row in prior_rows if row.meter_publication_id is not None
-        } | {
-            pub_id
-            for job, _, _, _, _, _ in items
-            if (pub_id := incoming_by_job[job.pk].publication_id) is not None
-        }
-        notices = MeterWithdrawal.by_publication(pub_ids, now) if pub_ids else {}
+        } | {incoming_by_job[job.pk].publication_id for job, _, _, _, _, _ in items}
+        notices = MeterWithdrawal.by_publication(pub_ids, now)
         effective_hour_kinds: dict[datetime, str] = {}
         if any(job.source_kind == SETTLEMENT for job, _, _, _, _, _ in items):
             min_start = datetime.combine(min_day, time.min, TIMEZONE).astimezone(UTC)

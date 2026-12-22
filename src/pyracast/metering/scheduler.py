@@ -40,6 +40,8 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+# Every event projects its own feed at once; the sweep only recovers a delivery that was missed.
+SWEEP_TURNS = 10
 _deferrals = Deferrals(BACK_OFF)
 
 
@@ -73,9 +75,10 @@ def ensure_region_metering(region_id: int, now: datetime, *, suspended: bool = F
     ensure_subscriptions(links, now)
 
 
-def _queue_due(feed_id: int, now: datetime) -> list[int]:
+def _queue_due(feed_id: int, now: datetime, *, turn: int | None = None) -> list[int]:
     identifiers = schedule_night(feed_id, now)
-    reconcile_projections(feed_id, now)
+    if turn is None or feed_id % SWEEP_TURNS == turn:
+        reconcile_projections(feed_id, now)
     return identifiers
 
 
@@ -134,7 +137,7 @@ def repair_connection(
     return _night_jobs(connection, now, repair=True)
 
 
-def enqueue_due_epias_jobs(*, now: datetime | None = None) -> list[int]:
+def enqueue_due_epias_jobs(*, now: datetime | None = None, turn: int | None = None) -> list[int]:
     now = now or timezone.now()
     if now.utcoffset() is None:
         raise ValidationError("An aware timestamp is required.")
@@ -146,7 +149,7 @@ def enqueue_due_epias_jobs(*, now: datetime | None = None) -> list[int]:
     )
     batches = isolate(
         feeds,
-        partial(_queue_due, now=now),
+        partial(_queue_due, now=now, turn=turn),
         logger=logger,
         event="metering_collection_failed",
         name=lambda pk: f"collection:{pk}",

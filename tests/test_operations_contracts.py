@@ -328,11 +328,7 @@ def test_release_drains_every_application_service_within_its_stop_grace_period()
     drain = stop_groups(script, cleanup=False)
     services = compose_services()
 
-    cleanup = stop_groups(script, cleanup=True)
-    # For a previous helper that refuses to run beside it, the failure path stops the notice too.
-    beside_helper = (drain[-1][0], ("gateway", "maintenance", *drain[-1][1]))
-    assert [group for group in cleanup if group != beside_helper] == drain
-    assert beside_helper in cleanup
+    assert stop_groups(script, cleanup=True) == drain
     assert sorted(name for _, group in drain for name in group) == sorted(
         long_running_services() - SUPPORT_SERVICES - EDGE_SERVICES
     )
@@ -1183,7 +1179,7 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     assert script.index(guard) < script.index(migrate)
     assert script.count("release_record.py") == 7
     serving = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving'
-    start = script.index('"${compose[@]}" up -d --wait --wait-timeout 180\nready "$release"')
+    start = script.index('"${compose[@]}" up -d --wait --wait-timeout 180\nready\n')
     assert script.index(migrate) < script.index(serving, script.index(migrate)) < start
     assert script.count(host.PRERELEASE_RECORD) == 2
     assert (
@@ -1940,9 +1936,11 @@ def test_host_local_probes_use_the_loopback_entrypoint_without_the_edge_certific
         name: ["websecure", "local"] for name in routers()
     }
     assert host.LOCAL_HTTPS_PORT == 8443
-    assert f"url=https://$site_address:{host.LOCAL_HTTPS_PORT}/health/ready/" in script
-    assert "&& ready /opt/pyracast/current" in script
-    assert '\nready "$release"\n' in script
+    probe = shell_function(script, "ready")
+    assert f'--resolve "$site_address:{host.LOCAL_HTTPS_PORT}:127.0.0.1"' in probe
+    assert f'"https://$site_address:{host.LOCAL_HTTPS_PORT}/health/ready/"' in probe
+    assert "&& ready \\\n" in shell_function(script, "resume_previous")
+    assert "\nready\n" in script
     assert "LOCAL_HTTPS_BIND=127.0.0.1:18444" in smoke
     assert "https://localhost:18444/health/ready/" in smoke
 
@@ -1966,7 +1964,7 @@ def test_with_origin_pulls_required_the_site_answers_through_the_edge_before_it_
         "  fi\n"
         '  "${compose[@]}" stop -t 100 api web\n'
     )
-    final = '\nready "$release"\nif (( gated == 0 )); then edge_answers; fi\n'
+    final = "\nready\nif (( gated == 0 )); then edge_answers; fi\n"
 
     assert "if grep -qsx 'ORIGIN_PULL=required' \"$release/deploy/release.env\"; then" in gate
     assert 'python3 "$release/deploy/edge_gate.py" "$site_address" "${release##*/}"' in gate

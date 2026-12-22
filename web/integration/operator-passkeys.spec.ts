@@ -167,6 +167,7 @@ test.beforeEach(async () => {
 async function addPasskey(page: Page, label: string) {
     await page.getByRole("link", { name: "Add a passkey" }).first().click();
     await expect(page).toHaveURL(addPage);
+    await page.waitForLoadState();
     await page.getByLabel(/^(?:Passkey name|Name) \(optional\)$/).fill(label);
     await page.getByRole("button", { name: "Create passkey" }).click();
     await expect(
@@ -578,6 +579,7 @@ test("Settings refused as proof expires returns by GET without retrying the save
         ),
     ).toBeVisible();
     expect(proofMethods(proofs)).toEqual([]);
+    await page.waitForLoadState();
     await page.getByRole("button", { name: "Use passkey" }).click();
     await expect(page).toHaveURL(settings);
     await expect(limitInput(page)).toHaveValue("5");

@@ -15,11 +15,6 @@ from pyracast.errors import UNEXPECTED
 from pyracast.forecasts.faults import stored_data
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
-from pyracast.plants.availability import (
-    available_date_bounds,
-    interval_is_covered,
-    reference_intervals,
-)
 from pyracast.plants.intervals import (
     EDITABLE_INTERVAL_MINUTES,
     SUPPORTED_INTERVAL_MINUTES,
@@ -36,7 +31,7 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import configuration_is_current
-from pyracast.solar import DAYLIGHT_POLICY, TimeWindows, daylight_window
+from pyracast.solar import TimeWindows, daylight_window
 
 
 def _coverage(rows: list[Measurement], start: datetime, end: datetime) -> bool:
@@ -317,16 +312,11 @@ def production_history(
     configuration = _current_configuration(plant)
     zone = configuration.timezone if configuration else plant.region.timezone
     now = timezone.now()
-    first, last = available_date_bounds(configuration, now) if configuration else (None, None)
     if (start_date is None) != (end_date is None):
         raise ValidationError(gettext("Enter both the start and the end date."))
     if start_date is None or end_date is None:
-        end_date = last or now.astimezone(ZoneInfo(zone)).date() - timedelta(days=1)
-        start_date = (
-            end_date
-            if daylight_only
-            else max(first or end_date - timedelta(days=6), end_date - timedelta(days=6))
-        )
+        end_date = now.astimezone(ZoneInfo(zone)).date() - timedelta(days=1)
+        start_date = end_date if daylight_only else end_date - timedelta(days=6)
     if isinstance(resolution_minutes, bool) or resolution_minutes not in SUPPORTED_INTERVAL_MINUTES:
         raise ValidationError(UNEXPECTED)
     if not 1 <= (end_date - start_date).days + 1 <= 31:
@@ -368,8 +358,6 @@ def production_history(
     while day <= end_date:
         location = configuration or plant.region
         daylight = daylight_window(day, zone, location.latitude, location.longitude)
-        with stored_data("plant", plant.pk, day, "production"):
-            native = reference_intervals(configuration, day, now) if configuration else ()
         cursor, day_end = local_day_bounds(day, zone)
         day_rows = [
             row
@@ -379,7 +367,6 @@ def production_history(
             if row.ends_at <= day_end
         ]
         total, complete = _day_values(day_rows, cursor, day_end, daylight.windows)
-        available_count = recorded_count = missing_count = 0
         if native_intervals and not day_rows and empty_interval_minutes is None:
             empty_interval_minutes = latest_stored_interval_minutes(configuration, now)
         slots = _slots(
@@ -434,7 +421,6 @@ def production_history(
                 and exact is not None
                 else None
             )
-            available = interval_is_covered(native, cursor, end) and end <= now
             intervals.append(
                 {
                     "starts_at": cursor,
@@ -457,18 +443,9 @@ def production_history(
                     "edit_unavailable_reason": edit_reason,
                 }
             )
-            available_count += available
-            recorded_count += bool(overlaps)
-            missing_count += available and not overlaps
         days.append(
             {
                 "date": day,
-                "available_count": available_count,
-                "recorded_count": recorded_count,
-                "missing_count": missing_count,
-                "sunrise": daylight.sunrise,
-                "sunset": daylight.sunset,
-                "daylight_status": daylight.status,
                 "daylight_windows": [
                     {"starts_at": begin, "ends_at": finish} for begin, finish in daylight.windows
                 ],
@@ -481,14 +458,10 @@ def production_history(
         "plant_id": plant.pk,
         "configuration_id": configuration.pk if configuration else None,
         "timezone": zone,
-        "available_start_date": first,
-        "available_end_date": last,
         "start_date": start_date,
         "end_date": end_date,
         "resolution_minutes": resolution_minutes,
         "native_intervals": native_intervals,
-        "slot_scope": "daylight" if daylight_only else "full_day",
-        "daylight_policy": DAYLIGHT_POLICY,
         "days": days,
         "intervals": intervals,
     }

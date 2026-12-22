@@ -39,6 +39,7 @@ from pyracast.plants.production import slot_value
 from pyracast.plants.production_changes import (
     PreparedChange,
     ProductionChange,
+    capacity_warnings,
     effective_manual_after_changes,
     local_hour_span,
     lock_production_configuration,
@@ -149,13 +150,13 @@ def prepare_incident_change(
 
 def validate_request(
     actor: User, request: ChangeRequest, plant: Plant, *, lock: bool = True
-) -> None:
+) -> PlantIncident | None:
     if request.kind == ChangeRequestKind.PRODUCTION:
         configuration = lock_production_configuration(
             plant.region.tenant_id, plant.region_id, plant.pk, request.configuration_id, lock=lock
         )
         prepare_production_changes(configuration, "MWh", production_changes(request))
-        return
+        return None
     change = request.incident_change
     if change.action in INCIDENT_EDITS:
         target = (
@@ -175,7 +176,7 @@ def validate_request(
                     "sent, so it cannot be approved."
                 )
             )
-    prepare_incident_change(
+    return prepare_incident_change(
         actor,
         plant,
         action=change.action,
@@ -227,7 +228,7 @@ def production_context(request: ChangeRequest) -> list[dict[str, Any]]:
         for row in items
     ]
     manual_after = effective_manual_after_changes(target, start, end, now, prepared)
-    warnings: list[dict[str, Any]] = []
+    warnings = capacity_warnings(target, prepared)
     after_revert = (
         combine_with_incidents(target, start, end, now, manual_after, providers)
         if any(row.reverted for row in prepared)

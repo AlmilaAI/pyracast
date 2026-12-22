@@ -167,7 +167,7 @@ def canonical_energy_mwh(value: Decimal, unit: str) -> tuple[Decimal, Decimal]:
     return raw_mwh, quantized_mwh
 
 
-def _normalize_with_raw(
+def normalize_observation(
     observation: ObservationInput,
     unit: str,
     zone: ZoneInfo,
@@ -191,26 +191,6 @@ def _normalize_with_raw(
     if not source or len(source) > 200:
         raise ValidationError(UNEXPECTED)
     return start, end, raw_mwh, quantized_mwh, observation.quality, source
-
-
-def normalize_observation(
-    observation: ObservationInput,
-    unit: str,
-    zone: ZoneInfo,
-    now: datetime,
-    *,
-    allowed_intervals: tuple[int, ...] = EDITABLE_INTERVAL_MINUTES,
-    check_alignment: bool = True,
-) -> tuple[datetime, datetime, Decimal, str, str]:
-    start, end, _, quantized_mwh, quality, source = _normalize_with_raw(
-        observation,
-        unit,
-        zone,
-        now,
-        allowed_intervals=allowed_intervals,
-        check_alignment=check_alignment,
-    )
-    return start, end, quantized_mwh, quality, source
 
 
 def lock_production_configuration(
@@ -327,7 +307,7 @@ def prepare_production_changes(
         raise ValidationError(UNEXPECTED)
     now, zone = timezone.now(), ZoneInfo(configuration.timezone)
     normalized = [
-        _normalize_with_raw(
+        normalize_observation(
             ObservationInput(
                 change.starts_at, change.ends_at, change.energy, change.quality, change.source
             ),

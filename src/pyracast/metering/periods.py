@@ -17,7 +17,6 @@ from pyracast.accounts.authorization import lock_platform_operator
 from pyracast.background.clock import Clock
 from pyracast.background.failures import isolate
 from pyracast.epias import (
-    BASE_URL,
     READ_KEYS,
     RESPONSE_CHANGED_CODES,
     TIMEZONE,
@@ -33,11 +32,8 @@ from pyracast.epias import (
 from pyracast.metering.market_admission import finish_permit, refused_call
 from pyracast.metering.models import (
     SHA256,
-    EpiasCollectionJob,
     EpiasJobError,
     EpiasSnapshot,
-    EpiasSourceKind,
-    LookupOutcome,
     MarketAccount,
     MeterEdition,
     MeterEnergyUnit,
@@ -46,8 +42,6 @@ from pyracast.metering.models import (
     MeterRequest,
     MeterSend,
     MeterWithdrawal,
-    PlantCodeProposal,
-    ProposalResolution,
 )
 from pyracast.metering.models import (
     MeterReceiptOutcome as Outcome,
@@ -76,48 +70,6 @@ RECEIPT_CODES = frozenset(
         "invalid_epias_period",
     }
 )
-
-
-def _directory_match(job: EpiasCollectionJob) -> datetime | None:
-    link = job.connection
-    matches = PlantCodeProposal.objects.filter(
-        plant_id=job.plant_id,
-        resolution=ProposalResolution.CONNECTED,
-        connected_revision=job.connection_revision,
-        outcome=LookupOutcome.MATCHED,
-        eic=link.eic,
-        provider_plant_id=link.provider_plant_id,
-        looked_up_at__isnull=False,
-    )
-    if job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
-        # A failed lookup also writes settlement_checked_at to schedule the next check.
-        matches = matches.filter(settlement_plant_id=link.settlement_plant_id)
-    return matches.order_by("-looked_up_at").values_list("looked_up_at", flat=True).first()
-
-
-def bind_request(job: EpiasCollectionJob, now: datetime) -> MeterRequest:
-    match = _directory_match(job)
-    endpoint = (
-        "injection-quantity"
-        if job.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
-        else "realtime-generation"
-    )
-    last = job.period_end_day or job.target_date
-    return MeterRequest.objects.create(
-        request_uuid=uuid.uuid4(),
-        product=job.source_kind,
-        market_zone=TIMEZONE.key,
-        endpoint=f"{BASE_URL}/{endpoint}",
-        provider_identifier=job.provider_plant["id"],
-        wire_start_day=job.target_date,
-        wire_end_day=last,
-        period_start=datetime.combine(job.target_date, time.min, TIMEZONE).astimezone(UTC),
-        period_end=datetime.combine(last + timedelta(days=1), time.min, TIMEZONE).astimezone(UTC),
-        normalization_contract="hour-start-istanbul-v1",
-        eic=job.connection.eic if match else "",
-        directory_matched_at=match,
-        requested_at=now,
-    )
 
 
 def record_send(request_id: int, sequence: int, event: SendEvent, now: datetime) -> None:

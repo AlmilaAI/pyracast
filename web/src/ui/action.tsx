@@ -5,6 +5,7 @@ export function ViewNav<K extends string>({
     views,
     current,
     onSelect,
+    onApproach,
     activeRef,
     tabs = false,
     busy = false,
@@ -13,6 +14,7 @@ export function ViewNav<K extends string>({
     views: readonly (readonly [K, string])[];
     current: K;
     onSelect: (view: K) => void;
+    onApproach?: (view: K) => void;
     activeRef?: RefObject<HTMLButtonElement | null>;
     tabs?: boolean;
     busy?: boolean;
@@ -30,15 +32,15 @@ export function ViewNav<K extends string>({
                     type="button"
                     className={current === key ? "active" : ""}
                     aria-current={current === key ? "page" : undefined}
-                    onFocus={
-                        tabs
-                            ? (event) =>
-                                  event.currentTarget.scrollIntoView({
-                                      block: "nearest",
-                                      inline: "nearest",
-                                  })
-                            : undefined
-                    }
+                    onPointerEnter={() => onApproach?.(key)}
+                    onFocus={(event) => {
+                        onApproach?.(key);
+                        if (tabs)
+                            event.currentTarget.scrollIntoView({
+                                block: "nearest",
+                                inline: "nearest",
+                            });
+                    }}
                     onClick={() => onSelect(key)}
                 >
                     {text}

@@ -5,16 +5,22 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from threading import Barrier, Event
 from typing import Any
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.contrib.auth.models import User
 from django.db import connections, transaction
 from django.test import Client
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
 from pyracast.background.failures import ItemsFailedError
+from pyracast.change_requests.operations import approve_request, submit_incident
+from pyracast.change_requests.queries import request_detail
+from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import open_loss_states_for_incidents
@@ -767,6 +773,45 @@ def test_the_end_a_person_was_entering_outweighs_the_end_from_the_readings(site:
     for unseen in (1, 2):
         with pytest.raises(StaleIncidentError):
             finish(site, row, unseen, ends_at=site.at(TUESDAY, 13))
+
+
+def test_a_persons_end_cannot_reach_over_a_stop_recorded_since(site: Site) -> None:
+    row = resumed_stop(site)
+    proposer = User.objects.create_user("proposer")
+    Membership.objects.create(user=proposer, tenant=site.system.tenant)
+    scope = site.system.tenant.pk, site.system.region.pk, site.plant.pk
+    request = submit_incident(
+        Member(proposer),
+        *scope,
+        action="resolve",
+        idempotency_key=uuid4(),
+        incident_id=row.pk,
+        expected_revision=1,
+        ends_at=site.at(TUESDAY, 17),
+    )
+    site.check()
+    site.plan(site.at(TUESDAY, 13), site.at(TUESDAY, 14))
+
+    response = site.client().post(
+        f"{site.url()}{row.pk}/resolve/",
+        {"expected_revision": 1, "ends_at": site.at(TUESDAY, 17).isoformat()},
+        content_type="application/json",
+    )
+    assert (response.status_code, response.json()["code"]) == (400, "incident_overlap")
+
+    administrator = Member(site.system.member)
+    detail = request_detail(administrator, site.system.tenant.pk, request.pk)
+    assert detail["conflict"]["code"] == ErrorCode.REQUEST_CONFLICT
+    with pytest.raises(ConflictError) as refused:
+        approve_request(
+            administrator,
+            site.system.tenant.pk,
+            request.pk,
+            review_fingerprint=detail["review_fingerprint"],
+        )
+    assert refused.value.code == ErrorCode.REQUEST_CONFLICT
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision) == (site.at(TUESDAY, 9), 2)
 
 
 def test_a_person_can_cancel_a_stop_the_readings_ended_meanwhile(site: Site) -> None:

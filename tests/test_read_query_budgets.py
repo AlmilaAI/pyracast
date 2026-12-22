@@ -57,6 +57,7 @@ def test_production_loads_provider_once_and_preserves_original_under_manual_over
     ]
     assert len(provider_queries) == 1
     assert '"raw_payload"' not in provider_queries[0]
+    assert not any("forecasts_forecastsnapshot" in query["sql"] for query in queries)
 
 
 def test_production_freezes_effective_and_original_provider_values_for_one_read(
