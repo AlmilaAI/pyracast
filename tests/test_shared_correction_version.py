@@ -18,6 +18,7 @@ from pyracast.forecast_method.contract import (
     Member,
     MethodInput,
     PanelArray,
+    Site,
 )
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v4
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
@@ -267,6 +268,18 @@ def test_a_past_day_is_what_the_base_gave_on_the_morning_before_it() -> None:
     assert np.isnan(record.past_mw[outside]).all()
 
 
+def test_a_past_day_of_23_hours_is_rebuilt_whole() -> None:
+    target, past = date(2026, 4, 20), date(2026, 3, 29)
+    inputs = invented_plant((target,), 75, site=Site(48, 11, 500), timezone="Europe/Berlin")
+    record = BaseRecord(inputs)
+
+    (day,) = open_blend_v5(as_it_was_known(inputs, past)).days
+    rebuilt = record.past_mw[record.world.day_index == record.world.days.index(past)]
+
+    assert len(rebuilt) == 23
+    np.testing.assert_allclose(rebuilt, mw(day), rtol=0, atol=1e-9)
+
+
 def test_a_later_reading_leaves_a_past_day_alone() -> None:
     inputs = invented_plant(TARGETS[:1], 70)
     past = date(2026, 12, 10)
@@ -414,6 +427,25 @@ def test_inverter_ac_is_ordered_by_instant_when_the_clock_goes_back() -> None:
 
     lowered = record.world.starts[record.world.cap_mw == 10.0]
     assert lowered.tolist() == [datetime(2026, 10, 25)]
+
+
+def test_days_counted_with_changing_weather_models_do_not_start_the_correction() -> None:
+    """One model on all 60 days and two others in turn: the recent run has its days, the second
+    model only half of them."""
+    in_turn = (Member.GFS, Member.IFS025)
+    inputs = without_runs(
+        invented_plant(TARGETS[:1], 60),
+        lambda run: (
+            run.day != TARGETS[0]
+            and run.member not in (Member.ICON_GLOBAL, in_turn[run.day.toordinal() % 2])
+        ),
+    )
+
+    (day,) = open_blend_v5_shared(inputs).days
+
+    assert diagnostics(day).record_days == 30
+    assert diagnostics(day).recent_from == TARGETS[0] - 31 * DAY
+    assert diagnostics(day).model is None
 
 
 @pytest.mark.parametrize(

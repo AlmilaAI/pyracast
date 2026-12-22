@@ -79,10 +79,11 @@ shown.
 - In an hour with stations recorded out its power cap is at most the inverter AC still in service
   (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
   with only panels out, the cap stays. `open-blend-v4` always keeps the full cap.
-- `open-blend-v5-shared` adds, from 60 counted days on, the miss that decision trees learnt from other solar
-  plants, as a share of the cap in service, held between zero and that cap. The trees read the weather models'
-  cloudiness and disagreement, the sun, the forecast itself and how far `open-blend-v5` missed this plant's
-  meter over the last 14 and 60 days, each day computed again as it stood then.
+- `open-blend-v5-shared` adds the miss that decision trees learnt from other solar plants, as a share of the cap
+  in service, held between zero and that cap. It needs two weather models that each have three usable daylight
+  hours on 60 days; the 30 days above may come from a different pair each day. The trees read the weather
+  models' cloudiness and disagreement, the sun, the forecast itself and how far `open-blend-v5` missed this
+  plant's meter over the last 14 and 60 days, each day computed again as it stood then.
 - An hour with the sun under 5 degrees, a needed input missing or an input outside what the trees were fitted
   to, such as a DC-to-cap ratio outside 1.13 to 1.80, keeps `open-blend-v5`.
 - One version keeps one file of trees for good, named with its SHA-256 in
