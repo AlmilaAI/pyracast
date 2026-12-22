@@ -11,7 +11,7 @@
     {% blocktranslate with computed=progress.computed failed=progress.not_computed_count asvar completion %}Finished · Calculated {{ computed }} · Not calculated {{ failed }}{% endblocktranslate %}
   {% endif %}
   {% blocktranslate with failed=progress.not_computed_count asvar failures_announcement %}Not calculated {{ failed }}{% endblocktranslate %}
-  <div data-retrospective-progress data-state="{{ progress.status }}" data-progress-url="{{ progress_url }}" data-snapshot-time="{{ snapshot.now|date:'H:i T' }}" data-run-heading="{{ run_heading }}" data-completion-announcement="{{ completion }}" data-failures-announcement="{{ failures_announcement }}" data-done="{{ progress.work_done|unlocalize }}" data-total="{{ progress.work_total|unlocalize }}" data-failed="{{ progress.not_computed_count|unlocalize }}">
+  <div data-retrospective-progress data-state="{{ progress.status }}" data-progress-url="{{ progress_url }}" data-snapshot-time="{{ snapshot.now|date:'H:i' }}" data-run-heading="{{ run_heading }}" data-completion-announcement="{{ completion }}" data-failures-announcement="{{ failures_announcement }}" data-done="{{ progress.work_done|unlocalize }}" data-total="{{ progress.work_total|unlocalize }}" data-failed="{{ progress.not_computed_count|unlocalize }}">
     <section class="panel calculation-results" aria-labelledby="calculation-heading">
       <h2 id="calculation-heading" tabindex="-1">{{ run_heading }}</h2>
       <p class="row-meta">{{ progress.first_day|date:"j M Y" }}{% if progress.first_day != progress.last_day %} – {{ progress.last_day|date:"j M Y" }}{% endif %}{% if snapshot.clocks %} · {{ snapshot.clocks|join:", " }}{% endif %}</p>
@@ -39,9 +39,9 @@
         <p class="row-meta">{% translate "It runs in the background; you can close this page." %}</p>
         <button class="text-link" type="button" hidden data-retrospective-pause data-pause-label="{{ pause_label }}" data-resume-label="{{ resume_label }}">{{ pause_label }}</button>
       {% elif elapsed %}
-        <p class="row-meta">{% blocktranslate with time=progress.finished_at|date:"j M Y H:i T" duration=elapsed %}Finished {{ time }} · took {{ duration }}{% endblocktranslate %}</p>
+        <p class="row-meta">{% blocktranslate with time=progress.finished_at|date:"j M Y H:i" duration=elapsed %}Finished {{ time }} · took {{ duration }}{% endblocktranslate %}</p>
       {% else %}
-        <p class="row-meta">{% blocktranslate with time=progress.finished_at|date:"j M Y H:i T" %}Finished {{ time }}{% endblocktranslate %}</p>
+        <p class="row-meta">{% blocktranslate with time=progress.finished_at|date:"j M Y H:i" %}Finished {{ time }}{% endblocktranslate %}</p>
       {% endif %}
       <p class="row-meta">{% include "admin/workspace/retrospective_origin.html" with progress=progress only %}</p>
     </section>
