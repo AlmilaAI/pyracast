@@ -110,7 +110,7 @@ test("automatic forecast and comparison reads omit source and time parameters", 
     });
     await page.goto(`${forecastPath}?date=${methodDate}&resolution_minutes=30`);
     for (const date of [methodDate, "2026-11-10", "2026-11-09"]) {
-        await page.getByLabel("Forecast date").fill(date);
+        await page.getByLabel("Day", { exact: true }).fill(date);
         await expect
             .poll(() =>
                 urls.some(
@@ -181,7 +181,7 @@ test("an irradiance address opens generation and a date change drops the view", 
         }),
     );
     await page.goto(`${forecastPath}?view=irradiance&date=${methodDate}`);
-    const date = page.getByLabel("Forecast date");
+    const date = page.getByLabel("Day", { exact: true });
     await expect(date).toHaveValue(methodDate);
     const panel = page.locator("section.panel");
     await expect(panel.getByRole("heading", { level: 2 })).toBeVisible();
@@ -191,7 +191,7 @@ test("an irradiance address opens generation and a date change drops the view", 
     expect
         .soft(
             await panel
-                .getByRole("img", { name: "Production through the day" })
+                .getByRole("img", { name: "Hourly production (MWh)" })
                 .count(),
         )
         .toBe(1);
@@ -271,12 +271,15 @@ for (const language of ["en", "tr"] as const) {
                 exact: true,
             });
             await expect(time).toHaveCount(0);
-            const date = page.getByLabel(workspace.forecastDate);
+            const date = page.getByLabel(words.ProductionHistory.day, {
+                exact: true,
+            });
             await date.fill("2026-11-09");
             await expect(time).toBeVisible();
-            const fields = page.locator(".field");
-            const dateBox = await fields.filter({ has: date }).boundingBox();
-            const timeBox = await fields.filter({ has: time }).boundingBox();
+            const dateBox = await page
+                .locator(".archive-date-nav")
+                .boundingBox();
+            const timeBox = await page.locator(".forecast-time").boundingBox();
             if (!dateBox || !timeBox) {
                 throw new Error("Expected visible forecast fields");
             }

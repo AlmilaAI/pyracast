@@ -97,7 +97,7 @@ test("requests a location change and preserves the current location", async ({
     await page
         .getByRole("button", { name: /East array|Antalya solar park/ })
         .click();
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })

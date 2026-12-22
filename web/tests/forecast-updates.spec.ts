@@ -130,10 +130,10 @@ test.describe("Forecast update copy and offline contracts", () => {
         );
         expect(trForecast.Forecast.asIssuedHeading).toBe("{when} tahmini");
         expect(enForecast.Forecast.showAsIssued).toBe(
-            "Show the forecast as of {when}",
+            "Show the {when} forecast",
         );
         expect(trForecast.Forecast.showAsIssued).toBe(
-            "{when} itibarıyla tahmini göster",
+            "{when} tahminini göster",
         );
         expect(enForecast.Forecast.showCurrent).toBe("Show current forecast");
         expect(trForecast.Forecast.showCurrent).toBe("Güncel tahmini göster");
@@ -247,19 +247,19 @@ test.describe("Forecast update copy and offline contracts", () => {
         });
 
         await page.goto(`${plantPath}/forecast/?date=2026-11-10`);
-        await expect(page.locator(".stats")).toContainText("18.50");
+        await expect(page.locator(".day-totals")).toContainText("18.50");
         // No "Updated" or "Updating" chip on past days, and no repeated Forecast data line beside the link.
         await expect(
             page.locator(".tag", { hasText: /Updated|Updating/ }),
         ).toHaveCount(0);
-        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
+        await expect(page.getByText(/^Prepared /)).toHaveCount(0);
         const toggle = page.getByRole("button", {
-            name: "Show the forecast as of 9 Nov, 08:40",
+            name: "Show the 9 Nov, 08:40 forecast",
         });
         await expect(toggle).toBeVisible();
         await toggle.click();
 
-        await expect(page.locator(".stats")).toContainText("24.00");
+        await expect(page.locator(".day-totals")).toContainText("24.00");
         await expect(
             page.getByText("Forecast made at 9 Nov, 08:40", { exact: true }),
         ).toBeVisible();
@@ -271,10 +271,10 @@ test.describe("Forecast update copy and offline contracts", () => {
         ).toBe(true);
 
         // Changing the date resets the as-issued choice back to current.
-        await page.getByLabel("Forecast date").fill("2026-11-09");
+        await page.getByLabel("Day", { exact: true }).fill("2026-11-09");
         await expect(
             page.getByRole("button", {
-                name: "Show the forecast as of 9 Nov, 08:40",
+                name: "Show the 9 Nov, 08:40 forecast",
             }),
         ).toBeVisible();
         expect(requests.at(-1)).not.toContain("as_issued=true");
@@ -323,15 +323,15 @@ test.describe("Forecast update copy and offline contracts", () => {
             page.locator(".tag", { hasText: "Updating" }),
         ).toBeVisible();
 
-        const dateInput = page.getByLabel("Forecast date");
+        const dateInput = page.getByLabel("Day", { exact: true });
         await dateInput.fill("2026-11-13");
         await expect(
             page.locator(".tag", { hasText: "Updated 13:30" }),
         ).toBeVisible();
-        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
+        await expect(page.getByText(/^Prepared /)).toHaveCount(0);
         await expect(
             page.getByRole("button", {
-                name: "Show the forecast as of 08:40",
+                name: "Show the 08:40 forecast",
             }),
         ).toBeVisible();
 
@@ -343,9 +343,46 @@ test.describe("Forecast update copy and offline contracts", () => {
             hasText: "Not updated yet; showing the 10:15 forecast.",
         });
         await expect(retryNotice).toBeVisible();
-        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
+        await expect(page.getByText(/^Prepared /)).toHaveCount(0);
         await expect(page.locator(".tag", { hasText: "Updating" })).toHaveCount(
             0,
+        );
+    });
+
+    test("the updated forecast and the version as sent are two files with two names", async ({
+        page,
+    }) => {
+        await setupPlantApp(page);
+        await page.route("**/api/**/plants/*/forecast/**", (route) =>
+            route.fulfill({
+                json: sampleForecast("2026-11-12", {
+                    state: "updated",
+                    updatedAt: "2026-11-11T08:42:00Z",
+                    asIssuedAvailable: true,
+                    showingAsIssued: route
+                        .request()
+                        .url()
+                        .includes("as_issued"),
+                    slotAt: "2026-11-11T05:40:00Z",
+                }),
+            }),
+        );
+        await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
+        const fileName = async () => {
+            const file = page.waitForEvent("download");
+            await page.getByRole("button", { name: "Download Excel" }).click();
+            return (await file).suggestedFilename();
+        };
+        await expect(page.getByText("Updated 11:42")).toBeVisible();
+        expect(await fileName()).toContain(
+            "-2026-11-12-20261111T0840-20261111T1142-generation",
+        );
+        await page
+            .getByRole("button", { name: "Show the 08:40 forecast" })
+            .click();
+        await expect(page.getByText("Forecast made at 08:40")).toBeVisible();
+        expect(await fileName()).toContain(
+            "-2026-11-12-20261111T0840-generation",
         );
     });
 
@@ -390,9 +427,9 @@ test.describe("Forecast update copy and offline contracts", () => {
                     "Could not update; showing the 10 Nov, 08:45 forecast.",
             }),
         ).toBeVisible();
-        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
+        await expect(page.getByText(/^Prepared /)).toHaveCount(0);
 
-        const dateInput = page.getByLabel("Forecast date");
+        const dateInput = page.getByLabel("Day", { exact: true });
         // Missing updated_at and issue falls back to selection fetched_at (09:10).
         await dateInput.fill("2026-11-13");
         await expect(
@@ -408,7 +445,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         );
         await expect(page.locator(".notice.warning")).toHaveCount(0);
         await expect(
-            page.getByText("Forecast made at 08:40", { exact: true }),
+            page.getByText("Prepared 10 Nov, 08:45", { exact: true }),
         ).toBeVisible();
     });
 
@@ -441,21 +478,21 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(page.locator(".notice.warning")).toHaveText(
             "Could not update; showing the 08:45 forecast.",
         );
-        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
-        await expect(page.locator(".section-heading .tag")).toHaveCount(0);
+        await expect(page.getByText(/^Prepared /)).toHaveCount(0);
+        await expect(page.locator(".day-totals .tag")).toHaveCount(0);
         await expect(
             page.getByRole("button", { name: "Show current forecast" }),
         ).toBeVisible();
 
-        await page.getByLabel("Forecast date").fill("2026-11-13");
-        await expect(page.locator(".section-heading .tag")).toHaveText([
+        await page.getByLabel("Day", { exact: true }).fill("2026-11-13");
+        await expect(page.locator(".day-totals .tag")).toHaveText([
             "Updated 10:15",
             "Updating",
         ]);
-        await expect(page.getByText(/^Forecast made at /)).toHaveCount(0);
+        await expect(page.getByText(/^Prepared /)).toHaveCount(0);
         await expect(
             page.getByRole("button", {
-                name: "Show the forecast as of 08:40",
+                name: "Show the 08:40 forecast",
             }),
         ).toBeVisible();
     });
@@ -1001,7 +1038,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await page.goto(`${plantPath}/forecast/?date=2026-11-10`);
         await page
             .getByRole("button", {
-                name: "9 Kas, 08:40 itibarıyla tahmini göster",
+                name: "9 Kas, 08:40 tahminini göster",
                 exact: true,
             })
             .click();
@@ -1015,7 +1052,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         await page.getByLabel("Tahmin saati").selectOption("102");
         await expect(
             page.getByRole("button", {
-                name: "10 Kas, 08:40 itibarıyla tahmini göster",
+                name: "10 Kas, 08:40 tahminini göster",
                 exact: true,
             }),
         ).toBeVisible();

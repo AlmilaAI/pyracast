@@ -27,13 +27,15 @@ export function ForecastPanel({
     forecast,
     retrying = false,
     productionFromFiles = false,
-    afterSummary,
+    afterTotal,
+    afterHours,
     onToggleAsIssued,
 }: {
     forecast: Forecast;
     retrying?: boolean;
     productionFromFiles?: boolean;
-    afterSummary?: ReactNode;
+    afterTotal?: ReactNode;
+    afterHours?: ReactNode;
     onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("Forecast");
@@ -69,7 +71,8 @@ export function ForecastPanel({
                         <p>{freshness("missing")}</p>
                     )}
                 </ForecastHeading>
-                {afterSummary}
+                {afterTotal}
+                {afterHours}
             </>
         );
     const figure = day.kind === "issued" ? day.result : day.value;
@@ -147,7 +150,7 @@ export function ForecastPanel({
                     productionFromFiles={productionFromFiles}
                 />
             )}
-            {afterSummary}
+            {afterTotal}
             {rows.length > 0 && (
                 <ForecastChart
                     rows={rows}
@@ -155,6 +158,7 @@ export function ForecastPanel({
                     quarter={isQuarter}
                     names={names}
                     time={time}
+                    timezone={forecast.timezone}
                 />
             )}
             {rows.length > 0 && (
@@ -163,10 +167,11 @@ export function ForecastPanel({
                     hourGroups={hourGroups}
                     resetKey={resetKey}
                     names={names}
-                    label={isQuarter ? t("quarter_values") : t("hourly_values")}
+                    label={t("hourly_values")}
                     formatTime={time}
                 />
             )}
+            {afterHours}
         </>
     );
 }

@@ -48,15 +48,15 @@ async function openPlant(page: Page, section?: string) {
 }
 
 const generation = (page: Page) =>
-    page.locator(".stat", { hasText: "Daily total" });
+    page.locator(".day-total", { hasText: "Daily total" });
 
 async function expectChart(page: Page) {
     await expect(generation(page)).toContainText("237.77 MWh");
     const columns = page
-        .getByRole("img", { name: "Production through the day", exact: true })
+        .getByRole("img", { name: "Hourly production (MWh)", exact: true })
         .locator(".chart-column");
     await expect(columns).toHaveCount(1);
-    await expect(columns.first()).toHaveAttribute("title", /237\.77\sMW$/);
+    await expect(columns.first()).toHaveAttribute("title", /237\.773\sMWh$/);
 }
 
 test("a failing second forecast poll keeps the chart on screen", async ({

@@ -387,7 +387,7 @@ const answeredWorkspaceRead = (page: Page) =>
 
 async function expectForecastInPage(page: Page) {
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     expect(await marked(page)).toBe(true);
 }
 
@@ -792,7 +792,7 @@ test("a resolution whose save is unanswered loads another plant tab as a new doc
     );
     await expectReloaded(page);
     await expect(page).toHaveURL(/\/forecast\//);
-    await expect(page.getByLabel("Forecast date")).toBeVisible();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
 });
 
 test("a password change the server confirmed asks nothing while the session is read again", async ({

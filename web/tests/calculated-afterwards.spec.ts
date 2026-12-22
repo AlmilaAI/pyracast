@@ -18,7 +18,7 @@ const labels = {
         total: "Daily total",
         energy: "22.00 MWh",
         file: "Download Excel",
-        chart: "Production through the day",
+        chart: "Hourly production (MWh)",
         interval: "Interval",
         time: "Forecast time",
         hourly: "Hourly values",
@@ -33,7 +33,7 @@ const labels = {
         total: "Günlük toplam",
         energy: "22,00 MWh",
         file: "Excel indir",
-        chart: "Gün içi üretim",
+        chart: "Saatlik üretim (MWh)",
         interval: "Aralık",
         time: "Tahmin saati",
         hourly: "Saatlik değerler",
@@ -60,10 +60,12 @@ for (const language of ["en", "tr"] as const) {
             await expect(panel.locator(".section-heading .fine")).toHaveText([
                 words.date,
             ]);
-            const tag = panel.locator(".section-heading .tag");
+            const tag = panel.locator(".day-totals .tag");
             await expect(tag).toHaveText(words.tag);
-            await expect(panel.locator(".stat")).toContainText(words.total);
-            await expect(panel.locator(".stat strong")).toHaveText(
+            await expect(panel.locator(".day-total")).toContainText(
+                words.total,
+            );
+            await expect(panel.locator(".day-total strong")).toHaveText(
                 words.energy,
             );
             await expect(
@@ -121,7 +123,7 @@ test("a complete zero estimate shows zero with no outlined generation", async ({
 }) => {
     await mockRetrospectiveForecast(page, "en", "viewer", [0]);
     await page.goto(forecastPath + retrospectiveDate);
-    await expect(page.locator(".stat strong")).toHaveText("0.00 MWh");
+    await expect(page.locator(".day-total strong")).toHaveText("0.00 MWh");
     const bar = page
         .getByRole("img", { name: labels.en.chart })
         .locator(".chart-column > div");
@@ -140,7 +142,7 @@ test("an estimate with a missing interval shows the missing-data notice and no t
     await expect(
         panel.getByText("Data is missing for some hours.", { exact: true }),
     ).toBeVisible();
-    await expect(panel.locator(".stat")).toHaveCount(0);
+    await expect(panel.locator(".day-total")).toHaveCount(0);
 });
 
 test("an unsupported Best forecast address returns to the Automatic estimate", async ({
@@ -152,9 +154,9 @@ test("an unsupported Best forecast address returns to the Automatic estimate", a
     await expect(
         page.getByRole("heading", { name: labels.en.heading }),
     ).toBeVisible();
-    await expect(
-        page.locator("section.panel .section-heading .tag"),
-    ).toHaveText(labels.en.tag);
+    await expect(page.locator("section.panel .day-totals .tag")).toHaveText(
+        labels.en.tag,
+    );
 });
 
 test("issued forecasts take precedence and dates clear the old figures while loading", async ({
@@ -193,7 +195,7 @@ test("issued forecasts take precedence and dates clear the old figures while loa
     const issuedHeading = panel.getByRole("heading", {
         name: "Production forecast",
     });
-    const estimateTag = panel.locator(".section-heading .tag", {
+    const estimateTag = panel.locator(".day-totals .tag", {
         hasText: labels.en.tag,
     });
     const missing = panel.getByText("No forecast for this day.");
@@ -204,13 +206,13 @@ test("issued forecasts take precedence and dates clear the old figures while loa
         [empty, missing],
         [lastIssued, issuedHeading],
     ] as const) {
-        await page.getByLabel("Forecast date").fill(date);
+        await page.getByLabel("Day", { exact: true }).fill(date);
         try {
             await expect(panel.getByRole("status")).toHaveText(
                 "Loading generation forecast…",
             );
             await expect(panel.getByRole("heading")).toHaveCount(0);
-            await expect(panel.locator(".stat")).toHaveCount(0);
+            await expect(panel.locator(".day-total")).toHaveCount(0);
             await expect(
                 panel.getByRole("button", { name: labels.en.file }),
             ).toHaveCount(0);
@@ -219,8 +221,10 @@ test("issued forecasts take precedence and dates clear the old figures while loa
         }
         await expect(loaded).toBeVisible();
         if (date === retrospectiveDate) {
-            await expect(panel.locator(".stat")).toContainText(labels.en.total);
-            await expect(panel.locator(".stat strong")).toHaveText(
+            await expect(panel.locator(".day-total")).toContainText(
+                labels.en.total,
+            );
+            await expect(panel.locator(".day-total strong")).toHaveText(
                 labels.en.energy,
             );
         }
