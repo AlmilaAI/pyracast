@@ -11,6 +11,8 @@ from pyracast.epias import TIMEZONE
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
+    OfficialEdition,
+    OfficialInput,
     OfficialScheduleBasis,
     OfficialScheduleMapping,
     OfficialScheduleSource,
@@ -193,6 +195,18 @@ def known_mappings(plant: Plant, known_by: datetime | None) -> QuerySet[Schedule
 
 def complete_receipts() -> QuerySet[ScheduleReceipt]:
     return ScheduleReceipt.objects.filter(completeness=ScheduleReceiptCompleteness.COMPLETE)
+
+
+def outdated_inputs() -> QuerySet[OfficialInput]:
+    newer = OfficialEdition.objects.filter(
+        scope_key=OuterRef("edition__scope_key"),
+        edition_number__gt=OuterRef("edition__edition_number"),
+    )
+    return OfficialInput.objects.filter(Exists(newer))
+
+
+def current_receipts() -> QuerySet[ScheduleReceipt]:
+    return complete_receipts().filter(~Exists(outdated_inputs().filter(receipt=OuterRef("pk"))))
 
 
 def latest_receipts(

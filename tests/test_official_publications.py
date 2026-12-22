@@ -274,6 +274,36 @@ def test_equal_recheck_reuses_edition_while_correction_reversion_and_conflict_be
     )
 
 
+@pytest.mark.parametrize("stored", [4, 6])
+def test_a_stored_plan_day_adopts_a_newer_shared_edition_without_another_call(
+    monkeypatch: pytest.MonkeyPatch, stored: int
+) -> None:
+    from pyracast.metering.official_acquisition import Scope, demand
+
+    _, plant, provider, job = _job(monkeypatch, 0)
+    provider.values[841] = stored
+    assert run_official_schedule_job(job.pk, now=NOW)
+    scope = Scope.plan(OfficialResource.objects.get(), TODAY)
+    for hours, value in ((2, 9), (4, 6)):
+        at = NOW + hours * HOUR
+        provider.values[841] = value
+        provider.retrieved_at = at
+        check = demand(scope, at, "recheck", refresh=True)
+        assert run_official_publication(check.pk, client=provider, now=at)
+    sent = list(provider.sent)
+
+    later = NOW + 5 * HOUR
+    enqueue_official_schedule_jobs(later)
+    assert run_official_schedule_job(job.pk, now=later)
+    enqueue_official_schedule_jobs(later)
+
+    job.refresh_from_db()
+    assert job.status == "succeeded"
+    assert provider.sent == sent
+    start, end = kgup_day_bounds(TODAY)
+    assert {row.planned_mwh for row in official_schedule_hours(plant, start, end)} == {Decimal(6)}
+
+
 def test_private_capacity_refusal_alarms_only_that_plant_and_clears_on_projection_or_config_change(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
