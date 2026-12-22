@@ -8,7 +8,10 @@ import {
     type ExportFile,
     type ExportTexts,
 } from "@/lib/export-file";
+import { saveFile } from "@/lib/save-file";
 import { useLabel } from "./vocabulary";
+
+export { saveFile };
 
 function useExportTexts(): ExportTexts {
     const t = useTranslations("ExportFile");
@@ -25,17 +28,6 @@ function useExportTexts(): ExportTexts {
                 ? t(`words.${text.word}`)
                 : label(text.group, text.value),
     };
-}
-
-export function saveFile(blob: Blob, filename: string) {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function ExportDownload({

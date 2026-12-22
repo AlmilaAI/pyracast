@@ -6,8 +6,7 @@ import { ApiError } from "@/lib/api/errors";
 import { authRequest, type AuthResult } from "@/lib/auth-api";
 import { loadSession } from "@/lib/session-client";
 import { useOneAction } from "./one-action";
-import { refreshExpiredSession } from "./security-reauthentication";
-import { StepUpPrompt, stepUpMode, useStepUp } from "./step-up";
+import { StepUpPrompt, useStepUp } from "./step-up";
 import { ActionForm, AsyncButton, Field, formText } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 
@@ -55,7 +54,6 @@ export function EmailChange({
     isPlatformAccount: boolean;
 }) {
     const t = useTranslations("Dashboard");
-    const security = useTranslations("Security");
     const [step, setStep] = useState<Step>({ kind: "loading" });
     const [error, setError] = useState<string>();
     const stepUp = useStepUp();
@@ -75,15 +73,11 @@ export function EmailChange({
         };
     }, []);
 
-    async function confirmed(
+    function confirmed(
         result: AuthResult<unknown>,
         repeat: () => Promise<void>,
-    ): Promise<boolean> {
-        if (result.status !== 401) return true;
-        const mode = stepUpMode(result);
-        if (!mode) await refreshExpiredSession(security("sessionExpired"));
-        else stepUp.ask(mode, () => run(repeat));
-        return false;
+    ) {
+        return stepUp.confirmed(result, () => run(repeat));
     }
 
     async function requestCode(address: string) {

@@ -16,7 +16,7 @@ import {
     useSocialProviders,
 } from "@/features/auth/social-provider-buttons";
 import { refreshExpiredSession } from "./security-reauthentication";
-import { StepUpPrompt, stepUpMode, useStepUp } from "./step-up";
+import { StepUpPrompt, useStepUp } from "./step-up";
 
 type ProviderAccount = {
     provider: { id: string; name: string };
@@ -41,7 +41,7 @@ export function LinkedAccounts({
     const [notice, setNotice] = useState<"removed" | "connected">();
     const [busy, setBusy] = useState(false);
     const stepUp = useStepUp();
-    const { ask } = stepUp;
+    const { confirmed } = stepUp;
     const [canConnect, setCanConnect] = useState(false);
     const allowConnection = useCallback(() => {
         setCanConnect(true);
@@ -76,13 +76,7 @@ export function LinkedAccounts({
             ?.then(async (result) => {
                 if (!active) return;
                 completion.current = undefined;
-                if (result.status === 401) {
-                    const mode = stepUpMode(result);
-                    if (!mode)
-                        await refreshExpiredSession(security("sessionExpired"));
-                    else ask(mode, allowConnection);
-                    return;
-                }
+                if (!(await confirmed(result, allowConnection))) return;
                 setVersion((v) => v + 1);
                 setNotice("connected");
             })
@@ -96,7 +90,7 @@ export function LinkedAccounts({
         return () => {
             active = false;
         };
-    }, [ask, allowConnection, security]);
+    }, [confirmed, allowConnection]);
     useEffect(() => {
         let active = true;
         authRequest<ProviderAccount[]>("account/providers", "GET")
@@ -152,13 +146,7 @@ export function LinkedAccounts({
                 provider: account.provider.id,
                 account: account.uid,
             });
-            if (result.status === 401) {
-                const mode = stepUpMode(result);
-                if (!mode)
-                    await refreshExpiredSession(security("sessionExpired"));
-                else stepUp.ask(mode, () => disconnect(account));
-                return;
-            }
+            if (!(await confirmed(result, () => disconnect(account)))) return;
             setNotice("removed");
             setVersion((v) => v + 1);
         } catch (err) {
