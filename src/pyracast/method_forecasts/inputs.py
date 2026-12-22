@@ -381,6 +381,7 @@ def prepare(
             meter_withdrawal_ids=meter_withdrawal_ids,
             evidence=evidence,
             incident_revision_ids=meter_revision_ids,
+            capacity=site.capacity,
             meter_policy=meter_policy,
             policy=measurement_selection_policy,
         )

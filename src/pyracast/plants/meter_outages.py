@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from pyracast.plants.capacity import Row, capacity_rows, in_force, latest_capacity
 from pyracast.plants.incident_policy import IncidentEvidence
+from pyracast.plants.models import PlantCapacity
 from pyracast.plants.standing import produced
 
 _HOUR = timedelta(hours=1)
@@ -88,11 +89,18 @@ def _energy(readings: Sequence[Reading], start: datetime, end: datetime) -> floa
 
 
 def meter_outages(
-    plant_id: int, incidents: Sequence[IncidentEvidence], known_at: datetime, zone: str
+    plant_id: int,
+    incidents: Sequence[IncidentEvidence],
+    known_at: datetime,
+    zone: str,
+    *,
+    capacity: PlantCapacity | None = None,
 ) -> MeterOutages:
-    capacity = (
-        latest_capacity(plant_id, as_of=known_at) if any(row.planned for row in incidents) else None
-    )
+    """A given capacity list, such as the corrected one of a replay, replaces the one known then."""
+    if not any(row.planned for row in incidents):
+        capacity = None
+    elif capacity is None:
+        capacity = latest_capacity(plant_id, as_of=known_at)
     return MeterOutages(
         tuple(incidents), capacity_rows(capacity) if capacity is not None else (), ZoneInfo(zone)
     )

@@ -54,6 +54,7 @@ from pyracast.plants.models import (
     CalibrationRun,
     MeasurementBasis,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     ProductionObservation,
 )
@@ -981,6 +982,7 @@ def select_configuration_meter(
     meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
     meter_withdrawal_ids: list[int] | None = None,
     evidence: MeterEvidence | None = None,
+    capacity: PlantCapacity | None = None,
     policy: str = MEASUREMENT_POLICY,
 ) -> tuple[list[Measurement], int]:
     _source_kinds(policy)
@@ -1050,6 +1052,7 @@ def select_configuration_meter(
         tuple(row for row in incidents if excludes_meter_hours(row)),
         cutoff,
         configurations[-1].timezone,
+        capacity=capacity,
     )
     combined = _combine(start, end, manual, (provider_rows, []), outages)
     valid, _, dropped = _configuration_hours(combined.effective, meter_policy)
