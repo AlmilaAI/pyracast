@@ -38,9 +38,9 @@ from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import (
     complete_meter_requirement,
-    complete_meter_requirements,
     fail_meter_requirement,
     fail_meter_requirements,
+    seed_completed_meter_history,
 )
 from tests.support.meter_acquisition import FixtureMeter, install_store
 from tests.support.metering import (
@@ -506,12 +506,8 @@ def test_three_year_archive_does_not_extend_either_entry_limit(
         )
         for at in (NOW - 1095 * DAY, NOW):
             seed_collection(feed, at)
-            complete_meter_requirements(
-                MeterRequirement.objects.filter(period__collection=feed, status="pending"),
-                now=at,
-                extra_live_due=lambda *_: False,
-                competing=(),
-                expect_next=None,
+            seed_completed_meter_history(
+                MeterRequirement.objects.filter(period__collection=feed, status="pending"), now=at
             )
     assert MeterRequirement.objects.count() == 204
     before = list(MeterRequirement.objects.order_by("pk").values())

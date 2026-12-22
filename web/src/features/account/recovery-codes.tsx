@@ -2,13 +2,14 @@
 
 import { useTranslations } from "next-intl";
 import type { Ref } from "react";
+import { saveFile } from "@/lib/save-file";
 
 type RecoveryCodesProps = {
     headingRef: Ref<HTMLHeadingElement>;
     codes: string[];
     busy: boolean;
     onCopy: () => void;
-    onDownload: () => void;
+    onDownload?: () => void;
     onAcknowledge: () => void;
 };
 
@@ -21,6 +22,17 @@ export function RecoveryCodes({
     onAcknowledge,
 }: RecoveryCodesProps) {
     const t = useTranslations("Security");
+
+    function download() {
+        saveFile(
+            new Blob([`${codes.join("\n")}\n`], {
+                type: "text/plain;charset=utf-8",
+            }),
+            "pyracast-recovery-codes.txt",
+        );
+        onDownload?.();
+    }
+
     return (
         <div className="mfa-subpanel">
             <h3 ref={headingRef} tabIndex={-1}>
@@ -49,7 +61,7 @@ export function RecoveryCodes({
                     className="button secondary"
                     type="button"
                     disabled={busy}
-                    onClick={onDownload}
+                    onClick={download}
                 >
                     {t("downloadCodes")}
                 </button>

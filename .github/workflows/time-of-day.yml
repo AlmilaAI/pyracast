@@ -1,0 +1,53 @@
+name: Time of day
+
+on:
+  schedule:
+    - cron: '17 1 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python_tests:
+    name: Python tests at ${{ matrix.clock }} (part ${{ matrix.part }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 39
+    strategy:
+      fail-fast: false
+      # Leaves runners free for a landing.
+      max-parallel: 14
+      matrix:
+        # Istanbul time: just before the morning mail slot, and the last minutes of the day.
+        clock: ['09:20', '23:50']
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 55432
+      PGUSER: pyracast
+      PGDATABASE: pyracast
+      PYRACAST_SECRET_KEY: ci-only-key-not-for-deployment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.10
+          enable-cache: true
+          save-cache: false
+      - run: uv sync --locked --no-build
+      - name: Fetch the released recovery helper the mixed-version control runs
+        run: git fetch --no-tags --depth=1 origin c6d7f69b8148880c71afe63e0102724ceca50ca6
+      - name: Start PostgreSQL
+        run: uv run --locked --no-sync --no-build python -m scripts.start_postgres --ephemeral --non-durable
+      - name: Set the clock of the runner and its database
+        run: |
+          sudo timedatectl set-ntp false
+          sudo date --set 'TZ="Europe/Istanbul" ${{ matrix.clock }}'
+      - name: Run the Python tests
+        env:
+          PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
+        run: >-
+          uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/14
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --no-cov --session-timeout=1620

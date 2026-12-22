@@ -1,9 +1,8 @@
 import subprocess
-import sys
 
 import pytest
 
-from tests.support.workflows import WORKFLOWS, step, workflow
+from tests.support.workflows import step, workflow
 
 
 @pytest.mark.parametrize("workflow_name", ["ci.yml", "sonar-main.yml"])
@@ -26,10 +25,8 @@ def test_enabled_sonar_workflows_require_all_settings(
         monkeypatch.setenv(name, "" if name in missing else "configured")
 
     job = workflow(workflow_name)["jobs"]["sonar"]
-    _, *arguments = step(job, "Validate Sonar configuration")["run"].split()
-    result = subprocess.run(  # noqa: S603
-        [sys.executable, *arguments],
-        cwd=WORKFLOWS.parents[1],
+    result = subprocess.run(  # noqa: S603 -- a tracked workflow step.
+        ["/usr/bin/bash", "-e", "-c", step(job, "Validate Sonar configuration")["run"]],
         capture_output=True,
         text=True,
         timeout=10,
@@ -38,6 +35,6 @@ def test_enabled_sonar_workflows_require_all_settings(
 
     if missing:
         assert result.returncode == 1
-        assert result.stderr == "Missing Sonar configuration: " + ", ".join(missing) + "\n"
+        assert result.stdout == f"::error::Missing Sonar configuration: {' '.join(missing)}\n"
     else:
         assert result.returncode == 0, result.stderr

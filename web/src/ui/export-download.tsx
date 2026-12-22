@@ -8,8 +8,10 @@ import {
     type ExportFile,
     type ExportTexts,
 } from "@/lib/export-file";
+import { saveFile } from "@/lib/save-file";
 import { useLabel } from "./vocabulary";
-import { useWorkspaceCapabilities } from "./workspace-access";
+
+export { saveFile };
 
 function useExportTexts(): ExportTexts {
     const t = useTranslations("ExportFile");
@@ -28,17 +30,6 @@ function useExportTexts(): ExportTexts {
     };
 }
 
-export function saveFile(blob: Blob, filename: string) {
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 export function ExportDownload({
     build,
     label,
@@ -52,7 +43,6 @@ export function ExportDownload({
     const common = useTranslations("Common");
     const texts = useExportTexts();
     const [state, setState] = useState<"idle" | "preparing" | "failed">("idle");
-    if (!useWorkspaceCapabilities().download) return null;
 
     async function download() {
         setState("preparing");
