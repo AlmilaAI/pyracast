@@ -224,7 +224,7 @@ def test_customer_answers_do_not_change_when_legacy_forecasts_are_stored(
                 issued_at=datetime.combine(local_day(min(offset - 1, 0)), time(hour, 50), zone),
             )
     for offset in range(-3, 0):
-        read.meter(offset)
+        read.meter(offset, energy_mwh=0)
     read.outage()
     _login_as(read.client, read.system, role)
     before = _forecast_answers(read)
