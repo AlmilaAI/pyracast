@@ -16,8 +16,8 @@ test.beforeEach(({ page }) => page.clock.setFixedTime(now));
 for (const [language, line, link, save, start, end, reason] of [
     [
         "en",
-        "The price is zero tomorrow at 09:00\u201312:00, 13:00\u201318:00.",
-        "Enter stop hours",
+        "The price is zero tomorrow 09:00\u201312:00, 13:00\u201318:00; 41.20\u00a0MWh is expected. If the plant will stop, add a planned outage; otherwise the forecast stays the same.",
+        "Add planned outage",
         "Save",
         "Start",
         "End",
@@ -25,8 +25,8 @@ for (const [language, line, link, save, start, end, reason] of [
     ],
     [
         "tr",
-        "Yarın 09:00\u201312:00, 13:00\u201318:00 saatlerinde fiyat sıfır.",
-        "Duruş saatlerini gir",
+        "Yarın 09:00\u201312:00, 13:00\u201318:00 saatlerinde fiyat sıfır; 41,20\u00a0MWh bekleniyor. Santral duracaksa planlı kesinti ekleyin; eklemezseniz tahmin değişmez.",
+        "Planlı kesinti ekle",
         "Kaydet",
         "Başlangıç",
         "Bitiş",

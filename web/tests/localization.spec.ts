@@ -478,8 +478,8 @@ test("a count in a sentence is grouped as the language groups numbers", () => {
         [
             "ProductionHistory.missing_intervals",
             count,
-            "1,284 intervals without a value",
-            "1.284 aralıkta değer yok",
+            "1,284 values missing",
+            "1.284 değer eksik",
         ],
         [
             "ProductionImport.success.written",

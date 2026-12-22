@@ -75,6 +75,50 @@ test("a production day with values downloads its recorded rows without fabricati
     );
     expect(await downloadedRows(file)).toEqual([
         ["Start", "End", "Actual (MWh)", "Status", "Source"],
-        ["2026-01-07 09:00", "2026-01-07 10:00", 2.5, "Normal", "meter"],
+        [
+            "2026-01-07 09:00",
+            "2026-01-07 10:00",
+            2.5,
+            "Normal",
+            "Uploaded file",
+        ],
     ]);
+});
+
+test("a day without values offers the upload and entry by hand in place of an empty table", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-01-08T09:00:00Z"));
+    await mockApi(page);
+    await page.route("**/plants/21/production/?**", (route) =>
+        route.fulfill({
+            json: nativeProductionHistory("2026-01-07", region.timezone, [
+                {
+                    starts_at: "2026-01-07T06:00:00Z",
+                    ends_at: "2026-01-07T07:00:00Z",
+                },
+            ]),
+        }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("link", { name: /East array|Antalya solar park/ })
+        .click();
+    await page.getByRole("button", { name: "Production", exact: true }).click();
+    await expect(
+        page.getByRole("button", { name: "Upload production file" }),
+    ).toBeVisible();
+    await expect(page.getByRole("table")).toHaveCount(0);
+    await page
+        .getByRole("button", { name: "Enter values by hand", exact: true })
+        .click();
+    const first = page
+        .getByRole("table")
+        .getByRole("button", { name: /^Edit \d/ })
+        .first();
+    await expect(first).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(
+        page.getByRole("textbox", { name: /^Actual production for/ }),
+    ).toBeFocused();
 });

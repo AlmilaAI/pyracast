@@ -1406,7 +1406,10 @@ async function stagedCorrection(page: Page) {
         .getByRole("button", { name: "Add to change request", exact: true })
         .click();
     await expect(
-        page.getByRole("region", { name: "Change request", exact: true }),
+        page.getByRole("region", {
+            name: "Correction not sent yet",
+            exact: true,
+        }),
     ).toBeVisible();
     return account;
 }

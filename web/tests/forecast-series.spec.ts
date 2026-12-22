@@ -10,18 +10,18 @@ import {
 const labels = {
     en: {
         day: "Tomorrow, Wednesday 11 November",
-        data: "Forecast made at 09:00",
+        data: "Prepared 09:15",
         total: "12.00 MWh",
-        chart: "Production through the day",
+        chart: "Hourly production (MWh)",
         interval: "Interval",
         time: "Forecast time",
         hourly: "Hourly values",
     },
     tr: {
         day: "Yarın, 11 Kasım Çarşamba",
-        data: "09:00 tahmini",
+        data: "Hazırlandı 09:15",
         total: "12,00 MWh",
-        chart: "Gün içi üretim",
+        chart: "Saatlik üretim (MWh)",
         interval: "Aralık",
         time: "Tahmin saati",
         hourly: "Saatlik değerler",
@@ -45,7 +45,9 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             panel.getByRole("img", { name: words.chart }),
         ).toBeVisible();
-        await expect(panel.locator(".stat strong")).toHaveText(words.total);
+        await expect(panel.locator(".day-total strong")).toHaveText(
+            words.total,
+        );
         await expect(
             page.getByLabel(words.interval, { exact: true }),
         ).toHaveCount(0);
@@ -67,10 +69,10 @@ for (const language of ["en", "tr"] as const) {
         page,
     }) => {
         const panel = await openForecast(page, language);
-        await expect(panel.locator(".section-heading .fine")).toHaveText([
+        await expect(panel.locator(".section-heading .fine")).toHaveText(
             words.day,
-            words.data,
-        ]);
+        );
+        await expect(panel.locator(".day-totals .fine")).toHaveText(words.data);
     });
 
     for (const [day, date] of [
@@ -158,9 +160,7 @@ for (const language of ["en", "tr"] as const) {
                 page.getByRole("img", { name: words.chart }),
             ).toBeVisible();
             if (known) {
-                await expect(
-                    page.locator(".forecast-stats .stat strong"),
-                ).toHaveText([
+                await expect(page.locator(".day-total strong")).toHaveText([
                     language === "tr" ? "6,00 MWh" : "6.00 MWh",
                     words.total,
                 ]);

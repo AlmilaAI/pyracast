@@ -15,6 +15,7 @@ from django.core import mail
 from django.db import close_old_connections, connections
 from django.test import Client, override_settings
 
+from pyracast.accounts.adapters import AccountAdapter
 from tests.support.auth_lifecycle import AUTH, PASSWORD, mailed_code, member, submit, totp_code
 from tests.support.outbox import deliver_mail
 
@@ -435,6 +436,34 @@ def test_reset_code_attempt_limit_aborts_the_process() -> None:
     )
     user.refresh_from_db()
     assert user.check_password(PASSWORD)
+
+
+@pytest.mark.parametrize("password", ["short", PASSWORD + "new"])
+def test_a_wrong_reset_code_answers_alike_with_and_without_an_account(
+    password: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    validated: list[str] = []
+    clean_password = AccountAdapter.clean_password
+
+    def recorded(adapter: AccountAdapter, value: str, user: User | None = None) -> Any:
+        validated.append(value)
+        return clean_password(adapter, value, user)
+
+    monkeypatch.setattr(AccountAdapter, "clean_password", recorded)
+    answers = []
+    for email in (member().email, "missing@example.com"):
+        client = Client(enforce_csrf_checks=True)
+        assert submit(client, "auth/password/request", {"email": email}).status_code == 401
+        attempts = [
+            submit(client, "auth/password/reset", {"key": "WRONG-CODE", "password": password})
+            for _ in range(4)
+        ]
+        answers.append([(attempt.status_code, attempt.json()) for attempt in attempts])
+
+    known, unknown = answers
+    assert known == unknown
+    assert [status for status, _ in known] == [400, 400, 400, 409]
+    assert validated == []
 
 
 def test_verified_address_takes_precedence_over_another_pending_identity() -> None:

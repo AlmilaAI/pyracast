@@ -126,9 +126,7 @@ export async function openPlant(page: Page, section?: string) {
         await expect(tab).toHaveAttribute("aria-current", "page");
     }
     if (!section || section === "Forecast" || section === "Tahmin") {
-        await expect(
-            page.getByLabel(/^(Forecast date|Tahmin tarihi)$/),
-        ).toBeVisible();
+        await expect(page.getByLabel(/^(Day|Gün)$/)).toBeVisible();
     } else if (section === "Outages" || section === "Kesintiler") {
         await expect(
             page.getByRole("heading", { level: 2, name: section, exact: true }),

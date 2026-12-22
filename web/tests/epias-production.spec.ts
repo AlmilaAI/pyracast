@@ -263,7 +263,7 @@ const row = (page: Page, interval: string) =>
     table(page)
         .getByRole("row")
         .filter({
-            has: page.getByRole("rowheader", { name: interval, exact: true }),
+            has: page.getByRole("rowheader", { name: interval }),
         });
 
 function oneInterval(energy: number) {
@@ -607,17 +607,18 @@ test("manual-only days distinguish absent production from a measured all-zero da
     await expect(
         page.getByText("No production values for this day.", { exact: true }),
     ).toBeVisible();
-    await expect(table(page).getByRole("row")).toHaveCount(25);
     await expect(
         page.getByText("Daily total: 0.00 MWh", { exact: true }),
     ).toHaveCount(0);
+    await page.getByRole("button", { name: "Enter values by hand" }).click();
+    await expect(table(page).getByRole("row")).toHaveCount(25);
     await page
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
         .click();
     await page.getByLabel("Actual production for 08:00–09:00 (MWh)").fill("0");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(row(page, "08:00–09:00").getByRole("cell").first()).toHaveText(
-        "0.000 Entered",
+        "0.000",
     );
     await expect(row(page, "08:00–09:00")).not.toContainText("Corrected");
     await expect(row(page, "08:00–09:00")).not.toContainText("Meter:");
@@ -1439,7 +1440,7 @@ for (const language of ["en", "tr"] as const) {
                 for (const width of [390, 1280]) {
                     await page.setViewportSize({ width, height: 844 });
                     await expect(history).toContainText(
-                        turkish ? "1,000 Girilen" : "1.000 Entered",
+                        turkish ? "1,000" : "1.000",
                     );
                     expect(
                         await page.evaluate(
@@ -1756,7 +1757,7 @@ for (const language of ["en", "tr"] as const)
                       [
                           "08:00–09:00",
                           "Kaldırılınca daha önce girilen değer geçerli olur: 2,000\u00a0MWh.",
-                          "2,000 Girilen",
+                          "2,000",
                       ],
                       [
                           "09:00–10:00",
@@ -1773,7 +1774,7 @@ for (const language of ["en", "tr"] as const)
                       [
                           "08:00–09:00",
                           "When removed, the value entered earlier applies: 2.000\u00a0MWh.",
-                          "2.000 Entered",
+                          "2.000",
                       ],
                       [
                           "09:00–10:00",
@@ -2290,16 +2291,16 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
 
     await openProduction(page);
     await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
-    await expect(page.getByText(/intervals? without a value/)).toHaveCount(0);
+    await expect(page.getByText(/values? missing/)).toHaveCount(0);
     await expect(row(page, "00:00–01:00")).toHaveCount(0);
-    await expect(row(page, "08:00–09:00")).toContainText("1.200 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("1.200");
     await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
     await expect(row(page, "08:00–09:00")).toContainText(
         "Energy delivered to the grid: 1.100\u00a0MWh",
     );
-    await expect(row(page, "09:00–10:00")).toContainText("0.950 Entered");
+    await expect(row(page, "09:00–10:00")).toContainText("0.950");
     await page.getByLabel("Show full day", { exact: true }).check();
-    await expect(page.getByText("22 intervals without a value")).toBeVisible();
+    await expect(page.getByText("22 values missing")).toBeVisible();
     await expect(row(page, "00:00–01:00")).toContainText("—");
     await expect(page.getByText("Daily total: 2.15\u00a0MWh")).toBeVisible();
 
@@ -2324,9 +2325,9 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     await expect(page.getByText("Günlük toplam: 2,15\u00a0MWh")).toBeVisible();
-    await expect(page.getByText(/aralıkta değer yok/)).toHaveCount(0);
+    await expect(page.getByText(/değer eksik/)).toHaveCount(0);
     await page.getByLabel("Tüm günü göster", { exact: true }).check();
-    await expect(page.getByText("22 aralıkta değer yok")).toBeVisible();
+    await expect(page.getByText("22 değer eksik")).toBeVisible();
 });
 
 function basisSwitchHistory(
@@ -2676,12 +2677,12 @@ test("workspace basis switch hides cached old-basis rows on failed refresh and r
     failHistory = false;
     historyConfig = 32;
     await page.getByRole("button", { name: "Try again" }).click();
-    await expect(row(page, "08:00–09:00")).toContainText("1.200 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("1.200");
     await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
     await expect(row(page, "08:00–09:00")).toContainText(
         "Energy delivered to the grid: 1.100\u00a0MWh",
     );
-    await expect(row(page, "09:00–10:00")).toContainText("0.950 Entered");
+    await expect(row(page, "09:00–10:00")).toContainText("0.950");
     await expect(row(page, "09:00–10:00")).not.toContainText("UEVM");
 });
 
@@ -2791,7 +2792,7 @@ test("switching to another cached old-basis day after a failed resync shows load
 
     holdDate = null;
     while (heldReleases.length) heldReleases.pop()?.();
-    await expect(row(page, "08:00–09:00")).toContainText("1.200 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("1.200");
     await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
 });
 
@@ -2889,7 +2890,7 @@ test("history basis switch arriving before workspace hides mismatched rows, pres
             "The plant details changed; your unsent entries were discarded.",
         ),
     ).toBeVisible();
-    await expect(row(page, "08:00–09:00")).toContainText("1.200 Entered");
+    await expect(row(page, "08:00–09:00")).toContainText("1.200");
     await expect(row(page, "08:00–09:00")).toContainText("Inverter output");
     await expect(row(page, "08:00–09:00")).toContainText(
         "Energy delivered to the grid: 1.100\u00a0MWh",
@@ -2954,7 +2955,9 @@ test("staged proposal draft stays preserved when history switches basis before w
     await editor
         .getByRole("button", { name: "Add to change request", exact: true })
         .click();
-    const draftRegion = page.getByRole("region", { name: "Change request" });
+    const draftRegion = page.getByRole("region", {
+        name: "Correction not sent yet",
+    });
     await expect(draftRegion).toBeVisible();
 
     // Polling brings configuration 32 while /sites/ fails: rows hide, draft stays preserved, send is disabled.
@@ -3180,20 +3183,20 @@ test("plant with megawatt display units shows a 15-minute import in megawatt fig
     ).toBeVisible();
     await expect(page.getByText("Daily total: 0.565\u00a0MWh")).toBeVisible();
     const fullDay = page.getByRole("checkbox", { name: "Show full day" });
-    await expect(page.getByText(/intervals without a value/)).toHaveCount(0);
+    await expect(page.getByText(/values? missing/)).toHaveCount(0);
     await fullDay.check();
-    await expect(page.getByText("23 intervals without a value")).toBeVisible();
+    await expect(page.getByText("23 values missing")).toBeVisible();
     await fullDay.uncheck();
     await expect(row(page, "08:00–09:00")).toContainText("0.565");
     await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
-    await expect(row(page, "08:00–08:15")).toContainText("0.125 Entered");
+    await expect(row(page, "08:00–08:15")).toContainText("0.125");
     await expect(row(page, "08:00–08:15")).toContainText("Inverter output");
     await expect(row(page, "08:00–08:15")).toContainText(
         "Energy delivered to the grid: 0.118\u00a0MWh",
     );
-    await expect(row(page, "08:15–08:30")).toContainText("0.150 Entered");
-    await expect(row(page, "08:30–08:45")).toContainText("0.160 Entered");
-    await expect(row(page, "08:45–09:00")).toContainText("0.130 Entered");
+    await expect(row(page, "08:15–08:30")).toContainText("0.150");
+    await expect(row(page, "08:30–08:45")).toContainText("0.160");
+    await expect(row(page, "08:45–09:00")).toContainText("0.130");
     await expect(
         row(page, "08:00–08:15").getByRole("button", { name: /^Edit/ }),
     ).toHaveCount(0);
@@ -3235,14 +3238,14 @@ test("plant with megawatt display units shows a 15-minute import in megawatt fig
                     exact: true,
                 }),
             });
-    await expect(trRow("08:00–08:15")).toContainText("0,125 Girilen");
+    await expect(trRow("08:00–08:15")).toContainText("0,125");
     await expect(trRow("08:00–08:15")).toContainText(
         "İnverter çıkışındaki üretim",
     );
     await expect(trRow("08:00–08:15")).toContainText(
         "Şebekeye verilen enerji: 0,118\u00a0MWh",
     );
-    await expect(trRow("08:15–08:30")).toContainText("0,150 Girilen");
+    await expect(trRow("08:15–08:30")).toContainText("0,150");
 });
 
 function quarterHourFixture(
@@ -3464,16 +3467,16 @@ test("plant with kilowatt display units scales a 15-minute import and other-basi
     await expect(page.getByText("Daily total: 565\u00a0kWh")).toBeVisible();
     await expect(row(page, "08:00–09:00")).toContainText("565");
     await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
-    await expect(row(page, "08:00–08:15")).toContainText("125 Entered");
+    await expect(row(page, "08:00–08:15")).toContainText("125");
     await expect(row(page, "08:00–08:15")).toContainText("Inverter output");
     await expect(row(page, "08:00–08:15")).toContainText(
         "Energy delivered to the grid: 118\u00a0kWh",
     );
     await expect(row(page, "08:00–08:15")).not.toContainText("0.125");
     await expect(row(page, "08:00–08:15")).not.toContainText("0.118");
-    await expect(row(page, "08:15–08:30")).toContainText("150 Entered");
-    await expect(row(page, "08:30–08:45")).toContainText("160 Entered");
-    await expect(row(page, "08:45–09:00")).toContainText("130 Entered");
+    await expect(row(page, "08:15–08:30")).toContainText("150");
+    await expect(row(page, "08:30–08:45")).toContainText("160");
+    await expect(row(page, "08:45–09:00")).toContainText("130");
 
     const downloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download Excel" }).click();
@@ -3513,14 +3516,14 @@ test("plant with kilowatt display units scales a 15-minute import and other-basi
                     exact: true,
                 }),
             });
-    await expect(trRow("08:00–08:15")).toContainText("125 Girilen");
+    await expect(trRow("08:00–08:15")).toContainText("125");
     await expect(trRow("08:00–08:15")).toContainText(
         "İnverter çıkışındaki üretim",
     );
     await expect(trRow("08:00–08:15")).toContainText(
         "Şebekeye verilen enerji: 118\u00a0kWh",
     );
-    await expect(trRow("08:15–08:30")).toContainText("150 Girilen");
+    await expect(trRow("08:15–08:30")).toContainText("150");
 });
 
 test("15-minute rows open under their read-only hour without any re-import banner", async ({
@@ -3603,9 +3606,7 @@ test("15-minute rows open under their read-only hour without any re-import banne
     await expect(
         page.getByText("To correct 15-minute values, import the file again."),
     ).toHaveCount(0);
-    await expect(row(page, "08:00–09:00").getByRole("cell").nth(1)).toHaveText(
-        "",
-    );
+    await expect(row(page, "08:00–09:00").getByRole("button")).toHaveCount(1);
     await expect(row(page, "08:00–09:00")).toContainText("0.565");
     await page.getByRole("button", { name: /^08:00.09:00$/ }).click();
     await expect(
@@ -3614,7 +3615,7 @@ test("15-minute rows open under their read-only hour without any re-import banne
             exact: true,
         }),
     ).toBeEnabled();
-    await expect(row(page, "09:00–10:00").getByRole("cell").nth(1)).toHaveText(
+    await expect(row(page, "09:00–10:00").getByRole("cell")).toContainText(
         "A saved value overlaps this interval.",
     );
     await expect(
@@ -3650,8 +3651,8 @@ test("15-minute rows open under their read-only hour without any re-import banne
                     exact: true,
                 }),
             });
-    await expect(trRow("08:00–09:00").getByRole("cell").nth(1)).toHaveText("");
-    await expect(trRow("09:00–10:00").getByRole("cell").nth(1)).toHaveText(
+    await expect(trRow("08:00–09:00").getByRole("button")).toHaveCount(1);
+    await expect(trRow("09:00–10:00").getByRole("cell")).toContainText(
         "Kayıtlı bir değer bu aralıkla çakışıyor.",
     );
 
@@ -5132,7 +5133,7 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         // No duplicate missing-intervals line on an empty day.
         await expect(
-            page.getByText(tr ? /aralıkta değer yok/ : /without a value/),
+            page.getByText(tr ? /değer eksik/ : /missing/),
         ).toHaveCount(0);
         await expect(
             page.getByRole("checkbox", {
@@ -5151,7 +5152,13 @@ for (const language of ["en", "tr"] as const) {
         await expect(upload).toBeVisible();
         await expect(upload).toBeInViewport();
         await expect(upload).not.toHaveClass(/\bsecondary\b/);
-        // Manual entry of the first reading stays possible in the slots below.
+        await expect(page.getByRole("table")).toHaveCount(0);
+        await page
+            .getByRole("button", {
+                name: tr ? "Değerleri elle gir" : "Enter values by hand",
+                exact: true,
+            })
+            .click();
         await expect(
             page.getByRole("button", {
                 name: tr ? "08:00–09:00 aralığını düzenle" : "Edit 08:00–09:00",
@@ -5309,7 +5316,7 @@ test("quarter-hour production table renders outage, curtailed, provisional, inco
     await expect(h09Row).toContainText("Incomplete");
     await expect(h09Row.locator(".production-value")).toHaveText("—");
 
-    // Expand 08:00-09:00 and stage one quarter change as a viewer to exercise staged_short.
+    // Expand 08:00-09:00 and stage one quarter change as a viewer and see it marked as not sent.
     await h08Row.getByRole("button").click();
     await page
         .getByRole("button", { name: "Edit 08:15–08:30", exact: true })
@@ -5318,7 +5325,7 @@ test("quarter-hour production table renders outage, curtailed, provisional, inco
     await page
         .getByRole("button", { name: "Add to change request", exact: true })
         .click();
-    await expect(h08Row).toContainText("1 staged");
+    await expect(h08Row).toContainText("Not sent");
 });
 
 test("direct grouped removal handles preview error, commit refusal, unconfirmed network drop, orphaned poll failure and confirmation", async ({
@@ -5783,6 +5790,9 @@ test("viewer staging validates ambiguous comma, invalid energy and excess decima
     await stageButton.click();
     await expect(editor).toHaveCount(0);
     await expect(
-        page.getByRole("region", { name: "Change request", exact: true }),
+        page.getByRole("region", {
+            name: "Correction not sent yet",
+            exact: true,
+        }),
     ).toContainText("1.25");
 });

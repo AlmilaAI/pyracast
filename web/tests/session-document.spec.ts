@@ -289,7 +289,10 @@ async function stagedCorrection(page: Page) {
         .getByRole("button", { name: "Add to change request", exact: true })
         .click();
     await expect(
-        page.getByRole("region", { name: "Change request", exact: true }),
+        page.getByRole("region", {
+            name: "Correction not sent yet",
+            exact: true,
+        }),
     ).toBeVisible();
     await markDocument(page);
     return { questions, account };
@@ -329,7 +332,7 @@ test("a restored document hides a staged correction before it reloads and does n
         window.sessionStorage.getItem("shownAtUnload"),
     );
     expect(shown).not.toBeNull();
-    expect(shown).not.toContain("Change request");
+    expect(shown).not.toContain("Correction not sent yet");
     expect(shown).not.toContain("East array");
 });
 

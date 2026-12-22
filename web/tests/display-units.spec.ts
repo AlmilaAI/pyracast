@@ -293,7 +293,7 @@ for (const { language, width, height } of MATRIX) {
         ).toBeVisible();
         await expect(
             page.getByText(
-                tr ? "Gün içi üretim" : "Production through the day",
+                tr ? "Saatlik üretim (kWh)" : "Hourly production (kWh)",
             ),
         ).toBeVisible();
         const table = page.getByRole("table", {
@@ -321,7 +321,7 @@ for (const { language, width, height } of MATRIX) {
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
 
-    test(`P7 30 kW unlicensed roof at 390 px renders peak chart bars at full height for normal and outage scenarios (${language}, D11)`, async ({
+    test(`P7 30 kW unlicensed roof at 390 px draws the peak bar against a round scale with and without an outage (${language}, D11)`, async ({
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
@@ -347,7 +347,7 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(
             page.getByText(
-                tr ? "Gün içi üretim" : "Production through the day",
+                tr ? "Saatlik üretim (kWh)" : "Hourly production (kWh)",
             ),
         ).toBeVisible();
         await expectNoHorizontalOverflow(page);
@@ -361,7 +361,12 @@ for (const language of ["en", "tr"] as const) {
                 ),
             );
         });
-        expect(normalMaxHeight).toBe(100);
+        expect(normalMaxHeight).toBeCloseTo(81.2, 1);
+        await expect(page.locator(".chart-values > span")).toHaveText([
+            "30",
+            "20",
+            "10",
+        ]);
 
         scenario = true;
         await page.goto("/app/w/1/plants/11/forecast/?date=2026-11-12");
@@ -378,7 +383,7 @@ for (const language of ["en", "tr"] as const) {
                 ),
             );
         });
-        expect(scenarioMaxHeight).toBe(100);
+        expect(scenarioMaxHeight).toBeCloseTo(81.2, 1);
     });
 }
 

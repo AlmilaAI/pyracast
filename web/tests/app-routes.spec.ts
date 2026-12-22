@@ -36,16 +36,20 @@ test("refresh and Back keep the workspace and the forecast date", async ({
     await expect(page).toHaveURL("/app/w/1/");
     await page.getByRole("link", { name: /East array/ }).click();
     await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
-    await page.getByLabel("Forecast date").fill("2026-11-21");
+    await page.getByLabel("Day", { exact: true }).fill("2026-11-21");
     await expect(page).toHaveURL(
         "/app/w/1/plants/11/forecast/?date=2026-11-21",
     );
     await page.reload();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-21");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-21",
+    );
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(page).toHaveURL("/app/w/1/plants/11/production/");
     await page.goBack();
-    await expect(page.getByLabel("Forecast date")).toHaveValue("2026-11-21");
+    await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
+        "2026-11-21",
+    );
     await page.getByRole("button", { name: /All plants/ }).click();
     await expect(page).toHaveURL("/app/w/1/");
     await page.getByRole("button", { name: "Members", exact: true }).click();

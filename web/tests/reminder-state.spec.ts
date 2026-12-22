@@ -276,7 +276,7 @@ for (const [state, label, line, status] of STATES) {
             line ? [line] : [],
         );
         await card.click();
-        await expect(page.getByLabel("Forecast date")).toBeVisible();
+        await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
         await page
             .getByRole("button", { name: "Settings", exact: true })
             .click();
