@@ -20,7 +20,7 @@
   same-kind answers, then real-time or gap; identical rereads never restore them).
 - Corrections show originals' intervals, values, sources and provisional status (plus quality in the
   API); snapshot IDs, acquisition/availability times, payloads and digests stay private.
-- All readers share v4 policy; replay keeps pinned publications and recorded policies (v2/v3).
+- All readers share one policy; replays keep the recorded one.
 
 ## Entering and correcting values
 
@@ -31,9 +31,9 @@
   batches fail while applied batches replay. Mean power above ceiling × `PLAUSIBLE_CAPACITY_FACTOR` needs confirmation.
 - Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
   on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
-  (1 Wh, half away from zero; `-0` → `0`). Editors never round values.
-- Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals (never crossing
-  midnight); removals skip alignment for legacy off-grid entries.
+  (half away from zero; `-0` → `0`). Editors never round values.
+- Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals;
+  removals skip alignment for legacy off-grid entries.
 - Edits, removals, previews, proposals and imports never leave a pre-meter (`code_run == 0`) or
   provider reading partially masked (`production_partial_hour_coverage`). Where single removal would
   break an hour's coverage, admins and viewers remove all its entries together after a preview.
@@ -46,13 +46,13 @@
   during a visit, or uploads when editing is granted.
 - Times are plant-local (offsets distinguish repeated hours); midnight-ending intervals belong to the
   prior day. Semicolon CSV and Excel text accept commas and unambiguous points (`0.250`), refusing
-  `12.345`. Energy or mean power converts to `numeric(15,6)` MWh.
+  `12.345`. Energy or mean power converts to MWh.
 - Only a unique capacity match preselects; low-output columns keep their unit; single time columns
   need a start/end choice. Conflicting meter points stop import; EN/TR exports keep status and source;
   mixed statuses fail.
 - Each day uses dated capacity (zero export ceiling stops export imports) and refuses well-covered
   solar days shifted by ≥1 hour. For panels, night readings and daytime negatives within 0.5% of ceiling
-  become zero.
+  become zero. The 110% and spike checks below are for panels alone.
 - `reading_checks.py` marks readings above 110% of the ceiling, lone spikes and frozen daylight values
   invalid; the review names each kind with its days, and days without production, which stay valid. A
   value held below 0.5% of AC capacity is a standing plant unless it spans a night (stopped logger).

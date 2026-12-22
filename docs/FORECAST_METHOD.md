@@ -37,11 +37,12 @@ holds the calculation; when and from which data a forecast is issued is in
   `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (using `export_limit_mw` when inverter
   capacity is unknown) and `inverter_capacity_mw` on `ac_generation` — and stays unchanged during partial
   outages, so near the cap the forecast assumes the stations still in service can reach it.
-- Meter hours of a [proven stop](flows/full-stops.md) that nobody recorded are left out as well
+- Meter hours of a [proven stop](flows/full-stops.md) that nobody recorded are left out as well, unless
+  a battery or another source feeds the meter
   (`src/pyracast/method_forecasts/standing_hours.py`), dim hours beside the proof included, but only once a
   later reading shows production: while the plant stands nothing is left out, and an
   hour that a correction shows producing is learnt. The issue records these
-  spans, so a replay reads them and not the decisions of its own day. A decision alone recomputes nothing.
+  spans, so a replay reads them, not its own day's decisions. A decision alone recomputes nothing.
 - `measurement_basis` is not dated with capacity rows, so changing the meter point re-caps the whole history.
 - An array's share is of the DC in service, so a partial outage counted in stations derates every array
   alike unless the caller passes a layout of the arrays still in service for the days one is out.
@@ -54,7 +55,7 @@ holds the calculation; when and from which data a forecast is issued is in
   `MIN_METER_HOURS`, with the `METER_LAG_DAYS` lag) and analog
   (`pyracast.forecast_method.analog.MIN_HISTORY_HOURS`) thresholds. Under `open-blend-v4`, the analog and
   low-sun boundary for each target local day is `pyracast.forecast_method.analog.MIN_REFERENCE_SHARE`
-  (2 / 99.85, about 2 % of that target day's effective cap from `pyracast.plants.layout.method_cap_mw`),
+  of that target day's effective cap (`pyracast.plants.layout.method_cap_mw`),
   applied across that day and its history while each historical day retains its own cap for fitting,
   clipping, censoring and inversion.
 
@@ -113,7 +114,7 @@ stored, and a late record recomputes such a day with it; only the replay runs `o
 - At issuance, `src/pyracast/forecast_method/quarters.py` disaggregates each issued hour into four
   `"15"` quarters by uncapped five-minute clear-sky power share inside that hour, capping each quarter
   at the in-service limit with excess redistributed inside the hour so the four quarters sum exactly to
-  the hour while the hourly chain keeps six ten-minute sub-steps.
+  the hour.
 - The solar and irradiance code derives from pvlib (`src/pyracast/forecast_method/LICENSE-pvlib.txt`). CI's
   scientific check compares fixed and tracking arrays with pvlib's models composed in this sequence, and
   `tests/fixtures/forecast_method/` pins its results.

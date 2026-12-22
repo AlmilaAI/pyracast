@@ -71,8 +71,8 @@
   empty replies stay unpublished, and invalid or conflicting replies quarantine and keep
   `official_schedule_incidents` open across retries, rechecks and link changes until a validated
   receipt arrives.
-- Plants check membership and capacity independently. First-version KGÜP totals need one response or
-  proven common revision across units/pages; unproven complete days store withheld receipts with
+- Plants check membership and capacity independently. EPİAŞ names no revision, so several
+  units or pages give no KGÜP total but withheld receipts with
   edition links, allowing rechecks without totals. Sibling failures keep committed editions without
   partial receipts; retries reuse them. Newer editions retry; legacy snapshots stay private.
 - `retrieved_at` marks provider observation; `ScheduleKnowledge.available_at` gates private
@@ -81,8 +81,8 @@
 
 ## Day-ahead prices
 - One final hourly price serves all plants; the provisional `interim-mcp` is never read.
-  Tomorrow's goes first until plans close at 15:30; nothing runs before 09:00; history takes idle
-  turns. Corrections add rows.
+  Reads run 09:00–20:00. A missing newest day goes first, due 15:30, then 20:00;
+  history takes idle turns. Corrections add rows.
 
 ## Checks
 - Platform admins run read-only checks (one logical call per permit), yielding to due work with
