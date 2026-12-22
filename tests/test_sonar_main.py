@@ -564,7 +564,7 @@ def test_the_analysed_checkout_holds_the_landed_tree_not_the_routing_patterns(
 ) -> None:
     routing_checkout, route, checkout, *_ = workflow("sonar-main.yml")["jobs"]["sonar"]["steps"]
     routed = _routed_files(routing_checkout)
-    landed = {*routed, "scripts/sonar_configuration.py", "sonar-project.properties"}
+    landed = {*routed, "scripts/sonar_coverage.py", "sonar-project.properties"}
     source = tmp_path / "source"
     for path in landed:
         (source / path).parent.mkdir(parents=True, exist_ok=True)
@@ -753,7 +753,8 @@ def test_main_and_ci_scan_with_the_same_configuration_and_producer_names() -> No
         < ci["sonar"]["steps"].index(ci_scan_first)
         < ci["sonar"]["steps"].index(ci_scan_retry)
     )
-    assert validate["run"] == ci_validate["run"] == "python3 scripts/sonar_configuration.py"
+    assert validate["run"] == ci_validate["run"]
+    assert "scripts/" not in validate["run"]
     assert validate["env"] == ci_validate["env"] == scan["env"]
     assert all("SONAR_TOKEN" not in str(candidate) for candidate in prior if candidate != validate)
 

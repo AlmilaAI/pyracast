@@ -1260,7 +1260,11 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
           SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
-        run: python3 scripts/sonar_configuration.py
+        run: |
+          for name in SONAR_TOKEN SONAR_PROJECT_KEY SONAR_ORGANIZATION; do
+            [[ -n ${!name} ]] || missing+=" $name"
+          done
+          [[ -z ${missing-} ]] || { echo "::error::Missing Sonar configuration:$missing"; exit 1; }
       # SonarQube Cloud reads a merge group as main, and its Free plan analyses no other branch,
       # so the queue commit is analysed as its pull request into main.
       - name: Run Sonar scan
