@@ -5,8 +5,9 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
 
 - Every outage states one effect: full outage, inverter stations out (within the station count), less panel
   capacity in service (stored in MWp; shown and entered in `dc_power`), or effect unknown. Periods are
-  half-open; open outages have no end. Full and unknown-effect outages cannot overlap each other, except a
-  plan and a recorded one; partial ones cover whole plant days and may overlap anything.
+  half-open, from the production start date on; open outages have no end. Full and unknown-effect outages cannot
+  overlap each other, except a plan and a recorded one; partial ones cover whole plant days and may overlap
+  anything.
 - A full outage stated before its end is a plan (`planned`): whole plant hours, up to 14 days ahead, one or
   several intervals, named by its reason. Forecasts and mails count it at once, also beside an open outage.
   Once an hour passes, the plan leaves it when the plant produced, on average above 2 % of that day's AC
@@ -39,15 +40,12 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   form and offer administrators “Not yet”, which consumes the day (stale edits or proposals carrying it fail).
 - Viewers only propose a return; it replaces the question with a receipt and approval link. Pending open edits
   or cancellations block new proposals and show their approval link.
-- Partial returns default to plant today unless the expected-return question prefills its day; a partial loss
-  starting today first ends tomorrow.
 - Outage and capacity changes mark affected approved plants for [replay](forecast-issuance.md). Admin writes
   and approvals return `forecast_update`. Writes or proposals affecting over 31 eligible live forecast days
   require atomic confirmation (`409 outage_update_confirmation_required`, retried with
   `confirm_large_update=true` on the same idempotency key); pending proposals show `forecast_update_impact`.
-- Detection only proposes candidates; cards show Start (and End once not ongoing) in plant time without
-  timezone suffix and the whole-percent drop below expected; a [full stop](full-stops.md) shows its question
-  instead. Administrators answer directly on each card (`Record as outage`, `Already recorded` preselecting a
+- Detection only proposes candidates; cards show Start (and End once not ongoing) in plant time and the whole-percent
+  drop below expected; a [full stop](full-stops.md) shows its question instead. Administrators answer directly on each card (`Record as outage`, `Already recorded` preselecting a
   sole match, `Not an outage`), and reviewed candidates never change. Members see one note under `Possible
   outages`; `Recorded outages` appears only while candidates are shown. Empty candidate states hide except
   missing production (`Add production data`).
