@@ -251,7 +251,9 @@ def test_internal_workspaces_are_left_to_the_administrator(site: Morning) -> Non
 def test_settings_from_before_a_move_plan_nothing(site: Morning) -> None:
     weather_arrives(site)
     production_arrives(site)
-    settings = PlantConfiguration.objects.filter(pk=site.plant.current_configuration_id)
+    configuration = site.plant.current_configuration
+    assert configuration is not None
+    settings = PlantConfiguration.objects.filter(pk=configuration.pk)
     current = settings.values_list("region_revision", flat=True).get()
     settings.update(region_revision=current + 1)
     plans_nothing(site)
