@@ -147,7 +147,7 @@ def test_only_solar_nights_are_zero_and_only_daylight_can_freeze() -> None:
     result = analyse(text, timestamp_edge="start")
     assert result.review["night_zeroed"] > 1
     assert result.review["daylight_rest_zeroed"] == 1
-    assert result.review["frozen_invalid"] == 12
+    assert result.review["findings"]["frozen"]["count"] == 12
     assert result.review["refused_by_reason"] == {"below_zero": 1}
     assert result.rows[0].energy_mwh == 0
     assert result.rows[50].quality == "valid"
@@ -318,10 +318,14 @@ def held(first: int, last: int, power_mw: float) -> dict[int, float]:
     return dict.fromkeys(range(first, last), power_mw)
 
 
+def standing_and_frozen(review: dict[str, Any]) -> tuple[int, int]:
+    return review["standing_still"], review["findings"].get("frozen", {"count": 0})["count"]
+
+
 def reviewed(hourly_mw: dict[int, float], *, minutes: int = 60) -> tuple[int, int]:
     text = production_file(hourly_mw, minutes=minutes)
     review = analyse(text, PLANT_14_MW_AC, timestamp_edge="start").review
-    return review["standing_still"], review["frozen_invalid"]
+    return standing_and_frozen(review)
 
 
 @pytest.mark.parametrize("minutes", [15, 60])
@@ -329,7 +333,7 @@ def test_a_small_constant_daylight_reading_is_production_of_a_standing_plant(min
     text = production_file(held(9, 17, 0.049), minutes=minutes)
     result = analyse(text, PLANT_14_MW_AC, timestamp_edge="start")
     values = 8 * 60 // minutes
-    assert (result.review["standing_still"], result.review["frozen_invalid"]) == (values, 0)
+    assert standing_and_frozen(result.review) == (values, 0)
     stood = [row for row in result.rows if row.energy_mwh == Decimal("0.049") * minutes / 60]
     assert [row.quality for row in stood] == ["valid"] * values
 
@@ -349,7 +353,7 @@ def test_the_capacity_of_each_day_decides_what_stands_still() -> None:
     )
     result = analyse(text, capacities=capacities, timestamp_edge="start")
     assert {row.day for row in result.rows if row.quality == "invalid"} == {date(2026, 5, 1)}
-    assert (result.review["standing_still"], result.review["frozen_invalid"]) == (8, 8)
+    assert standing_and_frozen(result.review) == (8, 8)
 
 
 def test_a_reading_just_under_half_a_percent_stands_whatever_the_capacity_rounds_to() -> None:
@@ -380,3 +384,78 @@ def test_the_night_between_tells_a_stopped_logger_from_a_standing_plant(
 
 def test_dawn_and_dusk_alone_say_nothing_about_a_standing_plant() -> None:
     assert reviewed(held(3, 8, 0.049) | held(18, 24, 0.049)) == (0, 0)
+
+
+def findings(text: str, capacity: Row = PLANT_14_MW_AC) -> dict[str, tuple[int, list[str]]]:
+    review = analyse(text, capacity, timestamp_edge="start").review
+    return {
+        kind: (found["count"], found["first_days"]) for kind, found in review["findings"].items()
+    }
+
+
+def test_a_reading_above_what_the_plant_can_deliver_is_kept_as_invalid() -> None:
+    text = production_file({11: 12, 12: 15.4, 36: 15.5, 60: 17}, minutes=60)
+    result = analyse(text, PLANT_14_MW_AC, timestamp_edge="start")
+    assert result.review["findings"] == {
+        "above_capacity": {"count": 2, "days": 2, "first_days": ["2026-05-02", "2026-05-03"]}
+    }
+    assert result.review["refused"] == 0
+    assert [row.energy_mwh for row in result.rows if row.quality == "invalid"] == [
+        Decimal("15.5"),
+        Decimal(17),
+    ]
+
+
+def test_a_battery_may_lift_output_above_what_the_panels_deliver() -> None:
+    capacity = Row(
+        1, date(2025, 1, 1), 14, 16, inverter_capacity_mw=14, storage=StorageSpec(present=True)
+    )
+    text = production_file({12: 17}, minutes=60)
+    assert findings(text) == {"above_capacity": (1, ["2026-05-01"])}
+    assert findings(text, capacity) == {}
+
+
+def test_a_lone_spike_between_calm_readings_is_invalid() -> None:
+    assert findings(production_file({12: 9}, minutes=60)) == {"spike": (1, ["2026-05-01"])}
+
+
+@pytest.mark.parametrize(
+    "hourly_mw",
+    [
+        pytest.param({11: 4, 12: 9}, id="rises over two readings"),
+        pytest.param({10: 3, 12: 9}, id="broken clouds"),
+        pytest.param({12: 6}, id="small rise"),
+    ],
+)
+def test_changing_weather_is_not_a_spike(hourly_mw: dict[int, float]) -> None:
+    assert findings(production_file(hourly_mw, minutes=60)) == {}
+
+
+def test_a_spike_beside_a_gap_is_not_judged() -> None:
+    text = production_file({12: 9}, minutes=60)
+    without_next = "\n".join(r for r in text.splitlines() if not r.startswith("2026-05-01 13:"))
+    assert findings(without_next) == {}
+
+
+def test_output_at_night_reads_as_zero_and_is_named() -> None:
+    result = analyse(
+        production_file({2: 5, 26: 0.05, 50: -0.2}, minutes=60),
+        PLANT_14_MW_AC,
+        timestamp_edge="start",
+    )
+    assert result.review["findings"] == {
+        "night_output": {"count": 1, "days": 1, "first_days": ["2026-05-01"]}
+    }
+    assert result.review["night_zeroed"] == 3
+    assert result.rows[2].energy_mwh == 0
+
+
+def test_a_day_of_zeros_stays_valid_and_is_named() -> None:
+    text = production_file(held(24, 48, 0), minutes=60)
+    result = analyse(text, PLANT_14_MW_AC, timestamp_edge="start")
+    assert result.review["findings"] == {
+        "no_production": {"count": 1, "days": 1, "first_days": ["2026-05-02"]}
+    }
+    assert {row.quality for row in result.rows} == {"valid"}
+    partly = "\n".join(r for r in text.splitlines() if not r.startswith("2026-05-02 12:"))
+    assert findings(partly) == {}

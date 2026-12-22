@@ -1,10 +1,9 @@
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from itertools import groupby, pairwise
+from itertools import pairwise
 from math import isfinite
 from statistics import median
 from typing import Any, cast
@@ -17,7 +16,7 @@ from pyracast.energy import (
     quantize_interval_energy_mwh,
 )
 from pyracast.plants.capacity import Row, in_force
-from pyracast.plants.forecasting import power_ceiling_mw, power_limit
+from pyracast.plants.forecasting import power_ceiling_mw
 from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, aligned
 from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
 from pyracast.plants.production_import_reader import (
@@ -31,13 +30,19 @@ from pyracast.plants.production_import_reader import (
     timestamp,
     unguarded,
 )
+from pyracast.plants.reading_checks import (
+    HOUR,
+    MINUTE,
+    DayConditions,
+    day_conditions,
+    judge_readings,
+    mean_power_mw,
+    produced_nothing,
+)
 from pyracast.plants.standing import within_standing_power
-from pyracast.solar import TimeWindows, daylight_window
 
 UNITS = ("kW", "MW", "kWh", "MWh")
-HOUR = timedelta(hours=1)
-MINUTE = timedelta(minutes=1)
-LONGEST_CHANCE_REPEAT = 2 * HOUR
+NAMED_DAYS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,10 +325,6 @@ def _readings(
     return days
 
 
-def _solar_only(capacity: Row) -> bool:
-    return not (capacity.storage.present or capacity.other_generation.present)
-
-
 def _offset(rows: list[Reading], minutes: int, ceiling: float, noon: datetime) -> float | None:
     values = [float(row.energy_mwh) * 60 / minutes for row in rows]
     floor = max(0.0, _percentile(values.copy(), 0.1)) if len(rows) * minutes >= 1080 else 0.0
@@ -341,97 +342,23 @@ def _offset(rows: list[Reading], minutes: int, ceiling: float, noon: datetime) -
     return (start + span / 2 - noon) / MINUTE
 
 
-def _constant_runs(rows: Iterable[Reading], minutes: int) -> Iterator[list[Reading]]:
-    for _, items in groupby(
-        enumerate(rows),
-        key=lambda pair: (pair[1].energy_mwh, pair[1].starts_at - pair[0] * minutes * MINUTE),
-    ):
-        yield [row for _, row in items]
-
-
-def _held_by_logger(
-    days: dict[date, list[Reading]], windows: dict[date, TimeWindows], minutes: int
-) -> set[datetime]:
-    """Starts of readings that one value holds through a night and the daylight on both sides.
-
-    A night alone proves nothing: some meters repeat their last value until morning.
-    """
-    held: set[datetime] = set()
-    valid = (row for rows in days.values() for row in rows if row.quality == "valid")
-    for run in _constant_runs(valid, minutes):
-        lit = Counter(
-            row.day
-            for row in run
-            if any(begin <= row.starts_at and row.ends_at <= end for begin, end in windows[row.day])
-        )
-        if sum(count * minutes * MINUTE > LONGEST_CHANCE_REPEAT for count in lit.values()) > 1:
-            held.update(row.starts_at for row in run)
-    return held
-
-
-def _frozen(
-    rows: list[Reading],
-    minutes: int,
-    capacity: Row,
-    ceiling: float,
-    limit: float | None,
-    begin: datetime,
-    end: datetime,
-    held_by_logger: set[datetime],
-    review: dict[str, Any],
-) -> None:
-    daylight = [
-        r
-        for r in rows
-        if r.quality == "valid" and r.energy_mwh > 0 and r.starts_at < end and r.ends_at > begin
-    ]
-    peak = max((float(r.energy_mwh) for r in daylight), default=0.0)
-    for group in _constant_runs(daylight, minutes):
-        duration = minutes * MINUTE * sum(r.starts_at >= begin and r.ends_at <= end for r in group)
-        if duration <= LONGEST_CHANCE_REPEAT:
-            continue
-        energy = float(group[0].energy_mwh)
-        power = energy * 60 / minutes
-        frozen = (
-            power < 0.90 * ceiling
-            if limit
-            else (energy < 0.98 * peak or power < 0.45 * capacity.dc_capacity_mw)
-        )
-        standing = (
-            within_standing_power(power, capacity) and group[0].starts_at not in held_by_logger
-        )
-        if frozen and standing:
-            review["standing_still"] += len(group)
-        elif frozen:
-            for r in group:
-                r.quality = "invalid"
-            review["frozen_invalid"] += len(group)
-        elif duration > 4 * HOUR and "plateau" not in review["warnings"]:
-            review["warnings"].append("plateau")
-
-
 def _clean(
     result: Analysis,
     days: dict[date, list[Reading]],
-    capacities: dict[date, Row],
-    ceilings: dict[date, float],
-    meter: Meter,
-    zone: str,
-    latitude: float,
-    longitude: float,
+    conditions: dict[date, DayConditions],
     edge: str,
 ) -> None:
     review = result.review
     minutes = review["interval_minutes"]
-    windows = {day: daylight_window(day, zone, latitude, longitude).windows for day in days}
     offsets: list[float] = []
     for day, rows in days.items():
-        if not _solar_only(capacities[day]):
+        if not conditions[day].solar_only:
             offsets = []
             break
-        if windows[day] and ceilings[day] > 0:
-            begin, end = windows[day][0][0], windows[day][-1][1]
-            offset = _offset(rows, minutes, ceilings[day], begin + (end - begin) / 2)
+        daylight, ceiling = conditions[day].daylight, conditions[day].ceiling_mw
+        if daylight and ceiling > 0:
+            begin, end = daylight[0][0], daylight[-1][1]
+            offset = _offset(rows, minutes, ceiling, begin + (end - begin) / 2)
             if offset is not None:
                 offsets.append(offset)
     if len(offsets) >= 3:
@@ -447,43 +374,47 @@ def _clean(
             review["warnings"].append("timestamp_edge_sun_mismatch")
     else:
         review["warnings"].append("sun_check_skipped")
-    held_by_logger = _held_by_logger(days, windows, minutes)
+    judgement = judge_readings(days, conditions, minutes)
+    review["standing_still"] = judgement.standing_still
+    if judgement.plateau:
+        review["warnings"].append("plateau")
+    found: dict[str, list[date]] = defaultdict(list)
     for day, rows in days.items():
-        capacity = capacities[day]
-        ceiling = ceilings[day]
-        allowed = ceiling * minutes / 60
+        condition = conditions[day]
+        allowed = condition.ceiling_mw * minutes / 60
         kept = []
         for row in rows:
-            dark = not any(row.starts_at < b and row.ends_at > a for a, b in windows[day])
-            if dark and _solar_only(capacity) and row.quality == "valid" and row.energy_mwh != 0:
+            solar_night = condition.solar_only and condition.is_dark(row)
+            if solar_night and row.quality == "valid" and row.energy_mwh != 0:
+                power = mean_power_mw(row)
+                if power > 0 and not within_standing_power(power, condition.capacity):
+                    found["night_output"].append(day)
                 row.energy_mwh = ZERO_ENERGY_MWH
                 review["night_zeroed"] += 1
-            elif (
-                float(row.energy_mwh) < -0.005 * allowed
-                or float(row.energy_mwh) > PLAUSIBLE_CAPACITY_FACTOR * allowed
-            ):
-                result.refused.append(
-                    row.refusal("below_zero" if row.energy_mwh < 0 else "exceeds_capacity")
-                )
+            elif fault := judgement.faults.get(row.starts_at):
+                row.quality = "invalid"
+                found[fault].append(day)
+            elif float(row.energy_mwh) < -0.005 * allowed:
+                result.refused.append(row.refusal("below_zero"))
                 continue
             elif row.energy_mwh < 0:
                 row.energy_mwh = ZERO_ENERGY_MWH
                 review["daylight_rest_zeroed"] += 1
             kept.append(row)
-        for begin, end in windows[day]:
-            _frozen(
-                kept,
-                minutes,
-                capacity,
-                ceiling,
-                power_limit(meter, capacity),
-                begin,
-                end,
-                held_by_logger,
-                review,
-            )
+        if produced_nothing(kept, condition):
+            found["no_production"].append(day)
         result.rows.extend(kept)
+    review["findings"] = {kind: _finding(dates) for kind, dates in found.items()}
     result.count_refusals()
+
+
+def _finding(dates: list[date]) -> dict[str, Any]:
+    days = sorted(set(dates))
+    return {
+        "count": len(dates),
+        "days": len(days),
+        "first_days": [day.isoformat() for day in days[:NAMED_DAYS]],
+    }
 
 
 def analyse_file(
@@ -536,8 +467,8 @@ def analyse_file(
         warnings=[],
         night_zeroed=0,
         daylight_rest_zeroed=0,
-        frozen_invalid=0,
         standing_still=0,
+        findings={},
         capacity_min_mw=min(ceilings.values(), default=None),
         capacity_max_mw=max(ceilings.values(), default=None),
     )
@@ -598,5 +529,8 @@ def analyse_file(
     grouped = _readings(
         result, table, keys, times, first, index, tz, shift, minutes, unit, cutoff, dated
     )
-    _clean(result, grouped, dated, ceilings, meter, zone, latitude, longitude, edge)
+    conditions = day_conditions(
+        meter, {day: dated[day] for day in grouped}, zone, latitude, longitude
+    )
+    _clean(result, grouped, conditions, edge)
     return result
