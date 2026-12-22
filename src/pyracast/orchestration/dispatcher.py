@@ -3,6 +3,7 @@ import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from functools import partial
+from itertools import chain, cycle
 from pathlib import Path
 
 from django.core.management.base import CommandError
@@ -39,7 +40,7 @@ from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.metering.periods import reconcile_pending_meter_publications
-from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
@@ -149,12 +150,12 @@ def _retention() -> PhaseOutcome:
     return PhaseOutcome()
 
 
-def _schedule_market(now: datetime) -> None:
+def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
     failed = 0
     for schedule in (
         partial(reconcile_pending_meter_publications, now),
         partial(reconcile_completed_meter_jobs, now),
-        partial(enqueue_due_epias_jobs, now=now),
+        partial(enqueue_due_epias_jobs, now=now, turn=sweep_turn),
         partial(enqueue_official_schedule_jobs, now),
         partial(enqueue_discovery, now),
         partial(expire_meter_jobs, now),
@@ -211,7 +212,7 @@ def _publish_market(
         now,
         limit=10,
         include_background=allow_background,
-        classify=projection_priorities,
+        classify=projection_priorities if admission is None else admission.projection_priorities,
         withdrawal_context=get_context,
     ):
         if not reserve_epias_dispatch(job_id, now, get_context()):
@@ -231,9 +232,10 @@ def dispatch_epias(
     now: datetime,
     extra_live_due: ExtraLiveDue | None = None,
     admission: CycleAdmission | None = None,
+    sweep_turn: int | None = None,
 ) -> int:
     return publish_after_scheduling(
-        partial(_schedule_market, now),
+        partial(_schedule_market, now, sweep_turn),
         partial(_publish_market, actors, now, extra_live_due=extra_live_due, admission=admission),
         logger=logger,
         phase="metering",
@@ -268,7 +270,9 @@ def _outages(
     return PhaseOutcome(published=published, error=failure)
 
 
-def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Phase, ...]:
+def phases(
+    actors: Mapping[str, Actor[[int], None]], now: datetime, *, sweep_turn: int | None = None
+) -> tuple[Phase, ...]:
     admission = CycleAdmission(now)
     return (
         (
@@ -305,6 +309,7 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                     {kind.actor: actors[kind.actor] for kind in MARKET_KINDS},
                     now=now,
                     admission=admission,
+                    sweep_turn=sweep_turn,
                 )
             ),
         ),
@@ -317,7 +322,7 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                         0
                         if admission.ready_forward_updates is False
                         else dispatch_forward_forecast_updates(
-                            actors[FORECAST_UPDATE_FORWARD.actor], now=now
+                            actors[FORECAST_UPDATE_FORWARD.actor], now=now, admission=admission
                         )
                     )
                     + dispatch_background(
@@ -327,7 +332,8 @@ def phases(actors: Mapping[str, Actor[[int], None]], now: datetime) -> tuple[Pha
                             BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
                             BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor],
                             BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
-                        }
+                        },
+                        admission=admission,
                     )
                 )
             ),
@@ -381,10 +387,15 @@ def _run_phase(name: str, operation: Callable[[], PhaseOutcome]) -> list[str]:
     return failures
 
 
-def dispatch_cycle(actors: Mapping[str, Actor[[int], None]], now: datetime) -> list[str]:
+def dispatch_cycle(
+    actors: Mapping[str, Actor[[int], None]], now: datetime, *, sweep_turn: int | None = None
+) -> list[str]:
     """Runs every phase once; the names of the failed phases."""
-    cycle = phases(actors, now)
-    return [failure for name, operation in cycle for failure in _run_phase(name, operation)]
+    return [
+        failure
+        for name, operation in phases(actors, now, sweep_turn=sweep_turn)
+        for failure in _run_phase(name, operation)
+    ]
 
 
 def _wait_publishing_mail(
@@ -404,7 +415,9 @@ def _wait_publishing_mail(
     return False
 
 
-def _cycle(actors: Mapping[str, Actor[[int], None]], *, loop: bool) -> Callable[[], object] | None:
+def _cycle(
+    actors: Mapping[str, Actor[[int], None]], *, loop: bool, sweep_turn: int | None
+) -> Callable[[], object] | None:
     """One cycle; what the ticks until the next one publish, or None when they may publish
     nothing. While a restore hold stands no phase runs, and only mail a person asked for goes
     out; a hold that cannot be read runs and publishes nothing."""
@@ -418,7 +431,7 @@ def _cycle(actors: Mapping[str, Actor[[int], None]], *, loop: bool) -> Callable[
             raise CommandError("The restore hold cannot be read.") from error
         return None
     if hold is None:
-        failures = dispatch_cycle(actors, timezone.now())
+        failures = dispatch_cycle(actors, timezone.now(), sweep_turn=sweep_turn)
         if failures and not loop:
             raise CommandError("Failed dispatch phase(s): " + ", ".join(failures))
         return partial(publish_outbound_mail, mail)
@@ -439,6 +452,8 @@ def _cycle(actors: Mapping[str, Actor[[int], None]], *, loop: bool) -> Callable[
 
 def run(shutdown: ShutdownRequest, *, loop: bool, interval: float, heartbeat: Path | None) -> None:
     broker = make_broker()
+    # A new process sweeps every feed once, so a restart never lengthens a feed's wait.
+    sweep_turns = chain((None,), cycle(range(SWEEP_TURNS)))
     try:
         actors = register_actors(broker)
         while not shutdown.requested:
@@ -446,7 +461,7 @@ def run(shutdown: ShutdownRequest, *, loop: bool, interval: float, heartbeat: Pa
             # within BROKER_OUTAGE_RESTART and the watchdog restarts it.
             if heartbeat is not None and broker_answers(actors[COLLECTION.actor], logger):
                 heartbeat.touch()
-            publish = _cycle(actors, loop=loop)
+            publish = _cycle(actors, loop=loop, sweep_turn=next(sweep_turns))
             if not loop or _wait_publishing_mail(shutdown, interval, publish):
                 break
     except KeyboardInterrupt:

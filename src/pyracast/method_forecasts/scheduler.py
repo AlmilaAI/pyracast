@@ -379,18 +379,19 @@ def pending_method_job_ids(now: datetime) -> list[int]:
 def pending_shadow_job_ids(now: datetime) -> list[int]:
     if not active_due_shadow_slots(now) or update_windows(now, LEASE):
         return []
-    if (
-        live_work_open(now)
-        or MethodSlotJob.objects.filter(
-            holding(SlotStatus.RUNNING, now), phase=SlotPhase.SHADOW
-        ).exists()
-    ):
-        return []
     due = MethodSlotJob.objects.filter(available_slots(now), phase=SlotPhase.SHADOW).filter(
         issuable() | _changed_region()
     )
-    for internal in (False, True):
-        ids = select_fair_ids(
+    if (
+        not due.exists()
+        or MethodSlotJob.objects.filter(
+            holding(SlotStatus.RUNNING, now), phase=SlotPhase.SHADOW
+        ).exists()
+        or live_work_open(now)
+    ):
+        return []
+    selections = (
+        select_fair_ids(
             band("shadow_method", internal),
             due.filter(plant__region__tenant__is_internal=internal),
             tenant_field="plant__region__tenant_id",
@@ -398,9 +399,9 @@ def pending_shadow_job_ids(now: datetime) -> list[int]:
             buckets=("slot_at",),
             limit=1,
         )
-        if ids:
-            return ids
-    return []
+        for internal in (False, True)
+    )
+    return next(filter(None, selections), [])
 
 
 def dispatch_method_issues(
