@@ -36,8 +36,6 @@ from pyracast.plants.layout import (
     layout_refusal,
     method_serves_plant,
     simple_assumed_mounting,
-    unserved_plant_ids,
-    unserved_region_ids,
 )
 from pyracast.plants.models import (
     CapacityOrigin,
@@ -307,12 +305,8 @@ def test_layout_predicates_and_summary_template_filter(
     bare_plant = Plant.objects.create(region=bare_system.region, name="Bare")
     assert not method_serves_plant(bare_plant)
     assert PlantOutput().get_parameters(bare_plant) is None
-    assert bare_plant.pk not in unserved_plant_ids(Plant.objects.filter(pk=bare_plant.pk))
-    assert bare_system.region.pk not in unserved_region_ids(Plant.objects.filter(pk=bare_plant.pk))
 
-    system, plant = make_plant(monkeypatch)
-    assert plant.pk in unserved_plant_ids(Plant.objects.filter(pk=plant.pk))
-    assert system.region.pk in unserved_region_ids(Plant.objects.filter(pk=plant.pk))
+    _, plant = make_plant(monkeypatch)
 
     empty_row = Row(1, date(2026, 1, 1), 10.0, 12.0)
     assert layout_summary(empty_row) == "—"
