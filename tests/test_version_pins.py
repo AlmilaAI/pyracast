@@ -296,7 +296,7 @@ def test_development_postgresql_keeps_the_data_location_of_the_production_major(
     assert f'"/var/lib/postgresql/{major}/docker"' in start_postgres
 
 
-SHELL_SEPARATORS = frozenset({"&&", "||", ";", "|"})
+SHELL_SEPARATORS = frozenset({"&&", "||", ";", "|", "{", "}"})
 
 
 def apk_commands(dockerfile: str) -> list[list[str]]:
@@ -336,6 +336,7 @@ def uncached_pinned_install(command: list[str]) -> bool:
         ("RUN true && apk add b", [["apk", "add", "b"]]),
         ("RUN --mount=type=cache,target=/var/cache/apk apk add b", [["apk", "add", "b"]]),
         ("RUN apk add b; apk add c | tee log || true", [["apk", "add", "b"], ["apk", "add", "c"]]),
+        ("RUN add() { apk add b; } && { add || add; }", [["apk", "add", "b"]]),
         ("RUN echo apk", []),
         ("# RUN apk add b", []),
     ],
@@ -419,7 +420,7 @@ grep -q '^URIs: http://{reachable}/' "$APT_SOURCES" || exit 100
     ("reachable", "sources", "tries"),
     [
         ("deb.debian.org", ["/debian", "/debian-security"], 1),
-        ("snapshot.debian.org", ["/archive/debian/DAY", "/archive/debian-security/DAY"], 2),
+        ("snapshot.debian.org", ["/archive/debian/NOW", "/archive/debian-security/NOW"], 2),
     ],
     ids=["mirror", "archive"],
 )
@@ -455,25 +456,46 @@ def test_debian_packages_come_from_the_archive_only_when_the_mirror_fails(
         paths = re.findall(
             rf"^URIs: http://{re.escape(reachable)}(/\S+)$", listed.read_text(), re.M
         )
-        assert [re.sub(r"\d{8}T000000Z", "DAY", path) for path in paths] == sources
+        assert [re.sub(r"\d{8}T\d{6}Z", "NOW", path) for path in paths] == sources
         assert calls.read_text().split().count("update") == tries
 
 
-def test_the_postgresql_image_reads_alpine_packages_from_a_second_server_too(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("reachable", "tries"),
+    [("dl-cdn.alpinelinux.org", 1), ("mirrors.edge.kernel.org", 2)],
+    ids=["own server", "mirror"],
+)
+def test_alpine_packages_come_from_the_mirror_only_when_the_own_server_fails(
+    tmp_path: Path, reachable: str, tries: int
 ) -> None:
     dockerfile = (ROOT / "deploy/postgres/Dockerfile").read_text(encoding="utf-8")
-    (edit,) = re.findall(r"^RUN (sed .*) /etc/apk/repositories$", dockerfile, re.M)
+    (instruction,) = re.findall(r"(?ms)^RUN (add\(\) .*?)\n(?=COPY )", dockerfile)
     repositories = tmp_path / "repositories"
-    repositories.write_text("https://dl-cdn.alpinelinux.org/alpine/v3.24/main\n", encoding="utf-8")
+    repositories.write_text(
+        "https://dl-cdn.alpinelinux.org/alpine/v3.24/main\n"
+        "https://dl-cdn.alpinelinux.org/alpine/v3.24/community\n",
+        encoding="utf-8",
+    )
+    calls = tmp_path / "calls"
+    apk = tmp_path / "apk"
+    apk.write_text(
+        f'#!/bin/sh\necho "$1" >> "{calls}"\ngrep -q "//{reachable}/" "{repositories}"\n',
+        encoding="utf-8",
+    )
+    apk.chmod(0o755)
 
-    subprocess.run([*shlex.split(edit), str(repositories)], check=True, timeout=10)  # noqa: S603
+    subprocess.run(  # noqa: S603 -- a tracked image instruction with a stand-in apk.
+        ["/bin/sh", "-c", instruction.replace("/etc/apk/repositories", str(repositories))],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+        check=True,
+        timeout=10,
+    )
 
     assert repositories.read_text(encoding="utf-8").splitlines() == [
-        "https://dl-cdn.alpinelinux.org/alpine/v3.24/main",
-        "https://mirrors.edge.kernel.org/alpine/v3.24/main",
+        f"https://{reachable}/alpine/v3.24/main",
+        f"https://{reachable}/alpine/v3.24/community",
     ]
-    assert dockerfile.index(edit) < dockerfile.index("RUN apk add")
+    assert calls.read_text(encoding="utf-8").split() == ["add"] * tries
 
 
 def test_no_image_reads_debian_packages_without_the_fallback() -> None:

@@ -15,7 +15,7 @@ RUN mkdir -p public && npm run build
 FROM base AS runtime-node
 # Debian's mirror can fail mid-sync; its archive keeps every day but is slow, so the archive is the fallback.
 RUN upgrade() { apt-get update --error-on=any && apt-get upgrade --no-install-recommends -y; } \
-    && { upgrade || { sed -i "s|//deb.debian.org/\([a-z-]*\)|//snapshot.debian.org/archive/\1/$(date -u +%Y%m%d)T000000Z|" /etc/apt/sources.list.d/debian.sources && upgrade; }; } \
+    && { upgrade || { sed -i "s|//deb.debian.org/\([a-z-]*\)|//snapshot.debian.org/archive/\1/$(date -u +%Y%m%dT%H%M%SZ)|" /etc/apt/sources.list.d/debian.sources && upgrade; }; } \
     && mkdir -p /runtime/usr/local/bin /runtime/usr/lib/x86_64-linux-gnu /runtime/var/lib/dpkg/status.d /runtime/usr/share/doc/libatomic1 \
     && cp /usr/local/bin/node /runtime/usr/local/bin/ \
     && cp /usr/local/LICENSE /runtime/usr/local/ \
