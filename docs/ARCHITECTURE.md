@@ -4,10 +4,11 @@ The system-wide rules a change must keep; each area's own rules are under [flows
 
 ## What the system does
 
-Companies register solar plants and a platform administrator approves them, with no Solcast account needed.
-Background jobs buy weather data, issue each plant's daily energy forecast and compare it with production.
-Customers read saved results in the Next.js app under `web/`; operators use the Django console. Customers
-see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is a reference they never see.
+Companies register solar plants and a platform administrator approves them, without a Solcast account.
+Jobs buy weather data, forecast each plant's output by the hour or quarter-hour, compare it with
+metered production, detect outages and mail a daily forecast. Customers read saved results in the Next.js app
+under `web/`; operators use the Django console. Customers see only the method of
+[FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is a reference they never see.
 
 ## Processes and modules
 
@@ -25,21 +26,21 @@ see only the method of [FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is
 
 - Access comes from an active membership of the workspace the URL names; workspace ownership is never a
   writable request field. The database allows one administrator per workspace and no platform account member.
+  Staff use workspace routes only in a [support visit](flows/support-visit.md).
 - Access is checked three times: the route table in `src/pyracast/api/permissions.py` refuses an unlisted
   route or method, querysets scope reads to the URL's workspace, and each operation checks the role again.
 - A writer locks the workspace row and rereads the membership under it, so a removal or administrator change
   cannot interleave; reads take no workspace lock.
-- Lock order, against deadlocks: account row, then workspace, location, plant and the row under change
-  (`tests/test_lock_order.py`). Weather purchases lock feed, point spend and repair allowance (1.5) or
-  morning opportunities (1.75, ascending ID, separately from both), then the weather service, settings,
-  archive floors and accounting rows (2), then the item, attempt and grid series (3). No lock spans a
-  provider request. Span changes lock the feed and point spend first. Floor changes lock affected points
-  in coordinate order. Claims update service cursors last, lane before workspace. Staff use workspace
-  routes only in a [support visit](flows/support-visit.md).
-
-- Private matching and activation then lock both `DirectoryHead` rows `FOR SHARE` in scope order
-  (realtime first). Publication locks `MarketAccount`, one head `FOR UPDATE`, then `DirectoryRefresh`.
-  Claim and refusal skip the head. These transactions take no private locks.
+- Lock order (`tests/test_lock_order.py`): account row, then workspace, location, plant and the row under
+  change.
+- A weather purchase locks feed, point spend and repair allowance, then weather service, settings, archive
+  floors and accounting rows, then item, attempt and grid series. A morning purchase locks its opportunities
+  by ascending ID in place of the first group, never in one transaction with that group or a workspace,
+  location, plant or slot-job lock. Floor changes lock affected points in coordinate order. Claims update
+  service cursors last, lane before workspace.
+- Meter matching, after the account-to-plant rows, share-locks both `DirectoryHead` rows, realtime first.
+  Publication locks `MarketAccount`, one head, then `DirectoryRefresh`, without private locks; claim and
+  refusal skip the head.
 
 ## Authentication and sessions
 

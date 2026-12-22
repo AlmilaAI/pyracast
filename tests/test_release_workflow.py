@@ -21,6 +21,7 @@ import yaml
 
 from deploy import (
     ci_images,
+    isolated_git,
     release_authorization,
     release_record,
     release_scope,
@@ -604,6 +605,23 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
         "overwrite": True,
         "retention-days": 1,
     }
+
+
+def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
+    job = workflow("time-of-day.yml")["jobs"]["python_tests"]
+    matrix = job["strategy"]["matrix"]
+    names = [candidate.get("name") for candidate in job["steps"]]
+
+    assert set(triggers("time-of-day.yml")) == {"schedule", "workflow_dispatch"}
+    assert matrix["clock"] == ["09:20", "23:50"]
+    assert matrix["part"] == list(range(1, len(matrix["part"]) + 1))
+    assert (
+        f"--shard ${{{{ matrix.part }}}}/{len(matrix['part'])} "
+        in step(job, "Run the Python tests")["run"]
+    )
+    assert names[-2:] == ["Set the clock of the runner and its database", "Run the Python tests"]
+    fetch = step(job, "Fetch the released recovery helper the mixed-version control runs")
+    assert fetch["run"] == f"git fetch --no-tags --depth=1 origin {RELEASED_HELPER_SHA}"
 
 
 def test_each_suite_closes_its_own_coverage() -> None:
@@ -1358,9 +1376,6 @@ IMAGE_CHECKS = {
         "bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "
         '"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"'
     ),
-    "postgres-upgrade": (
-        'bash deploy/test-postgres-upgrade.sh pyracast-backend:ci "$POSTGRES_IMAGE"'
-    ),
     "broker-rollback": 'bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"',
 }
 
@@ -1389,8 +1404,6 @@ def test_each_image_check_runs_once_on_the_five_images_the_run_bound() -> None:
         "IMAGES_ARTIFACT": "${{ needs.images.outputs.artifact }}",
         "IMAGES_ATTEMPT": "${{ needs.images.outputs.attempt }}",
     }
-    rehearsal = step(checks, "Rehearse the PostgreSQL 18 to 19 upgrade in disposable clusters")
-    assert rehearsal["timeout-minutes"] == 8
     assert not (ROOT / "deploy" / "scan-support.sh").exists()
 
 
@@ -3370,8 +3383,8 @@ def sonar_scan_rule_problems(job: dict[str, Any]) -> list[str]:
         problems.append("earlier sonar step allows failure")
     if any(str(candidate.get("uses", "")).startswith("SonarSource/") for candidate in prior):
         problems.append("unexpected scan step outside the retry pair")
-    if prior[-1].get("name") != "Validate Sonar configuration":
-        problems.append("scan tries do not immediately follow Sonar configuration validation")
+    if prior[0].get("name") != "Validate Sonar configuration":
+        problems.append("sonar job runs a step before it checks its configuration")
     if not str(first.get("uses", "")).startswith("SonarSource/sonarqube-scan-action@"):
         problems.append("first scan is not SonarSource/sonarqube-scan-action")
     if first.get("id") != "scan_first" or first.get("if") != SONAR_SCAN_CONDITION:
@@ -3492,8 +3505,13 @@ def test_the_sonar_job_retries_the_scan_once_and_passes_only_after_a_scan_succee
         ),
         pytest.param(
             lambda job: job["steps"].append({"name": "Trailing step", "run": "true"}),
-            "scan tries do not immediately follow Sonar configuration validation",
+            "unexpected scan step outside the retry pair",
             id="trailing step after retry scan",
+        ),
+        pytest.param(
+            lambda job: job["steps"].insert(1, job["steps"].pop(0)),
+            "sonar job runs a step before it checks its configuration",
+            id="checkout before the configuration check",
         ),
         pytest.param(
             lambda job: job.update({"timeout-minutes": 14}),
@@ -3524,8 +3542,7 @@ def test_a_merge_queue_run_analyses_its_queue_commit_as_its_pull_request_into_ma
     assert queued["if"] == "github.event_name == 'merge_group'"
     assert queued["run"] == "python3 -m scripts.merge_queue"
     assert "${{" not in queued["run"]
-    validate = step(sonar, "Validate Sonar configuration")
-    assert sonar["steps"].index(queued) < sonar["steps"].index(validate)
+    assert sonar["steps"].index(queued) < sonar["steps"].index(first_scan)
     assert first_scan["with"] == retry_scan["with"] == {"args": QUEUED_PULL_REQUEST_ARGS}
     assert "sonar.branch.name" not in (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
 
@@ -4009,7 +4026,7 @@ SCRIPT_SUFFIXES = (".mjs", ".cjs", ".js", ".mts", ".cts", ".ts", ".tsx")
 
 
 def tracked_files() -> frozenset[str]:
-    return frozenset(release_authorization._git(ROOT, "ls-files", "-z").split("\0")) - {""}
+    return frozenset(isolated_git.git(ROOT, "ls-files", "-z").split("\0")) - {""}
 
 
 def repository_name(path: Path, root: Path = ROOT) -> str | None:

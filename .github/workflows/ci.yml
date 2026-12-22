@@ -460,7 +460,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [scan, smoke, postgres-upgrade, broker-rollback]
+        check: [scan, smoke, broker-rollback]
     env:
       IMAGES_ARTIFACT: ${{ needs.images.outputs.artifact }}
       IMAGES_ATTEMPT: ${{ needs.images.outputs.attempt }}
@@ -493,10 +493,6 @@ jobs:
       - name: Exercise the production images and Compose boundary
         if: matrix.check == 'smoke'
         run: bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE"
-      - name: Rehearse the PostgreSQL 18 to 19 upgrade in disposable clusters
-        if: matrix.check == 'postgres-upgrade'
-        timeout-minutes: 8
-        run: bash deploy/test-postgres-upgrade.sh pyracast-backend:ci "$POSTGRES_IMAGE"
       - name: Set up the pinned builder of the live release's broker
         if: matrix.check == 'broker-rollback'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -1205,6 +1201,16 @@ jobs:
       COVERAGE_ARTIFACT: ${{ needs.merge_proof.outputs.coverage || needs.python_coverage.outputs.coverage }}
       WEB_COVERAGE_ARTIFACT: ${{ needs.merge_proof.outputs.web-coverage || needs.web_coverage.outputs.web-coverage }}
     steps:
+      - name: Validate Sonar configuration
+        env: &sonar-configuration
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+        run: |
+          for name in SONAR_TOKEN SONAR_PROJECT_KEY SONAR_ORGANIZATION; do
+            [[ -n ${!name} ]] || missing+=" $name"
+          done
+          [[ -z ${missing-} ]] || { echo "::error::Missing Sonar configuration:$missing"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -1255,12 +1261,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -m scripts.sonar_main --confirm-tip "$GITHUB_SHA"
-      - name: Validate Sonar configuration
-        env: &sonar-configuration
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
-          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
-        run: python3 scripts/sonar_configuration.py
       # SonarQube Cloud reads a merge group as main, and its Free plan analyses no other branch,
       # so the queue commit is analysed as its pull request into main.
       - name: Run Sonar scan

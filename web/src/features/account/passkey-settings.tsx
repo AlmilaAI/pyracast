@@ -3,7 +3,7 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, displayMessage, UnconfirmedError } from "@/lib/api/errors";
-import { authRequest, type AuthResult } from "@/lib/auth-api";
+import { authRequest } from "@/lib/auth-api";
 import {
     cancelledPasskey,
     createPasskey,
@@ -16,8 +16,7 @@ import { ActionForm, AsyncButton, Field } from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import { useOneAction } from "./one-action";
 import { RecoveryCodes } from "./recovery-codes";
-import { refreshExpiredSession } from "./security-reauthentication";
-import { StepUpPrompt, stepUpMode, useStepUp } from "./step-up";
+import { StepUpPrompt, useStepUp } from "./step-up";
 import { ConfirmStep } from "./two-factor/confirm-step";
 
 type Passkey = { id: number; name: string };
@@ -114,17 +113,6 @@ function CustomerPasskeys({
         if (recovery && !stepUp.pending) codesHeading.current?.focus();
     }, [recovery, stepUp.pending]);
 
-    async function confirmed(
-        result: AuthResult<unknown>,
-        resume: () => Promise<void>,
-    ) {
-        if (result.status !== 401) return true;
-        const mode = stepUpMode(result);
-        if (!mode) await refreshExpiredSession(security("sessionExpired"));
-        else stepUp.ask(mode, resume);
-        return false;
-    }
-
     async function update(operation: () => Promise<void>) {
         await run(async () => {
             setError(undefined);
@@ -150,7 +138,7 @@ function CustomerPasskeys({
             const signal = signalForPasskey();
             const options = await passkeyCreationOptions();
             if (signal.aborted) return;
-            if (!(await confirmed(options, () => add(name)))) return;
+            if (!(await stepUp.confirmed(options, () => add(name)))) return;
             const credential = await createPasskey(
                 options.data?.creation_options?.publicKey,
                 signal,
@@ -160,7 +148,7 @@ function CustomerPasskeys({
                 "POST",
                 { credential, name },
             );
-            if (!(await confirmed(result, () => add(name)))) return;
+            if (!(await stepUp.confirmed(result, () => add(name)))) return;
             const values = result.meta?.recovery_codes;
             if (values?.length) setRecovery({ kind: "codes", values });
             setNotice(t("added"));
@@ -183,7 +171,7 @@ function CustomerPasskeys({
             const result = await authRequest(passkeyPath, "DELETE", {
                 authenticators: [id],
             });
-            if (!(await confirmed(result, () => remove(id)))) return;
+            if (!(await stepUp.confirmed(result, () => remove(id)))) return;
             setInventory((current) =>
                 current.kind === "ready"
                     ? {
@@ -206,7 +194,7 @@ function CustomerPasskeys({
                 "POST",
                 {},
             );
-            if (!(await confirmed(result, replaceCodes))) return;
+            if (!(await stepUp.confirmed(result, replaceCodes))) return;
             const values = result.data?.unused_codes;
             if (!values?.length) throw new ApiError(t("loadFailed"));
             setInventory((current) =>
@@ -277,19 +265,6 @@ function CustomerPasskeys({
                                 () => setNotice(security("codesCopied")),
                                 () => setError(security("copyFailed")),
                             );
-                    }}
-                    onDownload={() => {
-                        const file = new Blob([`${codes.join("\n")}\n`], {
-                            type: "text/plain;charset=utf-8",
-                        });
-                        const url = URL.createObjectURL(file);
-                        const link = document.createElement("a");
-                        link.href = url;
-                        link.download = "pyracast-recovery-codes.txt";
-                        document.body.append(link);
-                        link.click();
-                        link.remove();
-                        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                     }}
                     onAcknowledge={() => {
                         setRecovery(undefined);

@@ -204,7 +204,8 @@
             "waiting_for_weather_data": "Waiting for weather data at the plant's location.",
             "downloading_weather_history": "Downloading weather history for the plant's location.",
             "gathering_history": "Gathering history before the first forecast.",
-            "gathering_history_progress": "Gathering history for the first forecast: {days, number} of {requiredDays, plural, one {# day} other {# days}}."
+            "gathering_history_progress": "Gathering history for the first forecast: {days, number} of {requiredDays, plural, one {# day} other {# days}}.",
+            "production_above_power": "The production records do not match the declared power. Check the plant's power."
         },
         "exportLimitSetByPyracast": "Set by Pyracast. If it should change, write to Pyracast: {contact}",
         "exportLimitUnknownHint": "Not known — leave empty or enter a value above 0.",

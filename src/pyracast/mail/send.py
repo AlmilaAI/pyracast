@@ -1,12 +1,18 @@
 from collections.abc import Callable
 from contextlib import suppress
+from email.utils import make_msgid, parseaddr
 
+from django.conf import settings
 from django.core import mail
 from django.core.exceptions import ImproperlyConfigured
 from django.core.mail import EmailMessage
 from django.core.mail.backends.base import BaseEmailBackend
 
 from pyracast.mail.errors import MailFailure, NotSentError, SendCancelledError
+
+
+def sending_domain() -> str:
+    return parseaddr(settings.DEFAULT_FROM_EMAIL)[1].rpartition("@")[2]
 
 
 def configured_mailer() -> BaseEmailBackend:
@@ -47,6 +53,7 @@ def send(message: EmailMessage, *, before_send: Callable[[], bool] | None = None
                 ) from None
             if not permitted:
                 raise SendCancelledError
+        message.extra_headers.setdefault("Message-ID", make_msgid(domain=sending_domain()))
         if backend.send_messages([message]) != 1:
             raise NotSentError("The mail backend did not send the message.")
     finally:

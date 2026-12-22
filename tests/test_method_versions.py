@@ -28,7 +28,14 @@ from pyracast.plants.models import (
     PublishedSeries,
     ThermalClass,
 )
-from tests.support.method_issues import HISTORY_FROM, SLOT, capacity_of, enroll, neutral_plant
+from tests.support.method_issues import (
+    HISTORY_FROM,
+    SLOT,
+    accept_any_record,
+    capacity_of,
+    enroll,
+    neutral_plant,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -92,6 +99,7 @@ def test_choose_version_writes_one_row_per_slot_and_db_forbids_two_versions(
         measurement_basis="net_export",
     )
     prepared_tracker = prepare(tracker_site, SLOT, {})
+    accept_any_record(monkeypatch)
     tracker_computed = issue.compute_rows(
         tracker_site, configuration, prepared_tracker, lambda: 0.01
     )
@@ -262,6 +270,7 @@ def test_open_blend_v4_selection_and_legacy_v2_v3_preservation(
         measurement_basis="net_export",
     )
     prepared_tracker = prepare(tracker_site, SLOT, {})
+    accept_any_record(monkeypatch)
     tracker_computed = issue.compute_rows(
         tracker_site, configuration, prepared_tracker, lambda: 0.01
     )

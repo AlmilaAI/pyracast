@@ -1,7 +1,9 @@
 import threading
 from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from django.conf import LazySettings
@@ -452,6 +454,92 @@ def test_discovery_resumes_across_a_year_without_crossing_the_page_limit(
     assert not rows.exclude(due_since=later).exists()
 
 
+def test_a_year_of_forecasts_resumes_after_an_interruption_and_settles(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    changed = replay_plant(monkeypatch, settings, label="returned")
+    unchanged = replay_plant(monkeypatch, settings, label="unchanged")
+    changed.register()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), changed.system.region.timezone)
+    loss = changed.outage(
+        start, None, recorded_at=LIVE_SLOT - HOUR, effect="reduced_capacity", panels_mw=60
+    )
+    changed.morning()
+    unchanged.morning()
+    template = changed.issue_on(FIRST)
+    MethodIssue.objects.bulk_create(
+        [
+            MethodIssue(
+                plant=changed.plant,
+                configuration=template.configuration,
+                capacity=template.capacity,
+                facts=template.facts,
+                version=template.version,
+                slot_at=LIVE_SLOT - timedelta(days=offset + 1),
+                reference_at=LIVE_SLOT - timedelta(days=offset + 1),
+                target_date=LIVE_SLOT.date() - timedelta(days=offset),
+                cutoff_at=LIVE_SLOT - timedelta(days=offset + 1) + timedelta(hours=6),
+                issued_at=LIVE_SLOT - timedelta(days=offset + 1),
+                mode="paid",
+                origin=template.origin,
+                status=template.status,
+                inputs={
+                    **template.inputs,
+                    "target_days": [(LIVE_SLOT.date() - timedelta(days=offset)).isoformat()],
+                    "incident_revision_ids": [],
+                },
+                diagnostics=template.diagnostics,
+                payloads=template.payloads,
+                outage_scenarios=template.outage_scenarios,
+                steps=template.steps,
+                stages=template.stages,
+            )
+            for offset in range(1, 366)
+        ]
+    )
+    now = LIVE_SLOT + 2 * HOUR
+    changed.cancel(loss, now)
+    Plant.objects.update(forecast_updates_dirty_since=now, forecast_update_progress=None)
+    assert not ForecastUpdateState.objects.exists()
+
+    with without_reconcile_time_budget():
+        for _ in range(6):
+            assert reconcile_forecast_updates(now)
+    unchanged.plant.refresh_from_db()
+    changed.plant.refresh_from_db()
+    assert unchanged.plant.forecast_updates_dirty_since is None
+    assert not ForecastUpdateState.objects.filter(plant=unchanged.plant).exists()
+    assert changed.plant.forecast_updates_dirty_since == now
+    assert changed.plant.forecast_update_progress is not None
+    mid_progress = dict(changed.plant.forecast_update_progress)
+
+    # Interruption half-way through the year: dropped connection and spent budget keep progress.
+    connection.close()
+    clock = iter((0.0, 2.0))
+    with patch.object(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: next(clock))):
+        assert not reconcile_forecast_updates(now)
+    changed.plant.refresh_from_db()
+    assert changed.plant.forecast_updates_dirty_since == now
+    assert changed.plant.forecast_update_progress == mid_progress
+
+    with without_reconcile_time_budget():
+        for _ in range(10):
+            if not reconcile_forecast_updates(now):
+                break
+    assert not Plant.objects.filter(forecast_updates_dirty_since__isnull=False).exists()
+    changed.plant.refresh_from_db()
+    assert changed.plant.forecast_update_progress is None
+    assert not ForecastUpdateState.objects.filter(plant=unchanged.plant).exists()
+    states = list(ForecastUpdateState.objects.order_by("priority_band", "-focus_date"))
+    assert states
+    assert states[0].priority_band == 0
+    for state in states:
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    assert MethodIssueVersion.objects.filter(issue=changed.issue_on(FIRST)).count() == 1
+    assert not MethodIssueVersion.objects.filter(plant=unchanged.plant).exists()
+    assert not ForecastUpdateState.objects.exists()
+
+
 @pytest.mark.parametrize("same_plant", [False, True])
 @pytest.mark.parametrize("refuse", [False, True])
 def test_final_assessment_allows_morning_publication_before_settlement(
@@ -557,9 +645,6 @@ def test_final_assessment_allows_morning_publication_before_settlement(
 def test_stalled_assessment_yields_to_later_phases_and_next_morning(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    from types import SimpleNamespace
-    from unittest.mock import patch
-
     from dramatiq.brokers.stub import StubBroker
 
     from pyracast.forecasts.models import DispatcherStatus
@@ -649,9 +734,6 @@ def test_contended_tenant_yields_its_turn_and_resumes_after_restart(
 def test_selection_spends_the_same_budget_as_the_locked_page(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    from types import SimpleNamespace
-    from unittest.mock import patch
-
     from pyracast.accounts.models import ServiceCursor
 
     rp = _seed_plant(monkeypatch, settings)
@@ -673,8 +755,6 @@ def test_selection_spends_the_same_budget_as_the_locked_page(
 def test_suspension_after_selection_does_not_clear_or_dispatch_work(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    from unittest.mock import patch
-
     from pyracast.plants.approval import ReviewSnapshot, mark_location_error
 
     rp = _seed_plant(monkeypatch, settings)
@@ -703,9 +783,6 @@ def test_suspension_after_selection_does_not_clear_or_dispatch_work(
 def test_expired_budget_rolls_back_the_page_and_releases_its_statement_limits(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    from types import SimpleNamespace
-    from unittest.mock import patch
-
     from django.db import transaction
 
     rp = _seed_plant(monkeypatch, settings)

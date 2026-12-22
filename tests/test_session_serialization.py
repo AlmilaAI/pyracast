@@ -22,7 +22,8 @@ from django.test import Client, RequestFactory, override_settings
 
 from pyracast.accounts import session_lock
 from pyracast.accounts.mfa import MFAAdapter
-from pyracast.accounts.session_lock import SessionRequestSerialization, serialize_session
+from pyracast.accounts.middleware import SessionRequestSerialization
+from pyracast.accounts.session_lock import serialize_session
 from pyracast.api.session import SessionView
 from tests.support.admin_mfa_bootstrap import enrollment_secret, run
 from tests.support.auth_lifecycle import AUTH, PASSWORD, mailed_code, member, submit, totp_code

@@ -1,6 +1,6 @@
 import json
 from dataclasses import asdict, dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
 from hashlib import sha256
 
@@ -8,14 +8,12 @@ from pyracast.epias import (
     EpiasCall,
     EpiasError,
     OfficialKgupDay,
-    kgup_day_bounds,
     kgup_items,
 )
 from pyracast.metering.models import OfficialEdition, OfficialScheduleMapping
+from pyracast.metering.official_evidence import check_unit_day
 from pyracast.metering.plausibility import refuse_implausible_energy
 from pyracast.plants.models import PlantConfiguration
-
-HOUR = timedelta(hours=1)
 
 
 @dataclass(frozen=True, order=True)
@@ -55,39 +53,6 @@ class CoherentPlan:
 type PlanPublication = UnpublishedPlan | WithheldPlan | CoherentPlan
 
 
-def _check_day(unit: OfficialScheduleUnitInput, day: OfficialKgupDay, target: date) -> None:
-    if (day.organization_id, day.uevcb_id, day.target_date) != (
-        unit.organization_id,
-        unit.uevcb_id,
-        target,
-    ):
-        raise EpiasError("epias_schedule_identity_mismatch")
-    if (
-        day.retrieved_at.utcoffset() is None
-        or day.page_count != len(day.page_digests)
-        or any(len(digest) != 64 for digest in day.page_digests)
-    ):
-        raise EpiasError("invalid_epias_pagination", call=EpiasCall.PLAN, received=True)
-    if not day.hours:
-        if day.page_count > 1:
-            raise EpiasError("epias_official_schedule_partial")
-        return
-    if day.page_count < 1:
-        raise EpiasError("invalid_epias_pagination", call=EpiasCall.PLAN, received=True)
-    start, stop = (bound.astimezone(UTC) for bound in kgup_day_bounds(target))
-    stamps = tuple(start + index * HOUR for index in range((stop - start) // HOUR))
-    if tuple(hour.interval_start for hour in day.hours) != stamps:
-        raise EpiasError("epias_official_schedule_partial")
-    for hour in day.hours:
-        value = hour.planned_mwh
-        if (
-            not value.is_finite()
-            or not 0 <= value < Decimal("1e9")
-            or value != value.quantize(Decimal("0.000001"))
-        ):
-            raise EpiasError("invalid_epias_energy", call=EpiasCall.PLAN, received=True)
-
-
 def _edition(read: ScheduleRead) -> str | None:
     days = read.days
     if len(days) == 1 and days[0].page_count == 1:
@@ -114,8 +79,8 @@ def validated_plan_publication(
         raise EpiasError("invalid_epias_schedule_mapping", retryable=False)
     if len(days) != len(units):
         raise EpiasError("epias_official_schedule_partial")
-    for index in range(len(days)):
-        _check_day(units[index], days[index], read.target_date)
+    for unit, day in zip(units, days, strict=True):
+        check_unit_day(day, unit.organization_id, unit.uevcb_id, read.target_date)
     if not any(day.hours for day in days):
         return UnpublishedPlan()
     if any(not day.hours for day in days):

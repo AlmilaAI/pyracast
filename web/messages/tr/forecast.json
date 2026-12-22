@@ -96,6 +96,7 @@
         "difference": "Fark",
         "outage": "Kesinti",
         "provisional_production": "Geçici üretim",
+        "provisional_forecast": "Geçici tahmin",
         "after_1530": "15:30 sonrası",
         "forecast_time_value": "Tahmin saati: {reference}",
         "daily_page": "{total, number} günün {first, number}–{last, number} arası",

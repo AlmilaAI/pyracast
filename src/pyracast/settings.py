@@ -78,7 +78,7 @@ MIDDLEWARE = [
     "pyracast.api.middleware.PrivateAPIResponses",
     # Outside the session lock, so a sign-up's session is free while its answer waits.
     "pyracast.accounts.signup.SignupMinimumAnswerTime",
-    "pyracast.accounts.session_lock.SessionRequestSerialization",
+    "pyracast.accounts.middleware.SessionRequestSerialization",
     "pyracast.accounts.session_cookie.SessionCookie",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "pyracast.accounts.session_tag.SessionTagCheck",

@@ -38,7 +38,7 @@ Each part of the stack that a person pins, where the pin lives, and the outside 
 ## PostgreSQL
 
 - Every environment runs the production minor. Moving within a major needs no dump and restore; a new major
-  needs the data migrated ([DEPLOYMENT.md](DEPLOYMENT.md#major-upgrade-recovery),
+  needs the data migrated ([DEPLOYMENT.md](DEPLOYMENT.md#operations-and-recovery),
   [local-dev-stack.md](flows/local-dev-stack.md)).
   [PostgreSQL](https://www.postgresql.org/support/versioning/)
 

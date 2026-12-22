@@ -278,6 +278,7 @@ class EpiasConnection(models.Model):
             self.reconnect_required = False
             self.disconnected_by = None
             self.save(update_fields=("reconnect_required", "disconnected_by"))
+            self.record_event(PlantEventAction.EPIAS_DISCONNECTED, by, cause)
 
     class Meta:
         constraints = (

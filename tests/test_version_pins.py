@@ -1,6 +1,7 @@
 import os
 import re
 import shlex
+import subprocess
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -17,11 +18,6 @@ ROOT = WORKFLOWS.parents[1]
 VERSION = r"(\d+\.\d+\.\d+)"
 IMAGE = re.compile(r"([a-z0-9][a-z0-9./_-]*):([A-Za-z0-9][A-Za-z0-9._-]*)@sha256:([0-9a-f]{64})")
 ACTION = re.compile(r"uses:\s*([\w.-]+/[\w./-]+)@(\S+)(?:[ \t]*#[ \t]*(\S+))?")
-POSTGRES_UPGRADE_REHEARSAL = "deploy/test-postgres-upgrade.sh"
-PREVIOUS_POSTGRES_IMAGE = re.compile(
-    r"^previous=postgres:(\d+\.\d+)-alpine\d+\.\d+@sha256:[0-9a-f]{64}$",
-    re.MULTILINE,
-)
 IMAGE_SOURCES = (
     "Dockerfile",
     "web/Dockerfile",
@@ -46,7 +42,6 @@ IMAGES: dict[str, tuple[str, tuple[str, ...]]] = {
     "Go": ("golang", ("deploy/gateway/Dockerfile",)),
     "Node.js": ("node", ("web/Dockerfile",)),
     "PostgreSQL in production and CI": ("postgres", ("deploy/postgres/Dockerfile",)),
-    "PostgreSQL upgrade source": ("postgres", (POSTGRES_UPGRADE_REHEARSAL,)),
     "Python": ("python", ("Dockerfile",)),
     "RabbitMQ": ("rabbitmq", ("deploy/rabbitmq/Dockerfile",)),
     "RabbitMQ of the live release's broker": (
@@ -124,7 +119,6 @@ PINS: dict[str, list[Text | ActionInput]] = {
                 Text(f"scripts/{lock.name}", rf'^requires-python = "=={VERSION}"$'),
             )
         ),
-        Text(POSTGRES_UPGRADE_REHEARSAL, rf"(?:--python|uv python find) {VERSION}"),
         Text("README.md", rf"CPython \*\*{VERSION}\*\*"),
         Text("README.md", rf"--python {VERSION}"),
         Text("AGENTS.md", rf"CPython {VERSION}"),
@@ -295,7 +289,7 @@ def test_development_postgresql_keeps_the_data_location_of_the_production_major(
     assert f'"/var/lib/postgresql/{major}/docker"' in start_postgres
 
 
-SHELL_SEPARATORS = frozenset({"&&", "||", ";", "|"})
+SHELL_SEPARATORS = frozenset({"&&", "||", ";", "|", "{", "}"})
 
 
 def apk_commands(dockerfile: str) -> list[list[str]]:
@@ -335,6 +329,7 @@ def uncached_pinned_install(command: list[str]) -> bool:
         ("RUN true && apk add b", [["apk", "add", "b"]]),
         ("RUN --mount=type=cache,target=/var/cache/apk apk add b", [["apk", "add", "b"]]),
         ("RUN apk add b; apk add c | tee log || true", [["apk", "add", "b"], ["apk", "add", "c"]]),
+        ("RUN add() { apk add b; } && { add || add; }", [["apk", "add", "b"]]),
         ("RUN echo apk", []),
         ("# RUN apk add b", []),
     ],
@@ -397,6 +392,110 @@ def test_the_broker_image_reads_the_security_host_then_a_dated_snapshot() -> Non
     assert "archive.ubuntu.com" not in dockerfile
     assert "http://" not in dockerfile
     assert index_updates == ["apt update --error-on=any"]
+
+
+DEBIAN_SOURCES = """\
+URIs: http://deb.debian.org/debian
+Suites: trixie trixie-updates
+
+URIs: http://deb.debian.org/debian-security
+Suites: trixie-security
+"""
+DEBIAN_PACKAGES = re.compile(r"(?ms)^RUN ((?:install|upgrade)\(\) .*?) \\\n    && (?:rm|mkdir) ")
+APT_REACHING_ONLY = """\
+#!/bin/sh
+echo "$1" >> "$APT_CALLS"
+grep -q '^URIs: http://{reachable}/' "$APT_SOURCES" || exit 100
+"""
+
+
+@pytest.mark.parametrize(
+    ("reachable", "sources", "tries"),
+    [
+        ("deb.debian.org", ["/debian", "/debian-security"], 1),
+        ("snapshot.debian.org", ["/archive/debian/NOW", "/archive/debian-security/NOW"], 2),
+    ],
+    ids=["mirror", "archive"],
+)
+def test_debian_packages_come_from_the_archive_only_when_the_mirror_fails(
+    tmp_path: Path, reachable: str, sources: list[str], tries: int
+) -> None:
+    instructions = [
+        instruction
+        for dockerfile in ("Dockerfile", "web/Dockerfile")
+        for instruction in DEBIAN_PACKAGES.findall((ROOT / dockerfile).read_text(encoding="utf-8"))
+    ]
+    apt = tmp_path / "apt-get"
+    apt.write_text(APT_REACHING_ONLY.format(reachable=reachable), encoding="utf-8")
+    apt.chmod(0o755)
+    listed = tmp_path / "debian.sources"
+    calls = tmp_path / "calls"
+
+    assert len(instructions) == 3
+    for instruction in instructions:
+        listed.write_text(DEBIAN_SOURCES, encoding="utf-8")
+        calls.write_text("", encoding="utf-8")
+        subprocess.run(  # noqa: S603 -- a tracked image instruction with a stand-in apt-get.
+            ["/bin/sh", "-c", instruction.replace("/etc/apt/sources.list.d", str(tmp_path))],
+            env={
+                "PATH": f"{tmp_path}:/usr/bin:/bin",
+                "APT_CALLS": str(calls),
+                "APT_SOURCES": str(listed),
+            },
+            check=True,
+            timeout=10,
+        )
+
+        paths = re.findall(
+            rf"^URIs: http://{re.escape(reachable)}(/\S+)$", listed.read_text(), re.M
+        )
+        assert [re.sub(r"\d{8}T\d{6}Z", "NOW", path) for path in paths] == sources
+        assert calls.read_text().split().count("update") == tries
+
+
+@pytest.mark.parametrize(
+    ("reachable", "tries"),
+    [("dl-cdn.alpinelinux.org", 1), ("mirrors.edge.kernel.org", 2)],
+    ids=["own server", "mirror"],
+)
+def test_alpine_packages_come_from_the_mirror_only_when_the_own_server_fails(
+    tmp_path: Path, reachable: str, tries: int
+) -> None:
+    dockerfile = (ROOT / "deploy/postgres/Dockerfile").read_text(encoding="utf-8")
+    (instruction,) = re.findall(r"(?ms)^RUN (add\(\) .*?)\n(?=COPY )", dockerfile)
+    repositories = tmp_path / "repositories"
+    repositories.write_text(
+        "https://dl-cdn.alpinelinux.org/alpine/v3.24/main\n"
+        "https://dl-cdn.alpinelinux.org/alpine/v3.24/community\n",
+        encoding="utf-8",
+    )
+    calls = tmp_path / "calls"
+    apk = tmp_path / "apk"
+    apk.write_text(
+        f'#!/bin/sh\necho "$1" >> "{calls}"\ngrep -q "//{reachable}/" "{repositories}"\n',
+        encoding="utf-8",
+    )
+    apk.chmod(0o755)
+
+    subprocess.run(  # noqa: S603 -- a tracked image instruction with a stand-in apk.
+        ["/bin/sh", "-c", instruction.replace("/etc/apk/repositories", str(repositories))],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+        check=True,
+        timeout=10,
+    )
+
+    assert repositories.read_text(encoding="utf-8").splitlines() == [
+        f"https://{reachable}/alpine/v3.24/main",
+        f"https://{reachable}/alpine/v3.24/community",
+    ]
+    assert calls.read_text(encoding="utf-8").split() == ["add"] * tries
+
+
+def test_no_image_reads_debian_packages_without_the_fallback() -> None:
+    for dockerfile in ("Dockerfile", "web/Dockerfile", "deploy/gateway/Dockerfile"):
+        text = (ROOT / dockerfile).read_text(encoding="utf-8")
+        guarded = "".join(DEBIAN_PACKAGES.findall(text))
+        assert text.count("apt-get") == guarded.count("apt-get"), dockerfile
 
 
 def test_ci_clusters_run_the_production_postgresql_image() -> None:
@@ -571,20 +670,10 @@ def test_no_image_source_names_another_postgresql_minor() -> None:
         for path in ROOT.glob(pattern):
             relative = path.relative_to(ROOT).as_posix()
             source = path.read_text(encoding="utf-8")
-            if relative == POSTGRES_UPGRADE_REHEARSAL:
-                source = PREVIOUS_POSTGRES_IMAGE.sub("", source, count=1)
             different.update(
                 (relative, version) for version in postgresql_minors(source) - {production}
             )
     assert different == set()
-
-
-def test_postgresql_upgrade_source_pins_the_previous_major() -> None:
-    production = single("PostgreSQL in production and CI")
-    source = (ROOT / POSTGRES_UPGRADE_REHEARSAL).read_text(encoding="utf-8")
-    (previous,) = PREVIOUS_POSTGRES_IMAGE.findall(source)
-
-    assert int(previous.split(".")[0]) == int(production.split(".")[0]) - 1
 
 
 @pytest.mark.parametrize("document", DOCUMENTS)
