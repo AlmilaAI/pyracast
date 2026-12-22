@@ -8,7 +8,7 @@ from django.db.models import Exists, OuterRef
 
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.authorization import requires_admin_mfa
-from pyracast.accounts.processes import identifying, lock_account
+from pyracast.accounts.processes import NO_ACCOUNT, identifying, lock_account
 from pyracast.accounts.security import holds_operator_factor
 
 
@@ -32,6 +32,9 @@ def identify(email: str, choose: Callable[[list[User], list[User]], User | None]
     chosen = choose(*holders(email))
     if not identifying():
         return chosen
+    if chosen is None:
+        lock_account(NO_ACCOUNT)
+        holders(email)
     while chosen is not None:
         lock_account(chosen.pk)
         current = choose(*holders(email))
@@ -61,12 +64,13 @@ def recovery_identity(email: str) -> User | None:
     return identify(email, _recovery_choice)
 
 
-def password_sign_in_refusal(user: User) -> str | None:
+def password_sign_in_refusal(user: User, *, address_confirmed: bool) -> str | None:
     if not user.is_active:
         return "inactive"
-    if requires_admin_mfa(user) and not holds_operator_factor(user):
-        return "mfa_not_provisioned"
-    return None
+    if requires_admin_mfa(user):
+        # Bootstrap leaves an administrator's address unconfirmed; the first sign-in mails its code.
+        return None if holds_operator_factor(user) else "mfa_not_provisioned"
+    return None if address_confirmed else "address_unconfirmed"
 
 
 class AuthenticationBackend(AllauthAuthenticationBackend):
@@ -74,12 +78,16 @@ class AuthenticationBackend(AllauthAuthenticationBackend):
     # login_failed hit, while the base class would stash the user and answer "inactive".
     def _authenticate_by_email(self, email: str, password: str) -> User | None:
         user = login_identity(email)
+        # Read for every address and before the password is checked, so each refusal costs the same.
+        # `login_identity` prefers the account that confirmed the address.
+        address_confirmed = EmailAddress.objects.filter(email__iexact=email, verified=True).exists()
         if user is None:
             return None
         self._did_check_password = True
         if not user.check_password(password):
             return None
-        if (refusal := password_sign_in_refusal(user)) is not None:
+        refusal = password_sign_in_refusal(user, address_confirmed=address_confirmed)
+        if refusal is not None:
             record_security_event(
                 SecurityEvent.LOGIN_REFUSED,
                 request=context.request,
