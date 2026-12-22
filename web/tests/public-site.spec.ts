@@ -411,14 +411,14 @@ function obfuscated(html: string): string {
         '<a href="/cdn-cgi/l/email-protection" class="__cf_email__">[email&#160;protected]</a>';
     return html
         .split(
-            /(<!--email_off-->[\s\S]*?<!--\/email_off-->|<script\b[\s\S]*?<\/script>)/,
+            /(<!--email_off-->[\s\S]*?<!--\/email_off-->|<script\b[\s\S]*?<\/script\b[^>]*>)/i,
         )
         .map((part, index) =>
             index % 2
                 ? part
                 : part
                       .replace(
-                          /<a\b[^>]*href="mailto:[^"]*"[^>]*>[\s\S]*?<\/a>/g,
+                          /<a\b[^>]*href="mailto:[^"]*"[^>]*>[\s\S]*?<\/a>/gi,
                           hidden,
                       )
                       .replace(/[\w.+-]+@pyracast\.app/g, hidden),
