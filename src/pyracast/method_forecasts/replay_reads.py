@@ -153,7 +153,7 @@ def run_arm(version: str, prepared: Prepared, site: WeatherSite) -> ArmOutput:
     """The morning's output contract: version, ordered target days and every issued day whole."""
     try:
         output = checked_output(
-            replay_forecast(version, prepared, site), version, prepared.inputs.target_days
+            replay_forecast(version, prepared), version, prepared.inputs.target_days
         )
         rows = capacity_rows(site.capacity)
         return ArmOutput(None, {day.day: _day_output(day, site, rows) for day in output.days})

@@ -106,6 +106,7 @@ class ComparedDay:
     reason: DayReason | None
     forecast_slot_at: datetime | None
     provisional_production: ProvisionalProduction
+    provisional_record_days: int | None
     plan_state: PlanComparisonState
     compared_intervals: int
     forecast_error_total_mwh: Decimal | None
@@ -189,6 +190,7 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                 "reason": day.reason,
                 "forecast_slot_at": day.forecast_slot_at,
                 "provisional_production": day.provisional_production,
+                "provisional_record_days": day.provisional_record_days,
                 "plan_state": day.plan_state,
                 "compared_intervals": day.compared_intervals,
                 "forecast_error_total_mwh": rounded_mwh(
@@ -986,6 +988,7 @@ def _build_compared_day(
         reason=reason,
         forecast_slot_at=figure.forecast_slot_at if figure is not None else None,
         provisional_production=production.provisional_production,
+        provisional_record_days=figure.provisional_record_days if figure is not None else None,
         plan_state=plan_state,
         compared_intervals=compared_intervals,
         forecast_error_total_mwh=fc_total,

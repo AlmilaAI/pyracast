@@ -74,6 +74,7 @@ class ForecastDay:
     rule: SelectionRule | None = None
     forecast_basis: dict[str, object] | None = None
     assumed_state: dict[str, object] | None = None
+    provisional_record_days: int | None = None
     resolution_minutes: int | None = None
     updated_at: datetime | None = None
 
@@ -278,6 +279,7 @@ def _projected(
         issue=issue,
         assumed_state=assumed_state,
         forecast_basis=forecast_basis,
+        provisional_record_days=outlook["provisional_record_days"],
         rule=selection.rule if selection is not None else None,
         resolution_minutes=cast(int, result["resolution_minutes"]) if result is not None else None,
         updated_at=updated_at,

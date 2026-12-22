@@ -56,6 +56,8 @@ limits: `src/pyracast/settings.py`.
 - The callback only verifies and stores the login for the browser session that started it, after releasing
   that session's lock; the app completes sign-in or connection in a separate request. The session cookie
   stays `SameSite=Lax` so the top-level callback carries it.
+- A provider navigation that fails returns to the app with an error to show, never a JSON body, and leaves
+  the session as stored (`pyracast.api.error_pages.failure`).
 - Connecting needs a fresh confirmation before the redirect and again at completion. An identity can be
   removed only while a usable password with a verified address, or an identity of an enabled provider,
   remains.
