@@ -2,14 +2,17 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from itertools import groupby
 from math import isfinite
+from operator import attrgetter
+from statistics import fmean
 from typing import TYPE_CHECKING, TypedDict, TypeGuard
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, TextChoices
 from django.utils import timezone
 
-from pyracast.forecast_method import analog, blend, levels
+from pyracast.forecast_method import blend, levels
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import MarketCodeReadiness, batched_workspace_code_readiness
@@ -48,6 +51,10 @@ if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
 
 
+# A check covers its own day and the two after it.
+_CHECKED_AHEAD = timedelta(days=2)
+
+
 class ForecastWaitCode(TextChoices):
     MISSING_INVERTER_CAPACITY = "missing_inverter_capacity"
     EXPORT_LIMIT_NOT_KNOWN = "export_limit_not_known"
@@ -61,6 +68,7 @@ class ForecastWaitCode(TextChoices):
     WAITING_FOR_WEATHER_DATA = "waiting_for_weather_data"
     DOWNLOADING_WEATHER_HISTORY = "downloading_weather_history"
     GATHERING_HISTORY = "gathering_history"
+    PRODUCTION_ABOVE_POWER = "production_above_power"
 
 
 class ForecastReasonActor(TextChoices):
@@ -99,7 +107,6 @@ class ProgressBasis(TextChoices):
 class StoredHistoryProgress:
     basis: ProgressBasis
     member_meter_counts: tuple[tuple[int, int], ...]
-    daylight_hours: int | None
     as_of: date
 
 
@@ -110,8 +117,6 @@ class HistoryProgress:
     required_meter_days: int
     meter_hours: int
     required_meter_hours: int
-    daylight_hours: int | None
-    required_daylight_hours: int
     as_of: date
 
 
@@ -128,6 +133,7 @@ class ForecastReason:
     remedy: ProductionDataRemedy | None = None
     after_approval: bool | None = None
     progress: HistoryProgress | None = None
+    mean_level: float | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -147,6 +153,7 @@ class PlantReadinessInput:
     has_facts_in_cell: bool = False
     has_open_weather_history: bool = False
     stored_progress: StoredHistoryProgress | None = None
+    refused_level: float | None = None
 
     @property
     def has_live_forecast(self) -> bool:
@@ -185,8 +192,6 @@ def build_history_progress(stored: StoredHistoryProgress) -> HistoryProgress:
         levels.MIN_METER_DAYS,
         hours,
         levels.MIN_METER_HOURS,
-        stored.daylight_hours,
-        analog.MIN_HISTORY_HOURS,
         stored.as_of,
     )
 
@@ -337,6 +342,14 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
     reasons = list(_layout_reasons(state)) if refusal else []
     if state.region_status in (RegionStatus.SUSPENDED, RegionStatus.REJECTED):
         return tuple(sorted(reasons, key=_action_order))
+    if approved and refusal is None and state.refused_level is not None:
+        return (
+            ForecastReason(
+                ForecastWaitCode.PRODUCTION_ABOVE_POWER,
+                ForecastReasonActor.WORKSPACE_ADMIN,
+                mean_level=state.refused_level,
+            ),
+        )
     if approved and not _approved_waiting(
         refused=refusal is not None,
         computable=refusal is None,
@@ -417,28 +430,56 @@ def _stored_progress(issue: MethodIssue, zone: str) -> StoredHistoryProgress | N
         )
     ):
         return None
-    hours = block.get("daylight_hours" if measured else "covered_daylight_hours")
-    if issue.status == MethodIssueStatus.SHORT_ANALOG_HISTORY:
-        if type(hours) is not int or hours < 0:
-            return None
-    elif hours is not None:
-        return None
     return StoredHistoryProgress(
         ProgressBasis.MEASURED if measured else ProgressBasis.PRELIMINARY,
         tuple((d, h) for d, h in counts),
-        hours,
         local_day(issue.issued_at, zone),
     )
 
 
-def _latest_checks(now: datetime, ids: Sequence[int]) -> QuerySet[MethodIssue]:
-    return (
+def _level_above_power(issue: MethodIssue) -> float | None:
+    """The mean level that kept a computed day from being issued."""
+    if issue.status != MethodIssueStatus.FACTS_INCOMPLETE or not isinstance(
+        issue.diagnostics, dict
+    ):
+        return None
+    method = issue.diagnostics.get("method")
+    fitted = method.get("levels") if isinstance(method, dict) else None
+    if not isinstance(fitted, dict) or not fitted:
+        return None
+    return fmean(fitted.values())
+
+
+def _refused_level(
+    checks: Sequence[MethodIssue], today: date, target_date: date | None
+) -> float | None:
+    """That of the asked day; where it was not checked or none is asked, of the first day to come
+    that has one, whatever the days beside it show."""
+    asked = [check for check in checks if check.target_date == target_date] or [
+        check for check in checks if check.target_date >= today
+    ]
+    levels_above = (_level_above_power(check) for check in asked)
+    return next((level for level in levels_above if level is not None), None)
+
+
+def _latest_checks(now: datetime, ids: Sequence[int]) -> dict[int, list[MethodIssue]]:
+    """By plant, the newest check of each of its last days."""
+    last_day = (
         _live_paid(now)
-        .filter(plant_id__in=ids)
-        .order_by("plant_id", "-reference_at", "-slot_at", "-target_date")
-        .distinct("plant_id")
+        .filter(plant_id=OuterRef("plant_id"))
+        .order_by("-target_date")
+        .values("target_date")[:1]
+    )
+    checks = (
+        _live_paid(now)
+        .filter(plant_id__in=ids, target_date__gte=Subquery(last_day) - _CHECKED_AHEAD)
+        .order_by("plant_id", "target_date", "-reference_at", "-slot_at")
+        .distinct("plant_id", "target_date")
         .only(
             "plant_id",
+            "target_date",
+            "reference_at",
+            "slot_at",
             "status",
             "configuration_id",
             "capacity_id",
@@ -447,6 +488,7 @@ def _latest_checks(now: datetime, ids: Sequence[int]) -> QuerySet[MethodIssue]:
             "diagnostics",
         )
     )
+    return {pk: list(rows) for pk, rows in groupby(checks, key=attrgetter("plant_id"))}
 
 
 class _ReadinessFields(TypedDict):
@@ -495,7 +537,7 @@ def with_readiness(
 
 
 def plants_forecast_reasons(
-    plants: Sequence[Plant], *, now: datetime
+    plants: Sequence[Plant], *, now: datetime, target_date: date | None = None
 ) -> dict[int, tuple[ForecastReason, ...]]:
     if not plants:
         return {}
@@ -564,25 +606,25 @@ def plants_forecast_reasons(
             has_meter_evidence=meter.has_evidence,
             has_open_weather_history=meter.has_evidence and details[pk].downloading,
         )
-    warming = [
+    computed = [
         pk
         for pk, state in states.items()
-        if state.has_meter_evidence
-        and state.has_facts_in_cell
-        and not state.has_ever_issued
-        and not state.has_open_weather_history
+        if state.has_live_forecast or (state.has_meter_evidence and state.has_facts_in_cell)
     ]
-    for issue in _latest_checks(now, warming):
-        pk = issue.plant_id
-        info = details[pk]
-        if (issue.configuration_id, issue.capacity_id, issue.facts_id) == (
-            windows[pk].configuration_id,
-            info.capacity_pk,
-            info.facts_pk,
-        ):
-            states[pk] = replace(
-                states[pk], stored_progress=_stored_progress(issue, states[pk].timezone_name)
-            )
+    for pk, checks in _latest_checks(now, computed).items():
+        info, zone = details[pk], states[pk].timezone_name
+        matching = [
+            check
+            for check in checks
+            if (check.configuration_id, check.capacity_id, check.facts_id)
+            == (info.current_configuration_id, info.capacity_pk, info.facts_pk)
+        ]
+        newest = max(checks, key=attrgetter("reference_at", "slot_at", "target_date"))
+        states[pk] = replace(
+            states[pk],
+            stored_progress=_stored_progress(newest, zone) if newest in matching else None,
+            refused_level=_refused_level(matching, local_day(now, zone), target_date),
+        )
     result: dict[int, tuple[ForecastReason, ...]] = {pk: () for pk in details}
     for pk, state in states.items():
         result[pk] = forecast_reasons_for_state(state)
@@ -590,10 +632,10 @@ def plants_forecast_reasons(
 
 
 def plant_forecast_reasons(
-    plant: Plant, *, now: datetime | None = None
+    plant: Plant, *, now: datetime | None = None, target_date: date | None = None
 ) -> tuple[ForecastReason, ...]:
     now = now or timezone.now()
-    return plants_forecast_reasons([plant], now=now)[plant.pk]
+    return plants_forecast_reasons([plant], now=now, target_date=target_date)[plant.pk]
 
 
 def not_forecast_yet_plants(now: datetime) -> QuerySet[Plant]:
@@ -619,7 +661,9 @@ def not_forecast_yet_region_ids(now: datetime) -> QuerySet[Plant, int]:
     return not_forecast_yet_plants(now).values_list("region_id", flat=True)
 
 
-def forecast_wait_reasons(plant: Plant, now: datetime) -> tuple[ForecastReason, ...]:
+def forecast_wait_reasons(
+    plant: Plant, now: datetime, target_date: date
+) -> tuple[ForecastReason, ...]:
     if plant.region.status not in (RegionStatus.APPROVED, RegionStatus.PENDING):
         return ()
-    return plant_forecast_reasons(plant, now=now)
+    return plant_forecast_reasons(plant, now=now, target_date=target_date)

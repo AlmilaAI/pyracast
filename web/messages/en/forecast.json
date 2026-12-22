@@ -96,6 +96,7 @@
         "difference": "Difference",
         "outage": "Outage",
         "provisional_production": "Provisional production",
+        "provisional_forecast": "Provisional forecast",
         "after_1530": "After 15:30",
         "forecast_time_value": "Forecast time: {reference}",
         "daily_page": "Days {first, number}–{last, number} of {total, number}",
@@ -259,7 +260,8 @@
         "zero_power_ceiling": "This plant's allowed export limit is 0 for its current meter point, so production history cannot be uploaded here. Check the plant's meter point or export limit.",
         "sun_offset_exceeded": "Production times are {minutes} minutes away from local daylight (for example, UTC times instead of plant time). Fix the times and upload again.",
         "wrong_meter_basis": "This file is for {fileBasis}, but the plant is set to {plantBasis}.",
-        "unsupported_interval": "Every row must use one interval of 15, 30, or 60 minutes.",
+        "unsupported_interval": "Each row must cover 15, 30 or 60 minutes.",
+        "mixed_days": "Different intervals within one day: {days}. Put the whole day on one interval, such as hourly, and upload the file again.",
         "no_sensor_readings": "The production in this file was already uploaded, and the file has no light or panel temperature readings.",
         "no_valid_rows": "No valid values could be uploaded from this file. Download the refused rows for details.",
         "counts": {

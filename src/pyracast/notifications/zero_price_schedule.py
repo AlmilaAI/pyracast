@@ -77,7 +77,7 @@ def _ask(schedule: ReminderSchedule, *, now: datetime, closes_at: datetime) -> N
     if (
         plant is None
         or not _unasked(schedule, plant, now, recipient_limit())
-        or zero_price_hours(plant, now) is None
+        or zero_price_hours(plant, now, by_mail=True) is None
     ):
         return
     with transaction.atomic():

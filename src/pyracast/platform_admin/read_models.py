@@ -12,7 +12,7 @@ from django.db.models import Count, Exists, Max, OuterRef, Q, QuerySet, Subquery
 from django.http import QueryDict
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.formats import date_format
+from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, gettext_noop
 
@@ -84,6 +84,7 @@ from pyracast.orchestration.delivery_health import (
 from pyracast.orchestration.waiting_steps import (
     CHECK_KEY,
     WaitingStep,
+    approvals_waiting,
     plan_linked_plants,
     waiting_steps,
 )
@@ -129,6 +130,7 @@ if TYPE_CHECKING:
 class IssueAction:
     label: str
     url: str
+    since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -152,7 +154,7 @@ class PlantSummary:
     issue_actions: tuple[IssueAction, ...] = ()
 
 
-PLANT_SCOPES: frozenset[Scope] = frozenset({"plants"})
+PLANT_SCOPES: frozenset[Scope] = frozenset({"plants", "sites"})
 OPERATION_SCOPES: frozenset[Scope] = frozenset(
     {
         "collections",
@@ -304,19 +306,6 @@ def _history_text(progress: HistoryProgress) -> str:
                 "of %(required_meter_hours)s hours, as of %(date)s."
             )
         )
-    elif progress.daylight_hours is not None:
-        template = (
-            _(
-                "Gathering history (preliminary check, as of %(date)s): up to %(hours)s "
-                "of %(required_hours)s daylight hours (%(days)s of %(required_days)s "
-                "days)."
-            )
-            if preliminary
-            else _(
-                "Gathering history: %(days)s of %(required_days)s days, %(hours)s of "
-                "%(required_hours)s daylight hours, as of %(date)s."
-            )
-        )
     else:
         template = (
             _(
@@ -332,8 +321,6 @@ def _history_text(progress: HistoryProgress) -> str:
         "required_days": progress.required_meter_days,
         "meter_hours": progress.meter_hours,
         "required_meter_hours": progress.required_meter_hours,
-        "hours": min(progress.daylight_hours or 0, progress.required_daylight_hours),
-        "required_hours": progress.required_daylight_hours,
     }
 
 
@@ -414,6 +401,14 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
         )
     if reason.progress is not None:
         return (_history_text(reason.progress),)
+    if reason.mean_level is not None:
+        return (
+            _(
+                "Production is above what the declared power gives: level %(level)s. Check the "
+                "power, direction, unit and meter point."
+            )
+            % {"level": number_format(reason.mean_level, 2)},
+        )
     return (
         {
             ForecastWaitCode.IN_REVIEW: _("Waiting for approval."),
@@ -484,6 +479,16 @@ def _plan_page(region_id: int, fragment: str) -> str:
 
 
 STEP_ACTIONS: Mapping[WaitingStep, tuple[StrPromise, Callable[[int], str]]] = {
+    WaitingStep.PLANT_REVIEW: (
+        gettext_lazy("Review the plant"),
+        lambda region_id: reverse("admin:workspace_plant", args=(region_id,)),
+    ),
+    WaitingStep.LOCATION_CHANGE_REVIEW: (
+        gettext_lazy("Review the location change"),
+        lambda region_id: reverse(
+            "admin:workspace_plant", args=(region_id,), fragment="location-title"
+        ),
+    ),
     WaitingStep.PLAN_LINK_REVIEW: (
         gettext_lazy("Review the plant and units"),
         lambda region_id: _plan_page(region_id, "?advanced=1#catalog-title"),
@@ -521,6 +526,7 @@ def _waiting_step_action(
     step: WaitingStep,
     region_id: int,
     unresolved: Mapping[int, OutageReferenceUnresolvedReason],
+    since: datetime | None,
 ) -> IssueAction:
     label, make_url = (
         ACTIONABLE_OUTAGE_ACTIONS.get(
@@ -529,14 +535,18 @@ def _waiting_step_action(
         if step == WaitingStep.OUTAGE_REFERENCE_MISSING
         else STEP_ACTIONS[step]
     )
-    return IssueAction(str(label), make_url(region_id))
+    return IssueAction(str(label), make_url(region_id), since)
 
 
 def waiting_step_actions(now: datetime) -> dict[int, tuple[IssueAction, ...]]:
     unresolved = current_unresolved_references()
+    sent = approvals_waiting()
     return {
-        region_id: tuple(_waiting_step_action(step, region_id, unresolved) for step in steps)
-        for region_id, steps in waiting_steps(now, unresolved=unresolved).items()
+        region_id: tuple(
+            _waiting_step_action(step, region_id, unresolved, sent.get(region_id, {}).get(step))
+            for step in steps
+        )
+        for region_id, steps in waiting_steps(now, unresolved=unresolved, approvals=sent).items()
     }
 
 

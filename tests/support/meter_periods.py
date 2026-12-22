@@ -208,11 +208,15 @@ def detach(monkeypatch: pytest.MonkeyPatch, plant: Plant, actor: User, at: datet
 
 
 def release(monkeypatch: pytest.MonkeyPatch, plant: Plant, actor: User, at: datetime) -> None:
+    detach(monkeypatch, plant, actor, at)
+    remove(monkeypatch, plant, actor, at)
+
+
+def remove(monkeypatch: pytest.MonkeyPatch, plant: Plant, actor: User, at: datetime) -> None:
     from pyracast.accounts.authorization import Platform
     from pyracast.metering.code_state import plant_code_state
     from pyracast.metering.plant_codes import remove_code
 
-    detach(monkeypatch, plant, actor, at)
     code = EpiasConnection.objects.get(plant=plant).eic
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: at)

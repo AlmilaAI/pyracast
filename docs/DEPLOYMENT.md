@@ -25,11 +25,12 @@ deployment rights. `secret_replica_location` cannot change: a moved deployment k
 
 ```bash
 export PROJECT_ID=your-project-id
-gcloud storage buckets create "gs://$PROJECT_ID-pyracast-tfstate" \
+export STATE_BUCKET="pyracast-tfstate-$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+gcloud storage buckets create "gs://$STATE_BUCKET" \
   --project="$PROJECT_ID" --location=europe-west1 --uniform-bucket-level-access --public-access-prevention
-gcloud storage buckets update "gs://$PROJECT_ID-pyracast-tfstate" --project="$PROJECT_ID" --versioning
+gcloud storage buckets update "gs://$STATE_BUCKET" --project="$PROJECT_ID" --versioning
 terraform -chdir=infra/terraform init \
-  -backend-config="bucket=$PROJECT_ID-pyracast-tfstate" -backend-config=prefix=production
+  -backend-config="bucket=$STATE_BUCKET" -backend-config=prefix=production
 terraform -chdir=infra/terraform plan -out=production.tfplan
 terraform -chdir=infra/terraform apply production.tfplan
 ```
@@ -119,6 +120,7 @@ and release the file as a runtime change.
 - Before enabling `backup_daily_tier`, which keeps copies past seven days, change the legal copy
   (`web/src/features/public-site/legal-copy.en.json` and the Turkish one).
 - Never mount a Debian PostgreSQL data directory into the PostgreSQL 19.0 on Alpine image; dump and restore.
+  The installer refuses a new PostgreSQL major: plan, build and rehearse carrying the data over first.
 - To require Authenticated Origin Pulls, check that `curl https://DOMAIN/health/live/` from the VM answers
   `ok` through Cloudflare, upload a zone-level origin-pull client certificate and turn the feature on in
   Cloudflare, set `origin_pull_ca` to its CA's PEM, apply, rerun the startup script and release; set it to
@@ -187,8 +189,8 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
 
 ## Restore a backup
 
-1. Pick an archive taken since the release in `/opt/pyracast/current` began serving: `restore` checks that the
-   release can serve it only after replacing the database. It reads a live object by name: copy a `daily/`
+1. Pick an archive taken since the release in `/opt/pyracast/current` began serving: `restore` refuses one that
+   release cannot serve before it changes the database. It reads a live object by name: copy a `daily/`
    object, or an older generation that `gcloud storage ls --all-versions gs://BUCKET/OBJECT` lists, to a new
    `postgres/` name ending in `.dump`.
 2. While the site serves, run `prepare` (below). In the maintenance of a failed release, skip it and run
@@ -208,8 +210,9 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
 Run `python3 /opt/pyracast/current/deploy/reset_database.py /etc/pyracast/host.json SUBCOMMAND` as root inside
 `tmux`. `reset` refuses unless `prepare` verifiably succeeded on this host; both print the next command; exit
 2 means refused and no data changed; a `restore` refused after its claim still holds the maintenance: fix the
-cause and run it again. `reset` and `restore` purge every queue. `prepare`, then `abort`, proves the tool on the
-host with minutes of downtime.
+cause and run it again. All but `abort` refuse while a one-off runs; all but `prepare` refuse while another
+broker image may have opened the broker data. `reset` and `restore` purge every queue. `prepare`, then
+`abort`, proves the tool on the host with minutes of downtime.
 
 1. `prepare` stops the site with a verified archive and Solcast export; note the objects and SHA-256 values.
    To stop here, or after an interrupted `prepare`, run `abort`; an interrupted `reset` is rerun.
@@ -253,15 +256,11 @@ states", then:
      text: `"restoring": true` is a claim by `restore` (also once the marker is gone), `object` its archive,
      `release` the previous release, `target` the next.
    - `readlink -f /opt/pyracast/current`: `current` moved if it no longer ends in that `release`.
-   - The upgrade checkpoint is this maintenance's if the second field of
-     `/var/lib/pyracast/postgres/.pyracast-pg19-writes` is the first field
-     `sha256sum /var/lib/pyracast/release-blocked` prints.
 3. **Take the first branch that applies.**
    - The marker is gone: unless `pyracast.service` is active, run
      `systemctl reset-failed pyracast.service && systemctl start pyracast.service`; check that
      `curl -f https://DOMAIN/health/ready/` answers, then end a remaining session with
      `python3 /opt/pyracast/current/deploy/release_record.py /etc/pyracast/host.json end`.
-   - The upgrade checkpoint is this maintenance's: "Major-upgrade recovery".
    - A claim: while the marker stands and `docker ps` lists no application container (one-offs `…-run-…` do
      not count), run its `restore` again under step 4. Otherwise it reached its start: do
      not replay it; run `rm -f /var/lib/pyracast/release-blocked`, then the first branch.
@@ -300,7 +299,6 @@ states", then:
 - `migration_may_have_started`: a session records a database change: the procedure.
 - `support_changed`: another broker image may have opened the broker data, or `current`'s broker container
   is missing or differs: the procedure.
-- `postgres_upgrade`: an upgrade of this maintenance: "Major-upgrade recovery".
 - `restart_inputs_unavailable`: before this try stopped anything, staging `current`'s restart inputs failed,
   or its last check refused; fix it, the host retries.
 - `start_failed`: journal only: the try failed to serve `current`; three tries per marker, boot and release,
@@ -310,12 +308,3 @@ states", then:
   evidence: the procedure.
 - `unrecognized_marker`: the marker has none of step 2's formats: step 2.
 - `longer_than_a_release`: the watchdog's, for any marker older than 30 minutes: the procedure.
-
-## Major-upgrade recovery
-
-A release that moves PostgreSQL to a new major keeps the old cluster and a verified pre-release archive and
-writes an upgrade checkpoint into the data directory (`deploy/postgres_upgrade.py`,
-`deploy/postgres_cutover.py`). Before the checkpoint says `accepted`, no application has written to the new
-cluster: fix the cause and retry; the installer can return to the old cluster. After it, recover only forward
-with a release on the new major; never start an older release, use its `abort`, or restore the pre-upgrade
-archive as live data.

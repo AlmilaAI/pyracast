@@ -121,6 +121,7 @@ def test_workbook_merges_matching_sheets_before_removing_duplicates() -> None:
         (b"Time,MW,mw\n2026-05-01 12:00,1,2", "incompatible_columns"),
         (b"Start,End,kW\n2026-05-01 12:00,2026-05-01 12:20,1", "unsupported_interval"),
         (b"Time,kW\n2026-05-01 12:00,1", "unsupported_interval"),
+        (b"Start,End,kW\n2026-05-01 12:00,later,1", "unsupported_interval"),
         (b"Start,End,kW\n2026-05-01 11:00,2026-05-01 12:00,1,2", "incompatible_columns"),
         (b"Start,End,kW\n" + b"v" * 513, "file_limits"),
     ],

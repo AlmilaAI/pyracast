@@ -1747,7 +1747,11 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
         }
         const res = buildMockPreview(body);
         const warnings: string[] = [];
-        if (body.dc_capacity_mw > 1000) warnings.push("dc_capacity_high");
+        if (
+            body.dc_capacity_mw >
+            (body.licence_choice === "licensed" ? 1000 : 25)
+        )
+            warnings.push("dc_capacity_high");
         if (
             body.permitted_power_mw != null &&
             body.permitted_power_mw > body.dc_capacity_mw
@@ -1825,7 +1829,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page.locator('input[name="permitted_power_text"]').fill("2000");
     await expect(
         page.getByText(
-            "Panel power is over 1,000 MWp. Check the unit and value.",
+            "Very high for a licensed plant: did you mix up kW and MW?",
         ),
     ).toBeVisible();
     await expect(
@@ -1857,7 +1861,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     // Review: warnings, seller_other, EIC, invalid tilt, invalid/valid east-west share override.
     await expect(
         page.getByText(
-            "Panel power is over 1,000 MWp. Check the unit and value.",
+            "Very high for a licensed plant: did you mix up kW and MW?",
         ),
     ).toBeVisible();
     await expect(
@@ -3835,7 +3839,13 @@ test("unlicensed 14 MW land plant typed in MW keeps MWp on Review and switches t
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
 
+    const mixedUnits = page.getByText(
+        "Very high for an unlicensed plant: did you mix up kW and MW?",
+    );
+    await page.getByLabel("Total panel power (DC)").fill("900");
+    await expect(mixedUnits).toBeVisible();
     await page.getByLabel("Total panel power (DC)").fill("14");
+    await expect(mixedUnits).toHaveCount(0);
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("12");
     await page

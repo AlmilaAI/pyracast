@@ -445,8 +445,8 @@ def test_forecast_email_turned_off_during_the_check_asks_nobody(
 ) -> None:
     publish_prices(LUNCH_PAID)
 
-    def turned_off_meanwhile(row: Plant, now: datetime) -> ZeroPriceHours | None:
-        hours = zero_price_hours(row, now)
+    def turned_off_meanwhile(row: Plant, now: datetime, *, by_mail: bool) -> ZeroPriceHours | None:
+        hours = zero_price_hours(row, now, by_mail=by_mail)
         assert hours is not None
         plant.configure(REGISTERED, enabled=False)
         return hours
@@ -454,6 +454,21 @@ def test_forecast_email_turned_off_during_the_check_asks_nobody(
     monkeypatch.setattr(zero_price_schedule, "zero_price_hours", turned_off_meanwhile)
     assert ask(plant, "14:05") == 0
     assert not OutboundMail.objects.exists()
+
+
+def test_a_provisional_forecast_asks_on_the_page_and_not_by_email(plant: Morning) -> None:
+    stored_again(
+        publish_forecast(plant, at("13:00")),
+        version="open-blend-v5",
+        diagnostics={"method": {"record_days": 13}},
+    )
+    publish_prices(LUNCH_PAID)
+
+    assert ask(plant, "14:05") == 0
+
+    row = plant.system.region.plant_set.get()
+    assert zero_price_hours(row, at("14:05")) is not None
+    assert zero_price_hours(row, at("14:05"), by_mail=True) is None
 
 
 def test_a_test_workspace_asks_only_platform_administrators(plant: Morning) -> None:

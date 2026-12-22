@@ -16,7 +16,6 @@ from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import HostedRunWithdrawal, WithdrawalReplacementState
 from pyracast.method_forecasts import issue, morning_opportunities, runtime, scheduler
-from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.intraday_scores import ShadowPairEvidence, score_intraday_pairs
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
@@ -46,6 +45,7 @@ from tests.support.domain import System
 from tests.support.method_email import issue as seed_issue
 from tests.support.method_issues import (
     FACTS,
+    accept_any_record,
     enrol_capacity,
     enroll,
     fake_version,
@@ -76,7 +76,7 @@ def _seed_history_and_morning(
     facts = enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
     CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     recorded_access(monkeypatch, settings)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     fake_version(monkeypatch)
     weather_transport(monkeypatch, weather)
     for member in Member:
@@ -584,9 +584,9 @@ def test_shadow_delivery_faults_history_refusal_partial_days_and_withdrawals(
         monkeypatch.setattr(timezone, "now", lambda: now)
         from pyracast.method_forecasts.assemble import HistoryThresholds
 
-        monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", HistoryThresholds(2, 1, 10, 10, 10, 2))
+        monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", HistoryThresholds(2, 1, 10, 10, 2))
         deliver_method_issue(hist_job.pk)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     hist_job.refresh_from_db()
     assert hist_job.status == SlotStatus.SUCCEEDED
     assert (

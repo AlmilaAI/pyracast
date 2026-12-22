@@ -38,6 +38,7 @@
           <div><dt>{% translate "Latest complete" %}</dt><dd>{{ feed.latest|date:"j M Y"|default:"—" }}</dd></div>
           <div><dt>{% translate "Next check" %}</dt><dd>{{ feed.next_check|date:"j M Y H:i T"|default:"—" }}</dd></div>
           <div><dt>{% translate "Remaining gaps" %}</dt><dd>{{ feed.gaps|default:"0" }}</dd></div>
+          {% if feed.overdue_months %}<div><dt>{% translate "Months still missing" %}</dt><dd>{% for month in feed.overdue_months %}{{ month.period_start|date:"M Y" }}{% if not forloop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}
           <div><dt>{% translate "Open incidents" context "market collection" %}</dt><dd>{{ feed.incidents|default:"0" }}</dd></div>
         </dl>
         {% if can_change and not feed.consumers and feed.status != "blocked_directory" %}

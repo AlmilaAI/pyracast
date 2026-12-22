@@ -49,6 +49,8 @@ from tests.support.meter_periods import attach, detach
 from tests.support.metering import connect
 from tests.support.outage_scan import (
     EARLIER_SATELLITE_MODEL,
+    J1_STOP_AT_END,
+    STOP_AT_END,
     benchmark,
     configuration_of,
     reference_models_of,
@@ -71,6 +73,7 @@ RECENT_DAYS = tuple(date(2026, 12, 1) + offset * DAY for offset in range(7))
 OLD_DAYS = tuple(date(2026, 9, 29) + offset * DAY for offset in range(7))
 STOP_DAYS = tuple(date(2026, 11, 2) + offset * DAY for offset in range(7))
 REVIEWED_DAY = date(2026, 11, 12)
+PARTLY_BACK = [(60.0, 25.0)] * 5
 
 
 def at(day: date, hour: int) -> datetime:
@@ -714,3 +717,43 @@ def test_a_confirm_waiting_behind_a_scan_that_marks_the_candidate_out_of_date_is
     assert response.status_code == 409, response.content
     assert response.json()["current"]["revision"] == open_one.revision + 1
     assert not PlantIncident.objects.filter(plant=site.plant).exists()
+
+
+@pytest.mark.parametrize(
+    ("stop_day", "next_day", "status"),
+    [(STOP_AT_END, PARTLY_BACK, "ongoing"), (J1_STOP_AT_END, [], "stale")],
+    ids=["hours compared again", "no hour compared"],
+)
+def test_an_open_stop_marked_out_of_date_in_a_wait_is_ongoing_once_hours_are_compared(
+    capacity_site: CapacitySite,
+    monkeypatch: pytest.MonkeyPatch,
+    stop_day: list[tuple[float, float]],
+    next_day: list[tuple[float, float]],
+    status: str,
+) -> None:
+    site = capacity_site
+    configuration = configuration_of(site)
+    yesterday = local_yesterday(configuration)
+    scan_days(monkeypatch, {yesterday - DAY: stop_day, yesterday: next_day})
+    scan = steering_scan(site)
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(processed_through=yesterday - 2 * DAY)
+    claim(monkeypatch, scan, CLAIM_AT - DAY)
+    [row] = OutageCandidate.objects.filter(plant=site.plant)
+    assert (row.kind, row.status) == ("short_stop", "ongoing")
+    decisions = OutageReferenceDecision.objects.filter(configuration=configuration)
+    current = decisions.get().evidence
+    decisions.update(
+        evidence={
+            "reference_models": reference_models_of(configuration)
+            | {SATELLITE: EARLIER_SATELLITE_MODEL}
+        }
+    )
+    claim(monkeypatch, scan, CLAIM_AT - DAY + RECHECK)
+    row.refresh_from_db()
+    assert row.status == "stale"
+
+    decisions.update(evidence=current)
+    claim(monkeypatch, scan, CLAIM_AT)
+
+    row.refresh_from_db()
+    assert (row.status, row.ends_at) == (status, None)

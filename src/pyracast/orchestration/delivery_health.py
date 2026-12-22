@@ -143,6 +143,7 @@ type Scope = Literal[
     "grid",
     "weather",
     "plants",
+    "sites",
     "collections",
     "deliveries",
     "mail",
@@ -207,6 +208,8 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "grid": grid_change_queryset,
     "weather": current_point_feeds,
     "plants": _plants,
+    # Steps also wait at plants not approved yet; the other plant checks read approved ones.
+    "sites": Region.objects.active,
     "market_incidents": open_meter_incidents,
     "market_acquisitions": lambda: MeterRequirement.objects.filter(
         period__collection__status="active"
@@ -498,7 +501,7 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda _: Q(pk__in=regions_with_capacity_refused_official_schedules()),
     ),
-    Check(waiting.CHECK_KEY, "plants", _steps_waiting),
+    Check(waiting.CHECK_KEY, "sites", _steps_waiting),
     Check("regions_without_recent_forecasts", "plants", _stale),
     Check(
         "provider_cooldowns",
@@ -726,6 +729,7 @@ def listed(item: Check, window: Window) -> QuerySet[Any]:
 def _internal(scope: Scope) -> Q:
     fields = {
         "plants": "tenant__is_internal",
+        "sites": "tenant__is_internal",
         "collections": "binding__region__tenant__is_internal",
         "deliveries": "schedule__region__tenant__is_internal",
         "metering": "plant__region__tenant__is_internal",

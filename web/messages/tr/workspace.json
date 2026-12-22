@@ -101,7 +101,7 @@
         "productionStartNotFuture": "Bugünü veya daha önceki bir günü seçin.",
         "invalidTilt": "0 ile 90 arasında bir eğim açısı girin.",
         "invalidShare": "1 ile 99 arasında bir yüzde girin.",
-        "warningDcHigh": "Panel gücü 1.000 MWp'nin üzerinde. Birimi ve değeri kontrol edin.",
+        "warningDcHigh": "{kind, select, licensed {Lisanslı} other {Lisanssız}} bir santral için çok yüksek: kW ile MW'ı karıştırmış olabilir misiniz?",
         "warningPermittedAbovePanels": "{kind, select, licensed {Lisanstaki güç} other {Bağlantı anlaşmasındaki güç}} panel gücünden büyük. İki değeri kontrol edin.",
         "loadingReview": "Özet hazırlanıyor…",
         "updatingReview": "Güncelleniyor…",
@@ -204,7 +204,8 @@
             "waiting_for_weather_data": "Santralin konumu için hava verileri bekleniyor.",
             "downloading_weather_history": "Santralin konumu için geçmiş hava verileri indiriliyor.",
             "gathering_history": "İlk tahmin için geçmiş veriler toplanıyor.",
-            "gathering_history_progress": "İlk tahmin için geçmiş veriler toplanıyor: {days, number}/{requiredDays, number} gün."
+            "gathering_history_progress": "İlk tahmin için geçmiş veriler toplanıyor: {days, number}/{requiredDays, number} gün.",
+            "production_above_power": "Üretim kayıtları girilen güçle uyuşmuyor. Santral gücünü kontrol edin."
         },
         "exportLimitSetByPyracast": "Pyracast belirledi. Değişmesi gerekiyorsa Pyracast'e yazın: {contact}",
         "exportLimitUnknownHint": "Bilinmiyor — boş bırakın ya da 0'dan büyük bir değer girin.",

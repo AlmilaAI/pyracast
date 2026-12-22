@@ -37,19 +37,14 @@ DISK_FACTOR = 4
 SECRETS = re.compile(r"^\S+: (\d+) primary, (\d+) fallback, \d+ unreadable$", re.M)
 DOWNLOAD_BLOCK = 1024 * 1024
 DOWNLOAD_READ_TIMEOUT_SECONDS = 300
-# The probe shares the throwaway's network namespace, which has no route to the live database.
-OVERRIDE = """services:
-  api:
-    network_mode: container:{container}
-    networks: !reset []
-    labels:
+PROBE = (
+    reset_database.THROWAWAY_CLIENT
+    + """    labels:
       {label}: "true"
-    environment:
-      PGHOST: 127.0.0.1
-      PGPORT: "5432"
     mem_limit: {memory}m
     cpus: 0.5
 """
+)
 
 
 class StepFailedError(Exception):
@@ -266,7 +261,7 @@ def restore(throwaway: Throwaway, archive: Path) -> None:
 def probe(throwaway: Throwaway, directory: Path, *command: str) -> str:
     override = directory / "rehearsal.yaml"
     override.write_text(
-        OVERRIDE.format(container=throwaway.container, label=LABEL, memory=PROBE_MEMORY_MB)
+        PROBE.format(container=throwaway.container, label=LABEL, memory=PROBE_MEMORY_MB)
     )
     run = ["-f", str(override), "run", "--rm", "--no-deps", "--name", throwaway.probe, "api"]
     return throwaway.capture(

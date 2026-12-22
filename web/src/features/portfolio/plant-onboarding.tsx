@@ -95,6 +95,9 @@ type Status =
           holder: number | null;
       };
 
+// The server's review warns from the same sizes (HIGH_DC_MW).
+const highDcMw = { licensed: 1000, unlicensed: 25 } as const;
+
 type Found = { row: Trashed; others: number; label: string };
 type Offer =
     | { kind: "none" }
@@ -1060,9 +1063,13 @@ export function PlantOnboarding({
     const permittedEquivalent = permittedOther
         ? `= ${format.recorded(permittedOther.value)}\u00a0${permittedOther.unit}`
         : undefined;
+    const licenceKind =
+        answers.licence_choice === "licensed" ? "licensed" : "unlicensed";
     const dcHighWarning =
-        dcMw !== undefined && !Number.isNaN(dcMw) && dcMw > 1000
-            ? t("warningDcHigh")
+        dcMw !== undefined &&
+        !Number.isNaN(dcMw) &&
+        dcMw > highDcMw[licenceKind]
+            ? t("warningDcHigh", { kind: licenceKind })
             : undefined;
     const permittedAboveWarning =
         dcMw !== undefined &&
@@ -1070,12 +1077,7 @@ export function PlantOnboarding({
         permittedMw !== undefined &&
         !Number.isNaN(permittedMw) &&
         permittedMw > dcMw
-            ? t("warningPermittedAbovePanels", {
-                  kind:
-                      answers.licence_choice === "licensed"
-                          ? "licensed"
-                          : "unlicensed",
-              })
+            ? t("warningPermittedAbovePanels", { kind: licenceKind })
             : undefined;
 
     const TitleHeading = existing ? "h1" : "h2";

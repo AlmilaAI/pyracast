@@ -1047,14 +1047,17 @@ export function ReviewSummary({
     };
 
     const warningLine = (warning: PreviewOutput["warnings"][number]): string =>
-        warning === "dc_capacity_high"
-            ? t("warningDcHigh")
-            : t("warningPermittedAbovePanels", {
-                  kind:
-                      answers.licence_choice === "licensed"
-                          ? "licensed"
-                          : "unlicensed",
-              });
+        t(
+            warning === "dc_capacity_high"
+                ? "warningDcHigh"
+                : "warningPermittedAbovePanels",
+            {
+                kind:
+                    answers.licence_choice === "licensed"
+                        ? "licensed"
+                        : "unlicensed",
+            },
+        );
 
     const shownDirection = answeredDirection();
 

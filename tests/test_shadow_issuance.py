@@ -23,8 +23,6 @@ from pyracast.hosted_weather.models import (
     WeatherPurchaseAttempt,
     WithdrawalReplacementState,
 )
-from pyracast.method_forecasts import issue
-from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 from pyracast.method_forecasts.gate import gate_run, target_candidates
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
@@ -45,6 +43,7 @@ from pyracast.regions.models import RegionStatus
 from tests.support.domain import System
 from tests.support.method_email import issue as seed_issue
 from tests.support.method_issues import (
+    accept_any_record,
     enroll,
     fake_version,
     neutral_plant,
@@ -140,7 +139,7 @@ def _build_scenario(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> 
     recorded_access(monkeypatch, settings)
     scenario = ShadowScenario(system, plant, facts, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: scenario.now)
-    monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
+    accept_any_record(monkeypatch)
     fake_version(monkeypatch)
     return scenario
 

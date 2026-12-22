@@ -408,7 +408,7 @@ def recovery(host: Host, broker: BrokerEvidence) -> str:
     if not isinstance(step, HelperStep):
         return step.text
     command = host.command(step.arguments)
-    if session is None or not (session.replaced or session.restoring):
+    if session is None or not session.database_changed:
         return f"The database is unchanged in this maintenance. Recover with: {command}"
     advice = restore_advice(host, session, command)
     if session.quiet_since_dump is True:

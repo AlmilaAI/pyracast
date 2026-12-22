@@ -2051,6 +2051,7 @@ export interface components {
          *     * `waiting_for_weather_data` - Waiting For Weather Data
          *     * `downloading_weather_history` - Downloading Weather History
          *     * `gathering_history` - Gathering History
+         *     * `production_above_power` - Production Above Power
          * @enum {string}
          */
         ForecastWaitCodeEnum:
@@ -2065,7 +2066,8 @@ export interface components {
             | "in_review"
             | "waiting_for_weather_data"
             | "downloading_weather_history"
-            | "gathering_history";
+            | "gathering_history"
+            | "production_above_power";
         FoundPlantCodeProposalOutput: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -2607,6 +2609,7 @@ export interface components {
          *     * `mail_preparation_failed` - Mail preparation failed
          *     * `mail_outcome_uncertain` - Mail outcome uncertain
          *     * `restored` - Delivery could not be confirmed after recovery
+         *     * `provisional_forecast` - Forecast still provisional
          * @enum {string}
          */
         NotificationDeliveryErrorEnum:
@@ -2629,7 +2632,8 @@ export interface components {
             | "mail_sender_forbidden"
             | "mail_preparation_failed"
             | "mail_outcome_uncertain"
-            | "restored";
+            | "restored"
+            | "provisional_forecast";
         /**
          * @description * `pending` - Preparing
          *     * `retry` - Will retry
@@ -3973,7 +3977,7 @@ export interface components {
             warnings: components["schemas"]["RegistrationWarningEnum"][];
         };
         /**
-         * @description * `dc_capacity_high` - Panel power is over 1,000 MWp.
+         * @description * `dc_capacity_high` - Panel power is very high for this licence.
          *     * `export_limit_above_panels` - The power in the licence or connection agreement is above the panel power.
          * @enum {string}
          */

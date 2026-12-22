@@ -9707,10 +9707,11 @@
                     "in_review",
                     "waiting_for_weather_data",
                     "downloading_weather_history",
-                    "gathering_history"
+                    "gathering_history",
+                    "production_above_power"
                 ],
                 "type": "string",
-                "description": "* `missing_inverter_capacity` - Missing Inverter Capacity\n* `export_limit_not_known` - Export Limit Not Known\n* `undeclared_array_direction` - Undeclared Array Direction\n* `unsupported_mounting` - Unsupported Mounting\n* `export_limit_zero` - Export Limit Zero\n* `export_limit_below_inverter_capacity` - Export Limit Below Inverter Capacity\n* `unsupported_site_equipment` - Unsupported Site Equipment\n* `no_production_data` - No Production Data\n* `in_review` - In Review\n* `waiting_for_weather_data` - Waiting For Weather Data\n* `downloading_weather_history` - Downloading Weather History\n* `gathering_history` - Gathering History"
+                "description": "* `missing_inverter_capacity` - Missing Inverter Capacity\n* `export_limit_not_known` - Export Limit Not Known\n* `undeclared_array_direction` - Undeclared Array Direction\n* `unsupported_mounting` - Unsupported Mounting\n* `export_limit_zero` - Export Limit Zero\n* `export_limit_below_inverter_capacity` - Export Limit Below Inverter Capacity\n* `unsupported_site_equipment` - Unsupported Site Equipment\n* `no_production_data` - No Production Data\n* `in_review` - In Review\n* `waiting_for_weather_data` - Waiting For Weather Data\n* `downloading_weather_history` - Downloading Weather History\n* `gathering_history` - Gathering History\n* `production_above_power` - Production Above Power"
             },
             "FoundPlantCodeProposalOutput": {
                 "type": "object",
@@ -11090,10 +11091,11 @@
                     "mail_sender_forbidden",
                     "mail_preparation_failed",
                     "mail_outcome_uncertain",
-                    "restored"
+                    "restored",
+                    "provisional_forecast"
                 ],
                 "type": "string",
-                "description": "* `missed_schedule` - Missed schedule\n* `delivery_deadline_exceeded` - Delivery deadline exceeded\n* `cancelled_by_settings_change` - Cancelled by settings change\n* `schedule_or_authority_changed` - Schedule or authority changed\n* `no_recipients` - No recipients\n* `invalid_recipient` - Invalid recipient\n* `recipient_limit_exceeded` - Recipient limit exceeded\n* `definition_trashed` - Plant in recycle bin\n* `interrupted_send` - Interrupted during sending\n* `interrupted_connection` - Interrupted before sending\n* `mail_not_sent` - Mail not sent\n* `mail_configuration_invalid` - Mail configuration invalid\n* `mail_credentials_rejected` - Mail credentials rejected\n* `mail_authorization_revoked` - Mail authorization revoked\n* `mail_rate_limited` - Mail rate limited\n* `mail_rejected` - Mail rejected\n* `mail_sender_forbidden` - Mail sender forbidden\n* `mail_preparation_failed` - Mail preparation failed\n* `mail_outcome_uncertain` - Mail outcome uncertain\n* `restored` - Delivery could not be confirmed after recovery"
+                "description": "* `missed_schedule` - Missed schedule\n* `delivery_deadline_exceeded` - Delivery deadline exceeded\n* `cancelled_by_settings_change` - Cancelled by settings change\n* `schedule_or_authority_changed` - Schedule or authority changed\n* `no_recipients` - No recipients\n* `invalid_recipient` - Invalid recipient\n* `recipient_limit_exceeded` - Recipient limit exceeded\n* `definition_trashed` - Plant in recycle bin\n* `interrupted_send` - Interrupted during sending\n* `interrupted_connection` - Interrupted before sending\n* `mail_not_sent` - Mail not sent\n* `mail_configuration_invalid` - Mail configuration invalid\n* `mail_credentials_rejected` - Mail credentials rejected\n* `mail_authorization_revoked` - Mail authorization revoked\n* `mail_rate_limited` - Mail rate limited\n* `mail_rejected` - Mail rejected\n* `mail_sender_forbidden` - Mail sender forbidden\n* `mail_preparation_failed` - Mail preparation failed\n* `mail_outcome_uncertain` - Mail outcome uncertain\n* `restored` - Delivery could not be confirmed after recovery\n* `provisional_forecast` - Forecast still provisional"
             },
             "NotificationDeliveryStatusEnum": {
                 "enum": [
@@ -14604,7 +14606,7 @@
             "RegistrationWarningEnum": {
                 "enum": ["dc_capacity_high", "export_limit_above_panels"],
                 "type": "string",
-                "description": "* `dc_capacity_high` - Panel power is over 1,000 MWp.\n* `export_limit_above_panels` - The power in the licence or connection agreement is above the panel power."
+                "description": "* `dc_capacity_high` - Panel power is very high for this licence.\n* `export_limit_above_panels` - The power in the licence or connection agreement is above the panel power."
             },
             "RejectionInput": {
                 "type": "object",
