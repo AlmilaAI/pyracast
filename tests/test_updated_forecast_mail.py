@@ -228,7 +228,7 @@ def test_market_cutoffs_are_independent_of_local_midnight_and_dst() -> None:
             assert can_open_gate_send(plan, cutoff - 30 * SECOND, plan.window_start)
 
 
-def test_cosmetic_edits_and_record_replacements_have_distinct_effects(morning: Morning) -> None:
+def test_cosmetic_edits_and_a_stop_entered_again_send_nothing(morning: Morning) -> None:
     from pyracast.notifications import update_assessment
     from pyracast.notifications.preparation import overlay_record_signature
 
@@ -252,10 +252,8 @@ def test_cosmetic_edits_and_record_replacements_have_distinct_effects(morning: M
     m.cancel(edited, SLOT + MINUTE)
     new = m.outage(SLOT + 2 * MINUTE)
     m.outage(SLOT + 3 * MINUTE, previous=new, title="Correction")
-    row = m.update(SLOT + 4 * MINUTE)
-    assert row.source_changed_at == SLOT + 2 * MINUTE
-    assert process_notification(row.pk, DUE + 2 * MINUTE)
-    assert all(not held for held in calls)
+    _no_change(m, SLOT + 4 * MINUTE)
+    assert calls == [False, False]
     start, end = local_day_bounds(TOMORROW, "Europe/Istanbul")
     old, other = pinned_incidents(
         m.facts.plant_id, [stop.revisions.get(revision=1).pk, new.revisions.get(revision=1).pk]
@@ -282,8 +280,9 @@ def test_quiet_time_reversion_and_reopening(morning: Morning) -> None:
     assert parked.available_at > SALE
     assert parked.update_decision_reason == "no_longer_material"
     assert not process_notification(row.pk, DUE)
-    m.outage(SLOT + 5 * MINUTE, effect="unknown")
-    reopened = m.update(SLOT + 5 * MINUTE)
+    again = m.outage(SLOT + 5 * MINUTE)
+    m.outage(SLOT + 6 * MINUTE, previous=again, title="Correction")
+    reopened = m.update(SLOT + 6 * MINUTE)
     assert reopened.pk == row.pk
     assert reopened.scheduled_for == DUE + 5 * MINUTE
     assert not process_notification(row.pk, DUE + 5 * MINUTE - SECOND)
@@ -1000,7 +999,7 @@ def test_stale_production_warning_matches_forecast_in_regular_preview_and_replac
         BOB,
     )
     check()
-    rp.outage(at, None, recorded_at=at + MINUTE, effect="unknown")
+    rp.outage(*local_day_bounds(FIRST, "Europe/Istanbul"), recorded_at=at + MINUTE)
     enqueue_due(at + MINUTE)
     update = Delivery.objects.get(gate="sale")
     rp.at(at + 16 * MINUTE)
