@@ -90,6 +90,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("metering", "0026_market_dispatch_cleanup"),
     ("metering", "0027_independent_connections"),
     ("metering", "0028_market_prices"),
+    ("metering", "0029_price_read_answered"),
     ("method_forecasts", "0001_initial"),
     ("method_forecasts", "0002_retrospective_values"),
     ("method_forecasts", "0003_retrospective_unit_dispatch"),

@@ -30,7 +30,6 @@ from pyracast.metering.market_priority import (
     due_price_feeds,
     price_hours_open,
 )
-from pyracast.metering.models import MarketAccount
 
 DAY = timedelta(days=1)
 RETRY = timedelta(minutes=5)
@@ -57,26 +56,15 @@ def day_ahead_prices(day: date, *, known_at: datetime | None = None) -> tuple[Ma
 def missing_price_condition(now: datetime, *, watched_since: datetime) -> Q:
     expected = newest_priced_day(now, PRICE_ALARM)
     return _missing_through(expected, watched_since) & (
-        ~_only_unpublished(expected, now, overdue_before=watched_since)
+        ~_only_unpublished(expected, watched_since=watched_since)
         | _missing_through(expected - DAY, watched_since)
     )
 
 
-def _only_unpublished(day: date, now: datetime, *, overdue_before: datetime) -> Q:
-    """Feeds whose last read was answered while the market could still publish `day` late.
-
-    A feed keeps only the time of its next read: RETRY after an answer without the day, later
-    after a refusal, past when reads do not run. The account keeps a failed call until one
-    succeeds.
-    """
+def _only_unpublished(day: date, *, watched_since: datetime) -> Q:
+    """Feeds whose last read was answered while the market could still publish `day` late."""
     slip_ends = datetime.combine(day - DAY, PRICE_SLIP_END, TIMEZONE)
-    failed = MarketAccount.objects.exclude(last_call="")
-    return Q(
-        ~Exists(failed),
-        available_at__gte=overdue_before,
-        available_at__lte=now + RETRY,
-        available_at__lt=slip_ends + RETRY,
-    )
+    return Q(answered_at__gte=watched_since - RETRY, answered_at__lt=slip_ends)
 
 
 def _missing_through(expected: date, watched_since: datetime) -> Q:
@@ -214,7 +202,8 @@ def _finish(
     if not isinstance(result, Exception):
         _store(feed.series, result, now)
     feed.available_at = _next_check(claim, feed.series, now, error)
-    feed.save(update_fields=("available_at",))
+    feed.answered_at = now if error is None else None
+    feed.save(update_fields=("available_at", "answered_at"))
     return error is None
 
 

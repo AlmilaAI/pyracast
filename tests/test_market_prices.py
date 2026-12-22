@@ -505,11 +505,23 @@ def test_a_late_publication_never_hides_a_missing_day_before_it() -> None:
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("plant_connected")
-@pytest.mark.parametrize("status", [400, 429, 503])
-def test_missing_prices_are_reported_at_15_00_when_the_last_read_failed(status: int) -> None:
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        httpx.Response(400),
+        httpx.Response(429, headers={"Retry-After": "120"}),
+        httpx.Response(503, headers={"Retry-After": "120"}),
+        httpx.Response(200, text="maintenance"),
+        httpx.Response(200, json={"rows": []}),
+    ],
+    ids=["refused", "rate limited", "unavailable", "no JSON", "changed form"],
+)
+def test_missing_prices_are_reported_at_15_00_when_the_last_read_failed(
+    refusal: httpx.Response,
+) -> None:
     market = Market(published_through=TODAY)
     regular_reads(market, "14:02", "14:51:30")
-    market.refusal = httpx.Response(status, headers={"Retry-After": "120"})
+    market.refusal = refusal
     assert market.visit(at("14:57")) is False
     assert missing_prices(at("15:00")) == 1
 
