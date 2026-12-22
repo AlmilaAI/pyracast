@@ -50,9 +50,17 @@ HISTORY_THRESHOLDS = HistoryThresholds(
 
 
 def forecast(version: str, inputs: MethodInput) -> MethodOutput:
-    if version == OPEN_BLEND_V5:
-        return open_blend_v5(inputs)
     return method.forecast(version, inputs)
+
+
+def compute_version(version: str, inputs: MethodInput, prepared: Prepared) -> MethodOutput:
+    """`inputs` are those of `prepared`, or a part or a variant of them."""
+    output = (
+        open_blend_v5(inputs, prepared.inverter_ac)
+        if version == OPEN_BLEND_V5
+        else forecast(version, inputs)
+    )
+    return checked_output(output, version, inputs.target_days)
 
 
 def site_cutoff(day: date, plant: PlantFacts) -> datetime:
@@ -241,9 +249,7 @@ def _version_rows(
     *,
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
-    output = checked_output(
-        forecast(version, prepared.inputs), version, prepared.inputs.target_days
-    )
+    output = compute_version(version, prepared.inputs, prepared)
     issued_at = max(timezone.now(), label)
     rows = []
     capacity = capacity_rows(site.capacity)

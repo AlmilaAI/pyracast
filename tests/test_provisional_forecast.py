@@ -1,5 +1,6 @@
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any
 
@@ -11,7 +12,7 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.forecast_method.contract import DayDiagnostics, DayForecast, MethodInput, MethodOutput
+from pyracast.forecast_method.contract import DayForecast, MethodInput, MethodOutput
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import forecast_update_runtime
 from pyracast.method_forecasts import issue as issue_module
@@ -24,6 +25,7 @@ from pyracast.method_forecasts.inputs import (
 )
 from pyracast.method_forecasts.models import SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.plants.capacity import Row
 from pyracast.plants.models import (
     ForecastUpdateState,
     ForecastUpdateStatus,
@@ -31,10 +33,8 @@ from pyracast.plants.models import (
     MethodIssueRefusal,
     MethodIssueVersion,
 )
-from pyracast.shared_correction.correction_file import (
-    DamagedCorrectionFileError,
-    SharedCorrection,
-)
+from pyracast.shared_correction.base_record import InverterAcInService
+from pyracast.shared_correction.version import NewBaseDiagnostics
 from tests.support.forecast_replay import (
     FIRST,
     SECOND,
@@ -45,7 +45,13 @@ from tests.support.forecast_replay import (
     without_reconcile_time_budget,
 )
 from tests.support.invariants import stored_again
-from tests.support.method_issues import LIVE_SLOT, VERSION, pending_slot
+from tests.support.method_issues import (
+    HISTORY_FROM,
+    LIVE_SLOT,
+    TRACKING_ARRAYS,
+    VERSION,
+    pending_slot,
+)
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -181,35 +187,38 @@ def test_the_mark_follows_workspace_access(series_reads: SeriesReads) -> None:
         assert "record_days" not in response.content.decode()
 
 
-@dataclass(frozen=True)
-class _RecordDiagnostics(DayDiagnostics):
-    record_days: int = 0
+type NewBase = Callable[[MethodInput, Sequence[InverterAcInService]], MethodOutput]
 
 
-def _short_record_method(
-    calls: list[MethodInput], record_days: int, **options: Any
-) -> Callable[[MethodInput], MethodOutput]:
+def _short_record_method(calls: list[MethodInput], record_days: int, **options: Any) -> NewBase:
     def counted(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
         return tuple(
             replace(
                 day,
-                diagnostics=_RecordDiagnostics(**vars(day.diagnostics), record_days=record_days),
+                diagnostics=NewBaseDiagnostics(**vars(day.diagnostics), record_days=record_days),
             )
             for day in days
         )
 
-    return hourly_method(SHORT_RECORD_VERSION, calls, share=0.25, reshape=counted, **options)
+    method = hourly_method(SHORT_RECORD_VERSION, calls, share=0.25, reshape=counted, **options)
+    return lambda inputs, _inverter_ac: method(inputs)
 
 
-@pytest.fixture
-def mixed_call(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+@contextmanager
+def _call_reopened_by(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+    *,
+    capacity: tuple[Row, ...] = (),
+    **outage: Any,
 ) -> Iterator[tuple[ReplayPlant, int]]:
     """Tomorrow issued from 9 record days and the day after by today's method, in one call that a
     late outage record then reopens."""
     with without_reconcile_time_budget():
         plant = replay_plant(monkeypatch, settings)
         plant.register()
+        if capacity:
+            plant.capacity(capacity, LIVE_SLOT - timedelta(days=3))
         for day in HISTORY_DAYS:
             plant.meters(day, kind="realtime_generation", value="20")
         plant.morning(LIVE_SLOT)
@@ -220,12 +229,22 @@ def mixed_call(
         )
         saved_at = LIVE_SLOT + timedelta(hours=1)
         today, _ = local_day_bounds(LIVE_SLOT.date(), plant.system.region.timezone)
-        plant.outage(today, None, recorded_at=saved_at, effect="reduced_capacity", panels_mw=60.0)
+        plant.outage(today, None, recorded_at=saved_at, **outage)
         plant.at(saved_at + timedelta(minutes=1))
         reconcile_forecast_updates(saved_at + timedelta(minutes=1))
         plant.issued_calls.clear()
         state = ForecastUpdateState.objects.get(plant=plant.plant, call_scope="ahead")
         yield plant, state.pk
+
+
+@pytest.fixture
+def mixed_call(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> Iterator[tuple[ReplayPlant, int]]:
+    with _call_reopened_by(
+        monkeypatch, settings, effect="reduced_capacity", panels_mw=60.0
+    ) as reopened:
+        yield reopened
 
 
 def _forecast(plant: ReplayPlant, day: date, **query: str) -> dict[str, Any]:
@@ -305,20 +324,31 @@ def test_an_outage_that_leaves_too_few_record_days_keeps_the_stored_figures(
     )
 
 
-@pytest.mark.parametrize(
-    "fault", [DamagedCorrectionFileError("another fingerprint"), FileNotFoundError()]
-)
-def test_an_unreadable_correction_file_keeps_the_stored_figures(
-    mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch, fault: Exception
+def test_a_late_outage_tells_the_new_base_the_inverter_ac_in_service(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    plant, state = mixed_call
+    told: list[Sequence[InverterAcInService]] = []
+    method = _short_record_method([], 8)
 
-    def unreadable() -> SharedCorrection:
-        raise fault
+    def new_base(inputs: MethodInput, inverter_ac: Sequence[InverterAcInService]) -> MethodOutput:
+        told.append(inverter_ac)
+        return method(inputs, inverter_ac)
 
-    monkeypatch.setattr(forecast_update_runtime, "shared_correction", unreadable)
+    monkeypatch.setattr(issue_module, "open_blend_v5", new_base)
+    row = Row(1, HISTORY_FROM, 70, 92, 4, 80, arrays=TRACKING_ARRAYS)
+    with _call_reopened_by(
+        monkeypatch, settings, capacity=(row,), effect="stations_out", stations_out=[1, 2]
+    ) as (plant, state):
+        deliver_forecast_update(state, bypass_admission=True)
 
-    assert _refused_with_the_stored_figures(plant, state) == ("method_error", "correction_file")
+    zone = plant.system.region.timezone
+    assert [list(entries) for entries in told] == [
+        [
+            InverterAcInService(local_day_bounds(HISTORY_FROM, zone)[0], None),
+            InverterAcInService(local_day_bounds(LIVE_SLOT.date(), zone)[0], 40),
+        ]
+    ]
+    assert MethodIssueVersion.objects.filter(issue=plant.issue_on(FIRST)).exists()
 
 
 def test_a_day_outside_the_recorded_call_keeps_the_stored_figures(
@@ -341,7 +371,7 @@ def test_a_passing_fault_of_the_calculation_is_tried_again(
 ) -> None:
     plant, state = mixed_call
 
-    def timed_out(_inputs: MethodInput) -> MethodOutput:
+    def timed_out(_inputs: MethodInput, _inverter_ac: object) -> MethodOutput:
         raise TimeoutError
 
     monkeypatch.setattr(issue_module, "open_blend_v5", timed_out)

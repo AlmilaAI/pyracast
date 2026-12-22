@@ -46,7 +46,7 @@ from pyracast.plants.production import native_production_days
 from . import issue
 from .assemble import slot_day
 from .gate import HOUR
-from .inputs import prepare_recorded_issue, recorded_inputs_match
+from .inputs import Prepared, prepare_recorded_issue, recorded_inputs_match
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
@@ -114,10 +114,8 @@ def _without_supported_hours(
     return tuple(kept)
 
 
-def _prediction(row: MethodIssue, inputs: MethodInput) -> DayForecast:
-    result = issue.forecast(row.version, inputs)
-    if result.version != row.version or tuple(day.day for day in result.days) != inputs.target_days:
-        raise ValueError("A replay must keep the archived version and target days.")
+def _prediction(row: MethodIssue, inputs: MethodInput, prepared: Prepared) -> DayForecast:
+    result = issue.compute_version(row.version, inputs, prepared)
     return result.days[inputs.target_days.index(row.target_date)]
 
 
@@ -260,10 +258,10 @@ def _evaluate_issue(row: ScopedMethodIssue, now: datetime) -> Trial:
             return replace(report, status="no_training_hours_excluded")
         report = replace(report, excluded_training_hours=excluded)
         archive = retrospective_value(row, 60)["intervals"]
-        original = _prediction(row, inputs)
+        original = _prediction(row, inputs, prepared)
         if original.status != "issued" or not _match_archived(archive, _hourly(original, inputs)):
             return replace(report, status="baseline_mismatch", detail="archived_hourly_forecast")
-        changed = _prediction(row, replace(inputs, meter=masked))
+        changed = _prediction(row, replace(inputs, meter=masked), prepared)
         if changed.status != "issued":
             return replace(report, status="shadow_unavailable", detail=changed.status)
         return _score(report, row, archive, _hourly(changed, inputs), now)

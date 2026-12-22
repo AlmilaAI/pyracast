@@ -2,7 +2,7 @@ import logging
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -16,14 +16,13 @@ from pyracast.background.admission import try_forward_update_lock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding, owns, release, take
-from pyracast.forecast_method.contract import DayForecast, MethodInput
+from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, history_start
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
-    ForecastSeries,
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
     ForecastUpdateState,
@@ -35,10 +34,6 @@ from pyracast.plants.models import (
     PlantConfiguration,
     eligible_update_plant,
     plant_is_update_eligible,
-)
-from pyracast.shared_correction.correction_file import (
-    DamagedCorrectionFileError,
-    shared_correction,
 )
 from pyracast.update_clock import in_pre_morning_quiet
 
@@ -55,6 +50,7 @@ from .forecast_update_scope import (
     target_due_since,
 )
 from .inputs import (
+    Prepared,
     prepare_counterfactual_call,
     recorded_weather_inputs_match,
 )
@@ -531,26 +527,12 @@ def _record_transient_failure(
     log_failure(logger, "forecast_update_failed", error, plant_id=plant.pk, state_id=state_id)
 
 
-def _require_correction_file() -> None:
-    try:
-        shared_correction()
-    except (DamagedCorrectionFileError, OSError) as error:
-        raise _PermanentRefusalError(
-            ForecastUpdateRefusalReason.METHOD_ERROR, "correction_file"
-        ) from error
-
-
-def _days_of_version(version: str, inputs: MethodInput) -> dict[date, DayForecast]:
-    if version == ForecastSeries.OPEN_BLEND_V5:
-        _require_correction_file()
-    output = issue.forecast(version, inputs)
-    return {day.day: day for day in issue.checked_output(output, version, inputs.target_days).days}
-
-
-def _computed_days(call_issues: list[MethodIssue], inputs: MethodInput) -> dict[int, DayForecast]:
+def _computed_days(call_issues: list[MethodIssue], prepared: Prepared) -> dict[int, DayForecast]:
     """The day of each issue by the version it was issued with."""
     by_version = {
-        version: _days_of_version(version, inputs)
+        version: {
+            day.day: day for day in issue.compute_version(version, prepared.inputs, prepared).days
+        }
         for version in sorted({row.version for row in call_issues})
     }
     computed = {}
@@ -665,7 +647,7 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                         "meter_withdrawals_changed",
                     )
 
-            computed = _computed_days(call_issues, prepared.inputs)
+            computed = _computed_days(call_issues, prepared)
 
             calculated_at = timezone.now()
             assembled: dict[
