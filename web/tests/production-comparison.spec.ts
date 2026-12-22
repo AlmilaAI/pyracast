@@ -751,12 +751,12 @@ test("available forecast days and inline reasons appear in one table without day
     ).toBeVisible();
     await expect(comparison.getByText(/Days not compared/)).toHaveCount(0);
     await expect(comparison.locator(".comparison-coverage")).toHaveText(
-        "8 of 30 days · 8 hours · Provisional",
+        "8 of 30 days · 8 hours · Provisional production",
     );
     await expect(
-        comparison
-            .getByRole("rowheader")
-            .filter({ hasText: /^\d{1,2} (?:Oct|Nov)\s*Provisional$/ }),
+        comparison.getByRole("rowheader").filter({
+            hasText: /^\d{1,2} (?:Oct|Nov)\s*Provisional production$/,
+        }),
     ).toHaveCount(0);
     await expect(
         comparison.locator(".comparison-list-table tbody"),
@@ -1183,7 +1183,7 @@ test("a fully compared range marks only a provisional day", async ({
             .getByRole("row", { name: /^10 Nov\b/ })
             .getByRole("rowheader")
             .first(),
-    ).toHaveText(/^10 Nov\s*Provisional$/);
+    ).toHaveText(/^10 Nov\s*Provisional production$/);
 });
 
 test("a range with no usable production shows its reason once", async ({

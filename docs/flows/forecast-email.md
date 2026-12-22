@@ -55,7 +55,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   duplicate shortened workspace names with the plant number. Preheaders carry tomorrow's total.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
   production is behind, both emails repeat Forecast's latest usable production warning without an
-  import link; a failed production read logs a fault and omits only the warning.
+  import link; a failed production read logs a fault and omits only the warning. The pages' provisional
+  mark is not in the email.
   Open partial losses and full outages prompt a recorded-state question with an Outages link and
   expected return day when reached, without titles, notes or station numbers; omit damaged prompts.
   A stop is asked about from the day after it was last stated, never minutes after it was entered.

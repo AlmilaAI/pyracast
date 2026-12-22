@@ -89,6 +89,8 @@ const TEXTS = {
         latestUsableProduction: (day) => `Latest usable production: ${day}`,
         latestUsableProductionStale:
             "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+        provisionalForecast: (days) =>
+            `Provisional forecast, based on ${days} days of the plant's production. It improves as the record grows.`,
         updatedAt: (when) => `Updated ${when}`,
         checkOnline: "Connect to the internet to check this day's forecast.",
         forecastOverdue: "Newer forecast data was not available.",
@@ -215,6 +217,8 @@ const TEXTS = {
         latestUsableProduction: (day) => `Son kullanılabilir üretim: ${day}`,
         latestUsableProductionStale:
             "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
+        provisionalForecast: (days) =>
+            `Geçici tahmin: santralin ${days} günlük üretimiyle hesaplandı. Kayıt uzadıkça iyileşir.`,
         updatedAt: (when) => `Güncellendi ${when}`,
         checkOnline:
             "Bu günün tahminini kontrol etmek için internete bağlanın.",
@@ -1501,6 +1505,9 @@ function forecastDay(text, plant, day, format, language) {
     const latestStale =
         latestDay !== null && isLatestProductionStale(day.date, latestDay);
     const notes = [
+        Number.isSafeInteger(day.provisional_record_days)
+            ? text.provisionalForecast(day.provisional_record_days)
+            : "",
         day.stale_reason !== null ? text.forecastOverdue : "",
         latestStale
             ? `${text.latestUsableProduction(format.day(latestDay))} ${text.latestUsableProductionStale}`

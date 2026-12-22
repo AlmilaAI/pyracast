@@ -16,6 +16,7 @@ from pyracast.background.admission import try_forward_update_lock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding, owns, release, take
+from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.irradiance import local_day_bounds
@@ -49,6 +50,7 @@ from .forecast_update_scope import (
     target_due_since,
 )
 from .inputs import (
+    Prepared,
     prepare_counterfactual_call,
     recorded_weather_inputs_match,
 )
@@ -525,6 +527,30 @@ def _record_transient_failure(
     log_failure(logger, "forecast_update_failed", error, plant_id=plant.pk, state_id=state_id)
 
 
+def _computed_days(call_issues: list[MethodIssue], prepared: Prepared) -> dict[int, DayForecast]:
+    """The day of each issue by the version it was issued with."""
+    by_version = {
+        version: {
+            day.day: day for day in issue.compute_version(version, prepared.inputs, prepared).days
+        }
+        for version in sorted({row.version for row in call_issues})
+    }
+    computed = {}
+    for row in call_issues:
+        day = by_version[row.version].get(row.target_date)
+        if day is None:
+            raise _PermanentRefusalError(ForecastUpdateRefusalReason.METHOD_ERROR, "missing_day")
+        if day.status != "issued":
+            raise _PermanentRefusalError(
+                ForecastUpdateRefusalReason.INSUFFICIENT_HISTORY
+                if day.status in ("short_meter_history", "short_analog_history")
+                else ForecastUpdateRefusalReason.METHOD_ERROR,
+                day.status,
+            )
+        computed[row.pk] = day
+    return computed
+
+
 def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) -> None:
     started = time.monotonic()
     claimed = _claim_state(state_id, bypass_admission=bypass_admission)
@@ -621,30 +647,14 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                         "meter_withdrawals_changed",
                     )
 
-            output = issue.checked_output(
-                issue.forecast(rep.version, prepared.inputs),
-                rep.version,
-                prepared.inputs.target_days,
-            )
-            by_day = {day.day: day for day in output.days}
-            for target_issue in call_issues:
-                day_result = by_day.get(target_issue.target_date)
-                if day_result is None or day_result.status != "issued":
-                    detail = "missing_day" if day_result is None else day_result.status
-                    reason = (
-                        ForecastUpdateRefusalReason.INSUFFICIENT_HISTORY
-                        if day_result is not None
-                        and day_result.status in ("short_meter_history", "short_analog_history")
-                        else ForecastUpdateRefusalReason.METHOD_ERROR
-                    )
-                    raise _PermanentRefusalError(reason, detail)
+            computed = _computed_days(call_issues, prepared)
 
             calculated_at = timezone.now()
             assembled: dict[
                 int, tuple[dict[str, object], dict[str, object], dict[str, object]]
             ] = {}
             for target_issue in call_issues:
-                day_result = by_day[target_issue.target_date]
+                day_result = computed[target_issue.pk]
                 configuration = cast(PlantConfiguration, target_issue.configuration)
                 values = issue.recorded_day_payloads(
                     call.site,
@@ -652,7 +662,7 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                     prepared,
                     cap_rows,
                     day_result,
-                    rep.version,
+                    target_issue.version,
                     target_issue.issued_at,
                     target_issue.slot_at,
                 )

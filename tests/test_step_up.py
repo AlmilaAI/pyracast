@@ -25,6 +25,7 @@ from allauth.socialaccount.internal import statekit
 from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import User
+from django.contrib.sessions.exceptions import SessionInterrupted
 from django.contrib.sessions.models import Session
 from django.core import mail
 from django.db import DatabaseError, connection, transaction
@@ -1131,6 +1132,45 @@ def test_a_provider_callback_whose_session_save_times_out_answers_busy_and_keeps
     assert state in client.session["socialaccount_states"]
 
 
+def test_a_provider_return_whose_session_save_times_out_leads_back_to_the_sign_in_screen(
+    now: float, providers: None, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    user, client, _other = arranged(WRITES["connect"])
+    state = connection_started(client, now)
+    client.raise_request_exception = False
+    client.defaults["HTTP_SEC_FETCH_MODE"] = "navigate"
+
+    with session_row_held(session_key(client)):
+        response = callback(client, state)
+
+    assert (response.status_code, response["Location"]) == (302, CALLBACK + "&error=busy")
+    assert "no-store" in response["Cache-Control"]
+    assert session_cookie(response) is None
+    assert credentials(user)["identities"] == []
+    assert state in client.session["socialaccount_states"]
+    lines = [record.getMessage() for record in pyracast_logs.records]
+    assert any("provider_sign_in_failed code=busy" in line for line in lines)
+    assert not any(state in line or "provider-code" in line for line in lines)
+    assert callback(client, state)["Location"] == CALLBACK
+
+
+def test_a_provider_return_whose_session_ended_leads_back_to_the_sign_in_screen(
+    now: float, providers: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _user, client, _other = arranged(WRITES["connect"])
+    state = connection_started(client, now)
+    client.raise_request_exception = False
+    client.defaults["HTTP_SEC_FETCH_MODE"] = "navigate"
+
+    def interrupted(*args: Any, **kwargs: Any) -> Any:
+        raise SessionInterrupted("The session serialization lock was lost.")
+
+    monkeypatch.setattr(statekit, "unstash_state", interrupted)
+    response = callback(client, state)
+
+    assert (response.status_code, response["Location"]) == (302, CALLBACK + "&error=session_ended")
+
+
 def test_a_provider_callback_whose_session_lock_is_lost_answers_session_ended(
     now: float,
     providers: None,
@@ -1175,6 +1215,23 @@ def test_a_connect_redirect_whose_session_save_times_out_answers_busy_and_keeps_
 
     assert (response.status_code, response.json()["code"]) == (503, "busy")
     assert session_cookie(response) is None
+    assert session_user(client) == user.pk
+    assert "socialaccount_states" not in client.session
+
+
+def test_a_connect_navigation_whose_session_save_times_out_leads_back_and_keeps_the_session(
+    providers: None,
+) -> None:
+    case = WRITES["connect-redirect"]
+    user, client, _other = arranged(case)
+    token = token_of(client)
+    client.raise_request_exception = False
+    client.defaults["HTTP_SEC_FETCH_MODE"] = "navigate"
+
+    with session_row_held(session_key(client)):
+        response = case.send(client, token, None)
+
+    assert (response.status_code, response["Location"]) == (302, CALLBACK + "&error=busy")
     assert session_user(client) == user.pk
     assert "socialaccount_states" not in client.session
 

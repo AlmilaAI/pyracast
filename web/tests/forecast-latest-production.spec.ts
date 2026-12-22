@@ -175,8 +175,10 @@ function forecastWithLatestProduction(
     {
         date = FORECAST_DATE,
         forecastUpdate,
+        provisionalRecordDays = null,
     }: {
         date?: string;
+        provisionalRecordDays?: number | null;
         forecastUpdate?: {
             state: "none" | "updated" | "updating" | "failed";
             updated_at: string | null;
@@ -195,6 +197,7 @@ function forecastWithLatestProduction(
         },
         forecast_reasons: [],
         forecast_basis: basisPayload(latestUsableDay, { measurementBasis }),
+        provisional_record_days: provisionalRecordDays,
         ...(forecastUpdate ? { forecast_update: forecastUpdate } : {}),
         result: {
             complete: true,
@@ -277,6 +280,7 @@ async function openForecast(page: Page, date = FORECAST_DATE) {
 async function savedForecastHtml(
     language: "en" | "tr",
     latestUsableDay: string | null,
+    provisionalRecordDays: number | null = null,
 ) {
     const database = savedDatabase({
         records: {
@@ -326,6 +330,7 @@ async function savedForecastHtml(
                     affected: null,
                     assumed_state: null,
                     forecast_basis: basisPayload(latestUsableDay),
+                    provisional_record_days: provisionalRecordDays,
                     rows: [
                         {
                             start: `${FORECAST_DATE}T08:00:00Z`,
@@ -721,3 +726,71 @@ test("saved offline forecast omits recent line and renders stale warning with ex
     const missing = await savedForecastHtml("en", null);
     expect(missing).not.toContain("Latest usable production:");
 });
+
+const provisionalText = {
+    en: "Provisional forecast, based on 9 days of the plant's production. It improves as the record grows.",
+    tr: "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı. Kayıt uzadıkça iyileşir.",
+} as const;
+
+for (const language of ["en", "tr"] as const) {
+    test(`a forecast on a few days of production says so above its figures in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await setupApp(page, { language });
+        await page.route(
+            `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+            (route) => {
+                const asIssued =
+                    new URL(route.request().url()).searchParams.get(
+                        "as_issued",
+                    ) === "true";
+                return route.fulfill({
+                    json: forecastWithLatestProduction(
+                        "2026-12-19",
+                        "ac_generation",
+                        {
+                            provisionalRecordDays: asIssued ? 9 : null,
+                            forecastUpdate: {
+                                state: "updated",
+                                updated_at: "2026-12-21T07:30:00Z",
+                                as_issued_available: true,
+                                showing_as_issued: asIssued,
+                            },
+                        },
+                    ),
+                });
+            },
+        );
+        await openForecast(page);
+        const notice = page.locator("[data-provisional-forecast] .notice");
+        await expect(page.locator(".forecast-stats")).toBeVisible();
+        await expect(notice).toHaveCount(0);
+
+        await page
+            .getByRole("button", {
+                name: /Show the forecast as of|tahmini göster/,
+            })
+            .click();
+        await expect(notice).toHaveText(provisionalText[language]);
+        await expect(notice).not.toHaveClass(/warning/);
+        const figures = await page.locator(".forecast-stats").boundingBox();
+        const line = await notice.boundingBox();
+        expect(line!.y + line!.height).toBeLessThanOrEqual(figures!.y);
+        expect(
+            await page.evaluate(
+                () =>
+                    document.documentElement.scrollWidth -
+                    document.documentElement.clientWidth,
+            ),
+        ).toBeLessThanOrEqual(0);
+    });
+
+    test(`a saved day keeps its provisional line in ${language}`, async () => {
+        const provisional = await savedForecastHtml(language, null, 9);
+        expect(provisional).toContain(provisionalText[language]);
+
+        const settled = await savedForecastHtml(language, null);
+        expect(settled).not.toMatch(/Provisional forecast|Geçici tahmin/);
+    });
+}
