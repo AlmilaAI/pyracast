@@ -1551,8 +1551,10 @@ def test_altitude_lookup_stays_fast_when_the_planner_believes_the_weather_is_emp
     from pyracast.hosted_weather.points import rounded_point
 
     midnight = QUIET_NOW.replace(hour=0)
-    seed_hosted_runs(_weather_day(midnight - offset * DAY, QUIET_NOW) for offset in range(1, 1501))
-    first = HostedRun.objects.order_by("pk").values_list("pk", flat=True)[0]
+    days = [_weather_day(midnight - offset * DAY, QUIET_NOW) for offset in range(1, 1501)]
+    for empty in days[:-1]:
+        empty.ghi = [None] * 24
+    seed_hosted_runs(days)
     with transaction.atomic(), connection.cursor() as cursor:
         for table in ("hostedrun", "hostedrunevidence", "hostedrunavailability"):
             cursor.execute(
@@ -1561,10 +1563,12 @@ def test_altitude_lookup_stays_fast_when_the_planner_believes_the_weather_is_emp
                 [f"hosted_weather_{table}"],
             )
         cursor.execute("SET LOCAL statement_timeout = '1s'")
-        found = operator._select_facts_source(
-            rounded_point(39, 35), as_of=QUIET_NOW, mode=Mode.PAID
-        )
-    assert found == (first, 810.0)
+        with CaptureQueriesContext(connection) as statements:
+            found = operator._select_facts_source(
+                rounded_point(39, 35), as_of=QUIET_NOW, mode=Mode.PAID
+            )
+    assert found == (days[-1].pk, 810.0)
+    assert len(statements) == 4
 
 
 def test_ready_weather_alone_cannot_qualify_an_undeclared_array_direction(
