@@ -303,9 +303,6 @@ msgstr ""
 "Kayıtlara göre santral %(day)s %(time)s itibarıyla duruyor. Üretim yeniden "
 "başladı mı?"
 
-msgid "The price is zero in %(count)d hours tomorrow"
-msgstr "Yarın %(count)d saatte fiyat sıfır"
-
 #, python-format
 msgid ""
 "The plant produced nothing yesterday from %(time)s until the evening. Is it "
@@ -313,6 +310,9 @@ msgid ""
 msgstr ""
 "Santral dün %(time)s sonrasında akşama kadar üretmedi. Üretim yeniden "
 "başladı mı?"
+
+msgid "The price is zero in %(count)d hours tomorrow"
+msgstr "Yarın %(count)d saatte fiyat sıfır"
 
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."
