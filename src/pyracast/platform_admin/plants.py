@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, cast
@@ -413,18 +414,24 @@ def save_plant_details(
         export_limit = (
             earliest.export_limit_mw if form._preserved_export_limit else values.export_limit_mw
         )
-        row = Row(
-            earliest.entry,
-            cast(date, values.first_day),
-            export_limit,
-            values.dc_capacity_mw,
-            earliest.inverter_station_count,
+        corrected_powers = {
+            name
+            for name, power in (("inverter_capacity_mw", new_ac), ("export_limit_mw", export_limit))
+            if power != getattr(earliest, name)
+        }
+        row = replace(
+            earliest,
+            first_day=cast(date, values.first_day),
+            export_limit_mw=export_limit,
+            dc_capacity_mw=values.dc_capacity_mw,
             inverter_capacity_mw=new_ac,
             arrays=arrays,
             stations=reconcile_station_ac(earliest.stations, new_ac),
-            storage=earliest.storage,
-            other_generation=earliest.other_generation,
-            provenance=earliest.provenance,
+            provenance={
+                name: source
+                for name, source in earliest.provenance.items()
+                if name not in corrected_powers
+            },
         )
         location = site.location()
         validate_location(**location)

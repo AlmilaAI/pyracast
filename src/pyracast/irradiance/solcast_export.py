@@ -1,7 +1,6 @@
 import json
 from dataclasses import dataclass
 from datetime import datetime
-from hashlib import sha256
 from math import isfinite
 from pathlib import Path
 from typing import Any
@@ -82,10 +81,3 @@ def read_trusted_file(path: Path, *, suffixes: frozenset[str], trusted_root: Pat
         raise ValueError(
             f"Input must be an existing {kinds} file within the trusted directory"
         ) from None
-
-
-def load_json_file(path: Path, *, trusted_root: Path | None = None) -> tuple[object, str]:
-    raw = read_trusted_file(
-        path, suffixes=frozenset({".json"}), trusted_root=trusted_root or Path.cwd()
-    )
-    return parse_json(raw.decode("utf-8")), sha256(raw).hexdigest()

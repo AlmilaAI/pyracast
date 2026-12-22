@@ -1,7 +1,9 @@
 import html
 import json
 import re
+from dataclasses import fields, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1976,6 +1978,68 @@ def test_console_review_renders_regime_warnings_phase_and_turkish_self_label() -
     assert "10 y\u0131ll\u0131k al\u0131m dönemi sonras\u0131" in tr2_after
 
 
+def test_a_saved_licence_and_sales_row_keeps_every_field_it_was_given() -> None:
+    from pyracast.plants.regime import ConsumptionSiteSpec, RegimeRow, _resolve_workspace_row
+
+    site = ConsumptionSiteSpec(
+        name="Factory",
+        contract_power_kw=500.0,
+        same_metering_point=True,
+        subscriber_group="other",
+        subscriber_group_other="Cold store",
+        voltage_level="mv",
+        tariff_time_structure="single",
+        meter_code="M-1",
+    )
+    given: dict[str, Any] = {
+        "entry": 0,
+        "first_day": date(2026, 1, 1),
+        "licence_kind": "licensed",
+        "seller": "other",
+        "licence_power_mwe": 10.0,
+        "licence_power_mwm": 12.0,
+        "connection_power_mw": 9.0,
+        "aggregator_name": "Aggregator",
+        "aggregator_code": "AGG",
+        "seller_other": "Sister company",
+        "imbalance_cost_share_pct": Decimal("12.5000"),
+        "seller_fee_per_mwh": Decimal("1.250000"),
+        "seller_fee_currency": "TRY",
+        "scheme": "other",
+        "scheme_other": "Pilot",
+        "scheme_version": "2",
+        "has_scheme_addition": True,
+        "scheme_addition": "Local parts",
+        "scheme_ends_on": date(2036, 1, 1),
+        "call_letter_reference": "CL-1",
+        "call_letter_date": date(2024, 1, 1),
+        "connection_agreement_date": date(2024, 6, 1),
+        "acceptance_date": date(2025, 6, 1),
+        "purchase_start": date(2025, 7, 1),
+        "grid_level": "transmission",
+        "feeds_consumer_at_connection_point": True,
+        "consumption_sites": (site,),
+        "field_sources": {"seller": "assumed"},
+    }
+    names = {item.name for item in fields(RegimeRow)}
+    assert given.keys() == names
+    row = RegimeRow(**given)
+
+    saved = _resolve_workspace_row(row, (), entry=4)
+
+    assert saved.entry == 4
+    for name in names - {"entry", "consumption_sites", "field_sources"}:
+        assert getattr(saved, name) == given[name], name
+    [saved_site] = saved.consumption_sites
+    assert replace(saved_site, field_sources={}) == site
+    declared = {item.name for item in fields(ConsumptionSiteSpec)} - {"field_sources"}
+    assert saved_site.field_sources == dict.fromkeys(declared, "declared")
+    assert saved.field_sources == dict.fromkeys(
+        names - {"entry", "first_day", "consumption_sites", "field_sources"}, "declared"
+    )
+    assert len(saved.values) == len(names) - 2
+
+
 def test_console_corrects_unlicensed_grid_level_before_and_after_approval() -> None:
     system = make_system()
     member_client = Client()
@@ -2197,6 +2261,46 @@ def test_console_add_plant_records_layout_regime_and_equipment(
     )
     assert saved.status_code == 302, saved.content
     assert Plant.objects.get(pk=site_free.plant.pk).name == "Still Editable"
+
+
+def test_console_edit_drops_the_assumed_mark_only_from_a_corrected_power() -> None:
+    from pyracast.plants.capacity import capacity_rows, current_capacity
+
+    tenant = Tenant.objects.create(name="Factory roof")
+    client, _ = verified_admin()
+    created = client.post(
+        f"/admin/workspaces/{tenant.pk}/plants/new/",
+        {
+            "name": "Factory roof",
+            "latitude": "39.2",
+            "longitude": "32.2",
+            "mount_card": "ground_fixed",
+            "direction": "south",
+            "licence_choice": "unlicensed_own_site",
+            "dc_capacity_mw": "1.5",
+            "permitted_power_mw": "1.2",
+            "surplus_to_grid": "yes",
+            "production_start": plant_today().isoformat(),
+            "site_equipment": "none",
+        },
+    )
+    assert created.status_code == 302, created.content
+    region = Region.objects.get(tenant=tenant)
+    plant = Plant.objects.get(region=region)
+    both_assumed = {"inverter_capacity_mw": "assumed", "export_limit_mw": "assumed"}
+
+    def save(**changes: str) -> tuple[int, dict[str, str]]:
+        saved = client.post(
+            f"/admin/plants/{region.pk}/details/", details(client, region, **changes)
+        )
+        assert saved.status_code == 302, saved.content
+        capacity = current_capacity(plant.pk)
+        [row] = capacity_rows(capacity)
+        return capacity.revision, dict(row.provenance)
+
+    assert save(name="Renamed") == (1, both_assumed)
+    assert save(inverter_capacity_mw="1.1") == (2, {"export_limit_mw": "assumed"})
+    assert save(export_limit_mw="0.9") == (3, {})
 
 
 def test_console_review_renders_every_fingerprint_fact_en_and_tr() -> None:
