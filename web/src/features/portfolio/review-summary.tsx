@@ -7,7 +7,7 @@ import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
-import { ContactText } from "@/features/plant/contact-text";
+import { ContactText } from "@/ui/contact-email";
 import {
     formatForecastReason,
     type ForecastReason,

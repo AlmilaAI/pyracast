@@ -17,7 +17,7 @@ import {
     registrationRowLabels,
     type RegistrationSummaryRowKey,
 } from "@/features/portfolio/registration-summary-rows";
-import { ContactText } from "./contact-text";
+import { ContactText } from "@/ui/contact-email";
 import { ForecastNoticeLine } from "./forecast-notice-line";
 import { formatForecastReason } from "./forecast-notice";
 import { formatLayoutDirection } from "./workspace/layout-direction";
