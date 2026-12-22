@@ -360,7 +360,6 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
     system, plant, delivery, facts = method_email
     earlier = compose(delivery, SLOT).context
     assert earlier["open_losses"] == []
-    assert all(row["assumed_state"] is None for row in cast(list[dict[str, Any]], earlier["days"]))
     other, another = make_plant(monkeypatch, label="elsewhere")
     assert (other.region.latitude, other.region.longitude) == (
         system.region.latitude,
@@ -1257,7 +1256,7 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
     no_forecast_context = {
         **asked_context,
         "days": [
-            {**row, "normal": None, "outage": None, "assumed_state": None}
+            {**row, "normal": None, "outage": None}
             for row in cast(list[dict[str, Any]], asked_context["days"])
         ],
     }

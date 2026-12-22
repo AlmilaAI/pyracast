@@ -145,22 +145,6 @@ def _safe_basis_with_rows(
         return None
 
 
-def safe_forecast_basis(
-    issue: MethodIssue, *, version: MethodIssueVersion | None = None
-) -> ForecastBasis | None:
-    resolved = _safe_basis_with_rows(issue, version=version)
-    return None if resolved is None else resolved[0]
-
-
-def forecast_basis_payload(
-    source: Chosen | Issued | MethodIssue | None,
-) -> dict[str, object] | None:
-    issue = source.issue if isinstance(source, (Chosen, Issued)) else source
-    version = source.version if isinstance(source, Chosen) else None
-    basis = safe_forecast_basis(issue, version=version) if issue else None
-    return basis.as_dict() if basis else None
-
-
 LATEST_USABLE_PRODUCTION_WARNING_DAYS = METER_LAG_DAYS + 3
 
 
