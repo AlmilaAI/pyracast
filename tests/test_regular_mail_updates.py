@@ -50,7 +50,7 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.notifications.operations import configure_reminders
-from pyracast.notifications.preparation import compose, prepare_delivery
+from pyracast.notifications.preparation import ProductionDays, compose, prepare_delivery
 from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.notifications.scheduler import enqueue_due
@@ -876,10 +876,12 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
 
     refund_snapshot: dict[str, Any] = {}
 
-    def paused_prepare_delivery(delivery: NotificationDelivery, now: datetime) -> None:
+    def paused_prepare_delivery(
+        delivery: NotificationDelivery, now: datetime, production: ProductionDays
+    ) -> None:
         in_prepare.set()
         assert nowait_checked.wait(timeout=10)
-        real_prepare_delivery(delivery, now)
+        real_prepare_delivery(delivery, now, production)
 
     monkeypatch.setattr(jobs, "prepare_delivery", paused_prepare_delivery)
 
@@ -2677,7 +2679,7 @@ def test_combined_wait_recheck_and_database_error_isolation(
     monkeypatch.setattr(jobs, "revalidate_before_transmit", revalidate_db_error)
     caplog.clear()
     with pytest.raises(OperationalError):
-        jobs._revalidate_message(delivery, SLOT, EmailMultiAlternatives())
+        jobs._revalidate_message(delivery, SLOT, EmailMultiAlternatives(), {})
     assert "notification_revalidation_failed" not in caplog.text
 
 

@@ -1,7 +1,6 @@
 import enum
 import logging
 import uuid
-from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime
 
@@ -52,12 +51,12 @@ from pyracast.notifications.outbox import protected_mail_due
 from pyracast.notifications.preparation import (
     FROZEN_FIELDS,
     FigureChangedError,
+    ProductionDays,
     defer_for_morning_forecast,
     discard_freeze,
     freeze_outdated,
     precompute_production,
     prepare_delivery,
-    production_days,
     revalidate_before_transmit,
 )
 from pyracast.notifications.recipients import (
@@ -224,10 +223,13 @@ def _stopped(delivery: NotificationDelivery, now: datetime, reason: str = "") ->
 
 
 def _revalidate_message(
-    delivery: NotificationDelivery, now: datetime, message: EmailMultiAlternatives
+    delivery: NotificationDelivery,
+    now: datetime,
+    message: EmailMultiAlternatives,
+    production: ProductionDays,
 ) -> None:
     try:
-        rebuilt = revalidate_before_transmit(delivery, now)
+        rebuilt = revalidate_before_transmit(delivery, now, production)
         if not rebuilt:
             return
         fresh = build_message(delivery)
@@ -240,9 +242,6 @@ def _revalidate_message(
     message.body = fresh.body
     message.alternatives = list(fresh.alternatives)
     message.attachments = list(fresh.attachments)
-
-
-_marker_assessment = ContextVar[Assessment | None]("marker_assessment", default=None)
 
 
 def _verified_update(
@@ -259,7 +258,12 @@ def _verified_update(
 
 
 def _mark_transmit(
-    delivery_id: int, token: uuid.UUID, now: datetime, message: EmailMultiAlternatives
+    delivery_id: int,
+    token: uuid.UUID,
+    now: datetime,
+    message: EmailMultiAlternatives,
+    production: ProductionDays,
+    assessment: Assessment | None,
 ) -> bool:
     clock = Clock(now)
     with transaction.atomic():
@@ -281,7 +285,7 @@ def _mark_transmit(
             return False
         try:
             if delivery.is_update and not _verified_update(
-                delivery, peers, _marker_assessment.get(), check_now, limit
+                delivery, peers, assessment, check_now, limit
             ):
                 return False
             resolved, reason = _authorize(delivery, limit, check_authority=not delivery.is_update)
@@ -289,7 +293,7 @@ def _mark_transmit(
                 return False
             if _only_on_page(delivery, check_now):
                 return _skip(delivery, NotificationDeliveryError.PROVISIONAL_FORECAST)
-            _revalidate_message(delivery, check_now, message)
+            _revalidate_message(delivery, check_now, message, production)
         except FigureChangedError:
             defer_before_marker(delivery, check_now)
             return False
@@ -374,7 +378,10 @@ def _freeze_unavailable(
 
 
 def _prepared_message(
-    delivery: NotificationDelivery, now: datetime, readiness: Readiness
+    delivery: NotificationDelivery,
+    now: datetime,
+    readiness: Readiness,
+    production: ProductionDays,
 ) -> EmailMultiAlternatives | None:
     frozen = delivery.prepared_message is not None
     if readiness is Readiness.FAILED and not frozen and not delivery.is_update:
@@ -382,7 +389,7 @@ def _prepared_message(
     try:
         if delivery.is_update and readiness is Readiness.FAILED:
             raise ValueError("Cannot establish forecast readiness.")
-        prepare_delivery(delivery, now)
+        prepare_delivery(delivery, now, production)
         return build_message(delivery)
     except DatabaseError, FigureChangedError:
         raise
@@ -483,7 +490,7 @@ def _claim_assessed(
 def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | None:
     for attempt in range(2):
         production = precompute_production(claim.delivery, clock.now())
-        with production_days.set(production), transaction.atomic():
+        with transaction.atomic():
             delivery = _locked_delivery(claim.delivery.pk)
             if delivery is None or not owns(
                 delivery, claim.token, NotificationDeliveryStatus.SENDING, (now := clock.now())
@@ -491,7 +498,7 @@ def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | Non
                 return None
             delivery.refresh_from_db(fields=("prepared_message",))
             try:
-                message = _prepared_message(delivery, now, claim.readiness)
+                message = _prepared_message(delivery, now, claim.readiness, production)
             except FigureChangedError:
                 if attempt:
                     defer_before_marker(delivery, now)
@@ -541,13 +548,11 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
             )
             assessment = assess_delivery(frozen, clock.now()) if frozen.is_update else None
             production = precompute_production(frozen, clock.now())
-            with (
-                production_days.set(production),
-                _marker_assessment.set(assessment),
-                transaction.atomic(),
-            ):
+            with transaction.atomic():
                 at_work.take()
-                transmitting = _mark_transmit(delivery_id, token, clock.now(), message)
+                transmitting = _mark_transmit(
+                    delivery_id, token, clock.now(), message, production, assessment
+                )
             return transmitting
 
         try:

@@ -1,7 +1,6 @@
 import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -375,7 +374,6 @@ def delivery_matches_live(
 
 
 type ProductionDays = Mapping[tuple[int, int | None], str | None]
-production_days = ContextVar[ProductionDays | None]("production_days", default=None)
 
 
 class FigureChangedError(Exception):
@@ -420,14 +418,28 @@ def precompute_production(delivery: NotificationDelivery, now: datetime) -> Prod
     return {key: latest.isoformat() if latest else None}
 
 
+def _latest_production_day(
+    issue: MethodIssue, version: MethodIssueVersion | None, production: ProductionDays | None
+) -> str | None:
+    if production is None:
+        latest = safe_latest_usable_production_day(issue, version)
+        return latest.isoformat() if latest else None
+    key = (issue.pk, version.pk if version else None)
+    if key not in production:
+        raise FigureChangedError
+    return production[key]
+
+
 def compose(
     delivery: NotificationDelivery,
     now: datetime,
     *,
     plant: Plant | None = None,
     resolution_minutes: int | None = None,
+    production: ProductionDays | None = None,
 ) -> PreparedForecast:
-    """Composes as of `now`: the issues, their versions, reference morning and outages."""
+    """Composes as of `now`: the issues, their versions, reference morning and outages.
+    Without `production`, read before the caller took its locks, it is read here."""
     today, tomorrow = slot_days(delivery)
     plant = plant if plant is not None else report_plant(delivery)
     requested = plant_forecast_interval(plant, resolution_minutes)
@@ -453,18 +465,10 @@ def compose(
         resolution_minutes=requested,
         update_statuses=update_statuses,
     )
-    if issue is not None:
-        key = (issue.pk, issue_version.pk if issue_version else None)
-        latest_production = production_days.get()
-        if latest_production is None:
-            latest = safe_latest_usable_production_day(issue, issue_version)
-            latest_day = latest.isoformat() if latest else None
-        elif key in latest_production:
-            latest_day = latest_production[key]
-        else:
-            raise FigureChangedError
-        if latest_day is not None:
-            context["latest_usable_production_day"] = latest_day
+    if issue is not None and (
+        latest_day := _latest_production_day(issue, issue_version, production)
+    ):
+        context["latest_usable_production_day"] = latest_day
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
@@ -648,25 +652,37 @@ def _prepare_loss_prompt(
     return isolate_open_loss_prompt(delivery.pk, format_prompt, None)
 
 
-def prepare_delivery(delivery: NotificationDelivery, now: datetime) -> None:
+def prepare_delivery(
+    delivery: NotificationDelivery, now: datetime, production: ProductionDays | None = None
+) -> None:
     if not is_proven_unsent(delivery):
         return
     if delivery.prepared_message is None:
-        _freeze(delivery, compose(delivery, now), now)
+        _freeze(delivery, compose(delivery, now, production=production), now)
     elif delivery.prepared_message.get("format") != PreparedMessageFormat.PLAIN:
         plant = report_plant(delivery)
         if _message_matches_live(delivery, plant, now):
             _refresh_open_losses(delivery, delivery.prepared_message, now)
         else:
-            resolution_minutes = _frozen_resolution_minutes(delivery.prepared_message)
-            _freeze(
-                delivery,
-                compose(delivery, now, plant=plant, resolution_minutes=resolution_minutes),
-                now,
-            )
+            _recompose(delivery, plant, now, production)
 
 
-def revalidate_before_transmit(delivery: NotificationDelivery, now: datetime) -> bool:
+def _recompose(
+    delivery: NotificationDelivery,
+    plant: Plant | None,
+    now: datetime,
+    production: ProductionDays | None,
+) -> None:
+    minutes = _frozen_resolution_minutes(delivery.prepared_message)
+    prepared = compose(
+        delivery, now, plant=plant, resolution_minutes=minutes, production=production
+    )
+    _freeze(delivery, prepared, now)
+
+
+def revalidate_before_transmit(
+    delivery: NotificationDelivery, now: datetime, production: ProductionDays | None = None
+) -> bool:
     """Check durable figure identity first; rebuild once if changed and return whether rebuilt."""
     if not is_proven_unsent(delivery):
         return False
@@ -679,12 +695,7 @@ def revalidate_before_transmit(delivery: NotificationDelivery, now: datetime) ->
         and delivery.prepared_message.get("format") == PreparedMessageFormat.PLAIN
     ):
         return False
-    resolution_minutes = _frozen_resolution_minutes(delivery.prepared_message)
-    _freeze(
-        delivery,
-        compose(delivery, now, plant=plant, resolution_minutes=resolution_minutes),
-        now,
-    )
+    _recompose(delivery, plant, now, production)
     return True
 
 
