@@ -1731,6 +1731,12 @@ erDiagram
         varchar_16 today_update_status
         varchar_16 tomorrow_update_status
         timestamp_with_time_zone forecast_update_waited_at "nullable"
+        timestamp_with_time_zone cutoff_at "nullable"
+        varchar_8 gate
+        bigint predecessor_id FK "nullable; references notifications_notificationdelivery.id"
+        timestamp_with_time_zone source_changed_at "nullable"
+        date target_date "nullable"
+        varchar_32 update_decision_reason
     }
     notifications_notificationsettings {
         smallint id PK
@@ -1800,6 +1806,7 @@ erDiagram
     plants_methodissue |o--o{ notifications_notificationdelivery : "today_issue_id"
     plants_methodissueversion |o--o{ notifications_notificationdelivery : "method_issue_version_id"
     plants_methodissueversion |o--o{ notifications_notificationdelivery : "today_issue_version_id"
+    notifications_notificationdelivery |o--o{ notifications_notificationdelivery : "predecessor_id"
     accounts_workspaceinvitation |o--o{ notifications_outboundmail : "invitation_id"
     regions_auditevent |o--o{ notifications_outboundmail : "audit_event_id"
     plants_plant |o--o{ notifications_outboundmail : "plant_id"
@@ -1824,6 +1831,7 @@ erDiagram
 - `notificationdelivery_due_idx`: `INDEX ("available_at", "id") WHERE "status" IN ('pending', 'retry', 'sending')`
 - `notificationdelivery_figure_identity_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_notificationdelivery_figure_identity()`
 - `notificationdelivery_forecast_kind_chk`: `CHECK ("forecast_kind" IN ('', 'current', 'saved_complete', 'saved_partial', 'unavailable'))`
+- `notificationdelivery_gate_chk`: `CHECK ("gate" IN ('', 'sale', 'plan'))`
 - `notificationdelivery_language_chk`: `CHECK ("language" IN ('en', 'tr'))`
 - `notificationdelivery_last_error_chk`: `CHECK ("last_error" IN ('', 'missed_schedule', 'delivery_deadline_exceeded', 'cancelled_by_settings_change', 'schedule_or_authority_changed', 'no_recipients', 'invalid_recipient', 'recipient_limit_exceeded', 'definition_trashed', 'interrupted_send', 'interrupted_connection', 'mail_not_sent', 'mail_configuration_invalid', 'mail_credentials_rejected', 'mail_authorization_revoked', 'mail_rate_limited', 'mail_rejected', 'mail_sender_forbidden', 'mail_preparation_failed', 'mail_outcome_uncertain', 'restored'))`
 - `notificationdelivery_lease_chk`: `CHECK ((("lease_expires_at" IS NOT NULL AND "lease_token" IS NOT NULL AND "status" IN ('sending', 'uncertain')) OR ("lease_expires_at" IS NULL AND "lease_token" IS NULL AND NOT ("status" IN ('sending')))))`
@@ -1833,7 +1841,7 @@ erDiagram
 - `notificationdelivery_prepared_at_chk`: `CHECK ((("forecast_complete" IS NULL AND "forecast_kind" = '' AND "prepared_at" IS NULL) OR (NOT ("forecast_kind" = '') AND "prepared_at" IS NOT NULL)))`
 - `notificationdelivery_prepared_format_chk`: `CHECK (("prepared_message" -> 'format') IN ('"xlsx"'::jsonb, '"plain"'::jsonb))`
 - `notificationdelivery_prepared_message_chk`: `CHECK ((NOT ("status" = 'sending') OR "transmit_started_at" IS NULL OR "prepared_message" IS NOT NULL))`
-- `notificationdelivery_schedule_scheduled_for_uniq`: `UNIQUE ("schedule_id", "scheduled_for")`
+- `notificationdelivery_schedule_scheduled_for_uniq`: `UNIQUE INDEX ("schedule_id", "scheduled_for") WHERE "gate" = ''`
 - `notificationdelivery_status_chk`: `CHECK ("status" IN ('pending', 'retry', 'sending', 'sent', 'failed', 'uncertain', 'skipped', 'cancelled'))`
 - `notificationdelivery_today_issue_version_chk`: `CHECK (("today_issue_version_id" IS NULL OR "today_issue_id" IS NOT NULL))`
 - `notificationdelivery_today_overlay_revs_chk`: `CHECK (("today_overlay_revision_ids" IS NULL OR ("today_issue_id" IS NOT NULL AND jsonb_typeof("today_overlay_revision_ids") = 'array')))`
@@ -1842,6 +1850,10 @@ erDiagram
 - `notificationdelivery_tomorrow_overlay_revs_chk`: `CHECK (("tomorrow_overlay_revision_ids" IS NULL OR ("method_issue_id" IS NOT NULL AND jsonb_typeof("tomorrow_overlay_revision_ids") = 'array')))`
 - `notificationdelivery_tomorrow_served_minutes_chk`: `CHECK (("tomorrow_served_minutes" IS NULL OR ("method_issue_id" IS NOT NULL AND "tomorrow_served_minutes" IN (15, 60))))`
 - `notificationdelivery_tomorrow_update_status_chk`: `CHECK ("tomorrow_update_status" IN ('', 'updating', 'failed'))`
+- `notificationdelivery_update_decision_reason_chk`: `CHECK ("update_decision_reason" IN ('', 'deferred_for_regular_slot', 'deferred_for_regular_handoff', 'covered_by_regular_slot', 'no_longer_material', 'after_last_safe_dispatch', 'cutoff_passed', 'ambiguous_predecessor', 'uncomparable_predecessor', 'restored'))`
+- `notificationdelivery_update_gate_shape_chk`: `CHECK ((("cutoff_at" IS NULL AND "gate" = '' AND "predecessor_id" IS NULL AND "source_changed_at" IS NULL AND "target_date" IS NULL AND "update_decision_reason" = '') OR (NOT ("gate" = '') AND "cutoff_at" IS NOT NULL AND "predecessor_id" IS NOT NULL AND "preparation_deadline" <= ("cutoff_at") AND "scheduled_for" <= ("cutoff_at") AND "snapshot_id" IS NULL AND "source_changed_at" IS NOT NULL AND "target_date" IS NOT NULL)))`
+- `notificationdelivery_update_gate_uniq`: `UNIQUE INDEX ("schedule_id", "region_revision", "target_date", "gate") WHERE NOT ("gate" = '')`
+- `notificationdelivery_update_mail_guard`: `TRIGGER BEFORE INSERT OR UPDATE FOR EACH ROW EXECUTE FUNCTION guard_notificationdelivery_update_mail()`
 - `notificationdelivery_update_status_requires_issue_chk`: `CHECK ((("today_update_status" = '' OR "today_issue_id" IS NOT NULL) AND ("tomorrow_update_status" = '' OR "method_issue_id" IS NOT NULL)))`
 - column check (name generated by PostgreSQL): `CHECK ("attempts" >= 0)`
 - column check (name generated by PostgreSQL): `CHECK ("region_revision" >= 0)`

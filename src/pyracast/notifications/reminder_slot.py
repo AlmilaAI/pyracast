@@ -1,6 +1,8 @@
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from django.db.models import Q
+
 from pyracast.forecasts.timing import update_start
 from pyracast.irradiance import local_day_bounds
 from pyracast.local_time import local_slot
@@ -21,6 +23,8 @@ _UNSENT = (
 
 
 def slot_days(delivery: NotificationDelivery) -> tuple[date, date]:
+    if delivery.target_date is not None:
+        return delivery.target_date - timedelta(days=1), delivery.target_date
     today = delivery.scheduled_for.astimezone(ZoneInfo(delivery.schedule.region.timezone)).date()
     return today, today + timedelta(days=1)
 
@@ -107,9 +111,21 @@ def edition(delivery: NotificationDelivery) -> str | None:
     opens = max(schedule.effective_from, approved_at or schedule.effective_from)
     zone = ZoneInfo(schedule.region.timezone)
     local = delivery.scheduled_for.astimezone(zone)
+    if delivery.is_update:
+        return local.strftime("%H:%M")
     start, end = local_day_bounds(local.date(), schedule.region.timezone)
     created = NotificationDelivery.objects.filter(
-        schedule=schedule, scheduled_for__gte=start, scheduled_for__lt=end
+        Q(gate="")
+        | Q(
+            status__in=(
+                NotificationDeliveryStatus.SENT,
+                NotificationDeliveryStatus.UNCERTAIN,
+                NotificationDeliveryStatus.SENDING,
+            )
+        ),
+        schedule=schedule,
+        scheduled_for__gte=start,
+        scheduled_for__lt=end,
     ).exclude(status__in=_UNSENT)
     slots = {slot.astimezone(UTC) for slot in created.values_list("scheduled_for", flat=True)}
     slots.add(delivery.scheduled_for.astimezone(UTC))

@@ -292,12 +292,13 @@
                 <td data-label="{% translate "Status" %}">
                   <span class="cell">
                     <span class="badge badge--{{ delivery.status|slugify }}">{{ delivery.status_label }}</span>
+                    {% if delivery.gate %}<span class="row-meta">{{ delivery.gate_label }} · {{ delivery.target_date|date:"j M Y" }} · {{ delivery.cutoff_at|date:"H:i T" }} · <a class="text-link" href="{% url 'admin:notifications_notificationdelivery_change' delivery.predecessor_id %}">#{{ delivery.predecessor_id }}</a></span>{% endif %}
                     {% if delivery.forecast_status %}<span class="row-meta">{{ delivery.forecast_status }}</span>{% endif %}
                     {% if delivery.status == "uncertain" %}<span class="row-meta">{% translate "The mail server's acceptance is unknown. Confirm with the mail provider before a manual resend." %}</span>{% endif %}
                   </span>
                 </td>
                 <td data-label="{% translate "Scheduled for" %}"><time datetime="{{ delivery.scheduled_for|date:'c' }}">{{ delivery.scheduled_for|date:"j M Y, H:i T" }}</time></td>
-                <td data-label="{% translate "Accepted" %}">{% if delivery.sent_at %}<time datetime="{{ delivery.sent_at|date:'c' }}">{{ delivery.sent_at|date:"j M Y, H:i T" }}</time>{% elif delivery.status == "uncertain" or delivery.status == "sending" or delivery.last_error == "restored" %}<span class="muted">{% translate "Not confirmed" %}</span>{% else %}<span class="muted">{% translate "Not sent" %}</span>{% endif %}</td>
+                <td data-label="{% translate "Accepted" %}">{% if delivery.sent_at %}<time datetime="{{ delivery.sent_at|date:'c' }}">{{ delivery.sent_at|date:"j M Y, H:i T" }}</time>{% elif delivery.status == "uncertain" or delivery.status == "sending" or delivery.last_error == "restored" or delivery.update_decision_reason == "restored" %}<span class="muted">{% translate "Not confirmed" %}</span>{% else %}<span class="muted">{% translate "Not sent" %}</span>{% endif %}</td>
                 <td data-label="{% translate "Attempts" %}">{{ delivery.attempts }}</td>
                 <td data-label="{% translate "Last error" %}">{% if delivery.error_label %}{{ delivery.error_label }}{% else %}<span class="muted">{% translate "None" %}</span>{% endif %}</td>
               </tr>

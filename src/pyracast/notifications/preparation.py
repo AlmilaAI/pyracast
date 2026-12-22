@@ -1,13 +1,16 @@
 import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
-from django.db import DatabaseError
+from django.db import DatabaseError, close_old_connections
 from django.db.models import Q
 from django.utils import translation
+from django.utils.translation import pgettext
 
 from pyracast.background.failures import log_failure
 from pyracast.forecasts.faults import DamagedStoredDataError
@@ -15,10 +18,13 @@ from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
 from pyracast.irradiance import local_day_bounds
 from pyracast.json_transforms import KT
+from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
+from pyracast.method_forecasts.issued_days import forward_identity, pinned_days
 from pyracast.notifications.forecast_updates import (
     safe_forecast_update_statuses,
     safe_forecast_update_waiting,
 )
+from pyracast.notifications.formats import assumed_day, update_moment_text
 from pyracast.notifications.links import outages_url, plant_url
 from pyracast.notifications.mail import message_payload, render_message
 from pyracast.notifications.models import (
@@ -129,6 +135,24 @@ def _merge_spans(spans: list[tuple[datetime, datetime]]) -> tuple[tuple[datetime
     return tuple(merged)
 
 
+def overlay_record_signature(
+    overlays: Sequence[IncidentEvidence], day_start: datetime, day_end: datetime
+) -> frozenset[tuple[int, str, datetime, datetime]]:
+    start, end = day_start.astimezone(UTC), day_end.astimezone(UTC)
+    return frozenset(
+        (
+            row.incident_id,
+            row.effect,
+            max(start, row.starts_at.astimezone(UTC)),
+            min(end, (row.ends_at or end).astimezone(UTC)),
+        )
+        for row in overlays
+        if row.cancelled_at is None
+        and (row.stops_plant or row.effect_unknown)
+        and row.overlaps(start, end)
+    )
+
+
 def effective_overlay_signature(
     overlays: Sequence[IncidentEvidence], day_start: datetime, day_end: datetime
 ) -> tuple[tuple[str, tuple[tuple[datetime, datetime], ...]], ...]:
@@ -184,6 +208,7 @@ def _overlay_matches(
     stored_revision_ids: list[int],
     now: datetime,
     *,
+    strict_record_identity: bool = False,
     live_overlays: Sequence[IncidentEvidence] | None = None,
 ) -> bool:
     configuration = cast(PlantConfiguration, issue.configuration)
@@ -203,6 +228,10 @@ def _overlay_matches(
         stored_overlays = pinned_incidents(plant_id, stored_sorted)
     except DamagedStoredDataError, ValueError:
         return False
+    if strict_record_identity:
+        return overlay_record_signature(
+            stored_overlays, day_start, day_end
+        ) == overlay_record_signature(overlays, day_start, day_end)
     return effective_overlay_signature(
         stored_overlays, day_start, day_end
     ) == effective_overlay_signature(overlays, day_start, day_end)
@@ -334,12 +363,59 @@ def delivery_matches_live(
             live_issue,
             stored_overlay_ids,
             now,
+            strict_record_identity=live_issue == tomorrow_issue,
             live_overlays=tuple(
                 row for row in batched_overlays if row.overlaps(day_start, day_end)
             ),
         )
         for live_issue, stored_overlay_ids, day_start, day_end in overlay_checks
     )
+
+
+type ProductionDays = Mapping[tuple[int, int | None], str | None]
+production_days = ContextVar[ProductionDays | None]("production_days", default=None)
+
+
+class FigureChangedError(Exception):
+    pass
+
+
+def precompute_production(delivery: NotificationDelivery, now: datetime) -> ProductionDays:
+    _, day = slot_days(delivery)
+    plant_id = (
+        Plant.objects.filter(region_id=delivery.schedule.region_id)
+        .values_list("pk", flat=True)
+        .first()
+    )
+    if plant_id is None:
+        return {}
+    selected = forward_identity(plant_id, day, now)
+    if selected is None:
+        return {}
+    key = selected.key
+    if key == (delivery.method_issue_id, delivery.method_issue_version_id):
+        stored = (
+            NotificationDelivery.objects.filter(pk=delivery.pk)
+            .values_list(
+                KT("prepared_message__report_context__latest_usable_production_day"), flat=True
+            )
+            .first()
+        )
+        return {key: stored}
+    pinned = pinned_days(plant_id, [key])[key]
+    try:
+        latest = safe_latest_usable_production_day(pinned.issue, pinned.version)
+    except DatabaseError as error:
+        log_failure(
+            logger,
+            "notification_production_read_failed",
+            error,
+            delivery_id=delivery.pk,
+            issue_id=pinned.issue.pk,
+        )
+        close_old_connections()
+        latest = None
+    return {key: latest.isoformat() if latest else None}
 
 
 def compose(
@@ -375,6 +451,18 @@ def compose(
         resolution_minutes=requested,
         update_statuses=update_statuses,
     )
+    if issue is not None:
+        key = (issue.pk, issue_version.pk if issue_version else None)
+        latest_production = production_days.get()
+        if latest_production is None:
+            latest = safe_latest_usable_production_day(issue, issue_version)
+            latest_day = latest.isoformat() if latest else None
+        elif key in latest_production:
+            latest_day = latest_production[key]
+        else:
+            raise FigureChangedError
+        if latest_day is not None:
+            context["latest_usable_production_day"] = latest_day
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     return PreparedForecast(
         issue=issue,
@@ -600,6 +688,27 @@ def _freeze(
         loss_prompt = EMPTY_LOSS_PROMPT
     tomorrow = cast(list[dict[str, object]], context["days"])[1]
     normal = cast(dict[str, object] | None, tomorrow["normal"])
+    forecast_complete = report_summary(normal).get("energy_mwh") is not None
+    if delivery.is_update and not forecast_complete:
+        raise ValueError("An updated forecast must be complete.")
+    if delivery.predecessor is not None:
+        prior = delivery.predecessor
+        zone = delivery.schedule.region.timezone
+        today, target = slot_days(delivery)
+        with translation.override(delivery.language):
+            context["update_lead"] = pgettext(
+                "forecast mail update lead",
+                "The forecast for %(day)s was updated at %(time)s and replaces the "
+                "%(previous_time)s email.",
+            ) % {
+                "day": assumed_day(target),
+                "time": prepared_at.astimezone(ZoneInfo(zone)).strftime("%H:%M"),
+                "previous_time": update_moment_text(
+                    prior.sent_at or prior.transmit_started_at or prior.scheduled_for,
+                    timezone=zone,
+                    today=today,
+                ),
+            }
     message = render_message(
         delivery,
         context,
@@ -618,7 +727,6 @@ def _freeze(
     payload: dict[str, object] = dict(message_payload(message))
     payload["report_context"] = context
     payload["due_line"] = frozen_due_line
-    forecast_complete = report_summary(normal).get("energy_mwh") is not None
     NotificationDelivery.objects.filter(_proven_unsent_filter(delivery), pk=delivery.pk).update(
         snapshot=None,
         method_issue=method_issue,

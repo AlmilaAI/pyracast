@@ -4,11 +4,12 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
+from django.db.models import F, Q
+
 from pyracast.forecasts.timing import update_start
 from pyracast.method_forecasts.inputs import has_valid_site_facts
 from pyracast.notifications.addressing import explicit_role
 from pyracast.notifications.eligibility import notifiable_regions
-from pyracast.notifications.jobs import list_refusal
 from pyracast.notifications.models import (
     MAX_REMINDER_TIMES,
     NotificationDelivery,
@@ -18,7 +19,8 @@ from pyracast.notifications.models import (
     ReminderSchedule,
     ReminderState,
 )
-from pyracast.notifications.operations import recipient_limit
+from pyracast.notifications.models import NotificationDeliveryStatus as Status
+from pyracast.notifications.operations import list_refusal, recipient_limit
 from pyracast.notifications.recipients import (
     NO_MEMBERS,
     Explicit,
@@ -212,7 +214,7 @@ def _delivery(
         forecast_complete=delivery.forecast_complete,
         collected_at=collected_at,
         late=delivery.sent_at - delivery.scheduled_for > timedelta(seconds=60)
-        if delivery.sent_at
+        if delivery.sent_at and not delivery.is_update
         else None,
         source_age_seconds=age,
         stale=delivery.forecast_kind == PreparedMessageKind.SAVED_COMPLETE
@@ -277,6 +279,12 @@ def _morning_update(region: Region, now: datetime) -> str | None:
     return morning_clock(day, region.timezone)
 
 
+_INTERNAL_UPDATE = ~Q(gate="") & (
+    Q(status=Status.SKIPPED, last_error__in=("", NotificationDeliveryError.RESTORED))
+    | Q(status__in=(Status.PENDING, Status.RETRY), available_at__gt=F("cutoff_at"))
+)
+
+
 def reminder_overview(
     schedule: ReminderSchedule, now: datetime, *, administrator: bool
 ) -> ReminderOverview:
@@ -288,12 +296,15 @@ def reminder_overview(
         _addresses(schedule, assessment, members) if administrator else (None, None)
     )
     deliveries = (
-        NotificationDelivery.objects.filter(schedule__region_id=schedule.region_id)
+        NotificationDelivery.objects.exclude(_INTERNAL_UPDATE)
+        .filter(schedule__region_id=schedule.region_id)
         .select_related("method_issue")
         .only(
+            "gate",
             "scheduled_for",
             "status",
             "last_error",
+            "update_decision_reason",
             "forecast_kind",
             "forecast_complete",
             "prepared_at",
@@ -339,7 +350,8 @@ def reminder_summaries(tenant_id: int, region_ids: Sequence[int]) -> dict[int, R
         delivery.schedule_id: ReminderOutcome(
             delivery.scheduled_for, delivery.status, delivery.last_error
         )
-        for delivery in NotificationDelivery.objects.filter(schedule__in=schedules)
+        for delivery in NotificationDelivery.objects.exclude(_INTERNAL_UPDATE)
+        .filter(schedule__in=schedules)
         .order_by("schedule_id", "-scheduled_for", "-pk")
         .distinct("schedule_id")
         .only("schedule", "scheduled_for", "status", "last_error")

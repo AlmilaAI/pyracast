@@ -595,6 +595,7 @@
         {% if recent_deliveries %}<ul class="rows rows--tight">
           {% for delivery in recent_deliveries %}<li class="row row--block">
             <p><span class="badge badge--{{ delivery.status|slugify }}">{{ delivery.status_label }}</span> <time class="row-meta" datetime="{{ delivery.scheduled_for|date:'c' }}">{{ delivery.scheduled_for|date:"j M Y, H:i T" }}</time></p>
+            {% if delivery.gate %}<span class="row-meta">{{ delivery.gate_label }} · {{ delivery.target_date|date:"j M Y" }} · {{ delivery.cutoff_at|date:"H:i T" }} · <a class="text-link" href="{% url 'admin:notifications_notificationdelivery_change' delivery.predecessor_id %}">#{{ delivery.predecessor_id }}</a></span>{% endif %}
             <p class="row-meta">{% if delivery.recipient_count is None %}{% translate "Recipients not known" %}{% elif delivery.recipient_count %}{% blocktranslate count counter=delivery.recipient_count %}{{ counter }} recipient{% plural %}{{ counter }} recipients{% endblocktranslate %}{% else %}{% translate "No recipients" %}{% endif %}</p>
             {% if delivery.status == "uncertain" %}
               <p class="row-meta">{% translate "The mail server's acceptance is unknown. Confirm with the mail provider before a manual resend." %}</p>

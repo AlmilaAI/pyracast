@@ -585,7 +585,9 @@ def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
         .values_list("pk", flat=True)
     )
     _delete(DeliveryRecipient.objects.filter(delivery__schedule__region=region), budget)
-    _delete(NotificationDelivery.objects.filter(schedule__region=region), budget)
+    _delete_leaves_first(
+        NotificationDelivery.objects.filter(schedule__region=region), "predecessor", budget
+    )
     _detach(
         OutboundMail.objects.filter(
             Q(plant_id__in=[plant.pk for plant in plants]) | Q(audit_event__region=region)

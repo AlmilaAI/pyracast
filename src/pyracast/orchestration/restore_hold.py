@@ -152,7 +152,7 @@ def _missing_slots(suppress_through: datetime, now: datetime) -> list[tuple[int,
         slots = [slot for _, slot in due_slots(schedule, now) if slot <= suppress_through]
         existing = set(
             NotificationDelivery.objects.filter(
-                schedule=schedule, scheduled_for__in=slots
+                schedule=schedule, gate="", scheduled_for__in=slots
             ).values_list("scheduled_for", flat=True)
         )
         missing += [(schedule.region_id, slot) for slot in slots if slot not in existing]

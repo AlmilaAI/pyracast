@@ -51,7 +51,16 @@ def cancel_open_deliveries(
         .select_for_update(of=("self",))
         .select_related("schedule__region")
         .order_by("pk")
-        .only("pk", "status", "transmit_started_at", "scheduled_for", "schedule__region__timezone")
+        .only(
+            "pk",
+            "status",
+            "transmit_started_at",
+            "scheduled_for",
+            "gate",
+            "target_date",
+            "cutoff_at",
+            "schedule__region__timezone",
+        )
         if _reached(delivery, now)
     ]
     possibly_sent = [delivery.pk for delivery in locked if _possibly_sent(delivery)]

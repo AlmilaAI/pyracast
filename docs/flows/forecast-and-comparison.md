@@ -5,8 +5,8 @@ Customers read issued forecasts in Forecast and score them against measured prod
 
 ## Which issue a day shows
 - Forecast and saved days report basis and `latest_usable_production_day` (shown on Forecast only in the stale
-  warning with the upload link for writers on file-upload plants older than `METER_LAG_DAYS + 3` days);
-  retrospective estimates flag later settings.
+  warning with the upload link for writers on file-upload plants older than `METER_LAG_DAYS + 3` days; both
+  forecast emails omit the link); retrospective estimates flag later settings.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location) in one read-only snapshot without provider calls.
 - Missing current or future forecasts show ordered prerequisites; layout reasons name the start date, and

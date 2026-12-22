@@ -1,6 +1,7 @@
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from math import fsum
 from typing import Any, Literal, cast
 
@@ -56,6 +57,8 @@ class ForecastReport(MailIdentity):
     days: tuple[ReportDay, ...]
     display_units: DisplayUnits
     stale: bool
+    latest_usable_production_day: date | None = None
+    update_lead: str = ""
     open_losses: tuple[OpenLossPrompt, ...] = ()
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
 
@@ -245,6 +248,60 @@ def _day_interval(normal: dict[str, object] | None, fallback: int) -> int:
     return fallback
 
 
+def hourly_decimal_values(
+    day: ReportDay, shown: Figure
+) -> dict[tuple[datetime, datetime], Decimal]:
+    values = {}
+    for hour in day.intervals:
+        start, end = hour.start.astimezone(UTC), hour.end.astimezone(UTC)
+        value = interval_value(hour, shown)
+        if value is None or end - start != timedelta(hours=1):
+            continue
+        if day.resolution_minutes == 15:
+            quarters = [q for q in day.quarter_intervals if start <= q.start < end]
+            if not _tiles_hour(quarters, start):
+                continue
+            amount = sum((Decimal(repr(interval_value(q, shown))) for q in quarters), Decimal(0))
+        else:
+            amount = Decimal(repr(value))
+        values[start, end] = amount
+    return values
+
+
+def day_from_payloads(
+    day: date,
+    normal: dict[str, object] | None,
+    outage: dict[str, object] | None,
+    *,
+    outage_status: str | None,
+    report_interval: int,
+    timezone: str,
+) -> ReportDay:
+    summary, alternative = report_summary(normal), report_summary(outage)
+    day_interval = _day_interval(normal, report_interval)
+    if normal is not None and normal.get("resolution_minutes") == 15:
+        intervals, quarter_intervals = _group_quarter_hours(
+            normal, outage, day=day, timezone=timezone
+        )
+    else:
+        intervals, quarter_intervals = _intervals(normal, outage), ()
+    return ReportDay(
+        day=day,
+        slot_at=None,
+        total=cast(float | None, summary.get("energy_mwh")),
+        partial=cast(float, summary.get("partial_energy_mwh", 0)),
+        coverage=cast(float | None, summary.get("coverage_fraction")),
+        outage_total=cast(float | None, alternative.get("energy_mwh")),
+        outage_partial=cast(float, alternative.get("partial_energy_mwh", 0)),
+        outage_coverage=cast(float | None, alternative.get("coverage_fraction")),
+        has_outage=outage is not None,
+        intervals=intervals,
+        quarter_intervals=quarter_intervals,
+        outage_status=outage_status,
+        resolution_minutes=day_interval,
+    )
+
+
 def _day(
     day: date,
     normal: dict[str, object] | None,
@@ -259,15 +316,16 @@ def _day(
     update_status: str = "",
     update_as_of: str | None = None,
 ) -> ReportDay:
-    summary, alternative = report_summary(normal), report_summary(outage)
-    day_interval = _day_interval(normal, report_interval)
-    if normal is not None and normal.get("resolution_minutes") == 15:
-        intervals, quarter_intervals = _group_quarter_hours(
-            normal, outage, day=day, timezone=timezone
-        )
-    else:
-        intervals, quarter_intervals = _intervals(normal, outage), ()
-    return ReportDay(
+    return replace(
+        day_from_payloads(
+            day,
+            normal,
+            outage,
+            outage_status=outage_status,
+            report_interval=report_interval,
+            timezone=timezone,
+        ),
+        slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
         assumed_state=AssumedState(
             **{**state, "since": date.fromisoformat(state["since"]) if state["since"] else None}
         )
@@ -284,19 +342,6 @@ def _day(
         )
         if basis
         else None,
-        day=day,
-        slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
-        total=cast(float | None, summary.get("energy_mwh")),
-        partial=cast(float, summary.get("partial_energy_mwh", 0)),
-        coverage=cast(float | None, summary.get("coverage_fraction")),
-        outage_total=cast(float | None, alternative.get("energy_mwh")),
-        outage_partial=cast(float, alternative.get("partial_energy_mwh", 0)),
-        outage_coverage=cast(float | None, alternative.get("coverage_fraction")),
-        has_outage=outage is not None,
-        intervals=intervals,
-        quarter_intervals=quarter_intervals,
-        outage_status=outage_status,
-        resolution_minutes=day_interval,
         update_status=update_status,
         update_as_of=datetime.fromisoformat(update_as_of) if update_as_of else None,
     )
@@ -355,6 +400,10 @@ def present_report(
         show_plant_id=cast(bool, context["show_plant_id"]),
         timezone=timezone,
         prepared_at=prepared_at,
+        latest_usable_production_day=date.fromisoformat(latest)
+        if isinstance(latest := context.get("latest_usable_production_day"), str)
+        else None,
+        update_lead=cast(str, context.get("update_lead", "")),
         days=tuple(days),
         display_units=DisplayUnits.from_payload(
             cast(Mapping[str, Any] | None, context.get("display_units"))

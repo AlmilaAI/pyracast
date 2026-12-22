@@ -4,9 +4,33 @@ from zoneinfo import ZoneInfo
 from pyracast.background.deadlines import HEARTBEAT_LAG
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
+from pyracast.plants.plan_source import GateWindow
+
+QUIET_PERIOD = timedelta(minutes=15)
+LAST_SAFE_DISPATCH_LEAD = timedelta(minutes=1)
 
 PREPARATION_GRACE = timedelta(minutes=15)
-_RECHECK = timedelta(seconds=30)
+RECHECK = timedelta(seconds=30)
+
+
+def last_safe_dispatch_at(window: GateWindow) -> datetime:
+    return window.cutoff_at - LAST_SAFE_DISPATCH_LEAD
+
+
+def update_due_at(window: GateWindow, source_changed_at: datetime) -> datetime:
+    return max(
+        window.window_start, min(source_changed_at + QUIET_PERIOD, last_safe_dispatch_at(window))
+    )
+
+
+def gate_closed(cutoff_at: datetime, moment: datetime) -> bool:
+    return moment > cutoff_at
+
+
+def can_open_gate_send(window: GateWindow, source_changed_at: datetime, now: datetime) -> bool:
+    return update_due_at(window, source_changed_at) >= source_changed_at and not gate_closed(
+        window.cutoff_at, now
+    )
 
 
 def _window_end(slot: datetime, timezone: str) -> datetime:
@@ -15,6 +39,10 @@ def _window_end(slot: datetime, timezone: str) -> datetime:
 
 
 def _delivery_window_end(delivery: NotificationDelivery) -> datetime:
+    if delivery.target_date is not None:
+        return local_day_bounds(
+            delivery.target_date - timedelta(days=1), delivery.schedule.region.timezone
+        )[1]
     return _window_end(delivery.scheduled_for, delivery.schedule.region.timezone)
 
 
@@ -23,12 +51,17 @@ def slot_closed(slot: datetime, timezone: str, moment: datetime) -> bool:
 
 
 def delivery_closed(delivery: NotificationDelivery, moment: datetime) -> bool:
-    return moment >= _delivery_window_end(delivery)
+    return (
+        delivery.cutoff_at is not None and gate_closed(delivery.cutoff_at, moment)
+    ) or moment >= _delivery_window_end(delivery)
 
 
 def is_late(delivery: NotificationDelivery) -> bool:
     """Its first late handling moved the deadline; it is never moved again."""
-    return delivery.preparation_deadline > delivery.scheduled_for + PREPARATION_GRACE
+    return (
+        not delivery.is_update
+        and delivery.preparation_deadline > delivery.scheduled_for + PREPARATION_GRACE
+    )
 
 
 def overdue(delivery: NotificationDelivery, moment: datetime) -> bool:
@@ -36,13 +69,16 @@ def overdue(delivery: NotificationDelivery, moment: datetime) -> bool:
 
 
 def next_check(delivery: NotificationDelivery, now: datetime) -> datetime:
-    return min(now + _RECHECK, delivery.preparation_deadline)
+    return min(now + RECHECK, delivery.preparation_deadline)
 
 
 def wait_cutoff(delivery: NotificationDelivery) -> datetime:
     # The dispatcher hands a deferred row back up to HEARTBEAT_LAG after its next check.
+    if delivery.cutoff_at is not None:
+        return delivery.cutoff_at - LAST_SAFE_DISPATCH_LEAD
     return _delivery_window_end(delivery) - HEARTBEAT_LAG
 
 
 def may_wait(delivery: NotificationDelivery, now: datetime) -> bool:
-    return now < delivery.preparation_deadline and next_check(delivery, now) < wait_cutoff(delivery)
+    check = now if delivery.is_update else next_check(delivery, now)
+    return now < delivery.preparation_deadline and check < wait_cutoff(delivery)

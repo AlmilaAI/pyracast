@@ -4,21 +4,52 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from typing import Protocol
 
-from pyracast.epias import TIMEZONE as MARKET_ZONE
+from pyracast.epias import TIMEZONE
 from pyracast.plants.capacity import in_force
 from pyracast.plants.models import LicenceKind, MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.regime import RegimeRow
 
+MARKET_ZONE = TIMEZONE
+
+
+class MarketGate(StrEnum):
+    SALE = "sale"
+    PLAN = "plan"
+
+
+GATE_LEAD = timedelta(minutes=5)
+SALE_GATE_DEADLINE = time(12, 30)
 # Turkish day-ahead KGÜP submission deadline: forecasts must be before 15:30 Europe/Istanbul on D-1.
-PLAN_SUBMISSION_TIME = time(15, 30)
+PLAN_GATE_DEADLINE = time(15, 30)
+
+
+@dataclass(frozen=True, slots=True)
+class GateWindow:
+    gate: MarketGate
+    target_date: date
+    window_start: datetime
+    deadline: datetime
+    cutoff_at: datetime
+
+
+def gate_window(gate: MarketGate, target_date: date) -> GateWindow:
+    def instant(clock: time) -> datetime:
+        return datetime.combine(target_date - timedelta(days=1), clock, MARKET_ZONE).astimezone(UTC)
+
+    start = instant(time.min if gate == MarketGate.SALE else SALE_GATE_DEADLINE)
+    deadline = instant(SALE_GATE_DEADLINE if gate == MarketGate.SALE else PLAN_GATE_DEADLINE)
+    return GateWindow(gate, target_date, start, deadline, deadline - GATE_LEAD)
+
+
+def gate_cutoff(gate: MarketGate, target_date: date) -> datetime:
+    return gate_window(gate, target_date).cutoff_at
 
 
 def plan_submission_deadline(target_date: date) -> datetime:
-    return datetime.combine(
-        target_date - timedelta(days=1), PLAN_SUBMISSION_TIME, MARKET_ZONE
-    ).astimezone(UTC)
+    return gate_window(MarketGate.PLAN, target_date).deadline
 
 
 def has_official_plan_link(spans: Sequence[tuple[date, date | None]], target_date: date) -> bool:

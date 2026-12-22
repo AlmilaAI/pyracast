@@ -736,6 +736,68 @@ def _target_due_since(
     return max(candidates) if candidates else None
 
 
+def change_introducing_time(
+    issue: MethodIssue,
+    baseline: MethodIssueVersion | None,
+    version: MethodIssueVersion,
+    *,
+    cutoff: datetime,
+) -> datetime | None:
+    configuration = issue.configuration
+    if configuration is None or not pins_reads(issue.inputs):
+        return None
+    zone = configuration.timezone
+    days = _recorded_target_days((issue,))
+    first = _history_start(issue.facts.history_from, capacity_rows(version.capacity))
+    history_start, _ = local_day_bounds(first, zone)
+    last_start, target_end = local_day_bounds(max(days), zone)
+    meter_end = recorded_meter_window_end(issue.reference_at, issue.inputs, days, zone)
+    effective_cutoff = min(cutoff, version.committed_at)
+    all_revisions = plant_incident_revisions(issue.plant_id, version.committed_at)
+    revisions_by_pk = {rev.pk: rev for revs in all_revisions.values() for rev in revs}
+    revisions: dict[int, IncidentEvidence] = {}
+    inc_revs_cache: dict[int, list[tuple[int, datetime, tuple[object, ...] | None]]] = {
+        inc_id: [
+            (rev.revision, rev.created_at, _snapshot_forecast_fields(rev.snapshot))
+            for rev in revs
+            if rev.created_at <= effective_cutoff
+        ]
+        for inc_id, revs in all_revisions.items()
+    }
+
+    def incidents(source: MethodIssueVersion | None) -> tuple[IncidentEvidence, ...]:
+        return _baseline_incidents_for_call(
+            issue,
+            source,
+            history_start_at=history_start,
+            target_end_at=target_end,
+            effective_meter_end=meter_end,
+            revision_cache=revisions,
+            revisions_by_incident=all_revisions,
+            revisions_by_pk=revisions_by_pk,
+        )
+
+    return _target_due_since(
+        issue.plant_id,
+        cutoff=effective_cutoff,
+        baseline_cap_rev=(baseline or issue).capacity.revision,
+        current_cap_rev=version.capacity.revision,
+        baseline_incidents=incidents(baseline),
+        current_incidents=incidents(version),
+        call_first=first,
+        last_target_day=max(days),
+        call_history_start=history_start,
+        exclusions_end=last_start,
+        call_target_end=target_end,
+        zone=zone,
+        measurement_basis=configuration.measurement_basis,
+        cap_history_cache={},
+        cap_rows_cache={},
+        layouts_cache={},
+        inc_revs_cache=inc_revs_cache,
+    )
+
+
 def target_due_since(
     revision_due_since: datetime | None,
     *,

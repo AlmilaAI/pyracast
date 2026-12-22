@@ -91,7 +91,6 @@ from pyracast.method_forecasts.weather_history_progress import (
     attention_conditions,
     weather_counts,
 )
-from pyracast.notifications import jobs as reminder_jobs
 from pyracast.notifications import outbox
 from pyracast.notifications.mail_queue import scoped_mail
 from pyracast.notifications.models import (
@@ -102,6 +101,8 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.operations import invalid_recipient_region_ids
+from pyracast.notifications.update_delivery import PARKED
+from pyracast.notifications.update_delivery import WAITING as REMINDER_WAITING
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
@@ -510,7 +511,10 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "overdue_notifications",
         "deliveries",
-        lambda window: Q(status__in=reminder_jobs.WAITING, available_at__lt=window.cutoff),
+        lambda window: (
+            Q(status__in=REMINDER_WAITING, available_at__lt=window.cutoff)
+            & ~Q(update_decision_reason__in=PARKED)
+        ),
     ),
     Check(
         "interrupted_notifications",
