@@ -35,6 +35,7 @@ from pyracast.background.broker import QueueState, queue_states
 from pyracast.background.deadlines import HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding
+from pyracast.background.retry_policy import MAIL
 from pyracast.epias import kgup_day_bounds
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.jobs import ready as collection_jobs
@@ -49,7 +50,7 @@ from pyracast.forecasts.models import (
     RestoreHold,
     SnapshotSourceKind,
 )
-from pyracast.mail.errors import CREDENTIAL_FAILURES
+from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
 from pyracast.metering.market_calendar import PRICE_ALARM, newest_priced_day
@@ -540,9 +541,18 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "failed_notifications",
         "deliveries",
-        lambda window: _recent(
-            window,
-            status__in=(NotificationDeliveryStatus.FAILED, NotificationDeliveryStatus.UNCERTAIN),
+        lambda window: (
+            _recent(
+                window,
+                status__in=(
+                    NotificationDeliveryStatus.FAILED,
+                    NotificationDeliveryStatus.UNCERTAIN,
+                ),
+            )
+            | Q(
+                status__in=(NotificationDeliveryStatus.RETRY, NotificationDeliveryStatus.SENDING),
+                attempts__gte=MAIL.max_attempts,
+            )
         ),
     ),
     Check(
@@ -570,7 +580,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "mail_authentication_failures",
         "deliveries",
-        lambda window: _recent(window, last_error__in=CREDENTIAL_FAILURES),
+        lambda window: _recent(window, last_error__in=SENDER_FAILURES),
     ),
     Check(
         "saved_forecast_notifications",
@@ -607,7 +617,13 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "failed_outbound_mail",
         "mail",
-        lambda window: Q(status=OutboundMailStatus.FAILED, finished_at__gte=window.recent),
+        lambda window: (
+            Q(status=OutboundMailStatus.FAILED, finished_at__gte=window.recent)
+            | Q(
+                status__in=(OutboundMailStatus.RETRY, OutboundMailStatus.SENDING),
+                attempts__gte=MAIL.max_attempts,
+            )
+        ),
     ),
     Check(
         "uncertain_outbound_mail",

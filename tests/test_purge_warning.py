@@ -11,7 +11,7 @@ from django.core.mail.backends.base import BaseEmailBackend
 from django.test import override_settings
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform, Support, VisitAct
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
@@ -20,12 +20,14 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.background.failures import ItemsFailedError
-from pyracast.mail.errors import NotSentError
+from pyracast.mail.errors import MailFailure, NotSentError, PermanentlyNotSentError
+from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.outbox import deliver_mail
+from tests.support.support_visits import editing_on, operator_in_visit
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -432,3 +434,61 @@ def test_a_newer_bin_event_prevents_an_old_warning_even_with_identical_dates(
     assert deliver_mail(NOW) == 0
     assert recorder.sent == []
     assert OutboundMail.objects.get().last_error == "subject_unavailable"
+
+
+def test_an_administrator_who_joins_after_the_week_began_is_still_warned(
+    recorder: type[Recorder],
+) -> None:
+    tenant = Tenant.objects.create(name="Handed over later")
+    client, visit = operator_in_visit(tenant)
+    region = submit_region(
+        Platform(visit.user), tenant.pk, name="Joined", latitude=40, longitude=29
+    )
+    Plant.objects.create(region=region, name="Joined solar park")
+    editing_on(client, visit)
+    trash_region(Support(visit, VisitAct("DELETE", "regions", region.pk)), tenant.pk, region.pk)
+    Region.objects.filter(pk=region.pk).update(deleted_at=NOW - RETENTION + LEAD)
+
+    warn(NOW)
+    assert warnings() == []
+    administrator(tenant, "joined@example.com")
+    for day in range(1, 7):
+        warn(NOW + timedelta(days=day))
+        deliver_mail(NOW + timedelta(days=day))
+
+    told = [message.to for message in recorder.sent]
+    purge_expired(NOW + LEAD)
+    assert not Region.objects.filter(pk=region.pk).exists()
+    assert told == [["joined@example.com"]]
+
+
+@pytest.mark.parametrize("trouble", ["revoked", "long_refusal"])
+def test_a_warning_proven_unsent_is_tried_until_the_purge(
+    recorder: type[Recorder], trouble: str
+) -> None:
+    trashed("Unwarned", NOW - RETENTION + LEAD)
+    recorder.failure = (
+        PermanentlyNotSentError(code=MailFailure.AUTHORIZATION_REVOKED)
+        if trouble == "revoked"
+        else NotSentError("connection refused")
+    )
+    warn(NOW)
+    back = NOW + timedelta(hours=3)
+    at = NOW
+    while at < back:
+        deliver_mail(at)
+        at += timedelta(minutes=5)
+    assert OutboundMail.objects.get().status == "retry"
+    assert delivery_health(at).counts["failed_outbound_mail"] == 1
+    recorder.failure = None
+
+    assert deliver_mail(back + timedelta(minutes=31)) == 1
+    assert delivery_health(at).counts["failed_outbound_mail"] == 0
+
+
+def test_a_warning_the_mail_server_refuses_ends_at_once(recorder: type[Recorder]) -> None:
+    trashed("Refused", NOW - RETENTION + LEAD)
+    recorder.failure = PermanentlyNotSentError("mailbox unknown")
+    warn(NOW)
+    deliver_mail(NOW)
+    assert OutboundMail.objects.get().status == "failed"

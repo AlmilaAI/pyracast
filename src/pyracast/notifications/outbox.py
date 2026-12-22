@@ -23,6 +23,7 @@ from pyracast.accounts.models import (
     InvitationDeliveryStatus,
     OutboundMail,
     OutboundMailError,
+    OutboundMailKind,
     OutboundMailStatus,
     Tenant,
     WorkspaceInvitation,
@@ -190,9 +191,15 @@ def _finish(mail: OutboundMail, status: OutboundMailStatus, error: str, now: dat
     _report(mail)
 
 
+def _tried_until_expiry(mail: OutboundMail) -> bool:
+    """Nobody asks again for the warning before a purge, and the purge does not wait for it."""
+    return mail.kind == OutboundMailKind.PURGE_WARNING
+
+
 def _retry_or_fail(mail: OutboundMail, now: datetime, error: str, delay: timedelta) -> None:
     retry_at = now + delay
-    if not MAIL.exhausted(mail.attempts) and retry_at < mail.expires_at:
+    spent = MAIL.exhausted(mail.attempts) and not _tried_until_expiry(mail)
+    if not spent and retry_at < mail.expires_at:
         mail.status, mail.last_error, mail.available_at = OutboundMailStatus.RETRY, error, retry_at
         release(mail)
         mail.transmit_started_at = None
@@ -400,10 +407,12 @@ def _attempt_send(mail_id: int, now: datetime) -> bool | None:
             send(message, before_send=before_send)
         except SendCancelledError:
             return False
-        except PermanentlyNotSentError as error:
-            outcome, code = OutboundMailStatus.FAILED, str(error.code)
         except NotSentError as error:
-            outcome, code = OutboundMailStatus.RETRY, str(error.code)
+            final = error.refuses_message or (
+                isinstance(error, PermanentlyNotSentError) and not _tried_until_expiry(mail)
+            )
+            outcome = OutboundMailStatus.FAILED if final else OutboundMailStatus.RETRY
+            code = str(error.code)
         except DeliveryUncertainError:
             outcome, code = OutboundMailStatus.UNCERTAIN, str(MailFailure.OUTCOME_UNCERTAIN)
         except Exception as error:

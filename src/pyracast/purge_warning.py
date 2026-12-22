@@ -64,9 +64,12 @@ def _warn(region_id: int, now: datetime) -> bool:
         )
         if event is None:
             return False
+        administrators = list(reachable_members(region.tenant_id).filter(role=WorkspaceRole.ADMIN))
+        if not administrators:
+            return False
         region.purge_warning_sent_at = now
         region.save(update_fields=("purge_warning_sent_at",))
-        for membership in reachable_members(region.tenant_id).filter(role=WorkspaceRole.ADMIN):
+        for membership in administrators:
             enqueue_mail(
                 OutboundMailKind.PURGE_WARNING,
                 membership.user.email,
