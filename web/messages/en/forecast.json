@@ -223,7 +223,8 @@
             "written": "Uploaded {written, plural, one {# value} other {# values}}",
             "unchanged": "{unchanged, number} unchanged",
             "refused": "{refused, number} refused: {reasons}",
-            "gaps": "{gaps, number} missing"
+            "gaps": "{gaps, number} missing",
+            "sensors": "{readings, plural, one {# sensor reading} other {# sensor readings}} saved"
         },
         "duplicate": "This file was already uploaded on {date}. Nothing changed.",
         "stopped": "Plant settings changed, so this upload stopped. Upload the file again.",
@@ -237,6 +238,13 @@
             "file_unit": "Unit"
         },
         "column": "Which column holds production?",
+        "light_column": "Which column holds the light readings?",
+        "sensors": {
+            "light": "Light readings were found too: {first} to {last}, {percent}% complete.",
+            "panel_temperature": "Panel temperature readings were found too: {first} to {last}, {percent}% complete.",
+            "both": "Light and panel temperature readings were found too: {first} to {last}, {percent}% complete.",
+            "saved": "The production in this file is already saved and will not change."
+        },
         "edge": "What does the time in each row mark?",
         "start": "The start of the interval",
         "end": "The end of the interval",
@@ -248,6 +256,7 @@
         "sun_offset_exceeded": "Production times are {minutes} minutes away from local daylight (for example, UTC times instead of plant time). Fix the times and upload again.",
         "wrong_meter_basis": "This file is for {fileBasis}, but the plant is set to {plantBasis}.",
         "unsupported_interval": "Every row must use one interval of 15, 30, or 60 minutes.",
+        "no_sensor_readings": "The production in this file was already uploaded, and the file has no light or panel temperature readings.",
         "no_valid_rows": "No valid values could be uploaded from this file. Download the refused rows for details.",
         "counts": {
             "writable": "Values to write",
@@ -278,6 +287,7 @@
         "actions": {
             "update": "Update review",
             "confirm": "Confirm upload",
+            "sensors_only": "Add only these readings, keep production",
             "cancel": "Cancel",
             "download": "Download refused rows (Excel)",
             "dismiss": "Dismiss",

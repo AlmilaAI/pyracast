@@ -223,7 +223,8 @@
             "written": "{written, plural, other {# değer yüklendi}}",
             "unchanged": "{unchanged, number} değişmedi",
             "refused": "{refused, number} reddedildi: {reasons}",
-            "gaps": "{gaps, number} eksik"
+            "gaps": "{gaps, number} eksik",
+            "sensors": "{readings, plural, other {# sensör ölçümü kaydedildi}}"
         },
         "duplicate": "Bu dosya {date} tarihinde zaten yüklenmişti. Hiçbir şey değişmedi.",
         "stopped": "Santral ayarları değiştiği için yükleme durdu. Dosyayı yeniden yükleyin.",
@@ -237,6 +238,13 @@
             "file_unit": "Birim"
         },
         "column": "Üretim değerleri hangi sütunda?",
+        "light_column": "Işık ölçümü hangi sütunda?",
+        "sensors": {
+            "light": "Işık ölçümü de bulundu: {first} – {last}, doluluk %{percent}.",
+            "panel_temperature": "Panel sıcaklığı ölçümü de bulundu: {first} – {last}, doluluk %{percent}.",
+            "both": "Işık ve panel sıcaklığı ölçümü de bulundu: {first} – {last}, doluluk %{percent}.",
+            "saved": "Bu dosyadaki üretim zaten kayıtlı, değişmeyecek."
+        },
         "edge": "Her satırdaki saat neyi gösteriyor?",
         "start": "Aralığın başını",
         "end": "Aralığın sonunu",
@@ -248,6 +256,7 @@
         "sun_offset_exceeded": "Üretim saatleri yerel gün ışığından {minutes} dakika sapıyor (örneğin santral saati yerine UTC kullanılmış olabilir). Saatleri düzeltip yeniden yükleyin.",
         "wrong_meter_basis": "Bu dosya {fileBasis} için, ancak santral {plantBasis} olarak ayarlı.",
         "unsupported_interval": "Tüm satırlar 15, 30 veya 60 dakikalık tek bir aralık kullanmalıdır.",
+        "no_sensor_readings": "Bu dosyadaki üretim daha önce yüklenmişti; dosyada ışık veya panel sıcaklığı ölçümü yok.",
         "no_valid_rows": "Bu dosyadan geçerli hiçbir değer yüklenemedi. Ayrıntılar için reddedilen satırları indirin.",
         "counts": {
             "writable": "Yazılacak değerler",
@@ -278,6 +287,7 @@
         "actions": {
             "update": "İncelemeyi güncelle",
             "confirm": "Yüklemeyi onayla",
+            "sensors_only": "Yalnız bu ölçümleri ekle, üretim aynı kalsın",
             "cancel": "İptal",
             "download": "Reddedilen satırları indir (Excel)",
             "dismiss": "Kapat",

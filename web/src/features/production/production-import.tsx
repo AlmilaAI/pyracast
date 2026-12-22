@@ -62,6 +62,13 @@ type Progress = {
     refused: number;
     gap_intervals: number;
     refused_by_reason?: Refusals;
+    sensor_readings?: number;
+};
+type Sensor = {
+    quantity: "light" | "panel_temperature";
+    first_day: string;
+    last_day: string;
+    coverage_percent: number;
 };
 type Review = {
     writable?: number;
@@ -77,6 +84,8 @@ type Review = {
     column_options: Column[];
     period?: { first_day: string; last_day: string; days: number };
     questions: string[];
+    light_options?: string[];
+    sensors?: Sensor[];
     column?: string;
     samples?: { raw: string; start: string; end: string; energy_mwh: number }[];
     refused_by_reason?: Refusals;
@@ -136,7 +145,11 @@ function ImportStatus({
             return job.review_version > 1 ? t("updating") : t("reading");
         case "queued":
         case "writing":
-            if (status === "queued" && !progress.days_done) return t("queued");
+            if (
+                !progress.days_total ||
+                (status === "queued" && !progress.days_done)
+            )
+                return t("queued");
             return t("writing", {
                 done: progress.days_done,
                 total: progress.days_total,
@@ -151,12 +164,17 @@ function ImportStatus({
                         reasons: describe(progress.refused_by_reason),
                     }),
                 gaps && t("success.gaps", { gaps }),
+                progress.sensor_readings &&
+                    t("success.sensors", {
+                        readings: progress.sensor_readings,
+                    }),
             ]
                 .filter(Boolean)
                 .join(" · ");
         case "refused": {
             const code = review.refusal_code;
             switch (code) {
+                case "no_sensor_readings":
                 case "no_valid_rows":
                 case "no_unit_fits":
                 case "zero_power_ceiling":
@@ -201,11 +219,28 @@ function ImportStatus({
     }
 }
 
+function FoundSensors({ sensors }: { sensors: Sensor[] }) {
+    const t = useTranslations("ProductionImport.sensors");
+    const format = useFormat();
+    const [shown, other] = sensors;
+    if (!shown) return null;
+    return (
+        <div>
+            {t(other ? "both" : shown.quantity, {
+                first: format.longDay(shown.first_day),
+                last: format.longDay(shown.last_day),
+                percent: shown.coverage_percent,
+            })}
+        </div>
+    );
+}
+
 function ReviewImport({
     job,
     disabled,
     write,
     submit,
+    addSensorsOnly,
     children,
 }: {
     children: ReactNode;
@@ -213,6 +248,7 @@ function ReviewImport({
     disabled: boolean;
     write: boolean;
     submit: (answers?: Answers) => void;
+    addSensorsOnly: () => void;
 }) {
     const t = useTranslations("ProductionImport");
     const format = useFormat();
@@ -238,6 +274,12 @@ function ReviewImport({
         ? columns.find((c) => c.column === answers.column)
         : (columns.find((c) => c.column === review.column) ?? columns[0]);
     const edge = questions.includes("timestamp_edge");
+    const pickLight = questions.includes("light_column");
+    const sensors = review.sensors ?? [];
+    const changesSaved = Boolean(
+        review.writable &&
+        (review.unchanged || review.displaced_typed || displacedSaved),
+    );
     const example = column?.example_producing_row;
     const units = job.display_units;
     const unit = job.file_unit || column?.inferred_unit;
@@ -283,6 +325,8 @@ function ReviewImport({
                         ),
                 )}
             </dl>
+            <FoundSensors sensors={sensors} />
+            {job.sensors_only && <div>{t("sensors.saved")}</div>}
             {review.samples?.map((sample) => (
                 <div key={sample.start} className="import-sample">
                     <span>
@@ -307,7 +351,7 @@ function ReviewImport({
                 ) : null,
             )}
             <dl className="import-counts">
-                {counts.map((key) => {
+                {(job.sensors_only ? [] : counts).map((key) => {
                     const value =
                         key === "displaced_saved"
                             ? displacedSaved
@@ -340,12 +384,31 @@ function ReviewImport({
                                 setAnswers({
                                     review_version: job.review_version,
                                     column: event.target.value,
+                                    light_column: answers.light_column,
                                 })
                             }
                         >
                             <option value="">—</option>
                             {columns.map((c) => (
                                 <option key={c.column}>{c.column}</option>
+                            ))}
+                        </select>
+                    </label>
+                )}
+                {pickLight && (
+                    <label className="field">
+                        {t("light_column")}
+                        <select
+                            required
+                            disabled={locked}
+                            value={answers.light_column ?? ""}
+                            onChange={(event) =>
+                                set({ light_column: event.target.value })
+                            }
+                        >
+                            <option value="">—</option>
+                            {review.light_options?.map((option) => (
+                                <option key={option}>{option}</option>
                             ))}
                         </select>
                     </label>
@@ -412,6 +475,7 @@ function ReviewImport({
                                 disabled ||
                                 !column ||
                                 (edge && !answers.timestamp_edge) ||
+                                (pickLight && !answers.light_column) ||
                                 (!unit && !answers.unit)
                             }
                         >
@@ -420,6 +484,20 @@ function ReviewImport({
                                 : t("actions.confirm")}
                         </button>
                     )}
+                    {write &&
+                        !asking &&
+                        !job.sensors_only &&
+                        sensors.length > 0 &&
+                        changesSaved && (
+                            <button
+                                type="button"
+                                className="button secondary"
+                                disabled={disabled}
+                                onClick={addSensorsOnly}
+                            >
+                                {t("actions.sensors_only")}
+                            </button>
+                        )}
                     {children}
                 </div>
             </form>
@@ -714,7 +792,7 @@ export function ProductionImport({
                                 <progress
                                     aria-labelledby="import-status"
                                     value={progress.days_done}
-                                    max={progress.days_total}
+                                    max={progress.days_total || 1}
                                 />
                                 <div>{t("continues")}</div>
                             </>
@@ -739,6 +817,18 @@ export function ProductionImport({
                                                 },
                                             },
                                         ),
+                                    )
+                                }
+                                addSensorsOnly={() =>
+                                    void apply(
+                                        api.post(`${jobPath}confirm/`, {
+                                            path,
+                                            body: {
+                                                review_version:
+                                                    job.review_version,
+                                                sensors_only: true,
+                                            },
+                                        }),
                                     )
                                 }
                             >

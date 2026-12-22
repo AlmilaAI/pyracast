@@ -404,6 +404,183 @@ for (const language of ["en", "tr"] as const) {
             ).toBeVisible();
         });
 
+        test("readings beside production can be added without changing it", async ({
+            page,
+        }) => {
+            const sensor = {
+                first_day: "2026-03-01",
+                last_day: "2026-11-30",
+                coverage_percent: 97,
+            };
+            const asking = {
+                id: 17,
+                status: "review",
+                review_version: 1,
+                file_name: "full.xlsx",
+                timezone: "Europe/Istanbul",
+                measurement_basis: "net_export",
+                interval_minutes: 15,
+                file_unit: "kW",
+                sensors_only: false,
+                display_units: unlicensed800KwUnits,
+                progress: {},
+                review: {
+                    questions: ["light_column"],
+                    light_options: ["Light A", "Light B"],
+                    column: "Production kW",
+                    column_options: [
+                        {
+                            column: "Production kW",
+                            fits_capacity: true,
+                            inferred_unit: "kW",
+                            unit_choices: [],
+                            example_producing_row: {},
+                        },
+                    ],
+                    warnings: [],
+                },
+            };
+            const found = {
+                ...asking,
+                review_version: 2,
+                review: {
+                    ...asking.review,
+                    questions: [],
+                    writable: 480,
+                    unchanged: 960,
+                    sensors: [
+                        { quantity: "light", ...sensor },
+                        { quantity: "panel_temperature", ...sensor },
+                    ],
+                },
+            };
+            let active: object | null = asking;
+            let latest: object | null = null;
+            const sent: unknown[] = [];
+            await page.route("**/production/imports/**", (route) => {
+                const request = route.request();
+                if (request.method() === "GET")
+                    return route.fulfill({ json: { active, latest } });
+                sent.push(request.postDataJSON());
+                active = request.url().endsWith("/answers/")
+                    ? found
+                    : {
+                          ...found,
+                          status: "writing",
+                          sensors_only: true,
+                          progress: { days_done: 0, days_total: 0, written: 0 },
+                      };
+                return route.fulfill({ json: active });
+            });
+            await openPlant(page, tr ? "Üretim" : "Production");
+            const panel = page.locator("#production-import");
+            const update = page.getByRole("button", {
+                name: tr ? "İncelemeyi güncelle" : "Update review",
+            });
+            await expect(update).toBeDisabled();
+            await page
+                .getByLabel(
+                    tr
+                        ? "Işık ölçümü hangi sütunda?"
+                        : "Which column holds the light readings?",
+                )
+                .selectOption({ label: "Light B" });
+            await update.click();
+            await expect(panel).toContainText(
+                tr
+                    ? "Işık ve panel sıcaklığı ölçümü de bulundu: 1 Mart 2026 – 30 Kasım 2026, doluluk %97."
+                    : "Light and panel temperature readings were found too: 1 March 2026 to 30 November 2026, 97% complete.",
+            );
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(390);
+            await page
+                .getByRole("button", {
+                    name: tr
+                        ? "Yalnız bu ölçümleri ekle, üretim aynı kalsın"
+                        : "Add only these readings, keep production",
+                })
+                .click();
+            await expect(panel.locator("#import-status")).toHaveText(
+                tr
+                    ? "Yükleme onaylandı. Başlamak için bekleniyor…"
+                    : "Upload confirmed. Waiting to start…",
+            );
+            expect(sent).toEqual([
+                { review_version: 1, light_column: "Light B" },
+                { review_version: 2, sensors_only: true },
+            ]);
+            latest = {
+                ...found,
+                status: "succeeded",
+                sensors_only: true,
+                progress: { written: 0, sensor_readings: 1440 },
+            };
+            active = null;
+            await expect(panel.locator("#import-status")).toHaveText(
+                tr
+                    ? "1.440 sensör ölçümü kaydedildi"
+                    : "1,440 sensor readings saved",
+            );
+        });
+
+        test("a saved file read again for its light says production stays", async ({
+            page,
+        }) => {
+            const active = {
+                id: 17,
+                status: "review",
+                review_version: 1,
+                file_name: "old.xlsx",
+                timezone: "Europe/Istanbul",
+                measurement_basis: "net_export",
+                interval_minutes: 15,
+                file_unit: "kW",
+                sensors_only: true,
+                display_units: unlicensed800KwUnits,
+                progress: {},
+                review: {
+                    questions: [],
+                    column_options: [],
+                    warnings: [],
+                    gap_intervals: 12,
+                    sensors: [
+                        {
+                            quantity: "light",
+                            first_day: "2026-03-01",
+                            last_day: "2026-11-30",
+                            coverage_percent: 97,
+                        },
+                    ],
+                },
+            };
+            await page.route("**/production/imports/", (route) =>
+                route.fulfill({ json: { active, latest: null } }),
+            );
+            await openPlant(page, tr ? "Üretim" : "Production");
+            const review = page.getByRole("region", {
+                name: tr ? "Dosyayı incele" : "Review file",
+            });
+            await expect(review).toContainText(
+                tr
+                    ? "Işık ölçümü de bulundu: 1 Mart 2026 – 30 Kasım 2026, doluluk %97."
+                    : "Light readings were found too: 1 March 2026 to 30 November 2026, 97% complete.",
+            );
+            await expect(review).toContainText(
+                tr
+                    ? "Bu dosyadaki üretim zaten kayıtlı, değişmeyecek."
+                    : "The production in this file is already saved and will not change.",
+            );
+            await expect(review.locator(".import-counts > div")).toHaveCount(0);
+            await expect(
+                review.getByRole("button", {
+                    name: tr
+                        ? "Yalnız bu ölçümleri ekle, üretim aynı kalsın"
+                        : "Add only these readings, keep production",
+                }),
+            ).toHaveCount(0);
+        });
+
         for (const days of [0, 7]) {
             test(`a queued import reports ${days} days of progress`, async ({
                 page,
@@ -859,6 +1036,18 @@ test("upload validation, conflict reporting and terminal import statuses render 
                 progress: { written: 0 },
             },
         },
+        {
+            status: 201,
+            job: {
+                ...baseJob,
+                id: 42,
+                status: "refused",
+                review: {
+                    ...baseJob.review,
+                    refusal_code: "no_sensor_readings",
+                },
+            },
+        },
     ];
     let step = 0;
     let latestJob: Record<string, unknown> | null = null;
@@ -917,6 +1106,7 @@ test("upload validation, conflict reporting and terminal import statuses render 
         "The upload could not be updated. Try again.",
         "Upload expired after 5 values.",
         "Upload cancelled.",
+        "the file has no light or panel temperature readings.",
     ];
     const statusLine = panel.locator("#import-status");
     for (const expected of expectedTexts) {
