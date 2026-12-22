@@ -12,7 +12,7 @@ from pyracast.mail.errors import NotSentError
 from pyracast.notifications import jobs
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import recipient_limit
-from pyracast.notifications.preparation import prepare_delivery
+from pyracast.notifications.preparation import ProductionDays, prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
@@ -128,10 +128,12 @@ def test_database_failure_during_preparation_spends_one_attempt_and_retries_afte
     delivery = ready()
     failures = [OperationalError("The database cannot prepare the message.")]
 
-    def unavailable_once(record: NotificationDelivery, now: datetime) -> None:
+    def unavailable_once(
+        record: NotificationDelivery, now: datetime, production: ProductionDays
+    ) -> None:
         if failures:
             raise failures.pop()
-        prepare_delivery(record, now)
+        prepare_delivery(record, now, production)
 
     monkeypatch.setattr(jobs, "prepare_delivery", unavailable_once)
     monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))

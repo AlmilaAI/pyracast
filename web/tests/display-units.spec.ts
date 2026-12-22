@@ -3,6 +3,7 @@ import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import { forecastIssue } from "./support/forecast-series";
 import { nativeProductionHistory } from "./support/native-production";
+import { sitesPoll } from "./support/sites-poll";
 import { expect, instant, test, type Page } from "./support/test";
 import {
     accountWith,
@@ -202,7 +203,7 @@ async function setupPlantApi(
         getPlant?: () => Mock<Schemas["PlantOutput"]>;
     } = {},
 ) {
-    let sitesReads = 0;
+    const pollSites = sitesPoll(page);
     await page.addInitScript((lang) => {
         document.cookie = `pyracast_lang=${lang}; path=/`;
     }, language);
@@ -227,7 +228,6 @@ async function setupPlantApi(
         }),
     );
     await page.route("**/api/tenants/1/sites/", (route) => {
-        sitesReads += 1;
         const p = resolvePlant();
         return route.fulfill({
             json: answer(
@@ -251,18 +251,7 @@ async function setupPlantApi(
             json: answer("PaginatedPlantOutputList", paged([p])),
         });
     });
-    return {
-        sitesReads: () => sitesReads,
-    };
-}
-
-async function triggerPoll(page: Page, getCount: () => number) {
-    const before = getCount();
-    await page.clock.fastForward(60_000);
-    await page.evaluate(() => {
-        window.dispatchEvent(new Event("visibilitychange"));
-    });
-    await expect.poll(getCount).toBeGreaterThan(before);
+    return { pollSites };
 }
 
 const MATRIX = [
@@ -1375,7 +1364,7 @@ test("P11b mid-edit regime switch keeps open production editor bound to MWh incl
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -1432,7 +1421,7 @@ test("P11b mid-edit regime switch keeps open production editor bound to MWh incl
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await expect(
         page.getByText(
@@ -1463,7 +1452,7 @@ test("P11b mid-edit regime switch keeps open Settings power edit bound to MW (D1
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -1487,7 +1476,7 @@ test("P11b mid-edit regime switch keeps open Settings power edit bound to MW (D1
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await expect(
         page.getByText(
@@ -1507,7 +1496,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -1635,7 +1624,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 2 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await expect(page.getByText("Loading…")).toBeVisible();
     await expect(page.getByText("460")).toHaveCount(0);
@@ -1655,7 +1644,7 @@ test("P11c live Comparison precision transition suppresses stale rounded figures
         display_units: unlicensed30KwUnits,
         capacity: { ...ROOF_30_PLANT.capacity!, revision: 5 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
     await expect(page.getByText("Loading…")).toBeVisible();
     releaseRefresh();
     await expect(page.getByText("Comparison failed.")).toBeVisible();
@@ -1670,7 +1659,7 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -1705,7 +1694,7 @@ test("R1 capacity duplicate-date correction preserves bound MW input units acros
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await page
         .getByRole("button", { name: "Correct this day's change" })
@@ -2007,7 +1996,7 @@ test("P11b staged member production proposal stays bound to MWh across a mid-edi
         ...ROOF_800_PLANT,
         display_units: licensed100MwUnits,
     };
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         role: "viewer",
         getPlant: () => livePlant,
@@ -2097,7 +2086,7 @@ test("P11b staged member production proposal stays bound to MWh across a mid-edi
         display_units: unlicensed800KwUnits,
         regime: { ...ROOF_800_PLANT.regime!, revision: 9 },
     };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
 
     await expect(
         page.getByText(
@@ -2602,7 +2591,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
     await page.clock.install({ time: instant });
     let livePlant: Mock<Schemas["PlantOutput"]> = ROOF_800_PLANT;
     const submitted: unknown[] = [];
-    const apiMock = await setupPlantApi(page, {
+    const { pollSites } = await setupPlantApi(page, {
         language: "en",
         getPlant: () => livePlant,
     });
@@ -2652,7 +2641,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
 
     // Background plant poll changes tier from 800 kW (0 dec) to 30 kW (1 dec) within kWh
     livePlant = { ...ROOF_800_PLANT, display_units: unlicensed30KwUnits };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
     await expect(input).toHaveValue("123.456");
     await page.getByLabel("Status").selectOption("curtailed");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -2669,7 +2658,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
 
     // Browser step check on 800 kW (whole kWh only)
     livePlant = ROOF_800_PLANT;
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     await input.fill("123.45");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -2693,7 +2682,7 @@ test("production editor reformats untouched energy on same-unit tier change and 
     // Browser step check on 30 kW (1 decimal)
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     livePlant = { ...ROOF_800_PLANT, display_units: unlicensed30KwUnits };
-    await triggerPoll(page, apiMock.sitesReads);
+    await pollSites();
     await page.getByRole("button", { name: /^Edit 11:00/ }).click();
     await input.fill("24.45");
     await page.getByRole("button", { name: "Save", exact: true }).click();

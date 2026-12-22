@@ -62,8 +62,6 @@ def day_row(
 ) -> dict[str, object]:
     return {
         "date": day,
-        "assumed_state": None,
-        "forecast_basis": None,
         "slot_at": START.isoformat() if normal is not None else None,
         "normal": normal,
         "outage": outage,
