@@ -2144,7 +2144,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                 heads,
                 MeasurementSelection(effective, providers, raw.selection.snapshot_ids),
                 eligible,
-                raw.incidents,
+                raw.outages,
             )
 
         with monkeypatch.context() as scoped:

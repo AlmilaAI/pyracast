@@ -9981,7 +9981,8 @@
                         "type": "array",
                         "items": {
                             "$ref": "#/components/schemas/PeriodInput"
-                        }
+                        },
+                        "maxItems": 5
                     },
                     "idempotency_key": {
                         "type": "string",

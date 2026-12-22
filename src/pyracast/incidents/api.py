@@ -85,7 +85,9 @@ class PeriodInput(InputSerializer):
 
 
 class IncidentCreate(IncidentInput):
-    further_periods = PeriodInput(many=True, max_length=MOST_FURTHER_PERIODS, default=list)
+    further_periods = serializers.ListField(
+        child=PeriodInput(), max_length=MOST_FURTHER_PERIODS, default=list
+    )
     idempotency_key = serializers.UUIDField(required=False)
     confirm_large_update = serializers.BooleanField(default=False)
 
