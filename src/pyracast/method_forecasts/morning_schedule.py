@@ -8,13 +8,13 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from pyracast.background.deadlines import PUBLISH_BATCH
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
 from pyracast.background.lease import claimable
-from pyracast.hosted_weather.capacity import open_denials, provider_denial
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import MorningOpportunity, WeatherFeed
 from pyracast.hosted_weather.models import (
     MorningOpportunityStatus as Status,
 )
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.roads import denied_everywhere, no_road_open
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import QUALIFIED_ZONES, catch_up_checks, morning_of, window_checks
@@ -95,7 +95,7 @@ def settled(row: MorningOpportunity) -> bool:
 
 
 def refused(row: MorningOpportunity) -> bool:
-    return bool(provider_denial(row.mode))
+    return bool(denied_everywhere(Mode(row.mode)))
 
 
 def open_check(row: MorningOpportunity, at: datetime) -> None:
@@ -173,7 +173,7 @@ def schedule_morning_opportunities(now: datetime) -> None:
     )
     feeds = (
         _profiles(reference, check)
-        .exclude(Exists(open_denials(Mode.PAID)))
+        .exclude(no_road_open(Mode.PAID))
         .exclude(Exists(covered))
         .exclude(pk__in=DEFERRED.active(now))
         .order_by("pk")

@@ -16,7 +16,7 @@ from pyracast.accounts.authorization import (
     lock_platform_operator,
 )
 from pyracast.errors import ConflictError, ErrorCode, ForbiddenError
-from pyracast.hosted_weather.capacity import account_refusal, history_guard, lock_service
+from pyracast.hosted_weather.capacity import history_guard, lock_service
 from pyracast.hosted_weather.models import (
     HISTORY_MAX_MONTHLY_CALLS as HISTORY_MAX_MONTHLY_CALLS,
 )
@@ -31,6 +31,8 @@ from pyracast.hosted_weather.models import (
     WeatherPointRepairAllowance,
     WeatherPointSpend,
 )
+from pyracast.hosted_weather.roads import weather_refusal
+from pyracast.openmeteo.access import Mode
 
 from .weather_feeds import active_feeds, current_point_feeds, point_fields
 from .weather_history_spending import month_start
@@ -217,8 +219,8 @@ def retry_weather_feed(
     # Rollover may have inserted a successor while we waited for the old row.
     if not feed or not current_point_feeds().filter(pk=feed.pk).exists():
         return False
-    service = lock_service(feed.mode)
-    if account_refusal(service):
+    lock_service(feed.mode)
+    if weather_refusal(Mode(feed.mode)):
         return False
     reason = feed.stop_reason
     feed.status = WeatherFeedStatus.ACTIVE
@@ -260,8 +262,8 @@ def retry_weather_extension(
     )
     if not spend:
         return False
-    service = lock_service(feed.mode)
-    if account_refusal(service):
+    lock_service(feed.mode)
+    if weather_refusal(Mode(feed.mode)):
         return False
     spend.extension_status = WeatherExtensionStatus.ACTIVE
     spend.extension_stop_reason = ""

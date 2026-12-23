@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TypedDict
 
-from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.access import ROADS, Mode
 from pyracast.openmeteo.client import FORECAST_PATH, HOSTS, Endpoint
 from pyracast.openmeteo.fetch import weather_parameters
 from pyracast.openmeteo.series import HOUR, Model, ModelSeries, Point, Variable
@@ -55,7 +55,7 @@ def _request_point(item: HistoryItem, series: ModelSeries) -> tuple[Decimal, Dec
     if (
         record.mode != series.mode
         or record.endpoint != endpoint
-        or record.host != HOSTS[series.mode, endpoint]
+        or record.host not in [HOSTS[road, endpoint] for road in ROADS[series.mode]]
         or params.get("models") != item.model
         or record.path != FORECAST_PATH
         or len(params) != len(record.params)

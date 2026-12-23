@@ -56,7 +56,10 @@ from tests.support.openmeteo import FORECAST_END, FORECAST_START, recorder
 from tests.support.weather_loads import AS_OF, DAY, HOUR, SECOND, WeatherScenario
 from tests.support.weather_loads import weather as weather
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 
 SATELLITE = ExchangeSpec(
     Mode.PAID, Endpoint.SATELLITE, ExchangeKind.SATELLITE, "/v1/archive", 1, 24

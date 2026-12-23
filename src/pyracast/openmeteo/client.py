@@ -225,7 +225,7 @@ def get_json(
     record = RequestRecord(
         access.mode,
         endpoint,
-        HOSTS[access.mode, endpoint],
+        HOSTS[access.road, endpoint],
         path,
         params,
         fetched_at,
@@ -426,7 +426,7 @@ def _status_error(
         )
     if status == 401 or (status == 400 and _states(payload, UNKNOWN_KEY_REASON)):
         return OpenMeteoError("provider_authentication_failed", retryable=False, status_code=status)
-    if status == 403:
+    if status in (402, 403):
         if _states(payload, OVER_QUOTA_REASON):
             return OpenMeteoError("provider_quota_exceeded", retryable=False, status_code=status)
         return OpenMeteoError("provider_access_denied", retryable=False, status_code=status)

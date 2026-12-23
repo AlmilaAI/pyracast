@@ -212,11 +212,7 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     for row in context.get("set_aside_items", ()):
         row["reason"] = STOP_REASONS[row["stop"]]
     if issue in attention_conditions(now):
-        count = len(points) + (
-            weather_counts({}, now)["weather_history_stopped"]
-            if issue == "weather_history_stopped"
-            else 0
-        )
+        count = len(points) + weather_counts({}, now).get(issue, 0)
         context["health_filter"] = presented(issue, count)
     if form is None:
         form = WeatherHistorySettingsForm(

@@ -45,6 +45,8 @@ ACCESS_CODES = {
     IncidentKind.QUOTA: "provider_quota_exceeded",
 }
 CREDENTIAL_ERRORS = ("admission_paused", "stale_credential_generation")
+# The service without a key counts by network address, which other programs may share.
+FREE_ROAD_SHARE = Decimal("0.8")
 logger = logging.getLogger(__name__)
 
 
@@ -234,7 +236,6 @@ def open_denials(mode: str) -> QuerySet[WeatherIncident]:
 def refused_access(mode: str) -> QuerySet[WeatherIncident]:
     """The open refusals that one accepted request with the present credential disproves."""
     return open_denials(mode).filter(
-        kind__in=(IncidentKind.AUTH, IncidentKind.DENIAL),
         credential_generation=F("service__credential_generation"),
     )
 
@@ -266,8 +267,21 @@ def account_refusal(
     return weather_credential_condition(service, access) or provider_denial(service.mode, passing)
 
 
-def _free_room(service: WeatherService, terms: WeatherTerms, now: datetime, delta: Decimal) -> bool:
+def _free_share(access: Access, terms: WeatherTerms, usage: str) -> Decimal:
+    if access.mode == Mode.FREE:
+        return Decimal(1)
+    reserve = ZERO if usage in OPERATIONS else terms.operations_reserve_fraction
+    return FREE_ROAD_SHARE * (1 - reserve)
+
+
+def _free_room(
+    service: WeatherService, terms: WeatherTerms, now: datetime, delta: Decimal, share: Decimal
+) -> bool:
     rows = WeatherReceipt.objects.filter(service=service, billed_weight__gt=0)
+    # The settled receipts of satellite requests keep no times for the windows below.
+    satellites = WeatherUsage.objects.filter(
+        service=service, utc_date=now.astimezone(UTC).date(), usage_class__in=SATELLITE_USAGES
+    ).aggregate(total=Sum("billed_weight", default=0))["total"]
     for seconds, limit in (
         (60, terms.free_per_minute),
         (3600, terms.free_per_hour),
@@ -277,7 +291,9 @@ def _free_room(service: WeatherService, terms: WeatherTerms, now: datetime, delt
         used = rows.filter(Q(armed_at__gte=since) | Q(status="reserved")).aggregate(
             total=Sum("billed_weight", default=0)
         )["total"]
-        if limit is None or used + delta > limit:
+        if seconds == 86400:
+            used += satellites
+        if limit is None or used + delta > limit * share:
             return False
     return True
 
@@ -305,7 +321,7 @@ def admission(
     if service.rate_limited_until and service.rate_limited_until > now:
         return "rate_limited"
     terms = service.active_terms
-    if not terms or access.mode != service.mode:
+    if not terms or access.road != service.mode:
         return "no_safe_capacity_bound"
     ops = usage in OPERATIONS
     blocked = Q()
@@ -329,7 +345,7 @@ def admission(
     delta = ZERO if own else amount
     period = None
     if service.mode == Mode.FREE:
-        if not _free_room(service, terms, now, delta):
+        if not _free_room(service, terms, now, delta, _free_share(access, terms, usage)):
             return "rate_limited"
     else:
         room = capacity(service, terms, now)

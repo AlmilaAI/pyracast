@@ -459,6 +459,11 @@ CHECKS: tuple[Check, ...] = (
         alarm=False,
     ),
     Check(
+        "weather_without_access",
+        "weather",
+        lambda window: attention_conditions(window.now)["weather_without_access"],
+    ),
+    Check(
         "weather_history_stopped",
         "weather",
         lambda window: attention_conditions(window.now)["weather_history_stopped"],
