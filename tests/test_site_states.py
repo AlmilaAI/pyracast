@@ -1,4 +1,5 @@
-from datetime import timedelta
+from dataclasses import replace
+from datetime import date, timedelta
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ from django.test import Client
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import SiteBinding
+from pyracast.plants import operations
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantCapacityRow
@@ -114,6 +116,21 @@ def test_a_production_start_before_2000_is_refused_on_its_field_in_the_settings(
     assert refused.status_code == 400, refused.content
     assert refused.json()["fields"] == {"production_start": message}
     assert save("2000-01-01").status_code == 200
+
+
+def test_a_start_stored_before_2000_does_not_block_other_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
+    stored = PlantParameters(production_start=date(226, 3, 8), name="Plant")
+    with monkeypatch.context() as before_the_bound:
+        before_the_bound.setattr(operations, "check_production_start", lambda *_: None)
+        revise_plant(*scope, stored)
+
+    renamed = revise_plant(*scope, replace(stored, name="Renamed"))
+
+    assert renamed.name == "Renamed"
 
 
 def test_a_suspended_plant_is_marked_and_its_technical_details_are_refused_with_the_reason(
