@@ -397,6 +397,9 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
                     "No production data yet (no uploaded file)."
                 ),
                 ProductionDataRemedy.PRODUCTION_FILE_OR_MARKET_CODE: _("No production data yet."),
+                ProductionDataRemedy.PRODUCTION_FILE_RECEIVED: _(
+                    "No production data yet (production file received)."
+                ),
             }[reason.remedy],
         )
     if reason.progress is not None:

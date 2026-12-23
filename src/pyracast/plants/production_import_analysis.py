@@ -70,6 +70,8 @@ DAY = timedelta(days=1)
 _ENERGY_UNIT = re.compile(r"(?<![a-z])(k|M)W\s*[/\u00b7.*-]?\s*(?:h|saat)(?![a-z])", re.I)
 _POWER_UNIT = re.compile(r"(?<![a-z])(k|M)W(?![a-z])", re.I)
 _GAP_MARK = re.compile(r"[-\u2013\u2014]*|nan|null|#?n/?a", re.I)
+# The others are for the administration alone.
+_SHOWN_WARNINGS = frozenset({"sun_offset_warning", "timestamp_edge_sun_mismatch"})
 _REFUSED_FAULTS = {
     Fault.ABOVE_CAPACITY: "exceeds_capacity",
     Fault.SPIKE: "spike",
@@ -454,6 +456,20 @@ def named_days(dates: Sequence[date]) -> dict[str, Any]:
         "days": len(days),
         "first_days": [day.isoformat() for day in days[:NAMED_DAYS]],
     }
+
+
+def warnings_shown(review: dict[str, Any]) -> list[str]:
+    return [warning for warning in review["warnings"] if warning in _SHOWN_WARNINGS]
+
+
+def asks_nothing_new(confirmed: dict[str, Any], review: dict[str, Any]) -> bool:
+    """Whether a second reading leaves a person nothing to see that the confirmed one lacked."""
+    return (
+        not review.get("refusal_code")
+        and not review["questions"]
+        and set(warnings_shown(review)) <= set(warnings_shown(confirmed))
+        and review["refused"] <= confirmed["refused"]
+    )
 
 
 def _is_empty(table: Table, index: int) -> bool:

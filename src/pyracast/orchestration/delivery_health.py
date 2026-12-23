@@ -72,6 +72,7 @@ from pyracast.metering.status import (
     regions_with_silent_meters,
 )
 from pyracast.method_forecasts.background_admission import (
+    NOT_WAITING_FOR_APPROVAL,
     PRODUCTION_IMPORT_WAITING,
     actionable_production_import,
 )
@@ -745,6 +746,10 @@ CHECKS: tuple[Check, ...] = (
             & Q(
                 status__in=PRODUCTION_IMPORT_WAITING,
                 available_at__lt=window.cutoff - PRODUCTION_IMPORT_WAIT,
+            )
+            & (
+                NOT_WAITING_FOR_APPROVAL
+                | Q(plant__region__approved_at__lt=window.cutoff - PRODUCTION_IMPORT_WAIT)
             )
         ),
     ),

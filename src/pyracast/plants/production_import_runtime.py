@@ -25,6 +25,7 @@ from pyracast.plants.capacity import plant_capacity
 from pyracast.plants.models import (
     LEASED_IMPORT_STATUSES,
     Plant,
+    PlantConfiguration,
     ProductionImportJob,
     ProductionObservation,
     SensorQuantity,
@@ -39,11 +40,14 @@ from pyracast.plants.production_import_analysis import (
     Analysis,
     Refusal,
     analyse_file,
+    asks_nothing_new,
     named_days,
 )
 from pyracast.plants.production_import_jobs import (
     finish,
     lock_job,
+    nothing_to_write,
+    read_by_present_details,
     stop_if_changed,
 )
 from pyracast.plants.production_import_reader import FileRefused, read_file
@@ -61,6 +65,7 @@ from pyracast.plants.sensor_readings import (
     mark_light_jumps,
 )
 from pyracast.plants.sensor_storage import replace_readings, sensor_readings
+from pyracast.regions.models import Region
 
 SENSOR_BATCH = 5000
 WRITING_SECONDS = 60
@@ -96,7 +101,16 @@ def claim_import(
         if PRODUCTION_IMPORT.exhausted(job.failures):
             finish(job, Status.STOPPED, now, Reason.ATTEMPTS_EXHAUSTED)
             return None
-    status = Status.WRITING if job.status in (Status.QUEUED, Status.WRITING) else Status.ANALYSING
+    read_as_confirmed = job.configuration_id is not None
+    read_by_present_details(job, now)
+    if job.status == Status.QUEUED and job.configuration_id is None:
+        job.save(update_fields=["dispatched_at"])
+        return None
+    status = (
+        Status.WRITING
+        if read_as_confirmed and job.status in (Status.QUEUED, Status.WRITING)
+        else Status.ANALYSING
+    )
     token = take(job, status, now, LEASE)
     job.save()
     if mark_served:
@@ -205,21 +219,25 @@ def _active(job_id: int, token: UUID, status: str) -> ProductionImportJob | None
     return None
 
 
+def _place(job: ProductionImportJob) -> PlantConfiguration | Region:
+    return job.configuration or job.plant.region
+
+
 def _analyse(job: ProductionImportJob) -> Analysis:
-    config = job.configuration
+    place = _place(job)
     _, capacities = plant_capacity(job.plant)
     data = bytes(job.file_bytes or b"")
     result = analyse_file(
         read_file(data, job.file_format),
         job.answers,
-        zone=config.timezone,
-        latitude=config.latitude,
-        longitude=config.longitude,
+        zone=place.timezone,
+        latitude=place.latitude,
+        longitude=place.longitude,
         basis=job.measurement_basis,
         capacities=capacities,
         cutoff=job.cutoff_at,
     )
-    if job.sensors_only:
+    if job.sensors_only and job.status == Status.WRITING:
         result.rows.clear()
         result.refused.clear()
         result.count_refusals()
@@ -233,9 +251,12 @@ def _publish(job: ProductionImportJob, token: UUID, result: Analysis) -> None:
         current = _active(job.pk, token, Status.ANALYSING)
         if not current:
             return
+        # Only a file confirmed before its plant's approval is read again after its confirmation.
+        confirmed = current.confirmed_at is not None
+        goes_on = confirmed and asks_nothing_new(current.review, result.review)
         current.review = result.review
-        current.progress = progress
-        current.refused_csv_gz = refused
+        current.progress = nothing_to_write() if current.sensors_only and goes_on else progress
+        current.refused_csv_gz = None if current.sensors_only and goes_on else refused
         current.file_unit = result.review.get("file_unit", "")
         current.interval_minutes = result.review.get("interval_minutes")
         current.reviewed_at = job.reviewed_at
@@ -243,10 +264,18 @@ def _publish(job: ProductionImportJob, token: UUID, result: Analysis) -> None:
         if code := result.review.get("refusal_code"):
             reason = Reason.NO_VALID_ROWS if code == "no_valid_rows" else Reason.FILE_REFUSED
             finish(current, Status.REFUSED, timezone.now(), reason)
+            return
+        if goes_on:
+            current.status = Status.QUEUED
+            current.available_at = timezone.now()
         else:
             current.status = Status.REVIEW
-            release(current)
-            current.save()
+        if confirmed and not goes_on:
+            current.confirmed_at = None
+            current.sensors_only = False
+            current.review_version += 1
+        release(current)
+        current.save()
 
 
 def _write(
@@ -304,8 +333,8 @@ def _write_sensors(job: ProductionImportJob, token: UUID, sensors: list[SensorSe
                     job.plant_id, SensorQuantity.LIGHT, start - LEVEL_HISTORY, start
                 )
             ]
-            config = job.configuration
-            site = Site(config.timezone, config.latitude, config.longitude)
+            place = _place(job)
+            site = Site(place.timezone, place.latitude, place.longitude)
             mark_light_jumps(series, earlier, site)
     for series in sensors:
         for batch in batched(series.readings, SENSOR_BATCH, strict=False):
@@ -337,7 +366,7 @@ def deliver_production_import(job_id: int, *, admit_background: Admit, mark_serv
     if not token:
         return
     job = (
-        ProductionImportJob.objects.select_related("plant", "configuration")
+        ProductionImportJob.objects.select_related("plant__region", "configuration")
         .filter(pk=job_id, lease_token=token)
         .first()
     )

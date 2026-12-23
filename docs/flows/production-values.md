@@ -7,8 +7,8 @@
 - Entries belong to a plant and basis: re-approval and a corrected plant code keep them, while
   another code's readings never count. Other-basis overlaps show read-only and never enter
   calculations.
-- Entries mask overlapping provider hours. Each keeps its code run; where runs overlap, the later
-  one counts. Corrections never supersede across runs or bases.
+- Entries mask overlapping provider hours. Where code runs overlap, the later one counts.
+  Corrections never supersede across runs or bases.
 - Only `net_export` with EPİAŞ enabled uses provider readings ([epias-collection.md](epias-collection.md)),
   applying cutoff, matching snapshot/job and delivery floor; issues and replays pin equal-timestamp
   evidence.
@@ -18,8 +18,6 @@
 - Per configuration, period, product and day, use the latest complete publication by cutoff, else
   latest partial with readings (including zeros). Editions combine only on withdrawn hours (eligible
   same-kind answers, then real-time or gap; identical rereads never restore them).
-- Corrections show originals' intervals, values, sources and provisional status, never snapshot
-  details.
 - All readers share one policy; replays keep the recorded one.
 
 ## Entering and correcting values
@@ -32,21 +30,23 @@
 - Edits and proposals parse exact decimals, enforce `hourly_step` in MWh (exempting untouched energy
   on quality-only edits, replays and approvals), refuse `>= 1e9` MWh and store `numeric(15,6)` MWh
   (half away from zero; `-0` → `0`). Editors never round values.
-- Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals;
-  removals skip alignment for legacy off-grid entries.
+- Edits and proposals accept plant-local aligned 15-, 30- and 60-minute intervals.
 - Edits, removals, previews, proposals and imports never leave an earlier run's entry or
   a provider reading partially masked (`production_partial_hour_coverage`). Where single removal would
   break an hour's coverage, admins and viewers remove all its entries together after a preview.
-- Native reads return stored intervals and gaps, inferring an empty day's cadence from recent data;
-  grid reads sum complete finer intervals and refuse finer grids.
+- Grid reads sum complete finer intervals and refuse finer grids.
 
 ## File imports
 
 - Workspace admins upload one CSV or `.xlsx` per plant; support only reviews it during a visit
   unless editing is granted.
+- A plant in its first review is read by its declared details (`configuration` stays empty) and
+  saves nothing. Approval has the confirmed file read again under the approved details; it is saved
+  unless that brings a question, a warning or more refused rows, which wait for the person. At most
+  `MOST_WAITING_FILES` wait in a workspace.
 - Times are plant-local (offsets distinguish repeated hours), in one column or a date beside its hour;
-  midnight-ending intervals belong to the prior day. Text such as `1,234` is refused unless other
-  cells of its column prove the decimal mark.
+  midnight-ending intervals belong to the prior day. Text such as `1,234` needs other cells of its
+  column to prove the decimal mark.
 - Only a unique capacity match preselects; single time columns need a start/end choice. Conflicting
   meter points stop import.
 - `production_import_clock.py` compares each month's clearest days with clear-sky output of the
@@ -58,14 +58,12 @@
   daylight values) are refused, never masking a meter. A value held below 0.5% of AC capacity is a
   standing plant unless it spans a night.
   `check_stored_readings` counts earlier uploads; `--apply` marks them.
-- Confirmation names the review version. Each day group rechecks configuration, code run, capacity,
-  readings and hidden protected rows; mismatches stop (`revisions_changed`). Requeues and stopping
-  keep saved days.
+- Confirmation names the review version. Each day group rechecks configuration, code run, capacity
+  and readings; mismatches stop the import and keep saved days.
 - One `ProductionImport` links revisions. A repeated file joins the open import; a finished one is
   read again and writes only differences.
 - Equal values keep their source and, without a status column, marks typed by hand. Finer saved
-  values equal an hour within half of the file's last written digit plus 0.5 Wh for each value.
-  Length changes must fully cover displaced entries and provider readings.
+  values equal an hour within its rounding. Length changes must fully cover what they displace.
 - Each day keeps its own step of 15, 30 or 60 minutes (`production_import_slots.py`). Steps mix within
   a day only where rows name their end; otherwise the file is refused, naming the day. Incomplete
   hours add nothing to totals; forecasts use complete valid UTC hours (`complete_utc_hours_v3`).
@@ -75,9 +73,7 @@
 ## Download
 
 - The browser writes value `.xlsx` files (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
-  Production cells keep storage scale (3 kWh or 6 MWh decimals, half away from zero) and show
-  `hourly_decimals`; files upload back unchanged.
+  Production cells keep the storage scale and show `hourly_decimals`; files upload back unchanged.
   Gaps are skipped.
 - Times are plant-clock date cells; around a clock change their number format names the offset.
 - Omit provenance, internal ids and Solcast data.
-- The server writes the refused-rows `.xlsx` with translated reasons.

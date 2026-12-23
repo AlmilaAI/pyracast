@@ -366,7 +366,8 @@ def test_only_committed_import_values_clear_the_production_data_reason(
         content_type="application/json",
     )
     assert confirmed.json()["status"] == "queued"
-    assert _forecast(client, plant) == before
+    received = {"remedy": "production_file_received", "actor": "none"}
+    assert _forecast(client, plant) == [{**before[0], **received}]
     finished = deliver()
     assert finished["status"] == "succeeded"
     assert finished["progress"]["written"] == 1

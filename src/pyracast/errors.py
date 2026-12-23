@@ -66,6 +66,7 @@ class ErrorCode(models.TextChoices):
     INCIDENT_CAPACITY_EXCEEDED = "incident_capacity_exceeded"
     PRODUCTION_IMPORT_IN_PROGRESS = "production_import_in_progress"
     PRODUCTION_IMPORT_STALE_REVIEW = "production_import_stale_review"
+    PRODUCTION_IMPORT_WAITING_LIMIT = "production_import_waiting_limit"
     UNSUPPORTED_IMPORT_FORMAT = "unsupported_import_format"
     IMPORT_FILE_TOO_LARGE = "import_file_too_large"
     PRODUCTION_IMPLAUSIBLE = "production_implausible"
@@ -222,6 +223,10 @@ MESSAGES: Mapping[ErrorCode, StrPromise] = {
     ),
     ErrorCode.PRODUCTION_IMPORT_STALE_REVIEW: _(
         "The review changed. Check the updated summary before confirming."
+    ),
+    ErrorCode.PRODUCTION_IMPORT_WAITING_LIMIT: _(
+        "Five production files already wait for approval in this workspace. "
+        "Upload this one once a plant is approved."
     ),
     ErrorCode.UNSUPPORTED_IMPORT_FORMAT: _("Choose a CSV or Excel (.xlsx) file."),
     ErrorCode.IMPORT_FILE_TOO_LARGE: _(
