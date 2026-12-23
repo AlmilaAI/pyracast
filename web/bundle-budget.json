@@ -6,7 +6,7 @@
         "/app/w/[tenantId]/plants/[siteId]/[section]": 731087
     },
     "onDemand": {
-        "PendingPlantSummary": 7767,
+        "PendingPlantSummary": 8117,
         "Outages": 8596,
         "OpenLossCheck": 15677,
         "submitOutageChange": 1595,

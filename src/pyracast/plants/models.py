@@ -786,7 +786,10 @@ TERMINAL_IMPORT_STATUSES = (
 
 class ProductionImportJob(models.Model):
     plant = models.ForeignKey(Plant, on_delete=models.PROTECT)
-    configuration = models.ForeignKey(PlantConfiguration, on_delete=models.PROTECT)
+    # Empty while the file was only read by the details a plant declared before its approval.
+    configuration = models.ForeignKey(
+        PlantConfiguration, on_delete=models.PROTECT, null=True, blank=True
+    )
     production_import = models.ForeignKey(
         ProductionImport, on_delete=models.PROTECT, null=True, blank=True, related_name="jobs"
     )
@@ -843,6 +846,16 @@ class ProductionImportJob(models.Model):
             choices_check("measurement_basis", MeasurementBasis),
             choices_check("stop_reason", ProductionImportStopReason, blank=True),
             lease_check(LEASED_IMPORT_STATUSES),
+            models.CheckConstraint(
+                condition=Q(configuration__isnull=False)
+                | ~Q(
+                    status__in=(
+                        ProductionImportJobStatus.WRITING,
+                        ProductionImportJobStatus.SUCCEEDED,
+                    )
+                ),
+                name="%(class)s_conf_chk",
+            ),
             models.CheckConstraint(
                 condition=Q(fenced_token__isnull=True, fenced_until__isnull=True)
                 | Q(fenced_token__isnull=False, fenced_until__isnull=False),

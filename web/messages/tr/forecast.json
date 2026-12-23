@@ -234,6 +234,7 @@
         "reading": "Dosyanız okunuyor…",
         "updating": "İnceleme güncelleniyor…",
         "queued": "Yükleme onaylandı. Başlamak için bekleniyor…",
+        "held": "Üretim dosyanız alındı; santral onaylanınca kaydedilecek.",
         "writing": "Geçmiş yükleniyor ({done, number} / {total, number} gün)…",
         "success": {
             "written": "{written, plural, other {# değer yüklendi}}",
@@ -246,7 +247,7 @@
         "stopped": "Santral ayarları değiştiği için yükleme durdu. Dosyayı yeniden yükleyin.",
         "refused": "Bu dosya yüklenemedi.",
         "cancelled": "Yükleme iptal edildi.",
-        "expired": "Yükleme 24 saat sonra sona erdi. Dosyayı yeniden yükleyin.",
+        "expired": "Yüklemenin süresi doldu. Dosyayı yeniden yükleyin.",
         "heading": "Dosyayı incele",
         "facts": {
             "interval": "Her satır",

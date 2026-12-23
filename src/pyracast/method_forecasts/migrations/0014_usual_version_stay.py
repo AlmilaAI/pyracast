@@ -27,7 +27,7 @@ def keep_the_version_that_serves(apps: Apps, schema_editor: BaseDatabaseSchemaEd
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("method_forecasts", "0013_remove_outage_shadow_sample"),
-        ("plants", "0045_open_blend_v5_shared"),
+        ("plants", "0046_open_blend_v5_shared"),
     ]
 
     operations: ClassVar[list[Operation]] = [

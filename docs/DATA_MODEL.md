@@ -1002,7 +1002,7 @@ erDiagram
         timestamp_with_time_zone confirmed_at "nullable"
         timestamp_with_time_zone finished_at "nullable"
         integer actor_id FK "references auth_user.id"
-        bigint configuration_id FK "references plants_plantconfiguration.id"
+        bigint configuration_id FK "nullable; references plants_plantconfiguration.id"
         bigint plant_id FK "references plants_plant.id"
         bigint production_import_id FK "nullable; references plants_productionimport.id"
         boolean sensors_only
@@ -1118,7 +1118,7 @@ erDiagram
     auth_user ||--o{ plants_productionimport : "imported_by_id"
     plants_plant ||--o{ plants_productionimport : "plant_id"
     auth_user ||--o{ plants_productionimportjob : "actor_id"
-    plants_plantconfiguration ||--o{ plants_productionimportjob : "configuration_id"
+    plants_plantconfiguration |o--o{ plants_productionimportjob : "configuration_id"
     plants_plant ||--o{ plants_productionimportjob : "plant_id"
     plants_productionimport |o--o{ plants_productionimportjob : "production_import_id"
     plants_plantconfiguration ||--o{ plants_productionobservation : "configuration_id"
@@ -1476,6 +1476,7 @@ erDiagram
 
 - `productionimportjob_avail_idx`: `INDEX ("status", "available_at")`
 - `productionimportjob_bytes_chk`: `CHECK ((NOT ("status" IN ('succeeded', 'stopped', 'refused', 'cancelled', 'expired')) OR "file_bytes" IS NULL))`
+- `productionimportjob_conf_chk`: `CHECK (("configuration_id" IS NOT NULL OR NOT ("status" IN ('writing', 'succeeded'))))`
 - `productionimportjob_config_plant_fk`: `FOREIGN KEY (configuration_id, plant_id) REFERENCES plants_plantconfiguration (id, plant_id) DEFERRABLE INITIALLY DEFERRED`
 - `productionimportjob_done_chk`: `CHECK ((("finished_at" IS NOT NULL AND "status" IN ('succeeded', 'stopped', 'refused', 'cancelled', 'expired')) OR ("finished_at" IS NULL AND "status" IN ('uploaded', 'analysing', 'review', 'queued', 'writing'))))`
 - `productionimportjob_fence_chk`: `CHECK ((("fenced_token" IS NULL AND "fenced_until" IS NULL) OR ("fenced_token" IS NOT NULL AND "fenced_until" IS NOT NULL)))`

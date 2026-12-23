@@ -25,7 +25,7 @@ METHOD_VERSION_VALUES = [value for value, _ in METHOD_VERSIONS]
 
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
-        ("plants", "0044_read_a_file_again"),
+        ("plants", "0045_file_before_approval"),
     ]
 
     operations: ClassVar[list[Operation]] = [

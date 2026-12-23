@@ -1784,6 +1784,7 @@ export interface components {
          *     * `incident_capacity_exceeded` - Incident Capacity Exceeded
          *     * `production_import_in_progress` - Production Import In Progress
          *     * `production_import_stale_review` - Production Import Stale Review
+         *     * `production_import_waiting_limit` - Production Import Waiting Limit
          *     * `unsupported_import_format` - Unsupported Import Format
          *     * `import_file_too_large` - Import File Too Large
          *     * `production_implausible` - Production Implausible
@@ -1883,6 +1884,7 @@ export interface components {
             | "incident_capacity_exceeded"
             | "production_import_in_progress"
             | "production_import_stale_review"
+            | "production_import_waiting_limit"
             | "unsupported_import_format"
             | "import_file_too_large"
             | "production_implausible"
@@ -3509,6 +3511,7 @@ export interface components {
          * @description * `market_code` - Market Code
          *     * `production_file` - Production File
          *     * `production_file_or_market_code` - Production File Or Market Code
+         *     * `production_file_received` - Production File Received
          *     * `market_code_connect` - Market Code Connect
          *     * `market_code_correct` - Market Code Correct
          *     * `market_code_review` - Market Code Review
@@ -3522,6 +3525,7 @@ export interface components {
             | "market_code"
             | "production_file"
             | "production_file_or_market_code"
+            | "production_file_received"
             | "market_code_connect"
             | "market_code_correct"
             | "market_code_review"
