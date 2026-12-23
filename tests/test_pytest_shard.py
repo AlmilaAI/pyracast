@@ -165,7 +165,7 @@ def test_partition_balances_file_durations_and_estimates_unmeasured_files(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     DURATIONS.parent.mkdir(parents=True)
-    durations = {"tests/a.py": 90, "tests/b.py": 55, "tests/c.py": 35, "tests/d.py": 20}
+    durations = {"tests/a.py": 60, "tests/b.py": 55, "tests/c.py": 35, "tests/d.py": 20}
     DURATIONS.write_text(json.dumps(durations), encoding="utf-8")
     nodes = [f"tests/{file}.py::test_{index}" for file in "abcd" for index in range(2)]
     nodes += [f"tests/e.py::test_{index}" for index in range(4)]
@@ -175,14 +175,14 @@ def test_partition_balances_file_durations_and_estimates_unmeasured_files(
     assert sorted(parts[0] + parts[1]) == nodes
     assert parts == [selected_nodes(nodes[::-1], index, 2) for index in (1, 2)]
     files = [{node.split("::", 1)[0] for node in part} for part in parts]
-    assert files == [{"tests/c.py", "tests/d.py", "tests/e.py"}, {"tests/a.py", "tests/b.py"}]
+    assert files == [{"tests/c.py", "tests/e.py"}, {"tests/a.py", "tests/b.py", "tests/d.py"}]
     estimate = 4 * sum(durations.values()) / 8
     loads = [sum(durations.get(file, estimate) for file in part) for part in files]
-    assert loads == [155, 145]
+    assert loads == [120, 135]
     assert abs(loads[0] - loads[1]) <= max(*durations.values(), estimate)
 
 
-def test_heavy_module_is_spread_into_fewest_pieces_at_or_below_mean(tmp_path: Path) -> None:
+def test_heavy_module_is_spread_into_fewest_pieces_at_or_below_half_a_part(tmp_path: Path) -> None:
     durations = tmp_path / DURATIONS
     durations.parent.mkdir(parents=True)
     table = {
@@ -190,6 +190,7 @@ def test_heavy_module_is_spread_into_fewest_pieces_at_or_below_mean(tmp_path: Pa
         "tests/exact.py": 100.0,
         "tests/medium.py": 80.0,
         "tests/small.py": 70.0,
+        **{f"tests/filler_{index}.py": 100.0 for index in range(5)},
     }
     durations.write_text(json.dumps(table), encoding="utf-8")
     heavy_nodes = [
@@ -199,8 +200,9 @@ def test_heavy_module_is_spread_into_fewest_pieces_at_or_below_mean(tmp_path: Pa
     nodes = [
         *heavy_nodes,
         *[
-            f"tests/{name}.py::test_{index}"
-            for name in ("exact", "medium", "small")
+            f"{module}::test_{index}"
+            for module in table
+            if module != "tests/heavy.py"
             for index in range(2)
         ],
     ]
@@ -232,7 +234,7 @@ def test_heavy_module_is_spread_into_fewest_pieces_at_or_below_mean(tmp_path: Pa
     ]
     assert len(parametrized_parts) == 3
 
-    for whole in ("tests/exact.py", "tests/medium.py", "tests/small.py"):
+    for whole in table.keys() - {"tests/heavy.py"}:
         assert sum(any(node.startswith(f"{whole}::") for node in part) for part in parts) == 1, (
             whole
         )
@@ -249,9 +251,7 @@ def test_heavy_module_is_spread_into_fewest_pieces_at_or_below_mean(tmp_path: Pa
         )
         for part in parts
     ]
-    max_undivided = max(
-        table[module] for module in ("tests/exact.py", "tests/medium.py", "tests/small.py")
-    )
+    max_undivided = max(table[module] for module in table.keys() - {"tests/heavy.py"})
     assert max(loads) <= mean + max_undivided
 
     extended = [
@@ -298,14 +298,14 @@ def test_splitting_handles_test_count_caps_unmeasured_modules_and_any_part_count
     parts = [selected_nodes(nodes, index, 13, durations=durations) for index in range(1, 14)]
     assert sum(any(node.startswith("tests/single.py::") for node in part) for part in parts) == 1
     assert sum(any(node.startswith("tests/pair.py::") for node in part) for part in parts) == 2
-    assert sum(any(node.startswith("tests/heavy.py::") for node in part) for part in parts) == 3
+    assert sum(any(node.startswith("tests/heavy.py::") for node in part) for part in parts) == 5
     assert (
         sum(any(node.startswith("tests/unmeasured.py::") for node in part) for part in parts) == 1
     )
 
     eight_parts = [selected_nodes(nodes, index, 8, durations=durations) for index in range(1, 9)]
     assert (
-        sum(any(node.startswith("tests/heavy.py::") for node in part) for part in eight_parts) == 2
+        sum(any(node.startswith("tests/heavy.py::") for node in part) for part in eight_parts) == 3
     )
 
     for count in range(2, 12):
@@ -1312,12 +1312,14 @@ def partition_and_check_rule(
         if (
             module not in measured
             or total <= 0
-            or weights[module] * part_count <= total
+            or weights[module] * part_count * 2 <= total
             or module_totals[module] == 1
         ):
             assert parts_holding == 1, module
         else:
-            expected_pieces = min(module_totals[module], ceil(weights[module] * part_count / total))
+            expected_pieces = min(
+                module_totals[module], ceil(weights[module] * part_count * 2 / total)
+            )
             assert parts_holding == expected_pieces, module
     return parts, module_parts, mean
 
@@ -1362,6 +1364,7 @@ def test_uncollected_heavy_module_in_table_counts_nowhere(tmp_path: Path) -> Non
         "tests/exact.py": 100.0,
         "tests/small_a.py": 60.0,
         "tests/small_b.py": 60.0,
+        **{f"tests/filler_{index}.py": 100.0 for index in range(4)},
     }
     durations.write_text(json.dumps(table), encoding="utf-8")
     collected = [
@@ -1369,6 +1372,7 @@ def test_uncollected_heavy_module_in_table_counts_nowhere(tmp_path: Path) -> Non
         *[f"tests/exact.py::test_{index}" for index in range(2)],
         *[f"tests/small_a.py::test_{index}" for index in range(2)],
         *[f"tests/small_b.py::test_{index}" for index in range(2)],
+        *[f"tests/filler_{index}.py::test_0" for index in range(4)],
     ]
 
     parts, module_parts, mean = partition_and_check_rule(collected, 4, durations)
@@ -1376,18 +1380,19 @@ def test_uncollected_heavy_module_in_table_counts_nowhere(tmp_path: Path) -> Non
         collected, parts, durations
     )
 
-    assert mean == Fraction(100)
+    assert mean == Fraction(200)
     assert load_mean == mean
     assert module_parts == {
         "tests/borderline.py": 2,
         "tests/exact.py": 1,
         "tests/small_a.py": 1,
         "tests/small_b.py": 1,
+        **{f"tests/filler_{index}.py": 1 for index in range(4)},
     }
     assert piece_counts == module_parts
-    assert equal_shares == [Fraction(100), Fraction(90), Fraction(90), Fraction(120)]
+    assert equal_shares == [Fraction(200), Fraction(190), Fraction(190), Fraction(220)]
     assert proportionals == equal_shares
-    assert sum(equal_shares) == Fraction(400)
+    assert sum(equal_shares) == Fraction(800)
 
 
 def test_unmeasured_module_estimate_counts_in_mean_and_part_loads(tmp_path: Path) -> None:
@@ -1400,9 +1405,9 @@ def test_unmeasured_module_estimate_counts_in_mean_and_part_loads(tmp_path: Path
     }
     durations.write_text(json.dumps(table), encoding="utf-8")
     collected = [
-        *[f"tests/heavy.py::test_{index}" for index in range(4)],
+        *[f"tests/heavy.py::test_{index}" for index in range(6)],
         *[f"tests/mid.py::test_{index}" for index in range(4)],
-        *[f"tests/small.py::test_{index}" for index in range(4)],
+        *[f"tests/small.py::test_{index}" for index in range(2)],
         *[f"tests/unmeasured.py::test_{index}" for index in range(6)],
     ]
 
@@ -1414,13 +1419,13 @@ def test_unmeasured_module_estimate_counts_in_mean_and_part_loads(tmp_path: Path
     assert mean == Fraction(135)
     assert load_mean == mean
     assert module_parts == {
-        "tests/heavy.py": 2,
-        "tests/mid.py": 1,
+        "tests/heavy.py": 3,
+        "tests/mid.py": 2,
         "tests/small.py": 1,
         "tests/unmeasured.py": 1,
     }
     assert piece_counts == module_parts
-    assert equal_shares == [Fraction(180), Fraction(160), Fraction(100), Fraction(100)]
+    assert equal_shares == [Fraction(180), Fraction(380, 3), Fraction(350, 3), Fraction(350, 3)]
     assert proportionals == equal_shares
     assert sum(equal_shares) == Fraction(540)
 
@@ -1440,23 +1445,24 @@ def test_exact_multiple_of_mean_gets_exact_piece_count(tmp_path: Path) -> None:
     parts, module_parts, mean = partition_and_check_rule(collected, 6, durations)
 
     assert mean == Fraction(1000, 3)
-    assert module_parts == {"tests/first.py": 3, "tests/second.py": 3}
+    assert module_parts == {"tests/first.py": 6, "tests/second.py": 6}
     assert [len(part) for part in parts] == [4, 4, 4, 4, 4, 4]
 
     decimal_durations = tmp_path / "decimal.json"
     decimal_durations.write_text(
-        json.dumps({"tests/heavy.py": 0.2, "tests/other.py": 0.3}),
+        json.dumps({"tests/heavy.py": 0.2, "tests/other.py": 0.3, "tests/rest.py": 0.5}),
         encoding="utf-8",
     )
     decimal_nodes = [
         *[f"tests/heavy.py::test_{index}" for index in range(6)],
         *[f"tests/other.py::test_{index}" for index in range(6)],
+        *[f"tests/rest.py::test_{index}" for index in range(5)],
     ]
 
     _, decimal_parts, decimal_mean = partition_and_check_rule(decimal_nodes, 5, decimal_durations)
 
-    assert decimal_mean == Fraction(1, 10)
-    assert decimal_parts == {"tests/heavy.py": 2, "tests/other.py": 3}
+    assert decimal_mean == Fraction(1, 5)
+    assert decimal_parts == {"tests/heavy.py": 2, "tests/other.py": 3, "tests/rest.py": 5}
 
 
 def test_the_hosted_parts_assign_every_collected_test_exactly_once(
