@@ -9,14 +9,13 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from django.db import OperationalError, transaction
-from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import try_forward_update_lock
-from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
+from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
-from pyracast.background.lease import claimable, holding, owns, release, take
+from pyracast.background.lease import holding, owns, release, take
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
@@ -70,20 +69,6 @@ class _PermanentRefusalError(Exception):
         super().__init__(detail or reason.value)
         self.reason = reason
         self.detail = detail[:200]
-
-
-def ready_forward_forecast_updates(now: datetime) -> QuerySet[ForecastUpdateState]:
-    return ForecastUpdateState.objects.filter(
-        eligible_update_plant("plant__"),
-        lane=ForecastUpdateLane.FORWARD,
-    ).filter(
-        (
-            Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
-            & Q(available_at__lte=now)
-        )
-        | (claimable(ForecastUpdateStatus.RUNNING, now) & Q(attempts__lt=MAX_ATTEMPTS)),
-        Q(dispatched_at__isnull=True) | Q(dispatched_at__lte=now - DISPATCH_RESERVATION),
-    )
 
 
 def exhaust(row: ForecastUpdateState, cause: str, now: datetime) -> None:
@@ -625,18 +610,10 @@ def _recalculate(
             row.issued_at,
             row.slot_at,
         )
-        elevations = prepared.elevations[row.target_date.isoformat()]
         recalculated[row.pk] = _Recalculated(
+            issue.recorded_inputs(prepared, row.target_date),
             {
-                **prepared.manifest,
-                "target_runs": prepared.target_runs[row.target_date.isoformat()],
-            },
-            {
-                "dropped_meter_intervals": prepared.dropped_meter,
-                "elevations_m": elevations,
-                "elevation_mismatch": any(
-                    abs(val - call.site.plant.site.altitude_m) > 100 for val in elevations.values()
-                ),
+                **issue.recorded_diagnostics(call.site, prepared, row.target_date),
                 **day_diagnostics(day),
                 "compute_seconds": time.monotonic() - started,
             },

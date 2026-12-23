@@ -25,6 +25,7 @@ from pyracast.method_forecasts.forecast_update_reconcile import (
 )
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.plants.models import (
+    ForecastUpdateLane,
     ForecastUpdateRefusalReason,
     ForecastUpdateState,
     ForecastUpdateStatus,
@@ -332,7 +333,7 @@ def test_effective_state_ignores_late_return_redundant_records_and_outside_stops
 ) -> None:
     from pyracast.incidents.operations import finish_incident
     from pyracast.method_forecasts.forecast_update_scope import (
-        assess_plant_due_calls,
+        assess_plant_calls,
         call_key_for_issue,
     )
 
@@ -366,7 +367,7 @@ def test_effective_state_ignores_late_return_redundant_records_and_outside_stops
         expected_revision=open_loss.revision,
         ends_at=return_at,
     )
-    due_after_close = assess_plant_due_calls(rp.plant, close_at + timedelta(seconds=10))
+    due_after_close = assess_plant_calls(rp.plant, close_at + timedelta(seconds=10)).due
     assert day1_key not in {item.call_key for item in due_after_close}
 
     # 2. Add a redundant overlapping partial loss (80 MW when 60 MW already governs the same days).
@@ -378,21 +379,21 @@ def test_effective_state_ignores_late_return_redundant_records_and_outside_stops
         effect="reduced_capacity",
         panels_mw=80.0,
     )
-    due_after_redundant = assess_plant_due_calls(rp.plant, redundant_at + timedelta(seconds=10))
+    due_after_redundant = assess_plant_calls(rp.plant, redundant_at + timedelta(seconds=10)).due
     assert day1_key not in {item.call_key for item in due_after_redundant}
 
     # 3. Add a disjoint full stop AFTER Day 1 call's meter window (on FIRST + 1).
     disjoint_start, disjoint_end = local_day_bounds(FIRST + timedelta(days=1), ZONE)
     disjoint_at = disjoint_end + timedelta(hours=1)
     rp.outage(disjoint_start, disjoint_end, recorded_at=disjoint_at, effect="plant_stopped")
-    due_after_disjoint = assess_plant_due_calls(rp.plant, disjoint_at + timedelta(seconds=10))
+    due_after_disjoint = assess_plant_calls(rp.plant, disjoint_at + timedelta(seconds=10)).due
     assert day1_key not in {item.call_key for item in due_after_disjoint}
 
     # 4. Add a stop INSIDE Day 1 call's meter window (on HISTORY_DAYS[-1]): MUST become due!
     meter_stop_start, meter_stop_end = local_day_bounds(HISTORY_DAYS[-1], ZONE)
     inside_at = disjoint_at + timedelta(minutes=5)
     rp.outage(meter_stop_start, meter_stop_end, recorded_at=inside_at, effect="plant_stopped")
-    due_after_inside = assess_plant_due_calls(rp.plant, inside_at + timedelta(seconds=10))
+    due_after_inside = assess_plant_calls(rp.plant, inside_at + timedelta(seconds=10)).due
     assert day1_key in {item.call_key for item in due_after_inside}
 
 
@@ -650,7 +651,7 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     from pyracast.incidents.models import OutageEffect, PlantIncident
     from pyracast.method_forecasts import issue as issue_mod
     from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
-    from pyracast.method_forecasts.forecast_update_scope import assess_plant_due_calls
+    from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
     from pyracast.regions.models import Region, RegionStatus
     from tests.support.forecast_replay import rewrite
 
@@ -684,7 +685,7 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     Region.objects.filter(pk=rp.system.region.pk).update(revision=rp.system.region.revision + 1)
     rp.plant.region.refresh_from_db()
     assert incident_impact_for_write(rp.plant, proposed, later).changed_days == 0
-    assert assess_plant_due_calls(rp.plant, later) == []
+    assert assess_plant_calls(rp.plant, later).due == ()
 
     # Part B: Approval withdrawal DURING delivery must preserve the obligation.
     day0_start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
@@ -1087,7 +1088,7 @@ def test_final_guard_discards_changes_after_assessment(
 def test_restore_wakes_history_and_resumes_its_lease_without_changing_age(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    from pyracast.method_forecasts.forecast_update_runtime import ready_forward_forecast_updates
+    from pyracast.method_forecasts.background_admission import ready_forecast_updates
     from pyracast.trash import restore_region, trash_region
 
     rp = _seed_plant(monkeypatch, settings)
@@ -1101,7 +1102,7 @@ def test_restore_wakes_history_and_resumes_its_lease_without_changing_age(
     trash_region(*scope)
     later = now + HOUR
     rp.at(later)
-    assert not ready_forward_forecast_updates(later).exists()
+    assert not ready_forecast_updates(later, ForecastUpdateLane.FORWARD).exists()
     deliver_forecast_update(row.pk, bypass_admission=True)
     row.refresh_from_db()
     assert row.attempts == 0
@@ -1112,7 +1113,7 @@ def test_restore_wakes_history_and_resumes_its_lease_without_changing_age(
     reconcile_forecast_updates(later)
     row.refresh_from_db()
     assert row.due_since == now
-    assert ready_forward_forecast_updates(later).filter(pk=row.pk).exists()
+    assert ready_forecast_updates(later, ForecastUpdateLane.FORWARD).filter(pk=row.pk).exists()
     deliver_forecast_update(row.pk, bypass_admission=True)
     assert MethodIssueVersion.objects.filter(plant=rp.plant).count() == 2
 

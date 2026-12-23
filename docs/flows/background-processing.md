@@ -62,9 +62,9 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Public completion commits before private delivery. Projections recheck plant, configuration,
   connection revision and active subscription without a market permit. Yesterday and actionable
   corrections inside the forecast window run foreground; other held days run as guarded background
-  work, marked per send and cleared on send failure, missed claim, supersede or expiry. Receipts
-  project at once; dispatch sweeps a feed for missed deliveries for five minutes after an answer
-  and every tenth cycle.
+  work, marked per send and cleared on send failure, missed claim, supersede or expiry. Receipts and
+  new nightly checks project at once; dispatch sweeps a feed for missed deliveries for five minutes
+  after an answer and every tenth cycle.
 
 ## Clock ladder
 
