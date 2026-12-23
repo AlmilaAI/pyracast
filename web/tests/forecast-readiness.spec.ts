@@ -11,11 +11,16 @@ import {
 } from "./support/workspace";
 
 const forecast = "/app/w/1/plants/11/forecast/";
-const production = (remedy: string, after_approval = false) => ({
+const production = (remedy: string) => ({
     code: "no_production_data",
     remedy,
-    after_approval,
-    actor: remedy === "market_code_held" ? "platform_admin" : "workspace_admin",
+    after_approval: false,
+    actor:
+        remedy === "market_code_held"
+            ? "platform_admin"
+            : remedy === "production_file_received"
+              ? "none"
+              : "workspace_admin",
 });
 const heldNotice = (tr: boolean) =>
     tr
@@ -25,6 +30,8 @@ const fileLength = (tr: boolean) =>
     tr
         ? "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
         : "The last 14 days of hourly production are enough for a forecast. A file of three months or longer also shows your past days in Comparison.";
+const upload = (tr: boolean) =>
+    tr ? "Üretim dosyası yükle" : "Upload production file";
 const review = { code: "in_review", actor: "platform_admin" };
 const progress = {
     basis: "measured",
@@ -205,14 +212,16 @@ for (const language of ["en", "tr"] as const)
                 ],
                 [
                     "production_file",
-                    "No production data yet. After approval, upload a production file on the Production screen.",
-                    "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin.",
+                    "No production data yet.",
+                    "Henüz üretim verisi yok.",
+                ],
+                [
+                    "production_file_received",
+                    "We have your production file; it is saved once the plant is approved.",
+                    "Üretim dosyanız alındı; santral onaylanınca kaydedilecek.",
                 ],
             ] as const) {
-                await show(
-                    [review, production(remedy, remedy === "production_file")],
-                    tr ? turkish : en,
-                );
+                await show([review, production(remedy)], tr ? turkish : en);
                 await expect(notices.getByRole("button")).toHaveCount(
                     ["market_code_connect", "market_code_correct"].includes(
                         remedy,
@@ -253,6 +262,9 @@ for (const language of ["en", "tr"] as const)
                 await expect(
                     notices.getByText(fileLength(tr), { exact: true }),
                 ).toHaveCount(remedy === "production_file" ? 1 : 0);
+                await expect(
+                    notices.getByRole("link", { name: upload(tr) }),
+                ).toHaveCount(remedy === "production_file" ? 1 : 0);
             }
             expect(await accessibilityViolations(page, "main")).toEqual([]);
             const day = { first_day: "2026-01-01" };
@@ -286,7 +298,7 @@ for (const language of ["en", "tr"] as const)
             expect(await accessibilityViolations(page, "main")).toEqual([]);
             await show(
                 [
-                    production("production_file", true),
+                    production("production_file"),
                     review,
                     {
                         ...day,
@@ -294,9 +306,7 @@ for (const language of ["en", "tr"] as const)
                         mount_kind: "other",
                     },
                 ],
-                tr
-                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
-                    : "No production data yet. After approval, upload a production file on the Production screen.",
+                tr ? "Henüz üretim verisi yok." : "No production data yet.",
             );
             await expect(page.getByText(fileLength(tr))).toHaveCount(0);
         });
@@ -470,18 +480,123 @@ for (const language of ["en", "tr"] as const)
         });
     }
 
-test("a file that waits for approval has no upload link", async ({ page }) => {
+test("a file that is being saved asks nobody", async ({ page }) => {
     const show = await workspace(page, "en", false);
     await show(
-        [production("production_file", true), review],
-        "No production data yet. After approval, upload a production file on the Production screen.",
+        [production("production_file_received")],
+        "We have your production file; it is being saved.",
     );
-    await expect(
-        page.getByRole("link", { name: "Upload production file" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("link", { name: upload(false) })).toHaveCount(
+        0,
+    );
 });
 
-test("Production waits for the approval of a new plant", async ({ page }) => {
+for (const language of ["en", "tr"])
+    test(`a new plant hands over its file on a phone in ${language}`, async ({
+        page,
+    }) => {
+        const tr = language === "tr";
+        await page.setViewportSize({ width: 390, height: 844 });
+        const show = await workspace(page, language, true);
+        let active: Record<string, unknown> | null = null;
+        let latest: Record<string, unknown> | null = null;
+        await page.route("**/production/imports/", (route) => {
+            if (route.request().method() === "GET")
+                return route.fulfill({ json: { active, latest } });
+            active = {
+                id: 7,
+                status: "review",
+                stop_reason: "",
+                review_version: 1,
+                file_name: "2026.xlsx",
+                timezone: region.timezone,
+                measurement_basis: "ac_generation",
+                interval_minutes: 60,
+                file_unit: "kWh",
+                display_units: plant.display_units,
+                has_refused_rows: false,
+                finished_at: null,
+                progress: { days_done: 0, days_total: 120, written: 0 },
+                review: {
+                    questions: [],
+                    column: "Üretim (kWh)",
+                    column_options: [
+                        {
+                            column: "Üretim (kWh)",
+                            fits_capacity: true,
+                            inferred_unit: "kWh",
+                            unit_choices: [],
+                            example_producing_row: {},
+                        },
+                    ],
+                    period: {
+                        first_day: "2026-08-01",
+                        last_day: "2026-11-28",
+                        days: 120,
+                    },
+                    writable: 2880,
+                    warnings: [],
+                },
+            };
+            return route.fulfill({ status: 201, json: active });
+        });
+        await page.route("**/production/imports/7/confirm/", (route) =>
+            route.fulfill({ json: (active = { ...active, status: "queued" }) }),
+        );
+        await page.route("**/production/imports/7/cancel/", (route) => {
+            latest = { ...active, status: "cancelled" };
+            active = null;
+            return route.fulfill({ json: latest });
+        });
+        await show(
+            [production("production_file"), review],
+            tr ? "Henüz üretim verisi yok." : "No production data yet.",
+        );
+        await page.getByRole("link", { name: upload(tr) }).click();
+        await expect(
+            page.getByRole("button", { name: upload(tr) }),
+        ).toBeVisible();
+        await expect(page.locator("main input[type=date]")).toHaveCount(0);
+        await expect(page.locator("main table")).toHaveCount(0);
+        await page.locator('input[type="file"]').setInputFiles({
+            name: "2026.xlsx",
+            mimeType: "application/octet-stream",
+            buffer: Buffer.from("PK"),
+        });
+        await page
+            .getByRole("button", {
+                name: tr ? "Yüklemeyi onayla" : "Confirm upload",
+            })
+            .click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Üretim dosyanız alındı; santral onaylanınca kaydedilecek."
+                    : "We have your production file; it is saved once the plant is approved.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(page.getByRole("progressbar")).toHaveCount(0);
+        expect(await accessibilityViolations(page, "main")).toEqual([]);
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+        ).toBe(true);
+        await page
+            .getByRole("button", { name: tr ? "İptal" : "Cancel", exact: true })
+            .click();
+        await expect(
+            page.getByText(tr ? "Yükleme iptal edildi." : "Upload cancelled."),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", { name: upload(tr) }),
+        ).toBeVisible();
+    });
+
+test("Production of a plant that needs no file waits for its approval", async ({
+    page,
+}) => {
     const show = await workspace(page, "en", true);
     await show([review], "Submitted record");
     await page.goto("/app/w/1/plants/11/production/");

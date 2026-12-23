@@ -92,6 +92,10 @@ function reasonText(
                             `forecastNotice.no_production_data_${remedy === "market_code" ? remedy : "either"}${canWrite ? "_direct" : "_readonly"}`,
                         );
                     return config("forecastNotice.no_production_data");
+                case "production_file_received":
+                    return config(
+                        `forecastNotice.no_production_data_${remedy}${surface === "pending" ? "_pending" : ""}`,
+                    );
                 case "market_code_connect":
                 case "market_code_correct":
                     return config(
@@ -140,6 +144,10 @@ export const asksForFile = ({ code, remedy }: ForecastReason) =>
     (remedy === "production_file" ||
         remedy === "production_file_or_market_code");
 
+/** Whether a new plant's production comes by file, asked for or already received. */
+export const takesFile = (reason: ForecastReason) =>
+    asksForFile(reason) || reason.remedy === "production_file_received";
+
 export function sufficientFileRequest(
     reasons: readonly ForecastReason[],
     canWrite: boolean,
@@ -165,9 +173,8 @@ const productionActions: Partial<
 export function productionActionsFor({
     code,
     remedy,
-    after_approval,
 }: ForecastReason): readonly ProductionAction[] {
-    return code === "no_production_data" && !after_approval
+    return code === "no_production_data"
         ? (productionActions[remedy ?? "production_file_or_market_code"] ?? [])
         : [];
 }

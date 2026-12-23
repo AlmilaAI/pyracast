@@ -886,8 +886,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
-                    : "No production data yet. After approval, upload a production file on the Production screen.",
+                    ? "Henüz üretim verisi yok. Üretim dosyasını, onaya gönderdikten hemen sonra yüklersiniz."
+                    : "No production data yet. You upload the production file right after sending this for approval.",
             ),
         ).toBeVisible();
         await expect(page.getByText(fileLength(tr))).toBeVisible();
@@ -2134,8 +2134,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
-                    : "No production data yet. After approval, upload a production file on the Production screen.",
+                    ? "Henüz üretim verisi yok. Üretim dosyasını, onaya gönderdikten hemen sonra yüklersiniz."
+                    : "No production data yet. You upload the production file right after sending this for approval.",
             ),
         ).toBeVisible();
     });
@@ -2594,8 +2594,8 @@ for (const lang of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Henüz üretim verisi yok. Onaydan sonra Üretim ekranından üretim dosyası yükleyin."
-                    : "No production data yet. After approval, upload a production file on the Production screen.",
+                    ? "Henüz üretim verisi yok. Üretim dosyasını, onaya gönderdikten hemen sonra yüklersiniz."
+                    : "No production data yet. You upload the production file right after sending this for approval.",
             ),
         ).toBeVisible();
         // Notice Change opens Size step at the connection agreement power question.
