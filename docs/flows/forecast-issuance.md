@@ -9,10 +9,10 @@ per plant for today and the following two days.
   compatible equipment and valid meter cap; unknown equipment is assumed absent). A day is judged and
   computed with the capacity rows begun by then (`forecast_rows`, `capacity_until`): a planned row stops
   only its own days.
-- `src/pyracast/method_forecasts/readiness.py` explains a missing forecast to customers, the console and
-  delivery health before the first live paid issue, and for each day whose newest check found production
-  above the declared power or, again, too few counted days. Missing production follows `meter_evidence` in
-  `weather_history_eligibility.py`; evidence can precede usable hours.
+- `src/pyracast/method_forecasts/readiness.py` explains a missing forecast on the page, in the email,
+  the console and delivery health: before the first live paid issue at the current location and meter
+  point, and for each day whose newest check found production above the declared power or too few counted
+  days. Missing production follows `meter_evidence` in `weather_history_eligibility.py`.
 - Outside live priority, `reconcile` picks the first [eligible altitude](hosted-weather.md) and starts
   history 365 days before approval or plant creation (whichever is later), bounded by production and
   capacity dates. Moves carry the bounded start and need fresh altitude evidence; administrators can
@@ -24,8 +24,7 @@ per plant for today and the following two days.
   where `open-blend-v5` fails and for past-day estimates. A level above the declared power is stored as
   `facts_incomplete`. One customer-visible and one shadow row per plant, slot and day
   (`methodissue_slot_day_uniq`).
-- `LAYOUT_REFUSALS` stops calculation without retry or alarm; refused and warming plants appear under
-  [plants_not_forecast_yet](delivery-health-check.md).
+- `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight).
 - `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase `phase='shadow'` job at

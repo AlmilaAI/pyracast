@@ -495,7 +495,10 @@ def test_p1_ordinary_saves_and_approvals_preserve_open_proposal_lease_and_verifi
         system,
         plant,
         mounting_type="tracking",
-        extra={"measurement_basis": MeasurementBasis.AC_GENERATION},
+        extra={
+            "measurement_basis": MeasurementBasis.AC_GENERATION,
+            "inverter_capacity_mw": 100,
+        },
     )
     assert edited.status_code == 200, edited.content
     plant.refresh_from_db()

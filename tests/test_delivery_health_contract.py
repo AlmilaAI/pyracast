@@ -24,6 +24,7 @@ COUNTERS = (
     "invalid_reminder_recipients",
     "meter_identity_contradictions",
     "tomorrow_missing",
+    "forecasts_stopped",
     "morning_weather_late",
     "weather_unreadable",
     "weather_history_stopped",

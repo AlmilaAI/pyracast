@@ -53,7 +53,7 @@ from .gate import gate_run
 from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
-from .readiness import ever_issued_live_paid
+from .readiness import ever_issued_live_paid, issued_as_the_plant_is_now
 from .retrospective_throttle import live_work_open
 from .slots import WAITING, claimable_slots, issuable, morning_to_open, slot_to_open
 from .weather_history_reconcile import reconcile_weather_availability, sweep_expired_weather_claims
@@ -186,7 +186,7 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
     enrolled = site_epoch_facts_queryset().filter(
         plant_id=OuterRef("pk"), recorded_at__lte=reference
     )
-    ever_issued = ever_issued_live_paid(now)
+    ever_issued = issued_as_the_plant_is_now(now)
     saved = ever_issued.filter(reference_at__gte=reference)
     missing = Q()
     for zone in QUALIFIED_ZONES:
@@ -207,11 +207,26 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
     )
 
 
+def regions_with_stopped_forecasts(now: datetime) -> QuerySet[Plant, int]:
+    """Had live forecasts, but none since the location or meter point changed."""
+    return (
+        Plant.objects.active()
+        .filter(
+            approved_at_current_revision("region__"),
+            Exists(ever_issued_live_paid(now)),
+            ~Exists(issued_as_the_plant_is_now(now)),
+            region__timezone__in=QUALIFIED_ZONES,
+            region__approved_at__lte=missing_tomorrow_reference(now),
+        )
+        .values_list("region_id", flat=True)
+    )
+
+
 def regions_missing_shadow_issue(now: datetime) -> tuple[int, ...]:
     slots = due_shadow_slots(now - SHADOW_DUE_AFTER)
     if not slots:
         return ()
-    ever_issued = ever_issued_live_paid(now)
+    ever_issued = issued_as_the_plant_is_now(now)
     clean = (
         Q(status__in=(SlotStatus.SUCCEEDED, SlotStatus.NO_NEW_RUN))
         | Q(status=SlotStatus.FAILED, last_error__in=CLEAN_SHADOW_FAILED)

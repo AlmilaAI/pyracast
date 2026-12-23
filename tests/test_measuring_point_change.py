@@ -1,0 +1,296 @@
+"""What a plant that has forecasts sees after its meter point is corrected in Settings."""
+
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import pytest
+from allauth.account.models import EmailAddress
+from django.conf import LazySettings
+from django.contrib.auth.models import User
+from django.core import mail
+from django.test import Client
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.authorization import Platform
+from pyracast.errors import DomainError
+from pyracast.hosted_weather.models import WeatherFeed
+from pyracast.method_forecasts.capacity_save import revise_plant_declaration
+from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.operations import configure_reminders
+from pyracast.notifications.scheduler import enqueue_due
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.plants.capacity import Row
+from pyracast.plants.models import MeasurementBasis, MethodIssue, Plant
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import PlantParameters, declared_parameters
+from pyracast.regions.operations import correct_location
+from tests.support.api import verified_admin
+from tests.support.approvals import approve_region
+from tests.support.delivery_health import answering_broker
+from tests.support.method_issues import TRACKING_ARRAYS, enrol_capacity
+from tests.support.morning_history import (
+    DAY,
+    HOUR,
+    REFERENCE,
+    TODAY,
+    TOMORROW,
+    make_tracker_site,
+    run_morning_schedule,
+    seed_meter_days,
+    seed_weather_history,
+    solar_transport,
+)
+from tests.support.notifications import LOCAL_MAIL, member_set
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+FIRST_DAY = TODAY - 30 * DAY
+MAIL_AFTER_MORNING = timedelta(minutes=50)
+
+
+@dataclass
+class ForecastPlant:
+    """30 days of production at the grid connection, a forecast this morning and the daily email."""
+
+    member: User
+    plant: Plant
+    monkeypatch: pytest.MonkeyPatch
+
+    def at(self, moment: datetime) -> None:
+        self.monkeypatch.setattr(timezone, "now", lambda: moment)
+
+    def scope(self) -> tuple[WorkspaceMember, int, int, int]:
+        region = self.plant.region
+        return WorkspaceMember(self.member), region.tenant_id, region.pk, self.plant.pk
+
+    def parameters(self, **changes: Any) -> PlantParameters:
+        self.plant.refresh_from_db()
+        parameters = declared_parameters(self.plant)
+        assert parameters is not None
+        return replace(parameters, **changes)
+
+    def revise(self, **changes: Any) -> None:
+        revise_plant(*self.scope(), self.parameters(**changes))
+        self.plant.refresh_from_db()
+
+    def forecast(self, day: date) -> dict[str, Any]:
+        client = Client()
+        client.force_login(self.member)
+        answer: dict[str, Any] = client.get(
+            f"/api/tenants/{self.plant.region.tenant_id}/regions/{self.plant.region_id}"
+            f"/plants/{self.plant.pk}/forecast/",
+            {"date": day.isoformat()},
+        ).json()
+        return answer
+
+    def reasons(self, day: date) -> list[str]:
+        answer = self.forecast(day)
+        assert answer["result"] is None
+        return [reason["code"] for reason in answer["forecast_reasons"]]
+
+    def morning(self, day: date) -> list[str]:
+        """The outcomes of the morning forecast of `day`."""
+        reference = REFERENCE + (day - TODAY)
+        run_morning_schedule(self.plant, self.monkeypatch, reference=reference)
+        issues = MethodIssue.objects.filter(plant=self.plant, reference_at=reference)
+        return [issue.status for issue in issues.order_by("target_date")]
+
+    def daily_email(self, day: date) -> tuple[NotificationDelivery, str]:
+        due = REFERENCE + (day - TODAY) + MAIL_AFTER_MORNING
+        self.at(due)
+        mail.outbox.clear()
+        for pk in enqueue_due(due):
+            process_notification(pk, due)
+        delivery = NotificationDelivery.objects.get(scheduled_for=due)
+        return delivery, str(mail.outbox[0].body) if mail.outbox else ""
+
+    def health(self) -> tuple[int, int]:
+        counts = delivery_health(timezone.now()).counts
+        return counts["forecasts_stopped"], counts["tomorrow_missing"]
+
+
+@pytest.fixture
+def served(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> ForecastPlant:
+    settings.MAILERS = LOCAL_MAIL
+    answering_broker(monkeypatch)
+    solar_transport(monkeypatch, settings)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    member, admin, _, _, plant = make_tracker_site(label="meter-point", first_day=FIRST_DAY)
+    enrol_capacity(
+        plant,
+        admin,
+        REFERENCE - 2 * HOUR,
+        (Row(1, FIRST_DAY, 80, 100, inverter_capacity_mw=80, arrays=TRACKING_ARRAYS),),
+    )
+    seed_weather_history(39.0, 35.0, FIRST_DAY, TODAY + 8 * DAY)
+    WeatherFeed.objects.update(
+        entry_complete_at=REFERENCE - HOUR,
+        entry_remaining_items=0,
+        recent_entry_complete_at=REFERENCE - HOUR,
+    )
+    seed_meter_days(plant, member, FIRST_DAY, TODAY - DAY)
+    member.email = "forecast@example.com"
+    member.save(update_fields=("email",))
+    EmailAddress.objects.create(user=member, email=member.email, primary=True, verified=True)
+    tenant_id = plant.region.tenant_id
+    configure_reminders(
+        WorkspaceMember(member),
+        tenant_id,
+        plant.region_id,
+        expected_member_set=member_set(tenant_id),
+        language="en",
+        enabled=True,
+        recipients=[member.email],
+        now=REFERENCE - HOUR,
+    )
+    plant_with_forecast = ForecastPlant(member, plant, monkeypatch)
+    assert plant_with_forecast.morning(TODAY) == ["issued"] * 3
+    plant_with_forecast.at(REFERENCE + 4 * HOUR)
+    assert plant_with_forecast.forecast(TOMORROW)["result"] is not None
+    assert plant_with_forecast.health() == (0, 0)
+    return plant_with_forecast
+
+
+def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enough(
+    served: ForecastPlant,
+) -> None:
+    served.revise(measurement_basis=MeasurementBasis.AC_GENERATION)
+
+    assert served.reasons(TOMORROW) == ["no_production_data"]
+    assert served.health() == (1, 0)
+    console, _ = verified_admin()
+    listing = console.get("/admin/plants/", {"issue": "forecasts_stopped"}).content.decode()
+    assert served.plant.name in listing
+    assert "No production data yet (no uploaded file)." in listing
+
+    assert served.morning(TOMORROW) == ["short_meter_history"] * 3
+    delivery, body = served.daily_email(TOMORROW)
+    assert (delivery.status, delivery.forecast_kind) == ("sent", "unavailable")
+    assert (
+        "Tomorrow's forecast is not ready yet. Upload your past production file. "
+        "The last 14 days of hourly production are enough for a forecast."
+    ) in body
+    assert f"/plants/{served.plant.region_id}/production/" in body
+    assert "If it becomes ready" not in body
+
+    seed_meter_days(served.plant, served.member, TODAY, TODAY + 2 * DAY)
+    third = TODAY + 3 * DAY
+    assert served.morning(third) == ["short_meter_history"] * 3
+    _, body = served.daily_email(third)
+    assert (
+        "Tomorrow's forecast is not ready yet. Forecasts return after 7 days of production "
+        "(3 so far). This email carries them again after 14 days."
+    ) in body
+    assert served.reasons(third + DAY) == ["gathering_history"]
+    assert served.health() == (1, 0)
+
+    seed_meter_days(served.plant, served.member, third, TODAY + 6 * DAY)
+    seventh = TODAY + 7 * DAY
+    assert served.morning(seventh)[1:] == ["issued"] * 2
+    served.at(REFERENCE + 7 * DAY + 4 * HOUR)
+    assert served.forecast(seventh + DAY)["provisional_record_days"] == 7
+    assert served.health() == (0, 0)
+
+
+def test_a_full_record_at_the_new_meter_point_is_not_asked_for_more_days(
+    served: ForecastPlant,
+) -> None:
+    served.revise(measurement_basis=MeasurementBasis.AC_GENERATION)
+    seed_meter_days(served.plant, served.member, FIRST_DAY, TODAY)
+
+    delivery, body = served.daily_email(TOMORROW)
+    assert (delivery.status, body) == ("pending", "")
+    served.at(delivery.preparation_deadline)
+    process_notification(delivery.pk, delivery.preparation_deadline)
+    body = str(mail.outbox[0].body)
+
+    assert served.reasons(TOMORROW + DAY) == ["gathering_history"]
+    assert "Tomorrow's forecast is not ready yet. If it becomes ready" in body
+    assert "days of production" not in body
+
+
+def test_a_new_configuration_at_the_same_meter_point_stops_nothing(
+    served: ForecastPlant,
+) -> None:
+    before = served.plant.current_configuration_id
+
+    served.revise(production_start=FIRST_DAY - DAY)
+
+    assert served.plant.current_configuration_id != before
+    assert served.forecast(TOMORROW)["result"] is not None
+    assert served.health() == (0, 0)
+    assert served.morning(TOMORROW) == ["issued"] * 3
+    delivery, _ = served.daily_email(TOMORROW)
+    assert (delivery.status, delivery.forecast_kind) == ("sent", "current")
+
+
+def test_a_meter_point_changed_back_the_same_day_brings_the_forecast_back(
+    served: ForecastPlant,
+) -> None:
+    issued = served.forecast(TOMORROW)["result"]["energy_mwh"]
+
+    served.revise(measurement_basis=MeasurementBasis.AC_GENERATION)
+    assert served.health() == (1, 0)
+    served.revise(measurement_basis=MeasurementBasis.NET_EXPORT)
+
+    assert served.forecast(TOMORROW)["result"]["energy_mwh"] == issued
+    assert served.health() == (0, 0)
+    assert served.morning(TOMORROW) == ["issued"] * 3
+    delivery, _ = served.daily_email(TOMORROW)
+    assert (delivery.status, delivery.forecast_kind) == ("sent", "current")
+
+
+def test_a_moved_plant_without_a_forecast_alarms_from_the_next_morning(
+    served: ForecastPlant,
+) -> None:
+    region = served.plant.region
+    region.refresh_from_db()
+    admin = User.objects.get(is_superuser=True)
+    correct_location(
+        Platform(admin),
+        region.pk,
+        expected_revision=region.revision,
+        latitude=37.0,
+        longitude=35.0,
+        reason="Wrong pin",
+    )
+    approve_region(admin, region.pk, None, timezone.now(), verified_market_code=False)
+    assert served.health() == (0, 0)
+
+    _, body = served.daily_email(TOMORROW)
+
+    assert (
+        "Tomorrow's forecast is not ready yet. Waiting for weather data at the plant's location."
+    ) in body
+    assert served.health() == (1, 0)
+
+
+def test_a_meter_point_the_layout_cannot_serve_alarms(served: ForecastPlant) -> None:
+    revise_plant_declaration(
+        *served.scope(),
+        served.parameters(measurement_basis=MeasurementBasis.AC_GENERATION),
+        inverter_capacity_mw=95,
+    )
+
+    assert "export_limit_below_inverter_capacity" in served.reasons(TOMORROW)
+    assert served.health() == (1, 0)
+
+
+def test_inverter_output_is_not_saved_without_the_inverter_capacity(
+    served: ForecastPlant,
+) -> None:
+    with pytest.raises(DomainError) as refused:
+        revise_plant_declaration(
+            *served.scope(),
+            served.parameters(measurement_basis=MeasurementBasis.AC_GENERATION),
+            inverter_capacity_mw=None,
+        )
+
+    assert refused.value.field == "inverter_capacity_mw"
+    assert served.forecast(TOMORROW)["result"] is not None
+
+    revise_plant_declaration(*served.scope(), served.parameters(), inverter_capacity_mw=None)
+    assert served.forecast(TOMORROW)["result"] is not None

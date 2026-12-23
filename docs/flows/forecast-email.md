@@ -17,8 +17,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 ## The daily email
 - An email not sent at 09:30 leaves as soon as possible until midnight.
 - It waits up to 15 minutes for the morning forecast job, then carries the saved forecast
-  with a note. Without a total for tomorrow it says by when an update can follow; without figures it
-  has no file.
+  with a note. Without a total for tomorrow it says what the plant still lacks, else by when an
+  update can follow; without figures it has no file.
 - A [provisional](forecast-and-comparison.md) day is in no email; for today the block is left out. While
   tomorrow is one, or the plant never had a settled forecast, the email is skipped as
   `provisional_forecast`; it leaves if tomorrow settles by 15:25.

@@ -413,7 +413,6 @@ def registration_forecast_reasons(
 
 def _live_paid(now: datetime) -> QuerySet[MethodIssue]:
     return MethodIssue.objects.filter(
-        issue_at_current_location(),
         origin=MethodIssueOrigin.LIVE,
         mode="paid",
         version__in=METHOD_SERIES,
@@ -422,9 +421,12 @@ def _live_paid(now: datetime) -> QuerySet[MethodIssue]:
 
 
 def ever_issued_live_paid(now: datetime) -> QuerySet[MethodIssue]:
-    return _live_paid(now).filter(
-        issue_at_current_basis(), plant_id=OuterRef("pk"), status=MethodIssueStatus.ISSUED
-    )
+    """At any location and meter point the plant has had."""
+    return _live_paid(now).filter(plant_id=OuterRef("pk"), status=MethodIssueStatus.ISSUED)
+
+
+def issued_as_the_plant_is_now(now: datetime) -> QuerySet[MethodIssue]:
+    return ever_issued_live_paid(now).filter(issue_at_current_location(), issue_at_current_basis())
 
 
 def _stored_progress(issue: MethodIssue, zone: str) -> StoredHistoryProgress | None:
@@ -483,13 +485,17 @@ def _latest_checks(now: datetime, ids: Sequence[int]) -> dict[int, list[MethodIs
     """By plant, the newest check of each of its last days."""
     last_day = (
         _live_paid(now)
-        .filter(plant_id=OuterRef("plant_id"))
+        .filter(issue_at_current_location(), plant_id=OuterRef("plant_id"))
         .order_by("-target_date")
         .values("target_date")[:1]
     )
     checks = (
         _live_paid(now)
-        .filter(plant_id__in=ids, target_date__gte=Subquery(last_day) - _CHECKED_AHEAD)
+        .filter(
+            issue_at_current_location(),
+            plant_id__in=ids,
+            target_date__gte=Subquery(last_day) - _CHECKED_AHEAD,
+        )
         .order_by("plant_id", "target_date", "-reference_at", "-slot_at")
         .distinct("plant_id", "target_date")
         .only(
@@ -555,7 +561,7 @@ def with_readiness(
             capacity_pk=F("latest_capacity_id"),
             facts_pk=Subquery(facts.values("pk")[:1]),
             history_start=Subquery(facts.values("history_from")[:1]),
-            issued=Exists(ever_issued_live_paid(now)),
+            issued=Exists(issued_as_the_plant_is_now(now)),
             downloading=~Exists(history),
             has_proposal=Exists(PlantCodeProposal.objects.open().filter(plant_id=OuterRef("pk"))),
             has_observations=Exists(ProductionObservation.objects.filter(plant_id=OuterRef("pk"))),
@@ -675,7 +681,7 @@ def not_forecast_yet_plants(now: datetime) -> QuerySet[Plant]:
         refused=layout.refusal,
         computable=layout.computable,
         qualified=Q(region__timezone__in=QUALIFIED_ZONES),
-        unissued=~Q(Exists(ever_issued_live_paid(now))),
+        unissued=~Q(Exists(issued_as_the_plant_is_now(now))),
     )
     return with_latest_capacity_id(Plant.objects.active(), now).filter(
         waiting, region__status=RegionStatus.APPROVED

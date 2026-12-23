@@ -92,6 +92,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         PLANTS,
         "action",
     ),
+    "forecasts_stopped": Presentation(
+        gettext_lazy("Forecasts stopped after a change"),
+        gettext_lazy(
+            "The plant had forecasts, but none since its location or meter point changed. "
+            "The list says what is missing."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
     "overdue_method_jobs": Presentation(
         gettext_lazy("Delayed morning updates"),
         gettext_lazy(
