@@ -238,7 +238,7 @@
               <tr>
                 <th scope="row" data-label="{% translate "Phase" %}">{{ phase.label }}</th>
                 <td data-label="{% translate "State" %}">
-                  <span class="badge{% if phase.unhealthy %} badge--needs-attention{% else %} badge--healthy{% endif %}">{{ phase.state_label }}</span>
+                  {% if phase.state_label %}<span class="badge{% if phase.unhealthy %} badge--needs-attention{% else %} badge--healthy{% endif %}">{{ phase.state_label }}</span>{% else %}<span class="muted">—</span>{% endif %}
                 </td>
                 <td data-label="{% translate "Last attempt" %}">{% if phase.attempted_at %}<time datetime="{{ phase.attempted_at|date:'c' }}">{{ phase.attempted_at|date:"j M Y, H:i" }}</time>{% else %}<span class="muted">{% translate "Never" %}</span>{% endif %}</td>
                 <td data-label="{% translate "Last success" %}">{% if phase.succeeded_at %}<time datetime="{{ phase.succeeded_at|date:'c' }}">{{ phase.succeeded_at|date:"j M Y, H:i" }}</time>{% else %}<span class="muted">{% translate "Never" %}</span>{% endif %}</td>

@@ -222,6 +222,7 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
     )
     assert [check.key for check in page.context["health_summary"].checks] == ["broker"]
     assert text(language, "Message broker not answering") in content
+    assert text(language, "Running") not in content
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])

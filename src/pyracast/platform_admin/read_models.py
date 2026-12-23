@@ -74,6 +74,8 @@ from pyracast.orchestration.delivery_health import (
     TABLES,
     BindingRequests,
     Check,
+    HealthReport,
+    PhaseState,
     Scope,
     Window,
     check,
@@ -1407,6 +1409,13 @@ def _forecast_updates_panel(now: datetime) -> dict[str, Any]:
     }
 
 
+def _phase_state(state: PhaseState, health: HealthReport) -> str:
+    if not state.healthy:
+        return _("Needs attention")
+    # A phase may still record success while the broker takes no work from it.
+    return "" if health.broker_unreachable else _("Running")
+
+
 def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[str, Any]:
     now = timezone.now()
     health = delivery_health(now, broker=read_broker())
@@ -1440,7 +1449,7 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
                 "succeeded_at": state.succeeded_at,
                 "last_error": state.last_error,
                 "unhealthy": not state.healthy,
-                "state_label": _("Running") if state.healthy else _("Needs attention"),
+                "state_label": _phase_state(state, health),
             }
             for state in health.phases
         ],

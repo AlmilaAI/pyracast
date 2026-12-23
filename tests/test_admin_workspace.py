@@ -49,7 +49,7 @@ from tests.support.admin_setup import (
     submitted_plant,
 )
 from tests.support.api import verified_admin
-from tests.support.delivery_health import recent_forecast
+from tests.support.delivery_health import answering_broker, recent_forecast
 from tests.support.domain import declared_start, make_system, plant_today
 from tests.support.notifications import freeze, ready
 from tests.support.plant_operations import make_plant
@@ -564,7 +564,10 @@ def test_location_review_uses_shared_operation_and_is_scoped_to_the_plant(approv
     assert "Location change" in review_context(system.region.pk)["recent_activity"][0].label
 
 
-def test_operations_show_safe_recent_records_and_recorded_dispatch_health() -> None:
+def test_operations_show_safe_recent_records_and_recorded_dispatch_health(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answering_broker(monkeypatch)
     system = make_system(approved=True)
     now = timezone.now()
     DispatcherStatus.objects.create(
