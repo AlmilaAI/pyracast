@@ -5,17 +5,17 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 ## Settings
 - A plant with forecast email on gets one regular email a day at 09:30 local time (`send_window.py`),
   and an updated forecast only when the figures change.
-- The first approval switches it on for the person who added the plant, unless settings are saved.
+- The first approval switches it on for whoever added the plant, unless settings are saved.
 - Only plants approved at their current location send. A stale form cannot restore a removed member. A
   visible list needs its To and Cc reviewed first. In `addressing.py` any Bcc choice or conflict means Bcc.
-- Turning email on sends no past slot; turning it off cancels every open email.
+- Turning email on sends no past slot; off cancels every open email.
 - `pyracast preview_forecast_email` mails a preview to the administrator only.
 - Approval, recipients and the [console](platform-console.md) limit are checked again before sending, and
   can only shorten the list. A plant over the limit skips until its list fits. Internal recipients need an
   active platform administrator account with a unique verified primary address.
 
 ## The daily email
-- An email that could not leave at 09:30 leaves as soon as it can that day; after local midnight it is missed.
+- An email not sent at 09:30 leaves as soon as possible that day; after local midnight it is missed.
 - It waits up to 15 minutes for the morning forecast job; without it, it carries the saved forecast
   with a note. Without a total for tomorrow it says by when an update can follow; without any figure it
   has no file.
@@ -54,10 +54,10 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   production is behind, both emails repeat Forecast's one warning. A plant fed by files gets it only
   from the age in `src/pyracast/method_forecasts/production_record.py`, with a link, or as a metered
   plant when that cannot be read in time.
-- Open partial losses and full outages prompt a recorded-state question with an Outages link and
+- Open partial losses and full outages prompt a question with an Outages link and
   expected return day when reached, without titles, notes or station numbers; omit damaged prompts.
-- One line names the stations and panels in service while tomorrow's total counts on less than the
-  whole plant; in the body, questions about every counted loss replace it.
+- One line names what is in service while tomorrow's total counts on less than the whole plant; in the
+  body, questions about every counted loss replace it.
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
   answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`; an
   overdue retry, or one past the last update time, composes again. Address mismatches stop transmission.
