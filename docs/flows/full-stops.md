@@ -34,7 +34,8 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
   the outage form filled from the card and sends it for approval.
 - The answer `The plant was running` (stored as a refusal) means that the readings are missing or wrong. It
   holds for the whole run of zeros, over dim and silent days, until production returns: nobody is asked
-  about the run again, and [the forecast](../FORECAST_METHOD.md) learns from none of its zeros. Meanwhile
+  about the run again, [the forecast](../FORECAST_METHOD.md) learns from none of its zeros and no error
+  figure counts them (`src/pyracast/plants/false_zeros.py`). Meanwhile
   the plant is among the [steps waiting for us](delivery-health-check.md). A recorded outage outweighs it.
 - That answer can be taken back; the card offers it for seven days. Giving it and taking it back both
   recompute the forecasts and the past days, by the path that an outage record uses.
