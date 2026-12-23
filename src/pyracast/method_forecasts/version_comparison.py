@@ -124,9 +124,8 @@ def forecast_beside(
         return None
     prepared = recorded_call(served).prepare()
     beside = issue.issue_beside(served, version, prepared, elapsed)
-    if beside.status != MethodIssueStatus.ISSUED:
-        return None
-    beside.diagnostics[ERROR_COMPARISON] = _error_comparison(plant.pk, prepared)
+    if beside is not None:
+        beside.diagnostics[ERROR_COMPARISON] = _error_comparison(plant.pk, prepared)
     return beside
 
 

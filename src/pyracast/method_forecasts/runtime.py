@@ -1579,9 +1579,10 @@ def _keep_forecast_beside(lease: Lease, elapsed: Callable[[], float]) -> None:
         if beside is None:
             return
         with transaction.atomic():
-            if lease.current():
-                beside.save()
-                leave_usual_version(beside)
+            if not lease.current():
+                raise LeaseLostError
+            beside.save()
+            leave_usual_version(beside)
     except Exception as error:
         log_failure(logger, "forecast_beside_failed", error, plant_id=job.plant_id)
 

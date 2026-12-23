@@ -377,6 +377,14 @@ class _Issuance:
         short = tuple(day for day in inputs.target_days if counted[day] < LONG_RECORD_DAYS)
         return short, tuple(day for day in inputs.target_days if day not in short)
 
+    def may_have_long_record(self) -> bool:
+        """The readings of a long record span at least its counted days."""
+        inputs = self.prepared.inputs
+        if not inputs.meter:
+            return False
+        first = slot_day(min(hour.start for hour in inputs.meter), inputs.plant.timezone)
+        return (max(inputs.target_days) - first).days >= LONG_RECORD_DAYS
+
     def short_record_rows(self, days: tuple[date, ...]) -> list[MethodIssue]:
         if not days:
             return []
@@ -392,12 +400,22 @@ class _Issuance:
             return usual
         return LONG_RECORD_VERSION
 
+    def issued_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
+        rows = self.rows(version, days)
+        if withheld := {row.status for row in rows if row.status != MethodIssueStatus.ISSUED}:
+            logger.warning(
+                "method_version_withheld plant_id=%s version=%s statuses=%s",
+                self.site.facts.plant_id,
+                version,
+                ",".join(sorted(withheld)),
+            )
+        return [row for row in rows if row.status == MethodIssueStatus.ISSUED]
+
     def long_record_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         """None for a day the usual version answers for."""
         if not days:
             return []
-        rows = self._or_none(version, lambda: self.rows(version, days)) or []
-        return [row for row in rows if row.status == MethodIssueStatus.ISSUED]
+        return self._or_none(version, lambda: self.issued_rows(version, days)) or []
 
     def usual_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         try:
@@ -410,8 +428,9 @@ class _Issuance:
 
 def issue_beside(
     served: MethodIssue, version: str, prepared: Prepared, elapsed: Callable[[], float]
-) -> MethodIssue:
-    """The day of a live issue by another version, from the same inputs, for operators alone."""
+) -> MethodIssue | None:
+    """The day of a live issue by another version, from the same inputs, for operators alone;
+    None where that version withholds it."""
     issuance = _Issuance(
         recorded_call(served).site,
         cast(PlantConfiguration, served.configuration),
@@ -420,8 +439,7 @@ def issue_beside(
         served.slot_at,
         MethodIssueOrigin.SHADOW,
     )
-    (beside,) = issuance.rows(version, (served.target_date,))
-    return beside
+    return next(iter(issuance.issued_rows(version, (served.target_date,))), None)
 
 
 def compute_rows(
@@ -447,7 +465,7 @@ def compute_rows(
     try:
         rows = []
         served = issuance.served_version(usual)
-        if not past or served != usual:
+        if not past or (served != usual and issuance.may_have_long_record()):
             short, long = issuance.days_by_record()
             rows += [] if past else issuance.short_record_rows(short)
             rows += [] if served == usual else issuance.long_record_rows(served, long)

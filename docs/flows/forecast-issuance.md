@@ -21,17 +21,17 @@ per plant for today and the following two days.
   Reads show a refusal's counts only when it matches current records.
 - `src/pyracast/method_forecasts/issue.py` picks the version of each target day
   [by its counted days and the plant](../FORECAST_METHOD.md#by-the-record); `open-blend-v4` stands in for a
-  failed version (`method_version_failed`) and computes past days on a short record. A short record's level
-  above the declared power is stored as `facts_incomplete`.
-- The shadow job first computes a long record's tomorrow by the version that did not serve it, from the
-  morning's inputs, as a shadow row (`src/pyracast/method_forecasts/version_comparison.py`). A changed
-  version serves from the next morning.
+  version that fails or withholds a day (`method_version_failed`, `method_version_withheld`) and
+  computes past days on a short record. A short record's level above the declared power is stored as
+  `facts_incomplete`. One customer-visible and one shadow row per plant, slot and day.
+- The shadow job first computes a long record's tomorrow by the other version from the morning's inputs
+  (`src/pyracast/method_forecasts/version_comparison.py`). A changed version serves from the next morning.
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight).
 - `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase `phase='shadow'` job at
   `10:15 UTC` reading held `00 UTC` runs; without a newer run or same-day baseline it ends `no_new_run`
-  (`no_baseline`). Its issues are never published.
+  (`no_baseline`).
 - Every customer reader calls `MethodIssue.objects.customer_visible()`, and a PostgreSQL trigger on
   `notifications_notificationdelivery` forbids linking `origin='shadow'` issues to email.
 - Each admitted point collects all three days via `MorningOpportunity` (spending once; reclaim seals
@@ -58,8 +58,8 @@ per plant for today and the following two days.
   and outage revisions known at cutoff.
   Claims and outage/capacity writers share `lock_incident_plant`.
 - The dispatcher rotates through marked plants in bounded pages, newest calls first. The mark survives
-  interruptions; the last verified page clears it. See
-  `src/pyracast/method_forecasts/forecast_update_reconcile.py`.
+  interruptions and suspension; the last verified page clears it. Approval, configuration activation and
+  restoration wake existing history. See `src/pyracast/method_forecasts/forecast_update_reconcile.py`.
 - Replay assesses each call over its own evidence window outside write locks, computes days issued at
   different checks apart, and checks target, eligibility and withdrawals before writing. A moved target
   costs no attempt; a timeout on the final one excludes only that target.
@@ -68,7 +68,7 @@ per plant for today and the following two days.
   rows with a refused layout.
 - `forecast_method_status` inspects morning and shadow slots read-only (`--export-inputs --origin shadow`
   replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores morning and shadow
-  issues on common post-lead daylight hours, with excess energy when `--tolerance-percent` is passed.
+  issues on common post-lead daylight hours.
   `day_ahead_accuracy` selects paid live issues on the current basis; other readers keep the recorded one.
   Both leave [false zeros](full-stops.md) and curtailed hours out with outages, and count them.
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or

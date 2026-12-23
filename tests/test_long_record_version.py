@@ -203,9 +203,12 @@ def test_a_new_long_record_takes_the_shared_correction_and_the_usual_version_fol
         assert {again.version for again in _again(row, origin)} == {SHARED}
     assert calls == []
 
-    with monkeypatch.context() as above_power:
+    with monkeypatch.context() as above_power, caplog.at_level(logging.WARNING):
         above_power.setattr(issue, "open_blend_v5_shared", _at_level(1.06))
         assert {(again.version, again.status) for again in _again(row)} == {(USUAL, "issued")}
+        assert issue.issue_beside(row, SHARED, prepare_recorded_issue(row), lambda: 0.0) is None
+    withheld = f"method_version_withheld plant_id={plant.pk} version={SHARED}"
+    assert caplog.messages.count(f"{withheld} statuses=facts_incomplete") == 2
 
     with monkeypatch.context() as failing, caplog.at_level(logging.ERROR):
         failing.setattr(issue, "forecast", _fail)
@@ -245,6 +248,21 @@ def test_a_damaged_file_leaves_long_records_to_the_usual_version_and_short_ones_
         _run_midday(plant, monkeypatch)
         assert _beside(plant) is None
     assert UsualVersionStay.objects.get(plant=short).left_on is None
+
+
+def test_an_estimate_of_a_past_day_counts_only_a_record_that_may_be_long(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, plant = seeded(20)
+    run_morning_schedule(plant, monkeypatch)
+    row = MethodIssue.objects.get(plant=plant, target_date=TOMORROW)
+    monkeypatch.setattr(issue, "record_days", _fail)
+
+    with caplog.at_level(logging.ERROR):
+        past = _again(row, MethodIssueOrigin.RETROSPECTIVE)
+
+    assert {again.version for again in past} == {USUAL}
+    assert "method_version_failed" not in caplog.text
 
 
 def _pairs_before_today(row: MethodIssue, days: int, usual: float, shared: float) -> None:
@@ -293,6 +311,12 @@ def test_a_plant_on_the_usual_version_goes_over_once_after_21_better_days(
         job = _run_midday(plant, monkeypatch)
     assert job.status == SlotStatus.NO_NEW_RUN
     assert "forecast_beside_failed" in caplog.text
+    lost = SimpleNamespace(job=SimpleNamespace(attempts=1, plant=plant, plant_id=plant.pk))
+    lost.job.slot_at, lost.current = MIDDAY, lambda: None
+    caplog.clear()
+    runtime._keep_forecast_beside(cast(Any, lost), lambda: 0.0)
+    assert "forecast_beside_failed" in caplog.text
+    assert "LeaseLostError" in caplog.text
     MethodSlotJob.objects.filter(pk=job.pk).update(attempts=1, status=SlotStatus.RETRY)
     _run_midday(plant, monkeypatch)
     today = MethodIssue.objects.filter(
@@ -542,10 +566,10 @@ def test_a_midday_run_on_another_version_than_the_morning_gets_no_pair(
     day = SLOT.date()
     morning = datetime(day.year, day.month, day.day, 5, 40, tzinfo=UTC)
     midday = morning.replace(hour=10, minute=15)
-    for version, slot, origin in (
-        (USUAL, morning, MethodIssueOrigin.LIVE),
-        (SHARED, morning, MethodIssueOrigin.SHADOW),
-        (SHARED, midday, MethodIssueOrigin.SHADOW),
+    for version, slot, origin, diagnostics in (
+        (USUAL, morning, MethodIssueOrigin.LIVE, {}),
+        (SHARED, morning, MethodIssueOrigin.SHADOW, {"error_comparison": None}),
+        (SHARED, midday, MethodIssueOrigin.SHADOW, {}),
     ):
         compared.store(
             day + DAY,
@@ -554,6 +578,7 @@ def test_a_midday_run_on_another_version_than_the_morning_gets_no_pair(
             reference_at=slot,
             issued_at=slot,
             origin=origin,
+            diagnostics=diagnostics,
         )
 
     with read_snapshot():
