@@ -316,9 +316,9 @@ def test_a_thousand_points_still_require_only_a_bounded_locked_probe(
         row_locked_elsewhere(WeatherFeed, feeds[0].pk),
         CaptureQueriesContext(connection) as queries,
     ):
-        assert [m.args[0] for m in weather.publish()] == [feeds[1].pk, feeds[2].pk]
+        assert [m.args[0] for m in weather.publish()] == [feeds[1].pk]
     selects = [q["sql"] for q in queries if "hosted_weather_weatherfeed" in q["sql"]]
-    assert sum("SKIP LOCKED" in sql for sql in selects) == 4
+    assert sum("SKIP LOCKED" in sql for sql in selects) == 2
     assert any("LIMIT 5" in sql for sql in selects)
     WeatherFeed.objects.filter(pk=feeds[1].pk).update(dispatched_at=None)
     assert [m.args[0] for m in weather.publish()] == [feeds[0].pk]

@@ -110,8 +110,9 @@ def test_background_and_reconcile_discovery_bound_queries_and_skip_locked_weathe
         expect_waiter="returns",
     )
     assert [m.args[0] for m in messages] == [second.pk]
+    WeatherFeed.objects.filter(pk=second.pk).update(dispatched_at=None)
     assert [m.args[0] for m in weather.publish()] == [first.pk]
-    WeatherFeed.objects.update(dispatched_at=None)
+    WeatherFeed.objects.filter(pk=first.pk).update(dispatched_at=None)
     monkeypatch.setattr(reconcile, "BATCH", 1)
     plants = [weather.plant(str(i), longitude=38 + i, mounting="fixed") for i in range(3)]
     seen: list[int] = []
@@ -133,14 +134,13 @@ def test_shared_point_subscribers_and_publication_leave_turns_unchanged(
     weather.plant()
     weather.plant("Peer")
     weather.plant("Second point", longitude=37)
-    weather.plant("Third point", longitude=38)
     weather.reconcile()
-    first, second, third = WeatherFeed.objects.order_by("pk")
-    assert [m.args[0] for m in weather.publish()] == [first.pk, second.pk]
+    first, second = WeatherFeed.objects.order_by("pk")
+    assert [m.args[0] for m in weather.publish()] == [first.pk]
     assert weather.publish() == []
     assert not WeatherFeed.objects.filter(last_served_at__isnull=False).exists()
     weather.deliver(first.pk)
-    assert [m.args[0] for m in weather.publish()] == [third.pk]
+    assert [m.args[0] for m in weather.publish()] == [second.pk]
 
 
 def test_duplicate_broker_publication_does_not_earn_extra_turns_or_skew_counters(

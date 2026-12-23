@@ -11,6 +11,9 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.background.admission import lock_admission
 from pyracast.errors import CONTACT_EMAIL
+from pyracast.hosted_weather.contracts import feed_contract_sha256
+from pyracast.hosted_weather.models import MorningOpportunity
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering import official_schedules
 from pyracast.metering.market_priority import PLAN, leading
 from pyracast.metering.models import (
@@ -30,6 +33,7 @@ from pyracast.notifications.models import (
     ReminderRecipientTie,
     ReminderSchedule,
 )
+from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import ForecastUpdateLane, ForecastUpdateState, Plant
 from pyracast.plants.production_import_jobs import upload
 from pyracast.regions.customer_order import CustomerRank, plant_rank
@@ -153,6 +157,25 @@ def test_a_mailed_plant_leads_48_silent_ones_although_its_weather_comes_last(
     morning_turns.deliver_slot_in_turn(mailed.pk)
     assert delivered == [mailed.pk]
 
+    points: list[int] = []
+    monkeypatch.setattr(
+        morning_turns, "deliver_morning_opportunity", lambda pk, *, started: points.append(pk)
+    )
+    region = silent[0].plant.region
+    point = MorningOpportunity.objects.create(
+        latitude=coordinate_decimal(region.latitude),
+        longitude=coordinate_decimal(region.longitude + 1),
+        mode=Mode.PAID,
+        feed_contract_sha256=feed_contract_sha256(Mode.PAID),
+        reference_at=slot,
+        check_at=slot,
+        timezone="Europe/Berlin",
+        available_at=slot,
+    )
+    delivered.clear()
+    morning_turns.deliver_point_in_turn(point.pk)
+    assert (delivered, points) == ([mailed.pk], [])
+
     # A second worker leaves the plant that the first one holds and takes the next.
     delivered.clear()
     held.add(mailed.pk)
@@ -162,6 +185,8 @@ def test_a_mailed_plant_leads_48_silent_ones_although_its_weather_comes_last(
     held.add(visible.pk)
     morning_turns.deliver_slot_in_turn(silent[0].pk)
     assert delivered == [mailed.pk, visible.pk, silent[0].pk]
+    morning_turns.deliver_point_in_turn(point.pk)
+    assert points == [point.pk]
 
 
 def test_past_plans_wait_for_readings_and_a_customers_plans_lead_silent_ones(

@@ -299,9 +299,9 @@ def test_extension_yields_globally_through_dispatch_claim_reserve_and_arming_and
     candidate = next(ranked_background_candidates(AS_OF, Resource.WEATHER))
     assert candidate.tier == 3
     assert candidate.extension
-    assert [message.args[0] for message in weather.publish()] == [a.pk, b.pk]
-    weather.deliver(a.pk)
+    weather.slice(a.pk)
     assert len(weather.requests) == 20
+    assert next(ranked_background_candidates(weather.clock.now, Resource.WEATHER)).job_id == b.pk
     _repair(a, WeatherKey(MIDNIGHT_MODELS[0], midnight(TODAY - 10 * DAY)))
     weather.deliver(b.pk)
     assert len(weather.requests) == 20
@@ -2059,16 +2059,16 @@ def _stop_extensions(weather: WeatherScenario) -> None:
 def test_earlier_histories_that_stopped_together_start_again_a_minute_apart(
     weather: WeatherScenario,
 ) -> None:
+    feeds = []
     for n in range(3):
         plant = weather.plant(f"Plant {n}", latitude=37 + n)
-        _ready(plant)
+        feeds.append(_ready(plant))
         _facts(weather, plant)
     _verified(weather)
     weather.reconcile()
     weather.answer = lambda _: httpx.Response(503)
-    while messages := weather.publish():
-        for message in messages:
-            weather.deliver(message.args[0])
+    for feed in feeds:
+        weather.slice(feed.pk)
     assert WeatherPointSpend.objects.filter(extension_failures=1).count() == 3
     _stop_extensions(weather)
     weather.clock.advance(60 * SECOND)

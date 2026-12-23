@@ -24,10 +24,12 @@ from tests.support.weather_loads import WeatherScenario
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
+PLACES = background_admission.WEATHER_POINTS
 SECOND = timedelta(seconds=1)
 
 
 def silent_points(weather: WeatherScenario, count: int) -> list[int]:
+    weather.places(PLACES)
     points = [
         PointFields(latitude=Decimal("38"), longitude=Decimal(30 + i), mode=Mode.PAID)
         for i in range(count)
@@ -100,11 +102,12 @@ def test_a_place_is_refilled_between_cycles_but_never_with_a_market_request(
 
 
 def test_the_weather_accounts_own_limit_bounds_the_points_at_work(
-    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+    weather: WeatherScenario,
 ) -> None:
     silent_points(weather, 5)
-    monkeypatch.setattr(background_admission, "WEATHER_POINTS", 9)
 
+    # The seeded account processes two requests at a time.
+    assert PLACES > 2
     assert len(published(weather)) == 2
 
 

@@ -363,11 +363,12 @@ def deliver_morning_opportunity(
     *,
     monotonic: Callable[[], float] = time.monotonic,
     wait: Callable[[float], None] = time.sleep,
+    started: float | None = None,
 ) -> None:
-    started = monotonic()
+    began = monotonic() if started is None else started
 
     def elapsed() -> float:
-        return monotonic() - started
+        return monotonic() - began
 
     row = _execute(opportunity_id, None, elapsed, wait)
     if row is None or row.status != Status.SEALED:

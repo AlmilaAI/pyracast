@@ -46,4 +46,4 @@ def deliver_point_in_turn(opportunity_id: int) -> None:
         .first()
     )
     if rank is not None and not _served_ahead(rank, started):
-        deliver_morning_opportunity(opportunity_id)
+        deliver_morning_opportunity(opportunity_id, started=started)

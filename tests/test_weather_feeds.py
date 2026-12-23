@@ -389,12 +389,11 @@ def test_unsent_requests_refund_only_their_own_counter(
     assert weather.requests == []
 
 
-def test_dispatch_yields_when_peers_take_the_weather_places(weather: WeatherScenario) -> None:
+def test_dispatch_yields_when_a_peer_takes_the_weather_place(weather: WeatherScenario) -> None:
     feed = weather.feeds(weather.plant()).get()
     (candidate,) = ranked_background_candidates(AS_OF, Resource.WEATHER)
     assert candidate.job_id == feed.pk
-    for longitude in (36, 37):
-        weather_feed(weather.plant("Peer", longitude=longitude), dispatched_at=AS_OF)
+    weather_feed(weather.plant("Peer", longitude=36), dispatched_at=AS_OF)
     with transaction.atomic():
         assert not reserve_background_candidate(candidate, AS_OF)
     feed.refresh_from_db()

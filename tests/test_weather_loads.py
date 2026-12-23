@@ -77,8 +77,7 @@ from tests.support.admin_setup import form_fields
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
 from tests.support.job_states import complete_meter_requirements, fail_meter_requirements
-from tests.support.meter_acquisition import install_store
-from tests.support.method_issues import enrol_capacity, fake_version
+from tests.support.method_issues import enrol_capacity, fake_version, pending_slot
 from tests.support.openmeteo import body
 from tests.support.production_changes import edit
 from tests.support.production_files import enter_observations
@@ -1542,26 +1541,14 @@ def test_history_after_the_morning_buys_only_remaining_weather_keys(
         assert "Calls in previous load" not in plain
 
 
-def test_history_yields_when_live_production_becomes_due_during_http(
+def test_history_yields_when_a_morning_becomes_due_during_http(
     weather: WeatherScenario,
 ) -> None:
-    install_store(weather.monkeypatch)
     plant = _annual_plant(weather)
     load = new_load(weather, plant)
-    production = EpiasCollectionJob.objects.get(
-        plant=plant, target_date=TODAY - DAY, source_kind=EpiasSourceKind.REALTIME_GENERATION
-    )
 
     def release_live_work(request: httpx.Request) -> httpx.Response:
-        updates = {
-            "status": EpiasJobStatus.PENDING,
-            "background": False,
-            "available_at": weather.clock.now,
-            "retry_until": weather.clock.now + HOUR,
-        }
-        committed_elsewhere(
-            lambda: MeterRequirement.objects.filter(epiascollectionjob=production).update(**updates)
-        )
+        committed_elsewhere(lambda: pending_slot(plant, weather.clock.now))
         return weather_answer(request)
 
     weather.answer = release_live_work
@@ -2936,7 +2923,7 @@ def test_delayed_weather_message_observes_the_committed_load_state(
         ("retired-scope", "LOST"),
         ("provider-hold", "PAUSE"),
         ("recheck-not-due", "SKIP"),
-        ("live-meter", "PAUSE"),
+        ("live-morning", "PAUSE"),
     ],
 )
 def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
@@ -2972,25 +2959,18 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     def reserve() -> ReservationDecision | ReservedCall | BusyItem:
         return reserve_weather_call(load_id, token, item, now=lambda: AS_OF)
 
-    def publish_meter_while_count_is_locked(
+    def open_a_morning_while_count_is_locked(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
     ) -> Any:
         result = execute(sql, params, many, context)
         if "hosted_weather_weatherservice" in sql and "FOR UPDATE" in sql:
-            committed_elsewhere(
-                lambda: MeterRequirement.objects.filter(
-                    epiascollectionjob__plant=plant,
-                    period__period_start=TODAY - DAY,
-                    period__collection__source_kind=EpiasSourceKind.REALTIME_GENERATION,
-                ).update(background=False, status="pending", available_at=AS_OF)
-            )
+            committed_elsewhere(lambda: pending_slot(plant, AS_OF))
         return result
 
     if change == "concurrent-delete":
         _, result = behind_open_transaction(rows.delete, reserve)
-    elif change == "live-meter":
-        install_store(weather.monkeypatch)
-        with database.execute_wrapper(publish_meter_while_count_is_locked):
+    elif change == "live-morning":
+        with database.execute_wrapper(open_a_morning_while_count_is_locked):
             result = reserve()
     else:
         result = reserve()

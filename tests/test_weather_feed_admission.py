@@ -346,8 +346,7 @@ def test_background_weather_ranking_ignores_private_plant_live_issue_state(
     weather.reconcile()
     candidate = next(ranked_background_candidates(weather.clock.now, Resource.WEATHER))
     assert candidate.tier == 0
-    assert weather.publish()[0].args == (candidate.job_id,)
-    weather.deliver(candidate.job_id)
+    weather.slice(candidate.job_id)
     assert float(weather.requests[0][1].url.params["longitude"]) == a.region.longitude
 
 
