@@ -16,7 +16,7 @@ import { plantFilename, XLSX } from "@/lib/export-file";
 import { useFormat } from "@/lib/format/use-format";
 import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
-import { saveFile } from "@/ui/export-download";
+import { saveFile } from "@/lib/save-file";
 import { useExportPlant } from "@/ui/export-plant";
 import { useCodeLabel, useLabel } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
