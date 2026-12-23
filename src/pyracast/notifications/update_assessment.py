@@ -140,6 +140,13 @@ def last_email(schedule: ReminderSchedule, day: date, at: datetime) -> Delivery 
     )
 
 
+def _awaits_outages(anchor: Delivery) -> bool:
+    """It left while the outages could not be read: `settle_unchecked_outages` comes first."""
+    return (
+        anchor.tomorrow_served_minutes is not None and anchor.tomorrow_overlay_revision_ids is None
+    )
+
+
 def _overlay_key(plant_id: int, day: date, zone: str, at: datetime) -> tuple[int, ...]:
     start, end = local_day_bounds(day, zone)
     active = Q(
@@ -188,7 +195,7 @@ def current_assessment_key(
 ) -> Evidence | None:
     day, at = window.target_date, min(window.cutoff_at, now)
     anchor = last_email(schedule, day, at)
-    if anchor is None:
+    if anchor is None or _awaits_outages(anchor):
         return None
     plant = (
         Plant.objects.active()

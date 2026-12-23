@@ -23,6 +23,7 @@ from pyracast.notifications.report_notes import (
     NBSP,
     assumed_state_line,
     stale_notice,
+    unchecked_outages_line,
     update_status_line,
 )
 from pyracast.plants.intervals import require_forecast_interval
@@ -145,6 +146,8 @@ def _notes(
     if state := report.assumed_state:
         line = assumed_state_line(state, report.display_units, today=today)
         notes.append(f"{day_text(tomorrow)}: {line.replace(NBSP, ' ')}")
+    if unchecked := unchecked_outages_line(report):
+        notes.append(unchecked)
     updates = [update_status_line(day, timezone=report.timezone, today=today) for day in days]
     if any(updates):
         if len(set(updates)) == 1:

@@ -397,6 +397,15 @@ PRESENTATION: Mapping[str, Presentation] = {
         EMAILS,
         "review",
     ),
+    "unchecked_outage_notifications": Presentation(
+        gettext_lazy("Forecast emails sent without checking outages"),
+        gettext_lazy(
+            "The outage records could not be read, and nobody has read them since. Restore "
+            "access or repair the damaged record; the check then runs by itself."
+        ),
+        EMAILS,
+        "action",
+    ),
     "overdue_metering": Presentation(
         gettext_lazy("Delayed production collection"),
         gettext_lazy("Check the production dispatcher and worker."),

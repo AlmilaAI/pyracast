@@ -1,6 +1,6 @@
 # Delivery health
 
-Internal workspace counters are separate from ordinary alarms. Shared spending and personal mail stay visible.
+Internal workspace counters are separate from ordinary alarms; shared spending and personal mail stay visible.
 
 One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog,
 `check_delivery_health` and the read-only console ([platform-console.md](platform-console.md)).
@@ -28,6 +28,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   below. A delivery recorded as skipped after a
   restore raises no alarm; one whose send a restore interrupted counts in `failed_notifications`.
 - `weather_grid_cell_changed` counts open occurrences once each and never pages.
+- `unchecked_outage_notifications` counts the day's emails that left with unreadable outages,
+  until those are read.
 - The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
 - Overdue checks compare due times with lag; designed waits move their due time without exemption. Morning
   updates share overdue, interrupted and failed checks, listed by plant; morning method alarms exclude shadow
@@ -60,8 +62,7 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   `pyracast forecast_method_status` ([forecast-issuance.md](forecast-issuance.md)).
 
 ## Shared meter collection
-- An unresolved market incident stays visible through retries and consumer removal. Resolution
-  requires a valid answer for its scope. Stopped feeds retain their incidents in a separate
+- An unresolved market incident stays visible until a valid answer for its scope. Stopped feeds retain their incidents in a separate
   informational count until reopening. Valid publication gaps alone never trigger an alarm.
 - Delayed and interrupted checks count public work once per requirement. A night's read is overdue only when
   the market account started no request within the lag or the queue no longer fits before the night ends.

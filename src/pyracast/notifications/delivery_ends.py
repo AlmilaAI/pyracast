@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 
 from django.db.models import Q
 
@@ -26,6 +27,16 @@ SKIPPED_AS_PROVISIONAL = Q(
     status=NotificationDeliveryStatus.SKIPPED,
     last_error=NotificationDeliveryError.PROVISIONAL_FORECAST,
 )
+
+
+def outages_unchecked(now: datetime) -> Q:
+    """The last day's emails that left with the outages their forecast was issued with, while
+    nobody has read the outages since."""
+    return MAY_HAVE_ARRIVED & Q(
+        scheduled_for__gt=now - timedelta(days=1),
+        tomorrow_served_minutes__isnull=False,
+        tomorrow_overlay_revision_ids__isnull=True,
+    )
 
 
 def latest_update(updates: Iterable[NotificationDelivery]) -> NotificationDelivery | None:

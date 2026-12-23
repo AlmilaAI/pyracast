@@ -123,42 +123,36 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     assert not any(getattr(message, "alternatives", None) for message in messages)
 
 
-def test_database_failure_during_preparation_spends_one_attempt_and_retries_after_the_lease(
+def test_database_failures_during_preparation_spend_one_attempt_each_and_are_tried_again_soon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     delivery = ready()
-    failures = [OperationalError("The database cannot prepare the message.")]
+    failures = [OperationalError("The database cannot prepare the message.") for _ in range(2)]
 
-    def unavailable_once(
+    def unavailable_twice(
         record: NotificationDelivery, now: datetime, production: ProductionDays
     ) -> None:
         if failures:
             raise failures.pop()
         prepare_delivery(record, now, production)
 
-    monkeypatch.setattr(jobs, "prepare_delivery", unavailable_once)
+    monkeypatch.setattr(jobs, "prepare_delivery", unavailable_twice)
     monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
     with replying(lambda _: None) as sent:
-        with pytest.raises(OperationalError):
-            jobs.process_notification(delivery.pk, SLOT)
-        delivery.refresh_from_db()
-        assert (delivery.status, delivery.attempts, delivery.prepared_message) == (
-            "sending",
-            1,
-            None,
-        )
-        lease_end = delivery.lease_expires_at
-        assert lease_end is not None
-        assert jobs.pending_notification_ids(lease_end - timedelta(microseconds=1)) == []
-        assert jobs.pending_notification_ids(lease_end) == [delivery.pk]
-        delivered = jobs.process_notification(delivery.pk, lease_end)
-        assert not delivered
-        delivery.refresh_from_db()
-        assert (delivery.status, delivery.last_error) == ("retry", "interrupted_connection")
+        for attempts, now in enumerate((SLOT, delivery.preparation_deadline), start=1):
+            assert not jobs.process_notification(delivery.pk, now)
+            delivery.refresh_from_db()
+            assert (delivery.status, delivery.last_error, delivery.attempts) == (
+                "retry",
+                "mail_preparation_failed",
+                attempts,
+            )
+            assert (delivery.prepared_message, delivery.interrupted_attempts) == (None, 0)
+            assert now < delivery.available_at <= now + timedelta(minutes=5)
         delivered = jobs.process_notification(delivery.pk, delivery.available_at)
         assert delivered
     delivery.refresh_from_db()
-    assert (delivery.status, delivery.attempts) == ("sent", 2)
+    assert (delivery.status, delivery.attempts) == ("sent", 3)
     assert len(sent) == 1
 
 
@@ -387,7 +381,7 @@ def test_open_loss_refresh_non_database_failure_keeps_frozen_forecast_and_logs(
     assert "notification_preparation_failed" not in caplog.text
 
 
-def test_open_loss_refresh_database_failure_aborts_preparation_and_retries_after_lease(
+def test_open_loss_refresh_database_failure_aborts_preparation_and_is_tried_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.accounts.authorization import Member
@@ -440,19 +434,14 @@ def test_open_loss_refresh_database_failure_aborts_preparation_and_retries_after
     monkeypatch.setattr(IncidentRevision.objects, "filter", fail_once)
     monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
     with replying(lambda _: None) as sent:
-        with pytest.raises(OperationalError):
-            jobs.process_notification(delivery.pk, SLOT + timedelta(minutes=1))
+        assert not jobs.process_notification(delivery.pk, SLOT + timedelta(minutes=1))
         delivery.refresh_from_db()
         assert (delivery.status, delivery.attempts, delivery.prepared_message) == (
-            "sending",
+            "retry",
             1,
             frozen,
         )
-        lease_end = delivery.lease_expires_at
-        assert lease_end is not None
-        assert not jobs.process_notification(delivery.pk, lease_end)
-        delivery.refresh_from_db()
-        assert (delivery.status, delivery.last_error) == ("retry", "interrupted_connection")
+        assert delivery.last_error == "mail_preparation_failed"
         assert jobs.process_notification(delivery.pk, delivery.available_at)
     delivery.refresh_from_db()
     assert (delivery.status, delivery.attempts) == ("sent", 2)
@@ -720,7 +709,7 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     issue(facts, TODAY, earliest_issue_at, 40)
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
 
-    # 1. DatabaseError during first-preparation open-loss lookup propagates and retries after lease.
+    # 1. DatabaseError during first-preparation open-loss lookup costs only one attempt.
     (db_delivery_id,) = enqueue_due(SLOT)
     db_delivery = NotificationDelivery.objects.get(pk=db_delivery_id)
     db_failures = [OperationalError("Database unavailable during open-loss lookup.")]
@@ -736,20 +725,14 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
     caplog.clear()
     with replying(lambda _: None) as sent:
-        with pytest.raises(OperationalError):
-            jobs.process_notification(db_delivery.pk, SLOT)
+        assert not jobs.process_notification(db_delivery.pk, SLOT)
         db_delivery.refresh_from_db()
         assert (db_delivery.status, db_delivery.attempts, db_delivery.prepared_message) == (
-            "sending",
+            "retry",
             1,
             None,
         )
         assert "notification_open_loss_prompt_failed" not in caplog.text
-        lease_end = db_delivery.lease_expires_at
-        assert lease_end is not None
-        assert not jobs.process_notification(db_delivery.pk, lease_end)
-        db_delivery.refresh_from_db()
-        assert db_delivery.status == "retry"
         assert jobs.process_notification(db_delivery.pk, db_delivery.available_at)
     assert len(sent) == 1
     assert "/outages/" in str(sent[0].body)

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from django.core.mail import EmailMessage, EmailMultiAlternatives
-from django.db import close_old_connections, connection, connections
+from django.db import DatabaseError, close_old_connections, connection, connections
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.accounts.adapters import mail_lifetime
@@ -481,12 +481,10 @@ def test_a_preparation_held_past_its_lease_transmits_nothing_and_the_next_claim_
     assert stored(delivery.pk, "status", "attempts") == ("sent", 2)
 
 
-@pytest.mark.parametrize("failure", ["ordinary_error", "database_error"])
 def test_a_failed_readiness_check_spends_an_attempt_and_sends_the_plain_notice(
     monkeypatch: pytest.MonkeyPatch,
     monotonic: list[float],
     caplog: pytest.LogCaptureFixture,
-    failure: str,
 ) -> None:
     plant, delivery, facts, now = waiting_delivery(monkeypatch)
     earlier_forecast(facts)
@@ -497,15 +495,7 @@ def test_a_failed_readiness_check_spends_an_attempt_and_sends_the_plain_notice(
     def failing_check(record: NotificationDelivery, plant_id: int, at: datetime) -> bool:
         checks.append(record.pk)
         record.available_at = sentinel
-        if failure == "ordinary_error":
-            raise ValueError("The readiness check failed.")
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE notifications_notificationdelivery SET available_at = %s WHERE id = %s",
-                [sentinel, record.pk],
-            )
-            cursor.execute("SELECT 1/0")
-        return True
+        raise ValueError("The readiness check failed.")
 
     monkeypatch.setattr(preparation, "method_waiting", failing_check)
     composed = counted_compose(monkeypatch)
@@ -540,6 +530,62 @@ def test_a_failed_readiness_check_spends_an_attempt_and_sends_the_plain_notice(
     assert sentinel not in available_on_the_wire
 
 
+def test_a_readiness_check_the_database_refuses_leaves_the_email_to_the_next_attempt(
+    monkeypatch: pytest.MonkeyPatch, monotonic: list[float]
+) -> None:
+    _, delivery, facts, now = waiting_delivery(monkeypatch)
+    selected = issue(facts, TOMORROW, MORNING, 63)
+    MethodSlotJob.objects.update(status=SlotStatus.SUCCEEDED, finished_at=MORNING)
+    sentinel = now + timedelta(days=1)
+
+    def refused_check(record: NotificationDelivery, plant_id: int, at: datetime) -> bool:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE notifications_notificationdelivery SET available_at = %s WHERE id = %s",
+                [sentinel, record.pk],
+            )
+            cursor.execute("SELECT 1/0")
+        return True
+
+    with replying(lambda _: None) as sent:
+        with monkeypatch.context() as fault:
+            fault.setattr(preparation, "method_waiting", refused_check)
+            assert not jobs.process_notification(delivery.pk, now)
+        assert stored(delivery.pk, "status", "last_error", "attempts", "prepared_message") == (
+            "retry",
+            "mail_preparation_failed",
+            1,
+            None,
+        )
+        (retry_at,) = stored(delivery.pk, "available_at")
+        assert now < retry_at < sentinel
+        assert jobs.process_notification(delivery.pk, retry_at)
+    assert len(sent) == 1
+    assert stored(delivery.pk, "status", "method_issue_id") == ("sent", selected.pk)
+
+
+def test_preparations_slower_than_their_lease_never_end_the_email(
+    monkeypatch: pytest.MonkeyPatch, monotonic: list[float]
+) -> None:
+    delivery = ready()
+    build = mail_rendering.build_message
+
+    def slow(record: NotificationDelivery) -> EmailMultiAlternatives:
+        monotonic[0] += (LEASE_DURATION + timedelta(minutes=1)).total_seconds()
+        return build(record)
+
+    now = SLOT
+    with replying(lambda _: None) as sent:
+        with monkeypatch.context() as fault:
+            fault.setattr(jobs, "build_message", slow)
+            for _ in range(9):
+                assert not jobs.process_notification(delivery.pk, now)
+                assert stored(delivery.pk, "status", "interrupted_attempts") == ("retry", 0)
+                (now,) = stored(delivery.pk, "available_at")
+        assert jobs.process_notification(delivery.pk, now)
+    assert len(sent) == 1
+
+
 def test_a_worker_paused_past_its_lease_before_preparation_composes_nothing(
     monkeypatch: pytest.MonkeyPatch, monotonic: list[float]
 ) -> None:
@@ -561,17 +607,36 @@ def test_a_worker_paused_past_its_lease_before_preparation_composes_nothing(
         assert composed == []
         assert sent == []
         assert stored(delivery.pk, "status", "attempts", "prepared_message") == (
-            "sending",
+            "retry",
             1,
             None,
         )
-        ended = lease_end(delivery.pk)
-        assert ended <= SLOT + LEASE_DURATION
-        assert not jobs.process_notification(delivery.pk, ended)
-        assert stored(delivery.pk, "status") == ("retry",)
-        assert jobs.process_notification(delivery.pk, ended)
+        (retry_at,) = stored(delivery.pk, "available_at")
+        assert jobs.process_notification(delivery.pk, retry_at)
     assert len(sent) == 1
     assert stored(delivery.pk, "status", "attempts") == ("sent", 2)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_email_cancelled_while_its_records_are_read_stays_cancelled(
+    monkeypatch: pytest.MonkeyPatch, monotonic: list[float], fails: bool
+) -> None:
+    delivery = ready()
+    read = preparation.delivery_record
+
+    def cancelled_meanwhile(record: NotificationDelivery, now: datetime) -> Any:
+        NotificationDelivery.objects.filter(pk=record.pk).update(
+            status="cancelled", lease_token=None, lease_expires_at=None
+        )
+        if fails:
+            raise DatabaseError("The record cannot be read.")
+        return read(record, now)
+
+    monkeypatch.setattr(jobs, "delivery_record", cancelled_meanwhile)
+    with replying(lambda _: None) as sent:
+        assert not jobs.process_notification(delivery.pk, SLOT)
+    assert sent == []
+    assert stored(delivery.pk, "status", "prepared_message") == ("cancelled", None)
 
 
 def test_the_history_shows_a_new_attempt_without_the_previous_error(

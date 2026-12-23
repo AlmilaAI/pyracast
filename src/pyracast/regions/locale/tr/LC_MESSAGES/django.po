@@ -2016,6 +2016,9 @@ msgstr "Kısmi tahminle hazırlanan tahmin e-postaları"
 msgid "Forecast emails prepared without saved forecasts"
 msgstr "Kayıtlı tahmin olmadan hazırlanan tahmin e-postaları"
 
+msgid "Forecast emails sent without checking outages"
+msgstr "Kesintiler kontrol edilmeden gönderilen tahmin e-postaları"
+
 msgid "Forecast issues"
 msgstr "Tahmin kayıtları"
 
@@ -5393,6 +5396,13 @@ msgstr ""
 
 msgid "The outage end must be after its start."
 msgstr "Kesinti bitişi başlangıcından sonra olmalıdır."
+
+msgid ""
+"The outage records could not be read, and nobody has read them since. "
+"Restore access or repair the damaged record; the check then runs by itself."
+msgstr ""
+"Kesinti kayıtları okunamadı ve o zamandan beri okunmadı. Erişimi düzeltin "
+"veya bozuk kaydı onarın; kontrol sonra kendiliğinden yapılır."
 
 msgid "The pages did not match."
 msgstr "Sayfalar eşleşmedi."

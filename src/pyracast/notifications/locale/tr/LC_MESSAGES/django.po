@@ -281,6 +281,11 @@ msgstr "Teknik bilgileri aç"
 msgid "Open workspace"
 msgstr "Çalışma alanını aç"
 
+#, python-format
+msgid "Outages entered or changed after %(time)s could not be checked."
+msgstr ""
+"%(time)s sonrasında girilen veya değiştirilen kesintiler kontrol edilemedi."
+
 msgid "Prior email evidence incomplete"
 msgstr "Önceki e-posta kanıtı eksik"
 

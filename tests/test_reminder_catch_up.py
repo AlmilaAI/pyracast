@@ -541,10 +541,10 @@ def test_a_retry_after_the_last_update_promises_no_other_email(
 ) -> None:
     earlier_forecast(site.facts)
     finish(morning_job(site, SlotStatus.PENDING), local("09:20"))
-    if plain:
-        monkeypatch.setattr(jobs, "prepare_delivery", refuse)
     delivery_id = reminder(local("15:20"))
-    with recording(reply=refuse):
+    with monkeypatch.context() as fault, recording(reply=refuse):
+        if plain:
+            fault.setattr(jobs, "prepare_delivery", refuse)
         assert not process_notification(delivery_id, local("15:20"))
     refused = stored(delivery_id).prepared_message
     assert refused is not None

@@ -31,7 +31,7 @@ from pyracast.plants.intervals import (
 )
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued
-from pyracast.plants.method_outlook import overlay_method_figure
+from pyracast.plants.method_outlook import issued_overlays, overlay_method_figure
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.report_identity import mail_plant_name
@@ -222,6 +222,22 @@ def needs_plant_id(delivery: NotificationDelivery, name: str) -> bool:
         return any(mail_plant_name(other, short=True).casefold() == label for other in others)
 
 
+def _recorded_overlays(
+    plant_id: int, zones: Mapping[date, str], known_at: datetime
+) -> dict[date, tuple[IncidentEvidence, ...]]:
+    bounds = {day: local_day_bounds(day, zone) for day, zone in zones.items()}
+    batched = overlay_records(
+        plant_id,
+        min(start for start, _ in bounds.values()),
+        max(end for _, end in bounds.values()),
+        known_at,
+    )
+    return {
+        day: tuple(row for row in batched if row.overlaps(start, end))
+        for day, (start, end) in bounds.items()
+    }
+
+
 def report_context(
     delivery: NotificationDelivery,
     days: Mapping[date, Chosen | Issued],
@@ -230,7 +246,9 @@ def report_context(
     known_at: datetime,
     resolution_minutes: int | None = None,
     update_statuses: Mapping[date, str] | None = None,
+    outages_read: bool = True,
 ) -> dict[str, object]:
+    """Without `outages_read` each day keeps the outages its forecast was issued with."""
     requested = plant_forecast_interval(plant, resolution_minutes)
     timezone = delivery.schedule.region.timezone
     today, tomorrow = slot_days(delivery)
@@ -242,28 +260,25 @@ def report_context(
     )
     losses = (
         _load_open_losses(delivery, plant.pk, known_at, timezone, tomorrow)
-        if plant is not None
+        if plant is not None and outages_read
         else []
     )
-    day_bounds: dict[date, tuple[int, datetime, datetime]] = {}
-    for day in (today, tomorrow):
-        selected = days.get(day)
-        if selected is not None and selected.issue is not None:
-            target_plant_id = plant.pk if plant is not None else selected.issue.plant_id
-            configuration = cast(PlantConfiguration, selected.issue.configuration)
-            day_start, day_end = local_day_bounds(day, configuration.timezone)
-            day_bounds[day] = (target_plant_id, day_start, day_end)
-    overlays_by_day: dict[date, tuple[IncidentEvidence, ...]] = {}
-    if day_bounds:
-        plant_id = next(iter(day_bounds.values()))[0]
-        batched = overlay_records(
-            plant_id,
-            min(start for _, start, _ in day_bounds.values()),
-            max(end for _, _, end in day_bounds.values()),
+    issues = {
+        day: issue
+        for day in (today, tomorrow)
+        if (selected := days.get(day)) and (issue := selected.issue)
+    }
+    if outages_read and issues:
+        overlays_by_day = _recorded_overlays(
+            plant.pk if plant is not None else next(iter(issues.values())).plant_id,
+            {
+                day: cast(PlantConfiguration, issue.configuration).timezone
+                for day, issue in issues.items()
+            },
             known_at,
         )
-        for day, (_, day_start, day_end) in day_bounds.items():
-            overlays_by_day[day] = tuple(row for row in batched if row.overlaps(day_start, day_end))
+    else:
+        overlays_by_day = {day: issued_overlays(issue) for day, issue in issues.items()}
     region = plant.region if plant else delivery.schedule.region
     name = plant.name if plant is not None else region.name
     context = ReportContext(

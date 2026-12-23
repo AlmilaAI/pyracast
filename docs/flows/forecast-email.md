@@ -6,26 +6,28 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - A plant with forecast email on gets one regular email a day at 09:30 local time (`send_window.py`),
   and an updated forecast only when the figures change.
 - The first approval switches it on for whoever added the plant, unless settings are saved.
-- Only plants approved at their current location send. A stale form cannot restore a removed member. A
+- Only plants approved at their current location send. A stale form restores no removed member. A
   visible list needs its To and Cc reviewed first. In `addressing.py` any Bcc choice or conflict means Bcc.
-- Turning email on sends no past slot; off cancels every open email.
+- Turning email on sends no past slot; off cancels open emails.
 - `pyracast preview_forecast_email` mails a preview to the administrator only.
 - Approval, recipients and the [console](platform-console.md) limit are checked again before sending, and
   can only shorten the list. A plant over the limit skips until its list fits. Internal recipients need an
   active platform administrator account with a unique verified primary address.
 
 ## The daily email
-- An email not sent at 09:30 leaves as soon as possible until local midnight.
-- It waits up to 15 minutes for the morning forecast job; without it, it carries the saved forecast
+- An email not sent at 09:30 leaves as soon as possible until midnight.
+- It waits up to 15 minutes for the morning forecast job, then carries the saved forecast
   with a note. Without a total for tomorrow it says what the plant still lacks, else by when an
-  update can follow; without any figure it has no file.
+  update can follow; without figures it has no file.
 - A [provisional](forecast-and-comparison.md) day is in no email; for today the block is left out. While
   tomorrow is one, or the plant never had a settled forecast, the email is skipped as
   `provisional_forecast`; it leaves if tomorrow settles by 15:25.
-- An email proven unsent is tried again, at most ten minutes apart, until its window closes, also when the
-  sender account is refused. A refused message ends it, and so do eight workers in a row that die on it.
-  An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
-- An email that arrives late says when it was due. Slots from before a database restore
+- An email proven unsent is tried again, at most ten minutes apart, until its window closes, also when
+  the sender account is refused or our own data is unreadable. A refused message or eight workers in a row
+  that die on it end it. An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
+- If outages cannot be read by 09:45, tomorrow's forecast leaves as issued, without today, saying
+  since when they are unchecked; once they are read, updates follow as usual.
+- A late email says when it was due. Slots from before a database restore
   ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.
 
 ## Updated forecasts
@@ -34,15 +36,13 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   the total alone. A complete forecast always replaces an incomplete one or a notice, never the reverse.
 - Two market gates take updates, before bids close and before the plan is due, in Turkish market time
   (`src/pyracast/plants/plan_source.py`): the last start is 12:25 and 15:25. Each takes one for the weather
-  and a further one whenever tomorrow's outage records change. The hidden `10:15 UTC` forecast never counts.
+  and one whenever tomorrow's outage records change. The hidden `10:15 UTC` forecast never counts.
 - An open or skipped update holds its gate; one that failed, was cancelled or had no usable recipients
   gives way to a newer change (`delivery_ends.py`).
-- An update waits 15 minutes after the last change, at most until a minute before its cutoff. If
-  the figures return, nothing goes out.
-- It goes only to recipients of the email it replaces who may still receive it, names that email and its
-  total, repeats the whole forecast and is never a plain notice. After an uncertain send it does not claim
-  the earlier one arrived.
-- Only a genuine miss raises an alarm.
+- An update waits 15 minutes after the last change, at most until a minute before its cutoff.
+  If the figures return, nothing goes out.
+- It goes only to that email's recipients who may still receive it, names it and its total and repeats the
+  whole forecast. After an uncertain send it does not claim that one arrived.
 
 ## Contents
 - Use Forecast's issued figures and overlays, with the same names,

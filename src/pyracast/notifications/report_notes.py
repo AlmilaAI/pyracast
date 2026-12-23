@@ -48,6 +48,15 @@ def assumed_state_line(state: AssumedState, units: DisplayUnits, *, today: date)
     }
 
 
+def unchecked_outages_line(report: ForecastReport) -> str:
+    if report.outages_unchecked_since is None:
+        return ""
+    since = update_moment_text(
+        report.outages_unchecked_since, timezone=report.timezone, today=report.days[0].day
+    )
+    return _("Outages entered or changed after %(time)s could not be checked.") % {"time": since}
+
+
 def stale_notice(report: ForecastReport) -> tuple[str, str]:
     if not report.stale:
         return "", ""

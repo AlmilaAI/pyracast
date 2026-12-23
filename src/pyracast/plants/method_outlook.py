@@ -21,6 +21,7 @@ from pyracast.plants.forecasting import (
 from pyracast.plants.incident_forecasts import (
     IncidentEvidence,
     MethodDayPower,
+    decode_scenario_incident,
     incident_scenario,
     issue_power_intervals,
     overlay_records,
@@ -191,6 +192,13 @@ def past_method_issue(
             _frozen_scenario(source.outage_scenarios, served_minutes) if decode_frozen else None
         )
         return result, public_issue, scenario
+
+
+def issued_overlays(issue: MethodIssue) -> tuple[IncidentEvidence, ...]:
+    """The stops and records of unknown effect that the forecast itself was issued with."""
+    with decoding("method_issue", issue.pk):
+        scenario = _frozen_scenario(issue.outage_scenarios, DEFAULT_FORECAST_INTERVAL_MINUTES)
+        return tuple(map(decode_scenario_incident, scenario["incidents"])) if scenario else ()
 
 
 def _issue_result(
