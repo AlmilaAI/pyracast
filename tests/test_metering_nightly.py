@@ -23,7 +23,7 @@ from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterRequirement
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.plants.models import CalibrationRun
-from pyracast.plants.production import native_production_days, production_total
+from pyracast.plants.production import native_production_days
 from tests.support.job_states import complete_meter_requirements
 from tests.support.meter_acquisition import Fetcher, ProductionAdmission
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
@@ -34,6 +34,7 @@ from tests.support.metering import (
     connect,
     connected,
     day_data,
+    production_total,
     run_admitted_epias_job,
     unconnected,
 )

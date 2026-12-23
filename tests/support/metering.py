@@ -42,6 +42,7 @@ from pyracast.metering.plant_codes import _connect_proposal, connect_proposal
 from pyracast.metering.requirements import schedule_night
 from pyracast.metering.subscriptions import reconcile_projections
 from pyracast.plants.models import Plant
+from pyracast.plants.production import native_production_days
 from tests.support.domain import NOW, System
 from tests.support.market_directory import UNRELATED, check_proposal
 from tests.support.meter_acquisition import Fetcher, run_meter_job
@@ -237,6 +238,10 @@ def run_admitted_epias_job(
     job_id: int, *, fetch: Fetcher | None = None, now: datetime | None = None
 ) -> bool:
     return run_meter_job(job_id, fetch=fetch, now=now, admit_background=allow_background_production)
+
+
+def production_total(plant: Plant, day: date, now: datetime) -> float | None:
+    return native_production_days(plant, day, day, now).days[0].total_mwh
 
 
 def _jobs_of_the_night(
