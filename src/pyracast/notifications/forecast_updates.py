@@ -250,11 +250,19 @@ def safe_forecast_update_statuses(
     plant: Plant | None,
     days: Mapping[date, Chosen | Issued],
     now: datetime,
+    *,
+    outages_read: bool = True,
 ) -> dict[date, str]:
-    if plant is None or not any(
-        selected.issue is not None and selected.issue.pk is not None for selected in days.values()
-    ):
+    """Without `outages_read` nobody can tell what a changed record asks for: not updated."""
+    failed: dict[date, str] = {
+        target_date: ForecastMailUpdateStatus.FAILED
+        for target_date, selected in days.items()
+        if selected.issue is not None and selected.issue.pk is not None
+    }
+    if plant is None or not failed:
         return {}
+    if not outages_read and plant.forecast_updates_dirty_since is not None:
+        return failed
     try:
         with transaction.atomic():
             return forecast_update_statuses(plant, days, now)
@@ -268,8 +276,4 @@ def safe_forecast_update_statuses(
             delivery_id=delivery.pk,
             plant_id=plant.pk,
         )
-        return {
-            target_date: ForecastMailUpdateStatus.FAILED
-            for target_date, selected in days.items()
-            if selected.issue is not None and selected.issue.pk is not None
-        }
+        return failed

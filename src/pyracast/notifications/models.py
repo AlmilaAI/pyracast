@@ -308,7 +308,8 @@ class NotificationDelivery(models.Model):
     today_issue_version = models.ForeignKey(
         MethodIssueVersion, on_delete=models.PROTECT, null=True, related_name="+"
     )
-    # NULL means unknown or no issue; [] means proven empty overlay for that day.
+    # NULL beside served minutes means that the outages could not be read, without them that
+    # there is no issue; [] means proven empty overlay for that day.
     today_overlay_revision_ids = models.JSONField(null=True)
     tomorrow_overlay_revision_ids = models.JSONField(null=True)
     today_served_minutes = models.PositiveSmallIntegerField(null=True)

@@ -1,6 +1,6 @@
 import json
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -19,7 +19,7 @@ from pyracast.notifications import jobs, preparation
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.method_outlook import overlay_method_figure
 from pyracast.plants.models import MethodIssue, Plant
@@ -29,14 +29,18 @@ from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, attached_sheet
+from tests.support.refused_tables import application_role as application_role
+from tests.support.refused_tables import locked, revoked
 from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version
 from tests.support.updated_forecast_mail import morning as morning
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("application_role"),
+]
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
-OUTAGES = '"incidents_'
-FORECASTS = '"plants_methodissue"'
+OUTAGES = "incidents_"
 ISSUED = SLOT - 45 * MINUTE
 MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
 UNCHECKED = {
@@ -54,16 +58,13 @@ def at(clock: str) -> datetime:
     return datetime(TODAY.year, TODAY.month, TODAY.day, hour, minute, tzinfo=ISTANBUL)
 
 
-REFUSED = "SELECT 1 / 0"
-TOO_SLOW = "SET LOCAL statement_timeout = '50ms'; SELECT pg_sleep(5)"
-
-
 @contextmanager
-def _refused(tables: str, answer: str = REFUSED) -> Iterator[None]:
-    """PostgreSQL itself fails every statement that reads the tables."""
+def _too_slow(tables: str) -> Iterator[None]:
+    """PostgreSQL itself ends every statement that reads the tables."""
 
     def run(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
-        if tables in sql:
+        if f'"{tables}' in sql:
+            answer = "SET LOCAL statement_timeout = '50ms'; SELECT pg_sleep(5)"
             return execute(answer, None, many, context)
         return execute(sql, params, many, context)
 
@@ -106,6 +107,105 @@ def _failed_mails(moment: datetime) -> int:
     return delivery_health(moment).counts["failed_notifications"]
 
 
+def _unchecked_mails(moment: datetime) -> int:
+    """Read alone: the whole report reads the outages too."""
+    window = Window(moment, 5 * MINUTE)
+    return listed(check("unchecked_outage_notifications"), window).count()
+
+
+def _outages_recorded_for_tomorrow() -> list[int] | None:
+    return Delivery.objects.get(gate="").tomorrow_overlay_revision_ids
+
+
+@pytest.mark.parametrize("fault", [revoked, locked])
+@pytest.mark.parametrize("stopped", [False, True])
+def test_the_email_leaves_as_issued_without_touching_the_outage_tables(
+    morning: Morning, fault: Callable[[str], AbstractContextManager[None]], stopped: bool
+) -> None:
+    m = morning
+    issued_with = [m.outage(at("08:00")).revisions.get().pk] if stopped else []
+    _publish(m)
+
+    with fault(OUTAGES):
+        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:45"]
+        assert _outages_recorded_for_tomorrow() is None
+        assert _unchecked_mails(at("10:00")) == 1
+    assert _dispatch(m, at("10:01"), at("12:30"), 5 * MINUTE) == []
+
+    (message,) = mail.outbox
+    body = str(message.body)
+    assert UNCHECKED["en"] in body
+    assert ("Includes the recorded full outage. Without it: 100.00 MWh." in body) is stopped
+    assert (" 0.00 MWh" in body) is stopped
+    assert _outages_recorded_for_tomorrow() == issued_with
+    assert _unchecked_mails(at("12:30")) == 0
+
+
+def test_nothing_reads_the_outages_again_from_the_failed_check_to_the_sent_email(
+    morning: Morning,
+) -> None:
+    m = morning
+    m.outage(at("08:00"))
+    _publish(m)
+    assert Plant.objects.get(pk=m.facts.plant_id).forecast_updates_dirty_since is not None
+    readable = preparation.outages_readable
+    reads: list[str] = []
+
+    def checked(delivery: Delivery, now: datetime) -> bool:
+        answer = readable(delivery, now)
+        reads.clear()
+        return answer
+
+    def watch(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        if f'"{OUTAGES}' in sql:
+            reads.append(sql)
+        return execute(sql, params, many, context)
+
+    m.patch.setattr(jobs, "outages_readable", checked)
+    with revoked(OUTAGES), connection.execute_wrapper(watch):
+        assert _dispatch(m, SLOT, at("09:45"), 5 * MINUTE) == ["09:45"]
+    assert reads == []
+    assert "Could not update." in str(mail.outbox[0].body)
+
+
+def test_a_stop_ended_during_the_fault_follows_as_an_update(morning: Morning) -> None:
+    m = morning
+    stop = m.outage(at("08:00"))
+    _publish(m)
+    m.cancel(stop, at("09:20"))
+
+    with revoked(OUTAGES):
+        assert _dispatch(m, SLOT, at("10:30"), 5 * MINUTE) == ["09:45"]
+    assert " 0.00 MWh" in str(mail.outbox[0].body)
+    (left,) = _dispatch(m, at("10:35"), at("11:00"))
+
+    assert left <= "10:45"
+    assert "100.00 MWh" in str(mail.outbox[1].body)
+
+
+def test_the_alarm_for_unchecked_outages_ends_with_the_first_read_after_the_last_update_time(
+    morning: Morning,
+) -> None:
+    m = morning
+    _publish(m)
+    with revoked(OUTAGES):
+        assert _dispatch(m, SLOT, at("16:00"), 15 * MINUTE) == ["09:45"]
+        assert _unchecked_mails(at("16:00")) == 1
+    assert _dispatch(m, at("16:01"), at("16:20")) == []
+    assert _unchecked_mails(at("16:20")) == 0
+
+
+def test_the_alarm_for_unchecked_outages_ends_when_the_next_email_is_due(
+    morning: Morning,
+) -> None:
+    m = morning
+    _publish(m)
+    with revoked(OUTAGES):
+        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:45"]
+    assert _unchecked_mails(SLOT + timedelta(days=1) - MINUTE) == 1
+    assert _unchecked_mails(SLOT + timedelta(days=1)) == 0
+
+
 @pytest.mark.parametrize(("back", "language"), [("09:50", "tr"), ("11:30", "en"), ("23:55", "en")])
 def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     morning: Morning, back: str, language: str
@@ -114,7 +214,7 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     m.configure(ISSUED, language=language)
     issued = _publish(m)
 
-    with _refused(OUTAGES):
+    with revoked(OUTAGES):
         assert _dispatch(m, SLOT, at(back), 5 * MINUTE) == ["09:45"]
     assert _dispatch(m, at(back), max(at("12:30"), at(back)), 5 * MINUTE) == []
 
@@ -127,7 +227,6 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     assert ("100.00 MWh" if language == "en" else "100,00 MWh") in body
     row = Delivery.objects.get()
     assert (row.gate, row.status, row.method_issue_id) == ("", "sent", issued.pk)
-    assert row.tomorrow_overlay_revision_ids == []
 
 
 def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_read(
@@ -137,7 +236,7 @@ def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_r
     _publish(m)
     m.outage(at("09:10"))
 
-    with _refused(OUTAGES):
+    with revoked(OUTAGES):
         assert _dispatch(m, SLOT, at("10:30"), 5 * MINUTE) == ["09:45"]
     assert "100.00 MWh" in str(mail.outbox[0].body)
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
@@ -147,22 +246,6 @@ def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_r
     assert "replaces the 09:45 email." in body
     assert " 0.00 MWh" in body
     assert UNCHECKED["en"] not in body
-
-
-def test_a_stop_the_forecast_was_issued_with_stays_in_the_figure(morning: Morning) -> None:
-    m = morning
-    stop = m.outage(at("08:00"))
-    _publish(m)
-
-    with _refused(OUTAGES):
-        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:45"]
-    assert _dispatch(m, at("10:01"), at("12:30"), 5 * MINUTE) == []
-
-    body = str(mail.outbox[0].body)
-    assert " 0.00 MWh" in body
-    assert "Includes the recorded full outage. Without it: 100.00 MWh." in body
-    row = Delivery.objects.get()
-    assert row.tomorrow_overlay_revision_ids == [IncidentRevision.objects.get(incident=stop).pk]
 
 
 def test_the_unchecked_email_leaves_out_today_and_dates_its_line_by_tomorrows_forecast(
@@ -180,7 +263,7 @@ def test_the_unchecked_email_leaves_out_today_and_dates_its_line_by_tomorrows_fo
         return prepared
 
     m.patch.setattr(preparation, "compose", recorded)
-    with _refused(OUTAGES):
+    with revoked(OUTAGES):
         assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:45"]
     assert composed == [at("09:45")]
     assert _dispatch(m, at("10:01"), at("12:30"), 5 * MINUTE) == []
@@ -198,7 +281,7 @@ def test_the_unchecked_email_leaves_out_today_and_dates_its_line_by_tomorrows_fo
 def test_outages_that_are_read_too_slowly_do_not_hold_the_email(morning: Morning) -> None:
     m = morning
     _publish(m)
-    with _refused(OUTAGES, TOO_SLOW):
+    with _too_slow(OUTAGES):
         assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:45"]
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
 
@@ -206,7 +289,7 @@ def test_outages_that_are_read_too_slowly_do_not_hold_the_email(morning: Morning
 def test_one_failed_read_alone_never_sends_the_unchecked_email(morning: Morning) -> None:
     m = morning
     _publish(m)
-    with _refused(OUTAGES):
+    with revoked(OUTAGES):
         assert _dispatch(m, at("09:45"), at("09:45")) == []
     assert len(_dispatch(m, at("09:46"), at("09:50"))) == 1
     assert UNCHECKED["en"] not in str(mail.outbox[0].body)
@@ -236,22 +319,29 @@ def test_a_damaged_outage_record_does_not_hide_the_stored_forecast(morning: Morn
     m = morning
     _publish(m)
     stop = m.outage(at("09:10"))
-    IncidentRevision.objects.filter(incident=stop).update(snapshot={})
+    record = IncidentRevision.objects.filter(incident=stop)
+    intact = record.get().snapshot
+    record.update(snapshot={})
 
     assert _dispatch(m, SLOT, at("10:00")) == ["09:45"]
 
+    assert _unchecked_mails(at("10:00")) == 1
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
     assert "100.00 MWh" in str(mail.outbox[0].body)
+    record.update(snapshot=intact)
+    assert len(_dispatch(m, at("10:01"), at("10:20"))) == 1
+    assert " 0.00 MWh" in str(mail.outbox[1].body)
+    assert _unchecked_mails(at("10:20")) == 0
 
 
 def test_no_email_guesses_while_the_forecast_itself_cannot_be_read(morning: Morning) -> None:
     m = morning
     _publish(m)
 
-    with _refused(FORECASTS):
+    with revoked("plants_methodissue"):
         assert _dispatch(m, SLOT, SLOT) == []
     assert _failed_mails(SLOT) == 1
-    with _refused(FORECASTS):
+    with revoked("plants_methodissue"):
         assert _dispatch(m, SLOT + MINUTE, at("10:34")) == []
     assert _failed_mails(at("10:34")) == 1
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
@@ -267,8 +357,8 @@ def test_the_stored_forecast_leaves_as_issued_once_it_can_be_read_itself(
 ) -> None:
     m = morning
     _publish(m)
-    with _refused(OUTAGES):
-        with _refused(FORECASTS):
+    with revoked(OUTAGES):
+        with revoked("plants_methodissue"):
             assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == []
         assert len(_dispatch(m, at("10:01"), at("10:15"))) == 1
     assert "100.00 MWh" in str(mail.outbox[0].body)
@@ -278,11 +368,14 @@ def test_the_stored_forecast_leaves_as_issued_once_it_can_be_read_itself(
 def test_a_fault_until_midnight_ends_the_email_only_then(morning: Morning) -> None:
     m = morning
     _publish(m)
-    with _refused(FORECASTS):
+    with revoked("plants_methodissue"):
         assert _dispatch(m, SLOT, at("23:30"), 10 * MINUTE) == []
         assert Delivery.objects.get().status == "retry"
         assert _dispatch(m, at("23:31"), MIDNIGHT + 5 * MINUTE) == []
-    assert Delivery.objects.get().status == "failed"
+    assert _dispatch(m, MIDNIGHT + 6 * MINUTE, MIDNIGHT + 8 * MINUTE) == []
+    # The trigger that keeps shadow forecasts out reads the refused table too, at the latest
+    # from its sixth run in a session: then the row can be closed only after the repair.
+    assert Delivery.objects.get().status in ("failed", "skipped")
     assert mail.outbox == []
 
 
@@ -291,7 +384,7 @@ def test_a_failed_readiness_read_does_not_hold_the_email_past_its_fixed_wait(
 ) -> None:
     m = morning
     _publish(m)
-    with _refused('"method_forecasts_methodslotjob"'):
+    with revoked("method_forecasts_methodslotjob"):
         assert _dispatch(m, SLOT, at("10:00")) == ["09:45"]
     assert "100.00 MWh" in str(mail.outbox[0].body)
     assert UNCHECKED["en"] not in str(mail.outbox[0].body)
@@ -307,7 +400,7 @@ def test_an_update_waits_for_the_outages_and_never_guesses(
     m.publish(at("10:00"), 40)
     assert _dispatch(m, at("10:00"), at("10:10")) == []
 
-    with _refused(OUTAGES):
+    with revoked(OUTAGES):
         assert _dispatch(m, at("10:11"), at(back) - MINUTE, 3 * MINUTE) == []
     left = _dispatch(m, at(back), at(back) + 30 * MINUTE)
 
@@ -326,7 +419,7 @@ def test_an_update_refused_its_outages_just_before_sending_leaves_after_the_repa
     assert _dispatch(m, SLOT, SLOT) == ["09:30"]
     m.publish(at("10:00"), 40)
     precompute = preparation.precompute_production
-    refusal = _refused(OUTAGES)
+    refusal = revoked(OUTAGES)
     calls: list[None] = []
 
     def refused_before_sending(*args: Any) -> Any:
@@ -357,7 +450,7 @@ def test_a_worker_that_dies_during_the_fault_costs_no_email(morning: Morning, di
         return compose(delivery, now, **options)
 
     m.patch.setattr(preparation, "compose", dies)
-    with _refused(OUTAGES):
+    with revoked(OUTAGES):
         left = _dispatch(m, SLOT, at("10:30"))
     assert _dispatch(m, at("10:31"), at("12:30"), 5 * MINUTE) == []
 
@@ -378,7 +471,7 @@ def test_a_retry_of_the_unchecked_email_checks_the_outages_when_it_can(
         if len(sent) == 1:
             raise NotSentError
 
-    refusal = _refused(OUTAGES)
+    refusal = revoked(OUTAGES)
     with replying(refuse_first):
         with refusal:
             assert _dispatch(m, SLOT, at("09:45")) == []
@@ -431,7 +524,7 @@ def test_an_email_whose_first_scheduling_failed_is_tried_within_ten_minutes(
     m = morning
     _publish(m)
     reset_deferrals(m.patch)
-    with _refused('"notifications_reminderrecipient"'):
+    with revoked("notifications_reminderrecipient"):
         _dispatch(m, SLOT, SLOT)
     (left,) = _dispatch(m, SLOT + MINUTE, SLOT + timedelta(minutes=30))
     assert left <= "09:40"
