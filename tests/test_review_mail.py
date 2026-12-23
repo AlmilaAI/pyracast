@@ -943,17 +943,24 @@ def test_a_role_changed_three_times_before_sending_is_told_once(recorder: type[R
     assert sorted(role_mails(recorder)) == [(chosen.email, ASSIGNED), (former.email, RELEASED)]
 
 
-def test_a_removed_member_gets_no_role_mail_even_after_coming_back(
-    recorder: type[Recorder],
+@pytest.mark.parametrize("came_back", [False, True])
+def test_a_removed_members_role_mail_ends_without_a_connection(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch, came_back: bool
 ) -> None:
     tenant, platform, former, chosen = role_system()
     move_role(platform, tenant, former, chosen)
     remove_workspace_member(Member(chosen), tenant.pk, former.pk)
-    join(tenant, chosen, former, WorkspaceRole.VIEWER)
+    if came_back:
+        join(tenant, chosen, former, WorkspaceRole.VIEWER)
+    connections: list[Recorder] = []
+    monkeypatch.setattr(Recorder, "open", lambda backend: connections.append(backend))
 
     deliver_mail()
 
     assert role_mails(recorder) == [(chosen.email, ASSIGNED)]
+    assert len(connections) == 1
+    released = OutboundMail.objects.get(kind=RELEASED)
+    assert (released.status, released.last_error) == ("skipped", "subject_unavailable")
 
 
 def test_a_member_who_came_back_and_became_administrator_is_told(
