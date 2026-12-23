@@ -13,6 +13,7 @@ from pyracast.collection_window import nightly_window
 from pyracast.metering.collection_models import (
     MeterCollection,
     MeterPeriod,
+    MeterRequirement,
 )
 from pyracast.metering.meter_periods import settlement_collection_eligible
 from pyracast.metering.models import (
@@ -74,9 +75,15 @@ def ensure_region_metering(region_id: int, now: datetime, *, suspended: bool = F
     ensure_subscriptions(links, now)
 
 
+def _scheduled_now(requirements: list[int], now: datetime) -> bool:
+    return bool(requirements) and (
+        MeterRequirement.objects.filter(pk__in=requirements, available_at=now).exists()
+    )
+
+
 def _queue_due(feed_id: int, now: datetime, swept: set[int]) -> list[int]:
     identifiers = schedule_night(feed_id, now)
-    if feed_id in swept:
+    if feed_id in swept or _scheduled_now(identifiers, now):
         reconcile_projections(feed_id, now)
     return identifiers
 

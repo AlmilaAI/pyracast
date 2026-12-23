@@ -27,9 +27,9 @@ from pyracast.plants.models import (
     plant_is_update_eligible,
 )
 
-from .background_admission import CycleAdmission
+from .background_admission import CycleAdmission, ready_forecast_updates
 from .forecast_update_observation import Observation, observe
-from .forecast_update_runtime import exhaust, ready_forward_forecast_updates
+from .forecast_update_runtime import exhaust
 from .forecast_update_scope import (
     FORECAST_UPDATE_MAX_ATTEMPTS,
     CallKey,
@@ -400,7 +400,7 @@ def _visits(now: datetime, admission: CycleAdmission | None, deadline: float) ->
         .values_list("pk", flat=True)[:PLANTS_PER_CYCLE]
     )
     probe = (
-        ready_forward_forecast_updates(now)
+        ready_forecast_updates(now, ForecastUpdateLane.FORWARD)
         .order_by()
         .annotate(visit=Value(0))
         .values_list("visit", flat=True)[:1]

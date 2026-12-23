@@ -1,6 +1,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from itertools import islice
 from typing import Any, cast
 
@@ -36,7 +37,7 @@ from .background_admission import (
     CycleAdmission,
     ordinary_background_due,
     quiet,
-    ready_background_forecast_updates,
+    ready_forecast_updates,
     ready_production_imports,
     ready_weather,
 )
@@ -256,7 +257,7 @@ def _forecast_update_candidates(now: datetime, *, internal: bool) -> Iterator[Ca
     tier = 11 if internal else 1
     scope = band(BackgroundKind.FORECAST_UPDATE, internal)
     rows = (
-        ready_background_forecast_updates(now)
+        ready_forecast_updates(now, ForecastUpdateLane.BACKGROUND)
         .filter(plant__region__tenant__is_internal=internal)
         .alias(**rotation(scope, "plant__region__tenant_id", "plant_id"))
         .order_by(
@@ -334,7 +335,9 @@ def reserve_background_candidate(
         BackgroundKind.PRODUCTION_IMPORT: ready_production_imports,
         BackgroundKind.WEATHER: _ready_weather_extensions if candidate.extension else ready_weather,
         BackgroundKind.PRODUCTION: due_background_epias_jobs,
-        BackgroundKind.FORECAST_UPDATE: ready_background_forecast_updates,
+        BackgroundKind.FORECAST_UPDATE: partial(
+            ready_forecast_updates, lane=ForecastUpdateLane.BACKGROUND
+        ),
         BackgroundKind.PAST_DAY: due_units,
     }
     rows = due[candidate.kind](now).filter(pk=candidate.job_id)

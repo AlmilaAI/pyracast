@@ -445,7 +445,7 @@ def test_forward_lane_rotates_fairly_across_plants_in_same_band_and_focus_date(
 def test_training_tail_admits_the_call_at_day_31_with_its_day_32_sibling(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    from tests.support.forecast_replay import assess_plant_due_calls
+    from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
 
     rp = _seed_plant(monkeypatch, settings, label="tail")
     rp.morning()
@@ -460,7 +460,7 @@ def test_training_tail_admits_the_call_at_day_31_with_its_day_32_sibling(
     rp.outage(start, end, recorded_at=now, effect="reduced_capacity", panels_mw=60)
     ahead = [
         call
-        for call in assess_plant_due_calls(rp.plant, now)
+        for call in assess_plant_calls(rp.plant, now).due
         if call.call_key.call_scope == "ahead"
     ]
     assert [item.call_key.slot_at for item in ahead] == [LIVE_SLOT]

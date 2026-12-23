@@ -126,6 +126,18 @@ class CycleAdmission:
         self._projection_priorities = {}
 
 
+def forecast_updates_in_flight(
+    now: datetime, lane: ForecastUpdateLane
+) -> QuerySet[ForecastUpdateState]:
+    return ForecastUpdateState.objects.filter(eligible_update_plant("plant__"), lane=lane).filter(
+        holding(ForecastUpdateStatus.RUNNING, now)
+        | Q(
+            dispatched_at__gt=now - DISPATCH_RESERVATION,
+            status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY),
+        )
+    )
+
+
 def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None = None) -> bool:
     recently_dispatched = Q(dispatched_at__gt=now - DISPATCH_RESERVATION)
     units = RetrospectiveUnit.objects.filter(holding(UnitStatus.RUNNING, now) | recently_dispatched)
@@ -137,15 +149,6 @@ def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None 
     weather = WeatherFeed.objects.filter(
         holding(WeatherFeedStatus.COLLECTING, now) | recently_dispatched
     )
-    forecast_updates = ForecastUpdateState.objects.filter(
-        eligible_update_plant("plant__"), lane=ForecastUpdateLane.BACKGROUND
-    ).filter(
-        holding(ForecastUpdateStatus.RUNNING, now)
-        | (
-            recently_dispatched
-            & Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
-        )
-    )
     active: dict[BackgroundKind, QuerySet[Any]] = {
         BackgroundKind.PRODUCTION_IMPORT: ProductionImportJob.objects.filter(
             holding(ImportStatus.ANALYSING, now)
@@ -153,7 +156,9 @@ def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None 
             | (recently_dispatched & Q(status__in=(ImportStatus.UPLOADED, ImportStatus.QUEUED)))
             | Q(fenced_until__gt=now)
         ),
-        BackgroundKind.FORECAST_UPDATE: forecast_updates,
+        BackgroundKind.FORECAST_UPDATE: forecast_updates_in_flight(
+            now, ForecastUpdateLane.BACKGROUND
+        ),
         BackgroundKind.PAST_DAY: units,
         BackgroundKind.PRODUCTION: production,
         BackgroundKind.WEATHER: weather,
@@ -211,11 +216,10 @@ def due_background_epias_jobs(now: datetime) -> QuerySet[MeterRequirement]:
     return due_requirements(now).filter(background=True)
 
 
-def ready_background_forecast_updates(now: datetime) -> QuerySet[ForecastUpdateState]:
-    return ForecastUpdateState.objects.filter(
-        eligible_update_plant("plant__"),
-        lane=ForecastUpdateLane.BACKGROUND,
-    ).filter(
+def ready_forecast_updates(
+    now: datetime, lane: ForecastUpdateLane
+) -> QuerySet[ForecastUpdateState]:
+    return ForecastUpdateState.objects.filter(eligible_update_plant("plant__"), lane=lane).filter(
         (
             Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
             & Q(available_at__lte=now)
@@ -232,7 +236,7 @@ def ordinary_background_due(now: datetime) -> bool:
     return (
         ready_production_imports(now).filter(plant__region__tenant__is_internal=False).exists()
         or due_background_epias_jobs(now).exists()
-        or ready_background_forecast_updates(now)
+        or ready_forecast_updates(now, ForecastUpdateLane.BACKGROUND)
         .filter(plant__region__tenant__is_internal=False)
         .exists()
         or due_units(now).filter(request__plant__region__tenant__is_internal=False).exists()

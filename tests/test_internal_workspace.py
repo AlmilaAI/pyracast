@@ -22,6 +22,7 @@ from pyracast.plants.approval import declarations
 from pyracast.plants.morning_work import method_work_due
 from pyracast.platform_admin.read_models import overview_context
 from pyracast.platform_admin.weather_history import approval_estimate
+from pyracast.regions.models import RegionLocationChangeRequest
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
@@ -225,6 +226,28 @@ def test_internal_totals_and_alarms_stay_apart_from_the_ordinary_ones(
     assert health.internal_counts["overdue_method_jobs"] == 1
     assert health.as_json()["internal"] == dict(health.internal_counts)
     assert b"Internal workspace status" in weather.client.get("/admin/operations/").content
+
+
+def test_internal_location_changes_are_counted_apart_from_the_ordinary_queue(
+    weather: WeatherScenario,
+) -> None:
+    ordinary, internal = weather.plant(), weather.plant("Other")
+    for plant in (ordinary, internal):
+        RegionLocationChangeRequest.objects.create(
+            region=plant.region,
+            requested_by=weather.admin,
+            base_revision=plant.region.revision,
+            latitude=41,
+            longitude=30,
+            timezone=plant.region.timezone,
+            reason="Correct pin",
+        )
+    designate(weather.admin, internal.region.tenant_id)
+    overview = overview_context()
+    assert [change["name"] for change in overview["location_change_plants"]] == [
+        ordinary.region.name
+    ]
+    assert ("Location changes", 1) in overview["internal_totals"]
 
 
 def test_internal_workspace_designation_and_turns_leave_ordinary_workspace_and_replay_unchanged(
