@@ -4,7 +4,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, cast
-from zoneinfo import ZoneInfo
 
 from django.db import DatabaseError, close_old_connections
 from django.db.models import Q
@@ -33,9 +32,10 @@ from pyracast.notifications.models import (
     PreparedMessageFormat,
     PreparedMessageKind,
 )
-from pyracast.notifications.presentation import open_loss_prompts, report_summary
+from pyracast.notifications.presentation import open_loss_prompts, report_summary, tomorrow_total
 from pyracast.notifications.reminder_notice import due_line, forecast_mail
 from pyracast.notifications.reminder_slot import (
+    later_mail_by,
     method_waiting,
     published_days,
     slot_days,
@@ -48,7 +48,9 @@ from pyracast.notifications.rendering import (
     render_forecast_bodies,
 )
 from pyracast.notifications.report_data import (
-    isolate_open_loss_prompt,
+    OPEN_LOSS_PROMPT_FAILED,
+    PREVIOUS_TOTAL_FAILED,
+    isolate_optional_part,
     report_context,
     report_plant,
     serialize_open_loss_prompt,
@@ -194,13 +196,17 @@ def _frozen_resolution_minutes(payload: Mapping[str, Any] | None) -> int | None:
     return None
 
 
+def _has_data(payload: dict[str, object] | None) -> bool:
+    summary = report_summary(payload)
+    return summary.get("energy_mwh") is not None or bool(summary.get("coverage_fraction"))
+
+
 def _day_has_data(selected: Chosen | None, resolution_minutes: int) -> bool:
     if selected is None or selected.issue is None:
         return False
     source = selected.version if selected.version is not None else selected.issue
     _, payload = select_interval_payload(source.payloads, resolution_minutes)
-    summary = report_summary(cast(dict[str, object], payload))
-    return summary.get("energy_mwh") is not None or bool(summary.get("coverage_fraction"))
+    return _has_data(cast(dict[str, object], payload))
 
 
 def _overlay_matches(
@@ -305,14 +311,14 @@ def delivery_matches_live(
         or plant_forecast_interval(plant)
     )
     try:
-        has_attachment = _day_has_data(today_sel, resolution_hint) or _day_has_data(
+        shows_days = _day_has_data(today_sel, resolution_hint) or _day_has_data(
             tomorrow_sel, resolution_hint
         )
     except KeyError, TypeError, ValueError:
         return False
 
-    effective_today_issue = today_issue if has_attachment else None
-    effective_today_version = today_version if has_attachment else None
+    effective_today_issue = today_issue if shows_days else None
+    effective_today_version = today_version if shows_days else None
     effective_today_status = (
         update_statuses.get(today, "") if effective_today_issue is not None else ""
     )
@@ -470,6 +476,9 @@ def compose(
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
+    tomorrow_figures = report_summary(cast(dict[str, object] | None, tomorrow_row["normal"]))
+    if tomorrow_figures.get("energy_mwh") is None and (later := later_mail_by(delivery, now)):
+        context["later_mail_by"] = later.isoformat()
     return PreparedForecast(
         issue=issue,
         today_issue=today_issue,
@@ -503,7 +512,9 @@ def _question_holds(delivery: NotificationDelivery, plant: Plant | None, now: da
 def freeze_outdated(delivery: NotificationDelivery, now: datetime) -> bool:
     prepared_at = delivery.prepared_at
     return prepared_at is not None and (
-        overdue(delivery, now) or morning_of(now) > morning_of(prepared_at)
+        overdue(delivery, now)
+        or morning_of(now) > morning_of(prepared_at)
+        or later_mail_by(delivery, now) != later_mail_by(delivery, prepared_at)
     )
 
 
@@ -640,7 +651,7 @@ def _prepare_loss_prompt(
         with translation.override(delivery.language):
             return format_open_loss_prompt(prompts, units, mail)
 
-    return isolate_open_loss_prompt(delivery.pk, format_prompt, None)
+    return isolate_optional_part(delivery.pk, format_prompt, None, event=OPEN_LOSS_PROMPT_FAILED)
 
 
 def prepare_delivery(
@@ -690,6 +701,35 @@ def revalidate_before_transmit(
     return True
 
 
+def _replaced_email(
+    delivery: NotificationDelivery, prior: NotificationDelivery
+) -> dict[str, object]:
+    today, tomorrow = slot_days(delivery)
+    with translation.override(delivery.language):
+        lead = pgettext(
+            "forecast mail update lead",
+            "The forecast for %(day)s was updated and replaces the %(previous_time)s email.",
+        ) % {
+            "day": assumed_day(tomorrow),
+            "previous_time": update_moment_text(
+                prior.sent_at or prior.transmit_started_at or prior.scheduled_for,
+                timezone=delivery.schedule.region.timezone,
+                today=today,
+            ),
+        }
+
+    def previous_total() -> float | None:
+        mailed = cast(Mapping[str, Any], prior.prepared_message or {}).get("report_context")
+        return tomorrow_total(mailed) if mailed else None
+
+    return {
+        "update_lead": lead,
+        "previous_total_mwh": isolate_optional_part(
+            delivery.pk, previous_total, None, event=PREVIOUS_TOTAL_FAILED
+        ),
+    }
+
+
 def _freeze(
     delivery: NotificationDelivery,
     prepared: PreparedForecast,
@@ -700,29 +740,15 @@ def _freeze(
     if loss_prompt is None:
         context = {**context, "open_losses": []}
         loss_prompt = EMPTY_LOSS_PROMPT
-    tomorrow = cast(list[dict[str, object]], context["days"])[1]
-    normal = cast(dict[str, object] | None, tomorrow["normal"])
-    forecast_complete = report_summary(normal).get("energy_mwh") is not None
+    today_figures, tomorrow_figures = (
+        cast(dict[str, object] | None, day["normal"])
+        for day in cast(list[dict[str, object]], context["days"])
+    )
+    forecast_complete = report_summary(tomorrow_figures).get("energy_mwh") is not None
     if delivery.is_update and not forecast_complete:
         raise ValueError("An updated forecast must be complete.")
     if delivery.predecessor is not None:
-        prior = delivery.predecessor
-        zone = delivery.schedule.region.timezone
-        today, target = slot_days(delivery)
-        with translation.override(delivery.language):
-            context["update_lead"] = pgettext(
-                "forecast mail update lead",
-                "The forecast for %(day)s was updated at %(time)s and replaces the "
-                "%(previous_time)s email.",
-            ) % {
-                "day": assumed_day(target),
-                "time": prepared_at.astimezone(ZoneInfo(zone)).strftime("%H:%M"),
-                "previous_time": update_moment_text(
-                    prior.sent_at or prior.transmit_started_at or prior.scheduled_for,
-                    timezone=zone,
-                    today=today,
-                ),
-            }
+        context = {**context, **_replaced_email(delivery, delivery.predecessor)}
     message = render_message(
         delivery,
         context,
@@ -732,7 +758,9 @@ def _freeze(
     )
     with translation.override(delivery.language):
         frozen_due_line = due_line(delivery)
-    has_today = bool(message.attachments) and prepared.today_issue is not None
+    has_today = prepared.today_issue is not None and (
+        _has_data(today_figures) or _has_data(tomorrow_figures)
+    )
     values: dict[str, object] = {
         "snapshot": None,
         "method_issue": prepared.issue,

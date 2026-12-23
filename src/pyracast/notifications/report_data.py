@@ -38,20 +38,23 @@ from pyracast.plants.report_identity import mail_plant_name
 
 logger = logging.getLogger(__name__)
 OPEN_LOSS_PROMPT_FAILED = "notification_open_loss_prompt_failed"
+PREVIOUS_TOTAL_FAILED = "notification_previous_total_failed"
 
 
-def isolate_open_loss_prompt[T](
+def isolate_optional_part[T](
     delivery_id: int | None,
     step: Callable[[], T],
     fallback: T,
+    *,
+    event: str,
 ) -> T:
-    """Run an optional first-preparation open-loss step without degrading the forecast mail."""
+    """Prepare an optional part of the forecast mail; its failure never holds the mail back."""
     try:
         return step()
     except DatabaseError:
         raise
     except Exception as error:
-        log_failure(logger, OPEN_LOSS_PROMPT_FAILED, error, delivery_id=delivery_id)
+        log_failure(logger, event, error, delivery_id=delivery_id)
         return fallback
 
 
@@ -74,7 +77,7 @@ def _load_open_losses(
             log_fault("plant", plant_id, tomorrow, "open_losses", damage)
             return []
 
-    return isolate_open_loss_prompt(delivery.pk, load, [])
+    return isolate_optional_part(delivery.pk, load, [], event=OPEN_LOSS_PROMPT_FAILED)
 
 
 class ReportDay(TypedDict):
