@@ -20,6 +20,7 @@ from pyracast.hosted_weather.capacity import (
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     HostedRun,
+    IncidentKind,
     Usage,
     WeatherIncident,
     WeatherReceipt,
@@ -126,7 +127,11 @@ SATELLITES = Probe(refused_satellites, Usage.SATELLITE, _satellites_due, _a_fini
 
 def _probe_needed(mode: str) -> Probe | None:
     """Refused access comes first: it holds back the satellite requests too."""
-    return next((probe for probe in (ACCESS, SATELLITES) if probe.refusals(mode).exists()), None)
+    refusals = refused_access(mode) | refused_satellites(mode)
+    kinds = set(refusals.values_list("kind", flat=True))
+    if not kinds:
+        return None
+    return SATELLITES if kinds == {IncidentKind.ENDPOINT} else ACCESS
 
 
 def _in_flight(service: WeatherService, own: WeatherReceipt | None = None) -> bool:
