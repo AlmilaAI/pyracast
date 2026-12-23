@@ -301,6 +301,7 @@ CUSTOMER_FIELDS = {
     "file_name",
     "first_date",
     "first_day",
+    "first_forecast_date",
     "forecast",
     "forecast_calculated_afterwards",
     "forecast_complete",

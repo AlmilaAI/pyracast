@@ -251,7 +251,7 @@ def test_comparison_has_a_fixed_query_budget(series_reads: SeriesReads, days: in
             'FROM "plants_methodissue"' in sql and '"plants_plantproductionplan"' not in sql
             for sql in statements
         )
-        == 2
+        == 3
     )
     span_lookups = [sql for sql in statements if 'FROM "metering_schedulestate"' in sql]
     assert len(span_lookups) == 1

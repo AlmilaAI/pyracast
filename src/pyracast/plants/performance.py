@@ -52,6 +52,7 @@ from pyracast.plants.issue_choice import (
 )
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
+    first_forecast_day,
     issue_options,
 )
 from pyracast.plants.models import MethodIssueVersion, Plant, PlantConfiguration
@@ -146,6 +147,7 @@ class ComparisonResult:
     timezone: str
     start_date: date
     end_date: date
+    first_forecast_date: date | None
     evaluated_at: datetime
     forecast_times: tuple[str, ...]
     forecast_time: str | None
@@ -178,6 +180,7 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
         "timezone": result.timezone,
         "start_date": result.start_date,
         "end_date": result.end_date,
+        "first_forecast_date": result.first_forecast_date,
         "evaluated_at": result.evaluated_at,
         "forecast_times": list(result.forecast_times),
         "forecast_time": result.forecast_time,
@@ -636,6 +639,7 @@ def production_comparison(
         timezone=production.timezone,
         start_date=first,
         end_date=last,
+        first_forecast_date=first_forecast_day(plant.pk, today, known_by=now),
         evaluated_at=now,
         forecast_times=tuple(clock.isoformat(timespec="minutes") for clock in times),
         forecast_time=forecast_time.isoformat(timespec="minutes")

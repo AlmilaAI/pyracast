@@ -36,6 +36,10 @@ import { ErrorCard } from "./comparison-scores";
 import { DailyComparison } from "./daily-comparison";
 import { ForecastTimeControl } from "./forecast-time";
 
+function answerKey(data: Performance, forecastInterval: number) {
+    return `${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`;
+}
+
 export function ForecastPerformance({
     scope,
     timezone,
@@ -121,11 +125,10 @@ export function ForecastPerformance({
         settledToken === recoveryToken &&
         !resource.loading;
     useShownDays(data?.start_date, data?.end_date);
-    const [lastTimes, setLastTimes] = useState<string[]>([]);
-    if (data?.forecast_times && data.forecast_times !== lastTimes) {
-        setLastTimes(data.forecast_times);
-    }
-    const times = data?.forecast_times ?? lastTimes;
+    const [answered, setAnswered] = useState(data);
+    if (data && data !== answered) setAnswered(data);
+    const known = data ?? answered;
+    const times = known?.forecast_times ?? [];
     const choices = (
         time && !times.includes(time) ? [...times, time] : times
     ).map((clock) => ({ value: clock, label: clock }));
@@ -189,11 +192,20 @@ export function ForecastPerformance({
                 period={period}
                 defaultDay={data?.end_date ?? latest}
                 latest={latest}
+                firstForecast={
+                    known
+                        ? known.first_forecast_date
+                        : address.whole
+                          ? first
+                          : undefined
+                }
+                whole={address.whole}
                 picker={periodPicker}
-                onChoose={(next) =>
+                onChoose={(next, whole) =>
                     show({
                         start: next?.start,
                         end: next?.end,
+                        whole,
                         day: undefined,
                         time: undefined,
                     })
@@ -202,7 +214,7 @@ export function ForecastPerformance({
                 {timeControl}
                 {canExport && (
                     <ComparisonExport
-                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`}
+                        key={answerKey(data, forecastInterval)}
                         scope={scope}
                         data={data}
                         unavailable={navigationPending}
@@ -275,7 +287,7 @@ function PerformanceResults({
             {(data) => (
                 <PlantUnits value={data.display_units}>
                     <ComparisonResults
-                        key={`${data.start_date}/${data.end_date}/${data.forecast_time ?? ""}/${displayUnitsKey(data.display_units)}/${forecastInterval}`}
+                        key={answerKey(data, forecastInterval)}
                         scope={scope}
                         data={data}
                         selectedDay={selectedDay}
