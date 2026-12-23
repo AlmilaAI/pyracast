@@ -61,4 +61,3 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
   answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`; an
   overdue retry, or one past the last update time, composes again. Address mismatches stop transmission.
-- `pyracast preview_forecast_email` emails the administrator's verified primary address and writes nothing.
