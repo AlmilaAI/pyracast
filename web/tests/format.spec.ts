@@ -6,6 +6,7 @@ import {
     formatEnergyUnitEquivalent,
     formatHourly,
     formatPercent,
+    formatPlantSize,
     formatRecorded,
     formatRecordedQuantity,
     formatRecordedQuantityScaled,
@@ -139,6 +140,22 @@ test("a signed number shows its sign with a minus sign and no sign once it round
     expect(formatSigned("en", -1284.5, 2)).toBe("−1,284.50");
     expect(formatSigned("en", -0.001, 2)).toBe("0.00");
     expect(formatSigned("en", null, 2)).toBe(MISSING);
+});
+
+test("a plant list writes panel power in MWp from 1,000 kWp on and in kWp below it", () => {
+    const sizes = [0.999, 1, 1.1, 14.61];
+    expect(sizes.map((size) => formatPlantSize("en", size))).toEqual([
+        "999\u00a0kWp",
+        "1\u00a0MWp",
+        "1.1\u00a0MWp",
+        "14.61\u00a0MWp",
+    ]);
+    expect(sizes.map((size) => formatPlantSize("tr", size))).toEqual([
+        "999\u00a0kWp",
+        "1\u00a0MWp",
+        "1,1\u00a0MWp",
+        "14,61\u00a0MWp",
+    ]);
 });
 
 test("a recorded quantity joins number and unit with a non-breaking space and a missing one has no unit", () => {

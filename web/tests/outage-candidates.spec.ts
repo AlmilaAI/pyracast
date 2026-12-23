@@ -2020,7 +2020,15 @@ for (const [language, words] of [
         await page.setViewportSize({ width: 390, height: 844 });
         await signIn(page, { language, role: "viewer" });
         await page.clock.setFixedTime(now);
-        await serveOutages(page, []);
+        await page.route("**/plants/21/outages/", (route) =>
+            route.fulfill({
+                json: answer("IncidentPage", {
+                    ...paged([]),
+                    can_propose: true,
+                    proposal_unavailable_reason: null,
+                }),
+            }),
+        );
         const ended: Candidate = {
             ...stopped,
             status: "recovered",

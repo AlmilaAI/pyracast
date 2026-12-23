@@ -705,10 +705,10 @@ test.describe("Forecast update copy and offline contracts", () => {
             await page
                 .getByRole("button", { name: "Report outage", exact: true })
                 .click();
-            await page
-                .getByLabel("Title", { exact: true })
-                .fill("Inverter loss");
             await page.getByLabel("Effect").selectOption("reduced_capacity");
+            await page
+                .getByLabel("Title (optional)", { exact: true })
+                .fill("Inverter loss");
             await page.getByLabel("Started on").fill("2026-09-20");
             await page
                 .getByLabel("Panel capacity still in service (MWp)")
@@ -1290,7 +1290,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             .click();
         const resolveSubmit = gridCard
             .locator("form")
-            .getByRole("button", { name: "End outage", exact: true });
+            .getByRole("button", { name: "Save", exact: true });
         await resolveSubmit.click();
         const resolveConfirm = gridCard.locator(".notice").filter({
             hasText:
@@ -1308,7 +1308,6 @@ test.describe("Forecast update copy and offline contracts", () => {
 
         // CancelOutageForm >31-day confirmation + confirm using form's own button label.
         await gridCard.getByText("Cancel this record", { exact: true }).click();
-        await gridCard.getByRole("checkbox").check();
         const cancelSubmit = gridCard.locator("form").getByRole("button", {
             name: "Cancel this record",
             exact: true,

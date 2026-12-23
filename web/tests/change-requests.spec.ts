@@ -699,7 +699,6 @@ test("member outage reports remain proposals and use explicit action envelopes",
             ends_at: expect.any(String),
         });
     await page.getByText("Cancel this record", { exact: true }).click();
-    await page.getByRole("checkbox").check();
     await page
         .getByRole("button", { name: "Send for approval", exact: true })
         .click();
@@ -1558,7 +1557,9 @@ test("inbox loads bounded pages and requires an explicit rejection reason", asyn
     await detail
         .getByLabel("Reason for rejection")
         .fill(" Please verify the start time ");
-    await detail.getByRole("button", { name: "Reject", exact: true }).click();
+    await detail
+        .getByRole("button", { name: "Send rejection", exact: true })
+        .click();
     await expect(
         page.getByRole("status").filter({ hasText: /^Rejected$/ }),
     ).toBeVisible();
@@ -1571,6 +1572,133 @@ test("inbox loads bounded pages and requires an explicit rejection reason", asyn
     expect(requests).toContain("history:1");
     expect(requests).not.toContain("history:2");
 });
+
+for (const [language, words] of [
+    [
+        "en",
+        {
+            title: "New outage · Inverter",
+            state: "Rejected",
+            decision: "Decision: The start is wrong",
+            review: "Review",
+            facts: ["Type", "Effect"],
+            tabs: ["Waiting for approval", "History"],
+            approve: "Approve",
+            reject: "Reject",
+            reason: "Reason for rejection",
+        },
+    ],
+    [
+        "tr",
+        {
+            title: "Yeni kesinti · İnverter",
+            state: "Reddedildi",
+            decision: "Karar: The start is wrong",
+            review: "İncele",
+            facts: ["Tür", "Etki"],
+            tabs: ["Onay bekliyor", "Geçmiş"],
+            approve: "Onayla",
+            reject: "Reddet",
+            reason: "Ret gerekçesi",
+        },
+    ],
+] as const) {
+    const request = (status: "pending" | "rejected", can_review: boolean) => ({
+        ...proposal(),
+        kind: "incident" as const,
+        status,
+        can_review,
+        can_withdraw: false,
+        decision_reason: status === "rejected" ? "The start is wrong" : "",
+        period_start: "2026-11-09T08:00:00Z",
+        period_end: null,
+        incident_action: "create" as const,
+        incident_title: "",
+        incident_kind: "inverter" as const,
+        production_items: [],
+        incident: {
+            action: "create" as const,
+            incident_id: null,
+            before: null,
+            ends_at: null,
+            values: {
+                title: "",
+                kind: "inverter" as const,
+                starts_at: "2026-11-09T08:00:00Z",
+                ends_at: null,
+                effect: "plant_stopped" as const,
+                stations_out: [],
+                available_dc_mw: null,
+                notes: "",
+            },
+        },
+    });
+
+    test(`a member reads the state and the decision of a refused report once in ${language}`, async ({
+        page,
+    }) => {
+        await member(page, language);
+        await page.setViewportSize({ width: 390, height: 844 });
+        const refused = request("rejected", false);
+        await page.route("**/change-requests/?*", (route) =>
+            route.fulfill({ json: paged([refused]) }),
+        );
+        await page.route(`**/change-requests/${refused.id}/`, (route) =>
+            route.fulfill({ json: refused }),
+        );
+        await page.goto("/app/w/1/inbox/");
+        const card = page.locator(".inbox-card");
+        await expect(
+            card.getByRole("heading", { name: words.title, level: 2 }),
+        ).toBeVisible();
+        await expect(card.locator(".tag")).toHaveText(words.state);
+        await expect(card.getByText(words.decision)).toHaveCount(1);
+        await expect(page.locator(".inbox-filters")).toHaveCount(0);
+        await card.getByRole("button", { name: words.review }).click();
+        await expect(card.locator("dt")).toHaveText([...words.facts]);
+        await expect(card.getByText(words.decision)).toHaveCount(1);
+    });
+
+    test(`an administrator approves or opens the reason to refuse, side by side, in ${language}`, async ({
+        page,
+    }) => {
+        const account = await mockApi(page);
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.setViewportSize({ width: 390, height: 844 });
+        const waiting = request("pending", true);
+        await page.route("**/change-requests/?*", (route) =>
+            route.fulfill({ json: paged([waiting]) }),
+        );
+        await page.route(`**/change-requests/${waiting.id}/`, (route) =>
+            route.fulfill({ json: waiting }),
+        );
+        await page.goto("/app/w/1/inbox/");
+        await expect(
+            page.locator(".inbox-filters").getByRole("button"),
+        ).toHaveText([...words.tabs]);
+        const [approve, reject] = [words.approve, words.reject].map((name) =>
+            page.getByRole("button", { name, exact: true }),
+        );
+        await expect(approve!).toBeVisible();
+        expect((await approve!.boundingBox())!.y).toBe(
+            (await reject!.boundingBox())!.y,
+        );
+        const reason = page.getByLabel(words.reason);
+        await expect(reason).toBeHidden();
+        await reject!.click();
+        await expect(reason).toBeFocused();
+        await reason.fill("The start is wrong");
+        await reject!.click();
+        await expect(reason).toBeHidden();
+        await reject!.click();
+        await expect(reason).toHaveValue("The start is wrong");
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+}
 
 const partialWords = {
     en: {
@@ -2228,9 +2356,8 @@ for (const language of ["en", "tr"] as const) {
             await expectOriginalCase(plantLabel, plantName);
             await expect(plantLabel).toHaveCSS("letter-spacing", "normal");
             const pending = core.Enums.ChangeRequestStatus.pending;
-            await expect(card.locator(".tag")).toHaveCount(0);
-            await expect(card.getByText(pending, { exact: true })).toHaveCount(
-                0,
+            await expect(card.locator(".tag")).toHaveText(
+                role === "viewer" ? [pending] : [],
             );
             if (role === "admin") {
                 await expect(
@@ -2458,9 +2585,7 @@ test("review cards show the period, item count and outage title", async ({
     await expect(
         cards.nth(0).locator('time[datetime="2026-11-09T06:00:00Z"]'),
     ).toHaveCount(1);
-    await expect(cards.nth(1)).toContainText(
-        "Report outage · Grid unavailable",
-    );
+    await expect(cards.nth(1)).toContainText("New outage · Grid unavailable");
     await expect(cards.nth(1)).toContainText("Ongoing");
     await expect(
         cards.nth(1).locator('time[datetime="2026-11-09T08:00:00Z"]'),
@@ -3569,8 +3694,6 @@ test("an open outage editor cannot send once its outage waits for the member's o
     const editor = page.getByRole("region", { name: "Edit outage" });
     await expect(editor.getByLabel("Title")).toHaveValue("Inverter offline");
     for (const control of inverter) await expect(control).toHaveCount(0);
-    for (const control of proposalControls(page, "Export limited"))
-        await expect(control).toBeVisible();
 
     held = 9;
     await readOnFocus(page);

@@ -378,13 +378,7 @@ for (const [language, width, role] of [
         const still = region.getByRole("button", {
             name: en ? "Still so" : "Hâlâ böyle",
         });
-        const backLabel = admin
-            ? en
-                ? "Back in service"
-                : "Yeniden devrede"
-            : en
-              ? "Back in service"
-              : "Yeniden devrede";
+        const backLabel = en ? "Back in service" : "Yeniden devrede";
         const checkTargetsAndLayout = async (
             scope: ReturnType<typeof group>,
         ) => {
@@ -528,7 +522,7 @@ for (const [language, width, role] of [
             await checkTargetsAndLayout(record);
             await record
                 .getByRole("button", {
-                    name: en ? "Close" : "Kapat",
+                    name: en ? "Close" : "Vazgeç",
                     exact: true,
                 })
                 .click();
@@ -551,8 +545,8 @@ for (const [language, width, role] of [
                 });
                 const prompt = container.getByText(
                     en
-                        ? "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. Still so?"
-                        : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı. Hâlâ böyle mi?",
+                        ? "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026."
+                        : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı.",
                     { exact: true },
                 );
                 if (screen === "forecast") {
@@ -594,7 +588,7 @@ for (const [language, width, role] of [
                 await checkTargetsAndLayout(container);
                 await container
                     .getByRole("button", {
-                        name: en ? "Close" : "Kapat",
+                        name: en ? "Close" : "Vazgeç",
                         exact: true,
                     })
                     .click();
@@ -1359,7 +1353,7 @@ test("each partial loss has one named question inside its card and one return ac
         }),
     ).toHaveCount(0);
     await expect(
-        card(page, station.title).getByText("Still so", { exact: true }),
+        card(page, station.title).getByText("Still out", { exact: true }),
     ).toBeEnabled();
     await expect(
         card(page, panel.title).getByRole("button", {
@@ -1628,7 +1622,7 @@ for (const role of ["admin", "viewer"] as const) {
                     });
                 });
             await page.goto(outages);
-            const returnName = admin ? "Back in service" : "Back in service";
+            const returnName = "Back in service";
             const stationReturn = card(page, station.title).getByRole(
                 "button",
                 {
@@ -1657,14 +1651,7 @@ for (const role of ["admin", "viewer"] as const) {
                 await r.fallback();
             });
             try {
-                const send =
-                    path === "question"
-                        ? admin
-                            ? "Save"
-                            : "Send for approval"
-                        : admin
-                          ? "Save"
-                          : "Send for approval";
+                const send = admin ? "Save" : "Send for approval";
                 await page
                     .getByRole("button", { name: send, exact: true })
                     .click();
@@ -1672,9 +1659,11 @@ for (const role of ["admin", "viewer"] as const) {
                 await expect(
                     page.getByText("This record was already updated."),
                 ).toHaveCount(0);
-                await expect(
-                    page.getByRole("button", { name: "Report outage" }),
-                ).toBeDisabled();
+                const report = page.getByRole("button", {
+                    name: "Report outage",
+                });
+                if (path === "question") await expect(report).toBeDisabled();
+                else await expect(report).toHaveCount(0);
                 expect(data.writes).toHaveLength(1);
             } finally {
                 gate.resolve();
@@ -1693,7 +1682,7 @@ for (const role of ["admin", "viewer"] as const) {
             ).toHaveCount(0);
             if (admin) {
                 await expect(
-                    card(page, station.title).getByText("Still so", {
+                    card(page, station.title).getByText("Still out", {
                         exact: true,
                     }),
                 ).toBeEnabled();
@@ -1789,12 +1778,13 @@ for (const edit of ["title", "notes", "cancel"]) {
             const record = card(page, panel.title);
             if (edit === "cancel") {
                 await record.getByText("Cancel this record").click();
-                await record.getByRole("checkbox").check();
             } else {
                 await record.getByText("Edit outage").click();
                 await page
                     .getByLabel(
-                        edit === "title" ? "Title" : "Notes (optional)",
+                        edit === "title"
+                            ? "Title (optional)"
+                            : "Notes (optional)",
                         {
                             exact: true,
                         },
@@ -1982,7 +1972,9 @@ test("a repeated editor save recognises the recorded return and new title", asyn
     });
     await page.goto(outages);
     await card(page, panel.title).getByText("Edit outage").click();
-    await page.getByLabel("Title", { exact: true }).fill("Panel service");
+    await page
+        .getByLabel("Title (optional)", { exact: true })
+        .fill("Panel service");
     await page.getByLabel("Back in service on (optional)").fill("2026-12-14");
     const save = page.getByRole("button", { name: "Save", exact: true });
     await save.click();
@@ -2140,7 +2132,7 @@ test("a resting partial loss offers its card return action only from the day aft
 });
 
 for (const screen of ["forecast", "outages"] as const) {
-    test(`a return form on ${screen} keeps date, reason and retry key when the loss goes to rest`, async ({
+    test(`a return form on ${screen} keeps its date and retry key when the loss goes to rest`, async ({
         page,
     }) => {
         const data = await site(page, "viewer", "en");
@@ -2153,9 +2145,8 @@ for (const screen of ["forecast", "outages"] as const) {
         const dayInput = row.getByLabel("Back in service on", {
             exact: true,
         });
-        const reasonInput = row.getByLabel(/Reason/i);
+        await expect(row.getByLabel(/Reason/)).toHaveCount(0);
         await dayInput.fill("2026-12-10");
-        await reasonInput.fill("Inverter restarted after inspection");
         data.response = "lost";
         await row
             .getByRole("button", { name: "Send for approval", exact: true })
@@ -2171,9 +2162,6 @@ for (const screen of ["forecast", "outages"] as const) {
         );
         await expect(row.getByText(/Still so\?/)).toHaveCount(0);
         await expect(dayInput).toHaveValue("2026-12-10");
-        await expect(reasonInput).toHaveValue(
-            "Inverter restarted after inspection",
-        );
 
         await row
             .getByRole("button", { name: "Send for approval", exact: true })
@@ -2450,12 +2438,13 @@ for (const [language, width, role] of [
 
         await page.goto(forecast);
         const region = group(page, en ? question : "Devam eden kesintiler");
-        const prompt = region.getByText(
-            en
-                ? "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. 16 Dec 2026 was given as the expected return. Is it back in service?"
-                : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı. 16 Aralık 2026 dönüş günü olarak girilmişti. Yeniden devrede mi?",
-            { exact: true },
-        );
+        const state = en
+            ? "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026. 16 Dec 2026 was given as the expected return."
+            : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı. 16 Aralık 2026 dönüş günü olarak girilmişti.";
+        const asked = en ? "Is it back in service?" : "Yeniden devrede mi?";
+        const prompt = region.getByText(admin ? `${state} ${asked}` : state, {
+            exact: true,
+        });
         await expect(prompt).toBeVisible();
         const promptText = await prompt.textContent();
         expect(promptText).toContain(
@@ -2470,13 +2459,7 @@ for (const [language, width, role] of [
             exact: true,
         });
         const back = region.getByRole("button", {
-            name: admin
-                ? en
-                    ? "Back in service"
-                    : "Yeniden devrede"
-                : en
-                  ? "Back in service"
-                  : "Yeniden devrede",
+            name: en ? "Back in service" : "Yeniden devrede",
             exact: true,
         });
         if (admin) await expect(notYet).toBeVisible();
@@ -2512,7 +2495,7 @@ for (const [language, width, role] of [
         await expect(dayInput).toHaveValue("2026-12-17");
         expect(data.writes).toEqual([]);
         await region
-            .getByRole("button", { name: en ? "Close" : "Kapat", exact: true })
+            .getByRole("button", { name: en ? "Close" : "Vazgeç", exact: true })
             .click();
         await expect(back).toBeFocused();
         await page.clock.setFixedTime(new Date("2026-12-16T09:00:00Z"));
@@ -2968,11 +2951,10 @@ test("a viewer proposes when production resumed", async ({ page }) => {
     await expect(
         stop.getByRole("button", { name: "Still stopped" }),
     ).toHaveCount(0);
-    await stop.getByRole("button", { name: "Back in service" }).click();
+    await stop.getByRole("button", { name: "Production resumed" }).click();
     await stop
         .getByLabel("Day and time production resumed")
         .fill("2026-12-14T09:30");
-    await stop.getByLabel("Reason (optional)").fill("Repaired");
     await stop.getByRole("button", { name: "Send for approval" }).click();
     await expect.poll(() => data.writes).toHaveLength(1);
     expect(data.writes[0]).toMatchObject({

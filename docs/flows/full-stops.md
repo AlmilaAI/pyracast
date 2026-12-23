@@ -25,7 +25,8 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
 - A question is a card under Possible outages; Forecast points to one of the last seven days, an opened day of
   Comparison to one within its hours. Of older stops at most five are open at once, the largest first. The
   question records nothing. Later readings move or withdraw it until a person answers; an answered one stays
-  as asked, and hours after the record may be asked about.
+  as asked, and hours after the record may be asked about. A member answers with `Report outage`, which opens
+  the outage form filled from the card and sends it for approval.
 - The answer `The plant was running` (stored as a refusal) means that the readings are missing or wrong. It
   holds for the whole run of zeros, over dim and silent days, until production returns: nobody is asked
   about the run again, and [the forecast](../FORECAST_METHOD.md) learns from none of its zeros. Meanwhile

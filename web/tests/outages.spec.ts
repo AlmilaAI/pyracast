@@ -394,6 +394,81 @@ async function create(page: Page, impact = "Full outage") {
     ).toBeVisible();
 }
 
+for (const width of [390, 1280])
+    test(`an outage form opens in view, stands alone and gives the focus back to its button (${width} px)`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height: 844 });
+        const state = await workspace(page);
+        await create(page);
+        // A long page above the card, as on a plant with many records.
+        await page.evaluate(() => {
+            const record =
+                document.querySelector<HTMLElement>("article.provenance")!;
+            record.style.marginTop = "1600px";
+            record.style.marginBottom = "1600px";
+        });
+        const edit = page.getByRole("button", {
+            name: "Edit outage",
+            exact: true,
+        });
+        await edit.click();
+        const form = page.getByRole("region", { name: "Edit outage" });
+        const heading = form.getByRole("heading", { name: "Edit outage" });
+        await expect(heading).toBeFocused();
+        await expect(heading).toBeInViewport({ ratio: 1 });
+        await expect(
+            page.getByRole("heading", { name: "Inverter disconnected" }),
+        ).toHaveCount(0);
+        for (const name of ["Report outage", "Download Excel"])
+            await expect(
+                page.getByRole("button", { name, exact: true }),
+            ).toHaveCount(0);
+        await form.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(edit).toBeFocused();
+        await expect(edit).toBeInViewport();
+
+        const report = page.getByRole("button", {
+            name: "Report outage",
+            exact: true,
+        });
+        await report.click();
+        await page.getByRole("button", { name: "Close", exact: true }).click();
+        await expect(report).toBeFocused();
+        expect(state.incident()?.revision).toBe(1);
+    });
+
+test("a report asks for its effect first and is named by its type without a title", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const form = page.getByRole("region", { name: "Report outage" });
+    const effect = form.getByLabel("Effect", { exact: true });
+    await expect(effect).toHaveValue("");
+    await expect(form.getByLabel(/^(Start|Started on)$/)).toHaveCount(0);
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    expect(
+        await effect.evaluate(
+            (select: HTMLSelectElement) => select.validity.valueMissing,
+        ),
+    ).toBe(true);
+    expect(state.incident()).toBeNull();
+
+    await effect.selectOption("plant_stopped");
+    await form.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
+    await form.getByLabel("Type", { exact: true }).selectOption("grid");
+    await expect(form.getByLabel(/^Expected return/)).toHaveCount(0);
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.locator("article.provenance").getByRole("heading"),
+    ).toHaveText("Grid");
+    expect(state.incident()).toMatchObject({ title: "", kind: "grid" });
+});
+
 test("a full outage's lifecycle names the full outage in both figures and restores one forecast", async ({
     page,
 }) => {
