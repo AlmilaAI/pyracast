@@ -116,14 +116,19 @@ export function PlanFields({
         outage && !PLANNED_REASONS.some((reason) => reason === outage.kind)
             ? [outage.kind, ...PLANNED_REASONS]
             : PLANNED_REASONS;
+    const openingReason =
+        outage?.kind ?? (stopHours.length ? "price" : "maintenance");
     return (
         <>
+            <p className="field-hint">
+                {t("planStopsPlant")}
+                {/* A price stop takes the whole plant, so there is no partial loss to report instead. */}
+                {openingReason !== "price" && ` ${t("planPartialInstead")}`}
+            </p>
             <Select
                 label={t("plannedReason")}
                 name="kind"
-                defaultValue={
-                    outage?.kind ?? (stopHours.length ? "price" : "maintenance")
-                }
+                defaultValue={openingReason}
                 required
             >
                 {reasons.map((reason) => (
