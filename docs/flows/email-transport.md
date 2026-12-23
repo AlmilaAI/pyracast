@@ -13,7 +13,8 @@ How every mail leaves the system; the code is in `src/pyracast/mail` and `src/py
   Mail goes out [at most once](../ARCHITECTURE.md#background-work); a transient non-send retries with backoff
   until its attempt limit or deadline (`src/pyracast/background/retry_policy.py`); a refusal fails at once.
   Forecast emails and the warning before a purge are tried until their deadline, also after a refused sender
-  account; from the eighth attempt they raise the alarm for failed mail.
+  account; they raise the alarm for failed mail from the eighth attempt, or from the first fault of our own
+  while a forecast email is prepared.
 - A review or deletion notice names the decision or deletion, workspace, plant if present, original
   administrator and address. The worker locks the account, workspace, location, plant and notice before
   recording transmission. It requires the same active administrator and verified address, a current

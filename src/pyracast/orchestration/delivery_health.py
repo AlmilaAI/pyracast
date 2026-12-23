@@ -571,6 +571,12 @@ CHECKS: tuple[Check, ...] = (
                 | (~Q(last_error="") & Q(attempts__gte=MAIL.max_attempts)),
                 status=NotificationDeliveryStatus.RETRY,
             )
+            # A new attempt clears the error of the last one, which left nothing prepared.
+            | Q(
+                status=NotificationDeliveryStatus.SENDING,
+                attempts__gt=1,
+                prepared_at__isnull=True,
+            )
         ),
     ),
     Check(
