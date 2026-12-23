@@ -8,7 +8,7 @@ test("an empty production day offers no download", async ({ page }) => {
     await mockApi(page);
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(
@@ -64,7 +64,7 @@ test("a production day with values downloads its recorded rows without fabricati
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     const download = page.waitForEvent("download");
@@ -102,7 +102,7 @@ test("a day without values offers the upload and entry by hand in place of an em
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(

@@ -378,7 +378,7 @@ test("Turkish mobile navigation remains accessible without horizontal overflow",
         path: testInfo.outputPath("turkish-mobile.png"),
         fullPage: true,
     });
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await expect(
         page.getByRole("button", { name: "Tahmin", exact: true }),
     ).toBeVisible();
@@ -559,7 +559,7 @@ test("Turkish plant search and capacity formatting follow the selected language"
     );
     await page.goto("/app/");
     await page.getByRole("searchbox", { name: "Santral ara" }).fill("ışık");
-    await expect(page.getByRole("heading", { name: "IŞIK GES" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /IŞIK GES/ })).toBeVisible();
     await expect(page.getByText("1.234,5 MWp", { exact: true })).toBeVisible();
 });
 
@@ -580,7 +580,7 @@ test("coded forecast errors are explained in the selected language", async ({
         });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     const failure = page.getByRole("main").getByRole("alert");
     await expect(failure.locator("p")).toHaveText(
         "Seçilen veri bu tarih için yok. Başka bir tarih seçin.",
@@ -592,7 +592,7 @@ test("coded forecast errors are explained in the selected language", async ({
         page.getByRole("heading", { name: "Account", exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: /Plants/ }).click();
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await expect(failure.locator("p")).toHaveText(
         "The selected data is not available for this date. Choose another date.",
     );

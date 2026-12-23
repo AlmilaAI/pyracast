@@ -1,6 +1,7 @@
 import csv
 import re
 import unicodedata
+import zlib
 from collections.abc import Generator, Iterable, Iterator, Sequence
 from contextlib import closing
 from dataclasses import dataclass
@@ -21,20 +22,23 @@ MAX_CELL_CHARS = 512
 MAX_XLSX_MEMBERS = 100
 MAX_XLSX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_XLSX_COMPRESSION_RATIO = 100
+# About what Excel itself allows; each one costs the reader a kilobyte of memory.
+MAX_XLSX_CELL_STYLES = 65_536
 
+# Headings and words are compared as `plain` text.
 HEADERS = {
     "start": "start",
-    "başlang\u0131ç": "start",
-    "starts_at": "start",
+    "baslangic": "start",
+    "starts at": "start",
     "end": "end",
-    "bitiş": "end",
-    "ends_at": "end",
+    "bitis": "end",
+    "ends at": "end",
     "actual (mwh)": "MWh",
     "actual (kwh)": "kWh",
-    "gerçekleşen (mwh)": "MWh",
-    "gerçekleşen (kwh)": "kWh",
-    "energy_kwh": "kWh",
-    "energy_mwh": "MWh",
+    "gerceklesen (mwh)": "MWh",
+    "gerceklesen (kwh)": "kWh",
+    "energy kwh": "kWh",
+    "energy mwh": "MWh",
     "status": "quality",
     "durum": "quality",
     "quality": "quality",
@@ -44,27 +48,39 @@ HEADERS = {
 QUALITIES = {
     "normal": "valid",
     "valid": "valid",
+    "good": "valid",
+    "ok": "valid",
     "outage": "outage",
     "kesinti": "outage",
     "production curtailed": "curtailed",
-    "üretim k\u0131s\u0131ld\u0131": "curtailed",
-    "k\u0131s\u0131ld\u0131": "curtailed",
+    "uretim kisildi": "curtailed",
+    "kisildi": "curtailed",
     "curtailed": "curtailed",
     "invalid value": "invalid",
-    "geçersiz değer": "invalid",
+    "gecersiz deger": "invalid",
     "invalid": "invalid",
+    "bad": "invalid",
     "different statuses": "mixed",
-    "farkl\u0131 durumlar": "mixed",
+    "farkli durumlar": "mixed",
     "mixed": "mixed",
 }
 
 # The words our downloads write for a stored source.
 SOURCES = {
     "uploaded file": "meter",
-    "yüklenen dosya": "meter",
+    "yuklenen dosya": "meter",
     "typed in": "operator",
     "elle girilen": "operator",
 }
+
+_DECIMAL_COMMA = re.compile(r"[+-]?(?:\d+,\d+|\d{1,3}(?:\.\d{3})+,\d+|[1-9]\d{0,2}(?:\.\d{3}){2,})")
+_DECIMAL_POINT = re.compile(
+    r"[+-]?(?:(?:\d+\.\d*|\.\d+)(?:[Ee][+-]?\d{1,2})?"
+    r"|\d{1,3}(?:,\d{3})+\.\d+|[1-9]\d{0,2}(?:,\d{3}){2,})"
+)
+# 1,234 or 1.234: a thousand or a little over one.
+_UNCLEAR_SEPARATOR = re.compile(r"[+-]?[1-9]\d{0,2}[.,]\d{3}")
+_CELL_STYLE = re.compile(rb"<(?:\w+:)?xf[\s/>]")
 
 
 class FileRefusedError(ValueError):
@@ -97,7 +113,42 @@ class Record:
 class Table:
     columns: tuple[str, ...]
     rows: list[Record]
-    decimal_comma: bool
+    # The decimal mark our own downloads have in a file of this kind.
+    download_decimal_comma: bool
+
+    def numbers(self, index: int) -> list[Decimal | str]:
+        """The number in each cell of a column, or the reason it cannot be read."""
+        decimal_comma = self.decimal_comma(index)
+        found: list[Decimal | str] = []
+        for record in self.rows:
+            try:
+                found.append(number(record.cells[index], decimal_comma))
+            except RowRefusedError as exc:
+                found.append(str(exc))
+        return found
+
+    def decimal_comma(self, index: int) -> bool | None:
+        """What the clear cells of a column prove about its unclear ones, if they agree."""
+        cells = (record.cells[index] for record in self.rows)
+        proofs = {_shows_decimal_comma(c.strip()) for c in cells if isinstance(c, str)} - {None}
+        if not proofs and self._is_download():
+            return self.download_decimal_comma
+        return proofs.pop() if len(proofs) == 1 else None
+
+    def _is_download(self) -> bool:
+        return {"start", "end", "quality", "source"} <= {
+            HEADERS.get(plain(c)) for c in self.columns
+        }
+
+    def holds_formulas(self, index: int) -> bool:
+        written = [text for r in self.rows if (text := r.text(index).strip())]
+        return 2 * sum(text.startswith("=") for text in written) > len(written)
+
+
+def plain(text: str) -> str:
+    """Lower case without accents, underscores and line breaks."""
+    decomposed = unicodedata.normalize("NFKD", " ".join(text.casefold().replace("_", " ").split()))
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).replace("\u0131", "i")
 
 
 def formula_like(value: str) -> bool:
@@ -120,17 +171,27 @@ def unguarded(value: str) -> str:
     return value
 
 
-def number(cell: Cell, decimal_comma: bool) -> Decimal:
-    decimal_comma = decimal_comma and isinstance(cell, str)
+def _shows_decimal_comma(value: str) -> bool | None:
+    """Whether a number written as text has a decimal comma; None if it does not tell."""
+    if _UNCLEAR_SEPARATOR.fullmatch(value):
+        return None
+    if _DECIMAL_COMMA.fullmatch(value):
+        return True
+    return False if _DECIMAL_POINT.fullmatch(value) else None
+
+
+def number(cell: Cell, decimal_comma: bool | None) -> Decimal:
+    """Read one cell; `decimal_comma` settles a cell such as 1,234 that does not tell itself."""
     value = str(cell).strip()
     if value.startswith("="):
         raise RowRefusedError("formula_cell")
-    if decimal_comma and re.fullmatch(r"[+-]?[1-9]\d{0,2}(?:\.\d{3})+", value):
-        raise RowRefusedError("unreadable_value")
-    if decimal_comma and "," in value:
-        if not re.fullmatch(r"[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+),\d+", value):
+    if isinstance(cell, str):
+        unclear = _UNCLEAR_SEPARATOR.fullmatch(value)
+        comma = decimal_comma if unclear else _shows_decimal_comma(value)
+        if unclear and comma is None:
             raise RowRefusedError("unreadable_value")
-        value = value.replace(".", "").replace(",", ".")
+        if comma is not None:
+            value = value.replace("." if comma else ",", "").replace(",", ".")
     if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d{1,2})?", value):
         raise RowRefusedError("unreadable_value")
     parsed = Decimal(value)
@@ -212,6 +273,7 @@ def _workbook(data: bytes) -> Generator[Iterator[Record]]:
         if len(entries) > MAX_XLSX_MEMBERS or len(set(archive.namelist())) != len(entries):
             raise FileRefused("file_limits")
         remaining = MAX_XLSX_UNCOMPRESSED_BYTES
+        styles = 0
         for entry in entries:
             if entry.file_size > min(remaining, entry.compress_size * MAX_XLSX_COMPRESSION_RATIO):
                 raise FileRefused("file_limits")
@@ -222,19 +284,25 @@ def _workbook(data: bytes) -> Generator[Iterator[Record]]:
                     block = tail + chunk.replace(b"\x00", b"")
                     if remaining < 0 or b"<!DOCTYPE" in block or b"<!ENTITY" in block:
                         raise FileRefused("file_limits")
+                    if entry.filename == "xl/styles.xml":
+                        styles += len(_CELL_STYLE.findall(block)) - len(_CELL_STYLE.findall(tail))
+                        if styles > MAX_XLSX_CELL_STYLES:
+                            raise FileRefused("file_limits")
                     tail = block[-16:]
     # Cached formula results would make formula cells indistinguishable from measurements.
     with closing(
         load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
     ) as book:
         for sheet in book.worksheets:
+            if sheet.sheet_state != "visible":
+                continue
             # Formatting can inflate the declared range, and some writers understate it.
             sheet.reset_dimensions()
             rows = ([_workbook_value(cell) for cell in row] for row in sheet.iter_rows())
             yield _checked_rows(enumerate(rows, 1), sheet.title)
 
 
-def _combine(sheets: Iterable[Iterator[Record]], decimal_comma: bool) -> Table:
+def _combine(sheets: Iterable[Iterator[Record]], download_decimal_comma: bool) -> Table:
     columns: tuple[str, ...] = ()
     records: list[Record] = []
     for sheet in sheets:
@@ -264,7 +332,15 @@ def _combine(sheets: Iterable[Iterator[Record]], decimal_comma: bool) -> Table:
             records.append(Record(row.sheet, row.number, cells))
     if not records:
         raise FileRefused("empty_file")
-    return Table(columns, records, decimal_comma)
+    return Table(columns, records, download_decimal_comma)
+
+
+def _csv_text(data: bytes) -> str:
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        # Excel saves "CSV" in the code page of its Windows, Turkish for our plants.
+        return data.decode("cp1254")
 
 
 def read_file(data: bytes, file_format: str) -> Table:
@@ -272,12 +348,12 @@ def read_file(data: bytes, file_format: str) -> Table:
         raise FileRefused("file_limits")
     try:
         if file_format == "csv":
-            text = data.decode("utf-8-sig")
+            text = _csv_text(data)
             first = text.lstrip().partition("\n")[0]
             delimiter = ";" if first.count(";") > first.count(",") else ","
             return _combine([_checked_rows(_csv_rows(text, delimiter), "CSV")], delimiter == ";")
         with closing(_workbook(data)) as sheets:
-            return _combine(sheets, decimal_comma=True)
+            return _combine(sheets, download_decimal_comma=True)
     except FileRefused:
         raise
     except (
@@ -288,6 +364,7 @@ def read_file(data: bytes, file_format: str) -> Table:
         IndexError,
         OverflowError,
         BadZipFile,
+        zlib.error,
         OSError,
         SyntaxError,
         RuntimeError,

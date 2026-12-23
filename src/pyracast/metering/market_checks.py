@@ -53,7 +53,7 @@ from pyracast.metering.official_schedules import (
     current_schedule_mapping,
     read_official_schedule,
 )
-from pyracast.metering.plausibility import refuse_implausible_energy
+from pyracast.metering.plausibility import refuse_implausible_energy, without_negative_hours
 from pyracast.metering.scheduler import provider_plant
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.provider_readings import decode_provider_hour
@@ -398,13 +398,15 @@ def meter_read(
             if kind == EpiasSourceKind.SETTLEMENT_INJECTION
             else client.fetch_day(identity, first)
         )
+        readings = data.readings
         if configuration is not None:
+            readings = without_negative_hours(configuration, readings)
             refuse_implausible_energy(
                 configuration,
-                ((row.period_start, row.total) for row in data.readings),
+                ((row.period_start, row.total) for row in readings),
                 EpiasCall(kind),
             )
-        return {row.period_start: row.total for row in data.readings if row.total is not None}
+        return {row.period_start: row.total for row in readings if row.total is not None}
 
     return body
 

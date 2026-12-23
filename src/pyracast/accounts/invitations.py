@@ -60,8 +60,8 @@ class InvitationBudget:
 WORKSPACE_HOURLY = InvitationBudget("workspace", timedelta(hours=1), 20)
 RESEND = InvitationBudget("resend", timedelta(minutes=1), 1)
 SENDER_DAILY = InvitationBudget("sender", timedelta(days=1), 50)
-RECIPIENT_DAILY = InvitationBudget("recipient", timedelta(days=1), 3)
-RECIPIENT_WORKSPACES = InvitationBudget("recipient_workspace", timedelta(days=1), 1)
+RECIPIENT_WORKSPACE_DAILY = InvitationBudget("recipient_workspace", timedelta(days=1), 3)
+RECIPIENT_DAILY = InvitationBudget("recipient", timedelta(days=1), 6)
 
 
 @dataclass(frozen=True)
@@ -171,13 +171,14 @@ def _check_budgets(actor: User, tenant_id: int, email: str, now: datetime) -> No
             )
     invitations = WorkspaceInvitation.objects.all()
     to_address = invitations.filter(email=email)
+    from_workspace = to_address.filter(tenant_id=tenant_id)
     # An invitation whose mail failed or may not have arrived can be reissued at once; the longer
     # budgets still count it.
     budgets = (
         (WORKSPACE_HOURLY, invitations.filter(tenant_id=tenant_id)),
         (
             RESEND,
-            to_address.filter(tenant_id=tenant_id).exclude(
+            from_workspace.exclude(
                 delivery_status__in=(
                     InvitationDeliveryStatus.UNCERTAIN,
                     InvitationDeliveryStatus.FAILED,
@@ -185,8 +186,8 @@ def _check_budgets(actor: User, tenant_id: int, email: str, now: datetime) -> No
             ),
         ),
         (SENDER_DAILY, invitations.filter(created_by=actor)),
+        (RECIPIENT_WORKSPACE_DAILY, from_workspace),
         (RECIPIENT_DAILY, to_address),
-        (RECIPIENT_WORKSPACES, to_address.exclude(tenant_id=tenant_id)),
     )
     waits = {
         budget.reason: wait

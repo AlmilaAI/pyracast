@@ -105,7 +105,7 @@ for (const role of ["admin", "viewer"] as const) {
         });
         await page.goto("/app/");
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .click();
         await page
             .getByRole("button", { name: "Production", exact: true })

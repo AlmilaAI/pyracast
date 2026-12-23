@@ -246,6 +246,7 @@ def test_first_kgup_catalog_and_first_version_keep_explicit_identifier_and_inter
         ([kgup_row(ruzgar=2)], "epias_schedule_not_solar_only"),
         ([kgup_row(gunes=0.0000001, toplam=0.0000001)], "invalid_epias_energy"),
         ([kgup_row(gunes=True)], "invalid_epias_energy"),
+        ([kgup_row(gunes=-1, toplam=-1)], "invalid_epias_energy"),
         ([kgup_row(), kgup_row()], "duplicate_epias_timestamps"),
         (
             {"items": [], "page": {"number": 1, "size": 100, "total": 25}},

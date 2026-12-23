@@ -14,21 +14,19 @@ from zoneinfo import ZoneInfo
 
 import django
 import pytest
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import get_commands
 from django.db import connection
-from django.test import Client
 from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 
 from pyracast.accounts.models import OutboundMail
 from pyracast.api.permissions import ADMIN, PLANT, ROUTE_POLICIES, Access, Policy, Throttle
 from pyracast.plants import production_changes
-from pyracast.plants.models import Plant, PlantEvent, ProductionImport, ProductionObservation
+from pyracast.plants.models import PlantEvent, ProductionImport, ProductionObservation
 from pyracast.plants.production import production_history
-from tests.support.domain import NOW, System
-from tests.support.plant_operations import make_plant
+from tests.support.domain import NOW
 from tests.support.production_changes import edit, provider, write
+from tests.support.production_files import Screen
 from tests.support.provisional_measurements import DAY, acquisition
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -45,57 +43,6 @@ def history(rows: list[tuple[datetime, int]], minutes: int = 60) -> bytes:
             for start, power in rows
         )
     ).encode()
-
-
-class Screen:
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, label: str = "") -> None:
-        self.system, self.plant = make_plant(monkeypatch, label=label)
-        self.client = Client()
-        self.client.force_login(self.system.member)
-        self.root = imports_url(self.system, self.plant)
-        self.job = ""
-
-    def upload(self, data: bytes, name: str = "power.csv", status: int = 201) -> dict[str, Any]:
-        response = self.client.post(self.root, {"file": SimpleUploadedFile(name, data)})
-        assert response.status_code == status
-        body: dict[str, Any] = response.json()
-        if status == 201:
-            self.job = f"{self.root}{body['id']}/"
-        return body
-
-    def deliver(self) -> Any:
-        from pyracast.plants import production_import_runtime as runtime
-        from pyracast.plants.models import ProductionImportJob
-
-        job_id = int(self.job.split("/")[-2])
-        runtime.deliver_production_import(
-            job_id, admit_background=lambda *_: True, mark_served=lambda *_: None
-        )
-        return ProductionImportJob.objects.get(pk=job_id)
-
-    def post(self, action: str, version: int = 1, **answers: Any) -> None:
-        result = self.client.post(
-            self.job + action + "/",
-            {"review_version": version, **answers},
-            content_type="application/json",
-        )
-        assert result.status_code == 200, result.content
-
-    def finish(self, version: int = 1) -> Any:
-        self.post("confirm", version)
-        job = self.deliver()
-        while job.status == "queued":
-            job = self.deliver()
-        assert job.status == "succeeded"
-        assert job.file_bytes is None
-        return job
-
-
-def imports_url(system: System, plant: Plant) -> str:
-    return (
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
-        f"/plants/{plant.pk}/production/imports/"
-    )
 
 
 def year_file(size: int, excel: bool) -> bytes:
