@@ -922,6 +922,7 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
     timezone = serializers.CharField()
     start_date = serializers.DateField()
     end_date = serializers.DateField()
+    first_forecast_date = serializers.DateField(allow_null=True)
     evaluated_at = serializers.DateTimeField()
     forecast_times = serializers.ListField(child=serializers.RegexField(FORECAST_TIME_PATTERN))
     forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)

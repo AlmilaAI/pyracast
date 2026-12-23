@@ -12148,6 +12148,11 @@
                         "type": "string",
                         "format": "date"
                     },
+                    "first_forecast_date": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
                     "evaluated_at": {
                         "type": "string",
                         "format": "date-time"
@@ -12238,6 +12243,7 @@
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "first_forecast_date",
                     "forecast_error_average_mwh",
                     "forecast_error_share",
                     "forecast_error_total_mwh",

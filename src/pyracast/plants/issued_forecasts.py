@@ -13,6 +13,7 @@ from django.db.models import (
     Exists,
     F,
     JSONField,
+    Min,
     OuterRef,
     Q,
     QuerySet,
@@ -467,7 +468,7 @@ def issue_options(
     else:
         candidates = _eligible_issues(plant_id, known_by).filter(
             (Q(target_date__gte=today) & issue_at_current_location())
-            | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
+            | _issued_before_past_daylight(today),
             version__in=METHOD_SERIES,
         )
         if include_retrospective:
@@ -783,6 +784,19 @@ def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIs
             "facts__altitude_m",
         )
     )
+
+
+def _issued_before_past_daylight(today: date) -> Q:
+    return Q(target_date__lt=today, issued_at__lt=F("cutoff_at"))
+
+
+def first_forecast_day(plant_id: int, today: date, *, known_by: datetime) -> date | None:
+    live = _eligible_issues(plant_id, known_by).filter(
+        _issued_before_past_daylight(today), version__in=METHOD_SERIES
+    )
+    estimates = _retrospective_issues(plant_id, date.min, today, today, known_by=known_by)
+    first: date | None = (live | estimates).aggregate(first=Min("target_date"))["first"]
+    return first
 
 
 def _retrospective_issues(

@@ -117,6 +117,7 @@ def _synthetic_result(
         timezone=timezone_name,
         start_date=day,
         end_date=day,
+        first_forecast_date=day,
         evaluated_at=NOW,
         forecast_times=(),
         forecast_time=None,
