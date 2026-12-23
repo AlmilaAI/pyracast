@@ -52,6 +52,7 @@ from pyracast.notifications.preparation import (
     FigureChangedError,
     ProductionDays,
     defer_for_morning_forecast,
+    delivery_record,
     discard_freeze,
     freeze_outdated,
     precompute_production,
@@ -484,8 +485,9 @@ def _claim_assessed(
 def _prepare(
     claim: ReminderClaim, clock: Clock
 ) -> tuple[EmailMultiAlternatives, ProductionDays] | None:
+    production = ProductionDays({}, delivery_record(claim.delivery, clock.now()))
     for attempt in range(2):
-        production = precompute_production(claim.delivery, clock.now())
+        production = precompute_production(claim.delivery, clock.now(), production)
         with transaction.atomic():
             delivery = _locked_delivery(claim.delivery.pk)
             if delivery is None or not owns(
@@ -561,7 +563,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
                 .get(pk=delivery_id)
             )
             assessment = assess_delivery(frozen, clock.now()) if frozen.is_update else None
-            production = precompute_production(frozen, clock.now(), prepared=prepared_production)
+            production = precompute_production(frozen, clock.now(), prepared_production)
             with transaction.atomic():
                 at_work.take()
                 transmitting = _mark_transmit(

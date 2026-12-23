@@ -2,6 +2,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from threading import Barrier
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -220,6 +221,35 @@ def test_rounded_hours_leave_the_quarters_they_sum(monkeypatch: pytest.MonkeyPat
     review = save(screen, hourly(values, round))
     assert (review["unchanged"], review["writable"]) == (3, 0)
     assert len(shown(screen)) == 12
+
+
+@pytest.mark.parametrize("decimals", [3, 4, 10])
+def test_finely_written_hours_leave_the_quarters_they_sum(
+    monkeypatch: pytest.MonkeyPatch, decimals: int
+) -> None:
+    screen = Screen(monkeypatch)
+    midnight = NOON.replace(hour=0)
+    step = timedelta(minutes=15)
+    # Each quarter is saved to the watt-hour, 0.4 Wh below what the logger measured.
+    daylight = range(8 * 4, 17 * 4)
+    measured = [Decimal("5000.1234") + 10 * i if i in daylight else Decimal(0) for i in range(96)]
+    save(
+        screen, energy_file([(midnight + i * step, v) for i, v in enumerate(measured)], "kWh", step)
+    )
+    saved = shown(screen)
+    hours = [sum(measured[i : i + 4], Decimal(0)) for i in range(0, 96, 4)]
+
+    def send() -> tuple[int, int]:
+        rows = [(midnight + i * HOUR, f"{v:.{decimals}f}") for i, v in enumerate(hours)]
+        review = save(screen, energy_file(rows, "kWh"))
+        return review["unchanged"], review["writable"]
+
+    assert send() == (24, 0)
+    assert shown(screen) == saved
+    hours[12] += 1
+    assert send() == (23, 1)
+    assert shown(screen)[NOON] == pytest.approx(float(hours[12]) / 1000, abs=1e-6)
+    assert len(shown(screen)) == 93
 
 
 def test_an_hour_beyond_its_rounding_replaces_the_quarters(

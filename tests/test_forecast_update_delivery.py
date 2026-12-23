@@ -243,8 +243,8 @@ def test_second_change_during_production_read_releases_the_lease_without_sending
     (pk,) = enqueue_due(SLOT)
     remaining = iter((30, 20))
 
-    def changing(delivery: Delivery, now: datetime) -> ProductionDays:
-        result = precompute_production(delivery, now)
+    def changing(delivery: Delivery, now: datetime, known: ProductionDays) -> ProductionDays:
+        result = precompute_production(delivery, now, known)
         power = next(remaining)
         issue(facts, TOMORROW, SLOT - power * MINUTE, power)
         return result

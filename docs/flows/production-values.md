@@ -64,8 +64,8 @@
 - One `ProductionImport` links revisions. A repeated file joins the open import; a finished one is
   read again and writes only differences.
 - Equal values keep their source and, without a status column, marks typed by hand. Finer saved
-  values equal an hour within half of the file's last written digit. Length changes must fully cover
-  displaced entries and provider readings.
+  values equal an hour within half of the file's last written digit plus 0.5 Wh for each value.
+  Length changes must fully cover displaced entries and provider readings.
 - Each day keeps its own step of 15, 30 or 60 minutes (`production_import_slots.py`). Steps mix within
   a day only where rows name their end; otherwise the file is refused, naming the day. Incomplete
   hours add nothing to totals; forecasts use complete valid UTC hours (`complete_utc_hours_v3`).

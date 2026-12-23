@@ -1,20 +1,26 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, time, timedelta
 from html import unescape
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from django.core import mail
 from django.core.mail import EmailMessage, EmailMultiAlternatives
+from django.db import connection
 from django.test import Client
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.acting import ActingRole
+from pyracast.accounts.authorization import ActedBy, Member
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import NotSentError
-from pyracast.method_forecasts import issue_basis
-from pyracast.method_forecasts.production_record import uploaded_record
+from pyracast.method_forecasts import issue_basis, production_record
 from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.preparation import ProductionDays, compose
+from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
@@ -28,7 +34,8 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, links
 from tests.support.production_changes import provider
-from tests.support.updated_forecast_mail import Morning
+from tests.support.provisional_measurements import acquisition
+from tests.support.updated_forecast_mail import DUE, Morning
 from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -40,6 +47,34 @@ ADVICE = {
     "tr": "Son üretim kayd\u0131 27 Ekim. Yeni dosyay\u0131 yüklerseniz tahmin yeniden güçlenir.",
 }
 UPLOAD = {"en": "Upload production file", "tr": "Üretim dosyas\u0131 yükle"}
+
+
+READINGS = 'FROM "plants_productionobservation"'
+CONNECTION = 'FROM "metering_epiasconnection"'
+UNREADABLE = [
+    pytest.param(READINGS, "SELECT 1 / 0", id="readings-refused"),
+    pytest.param(CONNECTION, "SELECT 1 / 0", id="meter-connection-refused"),
+    pytest.param(READINGS, "SELECT pg_sleep(5)", id="time-limit"),
+]
+SESSION_LOST = pytest.param(
+    READINGS, "SELECT pg_terminate_backend(pg_backend_pid())", id="database-session-lost"
+)
+
+
+@contextmanager
+def _answering(table: str, answer: str) -> Iterator[None]:
+    """The database itself runs `answer` for every statement that reads `table`."""
+
+    def run(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        return (
+            execute(answer, None, many, context)
+            if table in sql
+            else execute(sql, params, many, context)
+        )
+
+    limit = patch.object(production_record, "READ_LIMIT", timedelta(milliseconds=200))
+    with limit, connection.execute_wrapper(run):
+        yield
 
 
 def _plant(morning: Morning) -> Plant:
@@ -70,8 +105,7 @@ def _upload(
 
 
 def old_production_day(plant: Plant, now: datetime) -> date | None:
-    record = uploaded_record(plant, now)
-    return record.old_day if record else None
+    return production_record.production_record(plant, now).old_day
 
 
 def _on(day: date) -> datetime:
@@ -132,6 +166,43 @@ def test_a_plant_with_an_automatic_meter_is_never_asked(morning: Morning) -> Non
     assert old_production_day(_plant(morning), SLOT) == TODAY - 30 * DAY
 
 
+@pytest.mark.parametrize(
+    ("cause", "metered_age", "old_age"),
+    [
+        (DisconnectCause.BIN, 13, None),
+        (DisconnectCause.BIN, 14, 14),
+        (DisconnectCause.CODE_REMOVED, 13, 30),
+    ],
+)
+def test_the_newest_reading_the_forecast_learns_from_dates_the_record_of_an_ended_meter(
+    morning: Morning, cause: DisconnectCause, metered_age: int, old_age: int | None
+) -> None:
+    _upload(morning, TODAY - 30 * DAY)
+    plant = _plant(morning)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    connection = provider(morning.system, plant)
+    acquisition((configuration, connection), day=TODAY - metered_age * DAY)
+    not_over_yet: list[str | None] = [None] * 12 + ["26"] * 12
+    acquisition(
+        (configuration, connection),
+        day=TODAY,
+        values=not_over_yet,
+        collected_at=SLOT,
+        available_at=SLOT,
+    )
+    connection.disable(
+        by=ActedBy(None, ActingRole.PLATFORM),
+        cause=cause,
+        require_reconnect=cause == DisconnectCause.BIN,
+    )
+
+    record = production_record.production_record(_plant(morning), SLOT)
+
+    assert record.source is production_record.RecordSource.UPLOAD
+    assert record.old_day == (TODAY - old_age * DAY if old_age else None)
+
+
 @pytest.mark.parametrize("earlier_run", [0, 1])
 def test_a_reading_marked_invalid_under_a_later_plant_code_hides_the_earlier_one(
     morning: Morning, earlier_run: int
@@ -190,7 +261,7 @@ def test_an_unreadable_outage_of_today_costs_the_page_only_the_line(
 
     assert forecast["result"] is not None
     assert forecast["old_production_day"] is None
-    assert "step=old_production" in caplog.text
+    assert caplog.text.count("old_production_read_failed") == 1
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -299,3 +370,64 @@ def test_a_meter_connected_before_a_retry_brings_the_warning_into_the_mail(
     row.refresh_from_db()
     assert row.method_issue_id == issue.pk
     assert WARNING["en"] in str(mail.outbox[-1].body)
+
+
+@pytest.mark.parametrize(("table", "answer"), [*UNREADABLE, SESSION_LOST])
+@pytest.mark.parametrize("update", [False, True])
+def test_an_unreadable_record_costs_the_mail_only_the_line(
+    morning: Morning, caplog: pytest.LogCaptureFixture, table: str, answer: str, update: bool
+) -> None:
+    newest = TODAY - 14 * DAY
+    morning.patch.setattr(issue_basis, "latest_usable_production_day", lambda *_, **__: newest)
+    _upload(morning, newest)
+    if update:
+        row, at = morning.change(), DUE
+    else:
+        morning.publish(SLOT - HOUR)
+        row, at = morning.regular(), SLOT
+    caplog.clear()
+
+    with _answering(table, answer):
+        assert process_notification(row.pk, at)
+
+    row.refresh_from_db()
+    assert (row.status, row.attempts, row.is_update) == ("sent", 1, update)
+    assert row.prepared_message is not None
+    assert row.method_issue_id is not None
+    latest = {(row.method_issue_id, row.method_issue_version_id): newest.isoformat()}
+    without_line = compose(row, at, production=ProductionDays(latest)).context
+    sent = row.prepared_message["report_context"]
+    assert "old_production_day" not in sent
+    assert {**sent, **without_line} == sent
+    body = str(mail.outbox[-1].body)
+    assert "Latest usable production: 27" in body
+    assert ADVICE["en"] not in body
+    assert caplog.text.count("old_production_read_failed") == 1
+
+
+@pytest.mark.parametrize(("table", "answer"), UNREADABLE)
+def test_a_failed_read_is_not_taken_for_a_meter(morning: Morning, table: str, answer: str) -> None:
+    _upload(morning, TODAY - 5 * DAY)
+    with _answering(table, answer):
+        record = production_record.production_record(_plant(morning), SLOT)
+    assert record is production_record.UNREAD
+
+
+@pytest.mark.parametrize(("table", "answer"), UNREADABLE)
+def test_an_unreadable_record_costs_the_page_only_the_line(
+    morning: Morning, caplog: pytest.LogCaptureFixture, table: str, answer: str
+) -> None:
+    morning.publish(SLOT - HOUR)
+    _upload(morning, TODAY - 14 * DAY)
+    morning.at(SLOT)
+    expected = _forecast(morning, TOMORROW)
+    assert expected.pop("old_production_day")
+    assert expected.pop("production_by_upload")
+
+    with _answering(table, answer):
+        forecast = _forecast(morning, TOMORROW)
+
+    assert forecast.pop("old_production_day") is None
+    assert forecast.pop("production_by_upload") is False
+    assert forecast == expected
+    assert caplog.text.count("old_production_read_failed") == 1

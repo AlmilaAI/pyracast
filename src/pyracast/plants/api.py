@@ -37,7 +37,7 @@ from pyracast.method_forecasts.capacity_save import (
 )
 from pyracast.method_forecasts.forecast_update_scope import due_call_keys
 from pyracast.method_forecasts.issue_basis import forecast_basis_with_latest_production
-from pyracast.method_forecasts.production_record import uploaded_record_payload
+from pyracast.method_forecasts.production_record import production_record_payload
 from pyracast.method_forecasts.readiness import (
     forecast_wait_reasons,
     plants_forecast_reasons,
@@ -334,7 +334,7 @@ class PlantForecastView(ScopedView[Plant]):
             *scope,
             assumed_state=assumed_state_payload,
             forecast_basis=forecast_basis_with_latest_production(),
-            uploaded_record=uploaded_record_payload,
+            production_record=production_record_payload,
             readiness=forecast_wait_reasons,
             prepare=with_readiness,
             pending_calls=due_call_keys,

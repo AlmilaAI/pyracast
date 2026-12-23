@@ -18,7 +18,12 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.json_transforms import KT
 from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
 from pyracast.method_forecasts.issued_days import forward_identity, pinned_days
-from pyracast.method_forecasts.production_record import UploadedRecord, uploaded_record
+from pyracast.method_forecasts.production_record import (
+    UNREAD,
+    ProductionRecord,
+    RecordSource,
+    production_record,
+)
 from pyracast.notifications.forecast_updates import (
     safe_forecast_update_statuses,
     safe_forecast_update_waiting,
@@ -49,7 +54,6 @@ from pyracast.notifications.rendering import (
     render_forecast_bodies,
 )
 from pyracast.notifications.report_data import (
-    OLD_PRODUCTION_FAILED,
     OPEN_LOSS_PROMPT_FAILED,
     PREVIOUS_TOTAL_FAILED,
     isolate_optional_part,
@@ -385,7 +389,18 @@ def delivery_matches_live(
     )
 
 
-type ProductionDays = Mapping[tuple[int, int | None], str | None]
+type IssueKey = tuple[int, int | None]
+
+
+@dataclass(frozen=True, slots=True)
+class ProductionDays:
+    """Read before the delivery's locks."""
+
+    latest_usable: Mapping[IssueKey, str | None]
+    record: ProductionRecord = UNREAD
+
+
+NOTHING_READ = ProductionDays({})
 
 
 class FigureChangedError(Exception):
@@ -393,9 +408,9 @@ class FigureChangedError(Exception):
 
 
 def precompute_production(
-    delivery: NotificationDelivery, now: datetime, *, prepared: ProductionDays | None = None
+    delivery: NotificationDelivery, now: datetime, known: ProductionDays = NOTHING_READ
 ) -> ProductionDays:
-    """`prepared` holds the days this attempt read already; the same forecast is not read again."""
+    """Adds the latest usable day to what this attempt knows already; nothing is read twice."""
     _, day = slot_days(delivery)
     plant_id = (
         Plant.objects.filter(region_id=delivery.schedule.region_id)
@@ -403,13 +418,13 @@ def precompute_production(
         .first()
     )
     if plant_id is None:
-        return {}
+        return known
     selected = forward_identity(plant_id, day, now)
     if selected is None:
-        return {}
+        return known
     key = selected.key
-    if prepared is not None and key in prepared:
-        return prepared
+    if key in known.latest_usable:
+        return known
     pinned = pinned_days(plant_id, [key])[key]
     try:
         latest = safe_latest_usable_production_day(pinned.issue, pinned.version)
@@ -423,7 +438,7 @@ def precompute_production(
         )
         close_old_connections()
         latest = None
-    return {key: latest.isoformat() if latest else None}
+    return replace(known, latest_usable={key: latest.isoformat() if latest else None})
 
 
 def _latest_production_day(
@@ -433,17 +448,18 @@ def _latest_production_day(
         latest = safe_latest_usable_production_day(issue, version)
         return latest.isoformat() if latest else None
     key = (issue.pk, version.pk if version else None)
-    if key not in production:
+    if key not in production.latest_usable:
         raise FigureChangedError
-    return production[key]
+    return production.latest_usable[key]
 
 
-def _uploaded_record(
-    delivery: NotificationDelivery, plant: Plant, now: datetime
-) -> UploadedRecord | None:
-    return isolate_optional_part(
-        delivery.pk, lambda: uploaded_record(plant, now), None, event=OLD_PRODUCTION_FAILED
+def delivery_record(delivery: NotificationDelivery, now: datetime) -> ProductionRecord:
+    plant = (
+        Plant.objects.select_related("region", "current_configuration")
+        .filter(region_id=delivery.schedule.region_id)
+        .first()
     )
+    return production_record(plant, now) if plant is not None else UNREAD
 
 
 def compose(
@@ -476,10 +492,10 @@ def compose(
         update_statuses=update_statuses,
     )
     latest_day = _latest_production_day(issue, issue_version, production) if issue else None
-    record = _uploaded_record(delivery, plant, now) if plant is not None else None
-    if record is None and latest_day:
+    record = production.record if production else delivery_record(delivery, now)
+    if record.source is not RecordSource.UPLOAD and latest_day:
         context["latest_usable_production_day"] = latest_day
-    if record is not None and record.old_day:
+    if record.old_day:
         context["old_production_day"] = record.old_day.isoformat()
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
