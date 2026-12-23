@@ -459,7 +459,6 @@ for (const language of ["en", "tr"] as const) {
                 measurement_basis: "net_export",
                 interval_minutes: 15,
                 file_unit: "kW",
-                sensors_only: false,
                 display_units: unlicensed800KwUnits,
                 progress: {},
                 review: {
@@ -505,7 +504,6 @@ for (const language of ["en", "tr"] as const) {
                     : {
                           ...found,
                           status: "writing",
-                          sensors_only: true,
                           progress: { days_done: 0, days_total: 0, written: 0 },
                       };
                 return route.fulfill({ json: active });
@@ -551,7 +549,6 @@ for (const language of ["en", "tr"] as const) {
             latest = {
                 ...found,
                 status: "succeeded",
-                sensors_only: true,
                 progress: { written: 0, sensor_readings: 1440 },
             };
             active = null;
@@ -562,7 +559,7 @@ for (const language of ["en", "tr"] as const) {
             );
         });
 
-        test("a saved file read again for its light says production stays", async ({
+        test("light readings found without panel temperature are named alone", async ({
             page,
         }) => {
             const active = {
@@ -574,7 +571,6 @@ for (const language of ["en", "tr"] as const) {
                 measurement_basis: "net_export",
                 interval_minutes: 15,
                 file_unit: "kW",
-                sensors_only: true,
                 display_units: unlicensed800KwUnits,
                 progress: {},
                 review: {
@@ -604,19 +600,6 @@ for (const language of ["en", "tr"] as const) {
                     ? "Işık ölçümü de bulundu: 1 Mart 2026 – 30 Kasım 2026, dolu değerler: %97."
                     : "Light readings were found too: 1 March 2026 to 30 November 2026, 97% of values present.",
             );
-            await expect(review).toContainText(
-                tr
-                    ? "Bu dosyadaki üretim zaten kayıtlı, değişmeyecek."
-                    : "The production in this file is already saved and will not change.",
-            );
-            await expect(review.locator(".import-counts > div")).toHaveCount(0);
-            await expect(
-                review.getByRole("button", {
-                    name: tr
-                        ? "Yalnız bu ölçümleri ekle, üretim aynı kalsın"
-                        : "Add only these readings, keep production",
-                }),
-            ).toHaveCount(0);
         });
 
         for (const days of [0, 7]) {
@@ -854,7 +837,6 @@ test("uploading from the footer on a populated 390 px day scrolls the review hea
         file_unit: "MWh",
         display_units: licensed100MwUnits,
         has_refused_rows: false,
-        duplicate_of_existing: false,
         progress: {},
         review: {
             questions: [],
@@ -946,7 +928,6 @@ test("upload validation, conflict reporting and terminal import statuses render 
         file_unit: "MWh",
         display_units: licensed100MwUnits,
         has_refused_rows: false,
-        duplicate_of_existing: false,
         finished_at: "2026-11-10T09:00:00Z",
         progress: { written: 0, unchanged: 0, refused: 0, gap_intervals: 0 },
         review: { column_options: [], questions: [], warnings: [] },
@@ -1023,7 +1004,7 @@ test("upload validation, conflict reporting and terminal import statuses render 
                 ...baseJob,
                 id: 36,
                 status: "succeeded",
-                duplicate_of_existing: true,
+                progress: { written: 0, unchanged: 24, refused: 0 },
             },
         },
         {
@@ -1072,18 +1053,6 @@ test("upload validation, conflict reporting and terminal import statuses render 
                 id: 41,
                 status: "cancelled",
                 progress: { written: 0 },
-            },
-        },
-        {
-            status: 201,
-            job: {
-                ...baseJob,
-                id: 42,
-                status: "refused",
-                review: {
-                    ...baseJob.review,
-                    refusal_code: "no_sensor_readings",
-                },
             },
         },
         {
@@ -1163,13 +1132,12 @@ test("upload validation, conflict reporting and terminal import statuses render 
         "This file could not be uploaded.",
         "No valid values could be uploaded from this file.",
         "Check the dates and column headings, then upload the file again.",
-        "This file was already uploaded on 10 Nov 2026.",
+        "Every value in this file was already saved. Nothing changed.",
         "Production values changed. Upload the file again.",
         "Upload stopped after 12 values.",
         "The upload could not be updated. Try again.",
         "Upload expired after 5 values.",
         "Upload cancelled.",
-        "the file has no light or panel temperature readings.",
         "These days do not keep one interval of 15, 30 or 60 minutes: 1 May 2026, 2 May 2026, 3 May 2026 and 1 more day. Put the whole day on one interval",
         "No date and time could be read in this file.",
     ];

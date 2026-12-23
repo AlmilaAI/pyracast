@@ -164,8 +164,8 @@ def failure_rows(
             day,
             now,
             status,
-            {"provider_outcomes": errors} if prepared is None else _inputs(prepared, day),
-            {} if prepared is None else _diagnostics(site, prepared, day),
+            {"provider_outcomes": errors} if prepared is None else recorded_inputs(prepared, day),
+            {} if prepared is None else recorded_diagnostics(site, prepared, day),
             label,
             origin=origin,
         )
@@ -217,11 +217,11 @@ def _inputs_of(inputs: MethodInput, days: tuple[date, ...]) -> MethodInput:
     )
 
 
-def _inputs(prepared: Prepared, day: date) -> dict[str, object]:
+def recorded_inputs(prepared: Prepared, day: date) -> dict[str, object]:
     return {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
 
 
-def _diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> dict[str, object]:
+def recorded_diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> dict[str, object]:
     elevations = prepared.elevations[day.isoformat()]
     return {
         "dropped_meter_intervals": prepared.dropped_meter,
@@ -305,8 +305,8 @@ class _Issuance:
                     day.day,
                     issued_at,
                     day.status,
-                    _inputs(prepared, day.day),
-                    _diagnostics(site, prepared, day.day) | day_diagnostics(day),
+                    recorded_inputs(prepared, day.day),
+                    recorded_diagnostics(site, prepared, day.day) | day_diagnostics(day),
                     self.label,
                     origin=self.origin,
                     **values,

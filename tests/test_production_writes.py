@@ -667,7 +667,7 @@ def test_file_imports_are_immutable_and_scoped_to_the_meter_basis(
     assert batch_one.measurement_basis == MeasurementBasis.NET_EXPORT
     assert first.production_import_id == batch_one.pk
     assert ProductionObservation.objects.filter(production_import=batch_one).count() == 2
-    assert import_file(system, plant, rows) == first
+    assert import_file(system, plant, rows).production_import is None
     assert ProductionImport.objects.filter(plant=plant).count() == 1
     from pyracast.plants.production_changes import (
         ProductionImportMetadata,
@@ -808,7 +808,7 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
     assert _imported_days(plant) == 1
 
     # Unbounded select_manual_observations returns active run and non-overridden run-0 fallback.
-    unbounded = select_manual_observations(plant.pk, c_run1.measurement_basis, 1, NOW)
+    unbounded = select_manual_observations(plant.pk, c_run1.measurement_basis, NOW)
     assert [(row.starts_at, row.energy_mwh) for row in unbounded] == [
         (start1, Decimal(9)),
         (start2, Decimal("2.5")),
@@ -937,4 +937,4 @@ def test_import_equality_rejects_overflowing_tiled_sum() -> None:
         Measurement(start, mid, 600_000_000.0, "valid", "manual", 1, end),
         Measurement(mid, end, 600_000_000.0, "valid", "manual", 2, end),
     ]
-    assert _equal(reading, too_large) is False
+    assert _equal(reading, too_large, Decimal(0)) is False

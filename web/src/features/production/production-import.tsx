@@ -174,10 +174,6 @@ function ImportStatus({
     const progress = job.progress as Progress;
     const review = job.review as Review;
     const { written, unchanged, refused, gap_intervals: gaps } = progress;
-    if (job.duplicate_of_existing && job.finished_at)
-        return t("duplicate", {
-            date: format.date(job.finished_at, job.timezone),
-        });
     switch (status) {
         case "uploaded":
         case "analysing":
@@ -194,6 +190,8 @@ function ImportStatus({
                 total: progress.days_total,
             });
         case "succeeded":
+            if (!written && !refused && !progress.sensor_readings)
+                return t("duplicate");
             return [
                 written && t("success.written", { written }),
                 unchanged && t("success.unchanged", { unchanged }),
@@ -215,7 +213,6 @@ function ImportStatus({
             switch (code) {
                 case "no_times":
                 case "formula_column":
-                case "no_sensor_readings":
                 case "no_valid_rows":
                 case "no_unit_fits":
                 case "zero_power_ceiling":
@@ -369,7 +366,6 @@ function ReviewImport({
                 )}
             </dl>
             <FoundSensors sensors={sensors} />
-            {job.sensors_only && <div>{t("sensors.saved")}</div>}
             {!!review.samples?.length && <h4>{t("samples")}</h4>}
             {review.samples?.map((sample) => (
                 <div key={sample.start} className="import-sample">
@@ -393,7 +389,7 @@ function ReviewImport({
                 ) : null,
             )}
             <dl className="import-counts">
-                {(job.sensors_only ? [] : counts).map((key) => {
+                {counts.map((key) => {
                     const value =
                         key === "displaced_saved"
                             ? displacedSaved
@@ -548,20 +544,16 @@ function ReviewImport({
                                 : t("actions.confirm")}
                         </button>
                     )}
-                    {write &&
-                        !asking &&
-                        !job.sensors_only &&
-                        sensors.length > 0 &&
-                        changesSaved && (
-                            <button
-                                type="button"
-                                className="button secondary"
-                                disabled={disabled}
-                                onClick={addSensorsOnly}
-                            >
-                                {t("actions.sensors_only")}
-                            </button>
-                        )}
+                    {write && !asking && sensors.length > 0 && changesSaved && (
+                        <button
+                            type="button"
+                            className="button secondary"
+                            disabled={disabled}
+                            onClick={addSensorsOnly}
+                        >
+                            {t("actions.sensors_only")}
+                        </button>
+                    )}
                     {children}
                 </div>
             </form>

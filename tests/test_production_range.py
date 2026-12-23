@@ -1047,7 +1047,7 @@ def test_settlement_keeps_the_complete_part_of_the_first_market_day(
     PlantConfiguration.objects.filter(pk=config.pk).update(timezone="UTC")
     config.refresh_from_db()
     start, end = local_day_bounds(day, "Europe/Istanbul")
-    window = MeterEvidenceWindow(config.pk, "net_export", config.code_run, day, day, start, end)
+    window = MeterEvidenceWindow(config.pk, "net_export", day, day, start, end)
     month = month_data(SETTLEMENT, JUNE, JUNE_END)
     first = (day.day - 1) * 24
     for i, (readings, expected_len) in enumerate(

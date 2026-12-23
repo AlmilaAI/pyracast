@@ -11,7 +11,7 @@ from operator import or_
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, QuerySet, Subquery, Value
+from django.db.models import F, Func, JSONField, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 
 from pyracast.db import JsonPathExists
@@ -60,10 +60,11 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.observations import (
     boundary_overlap_filter,
+    earlier_entries,
+    effective_entries,
     manual_observation_scope,
     observation_heads,
     resolve_window_manual_observations,
-    run_values,
     select_manual_observations,
 )
 from pyracast.provider_readings import decode_provider_hour
@@ -109,33 +110,6 @@ class ProductionMeasurements:
     eligible_manual: tuple[ProductionObservation, ...] = ()
     outages: MeterOutages = NO_OUTAGES
     other_basis_heads: tuple[ProductionObservation, ...] = ()
-
-
-def unbound_observation_floors(
-    plant_ids: Collection[int], cutoff: datetime, *, evidence_id_cutoff: int | None = None
-) -> dict[int, datetime]:
-    replacements = EpiasMeterEvidence.objects.filter(
-        connection__plant_id__in=plant_ids,
-        entry_kind="opening",
-        connection_revision__code_run_start=F("connection_revision__revision"),
-        effective_at__lte=cutoff,
-        known_at__lte=cutoff,
-    ).exclude(local_replacement_reason="")
-    if evidence_id_cutoff is not None:
-        replacements = replacements.filter(pk__lte=evidence_id_cutoff)
-    return dict(
-        replacements.order_by("connection__plant_id", "-effective_at", "-known_at", "-pk")
-        .distinct("connection__plant_id")
-        .values_list("connection__plant_id", "effective_at")
-    )
-
-
-def unbound_observation_floor(
-    plant_id: int, cutoff: datetime, *, evidence_id_cutoff: int | None = None
-) -> datetime | None:
-    return unbound_observation_floors(
-        (plant_id,), cutoff, evidence_id_cutoff=evidence_id_cutoff
-    ).get(plant_id)
 
 
 # A JSON key lookup compares JSON values, so a column on the right-hand side is converted too.
@@ -232,6 +206,18 @@ def _current_meter_snapshots(
     )
 
 
+def meter_days(
+    configurations: Sequence[PlantConfiguration], since: date, cutoff: datetime
+) -> set[tuple[str, date]]:
+    """The market days, by kind of reading, that these configurations hold of the current meter."""
+    return set(
+        _current_meter_snapshots(configurations, cutoff, MEASUREMENT_POLICY)
+        .filter(target_date__gte=since)
+        .values_list("source_kind", "target_date")
+        .distinct()
+    )
+
+
 def _code_run_starts(plant_id: int, runs: Collection[int]) -> dict[int, datetime]:
     positive = {run for run in runs if run > 0}
     if not positive:
@@ -304,7 +290,9 @@ def _legacy_select_manual(
                     ends_at__lte=cutoff,
                 )
             )
-    return [row for row in run_values(eligible, run) if row.starts_at < end and row.ends_at > start]
+    return [
+        row for row in effective_entries(eligible) if row.starts_at < end and row.ends_at > start
+    ]
 
 
 def latest_measurement_day(
@@ -317,34 +305,19 @@ def latest_measurement_day(
 ) -> date | None:
     _source_kinds(policy)
     zone = ZoneInfo(configuration.timezone)
-    run = _code_run_at(configuration, cutoff)
     heads = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
     if uses_scoped_manual_policy(policy):
-        scope = manual_observation_scope(
-            configuration.plant_id,
-            configuration.measurement_basis,
-            run,
-            unbound_floor=unbound_observation_floor(configuration.plant_id, cutoff),
-        )
-        active_run_scope = Q(
-            plant_id=configuration.plant_id,
-            measurement_basis=configuration.measurement_basis,
-        )
+        scope = manual_observation_scope(configuration.plant_id, configuration.measurement_basis)
     else:
+        run = _code_run_at(configuration, cutoff)
         scope = _legacy_manual_scope((configuration,), run, configuration.measurement_basis)
-        active_run_scope = Q(configuration=configuration)
-    manual_heads = heads.filter(scope, ends_at__lte=completed_before, is_reverted=False)
-    if run > 0:
-        run_heads = heads.filter(
-            active_run_scope,
-            code_run=run,
-            is_reverted=False,
-            ends_at__lte=cutoff,
-            starts_at__lt=OuterRef("ends_at"),
-            ends_at__gt=OuterRef("starts_at"),
-        )
-        manual_heads = manual_heads.exclude(Q(code_run=0) & Exists(run_heads))
-    last_manual = manual_heads.order_by("-ends_at").values_list("ends_at", flat=True).first()
+    # An entry of a later run covers the whole interval it replaces, so the last end stays.
+    last_manual = (
+        heads.filter(scope, ends_at__lte=completed_before, is_reverted=False)
+        .order_by("-ends_at")
+        .values_list("ends_at", flat=True)
+        .first()
+    )
     manual_day = (
         (last_manual - timedelta(microseconds=1)).astimezone(zone).date()
         if last_manual is not None
@@ -400,29 +373,16 @@ CADENCE_PROVIDER_DAY_LOOKBACK = 7
 def latest_stored_interval_minutes(configuration: PlantConfiguration | None, now: datetime) -> int:
     if configuration is None:
         return 60
-    run = configuration.code_run
-    floor = unbound_observation_floor(configuration.plant_id, now) if run else None
-    heads = observation_heads(cutoff=now)
-    scope = manual_observation_scope(
-        configuration.plant_id,
-        configuration.measurement_basis,
-        run,
-        unbound_floor=floor,
-    )
-    manual_heads = heads.filter(scope, ends_at__lte=now, is_reverted=False)
-    if run > 0:
-        run_heads = heads.filter(
-            plant_id=configuration.plant_id,
-            measurement_basis=configuration.measurement_basis,
-            code_run=run,
-            is_reverted=False,
-            ends_at__lte=now,
-            starts_at__lt=OuterRef("ends_at"),
-            ends_at__gt=OuterRef("starts_at"),
-        )
-        manual_heads = manual_heads.exclude(Q(code_run=0) & Exists(run_heads))
     latest_manual = (
-        manual_heads.order_by("-ends_at", "-pk").values_list("starts_at", "ends_at").first()
+        observation_heads(cutoff=now)
+        .filter(
+            manual_observation_scope(configuration.plant_id, configuration.measurement_basis),
+            ends_at__lte=now,
+            is_reverted=False,
+        )
+        .order_by("-ends_at", "-code_run", "-pk")
+        .values_list("starts_at", "ends_at")
+        .first()
     )
     latest_effective: tuple[datetime, datetime] | None = None
     if configuration.measurement_basis == MeasurementBasis.NET_EXPORT:
@@ -524,11 +484,10 @@ def select_production_measurements(
         return ProductionMeasurements(all_heads, MeasurementSelection([], [], []))
     run = configuration.code_run
     basis = configuration.measurement_basis
-    floor = unbound_observation_floor(plant.pk, cutoff) if run else None
     scoped_heads = list(
         observation_heads(cutoff=cutoff)
         .filter(
-            manual_observation_scope(plant.pk, MeasurementBasis.values, run, unbound_floor=floor),
+            manual_observation_scope(plant.pk, MeasurementBasis.values),
             starts_at__lt=end,
             ends_at__gt=start,
         )
@@ -545,11 +504,9 @@ def select_production_measurements(
         live_by_basis.get(basis, ()),
         plant.pk,
         basis,
-        run,
         cutoff,
         start=start,
         end=end,
-        unbound_floor=floor,
     )
     other_basis_rows: list[ProductionObservation] = []
     for other_basis in sorted(candidate for candidate in live_by_basis if candidate != basis):
@@ -557,11 +514,9 @@ def select_production_measurements(
             live_by_basis[other_basis],
             plant.pk,
             other_basis,
-            run,
             cutoff,
             start=start,
             end=end,
-            unbound_floor=floor,
         )
         other_basis_rows.extend(chosen)
     other_basis_rows.sort(key=lambda row: (row.starts_at, row.measurement_basis, row.pk or 0))
@@ -620,14 +575,10 @@ def _select_sources(
         ).order_by("starts_at", "id"):
             manual[observation.configuration_id].append(observation)
     elif uses_scoped_manual_policy(policy):
-        active_run = code_run if code_run is not None else _code_run_at(configurations[-1], cutoff)
-        active_basis = configurations[-1].measurement_basis
         selected_manual = select_manual_observations(
             plant_id,
-            active_basis,
-            active_run,
+            configurations[-1].measurement_basis,
             cutoff,
-            unbound_floor=unbound_observation_floor(plant_id, cutoff) if active_run else None,
             start=start,
             end=end,
             observation_id_cutoff=observation_id_cutoff,
@@ -772,16 +723,9 @@ class RevertPreviewIndex:
         )
         self._live_starts = [row.starts_at for row in self._live]
         self._live_ends = [row.ends_at for row in self._live]
-        self._run0 = (
-            sorted(
-                (row for row in eligible_manual if row.code_run == 0 and not row.is_reverted),
-                key=lambda row: (row.starts_at, row.pk or 0),
-            )
-            if code_run > 0
-            else []
-        )
-        self._run0_starts = [row.starts_at for row in self._run0]
-        self._run0_ends = [row.ends_at for row in self._run0]
+        self._earlier = earlier_entries(eligible_manual, code_run)
+        self._earlier_starts = [row.starts_at for row in self._earlier]
+        self._earlier_ends = [row.ends_at for row in self._earlier]
         self._providers = sorted(providers, key=lambda row: (row.starts_at, row.pk or 0))
         self._provider_starts = [row.starts_at for row in self._providers]
         self._provider_ends = [row.ends_at for row in self._providers]
@@ -792,9 +736,9 @@ class RevertPreviewIndex:
             bisect_right(self._live_ends, start) : bisect_left(self._live_starts, end)
         ]
 
-    def _run0_overlapping(self, start: datetime, end: datetime) -> list[ProductionObservation]:
-        return self._run0[
-            bisect_right(self._run0_ends, start) : bisect_left(self._run0_starts, end)
+    def _earlier_overlapping(self, start: datetime, end: datetime) -> list[ProductionObservation]:
+        return self._earlier[
+            bisect_right(self._earlier_ends, start) : bisect_left(self._earlier_starts, end)
         ]
 
     def _providers_overlapping(self, start: datetime, end: datetime) -> list[Measurement]:
@@ -802,7 +746,7 @@ class RevertPreviewIndex:
             bisect_right(self._provider_ends, start) : bisect_left(self._provider_starts, end)
         ]
 
-    def _run0_effective_without(self, row: ProductionObservation, reverted_id: int) -> bool:
+    def _earlier_effective_without(self, row: ProductionObservation, reverted_id: int) -> bool:
         return all(
             other.pk == reverted_id for other in self._live_overlapping(row.starts_at, row.ends_at)
         )
@@ -825,8 +769,8 @@ class RevertPreviewIndex:
                 *(r for r in self._live_overlapping(first, last) if r.pk != reverted_id),
                 *(
                     r
-                    for r in self._run0_overlapping(first, last)
-                    if self._run0_effective_without(r, reverted_id)
+                    for r in self._earlier_overlapping(first, last)
+                    if self._earlier_effective_without(r, reverted_id)
                 ),
             )
         ]
@@ -837,8 +781,8 @@ class RevertPreviewIndex:
             ):
                 continue
             if not any(
-                self._run0_effective_without(other, reverted_id)
-                for other in self._run0_overlapping(provider.starts_at, provider.ends_at)
+                self._earlier_effective_without(other, reverted_id)
+                for other in self._earlier_overlapping(provider.starts_at, provider.ends_at)
             ):
                 rows.append(provider)
         rows.sort(key=lambda r: (r.starts_at, r.pk or 0))
@@ -1027,21 +971,7 @@ def select_configuration_meter(
         return [hours[start_at] for start_at in sorted(hours)], dropped
     plant_id = configurations[0].plant_id
     active_basis = measurement_basis or configurations[-1].measurement_basis
-    starts = _code_run_starts(plant_id, {row.code_run for row in configurations})
-    active_run = _resolved_run(configurations[-1].code_run, starts, cutoff)
-    manual = select_manual_observations(
-        plant_id,
-        active_basis,
-        active_run,
-        cutoff,
-        unbound_floor=unbound_observation_floor(
-            plant_id, cutoff, evidence_id_cutoff=evidence_id_cutoff
-        )
-        if active_run
-        else None,
-        start=start,
-        end=end,
-    )
+    manual = select_manual_observations(plant_id, active_basis, cutoff, start=start, end=end)
     provider_rows: list[Measurement] = []
     if active_basis == MeasurementBasis.NET_EXPORT and snapshot_ids != []:
         provider_rows = select_configuration_provider_hours(
