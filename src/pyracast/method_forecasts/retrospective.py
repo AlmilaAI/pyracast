@@ -570,8 +570,7 @@ def corrected_work(
 
 
 def _missing_days(selection: Selection, period: Period) -> list[SlotAssessment]:
-    # Comparison shows the closest of a day's estimates: a second one, at another morning time,
-    # would improve the past by hindsight.
+    # An estimate at any morning time counts: a new morning time does not calculate the past again.
     estimated = set(
         MethodIssue.objects.filter(
             plant=selection.plant,
