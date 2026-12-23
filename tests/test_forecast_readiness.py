@@ -270,7 +270,7 @@ def test_first_live_forecast_and_alarm_follow_the_current_meter_basis(
     ]
     assert _parameters(client, plant)["forecast_reasons"] == reasons
     counts = delivery_health(now).counts
-    assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (1, 0)
+    assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (1, 1)
 
     facts.plant = plant
     held_issue(facts, day=tomorrow, slot=now, issued_at=now, origin=MethodIssueOrigin.LIVE)

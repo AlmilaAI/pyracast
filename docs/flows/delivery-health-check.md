@@ -36,15 +36,15 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   internal workspaces out and alarms on active, approved, configured plants with forward work or dirty history
   over 30 minutes, or a background update past 24 hours; targets keep their age across retries, suspension,
   restoration and requeue. `delayed_shadow_updates` (`alarm=False`) surfaces a missing or unfinished shadow
-  slot after `SHADOW_DUE_AFTER`. `tomorrow_missing` alarms only for enrolled plants with a live paid issue at
-  their current location and basis and a computable layout. Approved plants refused by `LAYOUT_REFUSALS` or
-  awaiting weather data, method facts or warm-up in a supported time zone before their first live paid issue
-  appear under `plants_not_forecast_yet` (`alarm=False`).
+  slot after `SHADOW_DUE_AFTER`. `tomorrow_missing` alarms for plants with a computable layout and any
+  live paid issue so far, until tomorrow has one at their current location and meter point. Before the first
+  such issue, approved plants refused by `LAYOUT_REFUSALS` or awaiting weather data, method facts or warm-up
+  appear under `plants_not_forecast_yet` (`alarm=False`; reasons from
+  `src/pyracast/method_forecasts/readiness.py`).
 - A forward forecast update that spent its attempts is retried hourly while its day is ahead.
   `failed_forecast_updates` alarms from the spent attempts, so a new try never clears it: only success, a
   changed target, a refusal, the day's end or the plant's removal does. `overdue_forecast_updates` leaves
   these rows out.
-- `plants_not_forecast_yet` takes its reasons from `src/pyracast/method_forecasts/readiness.py`.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
   Only a recorded resolution clears it.
 - Unresolved plant codes require a local check problem on that plant; another plant's connection never raises
