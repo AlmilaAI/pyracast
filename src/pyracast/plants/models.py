@@ -773,6 +773,7 @@ OPEN_IMPORT_STATUSES = (
     ProductionImportJobStatus.QUEUED,
     ProductionImportJobStatus.WRITING,
 )
+CONFIRMED_IMPORT_STATUSES = (ProductionImportJobStatus.QUEUED, ProductionImportJobStatus.WRITING)
 LEASED_IMPORT_STATUSES = (ProductionImportJobStatus.ANALYSING, ProductionImportJobStatus.WRITING)
 TERMINAL_IMPORT_STATUSES = (
     ProductionImportJobStatus.SUCCEEDED,
