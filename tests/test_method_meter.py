@@ -946,7 +946,7 @@ def test_issued_meter_values_survive_a_code_change_at_the_same_instant(
     method_meter: tuple[System, PlantConfiguration, WeatherSite],
 ) -> None:
     from pyracast.metering.models import EpiasMeterEvidence
-    from tests.support.meter_periods import OTHER_CODE, Meter, attach
+    from tests.support.meter_periods import OTHER_CODE, Meter, attach, job_for, snapshot_of
 
     system, config, site = method_meter
     plant = config.plant
@@ -956,10 +956,20 @@ def test_issued_meter_values_survive_a_code_change_at_the_same_instant(
     config.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     interval(config, PAIR_START + HOUR, 2, duration=HOUR)
+    metered = PAIR_START + 2 * HOUR
+    reading = {
+        "period_start": metered.isoformat(),
+        "period_end": (metered + HOUR).isoformat(),
+        "total_mwh": "3",
+    }
+    day = metered.date()
+    job = job_for(first, config, "realtime_generation", day, SLOT - HALF, status="succeeded")
+    snapshot_of(job, day, SLOT - HALF, readings=[reading])
     prepared = prepare(site, SLOT, {}, meter_known_by=SLOT)
     cutoff = EpiasMeterEvidence.objects.get(connection=first).pk
     assert prepared.manifest["meter_evidence_id_cutoff"] == cutoff
-    expected = (MeterHour(PAIR_START, 1.0), MeterHour(PAIR_START + HOUR, 2.0))
+    entered = (MeterHour(PAIR_START, 1.0), MeterHour(PAIR_START + HOUR, 2.0))
+    expected = (*entered, MeterHour(metered, 3.0))
     assert prepared.inputs.meter == expected
     day = prepared.inputs.target_days[0]
     site.facts.plant.refresh_from_db()
@@ -973,7 +983,7 @@ def test_issued_meter_values_survive_a_code_change_at_the_same_instant(
         inputs=prepared.manifest | {"target_runs": prepared.target_runs[day.isoformat()]},
     )
     attach(monkeypatch, plant, system.admin, SLOT, Meter(12, code=OTHER_CODE))
-    assert prepare(site, SLOT, {}, meter_known_by=SLOT).inputs.meter == expected
+    assert prepare(site, SLOT, {}, meter_known_by=SLOT).inputs.meter == entered
     pinned = prepare(
         site,
         SLOT,
