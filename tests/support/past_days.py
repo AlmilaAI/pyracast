@@ -1,7 +1,7 @@
 """A plant with three qualifying past days, and what a person corrects in its records."""
 
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
@@ -15,10 +15,18 @@ from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
+from pyracast.method_forecasts.retrospective import day_ahead_slot
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.capacity import capacity_rows
-from pyracast.plants.models import MeasurementBasis, ProductionImportJob, ProductionObservation
+from pyracast.plants.models import (
+    ForecastSeries,
+    MeasurementBasis,
+    MethodIssue,
+    MethodIssueOrigin,
+    ProductionImportJob,
+    ProductionObservation,
+)
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ProductionChange, change_production
@@ -31,13 +39,14 @@ from tests.support.method_issues import (
 )
 from tests.support.morning import DAY as STEP
 from tests.support.morning import HOUR, Morning
-from tests.support.retrospective import NOW, held_run, retrospective_plant
+from tests.support.retrospective import NOW, held_issue, held_run, retrospective_plant
 from tests.support.weather_loads import weather_feed
 
 LAST = date(2026, 12, 1)
 QUALIFYING = [LAST, LAST - STEP, LAST - 2 * STEP]
 # The sixtieth day with production is the day before the first qualifying day.
 PRODUCTION_FROM = QUALIFYING[-1] - 60 * STEP
+OLDER_MORNING = timedelta(hours=1, minutes=10)
 
 
 @pytest.fixture
@@ -96,6 +105,24 @@ def deliver(site: Morning) -> list[tuple[date, str, str]]:
         RetrospectiveUnit.objects.filter(pk__in=ids)
         .order_by("-target_date")
         .values_list("target_date", "outcome", "reason")
+    )
+
+
+def estimated_days(site: Morning) -> list[date]:
+    return list(
+        MethodIssue.objects.filter(plant=site.plant, origin=MethodIssueOrigin.RETROSPECTIVE)
+        .order_by("-target_date")
+        .values_list("target_date", flat=True)
+    )
+
+
+def estimated_at_an_older_morning_time(site: Morning, day: date) -> MethodIssue:
+    return held_issue(
+        site.facts,
+        day=day,
+        slot=day_ahead_slot(day).slot_at + OLDER_MORNING,
+        issued_at=site.now,
+        version=ForecastSeries.OPEN_BLEND_V2,
     )
 
 

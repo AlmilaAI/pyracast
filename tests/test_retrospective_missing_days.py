@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from threading import Barrier
 
 import pytest
@@ -30,7 +30,6 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.models import (
-    ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
     Plant,
@@ -55,10 +54,13 @@ from tests.support.morning import DAY as STEP
 from tests.support.morning import HOUR, Morning
 from tests.support.past_days import (
     LAST,
+    OLDER_MORNING,
     PRODUCTION_FROM,
     QUALIFYING,
     confirmed_upload,
     deliver,
+    estimated_at_an_older_morning_time,
+    estimated_days,
     planned_days,
     plans_nothing,
     production_arrives,
@@ -74,16 +76,6 @@ from tests.support.retrospective import (
 from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-OLDER_MORNING = timedelta(hours=1, minutes=10)
-
-
-def estimated_days(site: Morning) -> list[date]:
-    return list(
-        MethodIssue.objects.filter(plant=site.plant, origin=MethodIssueOrigin.RETROSPECTIVE)
-        .order_by("-target_date")
-        .values_list("target_date", flat=True)
-    )
 
 
 def test_a_new_plant_fills_its_qualifying_days_and_then_rests(site: Morning) -> None:
@@ -315,16 +307,6 @@ def test_a_refused_day_waits_for_new_details(site: Morning) -> None:
     plans_nothing(site)
     count_stations(site.plant, site.system.admin, site.now, 30)
     assert planned_days(site) == QUALIFYING
-
-
-def estimated_at_an_older_morning_time(site: Morning, day: date) -> MethodIssue:
-    return held_issue(
-        site.facts,
-        day=day,
-        slot=day_ahead_slot(day).slot_at + OLDER_MORNING,
-        issued_at=site.now,
-        version=ForecastSeries.OPEN_BLEND_V2,
-    )
 
 
 def test_a_day_estimated_at_an_older_morning_time_is_not_planned(site: Morning) -> None:

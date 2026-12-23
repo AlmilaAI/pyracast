@@ -18,9 +18,12 @@ A plant can have one open request.
 - An estimate is out of date when a person's upload, edit or withdrawal changed production in the days it
   learnt from, or corrected the plant's meter point, after it was calculated
   (`src/pyracast/method_forecasts/retrospective_freshness.py`). Such days follow the missing ones, newest
-  first, once enough production at the present meter point is in. Both wait until the last such change is
-  an hour old, so several files in a row cost one pass. The console offers them at once. Market readings,
-  provisional ones becoming final included, renew nothing.
+  first and each at its own morning time, once enough production at the present meter point is in. The
+  console offers those of the present morning time at once. Market readings, provisional ones becoming
+  final included, renew nothing.
+- No pass starts, whatever its reason, until the last such correction is an hour old, so several files in
+  a row cost one pass. An outage or capacity edit alone starts one at once, unless production is still
+  being saved or owed.
 - Outside live priority, `src/pyracast/method_forecasts/retrospective_reconcile.py` queues existing
   estimates whose capacity or plant facts revision changed, even if the figures would stay the same.
   A corrected site counts even within one weather cell. A weather withdrawal or its automatic

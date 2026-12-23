@@ -60,7 +60,7 @@ class SlotAssessment:
     source_mode: str | None = None
     replacement_key: str = ""
     current_incident_ids: tuple[int, ...] = ()
-    # When a person last corrected production or the meter point; set if nothing else is stale.
+    # When a person last corrected production or the meter point, whatever else is stale.
     corrected_at: datetime | None = None
 
     @property
@@ -306,7 +306,7 @@ def _classify_estimates(
             row.mode,
             sha256(canonical_json(identity).encode()).hexdigest(),
             current,
-            corrected_at if fresh and not invalid else None,
+            corrected_at,
         )
     return results
 

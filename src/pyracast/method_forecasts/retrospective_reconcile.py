@@ -214,19 +214,24 @@ def _records_have_rested(estimates: Iterable[SlotAssessment], now: datetime) -> 
 def _next_work(
     plant: Plant, default_facts: PlantMethodFacts, capacity: PlantCapacity, now: datetime
 ) -> retrospective.PlannedWork | None:
-    corrected = []
-    for facts, slots in _stored_slots(plant, default_facts, now).items():
-        stale = _replacement_work(plant, facts, capacity, slots, now)
-        if edited := tuple(a for a in stale if a.corrected_at is None):
-            return retrospective.PlannedWork(facts, capacity, edited[: retrospective.MAX_UNITS])
-        if stale:
-            corrected.append((facts, stale))
-    if not _records_have_rested(chain.from_iterable(stale for _, stale in corrected), now):
+    outdated = [
+        (
+            retrospective.Selection(plant, facts, capacity, None, now),
+            _replacement_work(plant, facts, capacity, slots, now),
+        )
+        for facts, slots in _stored_slots(plant, default_facts, now).items()
+    ]
+    if not _records_have_rested(chain.from_iterable(stale for _, stale in outdated), now):
         return None
+    for selection, stale in outdated:
+        edited = tuple(item for item in stale if item.corrected_at is None)
+        if work := retrospective.edited_work(selection, edited):
+            return work
     if missing := retrospective.missing_work(plant, now):
         return missing
-    for facts, estimates in corrected:
-        if work := retrospective.corrected_work(plant, facts, capacity, estimates, now):
+    for selection, stale in outdated:
+        corrected = tuple(item for item in stale if item.corrected_at is not None)
+        if work := retrospective.corrected_work(selection, corrected):
             return work
     return None
 

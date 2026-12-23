@@ -568,19 +568,21 @@ def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
     return PlannedWork(facts, capacity, work) if work else None
 
 
+def edited_work(selection: Selection, estimates: tuple[SlotAssessment, ...]) -> PlannedWork | None:
+    """Estimates older than an outage or plant record edit that can be calculated again now."""
+    if not estimates or _production_is_arriving(selection, estimates[0].slot.target_date):
+        return None
+    return PlannedWork(selection.facts, selection.capacity, estimates[:MAX_UNITS])
+
+
 def corrected_work(
-    plant: Plant,
-    facts: PlantMethodFacts,
-    capacity: PlantCapacity,
-    estimates: tuple[SlotAssessment, ...],
-    now: datetime,
+    selection: Selection, estimates: tuple[SlotAssessment, ...]
 ) -> PlannedWork | None:
     """Estimates older than a person's correction that can be calculated again now."""
-    selection = Selection(plant, facts, capacity, None, now)
-    if _production_is_arriving(selection, estimates[0].slot.target_date):
+    if not estimates or _production_is_arriving(selection, estimates[0].slot.target_date):
         return None
     work = _with_enough_production(selection, estimates)[:MAX_UNITS]
-    return PlannedWork(facts, capacity, work) if work else None
+    return PlannedWork(selection.facts, selection.capacity, work) if work else None
 
 
 def _missing_days(selection: Selection, period: Period) -> list[SlotAssessment]:

@@ -41,6 +41,8 @@ from tests.support.past_days import (
     correct,
     correct_meter_point,
     deliver,
+    estimated_at_an_older_morning_time,
+    estimated_days,
     inverters_at_the_export_limit,
     planned_days,
     plans_nothing,
@@ -211,11 +213,52 @@ def test_an_outage_edit_beside_a_correction_renews_the_estimates_once(site: Morn
     filled(site)
     correct(site, PRODUCTION_FROM, 11)
     starts_at = local_day_bounds(PRODUCTION_FROM + STEP, site.system.region.timezone)[0]
-    incident(site.system, site.plant, starts_at, starts_at + STEP)
+    incident(site.system, site.plant, starts_at, starts_at + HOUR)
+    site.now += HOUR - MINUTE
+    plans_nothing(site)
+    site.now += MINUTE
     assert planned_days(site) == QUALIFYING
     assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
     site.now += HOUR
     plans_nothing(site)
+
+
+def test_a_capacity_edit_waits_until_a_confirmed_upload_is_saved(site: Morning) -> None:
+    filled(site)
+    upload = confirmed_upload(site, "queued")
+    count_stations(site.plant, site.system.admin, site.now, 30)
+    plans_nothing(site)
+    upload_saved(site, upload)
+    assert planned_days(site) == QUALIFYING
+
+
+def test_an_estimate_of_an_older_morning_time_is_renewed_only_when_corrected(
+    site: Morning,
+) -> None:
+    inverters_at_the_export_limit(site)
+    weather_arrives(site)
+    production_arrives(site)
+    older = estimated_at_an_older_morning_time(site, QUALIFYING[1])
+    assert planned_days(site) == [QUALIFYING[0], QUALIFYING[2]]
+    deliver(site)
+    plans_nothing(site)
+
+    def renewed() -> None:
+        assert planned_days(site) == QUALIFYING
+        assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
+        assert estimated_days(site) == QUALIFYING
+        assert MethodIssue.objects.get(target_date=QUALIFYING[1]).slot_at == older.slot_at
+        plans_nothing(site)
+
+    site.now += HOUR
+    correct(site, PRODUCTION_FROM, 11)
+    site.now += HOUR
+    renewed()
+    site.now += HOUR
+    correct_meter_point(site)
+    production_arrives(site)
+    site.now += HOUR
+    renewed()
 
 
 def test_estimates_of_an_internal_workspace_follow_corrections(site: Morning) -> None:
@@ -264,4 +307,26 @@ def test_estimates_follow_a_corrected_meter_point_once_its_production_is_in(
     assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
     assert visible.count() == 3
     assert RetrospectiveUnit.objects.filter(outcome="not_computed").count() == 0
+    plans_nothing(site)
+
+
+def test_a_capacity_edit_beside_a_corrected_meter_point_waits_for_its_production(
+    site: Morning,
+) -> None:
+    inverters_at_the_export_limit(site)
+    filled(site)
+    correct_meter_point(site)
+    count_stations(site.plant, site.system.admin, site.now, 30)
+    plans_nothing(site)
+    site.now += HOUR
+    plans_nothing(site)
+    production_arrives(site, last=PRODUCTION_FROM + 40 * STEP)
+    site.now += HOUR
+    plans_nothing(site)
+    production_arrives(site, first=PRODUCTION_FROM + 40 * STEP)
+    site.now += HOUR - MINUTE
+    plans_nothing(site)
+    site.now += MINUTE
+    assert planned_days(site) == QUALIFYING
+    assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
     plans_nothing(site)
