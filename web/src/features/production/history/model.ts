@@ -35,6 +35,7 @@ export type Draft = {
     energyDirty: boolean;
     preservedEnergyMwh?: number;
     quality: Quality;
+    qualityDirty: boolean;
     // The values the editor opened with, never a refreshed row.
     opened: { energy: string; quality: Quality };
     confirmedDecimal?: string;
