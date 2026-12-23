@@ -191,17 +191,15 @@ export function comparisonHour(
     const planned = options.planned ?? null;
     const outage = options.outage ?? false;
     const curtailed = options.curtailed ?? false;
-    const leftOut = outage || curtailed;
     const scored =
-        options.scored ?? (!leftOut && actual !== null && forecast !== null);
+        options.scored ??
+        (!outage && !curtailed && actual !== null && forecast !== null);
     const forecastError =
-        !leftOut && actual !== null && forecast !== null
+        scored && actual !== null && forecast !== null
             ? forecast - actual
             : null;
     const planError =
-        !leftOut && actual !== null && planned !== null
-            ? planned - actual
-            : null;
+        scored && actual !== null && planned !== null ? planned - actual : null;
     let lowerError: "forecast" | "plan" | null = options.lowerError ?? null;
     if (
         options.lowerError === undefined &&
