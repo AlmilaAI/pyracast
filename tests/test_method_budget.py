@@ -39,17 +39,17 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue, ProductionObservation
+    from pyracast.shared_correction.version import open_blend_v5_shared
 
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)
-    run_forecast = issue.open_blend_v5_shared
     captured: list[MethodInput] = []
 
     def capture(record: BaseRecord) -> MethodOutput:
         captured.append(record.inputs)
-        return run_forecast(record)
+        return open_blend_v5_shared(record)
 
     monkeypatch.setattr(issue, "open_blend_v5_shared", capture)
     history_days = 395
