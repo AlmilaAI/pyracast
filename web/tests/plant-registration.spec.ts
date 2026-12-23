@@ -831,10 +831,10 @@ for (const language of ["en", "tr"] as const) {
             page.getByText(
                 tr ? "Görevli tedarik şirketi" : "Incumbent supplier",
             ),
-        ).toBeVisible();
+        ).toBeHidden();
         await expect(
             page.getByText(tr ? "Dağıtım" : "Distribution"),
-        ).toBeVisible();
+        ).toBeHidden();
 
         await page
             .getByRole("button", {

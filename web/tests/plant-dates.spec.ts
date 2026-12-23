@@ -292,7 +292,7 @@ for (const language of ["en", "tr"] as const) {
 const codeTexts = {
     en: {
         label: "EIC code",
-        hint: "With this code we fetch your production from EPİAŞ ourselves. It is in your market registration and starts with 40W; if you do not know it, you can add it later.",
+        hint: "With this code we fetch your production from the market meter ourselves. It is in your market registration and starts with 40W; if you do not know it, you can add it later.",
         length: "Enter 16 characters.",
         mistyped:
             "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: info@pyracast.app",
@@ -301,7 +301,7 @@ const codeTexts = {
     },
     tr: {
         label: "EIC kodu",
-        hint: "Üretiminizi bu kodla EPİAŞ'tan kendimiz alırız. Piyasa kaydınızda yazar, 40W ile başlar; bilmiyorsanız sonra ekleyebilirsiniz.",
+        hint: "Üretiminizi bu kodla piyasa sayacınızdan kendimiz alırız. Piyasa kaydınızda yazar, 40W ile başlar; bilmiyorsanız sonra ekleyebilirsiniz.",
         length: "16 karakter girin.",
         mistyped:
             "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin. Belgelerinizdekiyle aynıysa Pyracast'e yazın: info@pyracast.app",

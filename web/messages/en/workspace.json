@@ -91,7 +91,7 @@
         "equipmentNoneSummary": "No battery or other generation",
         "exportLimitLabel": "Grid export limit",
         "marketCodeLabel": "EIC code",
-        "marketCodeHint": "With this code we fetch your production from EPİAŞ ourselves. It is in your market registration and starts with 40W; if you do not know it, you can add it later.",
+        "marketCodeHint": "With this code we fetch your production from the market meter ourselves. It is in your market registration and starts with 40W; if you do not know it, you can add it later.",
         "enterPlantName": "Enter the plant name.",
         "chooseOne": "Choose one.",
         "writeOneSentence": "Write one sentence.",

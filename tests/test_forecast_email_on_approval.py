@@ -181,28 +181,29 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
         (
             (no_production(ProductionDataRemedy.MARKET_CODE),),
             "tr",
-            "EIC kodunuzu ekleyin; üretiminizi EPİAŞ'tan biz al\u0131r\u0131z.",
+            "EIC kodunuzu ekleyin; üretiminizi piyasa sayac\u0131n\u0131zdan biz al\u0131r\u0131z.",
             "EIC kodunu ekle",
             CODE_PAGE,
         ),
         (
             (no_production(ProductionDataRemedy.MARKET_CODE),),
             "en",
-            "Add your EIC code; we fetch your production from EPİAŞ.",
+            "Add your EIC code; we fetch your production from the market meter.",
             "Add EIC code",
             CODE_PAGE,
         ),
         (
             (no_production(ProductionDataRemedy.MARKET_CODE_CONNECT),),
             "tr",
-            "EIC kodunuz bulundu. Onaylay\u0131n; üretiminizi EPİAŞ'tan biz al\u0131r\u0131z.",
+            "EIC kodunuz bulundu. Onaylay\u0131n; "
+            "üretiminizi piyasa sayac\u0131n\u0131zdan biz al\u0131r\u0131z.",
             "EIC kodunu onayla",
             CODE_PAGE,
         ),
         (
             (no_production(ProductionDataRemedy.MARKET_CODE_CONNECT),),
             "en",
-            "Your EIC code was found. Confirm it; we fetch your production from EPİAŞ.",
+            "Your EIC code was found. Confirm it; we fetch your production from the market meter.",
             "Confirm EIC code",
             CODE_PAGE,
         ),

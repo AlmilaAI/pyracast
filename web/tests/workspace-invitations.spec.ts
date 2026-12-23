@@ -220,7 +220,7 @@ for (const anonymous of [true, false])
         if (anonymous) {
             await page
                 .getByRole("button", {
-                    name: "Withdraw invitation",
+                    name: "Not now",
                     exact: true,
                 })
                 .click();

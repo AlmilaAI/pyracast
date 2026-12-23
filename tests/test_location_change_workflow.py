@@ -18,6 +18,7 @@ from django.utils import translation
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
+from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions import operations
@@ -383,6 +384,30 @@ def test_a_plant_that_is_or_was_in_review_still_needs_an_operator_decision(state
     status, body = submit(system, latitude=39.92, longitude=32.8)
 
     assert (status, body["status"]) == (201, "pending")
+
+
+def test_a_corrected_location_returns_a_refused_plant_to_review() -> None:
+    system = make_system()
+    decide_review(system.admin, system.region.pk, ReviewDecision.REJECT, reason="Wrong place")
+    system.region.refresh_from_db()
+    change = request_location_change(
+        Member(system.member),
+        system.region.pk,
+        system.tenant.pk,
+        expected_revision=system.region.revision,
+        **TARGET,
+    )
+
+    operations.approve_location_change(
+        system.admin, change.pk, expected_revision=system.region.revision
+    )
+
+    system.region.refresh_from_db()
+    assert (system.region.status, system.region.latitude, system.region.longitude) == (
+        "pending",
+        TARGET["latitude"],
+        TARGET["longitude"],
+    )
 
 
 def test_a_concurrent_withdraw_and_approval_settle_the_request_once() -> None:

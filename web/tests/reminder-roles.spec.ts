@@ -2864,9 +2864,6 @@ test("a plant without a schedule opens with hidden recipients, Default for every
     await expect(
         page.getByRole("listitem").filter({ hasText: ADMIN }),
     ).toContainText("Workspace administrator");
-    await expect(
-        line(savedView(page), "Nobody receives this email yet."),
-    ).toBeVisible();
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();

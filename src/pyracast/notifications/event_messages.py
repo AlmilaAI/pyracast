@@ -153,12 +153,12 @@ UPLOAD_PRODUCTION: StepText = (
 )
 PRODUCTION_STEPS: dict[ProductionDataRemedy | None, StepText] = {
     ProductionDataRemedy.MARKET_CODE: (
-        _("Add your EIC code; we fetch your production from EPİAŞ."),
+        _("Add your EIC code; we fetch your production from the market meter."),
         _("Add EIC code"),
         technical_details_url,
     ),
     ProductionDataRemedy.MARKET_CODE_CONNECT: (
-        _("Your EIC code was found. Confirm it; we fetch your production from EPİAŞ."),
+        _("Your EIC code was found. Confirm it; we fetch your production from the market meter."),
         _("Confirm EIC code"),
         technical_details_url,
     ),
@@ -216,8 +216,8 @@ def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tupl
                 region, _("No forecast can be made for this plant yet; its page says why.")
             ),
         )
-    asked = dict.fromkeys(step for reason in reasons if (step := _asked(reason)))
-    return tuple(_step(region, step) for step in asked)
+    asked = next(filter(None, map(_asked, reasons)), None)
+    return (_step(region, asked),) if asked else ()
 
 
 def _approved(region: Region, plant: Plant | None) -> tuple[StrPromise | str, tuple[Step, ...]]:

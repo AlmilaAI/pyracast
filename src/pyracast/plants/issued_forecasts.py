@@ -39,6 +39,7 @@ from pyracast.update_clock import MORNING_UTC
 
 from .models import (
     METHOD_SERIES,
+    ForecastSeries,
     ForecastUpdateCallScope,
     ForecastUpdateState,
     ForecastUpdateStatus,
@@ -51,6 +52,7 @@ from .models import (
 )
 
 ISSUE_STALE_AFTER = timedelta(days=1, minutes=15)
+SETTLED_RECORD_DAYS = 14
 _COMPARISON_FIGURE_FIELDS = (
     "plant_id",
     "version",
@@ -161,6 +163,18 @@ def latest_current_issue_at(region_id: OuterRef) -> Subquery:
         .order_by("-issued_at", "-pk")
     )
     return Subquery(issues.values("issued_at")[:1])
+
+
+def has_settled_forecast(plant_id: int, known_by: datetime) -> bool:
+    """Whether a live forecast has ever rested on enough of the plant's own production."""
+    return (
+        _eligible_issues(plant_id, known_by, current_basis_only=False)
+        .exclude(
+            version=ForecastSeries.OPEN_BLEND_V5,
+            diagnostics__method__record_days__lt=SETTLED_RECORD_DAYS,
+        )
+        .exists()
+    )
 
 
 def _forward_eligible_issues(

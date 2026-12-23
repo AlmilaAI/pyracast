@@ -225,11 +225,13 @@ def test_a_queued_forecast_email_for_a_slot_before_approval_is_skipped(
     approval_time = slot + timedelta(minutes=7)
     monkeypatch.setattr(timezone, "now", lambda: approval_time)
     assert approve_without_site(site_free).status_code == 302
-    schedule = ReminderSchedule.objects.create(
+    schedule, _ = ReminderSchedule.objects.update_or_create(
         region=site_free.region,
-        enabled=True,
-        effective_from=APPROVED_AT,
-        include_workspace_members=True,
+        defaults={
+            "enabled": True,
+            "effective_from": APPROVED_AT,
+            "include_workspace_members": True,
+        },
     )
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,

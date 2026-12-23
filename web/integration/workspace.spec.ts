@@ -87,7 +87,7 @@ test("a customer manages one plant site through the real API", async ({
         .getByRole("radio", { name: "The plant's own company", exact: true })
         .check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Total panel power (DC)").fill("130");
+    await page.getByLabel("Panel power (DC)").fill("130");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("100");
     await page
@@ -569,6 +569,7 @@ test("a customer manages one plant site through the real API", async ({
         ).toBeVisible();
     }
     await page.getByLabel("Send forecast email for this plant").check();
+    await page.getByLabel("Hide recipients from each other").uncheck();
     await expect(
         reminders.getByText(
             "Every day at 09:30; again if the forecast changes.",

@@ -90,8 +90,8 @@ msgstr "EIC kodunu ekle"
 msgid "Add planned outage"
 msgstr "Planlı kesinti ekle"
 
-msgid "Add your EIC code; we fetch your production from EPİAŞ."
-msgstr "EIC kodunuzu ekleyin; üretiminizi EPİAŞ'tan biz alırız."
+msgid "Add your EIC code; we fetch your production from the market meter."
+msgstr "EIC kodunuzu ekleyin; üretiminizi piyasa sayacınızdan biz alırız."
 
 msgid "An outage of unknown effect is not included."
 msgstr "Etkisi bilinmeyen kesinti dahil değildir."
@@ -431,8 +431,10 @@ msgid "You are now the workspace administrator of %(workspace)s"
 msgstr "Artık %(workspace)s çalışma alanının yöneticisisiniz"
 
 msgid ""
-"Your EIC code was found. Confirm it; we fetch your production from EPİAŞ."
-msgstr "EIC kodunuz bulundu. Onaylayın; üretiminizi EPİAŞ'tan biz alırız."
+"Your EIC code was found. Confirm it; we fetch your production from the "
+"market meter."
+msgstr ""
+"EIC kodunuz bulundu. Onaylayın; üretiminizi piyasa sayacınızdan biz alırız."
 
 msgctxt "Excel date format"
 msgid "dd mmm yyyy"

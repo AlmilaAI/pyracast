@@ -71,7 +71,14 @@ from tests.support.api import verified_admin
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
-from tests.support.method_email import HOUR, TOMORROW, enroll_reminder, finished_morning, issue
+from tests.support.method_email import (
+    HOUR,
+    TOMORROW,
+    earlier_forecast,
+    enroll_reminder,
+    finished_morning,
+    issue,
+)
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_groups import group, member
 from tests.support.notification_transmission import OpeningBackend, replying
@@ -605,7 +612,9 @@ def test_no_repeat_after_a_notice_for_a_different_day(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    finished_morning(enroll_reminder(system, monkeypatch, at=NOW).plant)
+    facts = enroll_reminder(system, monkeypatch, at=NOW)
+    earlier_forecast(facts)
+    finished_morning(facts.plant)
     (pk,) = enqueue_due(SLOT)
     assert process_notification(pk, SLOT)
     enqueue_due(SLOT + timedelta(days=1))

@@ -91,7 +91,7 @@
         "equipmentNoneSummary": "Batarya veya başka üretim yok",
         "exportLimitLabel": "Şebekeye veriş sınırı",
         "marketCodeLabel": "EIC kodu",
-        "marketCodeHint": "Üretiminizi bu kodla EPİAŞ'tan kendimiz alırız. Piyasa kaydınızda yazar, 40W ile başlar; bilmiyorsanız sonra ekleyebilirsiniz.",
+        "marketCodeHint": "Üretiminizi bu kodla piyasa sayacınızdan kendimiz alırız. Piyasa kaydınızda yazar, 40W ile başlar; bilmiyorsanız sonra ekleyebilirsiniz.",
         "enterPlantName": "Santral adını girin.",
         "chooseOne": "Birini seçin.",
         "writeOneSentence": "Bir cümle yazın.",
