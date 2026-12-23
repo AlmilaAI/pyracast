@@ -374,8 +374,8 @@ def _production_warning(report: ForecastReport, mail: ForecastMail) -> dict[str,
         "day": assumed_day(latest)
     }
     explanation = _(
-        "Until new production data arrives, the forecast cannot be corrected "
-        "by the plant's own data."
+        "The forecast is corrected with production up to that day. "
+        "Until newer data arrives, it can become less accurate."
     )
     return {"production_warning": f"{line}. {explanation}"}
 

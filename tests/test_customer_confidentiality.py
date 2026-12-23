@@ -99,6 +99,7 @@ CUSTOMER_FIELDS = {
     "history_through",
     "latest_usable_production_day",
     "provisional_record_days",
+    "production_by_upload",
     "old_production_day",
     "simulated",
     "configuration_assumed",

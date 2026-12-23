@@ -12579,6 +12579,10 @@
                         "type": "integer",
                         "nullable": true
                     },
+                    "production_by_upload": {
+                        "type": "boolean",
+                        "default": false
+                    },
                     "old_production_day": {
                         "type": "string",
                         "format": "date",

@@ -88,7 +88,7 @@ const TEXTS = {
         forecastData: (time) => `Forecast data: ${time}`,
         latestUsableProduction: (day) => `Latest usable production: ${day}`,
         latestUsableProductionStale:
-            "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+            "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
         provisionalForecast: (days) =>
             `Provisional forecast, based on ${days} days of the plant's production. It improves as the record grows.`,
         updatedAt: (when) => `Updated ${when}`,
@@ -216,7 +216,7 @@ const TEXTS = {
         forecastData: (time) => `Tahmin verisi: ${time}`,
         latestUsableProduction: (day) => `Son kullanılabilir üretim: ${day}`,
         latestUsableProductionStale:
-            "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
+            "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
         provisionalForecast: (days) =>
             `Geçici tahmin: santralin ${days} günlük üretimiyle hesaplandı. Kayıt uzadıkça iyileşir.`,
         updatedAt: (when) => `Güncellendi ${when}`,

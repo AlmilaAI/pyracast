@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -23,20 +24,37 @@ OLD_RECORD_AGE_IN_SUMMER = timedelta(days=10)
 SUMMER_MONTHS = range(6, 10)
 
 
-def old_production_day(plant: Plant, now: datetime) -> date | None:
-    """The day of the plant's newest production reading, once a newer file is worth asking for."""
+@dataclass(frozen=True, slots=True)
+class UploadedRecord:
+    """`old_day` is the day of the newest reading, once a newer file is worth asking for."""
+
+    old_day: date | None
+
+
+def uploaded_record(plant: Plant, now: datetime) -> UploadedRecord | None:
+    """None when the production comes by itself or no usable reading was ever uploaded."""
     configuration = plant.current_configuration
     if configuration is None or _has_automatic_meter(plant, configuration):
         return None
     newest = _newest_uploaded_day(plant, configuration, now)
     today = plant_today(plant, now)
-    if newest is None or not _is_old(newest, today):
+    if newest is None:
         return None
+    if not _is_old(newest, today):
+        return UploadedRecord(None)
     try:
-        return None if _stands_still(plant, now) else newest
+        return UploadedRecord(None if _stands_still(plant, now) else newest)
     except DamagedStoredDataError as damage:
         log_fault("plant", plant.pk, today, "old_production", damage)
-        return None
+        return UploadedRecord(None)
+
+
+def uploaded_record_payload(plant: Plant, now: datetime) -> dict[str, object]:
+    record = uploaded_record(plant, now)
+    return {
+        "production_by_upload": record is not None,
+        "old_production_day": record.old_day if record else None,
+    }
 
 
 def _has_automatic_meter(plant: Plant, configuration: PlantConfiguration) -> bool:

@@ -12,7 +12,7 @@ from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue_basis
-from pyracast.method_forecasts.production_record import old_production_day
+from pyracast.method_forecasts.production_record import uploaded_record
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
@@ -64,6 +64,11 @@ def _upload(
         source="file",
         recorded_by=morning.system.member,
     )
+
+
+def old_production_day(plant: Plant, now: datetime) -> date | None:
+    record = uploaded_record(plant, now)
+    return record.old_day if record else None
 
 
 def _on(day: date) -> datetime:
@@ -219,3 +224,47 @@ def test_the_mail_of_the_day_before_the_limit_does_not_ask(morning: Morning) -> 
     assert "production record" not in str(mail.outbox[-1].body)
     assert "/production/" not in str(mail.outbox[-1].body)
     assert _forecast(morning, TOMORROW)["old_production_day"] is None
+
+
+WARNING = {
+    "en": "The forecast is corrected with production up to that day.",
+    "tr": "Tahmin o tarihe kadarki üretimle düzeltiliyor.",
+}
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("age", [5, 13, 14])
+@pytest.mark.parametrize("metered", [False, True])
+def test_only_a_plant_with_a_meter_is_warned_before_its_record_is_old(
+    morning: Morning, language: str, age: int, metered: bool
+) -> None:
+    newest = TODAY - age * DAY
+    morning.configure(NOW, language=language)
+    morning.patch.setattr(issue_basis, "latest_usable_production_day", lambda *_, **__: newest)
+    _upload(morning, newest)
+    if metered:
+        provider(morning.system, _plant(morning))
+    morning.publish(SLOT - HOUR)
+
+    morning.sent()
+
+    message = mail.outbox[-1]
+    assert isinstance(message, EmailMultiAlternatives)
+    asked = not metered and age == 14
+    for text in (str(message.body), unescape(str(message.alternatives[0][0]))):
+        assert (WARNING[language] in text) is metered
+        assert (UPLOAD[language] in text) is asked
+    forecast = _forecast(morning, TOMORROW)
+    assert forecast["forecast_basis"]["latest_usable_production_day"] == newest.isoformat()
+    assert forecast["production_by_upload"] is not metered
+    assert forecast["old_production_day"] == (newest.isoformat() if asked else None)
+    assert _forecast(morning, TODAY - DAY)["production_by_upload"] is False
+
+
+def test_a_record_that_a_meter_left_behind_keeps_the_warning(morning: Morning) -> None:
+    latest = TODAY - 5 * DAY
+    morning.patch.setattr(issue_basis, "latest_usable_production_day", lambda *_, **__: latest)
+    morning.publish(SLOT - HOUR)
+    morning.sent()
+    assert WARNING["en"] in str(mail.outbox[-1].body)
+    assert _forecast(morning, TOMORROW)["production_by_upload"] is False

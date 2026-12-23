@@ -45,18 +45,17 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Customer history leaves out updates that were not needed; only a genuine miss raises an alarm.
 
 ## Contents
-- Use Forecast's live issued figures and known overlays. Keep names,
+- Use Forecast's issued figures and overlays. Keep names,
   [display units](plant-details.md#display-units) and rounding the same in every format. Show tomorrow
-  first, stopped hours as zero and incomplete hours as "—", naming a stop that has not begun as planned. The body leaves out the night; the workbook lists
-  every hour of tomorrow, zero at night and empty where the forecast is missing. Name an unknown effect
+  first, stopped hours as zero, incomplete hours as "—" and a stop not yet begun as planned. The body leaves out the night; the workbook lists
+  every hour of tomorrow, zero at night and empty where the forecast is missing. Name unknown effects
   beside a full stop. Body tables stay hourly when workbooks carry quarters.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
   production is behind, both emails repeat Forecast's one warning; a failed read omits only that. A plant
-  whose production comes by file is asked for a newer one, with a link, from the age in
-  `src/pyracast/method_forecasts/production_record.py`. Open partial losses and full outages prompt a recorded-state question with an Outages link and
+  fed by files gets it only from the age in `src/pyracast/method_forecasts/production_record.py`,
+  with a link. Open partial losses and full outages prompt a recorded-state question with an Outages link and
   expected return day when reached, without titles, notes or station numbers; omit damaged prompts.
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
   answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`; an
-  overdue retry, or one that crosses the last update time, composes again. Address
-  mismatches stop transmission.
+  overdue retry, or one past the last update time, composes again. Address mismatches stop transmission.
 - `pyracast preview_forecast_email` emails the administrator's verified primary address and writes nothing.

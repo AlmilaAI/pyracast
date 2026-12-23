@@ -2,7 +2,7 @@ import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from django.db import DatabaseError, close_old_connections
@@ -18,7 +18,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.json_transforms import KT
 from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
 from pyracast.method_forecasts.issued_days import forward_identity, pinned_days
-from pyracast.method_forecasts.production_record import old_production_day
+from pyracast.method_forecasts.production_record import UploadedRecord, uploaded_record
 from pyracast.notifications.forecast_updates import (
     safe_forecast_update_statuses,
     safe_forecast_update_waiting,
@@ -442,9 +442,11 @@ def _latest_production_day(
     return production[key]
 
 
-def _old_production_day(delivery: NotificationDelivery, plant: Plant, now: datetime) -> date | None:
+def _uploaded_record(
+    delivery: NotificationDelivery, plant: Plant, now: datetime
+) -> UploadedRecord | None:
     return isolate_optional_part(
-        delivery.pk, lambda: old_production_day(plant, now), None, event=OLD_PRODUCTION_FAILED
+        delivery.pk, lambda: uploaded_record(plant, now), None, event=OLD_PRODUCTION_FAILED
     )
 
 
@@ -477,12 +479,12 @@ def compose(
         resolution_minutes=requested,
         update_statuses=update_statuses,
     )
-    if issue is not None and (
-        latest_day := _latest_production_day(issue, issue_version, production)
-    ):
+    latest_day = _latest_production_day(issue, issue_version, production) if issue else None
+    record = _uploaded_record(delivery, plant, now) if plant is not None else None
+    if record is None and latest_day:
         context["latest_usable_production_day"] = latest_day
-    if plant is not None and (old_day := _old_production_day(delivery, plant, now)):
-        context["old_production_day"] = old_day.isoformat()
+    if record is not None and record.old_day:
+        context["old_production_day"] = record.old_day.isoformat()
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])

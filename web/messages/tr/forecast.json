@@ -30,7 +30,7 @@
         "interval_tooltip": "{time}: {value} {unit}",
         "preparedAt": "Hazırlandı {when}",
         "latestUsableProduction": "Son kullanılabilir üretim: {day}",
-        "latestUsableProductionStale": "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
+        "latestUsableProductionStale": "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
         "oldProductionRecord": "Son üretim kaydı {day}.",
         "oldProductionRecordAdvice": "Yeni dosyayı yüklerseniz tahmin yeniden güçlenir.",
         "latestUsableProductionImport": "Üretim dosyası yükle",

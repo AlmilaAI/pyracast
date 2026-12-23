@@ -291,6 +291,13 @@ msgstr ""
 " yerine bunu kullanın."
 
 msgid ""
+"The forecast is corrected with production up to that day. Until newer data "
+"arrives, it can become less accurate."
+msgstr ""
+"Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene "
+"kadar doğruluğu azalabilir."
+
+msgid ""
 "The last production record is from %(day)s. Upload a new file to keep the "
 "forecast close."
 msgstr ""
@@ -364,13 +371,6 @@ msgstr "Yarın: %(value)s %(unit)s"
 
 msgid "Türkiye time"
 msgstr "Türkiye saatiyle"
-
-msgid ""
-"Until new production data arrives, the forecast cannot be corrected by the "
-"plant's own data."
-msgstr ""
-"Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle "
-"düzeltilemiyor."
 
 msgid "Update outages"
 msgstr "Kesintileri güncelle"

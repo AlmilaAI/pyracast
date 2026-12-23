@@ -924,13 +924,14 @@ def test_stale_production_warning_matches_forecast_in_regular_preview_and_replac
     lines = (
         (
             f"Latest usable production: {day}",
-            "Until new production data arrives, the forecast cannot be corrected "
-            "by the plant's own data.",
+            "The forecast is corrected with production up to that day. "
+            "Until newer data arrives, it can become less accurate.",
         )
         if language == "en"
         else (
             f"Son kullan\u0131labilir üretim: {day}",
-            "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
+            "Tahmin o tarihe kadarki üretimle düzeltiliyor. "
+            "Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
         )
     )
 
