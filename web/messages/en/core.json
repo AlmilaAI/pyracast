@@ -34,7 +34,7 @@
         "resendCode": "Send email code again",
         "resendIn": "Send code again in {seconds} s",
         "resendWait": "Wait a minute before asking for another code.",
-        "resendLimit": "No more codes can be sent. Sign in again to get a new code.",
+        "resendLimit": "No more codes can be sent. Reset your password to get a new code.",
         "tooManyAttempts": "Too many attempts. Wait a few minutes and try again, or reset your password.",
         "tooManyRequests": "Too many attempts. Wait a few minutes and try again.",
         "codeRequested": "Check your email for a new code.",
@@ -61,7 +61,7 @@
         "leaveFailed": "Could not end this step",
         "ended": {
             "title": "This step has ended",
-            "code": "This code no longer works. Start again to get a new code.",
+            "code": "This code no longer works. Start again, then choose Forgot password to get a new code.",
             "step": "This step can no longer be completed. Start again from sign-in.",
             "action": "Start again"
         },
@@ -220,7 +220,7 @@
         "firstPlant": "Start with your first plant",
         "noPlants": "No plants yet.",
         "differentSearch": "Try a different name or status.",
-        "addDetails": "Add its location and technical details.",
+        "addDetails": "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
         "members": "Members",
         "inbox": "Inbox",
         "inboxCount": "{count, number}",
@@ -241,7 +241,6 @@
         "emailChangeCancelled": "The address change was cancelled.",
         "emailChanged": "{email} is now your address.",
         "shownOf": "{shown, number} of {total, number} plants shown",
-        "attentionReason": "Needs action: {reason}",
         "awaitingSetup": "An administrator will finish it",
         "forecastEmail": "Forecast email: {state}"
     },
@@ -302,7 +301,7 @@
             "latitude": "Latitude (°)",
             "longitude": "Longitude (°)",
             "time_zone": "Time zone",
-            "panel_capacity_mwp": "Panel capacity ({unit})",
+            "panel_capacity_mwp": "Panel power (DC, {unit})",
             "inverter_capacity_mw": "Inverter capacity ({unit})",
             "export_limit_mw": "Grid export limit ({unit})",
             "meter_point": "Meter point",
@@ -432,7 +431,7 @@
         "NotificationDeliveryError": {
             "missed_schedule": "Not sent because the send time had passed.",
             "delivery_deadline_exceeded": "The email could not be sent in time.",
-            "cancelled_by_settings_change": "Cancelled because the forecast email was turned off or this send time was removed.",
+            "cancelled_by_settings_change": "Cancelled because the forecast email settings changed.",
             "schedule_or_authority_changed": "Cancelled because the forecast email settings or access changed.",
             "no_recipients": "Not sent because no recipient is left.",
             "invalid_recipient": "Not sent because a saved recipient address is invalid.",
@@ -450,7 +449,7 @@
             "mail_preparation_failed": "Pyracast could not send the email.",
             "mail_outcome_uncertain": "Ask a recipient whether it arrived.",
             "restored": "Delivery could not be confirmed after recovery",
-            "provisional_forecast": "Not sent because the forecast is still provisional."
+            "provisional_forecast": "The forecast email starts after 14 days of production."
         },
         "PreparedMessageKind": {
             "current": "Forecast",

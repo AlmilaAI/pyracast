@@ -2075,41 +2075,33 @@ def test_renumbered_realtime_and_settlement_resolve_through_contradiction_hold(
     assert EpiasSnapshot.objects.filter(job=new_realtime_job).exists()
 
 
-def test_blank_realtime_name_publishes_without_name_notice_and_retires_offer(
+def test_blank_names_publish_without_name_notice_and_a_blank_realtime_name_retires_the_offer(
     market: Market,
 ) -> None:
-    from typing import cast
-
     from django.db import IntegrityError
 
-    from pyracast.epias import EpiasPlant
     from pyracast.metering.code_state import NeedsReviewProposal
     from pyracast.metering.directory_models import (
         DirectoryEdition,
         DirectoryEntry,
-        DirectoryHead,
         DirectoryNameNotice,
         DirectoryRefresh,
         DirectoryScope,
     )
     from pyracast.metering.directory_reconcile import reconcile_market_directory
-    from pyracast.metering.market_calls import EpiasJobError
     from pyracast.metering.market_directory import (
         request_directory_refresh,
         run_market_directory_refresh,
     )
     from pyracast.metering.market_priority import DIRECTORY
-    from tests.support.metering import FixtureClient
 
     def publish_scope(
-        scope: DirectoryScope, *, client: EpiasClient | None = None
+        scope: DirectoryScope,
     ) -> tuple[bool, DirectoryRefresh]:
         request_directory_refresh([scope], market.now)
         work = reserve(market.now, DIRECTORY)
         assert work is not None
-        ok = run_market_directory_refresh(
-            work[1], now=market.now, client=client, require_reservation=True
-        )
+        ok = run_market_directory_refresh(work[1], now=market.now, require_reservation=True)
         return ok, DirectoryRefresh.objects.get(pk=work[1])
 
     first = market.propose("target", CODE)
@@ -2177,43 +2169,21 @@ def test_blank_realtime_name_publishes_without_name_notice_and_retires_offer(
         ("Solar", "Renamed")
     ]
 
-    # Blank settlement name fails cleanly via HTTP and via direct client validation, keeping the
-    # last published settlement edition intact.
-    last_settlement = DirectoryHead.objects.get(scope=DirectoryScope.SETTLEMENT).current_edition_id
-    market.now += RECHECK
-    market.settlement = [row(91, CODE, ""), row(92, SECOND, "Second")]
-    ok, failed_http = publish_scope(DirectoryScope.SETTLEMENT)
-    assert not ok
-    assert (failed_http.status, failed_http.last_error) == (
-        "failed",
-        EpiasJobError.RESPONSE_CHANGED,
-    )
-    assert (
-        DirectoryHead.objects.get(scope=DirectoryScope.SETTLEMENT).current_edition_id
-        == last_settlement
-    )
-
-    class DirectBlankClient(FixtureClient):
-        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
-            return (EpiasPlant(71, CODE, "Solar", "   "),)
-
-        def list_settlement_plants(
-            self, *, deadline: float | None = None
-        ) -> tuple[EpiasPlant, ...]:
-            return (EpiasPlant(91, CODE, "   ", "S"),)
-
-    market.now += timedelta(hours=2)
-    for scope in (DirectoryScope.SETTLEMENT, DirectoryScope.REALTIME):
-        ok, failed_direct = publish_scope(scope, client=cast(EpiasClient, DirectBlankClient()))
-        assert not ok
-        assert (failed_direct.status, failed_direct.last_error) == (
-            "failed",
-            EpiasJobError.RESPONSE_CHANGED,
+    # A settlement plant without a name is stored under its short name, then its number.
+    for short, stored in (("S", "S"), ("  ", "91")):
+        market.now += RECHECK
+        market.settlement = [row(91, CODE, "") | {"shortName": short}, row(92, SECOND, "Second")]
+        ok, refresh = publish_scope(DirectoryScope.SETTLEMENT)
+        assert ok
+        assert refresh.published_edition is not None
+        entry = DirectoryEntry.objects.get(
+            content=refresh.published_edition.content, provider_plant_id=91
         )
-    assert (
-        DirectoryHead.objects.get(scope=DirectoryScope.SETTLEMENT).current_edition_id
-        == last_settlement
-    )
+        assert (entry.name, entry.short_name) == (stored, stored)
+        market.now += RECHECK
+        market.settlement = [row(91, CODE, "Solar") | {"shortName": "S"}, row(92, SECOND, "Second")]
+        assert publish_scope(DirectoryScope.SETTLEMENT)[0]
+    assert DirectoryNameNotice.objects.count() == 1
 
     # PostgreSQL enforces non-blank settlement names, non-blank short_name and content scope match.
     rt_edition = DirectoryEdition.objects.filter(scope=DirectoryScope.REALTIME).latest("pk")
@@ -2346,3 +2316,30 @@ def test_directory_helper_publishes_during_morning_update_span(
         explicit.finished_at,
         explicit.published_edition.acquired_at,
     ) == (admitted, admitted, admitted, admitted)
+
+
+@pytest.mark.parametrize(
+    ("listing", "changes"),
+    [
+        ("realtime", {}),
+        ("realtime", {"shortName": ""}),
+        ("realtime", {"eic": ""}),
+        ("settlement", {"name": ""}),
+        ("settlement", {"shortName": ""}),
+        ("settlement", {"name": None, "shortName": " ", "eic": " "}),
+    ],
+)
+def test_an_incomplete_foreign_row_leaves_other_codes_connectable(
+    market: Market, listing: str, changes: dict[str, object]
+) -> None:
+    proposal = market.propose("first")
+    market.cycle()
+    accept(proposal)
+    market.now += LIFETIME
+    getattr(market, listing).append(row(500, None, "Unrelated") | changes)
+    second = market.propose("second", CODE)
+    for _ in range(4):
+        market.cycle()
+        market.now += LIFETIME / 6
+    assert workspace_code_state(second.plant).proposal.state == "found"
+    assert EpiasConnection.objects.filter(plant=proposal.plant).exists()

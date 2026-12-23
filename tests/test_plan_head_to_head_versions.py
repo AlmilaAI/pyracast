@@ -249,8 +249,8 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         day_headers = [str(cell or "") for cell in days_rows[header_idx]]
         data_rows = [row for row in days_rows[header_idx + 1 :] if row and row[0] is not None]
         assert len(data_rows) == 2
-        pyracast_err_col = day_headers.index("Pyracast error (MWh)")
-        plan_err_col = day_headers.index("KGÜP error (MWh)")
+        pyracast_err_col = day_headers.index("Pyracast hourly error, total (MWh)")
+        plan_err_col = day_headers.index("KGÜP hourly error, total (MWh)")
         count_col = day_headers.index("Compared hours")
         forecast_time_col = day_headers.index("Forecast time")
         for row in data_rows:

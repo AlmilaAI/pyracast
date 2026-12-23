@@ -16,7 +16,7 @@ test("view navigation names its group and marks the current view", async ({
 }) => {
     await mockApi(page);
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     const sections = page.getByRole("navigation", { name: "Plant sections" });
     await expect(
         sections.getByRole("button", { name: "Forecast", exact: true }),
@@ -95,7 +95,7 @@ test("labelled controls are reachable by their visible labels", async ({
               }),
     );
     await page.goto("/app/w/1/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await expect(page.getByLabel("Day", { exact: true })).toHaveAttribute(
         "type",
         "date",
@@ -316,7 +316,7 @@ test("a select reports its field error like every other control", async ({
             : route.fallback(),
     );
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })

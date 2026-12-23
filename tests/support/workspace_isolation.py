@@ -3144,7 +3144,7 @@ def _market_answer(
             else:
                 listing = {90567: "40W000000000788C"}
         else:
-            listing = {}
+            listing = {90567: "40W000000000788C"}
         items = [
             {
                 "id": i,
@@ -3167,7 +3167,9 @@ def _market_answer(
         )
         return httpx.Response(200, json={"items": units}), "directory"
     if endpoint == "uevcb-list-by-power-plant-id":
-        return httpx.Response(200, json={"items": []}), "directory"
+        # No organization lists this unit, so a link search ends unmatched.
+        unlinked = {"id": 788, "eic": "40W000000000788C", "name": "Solar 788"}
+        return httpx.Response(200, json={"items": [unlinked]}), "directory"
     if endpoint == "organization-list":
         return (
             httpx.Response(200, json={"items": [{"organizationId": 17}, {"organizationId": 31}]}),
@@ -3302,7 +3304,8 @@ def copied_history(
                 if provider is not None:
                     patch.setattr(provider, "_ticket", provider._ticket)
                     patch.setattr(provider, "_ticket_expires", provider._ticket_expires)
-                    patch.setattr(provider, "_rejected", provider._rejected)
+                    patch.setattr(provider, "_sign_in_pause", provider._sign_in_pause)
+                    patch.setattr(provider, "_sign_in_after", provider._sign_in_after)
                 for space in applicants:
                     patch.setattr(space, "responses", space.responses.copy())
                     patch.setattr(space.client, "cookies", deepcopy(space.client.cookies))

@@ -56,7 +56,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_acquisition import Acquisition
 from pyracast.metering.official_evidence import UnitIdentity, as_day
-from pyracast.metering.official_publications import OfficialPublications
+from pyracast.metering.official_publications import UNIT_LISTS, OfficialPublications
 from pyracast.metering.official_schedule_knowledge import (
     available_knowledge,
     decision_receipts,
@@ -299,7 +299,10 @@ def configure_official_schedule(
 
     with manual_request(actor.pk, current=still_current) as (token, clock):
         provider = OfficialPublications(
-            client or get_epias_client(), Acquisition(clock, token, repair=True), "console"
+            client or get_epias_client(),
+            Acquisition(clock, token, repair=True),
+            "console",
+            may_be_empty=UNIT_LISTS,
         )
         confirmed = _verify_units(provider, units, starts_on, deadline)
         _verify_manual_plant_catalogue(provider, checked_code, units, starts_on, deadline)
@@ -887,6 +890,10 @@ def collect_official_schedule(
         client or get_epias_client(),
         acquisition,
         publication.purpose if publication else "repair" if refresh else "history",
+        # A manual link also serves a plant whose units the market does not list.
+        may_be_empty=frozenset({EpiasCall.UNITS_BY_PLANT})
+        if mapping.source == OfficialScheduleSource.MANUAL
+        else frozenset(),
     )
     try:
         read = read_official_schedule(mapping, target_date, provider, deadline)
