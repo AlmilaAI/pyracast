@@ -67,7 +67,7 @@ def test_unexpected_render_failure_sends_a_frozen_plain_unavailable_notice(
     assert delivery.status == "sent"
     assert len(messages) == 2
     assert messages[0].body == messages[1].body
-    assert "could not be prepared." in messages[0].body
+    assert "Tomorrow's forecast is not ready yet." in messages[0].body
     assert not messages[0].attachments
     assert delivery.method_issue_id is None
     assert delivery.today_issue_id is None
@@ -80,7 +80,8 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     region = delivery.schedule.region
     notice = (
         "Site\nWorkspace: Tenant\n\n"
-        "The forecast for Wednesday 11 November 2026 could not be prepared."
+        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
+        "15:25."
         "\n\nOpen plant in Pyracast:\n"
         f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/forecast/"
         "\n\n--\nThe workspace administrators choose who receives this email."
@@ -381,9 +382,7 @@ def test_open_loss_refresh_non_database_failure_keeps_frozen_forecast_and_logs(
     assert len(sent) == 1
     assert sent[0].body == frozen["body"]
     assert len(sent[0].attachments) == 1
-    assert "The forecast for Wednesday 11 November 2026 could not be prepared." not in str(
-        sent[0].body
-    )
+    assert "Tomorrow's forecast is not ready yet." not in str(sent[0].body)
     assert "notification_open_loss_refresh_failed" in caplog.text
     assert "notification_preparation_failed" not in caplog.text
 
@@ -546,9 +545,7 @@ def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
     ((attachment_name, attachment_bytes, _mime),) = delivered.attachments
     assert attachment_name == frozen["attachment_name"]
     assert attachment_bytes == b64decode(frozen["attachment_base64"])
-    assert "The forecast for Wednesday 11 November 2026 could not be prepared." not in str(
-        delivered.body
-    )
+    assert "Tomorrow's forecast is not ready yet." not in str(delivered.body)
     assert f"notification_open_loss_refresh_failed delivery_id={delivery.pk}" in caplog.text
     assert "notification_preparation_failed" not in caplog.text
 
@@ -666,9 +663,7 @@ def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
     assert delivered_xlsx == control_xlsx
     assert "/outages/" not in str(delivered.body)
     assert "/outages/" not in delivered_html
-    assert "The forecast for Wednesday 11 November 2026 could not be prepared." not in str(
-        delivered.body
-    )
+    assert "Tomorrow's forecast is not ready yet." not in str(delivered.body)
     assert caplog.text.count(f"notification_open_loss_prompt_failed delivery_id={delivery.pk}") == 1
     assert "notification_preparation_failed" not in caplog.text
 
@@ -775,7 +770,7 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     assert wb_delivery.forecast_kind == "unavailable"
     assert wb_delivery.prepared_message is not None
     assert wb_delivery.prepared_message["format"] == "plain"
-    assert "could not be prepared." in str(wb_sent[0].body)
+    assert "Tomorrow's forecast is not ready yet." in str(wb_sent[0].body)
     assert f"notification_preparation_failed delivery_id={wb_delivery_id}" in caplog.text
     assert "notification_open_loss_prompt_failed" not in caplog.text
     NotificationDelivery.objects.filter(pk=wb_delivery_id).delete()

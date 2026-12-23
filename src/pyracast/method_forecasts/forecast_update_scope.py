@@ -25,6 +25,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import (
     Row,
+    begun_by,
     capacity_rows,
     details,
     latest_capacity,
@@ -764,7 +765,7 @@ def _capacity_introducing_time(
         layouts = layouts_cache[cap.pk]
         if not rows:
             return date.min, (), ()
-        facts = effective_facts_series(rows, (), zone, measurement_basis)
+        facts = effective_facts_series(begun_by(rows, last_target_day), (), zone, measurement_basis)
         return (
             rows[0].first_day,
             clipped_series(layouts, call_first, last_target_day),

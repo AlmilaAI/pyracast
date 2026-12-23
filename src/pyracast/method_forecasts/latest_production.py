@@ -32,7 +32,7 @@ from pyracast.method_forecasts.inputs import (
 )
 from pyracast.method_forecasts.standing_hours import without_hours
 from pyracast.outage_engine.stops import Span
-from pyracast.plants.capacity import Row, covering, local_day
+from pyracast.plants.capacity import Row, begun_by, covering, local_day
 from pyracast.plants.layout import dated_layouts_if_computable
 from pyracast.plants.measurements import (
     Measurement,
@@ -316,7 +316,7 @@ def _hourly_weather(starts: tuple[datetime, ...], hours: tuple[WeatherHour, ...]
 
 
 def _layout_for_day(rows: Sequence[Row], day: date, hour_count: int) -> LayoutInService:
-    layouts = dated_layouts_if_computable(rows)
+    layouts = dated_layouts_if_computable(begun_by(rows, day))
     first_days = [layout.first_day for layout in layouts]
     index = in_force_on(first_days, day) if layouts else -1
     arrays = (

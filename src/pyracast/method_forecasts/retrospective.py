@@ -23,7 +23,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.subscriptions import expected_meter_delivery_days
 from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
-from pyracast.plants.layout import method_serves_rows
+from pyracast.plants.layout import forecast_rows, method_serves_rows
 from pyracast.plants.measurements import (
     meter_configuration_snapshot,
     select_configuration_meter,
@@ -129,20 +129,20 @@ def _period(
     plant: Plant, now: datetime, facts: PlantMethodFacts, capacity: PlantCapacity
 ) -> Period | None:
     configuration = plant.current_configuration
+    region = plant.region
+    zone = ZoneInfo(region.timezone)
+    today = now.astimezone(zone).date()
     if configuration is None or not method_serves_rows(
-        capacity_rows(capacity), configuration.measurement_basis
+        forecast_rows(capacity_rows(capacity), today), configuration.measurement_basis
     ):
         return None
-    region = plant.region
     if update_start(region) is None:
         return None
 
-    zone = ZoneInfo(region.timezone)
     first = max(SINGLE_RUNS_FROM.date() + 2 * DAY, first_day_with_history(facts, capacity))
     first_job = first_morning_at(plant)
     boundary = facts.recorded_at if first_job is None else first_job
     first_issue = first_live_issue_day(plant)
-    today = now.astimezone(zone).date()
     last = min(today - DAY, boundary.astimezone(zone).date() + DAY)
     if first_issue is not None:
         last = min(last, first_issue - DAY)

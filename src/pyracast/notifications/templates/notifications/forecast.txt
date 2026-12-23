@@ -8,18 +8,16 @@
 {% for line in text_loss_lines %}{{ line }}
 {% endfor %}{{ outages_label }}:
 {{ outages_url }}
-{% endif %}{% else %}{% for day in days %}{{ day.word }} ({{ day.date }}): {% if day.value %}{{ day.value }} {{ unit }}{% else %}{{ day.gap }}{% endif %}{% for note in day.text_notes %}
+{% endif %}{% else %}{% for day in days %}{{ day.heading }}: {% if day.value %}{{ day.value }} {{ unit }}{% else %}{{ day.gap }}{% endif %}{% for note in day.text_notes %}
 {{ note }}{% endfor %}{% if forloop.first and production_warning %}
 
 {{ production_warning }}{% endif %}{% if forloop.first and text_loss_lines %}
 
 {% for line in text_loss_lines %}{{ line }}
 {% endfor %}{{ outages_label }}:
-{{ outages_url }}{% endif %}{% if forloop.first and zero_price_headline %}
+{{ outages_url }}{% endif %}{% if forloop.first and zero_price_advice %}
 
-{{ zero_price_headline }}
-{% for label, value in zero_price_details %}{{ label }}: {{ value }}
-{% endfor %}{{ zero_price_advice }}
+{{ zero_price_advice }}
 {{ zero_price_action }}:
 {{ zero_price_url }}{% endif %}{% if day.hours %}
 

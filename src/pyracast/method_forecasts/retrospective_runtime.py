@@ -102,7 +102,8 @@ def past_configuration(
     )
     configuration = configuration_at(configurations, slot_at) if configurations else None
     assumed = configuration is None or configuration.created_at > slot_at
-    reason = refusal(configuration, capacity, facts, plant.region)
+    day = horizons(slot_at, plant.region.timezone)[0]
+    reason = refusal(configuration, capacity, facts, plant.region, day)
     if reason is not None:
         return reason
     return PastConfiguration(cast(PlantConfiguration, configuration), assumed)
