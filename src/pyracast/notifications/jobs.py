@@ -2,7 +2,7 @@ import enum
 import logging
 import uuid
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import date, datetime
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, transaction
@@ -54,6 +54,7 @@ from pyracast.notifications.preparation import (
     defer_for_morning_forecast,
     discard_freeze,
     freeze_outdated,
+    old_record_day,
     precompute_production,
     prepare_delivery,
     revalidate_before_transmit,
@@ -332,6 +333,7 @@ class ReminderClaim:
     now: datetime
     addresses: list[str]
     readiness: Readiness
+    old_record: date | None = None
 
 
 def _only_on_page(delivery: NotificationDelivery, now: datetime) -> bool:
@@ -483,7 +485,9 @@ def _claim_assessed(
 
 def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | None:
     for attempt in range(2):
-        production = precompute_production(claim.delivery, clock.now())
+        production = replace(
+            precompute_production(claim.delivery, clock.now()), old_record=claim.old_record
+        )
         with transaction.atomic():
             delivery = _locked_delivery(claim.delivery.pk)
             if delivery is None or not owns(
@@ -534,6 +538,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     )
     if claim is None:
         return False
+    claim = replace(claim, old_record=old_record_day(claim.delivery, clock.now()))
     message = _prepare(claim, clock)
     if message is None:
         return False
@@ -558,7 +563,9 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
                 .get(pk=delivery_id)
             )
             assessment = assess_delivery(frozen, clock.now()) if frozen.is_update else None
-            production = precompute_production(frozen, clock.now())
+            production = replace(
+                precompute_production(frozen, clock.now()), old_record=claim.old_record
+            )
             with transaction.atomic():
                 at_work.take()
                 transmitting = _mark_transmit(

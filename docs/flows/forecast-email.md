@@ -53,7 +53,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
   production is behind, both emails repeat Forecast's one warning; a failed read omits only that. A plant
   whose production comes by file is asked for a newer one, with a link, from the age in
-  `src/pyracast/method_forecasts/production_record.py`. Open partial losses and full outages prompt a recorded-state question with an Outages link and
+  `src/pyracast/method_forecasts/production_record.py`; a failed or slow read omits only that. Open partial losses and full outages prompt a recorded-state question with an Outages link and
   expected return day when reached, without titles, notes or station numbers; omit damaged prompts.
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
   answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`; an

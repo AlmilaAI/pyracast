@@ -49,7 +49,6 @@ from pyracast.notifications.rendering import (
     render_forecast_bodies,
 )
 from pyracast.notifications.report_data import (
-    OLD_PRODUCTION_FAILED,
     OPEN_LOSS_PROMPT_FAILED,
     PREVIOUS_TOTAL_FAILED,
     isolate_optional_part,
@@ -385,7 +384,15 @@ def delivery_matches_live(
     )
 
 
-type ProductionDays = Mapping[tuple[int, int | None], str | None]
+type IssueKey = tuple[int, int | None]
+
+
+@dataclass(frozen=True, slots=True)
+class ProductionDays:
+    """Read before the delivery's locks."""
+
+    latest_usable: Mapping[IssueKey, str | None]
+    old_record: date | None = None
 
 
 class FigureChangedError(Exception):
@@ -400,10 +407,10 @@ def precompute_production(delivery: NotificationDelivery, now: datetime) -> Prod
         .first()
     )
     if plant_id is None:
-        return {}
+        return ProductionDays({})
     selected = forward_identity(plant_id, day, now)
     if selected is None:
-        return {}
+        return ProductionDays({})
     key = selected.key
     if key == (delivery.method_issue_id, delivery.method_issue_version_id):
         stored = (
@@ -413,7 +420,7 @@ def precompute_production(delivery: NotificationDelivery, now: datetime) -> Prod
             )
             .first()
         )
-        return {key: stored}
+        return ProductionDays({key: stored})
     pinned = pinned_days(plant_id, [key])[key]
     try:
         latest = safe_latest_usable_production_day(pinned.issue, pinned.version)
@@ -427,7 +434,7 @@ def precompute_production(delivery: NotificationDelivery, now: datetime) -> Prod
         )
         close_old_connections()
         latest = None
-    return {key: latest.isoformat() if latest else None}
+    return ProductionDays({key: latest.isoformat() if latest else None})
 
 
 def _latest_production_day(
@@ -437,15 +444,18 @@ def _latest_production_day(
         latest = safe_latest_usable_production_day(issue, version)
         return latest.isoformat() if latest else None
     key = (issue.pk, version.pk if version else None)
-    if key not in production:
+    if key not in production.latest_usable:
         raise FigureChangedError
-    return production[key]
+    return production.latest_usable[key]
 
 
-def _old_production_day(delivery: NotificationDelivery, plant: Plant, now: datetime) -> date | None:
-    return isolate_optional_part(
-        delivery.pk, lambda: old_production_day(plant, now), None, event=OLD_PRODUCTION_FAILED
+def old_record_day(delivery: NotificationDelivery, now: datetime) -> date | None:
+    plant = (
+        Plant.objects.select_related("region", "current_configuration")
+        .filter(region_id=delivery.schedule.region_id)
+        .first()
     )
+    return old_production_day(plant, now) if plant is not None else None
 
 
 def compose(
@@ -481,8 +491,9 @@ def compose(
         latest_day := _latest_production_day(issue, issue_version, production)
     ):
         context["latest_usable_production_day"] = latest_day
-    if plant is not None and (old_day := _old_production_day(delivery, plant, now)):
-        context["old_production_day"] = old_day.isoformat()
+    old_record = production.old_record if production else old_record_day(delivery, now)
+    if old_record is not None:
+        context["old_production_day"] = old_record.isoformat()
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])

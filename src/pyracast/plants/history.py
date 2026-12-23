@@ -217,11 +217,6 @@ def plant_outlook(
                 region_id=region.pk,
                 plant_name=plant.name,
                 forecast_basis=forecast_basis(effective_chosen) if forecast_basis else None,
-                old_production_day=(
-                    old_production_day(plant, now)
-                    if old_production_day and target_date >= today and chosen.issue is not None
-                    else None
-                ),
                 forecast_update=_forecast_update_payload(
                     plant,
                     chosen,
@@ -268,7 +263,9 @@ def plant_outlook(
                     and outlook["retrospective"] is None
                     else ()
                 )
-            return outlook
+    if old_production_day and target_date >= today and chosen.issue is not None:
+        outlook["old_production_day"] = old_production_day(plant, now)
+    return outlook
 
 
 def day_outlook(
