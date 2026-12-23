@@ -205,10 +205,13 @@ def _plant_readings(
 ) -> tuple[PlantReadings, bool]:
     """The days as an unbroken row of readings, and whether today's have begun to arrive."""
     rows: defaultdict[date, list[Measurement]] = defaultdict(list)
-    for row in select_production_measurements(
+    measured = select_production_measurements(
         claim.plant, claim.configuration, claim.start_of(days[0]), now, now
-    ).selection.effective:
+    )
+    for row in measured.selection.effective:
         rows[claim.day_of(row.starts_at)].append(row)
+    known = [(row.starts_at, row.ends_at) for row in measured.selection.effective]
+    known += [(head.starts_at, head.ends_at) for head in measured.heads if head.is_reverted]
     installations = capacity_rows(capacity)
     readings: list[Reading] = []
     energy: dict[datetime, tuple[float, float]] = {}
@@ -233,7 +236,7 @@ def _plant_readings(
             )
             readings.append(reading)
             energy[start] = (measured_mwh or 0.0, _possible_mwh(reading, installed))
-    return PlantReadings(readings, energy, frozenset(shared)), claim.day_of(now) in rows
+    return PlantReadings(readings, energy, frozenset(shared), known), claim.day_of(now) in rows
 
 
 def _slots(

@@ -192,7 +192,7 @@ def activate_configuration(
         configuration.latitude,
         configuration.longitude,
     ):
-        _judge_stops_by_the_light_of_the_new_place(plant.pk, now)
+        judge_stops_from_the_first_reading(plant.pk, now)
     supersede_open_runs([plant.pk], SupersedeReason.CONFIGURATION_CHANGED, now)
     wake_forecast_updates(region.pk, now)
     recorded_actor = actor if isinstance(event_actor, _Unset) else event_actor
@@ -208,7 +208,7 @@ def activate_configuration(
     return configuration
 
 
-def _judge_stops_by_the_light_of_the_new_place(plant_id: int, now: datetime) -> None:
+def judge_stops_from_the_first_reading(plant_id: int, now: datetime) -> None:
     if (first := _first_reading(plant_id)) is not None:
         stop_evidence_changed(plant_id, first, now)
 

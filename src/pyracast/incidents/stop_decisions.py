@@ -45,6 +45,8 @@ class PlantReadings:
     energy_mwh: Mapping[datetime, tuple[float, float]]
     # Days on which a battery or another source fed the meter, so that it cannot prove a stop.
     shared_meter_days: frozenset[date]
+    # Hours that were measured, also when the value was wrong or a person has taken it back.
+    known: Sequence[Span]
 
 
 @dataclass(frozen=True, slots=True)
@@ -242,7 +244,9 @@ def decide_stops(plant_id: int, measured: PlantReadings, now: datetime) -> None:
                 item.decision = row
                 break
         else:
-            _withdraw(row, now)
+            # A paused market takes every reading away; that says nothing about the stop.
+            if any(_overlap((row.starts_at, row.ends_at), span) for span in measured.known):
+                _withdraw(row, now)
     _limit_older_questions(plant_id, judged, measured, now)
     for item in judged:
         _store(plant_id, item, measured, now)

@@ -366,7 +366,7 @@ def readings_are_returning(
 def _periods_to_copy(
     sub: MeterSubscription, config: PlantConfiguration, now: datetime
 ) -> set[tuple[date, date]]:
-    """Periods whose answer the feed holds and has not tried to copy to the configuration."""
+    """Periods whose answer the feed holds and is still to copy to the configuration."""
     link = sub.connection
     jobs = EpiasCollectionJob.objects.filter(
         subscription=sub, configuration=config, connection_revision=link.revision
@@ -378,15 +378,16 @@ def _periods_to_copy(
     periods = {
         (start, end or start) for start, end in queued.values_list("target_date", "period_end_day")
     }
-    # The feed queues a limited number at a time.
-    periods |= set(
-        _needed(sub, link, config, now)
-        .filter(admitted_requirement())
-        .values_list("period__period_start", "period__period_end")
-    )
-    periods |= set(
-        _needed_held_periods(sub, link, config, now).values_list("period_start", "period_end")
-    )
+    if sub.collection.status == CollectionState.ACTIVE:
+        # It queues a limited number at a time; a paused feed queues no more.
+        periods |= set(
+            _needed(sub, link, config, now)
+            .filter(admitted_requirement())
+            .values_list("period__period_start", "period__period_end")
+        )
+        periods |= set(
+            _needed_held_periods(sub, link, config, now).values_list("period_start", "period_end")
+        )
     tried = set(
         jobs.filter(attempts__gt=0)
         .exclude(status=EpiasJobStatus.RUNNING)

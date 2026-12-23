@@ -7,21 +7,31 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Platform
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant, EpiasReading
 from pyracast.incidents.candidates import ConfirmCandidate
 from pyracast.incidents.models import StopDecision
 from pyracast.incidents.stop_decisions import proven_stops
 from pyracast.metering.code_state import reviewed_market_code
+from pyracast.metering.collection_models import Fault, MeterCollection
+from pyracast.metering.directory_reconcile import block_feed_for_directory
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import correct_location
+from pyracast.trash import trash_region
 from tests.support.approvals import approve_region
 from tests.support.meter_acquisition import MemoryPeriods, install_store
-from tests.support.metering import connect, run_admitted_epias_job
+from tests.support.metering import (
+    PROVIDER_PLANT,
+    FixtureClient,
+    connect,
+    disconnect,
+    run_admitted_epias_job,
+)
+from tests.support.production_changes import edit, revert_token, write
 from tests.support.stop_questions import (
     DAY,
     HOUR,
@@ -250,3 +260,115 @@ def test_a_market_day_that_never_returns_leaves_the_answered_stop_as_it_was(
     fed.judge()
     assert fed.marks() == (None, None)
     assert fed.spans() == before
+
+
+def test_a_feed_paused_by_the_market_list_is_waited_for_no_longer_than_it_copies(
+    fed: MarketFedPlant,
+) -> None:
+    before = fed.spans()
+    move(fed)
+    # The queue holds a limited number of days.
+    *_, never_queued = fed.waiting(MONDAY)
+    EpiasCollectionJob.objects.filter(pk=never_queued.pk).delete()
+    block_feed_for_directory(MeterCollection.objects.get(), Fault.OMITTED, timezone.now())
+
+    fed.judge()
+    assert fed.marks()[0] is not None
+    fed.deliver(fed.waiting())
+    fed.judge()
+    assert fed.marks() == (None, None)
+    assert fed.spans() == before
+
+
+@pytest.mark.parametrize("paused", ["before the move", "first day back", "all days back"])
+def test_a_market_paused_around_a_move_keeps_every_stop_on_its_card(
+    fed: MarketFedPlant, paused: str
+) -> None:
+    before = fed.spans()
+    if paused == "before the move":
+        disconnect(fed.plant, fed.system.admin)
+    move(fed)
+    if paused != "before the move":
+        returned = fed.waiting()
+        fed.deliver(returned[:1] if paused == "first day back" else returned)
+        disconnect(fed.plant, fed.system.admin)
+    fed.judge()
+    assert fed.marks() == (None, None)
+    assert fed.spans() == before
+
+    connect(fed.plant, fed.system.admin)
+    assert fed.marks()[0] is not None
+    fed.deliver(fed.waiting())
+    fed.judge()
+    assert fed.marks() == (None, None)
+    assert fed.spans() == before
+    assert [card.pk for card in fed.questions()] == [card for card, _, _ in before]
+
+
+def test_readings_in_force_again_after_a_pause_are_judged_by_the_light_of_the_new_place(
+    fed: MarketFedPlant,
+) -> None:
+    opened, answered = fed.spans()
+    move(fed)
+    fed.sky(lambda _model, _start: 0.0)
+    fed.deliver(fed.waiting())
+    disconnect(fed.plant, fed.system.admin)
+    fed.judge()
+    assert fed.spans() == [opened, answered]
+
+    connect(fed.plant, fed.system.admin)
+    assert fed.waiting() == []
+    fed.judge()
+    assert fed.spans() == [answered]
+
+
+def test_another_code_says_nothing_about_the_stops_before_it(fed: MarketFedPlant) -> None:
+    before = fed.spans()
+    other = EpiasPlant(8, "40X000000000002P", "Other plant", "Other")
+
+    class OtherMeter(FixtureClient):
+        def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
+            return PROVIDER_PLANT, other
+
+    connect(fed.plant, fed.system.admin, OtherMeter(), identity=other)
+    move(fed)
+    fed.judge()
+    assert fed.marks() == (None, None)
+    assert fed.spans() == before
+
+
+def test_a_plant_in_the_bin_is_not_judged(fed: MarketFedPlant) -> None:
+    before = fed.spans()
+    move(fed)
+    marks = fed.marks()
+    trash_region(Member(fed.system.member), fed.system.tenant.pk, fed.system.region.pk)
+    fed.judge()
+    assert fed.marks() == marks
+    assert fed.spans() == before
+
+
+def test_zeros_that_a_person_takes_back_withdraw_their_question(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    site = StandingPlant(monkeypatch, settings)
+    site.clock(site.at(TUESDAY, 3))
+    site.measure(MONDAY, STANDING)
+    site.judge()
+    assert len(site.questions()) == 1
+
+    entered = site.plant.productionobservation_set.filter(starts_at__gte=site.at(MONDAY, 0))
+    write(
+        site.system,
+        site.plant,
+        [
+            edit(
+                row.starts_at,
+                revision_id=row.pk,
+                action="revert",
+                expected_revert_token=revert_token(site.plant, row.starts_at),
+            )
+            for row in entered
+        ],
+    )
+    site.judge()
+    assert site.questions() == []
