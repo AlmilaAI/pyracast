@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from django.db.models import Q
 from django.utils import timezone
 
-from pyracast.energy import ENERGY_MAX_MWH, quantize_energy_mwh
+from pyracast.energy import ENERGY_MAX_MWH, ENERGY_QUANTUM_MWH, quantize_energy_mwh
 from pyracast.plants.intervals import SUPPORTED_INTERVAL_MINUTES, sum_tiled_energy, tile_exact
 from pyracast.plants.measurements import (
     Measurement,
@@ -98,8 +98,10 @@ def _equal(row: Reading, group: list[Measurement], written_step_mwh: Decimal) ->
     if total >= float(ENERGY_MAX_MWH):
         return False
     difference = abs(quantize_energy_mwh(Decimal(repr(total))) - row.energy_mwh)
-    # The sum of finer values equals the value that the file rounded.
-    return difference <= (written_step_mwh / 2 if len(group) > 1 else 0)
+    if len(group) == 1:
+        return difference == 0
+    # The file rounded the hour, and storage rounded each value that was summed.
+    return difference <= (written_step_mwh + len(group) * ENERGY_QUANTUM_MWH) / 2
 
 
 def _keeps_mark(row: Reading, saved: Measurement, heads: dict[int, ProductionObservation]) -> bool:
