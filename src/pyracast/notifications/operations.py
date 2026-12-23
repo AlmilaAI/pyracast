@@ -231,7 +231,6 @@ def get_reminder_schedule(
         region=region,
         effective_from=now,
         language=translation.get_language(),
-        hide_recipients=False,
     )
     schedule.region = region
     return schedule, authority.administrator

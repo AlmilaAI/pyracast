@@ -180,7 +180,7 @@ def test_only_the_administrators_of_the_plant_workspace_are_warned() -> None:
         ),
     ],
 )
-def test_the_warning_mail_names_the_plant_its_deletion_time_and_the_recycle_bin(
+def test_the_warning_mail_names_the_plant_its_deletion_time_and_the_deleted_plants(
     recorder: type[Recorder], language: str, subject: str, phrase: str
 ) -> None:
     region, _ = trashed("Lake", NOW - RETENTION + LEAD, language=language)
@@ -192,7 +192,9 @@ def test_the_warning_mail_names_the_plant_its_deletion_time_and_the_recycle_bin(
     assert message.to == ["lake@example.com"]
     assert message.subject == subject
     assert phrase in message.body
-    assert f"{ORIGIN}/app/w/{region.tenant_id}/trash/" in message.body
+    link = {"en": "Open deleted plants", "tr": "Silinen santralleri aç"}[language]
+    assert message.body.endswith(f"{link}: {ORIGIN}/app/w/{region.tenant_id}/trash/")
+    assert "recycle bin" not in message.body
     assert f"{ORIGIN}/app/w/{region.tenant_id}/trash/" in str(
         cast(EmailMultiAlternatives, message).alternatives[0][0]
     )

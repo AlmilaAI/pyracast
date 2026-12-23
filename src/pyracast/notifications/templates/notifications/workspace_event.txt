@@ -5,7 +5,8 @@
 {{ sentence }}
 {% endif %}{% if details %}
 {% for label, value in details %}{{ label }}: {{ value }}
-{% endfor %}{% endif %}{% if next_step %}
-{{ next_step }}
+{% endfor %}{% endif %}{% for step in steps %}{% if step.text %}
+{{ step.text }}
 {% endif %}
-{{ action_label }}: {{ action_url }}{% endautoescape %}
+{{ step.link_label }}: {{ step.link }}
+{% endfor %}{% endautoescape %}

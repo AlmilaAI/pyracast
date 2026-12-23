@@ -17,7 +17,7 @@ const words = {
         south: /^South$/,
         licensed: /^Licensed/,
         selfSeller: "The plant's own company",
-        panels: "Total panel power (DC)",
+        panels: "Panel power (DC)",
         enterPowerMw: "Enter power (MW)",
         start: "When did the plant start producing?",
         submit: "Send for approval",
@@ -37,7 +37,7 @@ const words = {
         south: /^Güney$/,
         licensed: /^Lisanslı/,
         selfSeller: "Santralin kendi şirketi",
-        panels: "Panellerin toplam gücü (DC)",
+        panels: "Panel gücü (DC)",
         enterPowerMw: "Güç girin (MW)",
         start: "Santral ne zaman üretime başladı?",
         submit: "Onaya gönder",
@@ -292,7 +292,7 @@ for (const language of ["en", "tr"] as const) {
 const codeTexts = {
     en: {
         label: "EIC code",
-        hint: "Needed for meter readings; if you do not have it, add it later in Settings → Technical details.",
+        hint: "With this code we fetch your production from the market meter ourselves. It is in your market registration and starts with 40W; if you do not know it, you can add it later.",
         length: "Enter 16 characters.",
         mistyped:
             "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: info@pyracast.app",
@@ -301,7 +301,7 @@ const codeTexts = {
     },
     tr: {
         label: "EIC kodu",
-        hint: "Sayaç verileri için gerekir; elinizde yoksa sonra Ayarlar → Teknik bilgiler bölümünden ekleyebilirsiniz.",
+        hint: "Üretiminizi bu kodla piyasa sayacınızdan kendimiz alırız. Piyasa kaydınızda yazar, 40W ile başlar; bilmiyorsanız sonra ekleyebilirsiniz.",
         length: "16 karakter girin.",
         mistyped:
             "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin. Belgelerinizdekiyle aynıysa Pyracast'e yazın: info@pyracast.app",

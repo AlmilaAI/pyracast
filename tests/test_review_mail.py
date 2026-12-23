@@ -282,7 +282,9 @@ def test_the_rejection_mail_names_the_plant_reason_and_a_link_from_the_configure
     assert deliver_mail() == 1
 
     (message,) = recorder.sent
-    link = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/"
+    link = (
+        f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/settings/?view=configuration"
+    )
     assert message.to == [ADMIN_ADDRESS]
     assert message.subject == "Kayseri solar park was not approved"
     assert REASON in message.body
@@ -477,14 +479,14 @@ DECISION_TEXT: dict[tuple[str, str], tuple[str, str, tuple[str, ...], str, str]]
         "Kayseri solar park is approved",
         "",
         ("Workspace: Tenant",),
-        "Choose who receives the forecast email and when.",
+        "Choose who receives the forecast email.",
         "Set up the forecast email",
     ),
     ("approved", "tr"): (
         "Kayseri solar park onayland\u0131",
         "",
         ("Çal\u0131şma alan\u0131: Tenant",),
-        "Tahmin e-postas\u0131n\u0131n al\u0131c\u0131lar\u0131n\u0131 ve saatlerini belirleyin.",
+        "Tahmin e-postas\u0131n\u0131n al\u0131c\u0131lar\u0131n\u0131 belirleyin.",
         "Tahmin e-postas\u0131n\u0131 ayarla",
     ),
     ("rejected", "en"): (
@@ -492,14 +494,14 @@ DECISION_TEXT: dict[tuple[str, str], tuple[str, str, tuple[str, ...], str, str]]
         "",
         ("Workspace: Tenant", f"Reason: {REASON}"),
         "Correct the details and send the plant for approval again.",
-        "Open plant",
+        "Correct the details",
     ),
     ("rejected", "tr"): (
         "Kayseri solar park onaylanmad\u0131",
         "",
         ("Çal\u0131şma alan\u0131: Tenant", f"Gerekçe: {REASON}"),
         "\u0130stenen bilgileri düzeltip santrali yeniden onaya gönderin.",
-        "Santrali aç",
+        "Bilgileri düzelt",
     ),
     ("suspended", "en"): (
         "Kayseri solar park is suspended",
@@ -537,7 +539,11 @@ def test_a_decision_mail_lists_the_plant_its_workspace_and_the_plant_time_in_bot
 
     (message,) = recorder.sent
     heading, sentence, lines, next_step, label = DECISION_TEXT[(decision, language)]
-    path = "settings/?view=reminders" if decision == "approved" else "forecast/"
+    path = {
+        "approved": "settings/?view=reminders",
+        "rejected": "settings/?view=configuration",
+        "suspended": "forecast/",
+    }[decision]
     link = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/{path}"
     parts = [
         heading,

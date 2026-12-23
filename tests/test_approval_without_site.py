@@ -162,11 +162,13 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
     if moved:
         approval = approve_without_site(site_free)
         assert approval.status_code == 302
-    ReminderSchedule.objects.create(
+    ReminderSchedule.objects.update_or_create(
         region=region,
-        enabled=True,
-        effective_from=APPROVED_AT,
-        include_workspace_members=True,
+        defaults={
+            "enabled": True,
+            "effective_from": APPROVED_AT,
+            "include_workspace_members": True,
+        },
     )
     if moved:
         correct_location(

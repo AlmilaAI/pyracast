@@ -1041,7 +1041,7 @@ function reminderAnswer(
         send_time: "09:30",
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
-        hide_recipients: store.hide && store.saved,
+        hide_recipients: store.hide,
         addresses: administrator
             ? {
                   recipients: store.rows.map((row) => row.address),
@@ -1099,7 +1099,7 @@ function storeOf(
             rows: [],
             language: "en",
             include: false,
-            hide: false,
+            hide: true,
             choices: new Map(),
             revision: 0,
         };

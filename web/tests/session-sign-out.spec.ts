@@ -385,7 +385,9 @@ test("leaving a pending sign-in stage keeps the pending invitation", async ({
     await page
         .getByRole("button", { name: "Use a different account", exact: true })
         .click();
-    await expect(welcome(page)).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Sign in", exact: true }),
+    ).toBeVisible();
     await expect(
         page.getByRole("region", { name: "Invitation" }),
     ).toContainText("You are invited to join Sunfield Energy.");

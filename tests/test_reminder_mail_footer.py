@@ -26,6 +26,11 @@ FOOTERS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def the_email_has_begun(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(jobs, "record_too_short", lambda *_: False)
+
+
 def delivery(language: str) -> NotificationDelivery:
     system = make_system(approved=True)
     system.tenant.name = "Footer workspace"

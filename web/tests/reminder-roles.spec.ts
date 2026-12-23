@@ -2843,13 +2843,14 @@ test("the mock refuses a preview and a save by a member who is not the administr
     expect((await call("GET")).json).toEqual(before);
 });
 
-test("a plant without a schedule opens unticked with Default for every row and the language of the request", async ({
+test("a plant without a schedule opens with hidden recipients, Default for every row and the language of the request", async ({
     page,
 }) => {
     await page.setExtraHTTPHeaders({ "Accept-Language": "tr" });
     await reminderApi(page, { unsaved: true, members: TEAM });
     await openReminders(page);
-    await expect(hideBox(page)).not.toBeChecked();
+    await expect(hideBox(page)).toBeChecked();
+    await hideBox(page).uncheck();
     await expect(
         page.getByLabel("All members", { exact: true }),
     ).not.toBeChecked();
@@ -2863,9 +2864,6 @@ test("a plant without a schedule opens unticked with Default for every row and t
     await expect(
         page.getByRole("listitem").filter({ hasText: ADMIN }),
     ).toContainText("Workspace administrator");
-    await expect(
-        line(savedView(page), "Nobody receives this email yet."),
-    ).toBeVisible();
     await page
         .locator("summary", { hasText: "Forecast email history" })
         .click();

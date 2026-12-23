@@ -198,6 +198,7 @@ export function ForecastSummary({
             )}
             <ProvisionalForecastNotice
                 recordDays={forecast.provisional_record_days}
+                comingDay={forecast.date === plantDay(plant.timezone, 1)}
             />
             {version.time.kind === "warning" && (
                 <Notice warning>

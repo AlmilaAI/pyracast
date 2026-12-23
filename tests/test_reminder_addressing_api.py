@@ -153,12 +153,12 @@ def visible_save(system: System, alice: User, bob: User, **changes: Any) -> Any:
     return put(system, **visible_changes(alice, bob) | changes)
 
 
-def test_a_plant_without_a_schedule_answers_the_visible_default() -> None:
+def test_a_plant_without_a_schedule_starts_with_hidden_recipients() -> None:
     system, _, _ = workspace()
 
     body = client_for(system.member).get(url(system)).json()
 
-    assert body["hide_recipients"] is False
+    assert body["hide_recipients"] is True
     assert [entry["kind"] for entry in body["addresses"]["members"]] == [
         "administrator",
         "member",
