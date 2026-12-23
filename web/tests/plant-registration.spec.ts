@@ -338,7 +338,11 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
                 mounting_type:
                     body.mount_card === "tracker" ? "tracking" : null,
                 forecast_reasons: [
-                    ...preview.forecast_reasons,
+                    ...preview.forecast_reasons.map((reason) =>
+                        reason.remedy === "production_file"
+                            ? { ...reason, after_approval: false }
+                            : reason,
+                    ),
                     reasonFor("in_review", null, { actor: "platform_admin" }),
                 ],
                 production_start: body.production_start,
@@ -885,10 +889,14 @@ for (const language of ["en", "tr"] as const) {
         ).toHaveCount(0);
         await expect(
             page.getByText(
-                tr
-                    ? "Henüz üretim verisi yok. Üretim dosyasını, onaya gönderdikten hemen sonra yüklersiniz."
-                    : "No production data yet. You upload the production file right after sending this for approval.",
+                tr ? "Henüz üretim verisi yok." : "No production data yet.",
+                { exact: true },
             ),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("link", {
+                name: tr ? "Üretim dosyası yükle" : "Upload production file",
+            }),
         ).toBeVisible();
         await expect(page.getByText(fileLength(tr))).toBeVisible();
         await expect(page.getByText(waitsForHistory(tr))).toHaveCount(0);
@@ -2133,10 +2141,14 @@ for (const lang of ["en", "tr"] as const) {
         );
         await expect(
             page.getByText(
-                tr
-                    ? "Henüz üretim verisi yok. Üretim dosyasını, onaya gönderdikten hemen sonra yüklersiniz."
-                    : "No production data yet. You upload the production file right after sending this for approval.",
+                tr ? "Henüz üretim verisi yok." : "No production data yet.",
+                { exact: true },
             ),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("link", {
+                name: tr ? "Üretim dosyası yükle" : "Upload production file",
+            }),
         ).toBeVisible();
     });
 }
