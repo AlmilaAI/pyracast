@@ -2780,6 +2780,39 @@ def test_history_keeps_expected_delivery_through_the_publication_commit(
     assert expected == {HELD_DAY}
 
 
+def test_a_shared_reading_that_ends_between_the_two_delivery_reads_stays_owed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.metering.models import MeterRequirement
+    from pyracast.metering.subscriptions import expected_meter_delivery_days
+    from tests.support.concurrency import committed_elsewhere
+    from tests.support.job_states import seed_completed_meter_history
+    from tests.support.meter_acquisition import bind_projection
+
+    system, plant = unconnected(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW - HOUR)
+    EpiasCollectionJob.objects.filter(connection=link).delete()
+    MeterRequirement.objects.filter(period__collection__metersubscription__connection=link).delete()
+    config = configuration_of_plant(plant)
+    shared = bind_projection(job_for(link, config, REALTIME, HELD_DAY, NOW))
+    ended = False
+
+    def end_after_the_first_read(execute: Any, sql: str, *args: Any) -> Any:
+        nonlocal ended
+        result = execute(sql, *args)
+        if not ended and (
+            'FROM "metering_meterrequirement"' in sql or 'FROM "metering_epiascollectionjob"' in sql
+        ):
+            ended = True
+            committed_elsewhere(lambda: seed_completed_meter_history([shared], now=NOW))
+        return result
+
+    with connection.execute_wrapper(end_after_the_first_read):
+        owed = expected_meter_delivery_days(link, config, HELD_DAY, HELD_DAY, NOW)
+    assert ended
+    assert owed == {HELD_DAY}
+
+
 def test_expected_days_and_measured_hours_follow_distinct_delivery_states(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

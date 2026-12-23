@@ -39,10 +39,7 @@ export function ErrorCard({
     const t = useTranslations("ForecastPerformance");
     const format = useFormat();
     const units = usePlantUnits();
-    const title = t(
-        intervalMinutes === 15 ? "quarter_error_title" : "hourly_error_title",
-        { unit: units.energy },
-    );
+    const quarterly = intervalMinutes === 15;
     const {
         plan_state: planState,
         forecast_error_total_mwh: forecastTotal,
@@ -55,7 +52,9 @@ export function ErrorCard({
         const average = format.summaryQuantity(forecastAverage, units);
         return (
             <section className="comparison-score">
-                <Heading>{title}</Heading>
+                <Heading>
+                    {t(quarterly ? "quarter_error" : "hourly_error")}
+                </Heading>
                 <p className="comparison-error-summary">
                     {share != null
                         ? t("error_average_with_share", {
@@ -99,7 +98,11 @@ export function ErrorCard({
     const paired = planState === "paired";
     return (
         <section className="comparison-score">
-            <Heading>{title}</Heading>
+            <Heading>
+                {t(quarterly ? "quarter_error_title" : "hourly_error_title", {
+                    unit: units.energy,
+                })}
+            </Heading>
             <table className="comparison-values comparison-error-card">
                 <thead>
                     <tr>

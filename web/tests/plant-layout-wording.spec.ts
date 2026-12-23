@@ -253,8 +253,8 @@ for (const language of ["en", "tr"] as const) {
         );
         await expect(layout.locator(".capacity-layout-group li")).toHaveText([
             tr
-                ? "Tek eksenli takip · Zemin (varsayılan)"
-                : "Single-axis tracker · Ground (assumed)",
+                ? "Arazide (varsayılan), güneşi izleyen"
+                : "On the ground (assumed), tracking",
         ]);
         expect(await layout.textContent()).not.toContain("100%");
         expect(await layout.textContent()).not.toContain("%100");
@@ -362,11 +362,11 @@ for (const language of ["en", "tr"] as const) {
 
         await expect(layout.locator(".capacity-layout-group li")).toHaveText([
             tr
-                ? "Grup 1 · Sabit · Çatı · 1,8\u00a0MWp · %60 · eğim 15° · güneye dönük, 20° batıya"
-                : "Array 1 · Fixed · Roof · 1.8\u00a0MWp · 60% · tilt 15° · facing south, 20° toward west",
+                ? "Grup 1 · Çatıda, sabit · 1,8\u00a0MWp · %60 · eğim 15° · güneye dönük, 20° batıya"
+                : "Array 1 · On a roof, fixed · 1.8\u00a0MWp · 60% · tilt 15° · facing south, 20° toward west",
             tr
-                ? "Grup 2 · Sabit · Çatı · 1,2\u00a0MWp · %40 · eğim 15° · güneybatıya dönük, 15° güneye"
-                : "Array 2 · Fixed · Roof · 1.2\u00a0MWp · 40% · tilt 15° · facing southwest, 15° toward south",
+                ? "Grup 2 · Çatıda, sabit · 1,2\u00a0MWp · %40 · eğim 15° · güneybatıya dönük, 15° güneye"
+                : "Array 2 · On a roof, fixed · 1.2\u00a0MWp · 40% · tilt 15° · facing southwest, 15° toward south",
         ]);
 
         const pageText = (await page.locator("main").textContent()) ?? "";

@@ -314,7 +314,7 @@ def test_range_hourly_totals_match_workbook_errors_on_compared_days(
         daily_rows = [row for row in days_rows[header_idx + 1 :] if row and row[0] is not None]
         hourly_header, *hourly_rows = hourly.values
         day_column = daily_header.index("Date")
-        plan_err_col = daily_header.index("KGÜP error (MWh)")
+        plan_err_col = daily_header.index("KGÜP hourly error, total (MWh)")
         compared = {
             day_cell.date()
             for row in daily_rows

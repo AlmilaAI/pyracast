@@ -359,7 +359,7 @@ function Shell({
                                 )
                             }
                         >
-                            <span aria-hidden="true">▦</span> {t("overview")}
+                            {t("overview")}
                         </button>
                     )}
                     {tenant && canManage && (
@@ -405,7 +405,7 @@ function Shell({
                             {...entry(screen === "account")}
                             onClick={() => go(routes.account())}
                         >
-                            <span aria-hidden="true">⚙</span> {t("account")}
+                            {t("account")}
                         </button>
                     )}
                 </nav>

@@ -17,6 +17,9 @@ from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
 HISTORY = b"Start,End,MW\n2026-11-01 11:00,2026-11-01 12:00,10\n"
+UNREADABLE = (
+    b"Start,End,MW\n2026-11-01 11:00,2026-11-01 12:00,=1+1\n2026-11-01 12:00,2026-11-01 13:00,?\n"
+)
 
 
 def open_files(monkeypatch: pytest.MonkeyPatch) -> tuple[Client, str]:
@@ -125,7 +128,7 @@ def test_a_day_that_mixes_steps_is_named_to_the_customer(monkeypatch: pytest.Mon
 
 def test_all_refused_rows_still_have_a_download(monkeypatch: pytest.MonkeyPatch) -> None:
     client, root = open_files(monkeypatch)
-    job = send(client, root, HISTORY.replace(b",10\n", b",=1+1\n"))
+    job = send(client, root, UNREADABLE)
     deliver(job["id"])
     latest = client.get(root).json()["latest"]
     assert latest["stop_reason"] == "no_valid_rows"
@@ -534,20 +537,27 @@ def test_cancel_wins_over_a_late_read_failure(
 
 def test_refused_download_uses_the_readers_language(monkeypatch: pytest.MonkeyPatch) -> None:
     client, root = open_files(monkeypatch)
-    job = send(client, root, HISTORY.replace(b",10\n", b",=1+1\n"))
+    job = send(client, root, UNREADABLE)
     deliver(job["id"])
-    for language, header, reason in (
+    for language, header, formula, unreadable in (
         (
             "tr",
             ("Sayfa", "Sat\u0131r", "Zaman", "Ham değer", "Gerekçe"),
             "Formül hücresi",
+            "Okunamayan değer",
         ),
-        ("en", ("Sheet", "Row", "Time", "Raw value", "Reason"), "Formula cell"),
+        (
+            "en",
+            ("Sheet", "Row", "Time", "Raw value", "Reason"),
+            "Formula cell",
+            "Unreadable value",
+        ),
     ):
         response: Any = client.get(f"{root}{job['id']}/refused.xlsx", HTTP_ACCEPT_LANGUAGE=language)
         assert response["Content-Type"] == XLSX_MIME
         sheet = load_workbook(BytesIO(response.content)).worksheets[0]
         assert list(sheet.iter_rows(values_only=True)) == [
             header,
-            ("CSV", 2, "2026-11-01 11:00", "=1+1", reason),
+            ("CSV", 2, "2026-11-01 11:00", "=1+1", formula),
+            ("CSV", 3, "2026-11-01 12:00", "?", unreadable),
         ]

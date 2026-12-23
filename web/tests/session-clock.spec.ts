@@ -70,7 +70,7 @@ async function signedInOnClock(
 
 async function openSettingsForm(page: Page) {
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -385,7 +385,7 @@ test("a cached workspace list shown again keeps a set cover", async ({
 }) => {
     await signedInOnClock(page);
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })

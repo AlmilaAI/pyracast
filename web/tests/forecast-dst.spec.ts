@@ -41,7 +41,7 @@ async function openDay(page: Page, date: string, starts: string[]) {
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     return page.getByRole("table");
 }

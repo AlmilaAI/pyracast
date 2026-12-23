@@ -12,7 +12,14 @@ from pyracast.db import violated_constraint
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.issued_forecasts import issued_days
-from pyracast.plants.models import MethodIssue, MethodIssueStatus
+from pyracast.plants.models import (
+    LicenceKind,
+    MethodIssue,
+    MethodIssueStatus,
+    RegimeOrigin,
+    SellerKind,
+)
+from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from tests.support.domain import NOW
 from tests.support.method_issues import capacity_of, enroll
 from tests.support.series_reads import SeriesReads, answers, local_day
@@ -23,6 +30,17 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 EARLY = time(8, 50)
 LATE = time(9, 50)
+
+
+def _license(read: SeriesReads) -> None:
+    declare_initial_regime(
+        read.system.member,
+        read.plant,
+        read.system.region,
+        InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF),
+        local_day(-10),
+        origin=RegimeOrigin.WORKSPACE,
+    )
 
 
 @pytest.mark.parametrize(
@@ -158,7 +176,7 @@ def test_live_selection_excludes_otherwise_eligible_retrospective_issues(
         transaction.set_rollback(True)
 
 
-def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
+def test_retrospective_selection_uses_the_newest_paid_calculation_of_each_past_day(
     series_reads: SeriesReads,
     django_assert_num_queries: DjangoAssertNumQueries,
     monkeypatch: pytest.MonkeyPatch,
@@ -168,8 +186,10 @@ def test_retrospective_selection_uses_the_latest_paid_update_on_each_past_day(
 
     expected = {}
     for offset in (-6, -5):
-        expected[local_day(offset)] = series_reads.retrospective(offset, LATE)
-        series_reads.retrospective(offset, EARLY, calculated_at=NOW + timedelta(seconds=1))
+        series_reads.retrospective(offset, LATE)
+        expected[local_day(offset)] = series_reads.retrospective(
+            offset, EARLY, calculated_at=NOW + timedelta(seconds=1)
+        )
     series_reads.retrospective(-8, LATE)
     series_reads.retrospective(-1, LATE)
     for offset in (0, 1):
@@ -297,33 +317,38 @@ def test_retrospective_issues_fill_the_history_before_the_first_live_issue(
     assert all(day["compared_intervals"] > 0 for day in compared["days"][-4:-2])
 
 
-def test_retrospective_pre_1530_runs_compete_by_hourly_error_unmarked_before_first_live_day(
+def test_an_estimate_from_after_the_plan_deadline_is_not_compared_with_a_licensed_plan_day(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    _license(read)
+    read.issue(-1)
+    for offset, clock in ((-3, time(15, 29)), (-2, time(15, 30))):
+        read.meter(offset)
+        read.retrospective(offset, clock)
+
+    before_deadline, at_deadline = read.compare(-3, -2)
+    assert before_deadline["compared_intervals"] > 0
+    assert at_deadline["forecast_slot_at"] is None
+    assert at_deadline["compared_intervals"] == 0
+
+
+def test_a_licensed_plant_compares_one_unmarked_estimate_before_its_first_live_day(
     series_reads: SeriesReads,
 ) -> None:
     from io import BytesIO
 
     from openpyxl import load_workbook
 
-    from pyracast.plants.models import LicenceKind, RegimeOrigin, SellerKind
-    from pyracast.plants.regime import InitialRegime, declare_initial_regime
-
     read = series_reads
-    declare_initial_regime(
-        read.system.member,
-        read.plant,
-        read.system.region,
-        InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF),
-        local_day(-10),
-        origin=RegimeOrigin.WORKSPACE,
-    )
+    _license(read)
     # First live day is -1; day -2 is strictly before first_live_day.
     read.issue(-1)
     read.meter(-1, 0.0, by_hour=dict.fromkeys(range(7, 18), 20.0))
     read.meter(-2, 0.0, by_hour=dict.fromkeys(range(7, 18), 20.0))
 
     retro_0950 = read.retrospective(-2, time(9, 50), power_mw=23.0)
-    read.retrospective(-2, time(12, 50), power_mw=25.0)
-    read.retrospective(-2, time(17, 50), power_mw=20.5)
+    read.retrospective(-2, time(12, 50), calculated_at=NOW - timedelta(hours=1), power_mw=20.5)
 
     [compared] = read.compare(-2, -2)
     assert datetime.fromisoformat(compared["forecast_slot_at"]) == retro_0950.slot_at

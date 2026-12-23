@@ -84,13 +84,14 @@ def held_issue(
     issued_at: datetime = NOW,
     cutoff_at: datetime | None = None,
     reference_at: datetime | None = None,
+    version: str = VERSION,
 ) -> MethodIssue:
     return MethodIssue.objects.create(
         plant=facts.plant,
         capacity=capacity_of(facts.plant),
         configuration=facts.plant.current_configuration,
         facts=facts,
-        version=VERSION,
+        version=version,
         slot_at=slot,
         reference_at=reference_at if reference_at is not None else slot,
         target_date=day,
