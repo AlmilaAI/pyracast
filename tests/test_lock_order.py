@@ -1129,7 +1129,6 @@ def test_morning_releases_platform_locks_before_transport(morning: Morning) -> N
     }
 
 
-@pytest.mark.django_db(transaction=True, databases="__all__")
 def test_an_access_probe_and_its_closing_take_platform_locks_without_a_morning_job(
     morning: Morning,
 ) -> None:
@@ -1153,6 +1152,7 @@ def test_an_access_probe_and_its_closing_take_platform_locks_without_a_morning_j
     assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1,), (2,)}
 
 
+@pytest.mark.django_db(transaction=True, databases="__all__")
 def test_replacements_lock_the_workspace_before_units_without_locking_people(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
