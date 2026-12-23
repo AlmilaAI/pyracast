@@ -31,6 +31,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.plants.runtime import dispatch_calibrations
+from pyracast.trash import restore_region, trash_region
 from tests.support.calibration_preparation import add_days
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System
@@ -372,6 +373,27 @@ def test_a_promotion_that_keeps_raising_stops_after_three_recorded_failures(
     assert calls == [run.pk] * 3
     assert automatic_decisions(plant) == [("calibration_automatic_skipped", "promotion_failed")] * 3
     assert not CalibrationActivation.objects.exists()
+
+
+def test_a_request_of_a_deleted_plant_waits_for_its_restoration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    run = automated_candidate(system, plant)
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(training, "attempt_promotion", lambda *_: False)
+        interrupted.setattr(training, "request_preparation", lambda *_: None)
+        assert training.run_calibration(run.pk, NOW)
+    scope = (Member(system.member), system.tenant.pk, system.region.pk)
+    trash_region(*scope)
+    due = NOW + timedelta(hours=1)
+    preparation.request_preparation([plant.pk], due)
+    assert committed_request(plant.pk) == due
+    assert automatic_decisions(plant) == []
+    restore_region(*scope)
+    assert preparation.prepare_requested_calibrations(due) == []
+    assert automatic_decisions(plant) == [("calibration_automatically_activated", None)]
+    assert committed_request(plant.pk) is None
 
 
 def test_a_request_is_prepared_only_while_it_is_due(monkeypatch: pytest.MonkeyPatch) -> None:

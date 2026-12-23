@@ -289,8 +289,8 @@ def _prepare_requested(plant_id: int, now: datetime | None) -> CalibrationRun | 
         Tenant.objects.select_for_update().get(pk=tenant_id)
         Region.objects.select_for_update().get(pk=region_id)
         due_at = (
-            Plant.objects.select_for_update()
-            .filter(pk=plant_id)
+            Plant.objects.select_for_update(of=("self",))
+            .filter(active_plant(), pk=plant_id)
             .values_list("calibration_preparation_due_at", flat=True)
             .first()
         )

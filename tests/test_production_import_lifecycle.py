@@ -264,7 +264,10 @@ def test_days_saved_before_a_deletion_are_judged_after_the_restoration(
     deliver()
     assert (job.status, job.progress["written"]) == ("queued", 1)
     Plant.objects.filter(pk=plant.pk).update(
-        stops_unjudged_since=None, stop_judgement_due_at=None, stop_evidence_changed_since=None
+        stops_unjudged_since=None,
+        stop_judgement_due_at=None,
+        stop_evidence_changed_since=None,
+        calibration_preparation_due_at=None,
     )
     trash_region(*scope[:3])
     restore_region(*scope[:3])
@@ -273,3 +276,4 @@ def test_days_saved_before_a_deletion_are_judged_after_the_restoration(
     plant.refresh_from_db()
     assert plant.stops_unjudged_since is not None
     assert plant.stops_unjudged_since <= ProductionObservation.objects.get().starts_at
+    assert plant.calibration_preparation_due_at is not None
