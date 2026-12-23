@@ -3,15 +3,21 @@ from dataclasses import replace
 from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone, translation
 from dramatiq.brokers.stub import StubBroker
 
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LAST_REQUEST_START
+from pyracast.change_requests.operations import approve_request, submit_incident
+from pyracast.change_requests.queries import request_detail
 from pyracast.hosted_weather.models import SatelliteLightDay, WeatherReceipt
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.candidate_retirement import withdraw_unbacked_candidates
@@ -21,7 +27,12 @@ from pyracast.incidents.candidates import (
     available_candidates,
 )
 from pyracast.incidents.evidence import select_incidents
-from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, StopDecision
+from pyracast.incidents.models import (
+    OutageCandidate,
+    OutageCandidateEvidence,
+    PlantIncident,
+    StopDecision,
+)
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
 from pyracast.incidents.stop_decisions import (
     judged_from,
@@ -258,6 +269,42 @@ def test_recording_the_stop_by_hand_closes_its_question(site: StandingPlant) -> 
     assert site.marks()[0] == site.at(MONDAY, 10)
     site.judge()
     assert (site.questions(), site.verdicts()) == ([], ["recorded"])
+
+
+def test_an_approved_report_of_a_member_closes_the_question(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    [card] = site.questions()
+    member = User.objects.create_user(username="technician")
+    Membership.objects.create(user=member, tenant=site.system.tenant)
+    scope = (site.system.tenant.pk, site.system.region.pk, site.plant.pk)
+    report = submit_incident(
+        Member(member),
+        *scope,
+        action="create",
+        idempotency_key=uuid4(),
+        values={
+            "kind": "other",
+            "title": "",
+            "notes": "",
+            "starts_at": card.starts_at,
+            "ends_at": card.ends_at,
+            "effect": "plant_stopped",
+            "stations_out": [],
+            "available_dc_mw": None,
+        },
+    )
+    site.judge()
+    assert [row.pk for row in site.questions()] == [card.pk]
+
+    administrator = Member(site.system.member)
+    fingerprint = request_detail(administrator, scope[0], report.pk)["review_fingerprint"]
+    approve_request(administrator, scope[0], report.pk, review_fingerprint=fingerprint)
+    record = PlantIncident.objects.get(plant=site.plant)
+    assert (record.starts_at, record.ends_at) == (card.starts_at, card.ends_at)
+    assert (record.kind, record.title, record.planned) == ("other", "", False)
+    site.judge()
+    assert site.questions() == []
 
 
 @pytest.mark.parametrize(("free", "verdict"), [(range(10, 12), "price"), ([10], "asked")])

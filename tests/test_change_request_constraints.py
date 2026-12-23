@@ -9,6 +9,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.change_requests.models import ChangeRequest, ChangeRequestStatus, IncidentChange
 from pyracast.change_requests.operations import reject_request
 from pyracast.db import violated_constraint
+from pyracast.incidents.models import OutageEffect
 from tests.support.change_request_boundaries import (
     incident_request,
     make_request_case,
@@ -57,6 +58,27 @@ def test_the_database_refuses_an_incident_proposal_that_ends_before_it_starts(
         == "incidentchange_ends_at_chk"
     )
     rows.update(ends_at=F("starts_at") + timedelta(minutes=1))
+
+
+@pytest.mark.parametrize("title", ["", "Inverter 2"])
+@pytest.mark.parametrize("ended", [False, True], ids=["ongoing", "ended"])
+@pytest.mark.parametrize("effect", OutageEffect.values)
+def test_the_database_keeps_an_outage_proposal_with_and_without_a_title(
+    effect: str, ended: bool, title: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = make_request_case(monkeypatch)
+    rows = IncidentChange.objects.filter(request=incident_request(case))
+    rows.update(
+        effect=effect,
+        stations_out=[1] if effect == OutageEffect.STATIONS_OUT else [],
+        available_dc_mw=5 if effect == OutageEffect.REDUCED_CAPACITY else None,
+        ends_at=F("starts_at") + timedelta(hours=1) if ended else None,
+        title=title,
+    )
+
+    assert rows.get().title == title
+    assert refusal(lambda: rows.update(starts_at=None)) == "incidentchange_values_chk"
+    assert refusal(lambda: rows.update(kind="")) == "incidentchange_values_chk"
 
 
 def test_database_check_constraints_reject_negative_and_overflow_change_item_energy(

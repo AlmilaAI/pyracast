@@ -240,8 +240,9 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
+    await page.getByLabel("Effect").selectOption("plant_stopped");
     await page
-        .getByLabel("Title", { exact: true })
+        .getByLabel("Title (optional)", { exact: true })
         .fill("Browser inverter outage");
     await page.getByLabel("Start", { exact: true }).fill(outageTimes.starts);
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -354,9 +355,7 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByLabel("Day and time production resumed", { exact: true })
         .fill(outageTimes.ends);
-    await page
-        .getByRole("button", { name: "Save return", exact: true })
-        .click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(

@@ -1,6 +1,6 @@
 import hashlib
 import json
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, dataclass, replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -46,7 +46,9 @@ class Observation:
 
     @property
     def identity(self) -> str:
-        return hashlib.sha256(json.dumps(astuple(self), default=str).encode()).hexdigest()
+        # The updates a sweep finds write versions and refusals; they must not start it again.
+        source = replace(self, version=None, refusal=None)
+        return hashlib.sha256(json.dumps(astuple(source), default=str).encode()).hexdigest()
 
     def cutoff(self, now: datetime) -> datetime:
         return max(
