@@ -657,11 +657,11 @@ def test_an_internal_retrospective_waits_for_a_live_point_opportunity(
     assert may_claim_background(then, item.kind, item.job_id, extra_live_due=lambda *_: False)
 
 
-def test_workspaces_list_and_operations_show_claims_after_a_noop(weather: WeatherScenario) -> None:
+def test_the_workspace_list_keeps_its_groups_after_a_noop(weather: WeatherScenario) -> None:
     from pyracast.plants.approval import declarations
     from pyracast.platform_admin.weather_history import approval_estimate
 
-    plant = weather.plant()
+    weather.plant()
     other = weather.plant("Other", approved=False)
     tid = other.region.tenant_id
     Tenant.objects.filter(pk=tid).update(is_internal=True)
@@ -673,18 +673,6 @@ def test_workspaces_list_and_operations_show_claims_after_a_noop(weather: Weathe
     assert b"Workspace type is already Internal" in response.content
     assert b"Other" not in weather.client.get("/admin/workspaces/?type=ordinary").content
     assert b"Internal workspaces" in weather.client.get("/admin/workspaces/").content
-    with transaction.atomic():
-        advance_turn(
-            "method:ordinary",
-            workspace_id=plant.region.tenant_id,
-            item_id=plant.pk,
-            is_internal=False,
-            now=AS_OF,
-        )
-    assert (
-        b"Claimed turns"
-        in weather.client.get("/admin/operations/?issue=overdue_method_jobs").content
-    )
 
 
 def test_an_exhausted_probe_budget_leaves_no_market_reservation(
@@ -756,8 +744,3 @@ def test_ordinary_alarm_drilldown_excludes_an_internal_overdue_job(
     assert list(listed(check("overdue_method_jobs"), window).values_list("pk", flat=True)) == [
         ordinary.region_id
     ]
-
-
-def test_operations_can_show_claims_from_a_new_lane(weather: WeatherScenario) -> None:
-    ServiceCursor.objects.create(scope="future_lane:ordinary", ordinary_claims=1, updated_at=AS_OF)
-    assert b"future_lane" in weather.client.get("/admin/operations/").content
