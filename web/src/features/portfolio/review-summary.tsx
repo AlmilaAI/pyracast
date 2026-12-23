@@ -10,6 +10,7 @@ import { useLabel } from "@/ui/vocabulary";
 import { ContactText } from "@/ui/contact-email";
 import {
     formatForecastReason,
+    sufficientFileRequest,
     type ForecastReason,
 } from "@/features/plant/forecast-notice";
 import { AssumedBadge } from "./assumed-badge";
@@ -1315,7 +1316,14 @@ export function ReviewSummary({
                         ))}
                     {!shownData.forecast_reasons.some((r) => r.first_day) && (
                         <p className="fine review-footer">
-                            {t("reviewFooter")}
+                            {sufficientFileRequest(
+                                shownData.forecast_reasons,
+                                true,
+                            )
+                                ? config(
+                                      "forecastNotice.production_file_length",
+                                  )
+                                : t("reviewFooter")}
                         </p>
                     )}
                 </>
