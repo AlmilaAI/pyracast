@@ -55,7 +55,7 @@ variable "acme_email" {
 variable "machine_type" {
   description = "VM capacity for PostgreSQL, frontend, API, broker and independent workers."
   type        = string
-  default     = "e2-medium"
+  default     = "e2-standard-2"
 }
 
 variable "artifact_cleanup_dry_run" {
