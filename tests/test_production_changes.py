@@ -42,7 +42,7 @@ from pyracast.plants.measurements import (
 )
 from pyracast.plants.meter_outages import NO_OUTAGES
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
-from pyracast.plants.observations import run_values
+from pyracast.plants.observations import effective_entries
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.performance import plant_production_comparison
@@ -446,7 +446,7 @@ def test_status_and_source_cells_are_stored_as_written(
     stored = ProductionObservation.objects.get(pk=relabelled["ids"][0])
     assert (stored.energy_mwh, stored.source, stored.supersedes_id) == (Decimal(3), word, saved)
     again = _upload(system, plant, [_file_row(slot, 3, "valid", word)])
-    assert again == relabelled
+    assert again == {**relabelled, "created": 0, "existing": 1}
     assert ProductionObservation.objects.filter(pk=stored.pk, is_current=True).exists()
     curtailed = _upload(system, plant, [_file_row(slot, 2, "curtailed", word)])
     assert curtailed["created"] == 1
@@ -2167,7 +2167,7 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
     # 8x input growth: O(N log N) stays well under 18x; an O(N^2) per-slot scan exceeds 60x.
     assert large_work / small_work < 18
 
-    def counted_index_and_run_values(hours: int) -> int:
+    def counted_index_and_entries(hours: int) -> int:
         counter = [0]
         obs_rows: list[ProductionObservation] = []
         for idx in range(hours):
@@ -2207,14 +2207,14 @@ def test_production_history_31_day_revert_preview_preserves_boundary_and_half_ho
                     is_reverted=False,
                 )
             )
-        assert len(run_values(obs_rows, 1)) == hours
+        assert len(effective_entries(obs_rows)) == hours
         index = RevertPreviewIndex(1, obs_rows, (), NO_OUTAGES)
         for row in obs_rows:
             if row.code_run == 1:
                 assert len(index.overlapping_after_revert(row.id, row.starts_at, row.ends_at)) == 1
         return counter[0]
 
-    assert counted_index_and_run_values(512) / counted_index_and_run_values(64) < 18
+    assert counted_index_and_entries(512) / counted_index_and_entries(64) < 18
 
 
 def test_direct_undo_refuses_when_settlement_changes_displayed_outcome_and_preserves_replay(

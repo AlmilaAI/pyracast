@@ -17,7 +17,6 @@ from pyracast.plants.measurements import (
     Measurement,
     ProductionMeasurements,
     select_production_measurements,
-    unbound_observation_floor,
 )
 from pyracast.plants.models import (
     PlantConfiguration,
@@ -25,7 +24,7 @@ from pyracast.plants.models import (
     ProductionImportJob,
     ProductionObservation,
 )
-from pyracast.plants.observations import run_values
+from pyracast.plants.observations import earlier_entries, effective_entries
 from pyracast.plants.production_changes import (
     PreparedChange,
     ProductionChange,
@@ -82,15 +81,38 @@ class Changes:
     fingerprint: str = ""
 
 
-def _equal(row: Reading, group: list[Measurement]) -> bool:
-    if tile_exact(group, row.starts_at, row.ends_at) is None or not all(
-        m.quality == row.quality for m in group
-    ):
+def _equal(row: Reading, group: list[Measurement], written_step_mwh: Decimal) -> bool:
+    if tile_exact(group, row.starts_at, row.ends_at) is None:
         return False
     total = sum_tiled_energy(m.energy_mwh for m in group)
     if total >= float(ENERGY_MAX_MWH):
         return False
-    return quantize_energy_mwh(Decimal(repr(total))) == row.energy_mwh
+    difference = abs(quantize_energy_mwh(Decimal(repr(total))) - row.energy_mwh)
+    # The sum of finer values equals the value that the file rounded.
+    return difference <= (written_step_mwh / 2 if len(group) > 1 else 0)
+
+
+def _keeps_mark(row: Reading, saved: Measurement, heads: dict[int, ProductionObservation]) -> bool:
+    """A file without a status column says nothing against a mark that a person set."""
+    head = heads.get(saved.pk) if saved.pk is not None else None
+    typed = head is not None and head.production_import_id is None
+    return saved.quality == row.quality or (typed and not row.status_stated)
+
+
+def _unchanged(
+    rows: list[Reading],
+    overlaps: list[list[Measurement]],
+    heads: dict[int, ProductionObservation],
+) -> set[int]:
+    # A spreadsheet writes 8.00 as 8, so the finest digit among its neighbours tells the step.
+    steps: dict[timedelta, Decimal] = {}
+    for row in rows:
+        steps[row.length] = min(row.last_digit_mwh, steps.get(row.length, row.last_digit_mwh))
+    return {
+        i
+        for i, (row, group) in enumerate(zip(rows, overlaps, strict=True))
+        if _equal(row, group, steps[row.length]) and all(_keeps_mark(row, m, heads) for m in group)
+    }
 
 
 def _classify_overlaps(
@@ -152,11 +174,11 @@ def _classify_projection(
     starts = [r.starts_at for r in chunk.rows]
     ends = [r.ends_at for r in chunk.rows]
     code_run = configuration.code_run
-    floor = unbound_observation_floor(configuration.plant_id, now) if code_run else None
     changed: set[int] = set()
     sets: list[Reading] = []
+    unchanged = _unchanged(chunk.rows, overlaps, heads)
     for i, row in enumerate(chunk.rows):
-        if i in blocked or _equal(row, overlaps[i]):
+        if i in blocked or i in unchanged:
             continue
         changed.add(i)
         sets.append(row)
@@ -197,25 +219,12 @@ def _classify_projection(
         for row in sets
     ]
     post_active = sorted([*live_active, *pending], key=lambda row: (row.starts_at, row.pk or 0))
-    eligible_run0 = (
-        sorted(
-            (
-                row
-                for row in selected.eligible_manual
-                if row.code_run == 0
-                and (floor is None or row.starts_at >= floor)
-                and not row.is_reverted
-            ),
-            key=lambda row: (row.starts_at, row.pk or 0),
-        )
-        if code_run > 0
-        else []
-    )
-    post_manual = run_values([*post_active, *eligible_run0], code_run, unbound_floor=floor)
+    earlier = earlier_entries(selected.eligible_manual, code_run)
+    post_manual = effective_entries([*post_active, *earlier])
     touched_spans = sorted([*reverted_spans, *((row.starts_at, row.ends_at) for row in sets)])
     post_active_spans = sorted((row.starts_at, row.ends_at) for row in post_active)
     post_manual_spans = sorted((row.starts_at, row.ends_at) for row in post_manual)
-    return touched_spans, eligible_run0, post_active_spans, post_manual_spans
+    return touched_spans, earlier, post_active_spans, post_manual_spans
 
 
 def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
@@ -241,19 +250,18 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
             or any(ends[i - 1] != starts[i] for i in indices[1:])
         ):
             blocked.update(indices)
-    # Hash hidden protected rows (run-0 manual and unmasked providers) so review and commit agree.
-    if job.configuration.code_run > 0:
-        for r0 in sorted(
-            (
-                r
-                for r in selected.eligible_manual
-                if r.code_run == 0 and r.starts_at < h_end and r.ends_at > h_start
-            ),
-            key=lambda r: (r.starts_at, r.ends_at, r.pk),
-        ):
-            digest.update(
-                repr(("run0", r0.pk, r0.starts_at, r0.ends_at, r0.energy_mwh, r0.quality)).encode()
+    # Hash hidden protected rows (entries of earlier runs and unmasked providers) so review and
+    # commit agree.
+    for entry in earlier_entries(selected.eligible_manual, job.configuration.code_run):
+        if entry.starts_at < h_end and entry.ends_at > h_start:
+            hidden = (
+                entry.pk,
+                entry.starts_at,
+                entry.ends_at,
+                entry.energy_mwh,
+                entry.quality,
             )
+            digest.update(repr(("earlier", *hidden)).encode())
     for p in sorted(
         (p for p in selected.selection.providers if p.starts_at < h_end and p.ends_at > h_start),
         key=lambda p: (p.starts_at, p.ends_at),
@@ -261,9 +269,9 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
         digest.update(repr(("provider", p.starts_at, p.ends_at, p.energy_mwh, p.quality)).encode())
     # A shifted saved hour can join two incoming hours into one indivisible replacement.
     _propagate_blocked(blocked, affected)
-    # Fixed-point pass enforcing the post-change coverage rule across hidden run-0 and providers.
+    # Fixed-point pass enforcing the post-change coverage rule across hidden entries and providers.
     while True:
-        touched_spans, eligible_run0, post_active_spans, post_manual_spans = _classify_projection(
+        touched_spans, earlier, post_active_spans, post_manual_spans = _classify_projection(
             job.configuration,
             selected,
             chunk,
@@ -277,7 +285,7 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
             break
         violations = _coverage_violations(
             touched_spans,
-            eligible_run0,
+            earlier,
             selected.selection.providers,
             post_active_spans,
             post_manual_spans,
@@ -290,10 +298,12 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
             for m, indices in affected:
                 if m.starts_at < target.ends_at and m.ends_at > target.starts_at:
                     added.update(indices)
-            for r0 in eligible_run0:
-                if r0.starts_at < target.ends_at and r0.ends_at > target.starts_at:
+            for entry in earlier:
+                if entry.starts_at < target.ends_at and entry.ends_at > target.starts_at:
                     added.update(
-                        range(bisect_right(ends, r0.starts_at), bisect_left(starts, r0.ends_at))
+                        range(
+                            bisect_right(ends, entry.starts_at), bisect_left(starts, entry.ends_at)
+                        )
                     )
         if added <= blocked:
             break
@@ -301,10 +311,11 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
         _propagate_blocked(blocked, affected)
     changes.fingerprint = digest.hexdigest()
     changed = set()
+    unchanged = _unchanged(chunk.rows, overlaps, heads)
     for i, row in enumerate(chunk.rows):
         if i in blocked:
             changes.refused.append(row.refusal("partial_interval_overlap"))
-        elif _equal(row, overlaps[i]):
+        elif i in unchanged:
             changes.counts["unchanged"] += 1
         else:
             changed.add(i)

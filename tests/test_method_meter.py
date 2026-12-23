@@ -859,7 +859,7 @@ def test_editing_a_stop_to_unknown_before_the_slot_restores_its_training_hour(
     assert [(row.starts_at, row.quality) for row in production.selection.effective] == expected
 
 
-def test_select_plant_meter_fetches_code_run_starts_in_one_query_across_configurations(
+def test_select_plant_meter_asks_no_more_for_a_plant_with_many_configurations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from django.db import connection
@@ -889,18 +889,12 @@ def test_select_plant_meter_fetches_code_run_starts_in_one_query_across_configur
     assert cfg is not None
     start, end = local_day_bounds(DAY, cfg.timezone)
 
-    def count_queries() -> tuple[int, int]:
+    def count_queries() -> int:
         with CaptureQueriesContext(connection) as queries:
             select_plant_meter(plant, start, end, SLOT)
-        rev_queries = sum(
-            'FROM "metering_epiasconnectionrevision"' in query["sql"]
-            and 'FROM "metering_epiassnapshot"' not in query["sql"]
-            for query in queries.captured_queries
-        )
-        return len(queries.captured_queries), rev_queries
+        return len(queries.captured_queries)
 
-    one_cfg_total, one_cfg_rev = count_queries()
-    assert one_cfg_rev == 1
+    one_configuration = count_queries()
 
     # Add four technical revisions sharing the same positive code run.
     for _ in range(4):
@@ -922,9 +916,7 @@ def test_select_plant_meter_fetches_code_run_starts_in_one_query_across_configur
         )
     assert PlantConfiguration.objects.filter(plant=plant, code_run=1).count() == 5
 
-    five_cfg_total, five_cfg_rev = count_queries()
-    assert five_cfg_rev == 1
-    assert five_cfg_total == one_cfg_total
+    assert count_queries() == one_configuration
 
     # Switch to a second code run and revise again so configurations span two positive runs.
     connect(plant, system.admin, client, identity=run_two)
@@ -946,9 +938,7 @@ def test_select_plant_meter_fetches_code_run_starts_in_one_query_across_configur
     )
     assert PlantConfiguration.objects.filter(plant=plant).count() == 7
 
-    two_runs_total, two_runs_rev = count_queries()
-    assert two_runs_rev == 1
-    assert two_runs_total == one_cfg_total
+    assert count_queries() == one_configuration
 
 
 def test_issued_meter_values_survive_a_code_change_at_the_same_instant(
@@ -983,7 +973,7 @@ def test_issued_meter_values_survive_a_code_change_at_the_same_instant(
         inputs=prepared.manifest | {"target_runs": prepared.target_runs[day.isoformat()]},
     )
     attach(monkeypatch, plant, system.admin, SLOT, Meter(12, code=OTHER_CODE))
-    assert not prepare(site, SLOT, {}, meter_known_by=SLOT).inputs.meter
+    assert prepare(site, SLOT, {}, meter_known_by=SLOT).inputs.meter == expected
     pinned = prepare(
         site,
         SLOT,
