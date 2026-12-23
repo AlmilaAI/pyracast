@@ -120,12 +120,12 @@ from pyracast.plants.capacity import (
 from pyracast.plants.forecasting import power_limit
 from pyracast.plants.incident_policy import hides_detection_hours
 from pyracast.plants.models import (
+    CONFIRMED_IMPORT_STATUSES,
     MeasurementBasis,
     Plant,
     PlantCapacity,
     PlantConfiguration,
     ProductionImportJob,
-    ProductionImportJobStatus,
     ProductionObservation,
 )
 from pyracast.plants.observations import manual_observation_scope
@@ -174,10 +174,6 @@ _QUICK_TRANSIENT_CODES = frozenset(
         "reservation_expired",
         "reservation_changed",
     }
-)
-_IMPORT_ACTIVE_STATUSES = (
-    ProductionImportJobStatus.QUEUED,
-    ProductionImportJobStatus.WRITING,
 )
 
 
@@ -1799,7 +1795,7 @@ def _commit_evaluation(
             and current_reference_models(current_config, current_rows) == snapshot.current_models
             and scan.restart_owed_from is None
             and not ProductionImportJob.objects.filter(
-                plant_id=plant.pk, status__in=_IMPORT_ACTIVE_STATUSES
+                plant_id=plant.pk, status__in=CONFIRMED_IMPORT_STATUSES
             ).exists()
             and current_incident_revision_ids(plant.pk, snapshot.start, snapshot.end)
             == snapshot.incident_revision_ids
@@ -1921,7 +1917,7 @@ def advance_outage_reference(
 
     # Step 3: defer while a production import is queued or writing (0 HTTP calls).
     if ProductionImportJob.objects.filter(
-        plant_id=configuration.plant_id, status__in=_IMPORT_ACTIVE_STATUSES
+        plant_id=configuration.plant_id, status__in=CONFIRMED_IMPORT_STATUSES
     ).exists():
         _finish_unverified(
             claim,
