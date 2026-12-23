@@ -625,6 +625,7 @@ class RecheckCause(models.TextChoices):
     MATURE_CONFIRMED_ABSENCE = "mature_confirmed_absence"
     MATURE_UNUSABLE_STORED = "mature_unusable_stored"
     YOUNG_DEFERRAL = "young_deferral"
+    # Also a span with bad answers: `last_validated_outcome` tells which.
     LEGACY_AMBIGUOUS_RECHECK = "legacy_ambiguous_recheck"
 
 

@@ -4797,6 +4797,9 @@ msgstr ""
 "Günlük toplamayı yeniden başlatmak için doğrulanmış piyasa birimleriyle yeni"
 " bir geçerlilik tarihli eşleme oluşturun."
 
+msgid "Set aside after bad answers"
+msgstr "Bozuk yanıt yüzünden bekletilenler"
+
 msgid "Set automatically"
 msgstr "Otomatik belirlendi"
 
@@ -5031,6 +5034,9 @@ msgstr "Otomatik başlatıldı · %(time)s"
 
 msgid "Started by %(user)s · %(time)s"
 msgstr "Başlatan: %(user)s · %(time)s"
+
+msgid "Starts again by itself"
+msgstr "Kendiliğinden yeniden başlar"
 
 msgid "State"
 msgstr "Durum"
@@ -6084,6 +6090,9 @@ msgid "Try %(count)s day again"
 msgid_plural "Try %(count)s days again"
 msgstr[0] "%(count)s günü yeniden dene"
 msgstr[1] "%(count)s günü yeniden dene"
+
+msgid "Trying the weather service again"
+msgstr "Hava servisi yeniden deneniyor"
 
 msgid "UEVÇB EIC"
 msgstr "UEVÇB EIC kodu"

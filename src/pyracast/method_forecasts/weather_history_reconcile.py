@@ -60,6 +60,7 @@ from .weather_feeds import (
 from .weather_history_attempts import pending_attempt, reconcile_pending_feed_attempt
 from .weather_history_spending import month_start
 from .weather_history_state import lock_history_plant
+from .weather_resumption import passing_stop_exists, resume_stopped_weather
 
 logger = logging.getLogger(__name__)
 BATCH = 20
@@ -306,19 +307,37 @@ def _search_earlier_days(now: datetime, is_quiet: QuietCheck) -> None:
     _earlier_days_searches.defer(EARLIER_DAYS_SEARCH, now)
 
 
+def _service_state(now: datetime) -> tuple[bool, bool]:
+    """Whether a rate limit has passed and whether a stop waits to pass, in one statement."""
+    rows = WeatherService.objects.annotate(stopped=passing_stop_exists()).values_list(
+        "rate_limited_until", "stopped"
+    )
+    services = list(rows)
+    return (
+        any(until is not None and until <= now for until, _ in services),
+        any(stopped for _, stopped in services),
+    )
+
+
 def reconcile_weather_feeds(
     now: datetime,
     *,
     admission: CycleAdmission | None = None,
 ) -> None:
     sampled = max(now, timezone.now())
-    WeatherService.objects.filter(rate_limited_until__lte=sampled).update(rate_limited_until=None)
+    limit_passed, stop_waits = _service_state(sampled)
+    if limit_passed:
+        WeatherService.objects.filter(rate_limited_until__lte=sampled).update(
+            rate_limited_until=None
+        )
     is_quiet = quiet_for_planning if admission is None else admission.quiet_for_planning
     if not is_quiet(sampled):
         return
     outdated = current_point_feeds().exclude(contract_sha256=feed_contract_sha256(Mode.PAID))
+    resumption = (("resumption", partial(resume_stopped_weather, sampled)),) if stop_waits else ()
     run_steps(
         (
+            *resumption,
             ("earlier_days_search", partial(_search_earlier_days, now, is_quiet)),
             ("rollovers", partial(_rollovers.visit, outdated, _rollover, now, is_quiet)),
             (
