@@ -94,6 +94,7 @@ from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
 from pyracast.method_forecasts.slots import due_slot_jobs, issuable
 from pyracast.method_forecasts.status import regions_with_weather_key_refusal
 from pyracast.method_forecasts.stop_judgement_runtime import regions_with_stops_unjudged
+from pyracast.method_forecasts.version_comparison import regions_with_worse_version
 from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import (
     attention_conditions,
@@ -442,6 +443,11 @@ CHECKS: tuple[Check, ...] = (
         "meter_days_missing",
         "plants",
         lambda window: Q(pk__in=regions_with_silent_meters(window.now)),
+    ),
+    Check(
+        "forecast_version_worse",
+        "plants",
+        lambda window: Q(pk__in=regions_with_worse_version(window.now)),
     ),
     Check("overdue_method_jobs", "plants", _overdue_method_jobs),
     Check("interrupted_method_jobs", "plants", _interrupted_method_jobs),

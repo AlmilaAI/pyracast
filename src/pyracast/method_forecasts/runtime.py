@@ -96,6 +96,7 @@ from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
 from .retrospective_throttle import live_work_open
 from .slots import WAITING, due_slot_jobs, issuable, refusal_cleared
+from .version_comparison import record_error_comparison
 
 logger = logging.getLogger(__name__)
 
@@ -676,6 +677,7 @@ def _compute(
         lambda: elapsed() - started,
         label=attempt.label(lease.job.slot_at),
     )
+    record_error_comparison(rows, prepared)
     if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
         raise ComputationError
     return [

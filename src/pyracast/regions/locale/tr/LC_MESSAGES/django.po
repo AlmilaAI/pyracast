@@ -2070,6 +2070,9 @@ msgstr ""
 "kontrol edin; servis aynı anahtarı kabul edince erişim kendiliğinden açılır."
 " Değişen anahtarı veya yenilenen kotayı Ayarlar sayfasında onaylayın."
 
+msgid "Forecast worse than the former method"
+msgstr "Tahmin önceki yöntemden kötü"
+
 msgid ""
 "Forecasts and emails continue at the current location until you approve this"
 " move."
@@ -3487,6 +3490,15 @@ msgstr "Sonuç"
 
 msgid "Outcomes need review"
 msgstr "İncelenmesi gereken kayıtlar"
+
+msgid ""
+"Over the last 21 metered days the hourly error was more than 5% above the "
+"former method's. Ask the developers to compare both and decide on going "
+"back."
+msgstr ""
+"Ölçümü olan son 21 günde saatlik hata önceki yöntemin hatasından %5'ten "
+"fazla yüksek. Geliştiricilerden ikisini karşılaştırıp geri dönmeye karar "
+"vermelerini isteyin."
 
 msgid "Overview"
 msgstr "Genel bakış"

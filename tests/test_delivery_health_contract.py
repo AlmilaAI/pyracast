@@ -28,6 +28,7 @@ COUNTERS = (
     "regular_mail_not_planned",
     "full_stops_not_checked",
     "meter_days_missing",
+    "forecast_version_worse",
     "morning_weather_late",
     "weather_unreadable",
     "weather_history_stopped",
