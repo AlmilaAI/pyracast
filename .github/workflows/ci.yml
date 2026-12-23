@@ -749,7 +749,7 @@ jobs:
     needs: merge_proof
     if: *unproven
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 39
     strategy:
       fail-fast: false
       matrix:
@@ -778,7 +778,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Confirm source checkout
+      - &confirm-checkout
+        name: Confirm source checkout
         id: checkout
         if: ${{ !cancelled() && (steps.checkout_first.outcome == 'success' || steps.checkout_retry.outcome == 'success') }}
         run: ':'
@@ -822,13 +823,13 @@ jobs:
           exit 1
       - name: Run the Python tests
         id: tests
-        timeout-minutes: 25
+        timeout-minutes: 34
         env:
           PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
           PYRACAST_DEAD_PEER_TEST: '1'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }}
-          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1080
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1620
       - name: Upload the part's verified execution and coverage data
         id: evidence
         if: ${{ !cancelled() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') }}
@@ -876,7 +877,10 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - *checkout
+      - *checkout-first
+      - *checkout-wait
+      - *checkout-retry
+      - *confirm-checkout
       - *node-release
       - *cached-node
       - name: Install web dependencies
@@ -923,6 +927,9 @@ jobs:
         shell: python
         env:
           MATRIX_PART: ${{ matrix.part }}
+          OUTCOME_checkout_first: ${{ steps.checkout_first.outcome }}
+          OUTCOME_checkout_wait: ${{ steps.checkout_wait.outcome }}
+          OUTCOME_checkout_retry: ${{ steps.checkout_retry.outcome }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
@@ -949,7 +956,10 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - *checkout
+      - *checkout-first
+      - *checkout-wait
+      - *checkout-retry
+      - *confirm-checkout
       - *node-release
       - *cached-node
       - name: Install web dependencies
@@ -990,6 +1000,9 @@ jobs:
         shell: python
         env:
           MATRIX_PART: ${{ matrix.part }}
+          OUTCOME_checkout_first: ${{ steps.checkout_first.outcome }}
+          OUTCOME_checkout_wait: ${{ steps.checkout_wait.outcome }}
+          OUTCOME_checkout_retry: ${{ steps.checkout_retry.outcome }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}

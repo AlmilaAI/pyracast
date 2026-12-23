@@ -13,7 +13,8 @@
   it, retire its data code and its test as [ARCHITECTURE.md](../ARCHITECTURE.md#database) says,
   in the same change.
 - Python parts check `--session-timeout` between tests: leave an ordinary test and teardown in the step
-  limit, setup and uploads in the job's. A long job gets about 2.5 times its longest successful run.
+  limit, setup and uploads in the job's. The limits let a machine three times slower than usual finish;
+  other long jobs get about 2.5 times their longest successful run.
 - Every Sunday the Python suite also runs at 00:20, 09:20 and 23:50 Istanbul time
   (`.github/workflows/time-of-day.yml`), gating nothing: repair what a red run names.
 - Web check commands run `scripts/check_web.py` outside the project environment; after editing its header,
