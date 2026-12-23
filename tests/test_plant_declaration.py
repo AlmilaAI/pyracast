@@ -7,6 +7,7 @@ import pytest
 from django.contrib.auth.models import User
 from django.core.cache import caches
 from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
@@ -21,12 +22,14 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.serializers import PlantParametersInput
 from pyracast.regions.models import AuditEvent, Region
 from tests.support.admin_setup import plant_without_declaration
+from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import System, make_system
 from tests.support.method_issues import capacity_of
 from tests.support.ob4 import SiteFree, approve_without_site, site_free_approval
 from tests.support.ob4 import site_free as site_free
 from tests.support.openapi import components
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -404,3 +407,64 @@ def test_a_capacity_save_of_a_plant_without_a_declaration_is_refused(
 
     assert refused.value.code == ErrorCode.CONFIGURATION_UNAVAILABLE
     assert [row.export_limit_mw for row in capacity_rows(capacity_of(plant))] == [40]
+
+
+@pytest.mark.parametrize(("mounting", "arrays"), [("tracking", "assumed"), ("fixed", "declared")])
+def test_an_open_technical_details_form_keeps_the_inverter_power_support_corrected(
+    monkeypatch: pytest.MonkeyPatch, mounting: str, arrays: str
+) -> None:
+    system, plant = make_plant(monkeypatch, mounting_type=mounting)
+    administrator = Client()
+    administrator.force_login(system.member)
+    path = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/"
+    support, _ = verified_admin()
+    layout = reverse("admin:workspace_plant_layout", args=(system.region.pk, 1))
+
+    def support_saves(inverter: str) -> None:
+        page = support.get(layout).context
+        payload: dict[str, object] = {}
+        for form in (
+            page["form"],
+            page["array_formset"].management_form,
+            page["station_formset"].management_form,
+            *page["array_formset"].forms,
+        ):
+            for bound in form:
+                value = bound.value()
+                payload[bound.html_name] = "" if value is None else value
+        payload |= {
+            "inverter_capacity_mw": inverter,
+            "storage_present": "no",
+            "other_generation_present": "no",
+            "form_action": "save",
+        }
+        if arrays == "declared":
+            payload |= {"arrays-0-tilt": "25", "arrays-0-azimuth": "180"}
+        saved = support.post(layout, payload)
+        assert saved.status_code == 302, [
+            saved.context["form"].errors,
+            saved.context["array_formset"].errors,
+        ]
+
+    support_saves("110")
+    opened = administrator.get(path.removesuffix(f"{plant.pk}/")).json()["results"][0]
+    shown = opened["parameters"]
+    assert shown["inverter_capacity_mw"] == 110
+    assert (shown["mounting_type"] is None) is (arrays == "declared")
+
+    support_saves("120")
+    renamed = administrator.put(
+        path,
+        {
+            "name": "Renamed",
+            **({"mounting_type": shown["mounting_type"]} if shown["mounting_type"] else {}),
+            "production_start": shown["production_start"],
+            "inverter_capacity_mw": shown["inverter_capacity_mw"],
+            "measurement_basis": shown["measurement_basis"],
+            "expected_revision": opened["parameters_revision"],
+        },
+        content_type="application/json",
+    )
+
+    (row,) = capacity_of(plant).rows.all()
+    assert (renamed.status_code, row.inverter_capacity_mw) == (409, 120)

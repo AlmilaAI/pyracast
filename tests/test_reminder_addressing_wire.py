@@ -399,7 +399,9 @@ def prepare_shape(system: System, monkeypatch: pytest.MonkeyPatch, shape: str) -
         monkeypatch.setattr(jobs, "build_message", broken)
 
 
-NO_FIGURES = "The forecast for Wednesday 11 November 2026 could not be prepared."
+NO_FIGURES = (
+    "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by 15:25."
+)
 FOOTER = "The workspace administrators choose who receives this email."
 
 
@@ -410,13 +412,13 @@ def expected_text(system: System, shape: str) -> str:
     if shape == "file":
         lines = [
             *heading,
-            "Tomorrow (Wed 11 Nov 2026): 150.00 MWh",
+            "Tomorrow · Wed 11 Nov 2026: 150.00 MWh",
             "",
             "Hour  MWh",
             "09:00  75.000",
             "10:00  75.000",
             "",
-            "Today (Tue 10 Nov 2026): 100.00 MWh",
+            "Today's forecast · Tuesday 10 November 2026: 100.00 MWh",
             "",
             "Open forecast in Pyracast:",
             f"{plant}?date=2026-11-11",

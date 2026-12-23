@@ -37,7 +37,6 @@ from pyracast.notifications.zero_price_question import (
     asked_plants,
     question_action,
     question_advice,
-    question_details,
     question_headline,
     question_recipients,
 )
@@ -254,10 +253,10 @@ def _zero_price_hours(mail: OutboundMail) -> EventMessage | None:
     return EventMessage(
         region.tenant_id,
         f"{plant.name}: {question_headline(question)}",
-        question_advice(),
+        question_advice(question, units, region.timezone),
         question_action(),
         stop_hours_url(outages_url(region), question.day),
-        (*_plant_details(region), *question_details(question, units, region.timezone)),
+        _plant_details(region),
     )
 
 
