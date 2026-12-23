@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 import pytest
 from openpyxl import load_workbook
 
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.incidents.operations import save_incident
 from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import MeasurementBasis, ProductionObservation
@@ -143,3 +145,31 @@ def test_a_day_curtailed_throughout_names_that_as_its_reason(
     assert day["compared_intervals"] == 0
     assert day["plan_state"] == ("missing" if linked else "none")
     assert day["forecast_error_total_mwh"] is None
+
+
+def test_an_outage_of_unknown_effect_beside_curtailed_hours_stays_the_days_reason(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    start = plan_day_start(read, -1)
+    read.meter(-1, 20)
+    _issued(read, time(9, 50), 70)
+    save_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind="grid",
+        title="Outage",
+        notes="",
+        starts_at=start,
+        ends_at=start + 12 * HOUR,
+        effect="unknown",
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    _mark_curtailed(read, range(12, 24))
+
+    [day] = read.compare(-1, -1)
+    assert day["compared_intervals"] == 0
+    assert day["reason"] == "outage_impact_unknown"

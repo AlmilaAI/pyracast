@@ -1022,18 +1022,16 @@ def _uncompared_reason(
         if day in waiting:
             return DayReason.PRODUCTION_NOT_IN_YET
         return DayReason.INCOMPLETE_OR_INVALID_DAY
-    if all(actual_map[k].outage for k in usable_actual_keys):
+    if not any(actual_map[k].comparable for k in usable_actual_keys):
         unknown_spans = tuple(
             (row.starts_at.astimezone(UTC), row.ends_at.astimezone(UTC) if row.ends_at else None)
             for row in day_overlays
             if row.effect_unknown
         )
-        if unknown_spans and any(
-            _overlaps_any(k[0], k[1], unknown_spans) for k in usable_actual_keys
-        ):
+        if any(_overlaps_any(k[0], k[1], unknown_spans) for k in usable_actual_keys):
             return DayReason.OUTAGE_IMPACT_UNKNOWN
-        return DayReason.FULL_OUTAGE
-    if not any(actual_map[k].comparable for k in usable_actual_keys):
+        if all(actual_map[k].outage for k in usable_actual_keys):
+            return DayReason.FULL_OUTAGE
         return DayReason.CURTAILED
     if forecast_time is not None:
         if picked_option is None:
