@@ -980,6 +980,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/registered-plants/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_registered_plants_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/sites/": {
         parameters: {
             query?: never;
@@ -3942,6 +3958,17 @@ export interface components {
          * @enum {string}
          */
         RegionStatusEnum: "pending" | "approved" | "suspended" | "rejected";
+        RegisteredPlantOutput: {
+            readonly name: string;
+            readonly code: string;
+        };
+        RegisteredPlantsOutput: {
+            /** @description The closest names first, at most 8. */
+            readonly plants: components["schemas"]["RegisteredPlantOutput"][];
+            /** @description Further plants have this name too. */
+            readonly more: boolean;
+            readonly list_held: boolean;
+        };
         /**
          * @description * `licensed` - Licensed
          *     * `unlicensed_own_site` - Unlicensed, its own site uses the energy first
@@ -9819,6 +9846,74 @@ export interface operations {
             };
             /** @description Use the content type specified for this request. */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_registered_plants_retrieve: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredPlantsOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

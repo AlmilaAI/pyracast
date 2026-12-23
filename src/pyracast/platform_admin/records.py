@@ -567,6 +567,7 @@ _VISIT_ACTIVITY_LABELS: dict[tuple[str, str], StrOrPromise] = {
     ("GET", "market-participant"): gettext_lazy("Company market registration"),
     ("PUT", "market-participant"): gettext_lazy("Company market registration saved"),
     ("POST", "market-participant/balance-groups"): gettext_lazy("Balance group updated"),
+    ("GET", "registered-plants"): gettext_lazy("Plant name search"),
     ("GET", "trash/regions"): gettext_lazy("Deleted plants"),
     ("GET", "regions/location-change-requests"): gettext_lazy("Location change requests"),
     ("GET", "regions/plants"): gettext_lazy("Plant technical details"),

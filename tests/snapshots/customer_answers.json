@@ -2165,6 +2165,14 @@
           "workspace_member_count": 1
         }
       ],
+      "/api/tenants/1/registered-plants/?name=solar": [
+        200,
+        {
+          "list_held": false,
+          "more": false,
+          "plants": []
+        }
+      ],
       "/api/tenants/1/sites/": [
         200,
         {
@@ -4392,6 +4400,13 @@
           "send_time": "09:30",
           "state": "waiting_for_approval",
           "workspace_member_count": 1
+        }
+      ],
+      "/api/tenants/1/registered-plants/?name=solar": [
+        403,
+        {
+          "code": "workspace_admin_required",
+          "message": "Only the workspace administrator can do this."
         }
       ],
       "/api/tenants/1/sites/": [
