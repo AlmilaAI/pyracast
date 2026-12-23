@@ -26,10 +26,13 @@ def steady(ghi_wm2: float, gti_wm2: float) -> Answer:
 
 
 def satellite_provider(
-    answer: Answer, requests: list[httpx.Request] | None = None
+    answer: Answer,
+    requests: list[httpx.Request] | None = None,
+    now: Callable[[], datetime] | None = None,
 ) -> httpx.MockTransport:
     """The provider's archive answering every hourly variable a request names, by model when it
-    names several. Like the real one it refuses a request with a label after the present UTC day."""
+    names several. Like the real one it refuses a request with a label after the present UTC day
+    of `now`, the clock of the request; by default Django's."""
 
     def send(request: httpx.Request) -> httpx.Response:
         if requests is not None:
@@ -39,7 +42,7 @@ def satellite_provider(
             datetime.fromisoformat(params[name]).replace(tzinfo=UTC)
             for name in ("start_hour", "end_hour")
         )
-        today = timezone.now().astimezone(UTC).date()
+        today = (now or timezone.now)().astimezone(UTC).date()
         for name, label in (("start_hour", first), ("end_hour", last)):
             if label.date() > today:
                 allowed = f"from {ARCHIVE_FIRST_DAY} to {today}"
@@ -91,14 +94,13 @@ def serve_satellite(
 ) -> None:
     """Let the outage scan fetch through the real client from a simulated provider."""
     settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
-    transport = satellite_provider(answer, requests)
 
     def fetch(request: SatelliteRequest, access: Any, **options: Any) -> SatelliteSeries:
         return fetch_outage_satellite(
             request,
             access,
             now=options["now"],
-            transport=transport,
+            transport=satellite_provider(answer, requests, options["now"]),
             usage=options.get("usage", Usage.SATELLITE),
             debit_day=options.get("debit_day"),
         )

@@ -3,7 +3,6 @@ from typing import Any
 
 import httpx
 import pytest
-from django.utils import timezone
 
 from pyracast.method_forecasts.outage_sources import satellite_request
 from pyracast.openmeteo.access import access_for
@@ -90,16 +89,15 @@ def test_customer_satellite_rejects_incompatible_source_data(
         )
 
 
-def test_only_hours_that_have_passed_are_asked_for(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_only_hours_that_have_passed_are_asked_for() -> None:
     now = START.replace(hour=23, minute=20)
-    monkeypatch.setattr(timezone, "now", lambda: now)
     requests: list[httpx.Request] = []
     midnight = START.replace(hour=0)
     light = fetch_satellite_light(
         SatelliteRequest(39, 35, midnight, midnight + 24 * HOUR),
         access_for("fake-paid-key", production=True),
         now=lambda: now,
-        transport=satellite_provider(steady(500, 600), requests),
+        transport=satellite_provider(steady(500, 600), requests, lambda: now),
     )
     [sent] = requests
     assert sent.url.params["end_hour"] == "2026-11-16T23:00"
@@ -108,16 +106,13 @@ def test_only_hours_that_have_passed_are_asked_for(monkeypatch: pytest.MonkeyPat
     assert {hours[22:] for hours in light.ghi_wm2.values()} == {(600, None)}
 
 
-def test_the_service_refuses_a_label_after_the_present_day_and_says_why(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(timezone, "now", lambda: START)
+def test_the_service_refuses_a_label_after_the_present_day_and_says_why() -> None:
     with pytest.raises(OpenMeteoError) as refused:
         fetch_satellite(
             SatelliteRequest(39, 35, START, START + 24 * HOUR),
             access_for("fake-paid-key", production=True),
             now=lambda: START + 24 * HOUR,
-            transport=satellite_provider(steady(500, 600)),
+            transport=satellite_provider(steady(500, 600), now=lambda: START),
         )
     assert refused.value.log_fields == {
         "code": "provider_refused",
@@ -163,7 +158,7 @@ def test_the_outage_reference_asks_for_horizontal_radiation_only() -> None:
         request,
         access_for("fake-paid-key", production=True),
         now=lambda: START + 5 * HOUR,
-        transport=satellite_provider(steady(500, 600), requests),
+        transport=satellite_provider(steady(500, 600), requests, lambda: START + 5 * HOUR),
     )
 
     [sent] = requests
