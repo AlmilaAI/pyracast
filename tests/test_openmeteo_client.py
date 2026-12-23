@@ -132,7 +132,7 @@ def test_each_endpoint_sends_the_exact_query_for_its_mode(key: str, kind: str) -
     assert len(result.requests) == len(requests)
     for record, request in zip(result.requests, requests, strict=True):
         assert request.method == "GET"
-        assert request.headers["User-Agent"] == "pyracast/1"
+        assert request.headers["User-Agent"] == f"python-httpx/{httpx.__version__}"
         assert request.headers["Accept-Encoding"] == "identity"
         assert record.mode == mode
         assert record.endpoint == endpoint

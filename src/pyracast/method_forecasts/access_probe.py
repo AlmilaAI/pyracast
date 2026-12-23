@@ -28,7 +28,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.hosted_weather.selection import admissible_runs
-from pyracast.openmeteo.access import Access, Mode, configured_access
+from pyracast.openmeteo.access import ROADS, Access, Mode, configured_access
 from pyracast.openmeteo.client import ExchangeMeter, ExchangeSpec, OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.satellite import SatelliteRequest, fetch_satellite_light
@@ -171,11 +171,15 @@ class ProbeMeter(DatabaseExchangeMeter):
 
 
 def dispatch_access_probe(actor: Actor[[int], None], *, now: datetime) -> int:
-    probe = _probe_needed(Mode.PAID)
+    return sum(_dispatch(actor, road, now) for road in ROADS[Mode.PAID])
+
+
+def _dispatch(actor: Actor[[int], None], road: Mode, now: datetime) -> int:
+    probe = _probe_needed(road)
     if probe is None:
         return 0
-    service = WeatherService.objects.get(mode=Mode.PAID)
-    passing = list(probe.refusals(Mode.PAID).values_list("pk", flat=True))
+    service = WeatherService.objects.get(mode=road)
+    passing = list(probe.refusals(road).values_list("pk", flat=True))
     if (
         (service.rate_limited_until and service.rate_limited_until > now)
         or account_refusal(service, passing=passing)
@@ -205,8 +209,9 @@ def deliver_access_probe(service_id: int) -> None:
         return
     try:
         access = configured_access()
-        if access.mode != service.mode:
+        if access.mode != Mode.PAID:
             return
+        access = access.by(Mode(service.mode))
         meter = ProbeMeter(access, probe.usage, timezone.now, purpose=ACCESS_PROBE, probe=probe)
         question(access, meter)
     except OpenMeteoError as error:

@@ -54,7 +54,10 @@ from tests.support.weather_loads import AS_OF, SECOND, WeatherScenario
 from tests.support.weather_loads import weather as weather
 from tests.support.workspace_isolation import database_fingerprint, rows_as_json
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 
 
 def written_forms(moment: datetime) -> tuple[str, str]:

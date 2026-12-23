@@ -15,6 +15,7 @@ from pyracast.hosted_weather.accounting import (
     settle_receipt,
 )
 from pyracast.hosted_weather.capacity import (
+    ACCESS_CODES,
     Admission,
     admission,
     lock_service,
@@ -26,8 +27,9 @@ from pyracast.hosted_weather.models import (
     WeatherReceipt,
     WeatherService,
 )
+from pyracast.hosted_weather.roads import next_open_road, open_road
 from pyracast.openmeteo.access import Access
-from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec, OpenMeteoError
+from pyracast.openmeteo.client import Endpoint, ExchangeOutcome, ExchangeSpec, OpenMeteoError
 from pyracast.openmeteo.satellite import (
     SatelliteLight,
     SatelliteRequest,
@@ -70,7 +72,7 @@ class DatabaseExchangeMeter:
 
     @transaction.atomic(durable=True)
     def prepare(self, spec: ExchangeSpec, at: datetime) -> PendingExchange:
-        service = lock_service(self.access.mode, self.access)
+        service = lock_service(self.access.road, self.access)
         now = self.clock()
         if self.debit_day is not None and now.astimezone(UTC).date() != self.debit_day:
             raise OpenMeteoError("debit_day_changed", retryable=True)
@@ -127,6 +129,28 @@ class PendingExchange:
         settle_receipt(receipt, outcome, max(received_at, self.meter.clock()))
 
 
+def _another_road_may_serve(error: OpenMeteoError) -> bool:
+    return error.code in (*ACCESS_CODES.values(), "provider_refused") or (
+        error.code == "provider_request_failed" and error.status_code != 429
+    )
+
+
+def _by_open_road[Light](access: Access, fetch: Callable[[Access], Light]) -> Light:
+    road = open_road(access.mode, Endpoint.SATELLITE)
+    while True:
+        try:
+            return fetch(access.by(road))
+        except OpenMeteoError as error:
+            onward = (
+                next_open_road(access.mode, road, Endpoint.SATELLITE)
+                if _another_road_may_serve(error)
+                else None
+            )
+            if onward is None:
+                raise
+            road = onward
+
+
 def fetch_outage_satellite(
     request: SatelliteRequest,
     access: Access,
@@ -136,12 +160,15 @@ def fetch_outage_satellite(
     usage: Usage = Usage.SATELLITE,
     debit_day: date | None = None,
 ) -> SatelliteSeries:
-    return fetch_satellite(
-        request,
+    return _by_open_road(
         access,
-        now=now,
-        transport=transport,
-        meter=DatabaseExchangeMeter(access, usage, now, debit_day=debit_day),
+        lambda road: fetch_satellite(
+            request,
+            road,
+            now=now,
+            transport=transport,
+            meter=DatabaseExchangeMeter(road, usage, now, debit_day=debit_day),
+        ),
     )
 
 
@@ -153,12 +180,15 @@ def fetch_outage_light(
     usage: Usage,
     transport: httpx.BaseTransport | None = None,
 ) -> SatelliteLight:
-    return fetch_satellite_light(
-        request,
+    return _by_open_road(
         access,
-        now=now,
-        transport=transport,
-        meter=DatabaseExchangeMeter(access, usage, now),
+        lambda road: fetch_satellite_light(
+            request,
+            road,
+            now=now,
+            transport=transport,
+            meter=DatabaseExchangeMeter(road, usage, now),
+        ),
     )
 
 

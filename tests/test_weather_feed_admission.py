@@ -291,6 +291,7 @@ def test_delivery_health_and_console_retry_work_at_zero_plants(weather: WeatherS
     _clear_refusal(verified_admin()[0])
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_stale_access_refusal_retry_cannot_clear_a_later_refusal(weather: WeatherScenario) -> None:
     _metered(weather)
     _refuse(weather)

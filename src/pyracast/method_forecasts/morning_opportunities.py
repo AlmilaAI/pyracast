@@ -14,7 +14,7 @@ from pyracast.background.deadlines import LEASE
 from pyracast.background.lease import held, owns, release, take
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
-from pyracast.hosted_weather.capacity import ACCESS_CODES, provider_denial
+from pyracast.hosted_weather.capacity import ACCESS_CODES
 from pyracast.hosted_weather.models import (
     AttemptOutcome,
     AttemptStatus,
@@ -27,10 +27,11 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.models import (
     MorningOpportunityStatus as Status,
 )
+from pyracast.hosted_weather.roads import denied_everywhere, open_road
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
-from pyracast.openmeteo.access import Access, Mode
+from pyracast.openmeteo.access import ROADS, Access, Mode
 from pyracast.openmeteo.access import configured_access as configured_access
-from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.client import Endpoint, OpenMeteoError
 from pyracast.openmeteo.series import Point
 
 from .assemble import morning_day_over
@@ -165,18 +166,19 @@ def _restore_misses(
 
 
 def _denial_at(mode: Mode, cutoff: datetime) -> str:
-    kind = (
+    kinds = [
         WeatherIncident.objects.filter(
             Q(resolved_at__isnull=True) | Q(resolved_at__gt=cutoff),
-            service__mode=mode,
+            service__mode=road,
             kind__in=ACCESS_CODES,
             opened_at__lte=cutoff,
         )
         .order_by("generation")
         .values_list("kind", flat=True)
         .first()
-    )
-    return ACCESS_CODES[IncidentKind(kind)] if kind else ""
+        for road in ROADS[mode]
+    ]
+    return ACCESS_CODES[IncidentKind(kinds[0])] if kinds[0] and all(kinds) else ""
 
 
 def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, clamped: bool) -> None:
@@ -193,12 +195,12 @@ def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, cla
             until=Max("retry_after_until")
         )["until"]
     else:
-        denial = provider_denial(mode)
+        denial = denied_everywhere(mode)
         row.key_refused = bool(denial)
-        service = WeatherService.objects.filter(mode=mode).first()
+        service = WeatherService.objects.get(mode=open_road(mode, Endpoint.SINGLE_RUNS))
         row.blocked_until = (
             service.rate_limited_until
-            if service and service.rate_limited_until and service.rate_limited_until > cutoff
+            if service.rate_limited_until and service.rate_limited_until > cutoff
             else None
         )
     until = (

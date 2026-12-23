@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from pyracast.errors import ConflictError, ErrorCode
-from pyracast.hosted_weather.capacity import account_refusal, capacity, estimated_weight, item_spec
+from pyracast.hosted_weather.capacity import capacity, estimated_weight, item_spec
 from pyracast.hosted_weather.models import (
     ChargeBucket,
     WeatherFeed,
@@ -19,6 +19,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.roads import weather_refusal
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.approval import Declarations, declarations
 from pyracast.plants.models import Plant, PlantConfiguration
@@ -128,7 +129,7 @@ def initial_requests(
         calls = len(costs)
         weight = sum(costs, Decimal(0))
         room = capacity(service, terms, now)
-        notice = account_refusal(service)
+        notice = weather_refusal(Mode.PAID)
         rolling = room.rolling
         protected = weight > room.other or weight + room.history_weight > room.guard
         feed.entry_remaining_items = sum(

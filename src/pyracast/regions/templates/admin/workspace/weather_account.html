@@ -5,6 +5,7 @@
 {% elif account.condition %}
   <p class="callout callout--warn">{% blocktranslate with gen=account.credential_generation %}Deployed weather credential does not match attested generation #{{ gen }}. Paid requests are blocked until attested.{% endblocktranslate %}</p>
 {% endif %}
+{% if account.by_free_road %}<p class="callout callout--warn">{% translate "Weather now comes from the free access." %}</p>{% endif %}
 {% if account.cooldown %}<p>{% blocktranslate with when=account.cooldown|date:"j M Y, H:i" %}Provider delay active until {{ when }}.{% endblocktranslate %}</p>{% endif %}
 {% if account.reopened_at %}<p>{% blocktranslate with when=account.reopened_at|date:"j M Y, H:i" %}A refused weather request was accepted again on {{ when }}.{% endblocktranslate %}</p>{% endif %}
 {% if account.returning_refusals %}<p class="callout callout--warn">{% blocktranslate with count=account.returning_refusals %}Weather requests were refused and accepted again {{ count }} times in the last 24 hours. The log gives the reason.{% endblocktranslate %}</p>{% endif %}

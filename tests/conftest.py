@@ -4,6 +4,7 @@ import math
 import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import cast
 
 import pytest
 from django.conf import settings as django_settings
@@ -340,6 +341,14 @@ def retry_jitter(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
 
     set_jitter(0)
     return set_jitter
+
+
+@pytest.fixture
+def paid_road_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For what the paid account does by itself; tests/test_weather_roads.py has both roads."""
+    from pyracast.openmeteo.access import ROADS, Mode
+
+    monkeypatch.setitem(cast("dict[Mode, tuple[Mode, ...]]", ROADS), Mode.PAID, (Mode.PAID,))
 
 
 @pytest.fixture

@@ -38,8 +38,9 @@ from pyracast.hosted_weather.models import (
     WeatherTerms,
     WeatherUsage,
 )
-from pyracast.openmeteo.access import Access, configured_access
-from pyracast.openmeteo.client import ExchangeKind
+from pyracast.hosted_weather.roads import open_road
+from pyracast.openmeteo.access import Access, Mode, configured_access
+from pyracast.openmeteo.client import Endpoint, ExchangeKind
 
 from .slots import reopen_refused_morning
 from .weather_history_operations import _locked_platform
@@ -365,7 +366,7 @@ def reopen_accepted_access(
     `answered` holds each refusal open when the request was sent and when it was last observed;
     `still_open` selects the same kind of refusals now.
     """
-    service = lock_service(access.mode, access)
+    service = lock_service(access.road, access)
     refusals = list(still_open.select_for_update(of=("self",)).order_by("pk"))
     if (
         receipt.status != AttemptStatus.SETTLED
@@ -480,6 +481,7 @@ def weather_account(now: datetime) -> dict[str, object]:
         credential_generation=service.credential_generation,
         deployment=service.credential_deployment_ref,
         condition=weather_credential_condition(service),
+        by_free_road=open_road(Mode.PAID, Endpoint.SINGLE_RUNS) == Mode.FREE,
         known=room.known_ops + room.known_other,
         buffer=service.unverified_opening_weight,
         guard=room.guard,

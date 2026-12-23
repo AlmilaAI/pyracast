@@ -30,6 +30,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherTerms,
 )
+from pyracast.hosted_weather.roads import open_road
 from pyracast.incidents.candidate_retirement import (
     CandidateScope,
     pay_owed_restart,
@@ -999,6 +1000,8 @@ def _durable_satellite_blocker(
     )
     if WeatherIncident.objects.filter(blocked, service=service, status="open").exists():
         return "request_refused"
+    if service.mode == Mode.FREE:
+        return None
     room = capacity(service, terms, now)
     if terms.monthly_allowance is None or (
         room.rolling and service.unverified_opening_weight is None
@@ -1017,8 +1020,9 @@ def _satellite_access_probe(
         return error.code, None
     if access.mode != Mode.PAID:
         return "paid_mode_required", None
-    service = WeatherService.objects.select_related("active_terms").filter(mode=Mode.PAID).first()
-    if service is None or (terms := service.active_terms) is None:
+    access = access.by(open_road(access.mode, Endpoint.SATELLITE))
+    service = WeatherService.objects.select_related("active_terms").get(mode=access.road)
+    if (terms := service.active_terms) is None:
         return "no_safe_capacity_bound", None
     hours = 24 if request is None else (request.end - request.start) // HOUR
     probe = ExchangeSpec(
@@ -1218,7 +1222,7 @@ def _quiet_backoff_for_code(code: str, now: datetime) -> tuple[datetime, bool]:
     if code == "insufficient_capacity":
         return now + RECHECK, False
     rate_limited_until = (
-        WeatherService.objects.filter(mode=Mode.PAID)
+        WeatherService.objects.filter(mode=open_road(Mode.PAID, Endpoint.SATELLITE))
         .values_list("rate_limited_until", flat=True)
         .first()
     )

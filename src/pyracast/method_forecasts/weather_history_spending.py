@@ -17,7 +17,8 @@ from pyracast.hosted_weather.models import (
     WeatherUsage,
 )
 from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.openmeteo.access import configured_access
+from pyracast.hosted_weather.roads import open_road
+from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import Endpoint, OpenMeteoError
 
 # Final admission under the allowance lock sets the charge month; the guard allows for clock skew.
@@ -77,17 +78,20 @@ class BackgroundAllowance:
         )
 
 
-def background_allowance(now: datetime, *, locked: bool = False) -> BackgroundAllowance:
+def background_allowance(
+    now: datetime, *, locked: bool = False, road: Mode | None = None
+) -> BackgroundAllowance:
     denied = BackgroundAllowance(frozenset(), frozenset())
     try:
         access = configured_access()
     except OpenMeteoError:
         return denied
+    access = access.by(road or open_road(Mode.PAID, Endpoint.SINGLE_RUNS))
     if locked:
-        service = lock_service("paid")
+        service = lock_service(access.road)
         now = timezone.now()
     else:
-        service = WeatherService.objects.select_related("active_terms").get(mode="paid")
+        service = WeatherService.objects.select_related("active_terms").get(mode=access.road)
     endpoints = set()
     for kind in ("single_run", "fixed_24h"):
         spec = item_spec(kind)

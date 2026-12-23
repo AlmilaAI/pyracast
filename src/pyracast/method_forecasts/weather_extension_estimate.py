@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from math import ceil
 
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
-from pyracast.hosted_weather.capacity import account_refusal, history_guard
+from pyracast.hosted_weather.capacity import history_guard
 from pyracast.hosted_weather.models import (
     ChargeBucket,
     WeatherExtensionDay,
@@ -17,6 +17,8 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.plan import DAY, forward_published_items
+from pyracast.hosted_weather.roads import weather_refusal
+from pyracast.openmeteo.access import Mode
 from pyracast.update_clock import update_windows
 
 from .weather_extension_budget import history_remaining_room, ordinary_commitments
@@ -198,7 +200,7 @@ def estimate_point_weather(
     if (
         spend.extension_status == WeatherExtensionStatus.STOPPED
         or feed.status == WeatherFeedStatus.STOPPED
-        or account_refusal(service)
+        or weather_refusal(Mode(feed.mode))
     ):
         status_name = "stopped"
         admissible = 0
