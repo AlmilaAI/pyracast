@@ -388,7 +388,7 @@ def test_the_tracked_exceptions_are_exactly_the_reviewed_entries() -> None:
     fix_status = (
         "in the default C/POSIX locale, and the distroless image contains no compiled locales "
         "under /usr/lib/locale (and no CP1255 locale). Debian 13 has no fixed libc6 package yet "
-        "(Debian bug 1157142). Rechecked 2026-12-22. End it by pinning a base image that carries "
+        "(Debian bug 1157142). Rechecked 2026-12-23. End it by pinning a base image that carries "
         "the fix."
     )
 
@@ -398,16 +398,18 @@ def test_the_tracked_exceptions_are_exactly_the_reviewed_entries() -> None:
             "vulnerability": "CVE-2026-146838",
             "package": "libc6",
             "reason": f"{flaw} its Python processes run {fix_status}",
-            "expires": "2027-01-01",
+            "expires": "2027-01-22",
         },
         {
             "service": "web",
             "vulnerability": "CVE-2026-146838",
             "package": "libc6",
             "reason": f"{flaw} the Node.js server runs {fix_status}",
-            "expires": "2027-01-01",
+            "expires": "2027-01-22",
         },
     ]
+    for day in (date(2026, 12, 23), date(2027, 1, 2)):
+        assert not review_findings([], tracked, day).problems
 
 
 DOCKER_STUB = """#!/usr/bin/env bash
