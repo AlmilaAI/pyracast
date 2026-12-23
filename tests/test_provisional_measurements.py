@@ -543,7 +543,7 @@ def test_enriched_meter_retains_both_products_under_edits_reversals_and_outages(
     from pyracast.plants.production import production_history
     from pyracast.plants.production_import_analysis import Reading
     from pyracast.plants.production_import_reader import Record
-    from pyracast.plants.production_import_writes import Chunk, classify
+    from pyracast.plants.production_import_writes import chunks, classify
     from tests.support.plant_operations import make_plant
     from tests.support.production_changes import edit, provider, revert_token, write
 
@@ -633,9 +633,8 @@ def test_enriched_meter_retains_both_products_under_edits_reversals_and_outages(
         "valid",
         "meter",
     )
-    changes = classify(
-        ProductionImportJob(plant=plant, configuration=config), Chunk([incoming], 1), NOW
-    )
+    (chunk,) = chunks([incoming])
+    changes = classify(ProductionImportJob(plant=plant, configuration=config), chunk, NOW)
     assert changes.counts["unchanged"] == 1
 
 

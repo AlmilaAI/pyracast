@@ -879,11 +879,6 @@ class ProductionImportJob(models.Model):
                 name="%(class)s_open_uniq",
             ),
             models.UniqueConstraint(
-                fields=("plant", "file_sha256"),
-                condition=Q(status=ProductionImportJobStatus.SUCCEEDED, sensors_only=False),
-                name="%(class)s_plant_sha_uniq",
-            ),
-            models.UniqueConstraint(
                 fields=("plant", "import_key"), name="%(class)s_plant_key_uniq"
             ),
         )

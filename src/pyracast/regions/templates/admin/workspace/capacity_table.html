@@ -2,7 +2,7 @@
 {% if capacity_rows %}
   {% if not in_capacity_form %}<h3 id="capacity-title">{% translate "Capacity" %}</h3>{% endif %}
   <div class="table-wrap" role="region" aria-labelledby="capacity-title">
-    <table class="table table--stack">
+    <table class="table table--stack table--wrap-heads">
       <thead><tr>
         <th scope="col">{% translate "Applies from" %}</th>
         <th scope="col">{% translate "Grid export limit (MW)" %}</th>
@@ -30,7 +30,7 @@
             </div>
           {% endif %}
         </td>
-        {% if region and not in_capacity_form %}<td data-label="{% translate "Actions" %}"><a class="btn btn--quiet" href="{% url 'admin:workspace_plant_layout' region.pk row.entry %}">{% translate "Edit layout" %}</a></td>{% endif %}
+        {% if region and not in_capacity_form %}<td class="cell-action" data-label="{% translate "Actions" %}"><a class="btn btn--quiet" href="{% url 'admin:workspace_plant_layout' region.pk row.entry %}">{% translate "Edit layout" %}</a></td>{% endif %}
       </tr>{% endfor %}</tbody>
     </table>
   </div>

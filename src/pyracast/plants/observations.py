@@ -1,30 +1,23 @@
-from bisect import bisect_left, bisect_right
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 from functools import reduce
+from itertools import groupby
 from operator import or_
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
+from pyracast.plants.intervals import Span, merge_spans, overlaps_any
 from pyracast.plants.models import ProductionObservation
 
 
-def manual_observation_scope(
-    plant_id: int,
-    measurement_basis: str | Collection[str],
-    code_run: int,
-    *,
-    unbound_floor: datetime | None = None,
-) -> Q:
+def manual_observation_scope(plant_id: int, measurement_basis: str | Collection[str]) -> Q:
+    """A plant keeps its own entries when its code is corrected, so no code run is asked for."""
     basis_filter = (
         Q(measurement_basis=measurement_basis)
         if isinstance(measurement_basis, str)
         else Q(measurement_basis__in=measurement_basis)
     )
-    run_filter = Q(code_run=0) if code_run == 0 else Q(code_run__in=(code_run, 0))
-    if code_run and unbound_floor is not None:
-        run_filter = Q(code_run=code_run) | Q(code_run=0, starts_at__gte=unbound_floor)
-    return Q(plant_id=plant_id) & basis_filter & run_filter
+    return Q(plant_id=plant_id) & basis_filter
 
 
 def observation_heads(
@@ -41,45 +34,37 @@ def observation_heads(
     return eligible.filter(~Exists(successors))
 
 
-def run_values(
-    heads: Sequence[ProductionObservation], run: int, *, unbound_floor: datetime | None = None
+def effective_entries(heads: Iterable[ProductionObservation]) -> list[ProductionObservation]:
+    """Non-reverted heads that no non-reverted head of a later code run overlaps."""
+    live = sorted(
+        (row for row in heads if not row.is_reverted), key=lambda row: row.code_run, reverse=True
+    )
+    effective: list[ProductionObservation] = []
+    later: list[Span] = []
+    for _, run in groupby(live, key=lambda row: row.code_run):
+        rows = list(run)
+        effective.extend(row for row in rows if not overlaps_any(later, row.starts_at, row.ends_at))
+        later = merge_spans([*later, *((row.starts_at, row.ends_at) for row in rows)])
+    return sorted(effective, key=lambda row: (row.starts_at, row.pk or 0))
+
+
+def earlier_entries(
+    heads: Iterable[ProductionObservation], code_run: int
 ) -> list[ProductionObservation]:
-    """Non-reverted heads of `run`, plus (when `run > 0`) non-reverted run-0 heads at intervals
-    not overlapped by any non-reverted head of `run`."""
-    live = [row for row in heads if row.code_run == run and not row.is_reverted]
-    if run == 0:
-        return live
-    ordered = sorted(live, key=lambda row: (row.starts_at, row.pk or 0))
-    starts = [row.starts_at for row in ordered]
-    max_ends: list[datetime] = []
-    for row in ordered:
-        max_ends.append(row.ends_at if not max_ends else max(max_ends[-1], row.ends_at))
-    fallback = [
-        row
-        for row in heads
-        if row.code_run == 0
-        and (unbound_floor is None or row.starts_at >= unbound_floor)
-        and not row.is_reverted
-        and not any(
-            ordered[index].ends_at > row.starts_at
-            for index in range(
-                bisect_right(max_ends, row.starts_at), bisect_left(starts, row.ends_at)
-            )
-        )
-    ]
-    return sorted([*ordered, *fallback], key=lambda row: (row.starts_at, row.pk or 0))
+    """What counts where `code_run` holds no entry."""
+    return effective_entries(row for row in heads if row.code_run < code_run)
 
 
 def boundary_overlap_filter(
-    run0_rows: Sequence[ProductionObservation], start: datetime, end: datetime
+    rows: Sequence[ProductionObservation], start: datetime, end: datetime
 ) -> Q | None:
-    """Overlap predicate for active-run heads outside `[start, end)` that intersect a candidate
-    run-0 fallback interval straddling either boundary."""
-    if not run0_rows:
+    """Overlap predicate for heads outside `[start, end)` that intersect one of `rows`
+    straddling either boundary."""
+    if not rows:
         return None
     parts: list[Q] = []
-    min_start = min(row.starts_at for row in run0_rows)
-    max_end = max(row.ends_at for row in run0_rows)
+    min_start = min(row.starts_at for row in rows)
+    max_end = max(row.ends_at for row in rows)
     if min_start < start:
         parts.append(Q(ends_at__lte=start, ends_at__gt=min_start))
     if max_end > end:
@@ -87,42 +72,43 @@ def boundary_overlap_filter(
     return reduce(or_, parts) if parts else None
 
 
+def with_later_neighbours(
+    rows: list[ProductionObservation],
+    heads: QuerySet[ProductionObservation],
+    start: datetime,
+    end: datetime,
+) -> list[ProductionObservation]:
+    """Add the `heads` of later runs that overlap `rows` from outside `[start, end)`."""
+    bounds = boundary_overlap_filter(rows, start, end)
+    if bounds is None:
+        return rows
+    return [*rows, *heads.filter(bounds, code_run__gt=min(row.code_run for row in rows))]
+
+
 def resolve_window_manual_observations(
     candidates: Sequence[ProductionObservation],
     plant_id: int,
     measurement_basis: str,
-    code_run: int,
     cutoff: datetime,
     *,
     start: datetime,
     end: datetime,
     observation_id_cutoff: int | None = None,
-    unbound_floor: datetime | None = None,
 ) -> tuple[list[ProductionObservation], list[ProductionObservation]]:
-    """Expand pre-fetched live candidates with boundary-overlapping active-run rows and return
+    """Expand pre-fetched live candidates with boundary-overlapping rows of later runs and return
     both the full candidate set (for revert preview) and the effective in-window rows."""
-    eligible = [
-        row
-        for row in candidates
-        if not code_run or row.code_run or unbound_floor is None or row.starts_at >= unbound_floor
-    ]
-    if code_run > 0:
-        bounds = boundary_overlap_filter([row for row in eligible if row.code_run == 0], start, end)
-        if bounds is not None:
-            eligible.extend(
-                observation_heads(
-                    cutoff=cutoff, observation_id_cutoff=observation_id_cutoff
-                ).filter(
-                    bounds,
-                    plant_id=plant_id,
-                    measurement_basis=measurement_basis,
-                    code_run=code_run,
-                    is_reverted=False,
-                    ends_at__lte=cutoff,
-                )
-            )
+    eligible = with_later_neighbours(
+        list(candidates),
+        observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff).filter(
+            manual_observation_scope(plant_id, measurement_basis),
+            is_reverted=False,
+            ends_at__lte=cutoff,
+        ),
+        start,
+        end,
+    )
     selected = [
-        row for row in run_values(eligible, code_run) if row.starts_at < end and row.ends_at > start
+        row for row in effective_entries(eligible) if row.starts_at < end and row.ends_at > start
     ]
     return eligible, selected
 
@@ -130,19 +116,14 @@ def resolve_window_manual_observations(
 def select_manual_observations(
     plant_id: int,
     measurement_basis: str,
-    code_run: int,
     cutoff: datetime,
     *,
     start: datetime | None = None,
     end: datetime | None = None,
     observation_id_cutoff: int | None = None,
-    unbound_floor: datetime | None = None,
 ) -> list[ProductionObservation]:
-    heads_query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff)
-    query = heads_query.filter(
-        manual_observation_scope(
-            plant_id, measurement_basis, code_run, unbound_floor=unbound_floor
-        ),
+    query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff).filter(
+        manual_observation_scope(plant_id, measurement_basis),
         is_reverted=False,
         ends_at__lte=cutoff,
     )
@@ -156,12 +137,10 @@ def select_manual_observations(
             eligible,
             plant_id,
             measurement_basis,
-            code_run,
             cutoff,
             start=start,
             end=end,
-            unbound_floor=unbound_floor,
             observation_id_cutoff=observation_id_cutoff,
         )
         return selected
-    return run_values(eligible, code_run, unbound_floor=unbound_floor)
+    return effective_entries(eligible)

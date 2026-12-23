@@ -804,7 +804,7 @@ def test_only_published_admissible_days_supply_history(
         )
     start, end = local_day_bounds(DAY, configuration.timezone)
     window = MeterEvidenceWindow(
-        configuration.pk, configuration.measurement_basis, 0, DAY, DAY, start, end
+        configuration.pk, configuration.measurement_basis, DAY, DAY, start, end
     )
     evidence = batched_meter_evidence({plant.pk: window}, NOW, {plant.pk: plant})
     assert evidence[plant.pk].expected == frozenset()

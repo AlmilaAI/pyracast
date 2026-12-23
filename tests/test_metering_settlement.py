@@ -1205,7 +1205,6 @@ def test_requeued_paused_settlement_cannot_promise_history_for_a_forecast(
     window = MeterEvidenceWindow(
         configuration.pk,
         configuration.measurement_basis,
-        configuration.code_run,
         day,
         day,
         start,

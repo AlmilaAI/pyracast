@@ -1,5 +1,5 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n l10n %}
+{% load i18n l10n tz %}
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block content %}
@@ -18,7 +18,7 @@
     <section class="panel">
       <div class="panel-head"><h2>{% translate "Recent withdrawals" %}</h2></div>
       <ul class="plain-list">{% for run in recent %}
-        <li><a href="{% url 'admin:workspace_weather_withdraw' run.pk %}">#{{ run.pk|unlocalize }} · {{ run.model }}</a> · {{ run.withdrawal.withdrawn_at|date:"j M Y, H:i T" }}</li>
+        <li><a href="{% url 'admin:workspace_weather_withdraw' run.pk %}">#{{ run.pk|unlocalize }} · {{ run.model }}</a> · {{ run.withdrawal.withdrawn_at|date:"j M Y, H:i" }}</li>
       {% endfor %}</ul>
     </section>
   {% endif %}
@@ -27,7 +27,7 @@
       <div class="panel-head"><h2>{{ title }} <span class="muted">{{ page.paginator.count }}</span></h2></div>
       <ul class="rows">{% for run in page %}
         <li class="row row--block">
-          <a href="{% url 'admin:workspace_weather_withdraw' run.pk %}">#{{ run.pk|unlocalize }} · {{ run.model }} · {{ run.first_hour|date:"j M Y, H:i T" }}</a>
+          <a href="{% url 'admin:workspace_weather_withdraw' run.pk %}">#{{ run.pk|unlocalize }} · {{ run.model }} · {{ run.first_hour|utc|date:"j M Y, H:i" }} UTC</a>
           <p class="row-meta">{{ run.latitude }}°, {{ run.longitude }}° · {{ run.kind }} · v{{ run.version }} · {{ run.mode }} · {% if run.withdrawal %}{% translate "Withdrawn" %}{% else %}{% translate "Active" %}{% endif %}</p>
         </li>
       {% endfor %}</ul>

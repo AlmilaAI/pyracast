@@ -112,9 +112,8 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     ).toBeVisible();
 
     const reviewUrl = page.url();
-    const progress = page.getByRole("region", { name: "Review progress" });
     const approve = page
-        .getByRole("region", { name: "Plant", exact: true })
+        .getByRole("region", { name: "Decision", exact: true })
         .getByRole("button", { name: "Approve plant", exact: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(approve).toBeDisabled();
@@ -137,11 +136,6 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
         ),
     ).toBeVisible();
     expect((await approve.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-    await expect(progress.getByRole("listitem")).toHaveCount(2);
-    await expect(progress.locator("ol")).toHaveCSS(
-        "grid-template-columns",
-        /^\d+(?:\.\d+)?px$/,
-    );
     await checkPage(page, testInfo, "console-plant-review-mobile");
 
     await page.goto("/admin/plants/");
@@ -149,15 +143,12 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
         .getByRole("row")
         .filter({ hasText: "Browser console plant" });
     await expect(plantRow.getByText("No forecast yet.")).toBeVisible();
-    const connection = plantRow.locator("td").nth(1);
-    await expect(connection).toBeHidden();
+    await expect(plantRow.locator('td[data-label="Connection"]')).toHaveCount(
+        0,
+    );
 
     await page.goto(reviewUrl);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await expect(progress.locator("ol")).toHaveCSS(
-        "grid-template-columns",
-        /^(\d+(?:\.\d+)?px) \1$/,
-    );
     await checkPage(page, testInfo, "console-plant-review-desktop");
 
     await page.getByRole("button", { name: "Türkçe", exact: true }).click();
@@ -188,9 +179,7 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
         }),
     ).toBeVisible();
     const member = process.env.BROWSER_REMOVABLE_MEMBER!;
-    await page
-        .getByRole("link", { name: `Remove from workspace ${member}` })
-        .click();
+    await page.getByRole("link", { name: `Remove ${member}` }).click();
     await page.setViewportSize({ width: 320, height: 800 });
     await checkPage(page, testInfo, "console-member-removal-mobile");
     await page.getByRole("button", { name: "Remove from workspace" }).click();

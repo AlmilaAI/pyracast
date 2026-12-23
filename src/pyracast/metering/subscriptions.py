@@ -55,8 +55,8 @@ from pyracast.metering.withdrawal_fallbacks import (
     missing_replacement_days,
     withdrawal_fallbacks,
 )
-from pyracast.plants.measurements import published_meter_snapshots
-from pyracast.plants.models import MeasurementBasis, PlantConfiguration
+from pyracast.plants.measurements import meter_days, published_meter_snapshots
+from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.operations import configuration_is_current
 from pyracast.provider_readings import decode_provider_hour
 
@@ -333,6 +333,67 @@ def _needed_held_periods(
     if excluded:
         rows = rows.exclude(latest_receipt__edition_id__in=excluded)
     return rows
+
+
+def readings_are_returning(
+    plant: Plant, config: PlantConfiguration, since: date, now: datetime
+) -> bool:
+    """Whether days that an earlier configuration held are still to be copied to this one.
+
+    A day that the feed tried in vain is not waited for: it may never return.
+    """
+    former = list(plant.configurations.exclude(pk=config.pk))
+    if not former:
+        return False
+    subscriptions = MeterSubscription.objects.filter(
+        plant=plant, active=True, connection__enabled=True
+    ).select_related("connection", "collection")
+    coming = [
+        (sub.source_kind, start, end)
+        for sub in subscriptions
+        for start, end in _periods_to_copy(sub, config, now)
+    ]
+    if not coming:
+        return False
+    missing = meter_days(former, since, now) - meter_days([config], since, now)
+    return any(
+        kind == source_kind and start <= day <= end
+        for kind, day in missing
+        for source_kind, start, end in coming
+    )
+
+
+def _periods_to_copy(
+    sub: MeterSubscription, config: PlantConfiguration, now: datetime
+) -> set[tuple[date, date]]:
+    """Periods whose answer the feed holds and is still to copy to the configuration."""
+    link = sub.connection
+    jobs = EpiasCollectionJob.objects.filter(
+        subscription=sub, configuration=config, connection_revision=link.revision
+    )
+    queued = jobs.filter(
+        admitted_requirement("requirement__") | Q(requirement__isnull=True, receipt__isnull=False),
+        status__in=OPEN,
+    )
+    periods = {
+        (start, end or start) for start, end in queued.values_list("target_date", "period_end_day")
+    }
+    if sub.collection.status == CollectionState.ACTIVE:
+        # It queues a limited number at a time; a paused feed queues no more.
+        periods |= set(
+            _needed(sub, link, config, now)
+            .filter(admitted_requirement())
+            .values_list("period__period_start", "period__period_end")
+        )
+        periods |= set(
+            _needed_held_periods(sub, link, config, now).values_list("period_start", "period_end")
+        )
+    tried = set(
+        jobs.filter(attempts__gt=0)
+        .exclude(status=EpiasJobStatus.RUNNING)
+        .values_list("target_date", flat=True)
+    )
+    return {(start, end) for start, end in periods if start not in tried}
 
 
 def feed_has_effective_withdrawal(feed: MeterCollection, now: datetime) -> bool:

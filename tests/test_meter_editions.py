@@ -1180,9 +1180,7 @@ def test_confirmed_withdrawal_masks_effective_readers_and_preserves_historical_i
     assert values(at + 2 * HOUR) == [3] * 24
     third = MeterEdition.objects.latest("pk")
     config = job.configuration
-    window = MeterEvidenceWindow(
-        config.pk, config.measurement_basis, config.code_run, day, day, start, end
-    )
+    window = MeterEvidenceWindow(config.pk, config.measurement_basis, day, day, start, end)
 
     def evidence(when: datetime) -> frozenset[date]:
         return batched_meter_evidence({plant.pk: window}, when, {plant.pk: plant})[

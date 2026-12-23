@@ -20,7 +20,6 @@ from pyracast.plants.models import (
     OPEN_IMPORT_STATUSES,
     MeasurementBasis,
     Plant,
-    ProductionImport,
     ProductionImportJob,
     ProductionImportJobStatus,
     ProductionImportUnit,
@@ -56,7 +55,7 @@ class ImportConfirmInput(ReviewVersionInput):
 
 
 class ProductionImportOutput(serializers.Serializer[dict[str, Any]]):
-    id = serializers.IntegerField(allow_null=True)
+    id = serializers.IntegerField()
     file_name = serializers.CharField()
     status = serializers.ChoiceField(choices=ProductionImportJobStatus.choices)
     stop_reason = serializers.CharField()
@@ -68,8 +67,6 @@ class ProductionImportOutput(serializers.Serializer[dict[str, Any]]):
     review = serializers.DictField()
     progress = serializers.DictField()
     has_refused_rows = serializers.BooleanField()
-    sensors_only = serializers.BooleanField()
-    duplicate_of_existing = serializers.BooleanField()
     finished_at = serializers.DateTimeField(allow_null=True)
     display_units = DisplayUnitsOutput()
 
@@ -94,45 +91,23 @@ def _customer_review(review: dict[str, Any]) -> dict[str, Any]:
     return filtered
 
 
-def _data(
-    plant: Plant, job: ProductionImportJob | ProductionImport, *, duplicate: bool = False
-) -> dict[str, Any]:
-    legacy = isinstance(job, ProductionImport)
-    result: dict[str, Any] = {
+def _data(plant: Plant, job: ProductionImportJob) -> dict[str, Any]:
+    result = {
+        "id": job.pk,
         "file_name": job.file_name,
+        "status": job.status,
+        "stop_reason": job.stop_reason,
+        "file_unit": job.file_unit,
         "interval_minutes": job.interval_minutes,
         "measurement_basis": job.measurement_basis,
+        "timezone": job.configuration.timezone,
+        "review_version": job.review_version,
+        "review": _customer_review(job.review),
+        "progress": {k: v for k, v in job.progress.items() if k != "fingerprints"},
+        "has_refused_rows": getattr(job, "has_refused_rows", False),
+        "finished_at": job.finished_at,
         "display_units": plant_display_units(plant).as_dict(),
-        "duplicate_of_existing": duplicate or legacy,
     }
-    if isinstance(job, ProductionImport):
-        result.update(
-            id=None,
-            file_unit=job.unit,
-            status="succeeded",
-            stop_reason="",
-            review_version=0,
-            review={},
-            progress={},
-            has_refused_rows=False,
-            sensors_only=False,
-            finished_at=job.created_at,
-            timezone=plant.region.timezone,
-        )
-    else:
-        result.update(
-            id=job.pk,
-            file_unit=job.file_unit,
-            status=job.status,
-            stop_reason=job.stop_reason,
-            review_version=job.review_version,
-            review=_customer_review(job.review),
-            progress={k: v for k, v in job.progress.items() if k != "fingerprints"},
-            finished_at=job.finished_at,
-            timezone=job.configuration.timezone,
-            has_refused_rows=getattr(job, "has_refused_rows", False),
-            sensors_only=job.sensors_only,
-        )
     return dict(ProductionImportOutput(result).data)
 
 
@@ -193,17 +168,8 @@ class ProductionImportsView(ImportView):
         data = ProductionFileInput(data=request.data)
         data.is_valid(raise_exception=True)
         job, created = upload(*scope, data.validated_data["file"])
-        plant = job.plant
-        if isinstance(job, ProductionImportJob):
-            job = self.jobs(plant).get(pk=job.pk)
         return Response(
-            _data(
-                plant,
-                job,
-                duplicate=not created and job.status == "succeeded"
-                if isinstance(job, ProductionImportJob)
-                else True,
-            ),
+            _data(job.plant, self.jobs(job.plant).get(pk=job.pk)),
             status=201 if created else 200,
         )
 

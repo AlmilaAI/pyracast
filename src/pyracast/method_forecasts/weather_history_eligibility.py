@@ -27,7 +27,6 @@ from pyracast.plants.layout import forecast_rows, method_serves_plant, method_se
 from pyracast.plants.measurements import (
     current_meter_publications,
     select_plant_meter,
-    unbound_observation_floors,
 )
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -58,7 +57,6 @@ class HistorySite:
     first: date
     today: date
     measurement_basis: str
-    code_run: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +76,6 @@ class MeterEvidence:
 class MeterEvidenceWindow:
     configuration_id: int | None
     measurement_basis: str
-    code_run: int
     first: date
     today: date
     start: datetime
@@ -151,13 +148,6 @@ def history_site(
         facts = None
     boundary = facts.history_from if facts else initial_history_start(plant, now, zone)
     first = max(boundary, record.production_start, rows[0].first_day, first_floor or date.min)
-    code_run = (
-        record.code_run
-        if isinstance(record, PlantConfiguration)
-        else (
-            plant.current_configuration.code_run if plant.current_configuration is not None else 0
-        )
-    )
     return HistorySite(
         region.revision,
         rounded_point(region.latitude, region.longitude),
@@ -168,7 +158,6 @@ def history_site(
         first,
         today,
         record.measurement_basis,
-        code_run,
     )
 
 
@@ -222,13 +211,10 @@ def batched_meter_evidence(
 ) -> dict[int, MeterEvidence]:
     if not windows:
         return {}
-    floors = unbound_observation_floors([pk for pk, w in windows.items() if w.code_run > 1], now)
     scope = reduce(
         or_,
         (
-            manual_observation_scope(
-                pk, w.measurement_basis, w.code_run, unbound_floor=floors.get(pk)
-            )
+            manual_observation_scope(pk, w.measurement_basis)
             & Q(starts_at__lt=w.end, ends_at__gt=w.start)
             for pk, w in windows.items()
         ),
@@ -272,7 +258,6 @@ def meter_evidence(plant: Plant, site: HistorySite, now: datetime) -> MeterEvide
     window = MeterEvidenceWindow(
         site.configuration_id,
         site.measurement_basis,
-        site.code_run,
         site.first,
         site.today,
         start,

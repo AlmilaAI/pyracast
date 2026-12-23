@@ -35,16 +35,16 @@ per plant for today and the following two days.
   `notifications_notificationdelivery` forbids linking `origin='shadow'` issues to email.
 - Each admitted point collects all three days via `MorningOpportunity` (spending once; reclaim seals
   held weather). Private jobs share its weather and cutoff and reuse saved attempts.
-- Attempts count per phase: a spent window hands over to catch-up unless the key was refused;
-  otherwise the job ends. Late opportunities stamp weather-in-hand time; claims past the grid write
-  only days whose cutoff lies ahead.
+- Attempts count per phase: a spent window hands over to catch-up. A refused key ends the job;
+  cleared before the first catch-up check, it reopens there. Late opportunities stamp weather-in-hand
+  time; claims past the grid write only days whose cutoff lies ahead.
 
 ## Which weather a day uses
 - Model runs are tried only after inferred publication (`src/pyracast/forecast_method/availability.py`),
   falling back to a fixed floor (`src/pyracast/method_forecasts/gate.py`).
 - Checks exclude withdrawn [weather](hosted-weather.md) through publication, pin one snapshot across
-  horizons, and keep original cutoffs on replay. Plan comparisons check site-zone daylight; repairs
-  use request-point daylight and calculation uses site daylight. Permanent model gaps
+  horizons, and keep original cutoffs on replay. Repairs use request-point daylight; plan comparisons
+  and calculation use site daylight. Permanent model gaps
   (`src/pyracast/hosted_weather/completeness.py`) never trigger waits.
 - Buyers share leases and rate limits; account refusals last until resolved in Settings and stop
   history work, not morning fallbacks.
@@ -54,7 +54,7 @@ per plant for today and the following two days.
   bounding same-day replay meters strictly before local midnight. [Past-day estimates](retrospective-values.md)
   (`origin='retrospective'`) replace atomically when plant records change. Both pin facts, capacity,
   weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
-  and outage revisions known at cutoff. Unpublished winners hidden by exclusions are pinned separately.
+  and outage revisions known at cutoff.
   Claims and outage/capacity writers share `lock_incident_plant`.
 - The dispatcher rotates through marked plants in bounded pages, newest calls first, and resumes only
   against unchanged evidence. The mark survives interruptions and suspension; the last verified page

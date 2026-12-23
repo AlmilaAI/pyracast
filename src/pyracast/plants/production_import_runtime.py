@@ -17,7 +17,7 @@ from django.utils import timezone
 from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import lock_admission
 from pyracast.background.claims import claim_unless_contended
-from pyracast.background.deadlines import LEASE
+from pyracast.background.deadlines import DATABASE_STATEMENT_SECONDS, LEASE, TIME_LIMIT
 from pyracast.background.lease import expired, owns, release, take
 from pyracast.background.retry_policy import PRODUCTION_IMPORT
 from pyracast.db import read_snapshot
@@ -44,7 +44,6 @@ from pyracast.plants.production_import_analysis import (
 from pyracast.plants.production_import_jobs import (
     finish,
     lock_job,
-    nothing_to_write,
     stop_if_changed,
 )
 from pyracast.plants.production_import_reader import FileRefused, read_file
@@ -64,6 +63,9 @@ from pyracast.plants.sensor_readings import (
 from pyracast.plants.sensor_storage import replace_readings, sensor_readings
 
 SENSOR_BATCH = 5000
+WRITING_SECONDS = 60
+# The last moment of a run at which it may start another day group.
+LAST_GROUP_START_SECONDS = TIME_LIMIT.total_seconds() - DATABASE_STATEMENT_SECONDS
 
 type Admit = Callable[[int, datetime], bool]
 type Served = Callable[[int, datetime], None]
@@ -137,10 +139,6 @@ def _review(job: ProductionImportJob, result: Analysis) -> dict[str, Any]:
     review = result.review
     if review.get("refusal_code") or review.get("questions"):
         return {}
-    if job.sensors_only:
-        if not result.sensors:
-            review["refusal_code"] = "no_sensor_readings"
-        return nothing_to_write()
     stats: Counter[str] = Counter()
     fingerprints = {}
     days = 0
@@ -258,6 +256,7 @@ def _write(
     admit: Admit,
     started: float,
 ) -> None:
+    write_until = min(monotonic() + WRITING_SECONDS, started + LAST_GROUP_START_SECONDS)
     for chunk in chunks(result.rows):
         if job.day_cursor and chunk.rows[-1].day <= job.day_cursor:
             continue
@@ -278,7 +277,7 @@ def _write(
                     if not result.sensors:
                         finish(current, Status.SUCCEEDED, now)
                         return
-                elif monotonic() - started >= 60 or not admit(job.pk, now):
+                elif monotonic() >= write_until or not admit(job.pk, now):
                     current.status = Status.QUEUED
                     current.available_at = now
                     release(current)

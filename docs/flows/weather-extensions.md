@@ -35,6 +35,18 @@
 - Adding weather leaves issued inputs, forecasts and mail intact. Only later eligible cutoffs
   can use it. Acquisition alone requests no retrospective replacement.
 
+## Bad answers
+
+For ordinary and earlier work alike:
+
+- An unreadable answer is asked for again after 1, 6 and 24 hours, then set aside for 30 days.
+  A span that keeps failing while the service answers others waits up to a day. Settings names
+  each span, its reason and the next attempt. The rest of the history goes on.
+- Six failures in a row stop the work. After an outage or unreadable answers it starts again by
+  itself: within minutes once another purchase succeeds, otherwise one point every four hours.
+  The next failure stops it again. The alarm stays while a point is being tried again.
+- A refused request or key, a processing fault and an empty archive wait for a person.
+
 ## Verify before enabling fixed purchases
 
 1. On a copy, run the ordinary cutover rehearsal and

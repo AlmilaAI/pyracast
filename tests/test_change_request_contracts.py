@@ -2001,7 +2001,7 @@ def test_decided_requests_in_pre_release_format_return_null_revert_effective_and
     assert item["proposed"]["source_kind"] == "settlement_injection"
 
 
-def test_a_member_revert_cannot_offer_a_pre_meter_value_from_a_previous_code(
+def test_a_member_revert_offers_the_value_entered_under_a_previous_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tests.support.meter_periods import OTHER_CODE, Meter, attach
@@ -2037,12 +2037,12 @@ def test_a_member_revert_cannot_offer_a_pre_meter_value_from_a_previous_code(
     )
     detail = request_detail(Member(case.system.member), case.system.tenant.pk, request.pk)
     [item] = detail["production_items"]
-    assert item["proposed"] is None
-    assert item["revert_effective"]["intervals"] == []
+    assert (item["proposed"]["energy_mwh"], item["proposed"]["source"]) == (1, "earlier_entered")
     approve_request(
         Member(case.system.member),
         case.system.tenant.pk,
         request.pk,
         review_fingerprint=detail["review_fingerprint"],
     )
-    assert select_measurements(configuration, slot, slot + timedelta(hours=1), NOW) == ([], [])
+    left, _ = select_measurements(configuration, slot, slot + timedelta(hours=1), NOW)
+    assert [row.energy_mwh for row in left] == [1]

@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.messages import get_messages
@@ -279,8 +280,8 @@ def test_support_visit_filters_and_times_use_the_console_record(
         assert list(page.context["cl"].result_list) == []
 
     def formatted(moment: datetime) -> str:
-        local = timezone.localtime(moment)
-        return f"{local.day} {local:%b %Y, %H:%M %Z}"
+        local = timezone.localtime(moment, ZoneInfo("Europe/Istanbul"))
+        return f"{local.day} {local:%b %Y, %H:%M}"
 
     assert f"{formatted(closed.closed_at)} · Left".encode() in all_rows.content
     assert f"{formatted(expired.ends_at)} · Expired".encode() in all_rows.content
@@ -432,9 +433,12 @@ def test_the_console_lists_the_changes_of_a_visit_oldest_first(
     assert "Data viewed" in html or "Görüntülenen veriler" in html
     with translation.override(language):
         outage_time = formats.date_format(
-            timezone.localtime(NOW + timedelta(minutes=1)), "j M Y, H:i T"
+            timezone.localtime(NOW + timedelta(minutes=1), ZoneInfo("Europe/Istanbul")),
+            "j M Y, H:i",
         )
-        historical_time = formats.date_format(timezone.localtime(historical_at), "j M Y, H:i T")
+        historical_time = formats.date_format(
+            timezone.localtime(historical_at, ZoneInfo("Europe/Istanbul")), "j M Y, H:i"
+        )
     escaped_resource = escape(historical_resource)
     rows = (
         f"<p>{on} · ",
@@ -684,7 +688,9 @@ def test_every_recorded_operation_has_its_own_console_words(language: str) -> No
     assert detail.status_code == 200
     html = detail.content.decode()
     with translation.override(language):
-        at = formats.date_format(timezone.localtime(visit.started_at), "j M Y, H:i T")
+        at = formats.date_format(
+            timezone.localtime(visit.started_at, ZoneInfo("Europe/Istanbul")), "j M Y, H:i"
+        )
     for _, _, english, turkish in VISIT_ACTIVITY:
         label = turkish if language == "tr" else english
         assert html.count(f"<p>{escape(label)} · {at}</p>") == 1

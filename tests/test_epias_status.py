@@ -183,7 +183,7 @@ def test_console_reading_days_follow_the_enabled_meter_period_independently_of_b
         assert select_plant_meter(plant, start, end, NOW) == ([], 0)
         assert not meter_hours_by_source(plant, start, end, NOW).provisional
     if state == "generation":
-        window = MeterEvidenceWindow(config.pk, config.measurement_basis, 0, DAY, DAY, start, end)
+        window = MeterEvidenceWindow(config.pk, config.measurement_basis, DAY, DAY, start, end)
         assert not batched_meter_evidence({plant.pk: window}, NOW, {plant.pk: plant})[
             plant.pk
         ].expected

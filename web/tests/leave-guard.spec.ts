@@ -646,6 +646,7 @@ test("an outage report whose answer was lost keeps asking while another report i
         .click();
     const form = page.getByRole("region", { name: "Report outage" });
     await form.getByLabel("Effect").selectOption("plant_stopped");
+    await form.getByLabel("Type", { exact: true }).selectOption("grid");
     const title = form.getByLabel("Title (optional)", { exact: true });
     await title.fill("Grid fault");
     const save = form.getByRole("button", { name: "Save", exact: true });

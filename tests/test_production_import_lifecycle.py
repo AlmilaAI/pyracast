@@ -6,12 +6,16 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from django.test import Client
+from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.models import PlantEvent, ProductionObservation
+from pyracast.plants import production_import_runtime as runtime
+from pyracast.plants.models import Plant, PlantEvent, ProductionObservation
+from pyracast.plants.production_import_jobs import review_action, upload
+from pyracast.plants.production_import_writes import commit_chunk
 from pyracast.retention import RETENTION
-from pyracast.trash import trash_region
+from pyracast.trash import restore_region, trash_region
 from tests.support.domain import NOW
 from tests.support.plant_operations import make_plant
 from tests.support.production_changes import edit, write
@@ -23,7 +27,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_edits_after_review_survive_even_with_a_frozen_clock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.plants import production_import_runtime as runtime
     from pyracast.plants.models import ProductionImportJob
 
     system, plant = make_plant(monkeypatch)
@@ -136,7 +139,6 @@ def test_trash_fences_the_running_reader(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_customer_import_review_hides_internal_fields_while_keeping_audit_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.plants import production_import_runtime as runtime
     from pyracast.plants.models import ProductionImportJob
 
     system, plant = make_plant(monkeypatch)
@@ -206,3 +208,72 @@ def test_customer_import_review_hides_internal_fields_while_keeping_audit_data(
         "writable": 10,
     }
     assert _customer_review({}) == {}
+
+
+def test_a_confirmed_import_has_a_day_from_its_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    clock = NOW
+    monkeypatch.setattr(timezone, "now", lambda: clock)
+    scope = (Member(system.member), system.tenant.pk, plant.region_id, plant.pk)
+    payload = b"Start,End,MW\n" + b"".join(
+        b"2026-10-%02d 12:00,2026-10-%02d 13:00,20\n" % (day, day) for day in range(1, 29)
+    )
+    job, _ = upload(*scope, SimpleUploadedFile("history.csv", payload))
+
+    def commit_a_minute_later(*args: Any) -> None:
+        nonlocal clock
+        commit_chunk(*args)
+        clock += timedelta(minutes=1)
+
+    def deliver() -> None:
+        runtime.deliver_production_import(
+            job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None
+        )
+        job.refresh_from_db()
+
+    deliver()
+    assert job.status == "review"
+    clock += timedelta(hours=23, minutes=58)
+    review_action(*scope, job.pk, "confirm", {"review_version": job.review_version})
+    monkeypatch.setattr(runtime, "commit_chunk", commit_a_minute_later)
+    deliver()
+    assert (job.status, ProductionObservation.objects.count()) == ("succeeded", 28)
+
+
+def test_days_saved_before_a_deletion_are_judged_after_the_restoration(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    scope = (Member(system.member), system.tenant.pk, plant.region_id, plant.pk)
+    payload = b"Start,End,MW\n" + b"".join(
+        b"2026-10-%02d 12:00,2026-10-%02d 13:00,0\n" % (day, day) for day in (1, 8, 15, 22)
+    )
+    job, _ = upload(*scope, SimpleUploadedFile("history.csv", payload))
+    answers = iter((True, True, False))
+
+    def deliver() -> None:
+        runtime.deliver_production_import(
+            job.pk, admit_background=lambda *_: next(answers), mark_served=lambda *_: None
+        )
+        job.refresh_from_db()
+
+    deliver()
+    review_action(*scope, job.pk, "confirm", {"review_version": job.review_version})
+    deliver()
+    assert (job.status, job.progress["written"]) == ("queued", 1)
+    Plant.objects.filter(pk=plant.pk).update(
+        stops_unjudged_since=None,
+        stop_judgement_due_at=None,
+        stop_evidence_changed_since=None,
+        calibration_preparation_due_at=None,
+    )
+    trash_region(*scope[:3])
+    restore_region(*scope[:3])
+    job.refresh_from_db()
+    assert job.status == "cancelled"
+    plant.refresh_from_db()
+    assert plant.stops_unjudged_since is not None
+    assert plant.stops_unjudged_since <= ProductionObservation.objects.get().starts_at
+    assert plant.calibration_preparation_due_at is not None

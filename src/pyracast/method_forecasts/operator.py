@@ -47,7 +47,15 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.series import Model, Point
 from pyracast.plants.capacity import local_day
 from pyracast.plants.layout import layout_filters, with_latest_capacity_id
-from pyracast.plants.models import MethodFactsOrigin, Plant, PlantFactsValidity, PlantMethodFacts
+from pyracast.plants.models import (
+    MethodFactsOrigin,
+    Plant,
+    PlantCapacity,
+    PlantCapacityRow,
+    PlantConfiguration,
+    PlantFactsValidity,
+    PlantMethodFacts,
+)
 from pyracast.plants.parameters import declaration
 from pyracast.plants.production import plant_today, production_timezone
 from pyracast.regions.models import Region, approved_at_current_revision
@@ -420,6 +428,41 @@ class _FactsCandidate:
     mode: Mode
 
 
+def _facts_from_a_later_typed_start() -> QuerySet[PlantMethodFacts]:
+    """Facts whose history begins at a production start or first capacity day that a person has
+    since corrected to an earlier one. Neither an added earlier capacity nor a history start that a
+    person set is such a correction."""
+    newest = valid_site_facts_queryset().filter(plant_id=OuterRef("plant_id")).order_by("-revision")
+    set_by_person = PlantMethodFacts.objects.filter(
+        plant_id=OuterRef("plant_id"),
+        history_from=OuterRef("history_from"),
+        origin=MethodFactsOrigin.PERSON,
+    )
+    typed_start = PlantConfiguration.objects.filter(
+        plant_id=OuterRef("plant_id"), production_start=OuterRef("history_from")
+    )
+    capacity = PlantCapacity.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")
+    typed_day = PlantCapacityRow.objects.filter(
+        capacity__plant_id=OuterRef("capacity__plant_id"),
+        entry=OuterRef("entry"),
+        first_day=OuterRef(OuterRef("history_from")),
+    )
+    earlier_rows = PlantCapacityRow.objects.filter(
+        capacity_id=OuterRef("capacity_id"), first_day__lt=OuterRef("history_from")
+    )
+    return PlantMethodFacts.objects.alias(
+        newest_id=Subquery(newest.values("pk")[:1]),
+        capacity_id=Subquery(capacity.values("pk")[:1]),
+    ).filter(
+        Q(Exists(typed_start), Exists(earlier_rows))
+        | Exists(earlier_rows.filter(Exists(typed_day))),
+        ~Exists(set_by_person),
+        pk=F("newest_id"),
+        origin=MethodFactsOrigin.SYSTEM,
+        plant__current_configuration__production_start__lt=F("history_from"),
+    )
+
+
 def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
     mode = configured_facts_mode()
     if mode is None:
@@ -429,6 +472,7 @@ def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
         longitude=OuterRef("cell_longitude"),
     )
     site_facts = valid_site_facts_queryset().filter(plant_id=OuterRef("pk"))
+    corrected = _facts_from_a_later_typed_start().filter(plant_id=OuterRef("pk"))
     latest_revision = (
         PlantMethodFacts.objects.filter(plant_id=OuterRef("pk"))
         .order_by("-revision")
@@ -444,7 +488,7 @@ def _facts_candidates(now: datetime) -> list[_FactsCandidate]:
             approved_at_current_revision("region__"),
             layout_filters().computable,
             Exists(held_run),
-            ~Exists(site_facts),
+            ~Exists(site_facts) | Exists(corrected),
             region__timezone__in=QUALIFIED_ZONES,
             current_configuration__region_revision=F("region__revision"),
         )
@@ -503,6 +547,30 @@ def reassess_system_facts(
     )
 
 
+def _record_corrected_start(
+    plant: Plant, facts: PlantMethodFacts, revision: int, today: date, at: datetime
+) -> PlantMethodFacts | None:
+    history_from = _initial_history_from(plant, today)
+    if (
+        history_from is None
+        or history_from >= facts.history_from
+        or not _facts_from_a_later_typed_start().filter(pk=facts.pk).exists()
+    ):
+        return None
+    return PlantMethodFacts.objects.create(
+        plant=plant,
+        site_location_change_id=facts.site_location_change_id,
+        revision=revision,
+        altitude_m=facts.altitude_m,
+        latitude=facts.latitude,
+        longitude=facts.longitude,
+        history_from=history_from,
+        recorded_at=at,
+        origin=MethodFactsOrigin.SYSTEM,
+        source_run_id=active_facts_source(facts, at),
+    )
+
+
 def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantMethodFacts | None:
     try:
         with transaction.atomic():
@@ -528,9 +596,12 @@ def _record_candidate_facts(candidate: _FactsCandidate, now: datetime) -> PlantM
             recorded_at = timezone.now()
             today = local_day(recorded_at, region.timezone)
             proposal = proposed_facts(plant, today, as_of=recorded_at, mode=candidate.mode)
+            if proposal.current_facts is not None:
+                return _record_corrected_start(
+                    plant, proposal.current_facts, revision + 1, today, recorded_at
+                )
             if (
-                proposal.altitude_recorded_here
-                or proposal.source_run_id is None
+                proposal.source_run_id is None
                 or proposal.altitude_m is None
                 or proposal.history_from is None
             ):

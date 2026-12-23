@@ -69,6 +69,7 @@ import {
 import {
     ReviewSummary,
     type PreviewState,
+    type ReviewEditor,
     type ReviewHandle,
 } from "./review-summary";
 import {
@@ -195,6 +196,8 @@ function typedLocation({
     };
 }
 
+const NO_EDITOR: ReviewEditor = { kind: "none" };
+
 type WizardProps = {
     tenant: number;
     onCreated: (site: Site) => void;
@@ -284,6 +287,8 @@ export function PlantOnboarding({
         Schemas["RegistrationPreviewOutput"] | null
     >(null);
     const [returnToReview, setReturnToReview] = useState(false);
+    // Kept here, so that a value still being typed on the review survives a visit to an earlier step.
+    const [reviewEditor, setReviewEditor] = useState<ReviewEditor>(NO_EDITOR);
     const [clearedDraft, setClearedDraft] = useState<RegistrationDraft | null>(
         null,
     );
@@ -379,6 +384,11 @@ export function PlantOnboarding({
             if (target !== "review") {
                 setPreviewResult(null);
                 setLastPreview(null);
+                setReviewEditor((editor) =>
+                    editor.kind !== "none" && editor.edited
+                        ? editor
+                        : NO_EDITOR,
+                );
             }
             setDraft((current) => ({ ...current, step: target }));
             setLocalErrors({});
@@ -562,6 +572,7 @@ export function PlantOnboarding({
     }
 
     function changeMountCard(next: MountCardValue) {
+        setReviewEditor(NO_EDITOR);
         changeDraft((current) => {
             const { answers, powerUnitExplicit } = current;
             const unitUndecided =
@@ -588,6 +599,7 @@ export function PlantOnboarding({
     }
 
     function changeDirection(direction: PanelDirectionValue) {
+        setReviewEditor(NO_EDITOR);
         changeDraft((current) => ({
             answers: { ...current.answers, direction },
             overrides: [],
@@ -613,6 +625,7 @@ export function PlantOnboarding({
 
     function showDraft(next: RegistrationDraft) {
         setDraft(next);
+        setReviewEditor(NO_EDITOR);
         setCoordResetKey((key) => key + 1);
         setEicResetKey((key) => key + 1);
         move(steps.indexOf(next.step));
@@ -1324,6 +1337,8 @@ export function PlantOnboarding({
                                 preview={preview}
                                 answers={answers}
                                 overrides={overrides}
+                                editor={reviewEditor}
+                                setEditor={setReviewEditor}
                                 existing={!!existing}
                                 locationDisplay={locationDisplay}
                                 powerUnit={powerUnit}

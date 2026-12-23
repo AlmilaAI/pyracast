@@ -38,7 +38,6 @@ from pyracast.plants.measurements import (
     current_production_identities,
     latest_measurement_day,
     select_measurements,
-    unbound_observation_floor,
 )
 from pyracast.plants.models import (
     CalibrationError,
@@ -139,12 +138,7 @@ def prepare_calibration(plant_id: int, now: datetime | None = None) -> Calibrati
         day_start, _ = local_day_bounds(today, configuration.timezone)
         latest = (
             ProductionObservation.objects.filter(
-                manual_observation_scope(
-                    plant.pk,
-                    configuration.measurement_basis,
-                    configuration.code_run,
-                    unbound_floor=unbound_observation_floor(plant.pk, moment),
-                ),
+                manual_observation_scope(plant.pk, configuration.measurement_basis),
                 created_at__lte=moment,
                 ends_at__lte=day_start,
             )
@@ -295,8 +289,8 @@ def _prepare_requested(plant_id: int, now: datetime | None) -> CalibrationRun | 
         Tenant.objects.select_for_update().get(pk=tenant_id)
         Region.objects.select_for_update().get(pk=region_id)
         due_at = (
-            Plant.objects.select_for_update()
-            .filter(pk=plant_id)
+            Plant.objects.select_for_update(of=("self",))
+            .filter(active_plant(), pk=plant_id)
             .values_list("calibration_preparation_due_at", flat=True)
             .first()
         )
