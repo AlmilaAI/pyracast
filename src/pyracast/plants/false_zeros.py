@@ -82,7 +82,7 @@ def without_false_zeros(
 ) -> Mapping[date, NativeProductionDay]:
     """The days with every false zero marked invalid, by whole hours as the forecast leaves them
     out. A recorded outage and a curtailed mark outweigh the answer."""
-    if not runs:
+    if not runs or not production:
         return production
     zone = plant.region.timezone
     energy = {

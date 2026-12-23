@@ -19,6 +19,7 @@ from pyracast.incidents.models import OutageCandidate, StopDecision
 from pyracast.incidents.operations import save_incident
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.false_zeros import without_false_zeros
+from pyracast.plants.history import plant_outlook
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -262,6 +263,29 @@ def test_comparison_with_false_zeros_keeps_its_query_limit(series_reads: SeriesR
         found = production_comparison(plant, start_date=local_day(-1), end_date=local_day(-1))
     assert found.forecast_error_total_mwh == 0
     assert len(queries) <= 8
+
+
+@pytest.mark.parametrize("offset", [-1, 0])
+def test_an_answer_costs_the_forecast_screen_no_capacity_query(
+    series_reads: SeriesReads, offset: int
+) -> None:
+    read = series_reads
+    read.meter(-1, 70, by_hour=dict.fromkeys(ZEROS, 0))
+    _issued(read, offset, time(9, 50))
+    _said_running(read, _at(read, -1, 10), _at(read, -1, 13))
+
+    with CaptureQueriesContext(connection) as queries:
+        outlook = plant_outlook(
+            WorkspaceMember(read.system.member),
+            read.system.tenant.pk,
+            read.system.region.pk,
+            read.plant.pk,
+            target_date=local_day(offset),
+        )
+    assert outlook["result"] is not None
+    assert not [
+        query["sql"] for query in queries if query["sql"].startswith('SELECT "plants_plantcapacity')
+    ]
 
 
 def _metered(read: SeriesReads) -> None:
