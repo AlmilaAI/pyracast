@@ -213,7 +213,7 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         row["reason"] = STOP_REASONS[row["stop"]]
     if issue in attention_conditions(now):
         count = len(points) + (
-            weather_counts({})["weather_history_stopped"]
+            weather_counts({}, now)["weather_history_stopped"]
             if issue == "weather_history_stopped"
             else 0
         )

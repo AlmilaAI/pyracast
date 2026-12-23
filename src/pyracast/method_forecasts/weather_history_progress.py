@@ -10,6 +10,7 @@ from pyracast.hosted_weather.capacity import (
     history_guard,
     weather_credential_condition,
 )
+from pyracast.hosted_weather.incidents import RETURNING_REFUSALS, closed_by_itself
 from pyracast.hosted_weather.models import (
     DEFAULT_HISTORY_MONTHLY_CALLS,
     DEFAULT_HISTORY_POINT_ENTRY_CALLS,
@@ -78,21 +79,24 @@ def history_budget(now: datetime) -> WeatherHistoryBudget:
     return WeatherHistoryBudget(entry, repair, guard, allowance_used(now), next_month_start(now))
 
 
-def weather_counts(conditions: dict[str, Q]) -> dict[str, int]:
+def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
     # The service row makes the incident count independent of whether any feeds remain.
     points = current_point_feeds().order_by().values("mode")
     counts = {
         name: Coalesce(Subquery(points.filter(condition).annotate(n=Count("pk")).values("n")), 0)
         for name, condition in conditions.items()
     }
+    closings = closed_by_itself(OuterRef("pk"), now).order_by().values("service")
     service = WeatherService.objects.annotate(
         open_incidents=Count("weatherincident", filter=Q(weatherincident__status="open")),
+        closings=Coalesce(Subquery(closings.annotate(n=Count("pk")).values("n")), 0),
         **counts,
     ).get(mode="paid")
     result = {name: int(getattr(service, name)) for name in conditions}
     result["weather_history_stopped"] = (
         result.get("weather_history_stopped", 0)
         + int(service.open_incidents)
+        + int(service.closings >= RETURNING_REFUSALS)
         + int(bool(weather_credential_condition(service)))
     )
     return result

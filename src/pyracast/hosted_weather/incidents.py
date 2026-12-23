@@ -1,11 +1,28 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+from django.db.models import OuterRef, QuerySet
+
 from pyracast.openmeteo.client import ExchangeOutcome
 from pyracast.provider_retry import rate_limit_retry_after
 
 from .capacity import ACCESS_CODES
 from .models import HostedRunRecheck, IncidentKind, WeatherIncident, WeatherReceipt, WeatherService
+
+REQUEST_ACCEPTED = "request_accepted"
+# A refusal that keeps coming back is open for seconds only, so its closings raise the alarm.
+RETURNING_REFUSALS = 3
+
+
+def closed_by_itself(
+    service: WeatherService | OuterRef, now: datetime
+) -> QuerySet[WeatherIncident]:
+    """The refusals of the last day that an accepted request closed."""
+    return WeatherIncident.objects.filter(
+        service=service,
+        resolution_evidence_kind=REQUEST_ACCEPTED,
+        resolved_at__gt=now - timedelta(days=1),
+    )
 
 
 def point_key(item: HostedRunRecheck) -> str:

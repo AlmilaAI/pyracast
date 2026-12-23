@@ -260,6 +260,10 @@ msgstr "Sağlayıcı site kimliği gereklidir."
 msgid "A recheck was already requested recently for this incident."
 msgstr "Bu olay için yakın zamanda zaten yeniden kontrol istendi."
 
+msgid "A refused weather request was accepted again on %(when)s."
+msgstr ""
+"Reddedilen hava verisi isteği %(when)s tarihinde yeniden kabul edildi."
+
 msgid "A saved forecast email recipient is not a valid address."
 msgstr "Kayıtlı bir tahmin e-postası alıcısı geçerli bir adres değil."
 
@@ -6366,9 +6370,6 @@ msgstr "Yeniden deneme bekleniyor."
 msgid "Warnings"
 msgstr "Uyarılar"
 
-msgid "Weather access opened again by itself on %(when)s."
-msgstr "Hava verisi erişimi %(when)s tarihinde kendiliğinden yeniden açıldı."
-
 msgid "Weather access refused (cause unconfirmed)"
 msgstr "Hava verisi erişimi reddedildi (neden doğrulanmadı)"
 
@@ -6471,6 +6472,13 @@ msgstr "Bu noktada hava verisi isteği reddedildi"
 
 msgid "Weather requests are paused for credential rotation."
 msgstr "Hava istekleri kimlik bilgisi değişimi için duraklatıldı."
+
+msgid ""
+"Weather requests were refused and accepted again %(count)s times in the last"
+" 24 hours. The log gives the reason."
+msgstr ""
+"Hava verisi istekleri son 24 saatte %(count)s kez reddedilip yeniden kabul "
+"edildi. Nedeni sunucu günlüğünde yazar."
 
 msgid "Weather runs"
 msgstr "Hava modeli çıktıları"

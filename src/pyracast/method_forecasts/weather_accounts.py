@@ -20,6 +20,11 @@ from pyracast.hosted_weather.capacity import (
     reset_after,
     weather_credential_condition,
 )
+from pyracast.hosted_weather.incidents import (
+    REQUEST_ACCEPTED,
+    RETURNING_REFUSALS,
+    closed_by_itself,
+)
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     OPERATIONS,
@@ -40,7 +45,6 @@ from .slots import reopen_refused_morning
 from .weather_history_operations import _locked_platform
 
 logger = logging.getLogger(__name__)
-REQUEST_ACCEPTED = "request_accepted"
 
 
 def _revise(service: WeatherService, *changed: str) -> None:
@@ -438,6 +442,7 @@ def weather_account(now: datetime) -> dict[str, object]:
         raise ValidationError(_("Check the weather account terms."))
     room = capacity(service, terms, now)
     period = room.period
+    closings = closed_by_itself(service, now).count()
     day = period.starts_at.date() if period else now.date() - timedelta(days=31)
     totals: dict[str, list[int | Decimal]] = {
         key: [0, Decimal(0)] for key in ("operations", "history", "diagnostics", "uncertain")
@@ -491,5 +496,6 @@ def weather_account(now: datetime) -> dict[str, object]:
         reopened_at=WeatherIncident.objects.filter(
             service=service, resolution_evidence_kind=REQUEST_ACCEPTED
         ).aggregate(at=Max("resolved_at"))["at"],
+        returning_refusals=closings if closings >= RETURNING_REFUSALS else 0,
         pending=WeatherReceipt.objects.filter(service=service, status__in=ACTIVE_CLAIMS).count(),
     )

@@ -6,7 +6,8 @@
   <p class="callout callout--warn">{% blocktranslate with gen=account.credential_generation %}Deployed weather credential does not match attested generation #{{ gen }}. Paid requests are blocked until attested.{% endblocktranslate %}</p>
 {% endif %}
 {% if account.cooldown %}<p>{% blocktranslate with when=account.cooldown|date:"j M Y, H:i" %}Provider delay active until {{ when }}.{% endblocktranslate %}</p>{% endif %}
-{% if account.reopened_at %}<p>{% blocktranslate with when=account.reopened_at|date:"j M Y, H:i" %}Weather access opened again by itself on {{ when }}.{% endblocktranslate %}</p>{% endif %}
+{% if account.reopened_at %}<p>{% blocktranslate with when=account.reopened_at|date:"j M Y, H:i" %}A refused weather request was accepted again on {{ when }}.{% endblocktranslate %}</p>{% endif %}
+{% if account.returning_refusals %}<p class="callout callout--warn">{% blocktranslate with count=account.returning_refusals %}Weather requests were refused and accepted again {{ count }} times in the last 24 hours. The log gives the reason.{% endblocktranslate %}</p>{% endif %}
 <p>{% if account.terms.verified %}{% translate "Verified terms" %}{% if account.rolling %} · {% translate "Opening balance unverified" %}{% endif %}{% else %}{% translate "Unverified terms — rolling limit active" %}{% endif %}</p>
 <p>{% translate "Monthly allowance" %} · {{ account.terms.monthly_allowance|floatformat:"-4g" }} · {% translate "Reserved for operations (20%)" %}</p>
 <p>{% translate "Requests in progress" %} · {{ account.pending }} / {{ account.terms.max_pending_queue }}</p>

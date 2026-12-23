@@ -3,6 +3,7 @@ from typing import Any
 
 import httpx
 import pytest
+from django.urls import reverse
 from django.utils import timezone
 from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
@@ -21,7 +22,9 @@ from pyracast.method_forecasts.access_probe import (
     dispatch_access_probe,
 )
 from pyracast.openmeteo.satellite import LIGHT_MODELS
+from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import WEATHER_ACCESS
+from tests.support.api import verified_admin
 from tests.support.satellite import (
     HOUR,
     answer_satellite_requests,
@@ -129,6 +132,27 @@ def test_a_request_refused_again_leaves_the_refusal_and_is_repeated_after_an_hou
     _serve(monkeypatch)
     assert _turn(site, start + 3 * PACE) == 1
     assert _open() == []
+
+
+def test_a_refusal_that_keeps_coming_back_raises_the_alarm_for_a_day(
+    site: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(monkeypatch)
+    start = site.at(FIRST + DAY, 12)
+    alarms = []
+    for index in range(3):
+        site.clock(start + index * PACE)
+        refuse_satellite_request(timezone.now())
+        assert _turn(site, timezone.now()) == 1
+        assert _open() == []
+        alarms.append(delivery_health(timezone.now()).alarms.get("weather_history_stopped", 0))
+    assert alarms == [0, 0, 1]
+    client, _ = verified_admin()
+    page = client.get(reverse("admin:workspace_settings")).content.decode()
+    assert "refused and accepted again 3 times in the last 24 hours" in page
+
+    later = delivery_health(start + DAY)
+    assert later.alarms.get("weather_history_stopped", 0) == 0
 
 
 def test_the_light_waits_for_the_morning(
