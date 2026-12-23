@@ -43,8 +43,8 @@
 ## Comparison
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
   workbooks (`src/pyracast/plants/comparison_workbook.py`; `Days`/`Günler` and `Hours`/`Saatler` or
-  `15 minutes`/`15 dakika` sheets). Screens and exports report only interval energy errors
-  (`MWh`/`kWh`, never `MW`/`kW`; no daily error or modelled costs), the same for every role.
+  `15 minutes`/`15 dakika` sheets); a row's difference is that of its shown figures. Screens and exports
+  report only interval energy errors (`MWh`/`kWh`, never `MW`/`kW`, daily errors or costs) to every role.
 - Intervals in full stops or unknown-effect outages stay visible (`outage=true`, `scored=false`, empty
   differences) and leave scored sums; partial unknown-effect days compare normally, full stops report
   `full_outage`. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
