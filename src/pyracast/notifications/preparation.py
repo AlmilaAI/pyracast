@@ -413,7 +413,8 @@ def precompute_production(delivery: NotificationDelivery, now: datetime) -> Prod
             )
             .first()
         )
-        return {key: stored}
+        if stored is not None:
+            return {key: stored}
     pinned = pinned_days(plant_id, [key])[key]
     try:
         latest = safe_latest_usable_production_day(pinned.issue, pinned.version)

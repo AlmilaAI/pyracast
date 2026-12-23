@@ -4,15 +4,17 @@ from typing import Any
 
 import pytest
 from django.core import mail
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.test import Client
 
 from pyracast.accounts.authorization import Member
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue_basis
 from pyracast.method_forecasts.production_record import uploaded_record
+from pyracast.notifications.jobs import process_notification
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
@@ -23,6 +25,7 @@ from tests.support.domain import NOW
 from tests.support.forecast_replay import HOUR
 from tests.support.method_email import TODAY, TOMORROW
 from tests.support.method_email import local_mail as local_mail
+from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, links
 from tests.support.production_changes import provider
 from tests.support.updated_forecast_mail import Morning
@@ -268,3 +271,31 @@ def test_a_record_that_a_meter_left_behind_keeps_the_warning(morning: Morning) -
     morning.sent()
     assert WARNING["en"] in str(mail.outbox[-1].body)
     assert _forecast(morning, TOMORROW)["production_by_upload"] is False
+
+
+def test_a_meter_connected_before_a_retry_brings_the_warning_into_the_mail(
+    morning: Morning,
+) -> None:
+    newest = TODAY - 5 * DAY
+    morning.patch.setattr(issue_basis, "latest_usable_production_day", lambda *_, **__: newest)
+    _upload(morning, newest)
+    issue = morning.publish(SLOT - HOUR)
+    row = morning.regular()
+
+    def refuse(message: EmailMessage) -> None:
+        raise NotSentError
+
+    with replying(refuse):
+        assert not process_notification(row.pk, SLOT)
+    row.refresh_from_db()
+    assert row.prepared_message is not None
+    assert WARNING["en"] not in row.prepared_message["body"]
+
+    provider(morning.system, _plant(morning))
+    morning.outage(row.available_at)
+    Plant.objects.filter(pk=morning.facts.plant_id).update(forecast_updates_dirty_since=None)
+    assert process_notification(row.pk, row.available_at)
+
+    row.refresh_from_db()
+    assert row.method_issue_id == issue.pk
+    assert WARNING["en"] in str(mail.outbox[-1].body)
