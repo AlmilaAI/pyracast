@@ -480,12 +480,10 @@
         "loading": "Checking for possible outages…",
         "kinds": {
             "short_stop": "Possible short stop",
-            "persistent_derating": "Possible sustained underproduction",
             "full_stop": "The plant produced nothing"
         },
         "recordTitles": {
             "short_stop": "Short stop",
-            "persistent_derating": "Sustained underproduction",
             "full_stop": "Plant stop"
         },
         "priorities": {

@@ -47,7 +47,7 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
 - Detection only proposes. An administrator answers each card: a new outage, one already recorded or no outage;
   a reviewed candidate never changes. A [full stop](full-stops.md) asks its own question, and only its answer
   `The plant was running` can be taken back.
-- A candidate confirmed as or linked to a partial outage does not cover a further loss on those days; a
+- A candidate confirmed as or linked to a partial outage does not cover a further stop on those days; a
   pending candidate takes later figures and recovery before a reviewed one.
 - A partial-outage write changing scanned-day detection inputs owes a restart. Until it runs, replaced
   candidates stay unlisted and reviewing one returns not found; detection reads pending with no reviews

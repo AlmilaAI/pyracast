@@ -93,6 +93,7 @@ def _synthetic_result(
         date=day,
         reason=None,
         forecast_slot_at=forecast_slot_at,
+        forecast_calculated_afterwards=False,
         provisional_production="none",
         provisional_record_days=None,
         plan_state="none",
@@ -561,10 +562,10 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
-    ("language", "titles", "kind"),
+    ("language", "titles", "kind", "afterwards"),
     [
-        ("en", ["Days", "Hours"], "comparison"),
-        ("tr", ["Günler", "Saatler"], "karsilastirma"),
+        ("en", ["Days", "Hours"], "comparison", "Calculated afterwards"),
+        ("tr", ["Günler", "Saatler"], "karsilastirma", "Sonradan hesapland\u0131"),
     ],
 )
 def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
@@ -572,6 +573,7 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     language: str,
     titles: list[str],
     kind: str,
+    afterwards: str,
     tmp_path: Path,
 ) -> None:
     read = series_reads
@@ -582,9 +584,7 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
     late_slot = slot.replace(hour=9)
     read.issue(-2, slot_at=late_slot, issued_at=late_slot, power_mw=2)
     read.meter(-2, 4, by_hour={12: 0, 13: 10})
-    archived = read.retrospective(-3, time(8, 50), power_mw=5)
-    archived_slot = datetime.combine(local_day(-4), time(8, 50))
-    assert archived.issued_at.astimezone(ZONE).replace(tzinfo=None) != archived_slot
+    read.retrospective(-3, time(8, 50), power_mw=5)
     read.meter(-3, 2)
     query = {
         "start_date": local_day(-3).isoformat(),
@@ -622,12 +622,12 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
         assert daily["B2"].value == f"=1+1 Çam (#{read.plant.region_id})"
         assert daily["B5"].value == "08:50"
         assert isinstance(daily.cell(header_row_num + 1, 1).value, datetime)
-        assert isinstance(daily.cell(header_row_num + 1, 2).value, datetime)
+        assert isinstance(daily.cell(header_row_num + 2, 2).value, datetime)
         assert hourly["A2"].is_date
 
         first_row, second_row, third_row = daily_rows
         assert first_row[0] == datetime.combine(local_day(-3), time.min)
-        assert first_row[1] == archived_slot
+        assert first_row[1] == afterwards
         assert first_row[2] == estimated["compared_intervals"]
         assert first_row[3] == pytest.approx(estimated["forecast_error_total_mwh"])
         assert second_row[0] == datetime.combine(local_day(-2), time.min)
@@ -645,6 +645,7 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
         hours = _rows(hourly)[1:]
         assert len(hours) == len(estimated["hours"]) + len(day["hours"])
         assert any(row[4] == -2 for row in hours)
+        assert {row[-1] for row in hours} == {afterwards, slot.replace(tzinfo=None)}
     finally:
         workbook.close()
 
@@ -702,7 +703,8 @@ def test_workbook_keeps_dates_earlier_than_excels_epoch_readable(series_reads: S
     earliest = replace(FACTS[0], first_day=first_excel_day - timedelta(days=1))
     enrol_capacity(series_reads.plant, series_reads.system.admin, NOW, (earliest, *FACTS[1:]))
     offset = (first_excel_day - local_day(0)).days
-    series_reads.retrospective(offset, time(8, 50), power_mw=5)
+    slot = datetime.combine(first_excel_day - timedelta(days=1), time(8, 50), ZONE)
+    series_reads.issue(offset, slot_at=slot, issued_at=slot, power_mw=5)
     series_reads.meter(offset, 2)
 
     response = series_reads.client.get(

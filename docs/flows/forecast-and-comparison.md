@@ -11,7 +11,7 @@
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location).
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
-  notices the counted days of the last check, never a zero); missing past days stay unavailable.
+  notices the counted days of the last check); missing past days stay unavailable.
 - Today and later keep `live_selection` over all live options, intraday too, and show update state
   (`Updating`, `Updated`, or failure text with displayed forecast time); only scheduled retries send
   `Retry-After`.
@@ -25,7 +25,7 @@
   committed version precede 15:30 on D−1, without fallback (Comparison reports `no_forecast_before_1530`;
   Forecast online and saved days stay unavailable).
 - Before the plant's first live day, Comparison and Forecast online show the day's
-  [one estimate](retrospective-values.md), unmarked; saved days stay live-only.
+  [one estimate](retrospective-values.md), marked as calculated afterwards; saved days stay live-only.
 - Committed `MethodIssueVersion` rows apply once coherent (past plan days take the latest before 15:30); full and
   unknown-effect outages overlay at read time, while `as_issued=true` returns the immutable `MethodIssue` and
   frozen scenario. Past days show an as-of toggle only if shown figures change. Forecast keeps one series for
@@ -33,7 +33,7 @@
   stop-included figure; an unknown effect beside it is named.
 - Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
   start date when covered (with losses only if all open losses began that day); Forecast shows it only during a
-  loss, omits the basis line, and logs damaged/mismatched issues.
+  loss and omits the basis line.
 - Today and later, [open loss questions](outage-management.md) follow current records; failed checks keep the
   forecast visible. Damaged stored data is logged: discovery omits the rows; decoding answers 400
   `calculation_out_of_range`.
@@ -62,7 +62,6 @@
   columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
-- The day list shows the average error of each day's card; quarters sit inside their hours. Below
-  1200 px one day opens at a time.
+- The day list shows the average error of each day's card; quarters sit inside their hours.
 - Company plans stay immutable; operator/lab reads keep their 12:00 cutoff in
   `src/pyracast/method_forecasts/as_issued_reads.py`.

@@ -37,6 +37,7 @@ class Figure:
     has_outage_overlay: bool = False
     has_unknown_outage: bool = False
     provisional_record_days: int | None = None
+    calculated_afterwards: bool = False
 
 
 def comparison_figure(
@@ -118,6 +119,7 @@ def comparison_figure(
         forecast_version_id=None if active_version is None else active_version.pk,
         committed_at=committed_at,
         provisional_record_days=few_record_days,
+        calculated_afterwards=issue.origin == MethodIssueOrigin.RETROSPECTIVE,
     )
 
 

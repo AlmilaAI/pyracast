@@ -1826,6 +1826,15 @@ def _commit_evaluation(
         scan.save()
 
 
+def _reference_was_tested(configuration: PlantConfiguration, rows: Sequence[Row]) -> bool:
+    """How far horizontal light drifts by season against fixed panels was never tested on one
+    source alone, so such a plant gets no new reference and no suggestions of short stops."""
+    return (
+        configuration.binding_id is not None
+        or satellite_transfer_model(rows) != HORIZONTAL_IRRADIANCE_MODEL
+    )
+
+
 def advance_outage_reference(
     claim: ScanClaim,
     *,
@@ -1842,6 +1851,15 @@ def advance_outage_reference(
     # Step 1: configuration cap check (0 HTTP calls).
     if not cap_supported(configuration, claim.capacity_rows, claim.today, ev_first, ev_last):
         _publish_unsupported(claim)
+        return
+
+    if not _reference_was_tested(configuration, claim.capacity_rows):
+        _finish_unverified(
+            claim,
+            next_scan_at=timezone.now() + RECHECK,
+            set_evaluated_at=True,
+            clear_unresolved=True,
+        )
         return
 
     # Step 2: immediate actionable-reason resolution check.
@@ -2085,9 +2103,6 @@ def advance_outage_reference(
             zone=zone,
             scope_sha256=snapshot.scope_sha256,
             reference_models=snapshot.current_models,
-            requires_opposite_quarters=(
-                satellite_transfer_model(snapshot.rows) == HORIZONTAL_IRRADIANCE_MODEL
-            ),
             input_fingerprint=snapshot.input_fingerprint,
             now=snapshot.snapshot_now,
         )

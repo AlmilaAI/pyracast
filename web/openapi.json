@@ -11918,6 +11918,9 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "forecast_calculated_afterwards": {
+                        "type": "boolean"
+                    },
                     "provisional_production": {
                         "$ref": "#/components/schemas/ProvisionalProductionEnum"
                     },
@@ -11985,6 +11988,7 @@
                 "required": [
                     "compared_intervals",
                     "date",
+                    "forecast_calculated_afterwards",
                     "forecast_error_average_mwh",
                     "forecast_error_share",
                     "forecast_error_total_mwh",

@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from itertools import count
-from typing import Any, cast
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -76,14 +76,12 @@ from tests.support.outage_scan import (
     listed_ids,
     new_scan,
     outcome,
-    readings,
     recorded_support,
     reference_series,
     restart,
     scan_again,
     scan_days,
     scan_through,
-    serve_ghi,
     site_midnight,
     stale_card_of,
     stations_record,
@@ -102,7 +100,6 @@ from tests.support.plant_capacity import (
 from tests.support.plant_capacity import (
     capacity_site as capacity_site,
 )
-from tests.support.plant_operations import set_plant_mounting
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -498,7 +495,6 @@ def test_a_restart_starts_the_scan_like_a_fresh_one(capacity_site: CapacitySite,
             "factor": 0.9,
             "windows": [{"day": "2025-11-01", "ends": at(date(2025, 11, 1), 15).isoformat()}],
         },
-        "active": {"start": at(date(2026, 3, 6), 9).isoformat(), "windows": []},
     }
     claim = _claim(scan.pk, MORNING)
     assert claim is not None
@@ -1182,39 +1178,6 @@ YESTERDAY = TODAY - DAY
 REVIEWED = ("revision", "review_status", "incident", "evidence", "decision_reason")
 
 
-def derating_site(
-    monkeypatch: pytest.MonkeyPatch,
-    settings: Any,
-    share: Callable[[date], float],
-    *,
-    label: str = "",
-    through: date = YESTERDAY + 2 * DAY,
-) -> CapacitySite:
-    """Fixed 130 MWp under GHI 600 W/m² from YESTERDAY - 60, producing `share` of 78 MWh an
-    hour: on horizontal radiation its expected energy has no season to drift with."""
-    first = YESTERDAY - 60 * DAY
-    site = make_capacity_site(monkeypatch, [period(first, 100, 130, 28)], label=label)
-    set_plant_mounting(site.plant, "fixed")
-    for offset in range((through - first).days + 1):
-        day = first + offset * DAY
-        readings(site.system, site.plant, day, set(), healthy_mwh=78 * share(day))
-    serve_ghi(monkeypatch, settings)
-    configuration = configuration_of(site)
-    OutageReferenceDecision.objects.create(
-        configuration=configuration,
-        meter_identity=None,
-        source=OutageReferenceSource.SATELLITE,
-        evidence=decision_evidence(configuration),
-    )
-    return site
-
-
-def lower_then_lower(day: date) -> float:
-    if day < YESTERDAY - 30 * DAY:
-        return 1.0
-    return 0.8 if day < YESTERDAY - 15 * DAY else 0.65
-
-
 def confirm_as_panels(
     site: CapacitySite, card: OutageCandidate, first: date, panels_mw: float
 ) -> PlantIncident:
@@ -1237,91 +1200,6 @@ def confirm_as_panels(
     return PlantIncident.objects.get(pk=response.json()["incident_id"])
 
 
-def deratings(site: CapacitySite, review_status: str = "pending") -> list[OutageCandidate]:
-    return list(
-        OutageCandidate.objects.filter(
-            plant=site.plant,
-            kind="persistent_derating",
-            review_status=review_status,
-            retired_at__isnull=True,
-        ).order_by("pk")
-    )
-
-
-def expected_at(card: OutageCandidate, in_service_mw: float) -> float:
-    # The baseline froze at a factor of 1: 0.6 MWh per MWp in service in each compared hour.
-    return cast(int, card.evidence["compared_hours"]) * in_service_mw * 0.6
-
-
-def residual_after_confirmation(
-    monkeypatch: pytest.MonkeyPatch, settings: Any
-) -> tuple[CapacitySite, OutageDetectionScan, OutageCandidate, PlantIncident]:
-    site = derating_site(monkeypatch, settings, lower_then_lower)
-    scan = new_scan(site)
-    scan_through(scan, YESTERDAY)
-    [confirmed] = deratings(site)
-    record = confirm_as_panels(site, confirmed, YESTERDAY - 30 * DAY, 104)
-    confirmed.refresh_from_db()
-    return site, scan, confirmed, record
-
-
-def test_a_further_loss_under_a_record_confirmed_from_its_card_gets_its_own_card(
-    monkeypatch: pytest.MonkeyPatch, settings: Any
-) -> None:
-    site, scan, confirmed, record = residual_after_confirmation(monkeypatch, settings)
-    kept = model_to_dict(confirmed, fields=REVIEWED)
-
-    scan_again(scan, YESTERDAY)
-
-    assert model_to_dict(OutageCandidate.objects.get(pk=confirmed.pk), fields=REVIEWED) == kept
-    assert kept["incident"] == record.pk
-    [residual] = deratings(site)
-    assert set(listed_ids(site)) == {confirmed.pk, residual.pk}
-    assert residual.starts_at >= site_midnight(site, YESTERDAY - 15 * DAY)
-    assert residual.severity == pytest.approx(1 - 0.65 / 0.8)
-    assert residual.expected_mwh == pytest.approx(expected_at(residual, 104))
-    for later in (1, 2):
-        scan_through(scan, YESTERDAY + later * DAY, now=MORNING + later * DAY)
-        [updated] = deratings(site)
-        assert updated.pk == residual.pk
-        assert updated.observed_through > residual.observed_through
-        residual = updated
-
-
-def test_a_loss_the_confirmed_record_explains_raises_no_further_card(
-    monkeypatch: pytest.MonkeyPatch, settings: Any
-) -> None:
-    site = derating_site(
-        monkeypatch, settings, lambda day: 1.0 if day < YESTERDAY - 30 * DAY else 0.8
-    )
-    scan = new_scan(site)
-    scan_through(scan, YESTERDAY)
-    [confirmed] = deratings(site)
-    confirm_as_panels(site, confirmed, YESTERDAY - 30 * DAY, 104)
-
-    scan_again(scan, YESTERDAY)
-    for later in (1, 2):
-        scan_through(scan, YESTERDAY + later * DAY, now=MORNING + later * DAY)
-
-    assert deratings(site) == []
-    assert listed_ids(site) == [confirmed.pk]
-
-
-def test_a_rejected_further_loss_keeps_absorbing_its_event(
-    monkeypatch: pytest.MonkeyPatch, settings: Any
-) -> None:
-    site, scan, _confirmed, _record = residual_after_confirmation(monkeypatch, settings)
-    scan_again(scan, YESTERDAY)
-    [residual] = deratings(site)
-    decide(site, residual, "reject")
-
-    for later in (1, 2):
-        scan_through(scan, YESTERDAY + later * DAY, now=MORNING + later * DAY)
-
-    assert deratings(site) == []
-    assert [row.pk for row in deratings(site, "rejected")] == [residual.pk]
-
-
 def test_a_stop_confirmed_as_a_stop_record_keeps_absorbing_its_event(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1337,109 +1215,21 @@ def test_a_stop_confirmed_as_a_stop_record_keeps_absorbing_its_event(
     assert listed_ids(site) == [stop.pk]
 
 
-def test_a_further_loss_card_follows_its_event_to_recovery_after_its_record_ends(
-    monkeypatch: pytest.MonkeyPatch, settings: Any
+def test_a_stop_confirmed_as_a_partial_record_does_not_cover_the_rest_of_the_stop(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def low_until_recovery(day: date) -> float:
-        return 0.7 if YESTERDAY - 30 * DAY <= day < YESTERDAY + 10 * DAY else 1.0
+    site = capacity_site
+    _, stop = stop_site(site, monkeypatch)
+    caught_up(OutageDetectionScan.objects.get(plant=site.plant))
+    confirm_as_panels(site, stop, stop.starts_at.date(), 40)
+    stop.refresh_from_db()
+    kept = model_to_dict(stop, fields=REVIEWED)
 
-    site = derating_site(monkeypatch, settings, low_until_recovery, through=YESTERDAY + 12 * DAY)
-    scan = new_scan(site)
-    scan_through(scan, YESTERDAY)
-    [confirmed] = deratings(site)
-    record = confirm_as_panels(site, confirmed, YESTERDAY - 30 * DAY, 117)
-    scan_again(scan, YESTERDAY)
-    [residual] = deratings(site)
-    confirmed.refresh_from_db()
-    assert residual.starts_at == confirmed.starts_at
-    assert residual.severity == pytest.approx(1 - 0.7 / 0.9)
-    kept = model_to_dict(confirmed, fields=REVIEWED)
-    finish_outage(site, record, ends_at=site_midnight(site, YESTERDAY + DAY))
+    scan_again(OutageDetectionScan.objects.get(plant=site.plant), TODAY - DAY)
 
-    scan_through(scan, YESTERDAY + 12 * DAY, now=MORNING + 12 * DAY)
-
-    [recovered] = deratings(site)
-    assert recovered.pk == residual.pk
-    assert recovered.status == "recovered"
-    assert (
-        site_midnight(site, YESTERDAY + 10 * DAY)
-        <= cast(datetime, recovered.ends_at)
-        < site_midnight(site, YESTERDAY + 11 * DAY)
-    )
-    assert recovered.severity == pytest.approx(0.3)
-    assert model_to_dict(OutageCandidate.objects.get(pk=confirmed.pk), fields=REVIEWED) == kept
-
-
-def test_a_further_loss_linked_to_its_record_is_judged_again_after_the_record_is_edited(
-    monkeypatch: pytest.MonkeyPatch, settings: Any
-) -> None:
-    site, scan, confirmed, record = residual_after_confirmation(monkeypatch, settings)
-    scan_again(scan, YESTERDAY)
-    [residual] = deratings(site)
-    linked = site.client.post(
-        candidate_path(site, residual, "link"),
-        {"expected_revision": residual.revision, "incident_id": record.pk},
-        content_type="application/json",
-    )
-    assert linked.status_code == 200, linked.content
-    scan_through(scan, YESTERDAY + DAY, now=MORNING + DAY)
-    [still_found] = deratings(site)
-    assert still_found.pk not in (confirmed.pk, residual.pk)
-    reviewed = {
-        row.pk: model_to_dict(row, fields=REVIEWED)
-        for row in OutageCandidate.objects.filter(pk__in=(confirmed.pk, residual.pk))
-    }
-
-    clock(monkeypatch, MORNING + DAY)
-    edit_outage(site, record, available_dc_mw=110)
-    scan_again(scan, YESTERDAY + DAY, now=MORNING + DAY)
-
-    assert {
-        row.pk: model_to_dict(row, fields=REVIEWED)
-        for row in OutageCandidate.objects.filter(pk__in=(confirmed.pk, residual.pk))
-    } == reviewed
-    [judged_again] = deratings(site)
-    assert judged_again.pk != still_found.pk
-    assert set(listed_ids(site)) == {confirmed.pk, residual.pk, judged_again.pk}
-    assert judged_again.severity == pytest.approx(1 - 0.65 * 130 / 110)
-    assert judged_again.expected_mwh == pytest.approx(expected_at(judged_again, 110))
-
-
-def test_a_further_loss_is_judged_against_the_lowest_panel_ceiling_in_force(
-    monkeypatch: pytest.MonkeyPatch, settings: Any
-) -> None:
-    site = derating_site(monkeypatch, settings, lower_then_lower)
-    lower_ceiling = save_incident(
-        Member(site.system.member),
-        site.system.tenant.pk,
-        site.system.region.pk,
-        site.plant.pk,
-        kind="panels",
-        title="Panels out",
-        notes="",
-        starts_at=site_midnight(site, YESTERDAY - 30 * DAY),
-        ends_at=None,
-        effect="reduced_capacity",
-        stations_out=[],
-        available_dc_mw=110,
-    )
-    scan = new_scan(site)
-    scan_through(scan, YESTERDAY)
-    [found] = deratings(site)
-    assert found.severity == pytest.approx(1 - 0.65 * 130 / 110)
-
-    higher_ceiling = confirm_as_panels(site, found, YESTERDAY - 15 * DAY, 120)
-    assert higher_ceiling.pk != lower_ceiling.pk
-    scan.refresh_from_db()
-    assert scan.restart_owed_from is None
-
-    scan_through(scan, YESTERDAY + DAY, now=MORNING + DAY)
-    [further] = deratings(site)
-    assert further.pk != found.pk
-    assert further.expected_mwh == pytest.approx(expected_at(further, 110))
-    scan_through(scan, YESTERDAY + 2 * DAY, now=MORNING + 2 * DAY)
-    [updated] = deratings(site)
-    assert updated.pk == further.pk
+    assert model_to_dict(OutageCandidate.objects.get(pk=stop.pk), fields=REVIEWED) == kept
+    [further] = pending_starts(site)
+    assert further == stop.starts_at
 
 
 MINUTE = timedelta(minutes=1)

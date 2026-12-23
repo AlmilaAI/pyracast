@@ -440,10 +440,6 @@ OUTAGE_REFERENCE_UNRESOLVED_REASONS: Mapping[OutageReferenceUnresolvedReason, St
         "Holdout error or bias exceeded the acceptance limit. Check capacity and recorded "
         "outages, or wait for cleaner history."
     ),
-    OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED: gettext_lazy(
-        "Needs passing holdout coverage from two calendar quarters two apart. Re-checked "
-        "automatically as seasons accumulate."
-    ),
     OutageReferenceUnresolvedReason.SATELLITE_AREA_UNSUPPORTED: gettext_lazy(
         "Plant location is outside satellite irradiance coverage. An outage reference cannot "
         "be established automatically for this location."
