@@ -2,7 +2,9 @@
 
 import pytest
 
+from pyracast.accounts.models import Tenant
 from pyracast.forecasts.models import CollectionJob
+from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import (
     PRODUCTION_DAYS_NEEDED,
@@ -20,6 +22,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from tests.support.concurrency import committed_elsewhere
+from tests.support.incident_calibration import incident
 from tests.support.meter_periods import Meter
 from tests.support.metering import connect
 from tests.support.method_issues import (
@@ -177,12 +180,50 @@ def test_missing_days_still_waiting_read_the_corrected_production(site: Morning)
     site.now += MINUTE
     correct(site, PRODUCTION_FROM, 11)
     reconcile(site.now)
+    first.refresh_from_db()
+    assert first.status == "finished"
+    site.now += HOUR / 2
+    correct(site, PRODUCTION_FROM + STEP, 11)
+    site.now += HOUR - MINUTE
+    plans_nothing(site)
+    site.now += MINUTE
     assert planned_days(site) == QUALIFYING[1:]
     deliver(site)
-    site.now += HOUR
     assert planned_days(site) == [LAST]
     assert deliver(site) == [(LAST, "replaced", "")]
     plans_nothing(site)
+
+
+def test_waiting_days_stay_queued_when_a_day_they_do_not_read_is_corrected(site: Morning) -> None:
+    weather_arrives(site)
+    production_arrives(site)
+    planned_days(site)
+    request = RetrospectiveRequest.objects.get()
+    deliver_retrospective_unit(request.units.get(target_date=LAST).pk)
+    site.now += MINUTE
+    correct(site, LAST - STEP, 11)
+    reconcile(site.now)
+    assert planned_days(site) == QUALIFYING[1:]
+    assert {outcome for _, outcome, _ in deliver(site)} == {"computed"}
+
+
+def test_an_outage_edit_beside_a_correction_renews_the_estimates_once(site: Morning) -> None:
+    filled(site)
+    correct(site, PRODUCTION_FROM, 11)
+    starts_at = local_day_bounds(PRODUCTION_FROM + STEP, site.system.region.timezone)[0]
+    incident(site.system, site.plant, starts_at, starts_at + STEP)
+    assert planned_days(site) == QUALIFYING
+    assert {outcome for _, outcome, _ in deliver(site)} == {"replaced"}
+    site.now += HOUR
+    plans_nothing(site)
+
+
+def test_estimates_of_an_internal_workspace_follow_corrections(site: Morning) -> None:
+    filled(site)
+    Tenant.objects.filter(pk=site.system.tenant.pk).update(is_internal=True)
+    correct(site, PRODUCTION_FROM, 11)
+    site.now += HOUR
+    assert planned_days(site) == QUALIFYING
 
 
 def test_two_plants_share_the_cycle(site: Morning) -> None:

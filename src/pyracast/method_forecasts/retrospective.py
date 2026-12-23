@@ -1,7 +1,7 @@
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, TypedDict
 from zoneinfo import ZoneInfo
@@ -69,7 +69,6 @@ if TYPE_CHECKING:
 
 MAX_UNITS = 1000
 PRODUCTION_DAYS_NEEDED = 60
-RECORDS_REST = timedelta(hours=1)
 RESULT_PAGE = 50
 OPEN_REQUEST_CONSTRAINT = "retrospectiverequest_open_plant_uniq"
 
@@ -562,10 +561,7 @@ def corrected_work(
     estimates: tuple[SlotAssessment, ...],
     now: datetime,
 ) -> PlannedWork | None:
-    """Estimates older than a person's correction, once the plant's records have rested."""
-    corrections = [item.corrected_at for item in estimates if item.corrected_at is not None]
-    if not corrections or now - max(corrections) < RECORDS_REST:
-        return None
+    """Estimates older than a person's correction that can be calculated again now."""
     selection = Selection(plant, facts, capacity, None, now)
     if _production_is_arriving(selection, estimates[0].slot.target_date):
         return None

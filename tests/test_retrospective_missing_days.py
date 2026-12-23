@@ -322,6 +322,7 @@ def estimated_at_an_older_morning_time(site: Morning, day: date) -> MethodIssue:
         site.facts,
         day=day,
         slot=day_ahead_slot(day).slot_at + OLDER_MORNING,
+        issued_at=site.now,
         version=ForecastSeries.OPEN_BLEND_V2,
     )
 
