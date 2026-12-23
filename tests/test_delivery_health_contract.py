@@ -56,6 +56,7 @@ COUNTERS = (
     "missed_notifications",
     "unavailable_forecasts",
     "partial_forecasts",
+    "unchecked_outage_notifications",
     "mail_authentication_failures",
     "overdue_outbound_mail",
     "failed_outbound_mail",

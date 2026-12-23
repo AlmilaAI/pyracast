@@ -50,6 +50,7 @@ COUNTERS = [
     ("paused_notifications", "review", "deliveries"),
     ("unavailable_forecasts", "review", "deliveries"),
     ("partial_forecasts", "review", "deliveries"),
+    ("unchecked_outage_notifications", "action", "deliveries"),
     ("overdue_outbound_mail", "action", "mail"),
     ("failed_outbound_mail", "review", "mail"),
     ("uncertain_outbound_mail", "review", "uncertain_mail"),

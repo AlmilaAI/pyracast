@@ -97,6 +97,7 @@ from pyracast.method_forecasts.weather_history_progress import (
     weather_counts,
 )
 from pyracast.notifications import outbox
+from pyracast.notifications.delivery_ends import outages_unchecked
 from pyracast.notifications.mail_queue import scoped_mail
 from pyracast.notifications.models import (
     PAUSED_DELIVERY_ERRORS,
@@ -600,6 +601,11 @@ CHECKS: tuple[Check, ...] = (
         "partial_forecasts",
         "deliveries",
         lambda window: _recent(window, forecast_complete=False) & ~RESTORED,
+    ),
+    Check(
+        "unchecked_outage_notifications",
+        "deliveries",
+        lambda window: outages_unchecked(window.now),
     ),
     Check(
         "mail_authentication_failures",
