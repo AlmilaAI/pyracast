@@ -52,6 +52,7 @@ from tests.support.notifications import SLOT
 from tests.support.outbox import deliver_mail
 from tests.support.replay_mail import seed_replay_mail_plant
 from tests.support.updated_forecast_mail import (
+    BOB,
     CHANGE,
     DUE,
     MINUTE,
@@ -370,6 +371,20 @@ def test_a_mail_that_never_matches_its_figures_slows_down_and_raises_an_alarm(
     assert delivery_health(at("11:30")).counts["failed_notifications"] == 1
 
     assert len(day(m, "11:31", "11:42", 1)) == 1
+
+
+def test_a_stop_is_mailed_after_an_update_skipped_for_its_recipients(morning: Morning) -> None:
+    m = morning
+    m.change()
+    m.configure(CHANGE + MINUTE, addresses=(BOB,))
+    assert day(m, "10:15", "10:20") == []
+    assert rows()[-1] == ("sale", "skipped", "no_recipients")
+    m.configure(at("10:25"))
+    assert day(m, "10:25", "10:55") == []
+    m.outage(at("11:00"))
+
+    assert day(m, "11:00", "15:29") == ["11:30"]
+    assert " 0.00 MWh" in str(mail.outbox[-1].body)
 
 
 def test_a_worker_that_dies_after_seven_refusals_leaves_the_mail_to_the_next(

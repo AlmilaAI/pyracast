@@ -3,6 +3,7 @@ from collections.abc import Iterable
 from django.db.models import Q
 
 from pyracast.notifications.models import (
+    PAUSED_DELIVERY_ERRORS,
     NotificationDelivery,
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -33,8 +34,11 @@ def latest_update(updates: Iterable[NotificationDelivery]) -> NotificationDelive
 
 
 def holds_gate(update: NotificationDelivery) -> bool:
-    """Open, or skipped on purpose. After any other end the gate takes a newer change."""
-    return update.status in (*_OPEN, NotificationDeliveryStatus.SKIPPED)
+    """Open, or skipped on purpose. After any other end, also a skip for its recipient list,
+    the gate takes a newer change."""
+    if update.status == NotificationDeliveryStatus.SKIPPED:
+        return update.last_error not in PAUSED_DELIVERY_ERRORS
+    return update.status in _OPEN
 
 
 def superseded(delivery: NotificationDelivery) -> bool:

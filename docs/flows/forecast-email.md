@@ -8,7 +8,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Only plants approved at their current location send. A save carries the revision and member set it was
   opened at, so a stale form cannot restore a removed member. A visible list needs its To and Cc
   reviewed first. In `addressing.py` any Bcc choice or conflict means Bcc.
-- Turning email on never sends a past slot. Turning it off cancels every open email.
+- Turning email on sends no past slot; turning it off cancels every open email.
 - Approval, recipients and the [console](platform-console.md) limit are checked again before sending, and
   can only shorten the list. A plant over the limit skips until its list fits. Internal recipients need an
   active platform administrator account with a unique verified primary address.
@@ -35,10 +35,10 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Two market gates take updates, before bids close and before the plan is due, in Turkish market time
   (`src/pyracast/plants/plan_source.py`): the last start is 12:25 and 15:25. Each takes one for the weather
   and a further one whenever tomorrow's outage records change. The hidden `10:15 UTC` forecast never counts.
-- An open or skipped update holds its gate; a failed or cancelled one gives way to a newer change
-  (`src/pyracast/notifications/delivery_ends.py`).
+- An open or skipped update holds its gate; one that failed, was cancelled or had no usable recipients
+  gives way to a newer change (`delivery_ends.py`).
 - An update waits 15 minutes after the last change, but never past the last minute before its cutoff. If
-  the figures return to what was sent, nothing goes out. A change after 12:25 waits for the plan gate; one
+  the figures return, nothing goes out. A change after 12:25 waits for the plan gate; one
   after 15:25 is not mailed.
 - It goes only to recipients of the email it replaces who may still receive it, names that email and its
   total, repeats the whole forecast and is never a plain notice. After an uncertain send it does not claim
