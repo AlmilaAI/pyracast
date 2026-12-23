@@ -465,17 +465,21 @@ def test_a_new_plants_history_goes_on_without_the_paid_account(scenario: Weather
     assert (load.status, load.failures) == ("active", 0)
 
 
-def test_a_history_request_without_an_answer_is_repeated_on_the_free_road(
+def test_history_requests_without_an_answer_take_the_roads_in_turn(
     scenario: WeatherScenario,
 ) -> None:
     missing = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))}
     load = new_load(scenario, missing_keys(scenario, missing))
-    scenario.answer = _by_road(_timeout, weather_answer)
+    scenario.answer = _timeout
+    for failures in range(1, 3):
+        scenario.slice(load.pk)
+        load.refresh_from_db()
+        assert load.failures == failures
+        scenario.clock.advance(HOUR)
+        scenario.reconcile()
+    scenario.answer = weather_answer
     scenario.slice(load.pk)
-    scenario.clock.advance(HOUR)
-    scenario.reconcile()
-    scenario.slice(load.pk)
-    assert [_paid(request) for _, request in scenario.requests] == [True, False]
+    assert [_paid(request) for _, request in scenario.requests] == [True, False, True]
     load.refresh_from_db()
     assert load.failures == 0
 

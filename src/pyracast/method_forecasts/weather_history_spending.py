@@ -86,6 +86,8 @@ def background_allowance(
         access = configured_access()
     except OpenMeteoError:
         return denied
+    if access.mode != Mode.PAID:
+        return denied
     access = access.by(road or open_road(Mode.PAID, Endpoint.SINGLE_RUNS))
     if locked:
         service = lock_service(access.road)

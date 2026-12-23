@@ -488,11 +488,11 @@ def _items(lease: DeliveryLease, now: datetime) -> tuple[HistoryItem, ...]:
 
 
 def _road(lease: DeliveryLease) -> Mode:
-    """A road that left the last request unanswered gives way to the next one."""
+    """After a request without an answer the open roads take turns."""
     mode = Mode(lease.feed.mode)
     road = open_road(mode, Endpoint.SINGLE_RUNS)
     failures = lease.extension_failures if lease.extension else lease.feed.failures
-    return (next_open_road(mode, road, Endpoint.SINGLE_RUNS) if failures else None) or road
+    return (next_open_road(mode, road, Endpoint.SINGLE_RUNS) if failures % 2 else None) or road
 
 
 def deliver_weather_feed(
