@@ -257,7 +257,12 @@ def _refused(row: StopDecision) -> bool:
 
 
 def _follow_refused(row: StopDecision, stops: Iterable[Stop], readings: Sequence[Reading]) -> None:
-    """A refusal speaks for the whole run of zeros, over silence and dim days, until production."""
+    """A refusal speaks for the whole run of zeros, over silence and dim days, until production.
+
+    A run that production has ended stays as it was while the reading that ended it is missing.
+    """
+    if not row.still_standing and _output_at(row.ends_at, readings) is Output.MISSING:
+        return
     producing = [reading.starts_at for reading in readings if reading.output is Output.PRODUCING]
     ends_at = row.ends_at
     # The end of the last zeros that still belong to the run; a late file may have replaced some.
@@ -276,6 +281,12 @@ def _follow_refused(row: StopDecision, stops: Iterable[Stop], readings: Sequence
     if (row.ends_at, row.still_standing) != (ends_at, back is None):
         row.ends_at, row.still_standing = ends_at, back is None
         row.save(update_fields=("ends_at", "still_standing"))
+
+
+def _output_at(moment: datetime, readings: Sequence[Reading]) -> Output:
+    return next(
+        (row.output for row in readings if row.starts_at <= moment < row.ends_at), Output.MISSING
+    )
 
 
 def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judged]:

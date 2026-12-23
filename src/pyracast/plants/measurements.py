@@ -232,6 +232,18 @@ def _current_meter_snapshots(
     )
 
 
+def meter_days(
+    configurations: Sequence[PlantConfiguration], since: date, cutoff: datetime
+) -> set[tuple[str, date]]:
+    """The market days, by kind of reading, that these configurations hold of the current meter."""
+    return set(
+        _current_meter_snapshots(configurations, cutoff, MEASUREMENT_POLICY)
+        .filter(target_date__gte=since)
+        .values_list("source_kind", "target_date")
+        .distinct()
+    )
+
+
 def _code_run_starts(plant_id: int, runs: Collection[int]) -> dict[int, datetime]:
     positive = {run for run in runs if run > 0}
     if not positive:

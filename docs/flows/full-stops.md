@@ -14,6 +14,8 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
   the meter once stops were decided. The `judge_stops` job judges whole past days from there and clears the mark; today waits for its
   end. Until then the questions about later hours are neither shown nor mailed. A refused weather request is
   repeated later. Morning forecasts go first.
+- A new configuration of a plant starts without the market's readings. The judgement waits until the days that
+  an earlier one held are copied to it; a day the feed tried in vain is not waited for.
 - The light of a weather point is one row for each UTC day, shared by its plants and kept 150 days, with its
   request; a value that is impossible or silent is null. Days are fetched once, and again only while a
   satellite may still deliver one of the last three. Older stops cannot be judged.

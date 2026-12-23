@@ -1,4 +1,6 @@
+from collections.abc import Collection
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -6,18 +8,35 @@ import pytest
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
+from pyracast.epias import TIMEZONE, EpiasDay, EpiasPlant, EpiasReading
 from pyracast.incidents.candidates import ConfirmCandidate
+from pyracast.incidents.models import StopDecision
 from pyracast.incidents.stop_decisions import proven_stops
+from pyracast.metering.code_state import reviewed_market_code
+from pyracast.metering.models import EpiasCollectionJob
+from pyracast.metering.scheduler import enqueue_due_epias_jobs
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import correct_location
 from tests.support.approvals import approve_region
-from tests.support.stop_questions import DAY, ISTANBUL, RUNNING, StandingPlant
+from tests.support.meter_acquisition import MemoryPeriods, install_store
+from tests.support.metering import connect, run_admitted_epias_job
+from tests.support.stop_questions import (
+    DAY,
+    HOUR,
+    ISTANBUL,
+    LIT,
+    PRODUCING_MW,
+    RUNNING,
+    StandingPlant,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 MONDAY = date(2026, 11, 2)
+TUESDAY = MONDAY + DAY
+STANDING = range(10, 13)
 
 
 def move(site: StandingPlant) -> None:
@@ -36,7 +55,7 @@ def move(site: StandingPlant) -> None:
         region.pk,
         None,
         timezone.now(),
-        verified_market_code=False,
+        verified_market_code=reviewed_market_code(site.plant) or False,
     )
     site.plant = Plant.objects.get(pk=site.plant.pk)
 
@@ -130,3 +149,104 @@ def test_only_a_move_with_readings_judges_the_stops_again(
         PlantParameters(production_start=date(2026, 2, 1), name="Plant"),
     )
     assert site.marks() == unjudged
+
+
+class MarketFedPlant(StandingPlant):
+    """A plant whose market meter wrote zeros in the `STANDING` hours of Monday and Tuesday."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, settings: Any) -> None:
+        super().__init__(monkeypatch, settings)
+        self.store: MemoryPeriods = install_store(monkeypatch)
+        self.clock(self.at(MONDAY + 6 * DAY, 10))
+        connect(self.plant, self.system.admin)
+        self.deliver(self.waiting(MONDAY - DAY))
+        self.judge()
+
+    def waiting(self, since: date = MONDAY - DAY) -> list[EpiasCollectionJob]:
+        """Market days, newest first, that the plant's configuration does not hold yet."""
+        self.plant.refresh_from_db()
+        return list(
+            EpiasCollectionJob.objects.filter(
+                configuration=self.plant.current_configuration,
+                status="pending",
+                target_date__gte=since,
+            ).order_by("-target_date")
+        )
+
+    def deliver(self, jobs: Collection[EpiasCollectionJob]) -> None:
+        for job in jobs:
+            run_admitted_epias_job(job.pk, fetch=self._market_day, now=timezone.now())
+
+    def _market_day(self, plant: EpiasPlant, day: date) -> EpiasDay:
+        midnight = datetime.combine(day, datetime.min.time(), tzinfo=TIMEZONE)
+        standing = STANDING if day in (MONDAY, TUESDAY) else ()
+        readings = tuple(
+            EpiasReading(
+                midnight + hour * HOUR,
+                f"{hour:02}:00",
+                Decimal(PRODUCING_MW if hour in LIT and hour not in standing else 0),
+                None,
+            )
+            for hour in range(24)
+        )
+        return EpiasDay(plant, day, readings, timezone.now(), '{"items": []}')
+
+    def spans(self) -> list[tuple[int, datetime, datetime]]:
+        return list(
+            StopDecision.objects.filter(plant=self.plant, withdrawn_at=None)
+            .order_by("starts_at")
+            .values_list("candidate_id", "starts_at", "ends_at")
+        )
+
+
+@pytest.fixture
+def fed(monkeypatch: pytest.MonkeyPatch, settings: Any) -> MarketFedPlant:
+    """One stop that nobody answered yet, and one that was answered: the plant was running."""
+    site = MarketFedPlant(monkeypatch, settings)
+    _, answered = site.questions()
+    site.review(answered, RUNNING)
+    site.judge()
+    return site
+
+
+def test_a_moved_plant_is_judged_once_its_market_readings_are_back(fed: MarketFedPlant) -> None:
+    before = fed.spans()
+    assert [(start, end) for _, start, end in before] == [
+        (fed.at(day, 10), fed.at(day, 13)) for day in (MONDAY, TUESDAY)
+    ]
+    move(fed)
+    since, _ = fed.marks()
+    assert since is not None
+
+    newest, *others = fed.waiting()
+    unqueued = others.pop()
+    EpiasCollectionJob.objects.filter(pk=unqueued.pk).delete()
+    for returned in ([], [newest], others):
+        fed.deliver(returned)
+        fed.judge()
+        assert fed.spans() == before
+        assert fed.marks()[0] == since
+
+    enqueue_due_epias_jobs(now=timezone.now())
+    [last] = fed.waiting()
+    assert last.target_date == unqueued.target_date
+    fed.deliver([last])
+    fed.judge()
+    assert fed.spans() == before
+    assert fed.marks() == (None, None)
+    assert [card.pk for card in fed.questions()] == [card for card, _, _ in before]
+
+
+def test_a_market_day_that_never_returns_leaves_the_answered_stop_as_it_was(
+    fed: MarketFedPlant,
+) -> None:
+    before = fed.spans()
+    move(fed)
+    fed.store.receipts = {
+        key: receipt for key, receipt in fed.store.receipts.items() if receipt.data.day != TUESDAY
+    }
+    fed.deliver(fed.waiting())
+    assert [job.target_date for job in fed.waiting()] == [TUESDAY]
+    fed.judge()
+    assert fed.marks() == (None, None)
+    assert fed.spans() == before

@@ -28,6 +28,7 @@ from pyracast.incidents.stop_decisions import (
     stop_waiting_for_light,
 )
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.subscriptions import readings_are_returning
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import HOUR, LIGHT_MODELS
 from pyracast.outage_engine.stops import Output, Reading
@@ -47,6 +48,7 @@ logger = logging.getLogger(__name__)
 DISPATCH_LIMIT = 12
 ASK_LIGHT_AGAIN = timedelta(hours=6)
 PROVIDER_RETRY = timedelta(hours=1)
+LOOK_FOR_READINGS_AGAIN = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,9 +142,15 @@ def _claim(plant_id: int, now: datetime) -> _Claim | None:
     )
     if plant is None or plant.stops_unjudged_since is None:
         return None
+    configuration = cast(PlantConfiguration, plant.current_configuration)
+    # Judged on a part of them, an open question would be asked again and an answer would spread.
+    if readings_are_returning(plant, configuration, (now - LIGHT_KEPT).date(), now):
+        Plant.objects.filter(pk=plant_id).update(
+            stop_judgement_due_at=now + LOOK_FOR_READINGS_AGAIN
+        )
+        return None
     held_until = now + LEASE
     Plant.objects.filter(pk=plant_id).update(stop_judgement_due_at=held_until)
-    configuration = cast(PlantConfiguration, plant.current_configuration)
     return _Claim(plant, configuration, plant.stops_unjudged_since, held_until)
 
 
