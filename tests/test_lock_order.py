@@ -1129,6 +1129,29 @@ def test_morning_releases_platform_locks_before_transport(morning: Morning) -> N
     }
 
 
+def test_an_access_probe_and_its_closing_take_platform_locks_without_a_morning_job(
+    morning: Morning,
+) -> None:
+    from tests.support.morning import REFERENCE, TICK, morning_version
+    from tests.support.morning import weather as answer
+
+    morning.access_probes = True
+    morning.hold_previous()
+    morning_version(morning)
+    morning.transport(lambda _: httpx.Response(403))
+    morning.cycle(REFERENCE)
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        assert not connection.in_atomic_block
+        return answer(request)
+
+    morning.transport(transport)
+    with weather_lock_order() as transactions:
+        morning.cycle(REFERENCE + TICK)
+    assert WeatherIncident.objects.get().resolution_evidence_kind == "request_accepted"
+    assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {(1,), (2,)}
+
+
 @pytest.mark.django_db(transaction=True, databases="__all__")
 def test_replacements_lock_the_workspace_before_units_without_locking_people(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings

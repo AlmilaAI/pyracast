@@ -86,6 +86,7 @@ from tests.support.weather_accounts import (
     confirm_point_fix,
     deny_access,
     history_usage,
+    key_refusal,
     proof,
     refused,
     seed_calls,
@@ -1269,7 +1270,7 @@ def test_weather_429_holds_existing_and_new_loads_until_retry_after(
     assert _allowance(AS_OF) == 2
 
 
-@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize("status", [400, 401, 403])
 def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
     weather: WeatherScenario,
     status: int,
@@ -1299,8 +1300,10 @@ def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
         defaults={"available_at": pause_until, "provider_pause_until": pause_until},
     )
     MarketAccount.objects.update_or_create(pk=1, defaults={"provider_pause_until": pause_until})
-    weather.answer = lambda _: httpx.Response(status)
+    weather.answer = lambda _: key_refusal(status)
     weather.slice(first.pk)
+    first.refresh_from_db()
+    assert first.status != "stopped"
     new_load(weather, _annual_plant(weather, name="Later plant", longitude=37))
     assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 1
     assert weather.publish() == []
@@ -1310,7 +1313,7 @@ def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
     payload = (
         form_fields(weather.client.get(url).content, action)
         | {"action": action}
-        | proof(auth=status == 401)
+        | proof(auth=status != 403)
     )
     for _ in range(2):
         response = weather.client.post(url, payload)

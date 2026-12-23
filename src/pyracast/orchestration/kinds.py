@@ -18,6 +18,7 @@ from pyracast.metering.official_schedule_discovery import (
 )
 from pyracast.metering.official_schedule_runtime import ACTOR, deliver_official_schedule
 from pyracast.metering.runtime import deliver_epias
+from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.background_admission import (
     admit_background_projection,
     admit_production,
@@ -109,6 +110,7 @@ REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalid
 MORNING_WEATHER = JobKind(
     "collect_morning_weather", "method", deliver_morning_opportunity, priority=10
 )
+WEATHER_ACCESS = JobKind("check_weather_access", "method", deliver_access_probe, priority=10)
 METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue, priority=10)
 FORECAST_UPDATE_FORWARD = JobKind(
     "update_forecast_forward", "method", deliver_forecast_update, priority=20
@@ -140,6 +142,7 @@ KINDS = (
     *MARKET_KINDS,
     REVALIDATION,
     MORNING_WEATHER,
+    WEATHER_ACCESS,
     METHOD_ISSUE,
     FORECAST_UPDATE_FORWARD,
     FORECAST_UPDATE,

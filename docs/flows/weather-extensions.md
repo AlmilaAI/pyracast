@@ -45,7 +45,7 @@ For ordinary and earlier work alike:
 - Six failures in a row stop the work. After an outage or unreadable answers it starts again by
   itself: within minutes once another purchase succeeds, otherwise one point every four hours.
   The next failure stops it again. The alarm stays while a point is being tried again.
-- A refused request or key, a processing fault and an empty archive wait for a person.
+- A refused request, a processing fault and an empty archive wait for a person.
 
 ## Verify before enabling fixed purchases
 

@@ -147,8 +147,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_history_stopped": Presentation(
         gettext_lazy("Weather collection stopped"),
         gettext_lazy(
-            "Open Settings to review the stopped point, credential status or open "
-            "weather incident and record recovery evidence."
+            "Settings shows what stopped it. If the key was refused, check the payment or the key; "
+            "access opens by itself once the service accepts the same key. Confirm a changed key "
+            "or any other incident in Settings."
         ),
         gettext_lazy("Review weather collection"),
         "action",
@@ -264,8 +265,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_key_refused": Presentation(
         gettext_lazy("Weather data key refused"),
         gettext_lazy(
-            "Forecast updates continue from the weather data already stored. "
-            "Ask the deployment operator to replace the weather data key."
+            "Forecast updates continue from the weather data already stored. Check the payment or "
+            "the key; access opens by itself once the service accepts the same key. Confirm a "
+            "changed key or a renewed quota in Settings."
         ),
         PLANTS,
         "action",
