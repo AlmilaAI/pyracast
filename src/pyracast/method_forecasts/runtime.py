@@ -96,7 +96,7 @@ from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
 from .retrospective_throttle import live_work_open
 from .slots import WAITING, due_slot_jobs, issuable, refusal_cleared
-from .version_comparison import record_error_comparison
+from .version_comparison import forecast_beside, leave_usual_version
 
 logger = logging.getLogger(__name__)
 
@@ -677,7 +677,6 @@ def _compute(
         lambda: elapsed() - started,
         label=attempt.label(lease.job.slot_at),
     )
-    record_error_comparison(rows, prepared)
     if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
         raise ComputationError
     return [
@@ -1442,8 +1441,9 @@ def _deliver_shadow_attempt(
     prev_by_day = {
         row.target_date: row
         for row in MethodIssue.objects.filter(
+            Q(origin=MethodIssueOrigin.LIVE)
+            | Q(origin=MethodIssueOrigin.SHADOW, reference_at__gt=day_reference),
             plant_id=job.plant_id,
-            origin__in=(MethodIssueOrigin.LIVE, MethodIssueOrigin.SHADOW),
             status=MethodIssueStatus.ISSUED,
             mode=site.mode.value,
             reference_at__gte=day_reference,
@@ -1569,9 +1569,27 @@ def _deliver_shadow(lease: Lease, elapsed: Callable[[], float]) -> None:
             attempt = replace(attempt, weather_ids=_prune_withdrawn_ids(attempt.weather_ids, now))
 
 
+def _keep_forecast_beside(lease: Lease, elapsed: Callable[[], float]) -> None:
+    """Tried once a day: a failure costs one compared day, never the run after it."""
+    job = lease.job
+    if job.attempts > 1:
+        return
+    try:
+        beside = forecast_beside(job.plant, morning_of(job.slot_at), elapsed)
+        if beside is None:
+            return
+        with transaction.atomic():
+            if lease.current():
+                beside.save()
+                leave_usual_version(beside)
+    except Exception as error:
+        log_failure(logger, "forecast_beside_failed", error, plant_id=job.plant_id)
+
+
 def _deliver_shadow_job(scope: Scope, elapsed: Callable[[], float]) -> None:
     lease = claim_unless_contended("method", scope.job_id, partial(_claim_shadow, scope))
     if lease:
+        _keep_forecast_beside(lease, elapsed)
         _deliver_shadow(lease, elapsed)
 
 

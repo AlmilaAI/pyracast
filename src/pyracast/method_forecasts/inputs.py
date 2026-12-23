@@ -1,6 +1,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from functools import cached_property
 from typing import Any, Literal, TypedDict, cast
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
@@ -59,7 +60,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
-from pyracast.shared_correction.base_record import InverterAcInService
+from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 
 from .assemble import (
     HistoryCoverageRefusal,
@@ -115,6 +116,10 @@ class Prepared:
             InverterAcInService(period.starts_at, period.capacity.inverter_ac_mw)
             for period in self.capacity_periods
         )
+
+    @cached_property
+    def record(self) -> BaseRecord:
+        return BaseRecord(self.inputs, self.inverter_ac)
 
 
 def site_changes(region_id: int | OuterRef) -> QuerySet[RegionLocationChangeRequest]:

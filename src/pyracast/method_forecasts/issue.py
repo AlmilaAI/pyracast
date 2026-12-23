@@ -3,6 +3,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from types import MappingProxyType
+from typing import cast
 
 from django.db import OperationalError
 from django.utils import timezone
@@ -28,6 +29,7 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     PlantConfiguration,
 )
+from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.version import (
     OPEN_BLEND_V5,
     OPEN_BLEND_V5_SHARED,
@@ -40,7 +42,8 @@ from pyracast.solar import daylight_window
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
 from .computed_day import ComputedDay, RefusedDay
-from .inputs import Prepared, WeatherSite
+from .inputs import Prepared, WeatherSite, recorded_call
+from .models import usual_version_stays
 from .payloads import day_diagnostics, figures
 
 logger = logging.getLogger(__name__)
@@ -64,10 +67,6 @@ HISTORY_THRESHOLDS = HistoryThresholds(
 LONG_RECORD_DAYS = 180
 # Set to the usual version, new forecasts go back to it; stored ones keep their own.
 LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
-USUAL_FORECAST = "usual_forecast"
-# Seconds of a call after which only the usual version still ends in time: the one for long
-# records takes about as long as all before it, and a call may have no more than 120 left.
-LONG_RECORD_START_LIMIT = 45.0
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
 # no lower bound: standstills in a short record push a sound plant to a third.
 MAX_MEAN_LEVEL = 1.05
@@ -97,10 +96,13 @@ def compute_version(
     version: str, inputs: MethodInput, prepared: Prepared
 ) -> tuple[ComputedDay, ...]:
     """`inputs` are those of `prepared`, or a part or a variant of them."""
+    record = (
+        prepared.record if inputs is prepared.inputs else BaseRecord(inputs, prepared.inverter_ac)
+    )
     if version == OPEN_BLEND_V5:
-        output = open_blend_v5(inputs, prepared.inverter_ac)
+        output = open_blend_v5(record)
     elif version == OPEN_BLEND_V5_SHARED:
-        output = open_blend_v5_shared(inputs, prepared.inverter_ac)
+        output = open_blend_v5_shared(record)
     else:
         output = forecast(version, inputs)
     return refused_by_level(checked_output(output, version, inputs.target_days))
@@ -369,7 +371,7 @@ class _Issuance:
     def days_by_record(self) -> tuple[tuple[date, ...], tuple[date, ...]]:
         """The target days with a short and with a long record; none where the count fails."""
         inputs = self.prepared.inputs
-        counted = self._or_none(OPEN_BLEND_V5, lambda: record_days(inputs))
+        counted = self._or_none(OPEN_BLEND_V5, lambda: record_days(self.prepared.record))
         if counted is None:
             return (), ()
         short = tuple(day for day in inputs.target_days if counted[day] < LONG_RECORD_DAYS)
@@ -380,36 +382,22 @@ class _Issuance:
             return []
         return self._or_none(OPEN_BLEND_V5, lambda: self.rows(OPEN_BLEND_V5, days)) or []
 
-    def long_record_rows(
-        self, usual: str, days: tuple[date, ...], started: float
-    ) -> list[MethodIssue]:
-        """The days that both versions issue; the usual one answers for the others. Its figures
-        are kept beside a live forecast, for the operators alone."""
-        version = LONG_RECORD_VERSION
-        if not days or version == usual:
-            return []
-        beside = self._or_none(usual, lambda: self.computed(usual, days))
-        usual_mw = {
-            day.day: [hour.power_mw for hour in day.hours]
-            for day in beside or ()
-            if day.status == "issued"
-        }
-        if beside is not None:
-            days = tuple(day for day in days if day in usual_mw)
+    def served_version(self, usual: str) -> str:
+        """Of the days with a long record. An estimate of a past day takes the one served now."""
+        if usual == LONG_RECORD_VERSION:
+            return usual
+        now = timezone.now() if self.origin == MethodIssueOrigin.RETROSPECTIVE else self.site.slot
+        day = slot_day(now, self.site.plant.timezone)
+        if usual_version_stays(day).filter(plant_id=self.site.facts.plant_id).exists():
+            return usual
+        return LONG_RECORD_VERSION
+
+    def long_record_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
+        """None for a day the usual version answers for."""
         if not days:
             return []
-        if self.elapsed() - started > LONG_RECORD_START_LIMIT:
-            self.log_failure(version, TimeoutError())
-            return []
         rows = self._or_none(version, lambda: self.rows(version, days)) or []
-        rows = [row for row in rows if row.status == MethodIssueStatus.ISSUED]
-        if beside is not None and self.origin == MethodIssueOrigin.LIVE:
-            for row in rows:
-                row.diagnostics[USUAL_FORECAST] = {
-                    "version": usual,
-                    "power_mw": usual_mw[row.target_date],
-                }
-        return rows
+        return [row for row in rows if row.status == MethodIssueStatus.ISSUED]
 
     def usual_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         try:
@@ -418,6 +406,22 @@ class _Issuance:
             raise
         except Exception as error:
             return self.failed_rows(version, days, error)
+
+
+def issue_beside(
+    served: MethodIssue, version: str, prepared: Prepared, elapsed: Callable[[], float]
+) -> MethodIssue:
+    """The day of a live issue by another version, from the same inputs, for operators alone."""
+    issuance = _Issuance(
+        recorded_call(served).site,
+        cast(PlantConfiguration, served.configuration),
+        prepared,
+        elapsed,
+        served.slot_at,
+        MethodIssueOrigin.SHADOW,
+    )
+    (beside,) = issuance.rows(version, (served.target_date,))
+    return beside
 
 
 def compute_rows(
@@ -430,9 +434,10 @@ def compute_rows(
     label: datetime | None = None,
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
-    """The version is chosen for each target day by the record behind it; an estimate of a past
-    day with a short record takes the usual version. A database error fails every day of the
-    call, whichever version met it, so that the whole call is tried again."""
+    """The version is chosen for each target day by the record behind it, and for a long record by
+    the plant; an estimate of a past day with a short record takes the usual version. A database
+    error fails every day of the call, whichever version met it, so that the whole call is tried
+    again."""
     issuance = _Issuance(
         site, configuration, prepared, elapsed, site.slot if label is None else label, origin
     )
@@ -440,10 +445,12 @@ def compute_rows(
     usual = choose_version(prepared.inputs.plant.layouts_by_date)
     target_days = prepared.inputs.target_days
     try:
-        started = elapsed()
-        short, long = issuance.days_by_record()
-        rows = [] if past else issuance.short_record_rows(short)
-        rows += issuance.long_record_rows(usual, long, started)
+        rows = []
+        served = issuance.served_version(usual)
+        if not past or served != usual:
+            short, long = issuance.days_by_record()
+            rows += [] if past else issuance.short_record_rows(short)
+            rows += [] if served == usual else issuance.long_record_rows(served, long)
         done = {row.target_date for row in rows}
         if days := tuple(day for day in target_days if day not in done):
             rows += issuance.usual_rows(usual, days)

@@ -447,7 +447,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "forecast_version_worse",
         "plants",
-        lambda window: Q(pk__in=regions_with_worse_version(window.now)),
+        lambda window: _regions(regions_with_worse_version(window.now)),
     ),
     Check("overdue_method_jobs", "plants", _overdue_method_jobs),
     Check("interrupted_method_jobs", "plants", _interrupted_method_jobs),

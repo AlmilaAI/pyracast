@@ -83,6 +83,7 @@ from pyracast.method_forecasts.models import (
     MethodSlotJob,
     RetrospectiveRequest,
     RetrospectiveUnit,
+    UsualVersionStay,
 )
 from pyracast.notifications.cancellation import cancel_open_deliveries
 from pyracast.notifications.models import (
@@ -515,6 +516,7 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(MethodIssueRefusal.objects.filter(plant=plant), budget)
     _delete(MethodIssueVersion.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
+    _delete(UsualVersionStay.objects.filter(plant=plant), budget)
     _delete(MethodCheck.objects.filter(job__plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
     _delete(RetrospectiveUnit.objects.filter(request__plant=plant), budget)

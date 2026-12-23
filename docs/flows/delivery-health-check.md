@@ -15,8 +15,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   counts plants until a successful projection for that day or a later one.
 - Each check in `pyracast.orchestration.delivery_health.CHECKS` shares one condition for count and
   console list, reads the time only from its window and alarms only when operators must act.
-- `forecast_version_worse`: over its last 21 metered days a plant's forecast missed by over 5% more than
-  `open-blend-v4` would have; the newest forecast's comparison raises and ends it.
+- `forecast_version_worse`: at ten or more plants on `open-blend-v5-shared`, their hourly error together was
+  over 5% above that of `open-blend-v4` in each one's last 21 metered days; it lists the plants that lost.
 - Three alarms ask for the result, whatever stopped it: `regular_mail_not_planned` (no delivery 15 minutes after
   a due daily email, outside a restore hold), `full_stops_not_checked` (the first day waiting for
   [its check](full-stops.md) last changed two days ago; an older day reopened during

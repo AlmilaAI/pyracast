@@ -64,10 +64,12 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 ## By the record
 `src/pyracast/shared_correction/` holds two versions. `open-blend-v5` issues the days with fewer than
 `pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days behind them, `open-blend-v5-shared` those with
-more. Where the latter fails, runs late or withholds a day that `open-blend-v4` issues, `open-blend-v4` answers under its
-own name; what it refuses stays refused.
-- `pyracast.method_forecasts.issue.LONG_RECORD_VERSION` is the way back: set to `open-blend-v4` it takes
-  new long-record days; stored ones are updated and replayed by the version that issued them.
+more. Where the latter fails or withholds a day, `open-blend-v4` answers under its own name.
+- A plant in `pyracast.method_forecasts.models.UsualVersionStay` keeps `open-blend-v4` until
+  `open-blend-v5-shared` has the lower total hourly error over its last 21 metered days with both; it then
+  leaves for good.
+- `pyracast.method_forecasts.issue.LONG_RECORD_VERSION`, set to `open-blend-v4`, returns every plant to it.
+  Stored days keep their version.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models. Up to that many days both runs are the same.
@@ -84,7 +86,7 @@ own name; what it refuses stays refused.
 - `open-blend-v5-shared` adds the miss that decision trees learnt from other solar plants, as a share of the cap
   in service, held between zero and that cap. It needs two weather models that each have three usable daylight
   hours on 60 days. The trees read the weather models' cloudiness and disagreement, the sun, the
-  forecast itself and how far `open-blend-v5` missed this plant's meter over the last 14 and 60 days, each day computed again as it stood then.
+  forecast itself and how far `open-blend-v5` missed this plant's meter over the last 14 and 60 days.
 - An hour with the sun under 5 degrees, a needed input missing or an input outside what the trees were fitted
   to, such as a DC-to-cap ratio outside 1.13 to 1.80, keeps `open-blend-v5`.
 - One version keeps one file of trees for good, named with its SHA-256 in

@@ -1,6 +1,8 @@
+from datetime import date
+
 from django.conf import settings
 from django.db import models
-from django.db.models import F, Q
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
 
 from pyracast.db import TIME_ITEMS, choices_check, json_shape, json_shape_check, lease_check
@@ -79,6 +81,41 @@ class MethodCheck(models.Model):
             json_shape_check("issued", "array", '$[*] ? (@.type() != "object")'),
             json_shape_check("late_days", "array", '$[*] ? (@.type() != "string")'),
         )
+
+
+class UsualVersionStay(models.Model):
+    """A plant that `open-blend-v4` served when the version for long records began. It leaves
+    once, for good; the sums that decided it are never judged again."""
+
+    plant = models.OneToOneField("plants.Plant", on_delete=models.PROTECT)
+    left_on = models.DateField(
+        null=True, db_comment="First morning served by the version for long records."
+    )
+    usual_error_mwh = models.FloatField(null=True)
+    long_record_error_mwh = models.FloatField(null=True)
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(
+                    left_on__isnull=True,
+                    usual_error_mwh__isnull=True,
+                    long_record_error_mwh__isnull=True,
+                )
+                | Q(
+                    left_on__isnull=False,
+                    usual_error_mwh__isnull=False,
+                    long_record_error_mwh__isnull=False,
+                    long_record_error_mwh__lt=F("usual_error_mwh"),
+                ),
+                name="usualversionstay_left_chk",
+            ),
+        )
+
+
+def usual_version_stays(day: date) -> QuerySet[UsualVersionStay]:
+    """The plants whose long record the usual version still serves on `day`."""
+    return UsualVersionStay.objects.filter(Q(left_on__isnull=True) | Q(left_on__gt=day))
 
 
 class RequestOrigin(models.TextChoices):

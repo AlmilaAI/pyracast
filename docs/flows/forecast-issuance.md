@@ -20,12 +20,12 @@ per plant for today and the following two days.
 - Fewer than seven counted days add no requests, write refusals at window end and keep catch-ups.
   Reads show a refusal's counts only when it matches current records.
 - `src/pyracast/method_forecasts/issue.py` picks the version of each target day
-  [by its counted days](../FORECAST_METHOD.md#by-the-record): `open-blend-v5` for a short record,
-  `open-blend-v5-shared` for a long one, `open-blend-v4` where either fails (`method_version_failed`) and for
-  past days on a short record. A short record's level above the declared power is stored as
-  `facts_incomplete`. One customer-visible and one shadow row per plant, slot and day.
-- A live long-record issue keeps the `open-blend-v4` figures in its diagnostics, for operators, and the
-  hourly errors of both over the last 21 metered days (`src/pyracast/method_forecasts/version_comparison.py`).
+  [by its counted days and the plant](../FORECAST_METHOD.md#by-the-record); `open-blend-v4` stands in for a
+  failed version (`method_version_failed`) and computes past days on a short record. A short record's level
+  above the declared power is stored as `facts_incomplete`.
+- The shadow job first computes a long record's tomorrow by the version that did not serve it, from the
+  morning's inputs, as a shadow row (`src/pyracast/method_forecasts/version_comparison.py`). A changed
+  version serves from the next morning.
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight).

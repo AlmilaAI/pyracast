@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -15,7 +15,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.forecast_method.contract import DayForecast, MethodInput, MethodOutput
+from pyracast.forecast_method.contract import DayForecast, MethodOutput
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import recorded_call
@@ -27,6 +27,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, ProductionObservation
+from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.version import NewBaseDiagnostics, open_blend_v5
 from tests.support.api import verified_admin
 from tests.support.forecast_replay import prepare_recorded_issue
@@ -402,8 +403,8 @@ def _levelled(level_on: Callable[[date], float]) -> Callable[..., MethodOutput]:
         levels = dict.fromkeys(known.levels, level_on(day.day))
         return replace(day, diagnostics=replace(known, levels=levels))
 
-    def forecast(inputs: MethodInput, inverter_ac: Sequence[Any]) -> MethodOutput:
-        output = open_blend_v5(inputs, inverter_ac)
+    def forecast(record: BaseRecord) -> MethodOutput:
+        output = open_blend_v5(record)
         return replace(output, days=tuple(map(at_level, output.days)))
 
     return forecast

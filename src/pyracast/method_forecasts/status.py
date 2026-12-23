@@ -31,6 +31,7 @@ from .inputs import (
 from .models import MethodCheck, MethodSlotJob, RetrospectiveUnit, SlotStatus, UnitStatus
 from .retrospective import Slot, issue_keys, latest_facts
 from .retrospective_runtime import compute_retrospective
+from .version_comparison import ERROR_COMPARISON
 
 
 def issued_arrival_rows(
@@ -93,6 +94,7 @@ def _issue(row: MethodIssue) -> dict[str, object]:
         "runs": row.inputs.get("target_runs", {}),
         "energy_mwh": row.payloads["60"]["energy_mwh"] if row.payloads is not None else None,
         "compute_seconds": row.diagnostics.get("compute_seconds"),
+        "error_comparison": row.diagnostics.get(ERROR_COMPARISON),
     }
 
 

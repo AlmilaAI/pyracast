@@ -34,7 +34,7 @@ from pyracast.plants.models import (
     MethodIssueRefusal,
     MethodIssueVersion,
 )
-from pyracast.shared_correction.base_record import InverterAcInService
+from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from tests.support.forecast_replay import (
     FIRST,
     SECOND,
@@ -330,9 +330,9 @@ def test_a_late_outage_tells_the_new_base_the_inverter_ac_in_service(
     told: list[Sequence[InverterAcInService]] = []
     method = short_record_method([], 8)
 
-    def new_base(inputs: MethodInput, inverter_ac: Sequence[InverterAcInService]) -> MethodOutput:
-        told.append(inverter_ac)
-        return method(inputs, inverter_ac)
+    def new_base(record: BaseRecord) -> MethodOutput:
+        told.append(record.inverter_ac)
+        return method(record)
 
     monkeypatch.setattr(issue_module, "open_blend_v5", new_base)
 
@@ -352,11 +352,11 @@ def test_a_late_outage_keeps_a_day_of_the_shared_correction_on_it_after_the_way_
     told: list[Sequence[InverterAcInService]] = []
     method = short_record_method([], 400)
 
-    def corrected(inputs: MethodInput, inverter_ac: Sequence[InverterAcInService]) -> MethodOutput:
-        told.append(inverter_ac)
+    def corrected(record: BaseRecord) -> MethodOutput:
+        told.append(record.inverter_ac)
         if len(told) == 1:
             raise ArithmeticError("no figures")
-        return replace(method(inputs, inverter_ac), version=shared)
+        return replace(method(record), version=shared)
 
     monkeypatch.setattr(issue_module, "open_blend_v5_shared", corrected)
 
@@ -386,9 +386,9 @@ def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
     left_mw: list[float | None] = []
     method = short_record_method([], 9)
 
-    def new_base(inputs: MethodInput, inverter_ac: Sequence[InverterAcInService]) -> MethodOutput:
-        left_mw.append(inverter_ac[-1].ac_mw)
-        return method(inputs, inverter_ac)
+    def new_base(record: BaseRecord) -> MethodOutput:
+        left_mw.append(record.inverter_ac[-1].ac_mw)
+        return method(record)
 
     with _call_reopened_by(
         monkeypatch,
@@ -453,7 +453,7 @@ def test_a_passing_fault_of_the_calculation_is_tried_again(
 ) -> None:
     plant, state = mixed_call
 
-    def timed_out(_inputs: MethodInput, _inverter_ac: object) -> MethodOutput:
+    def timed_out(_record: BaseRecord) -> MethodOutput:
         raise TimeoutError
 
     monkeypatch.setattr(issue_module, "open_blend_v5", timed_out)

@@ -1658,9 +1658,9 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
 ) -> None:
     from types import MappingProxyType
 
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.forecast_method.contract import MethodOutput
     from pyracast.method_forecasts import replay_versions
-    from pyracast.shared_correction.base_record import InverterAcInService
+    from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
     from tests.support.forecast_replay import hourly_method
     from tests.support.method_issues import TRACKING_ARRAYS
 
@@ -1678,11 +1678,11 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
     replay.outage(
         local_hour(FIRST, 0), None, recorded_at=READ_AT, effect="stations_out", stations_out=[3]
     )
-    told: list[tuple[InverterAcInService, ...]] = []
+    told: list[object] = []
 
-    def new_base(inputs: MethodInput, inverter_ac: tuple[InverterAcInService, ...]) -> MethodOutput:
-        told.append(inverter_ac)
-        return hourly_method("open-blend-v5", None)(inputs)
+    def new_base(record: BaseRecord) -> MethodOutput:
+        told.append(record.inverter_ac)
+        return hourly_method("open-blend-v5", None)(record.inputs)
 
     replay.monkeypatch.setattr(
         replay_versions, "_NEW_BASE", MappingProxyType({"open-blend-v5": new_base})
@@ -1706,8 +1706,9 @@ def test_replay_refuses_a_new_base_day_above_the_declared_power(
 ) -> None:
     from types import MappingProxyType
 
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.forecast_method.contract import MethodOutput
     from pyracast.method_forecasts import replay_versions
+    from pyracast.shared_correction.base_record import BaseRecord
     from pyracast.shared_correction.version import NewBaseDiagnostics
     from tests.support.forecast_replay import hourly_method
 
@@ -1722,8 +1723,8 @@ def test_replay_refuses_a_new_base_day_above_the_declared_power(
             for day in days
         )
 
-    def new_base(inputs: MethodInput, _inverter_ac: object) -> MethodOutput:
-        return hourly_method("open-blend-v5", None, reshape=at_level)(inputs)
+    def new_base(record: BaseRecord) -> MethodOutput:
+        return hourly_method("open-blend-v5", None, reshape=at_level)(record.inputs)
 
     recorded_morning(replay)
     replay.monkeypatch.setattr(
