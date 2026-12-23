@@ -73,6 +73,8 @@ if TYPE_CHECKING:
 
 # The web's coordinateValue in site-location.ts mirrors the Python number rule for coordinates.
 PLANT_NUMBER = re.compile(r"-?(?:0|[1-9]\d*)(?:[.,]\d+)?", re.ASCII)
+THOUSANDS_OR_DECIMAL = re.compile(r"[1-9]\d{0,2}[.,]\d{3}", re.ASCII)
+TWO_READINGS = gettext_lazy("%(typed)s can mean two numbers. Write %(whole)s or %(decimal)s.")
 
 
 class PlantNumberField(forms.Field):
@@ -88,18 +90,55 @@ class PlantNumberField(forms.Field):
             raise ValidationError(self.error_messages["invalid"], code="invalid")
         return float(text.replace(",", "."))
 
+    def prepare_value(self, value: Any) -> Any:
+        return format_plain_decimal_value(value) if isinstance(value, float) else value
+
+
+def _other_reading_ruled_out(text: str) -> str:
+    """Writes the decimal reading of "1.200" or "1.234" so that it has no other: "1.2", "1.2340"."""
+    shorter = text.rstrip("0").rstrip(".,")
+    return shorter if shorter != text else f"{text}0"
+
+
+def refuse_two_readings(text: str) -> None:
+    if THOUSANDS_OR_DECIMAL.fullmatch(text):
+        raise ValidationError(
+            TWO_READINGS,
+            code="two_readings",
+            params={
+                "typed": text,
+                "whole": re.sub("[.,]", "", text),
+                "decimal": _other_reading_ruled_out(text),
+            },
+        )
+
+
+class QuantityField(PlantNumberField):
+    """A power, an energy or an altitude, where 1200 is as possible as 1.2."""
+
+    widget = forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"})
+
+    def to_python(self, value: Any) -> float | None:
+        refuse_two_readings(str(value).strip())
+        return super().to_python(value)
+
+    def prepare_value(self, value: Any) -> Any:
+        shown = super().prepare_value(value)
+        if isinstance(value, float) and THOUSANDS_OR_DECIMAL.fullmatch(shown):
+            return _other_reading_ruled_out(shown)
+        return shown
+
 
 def _number(
     label: StrOrPromise,
     *,
     required: bool = True,
     error: StrOrPromise | None = None,
-) -> PlantNumberField:
-    return PlantNumberField(
+) -> QuantityField:
+    return QuantityField(
         label=label,
         required=required,
         error_messages=dict.fromkeys(("required", "invalid"), error) if error else None,
-        widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}),
     )
 
 
@@ -517,7 +556,7 @@ def plant_details_page(
         custom_layout=details.get("mounting_type") is None,
         preserved_export_limit=earliest_limit is None or earliest_limit == 0,
         initial={
-            **{name: format_plain_decimal_value(value) for name, value in details.items()},
+            **details,
             "expected_version": details_version(region, details),
         },
     )
