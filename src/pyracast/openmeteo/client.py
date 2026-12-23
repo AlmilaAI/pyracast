@@ -130,6 +130,11 @@ class OpenMeteoError(Exception):
         self.reported_cost: Decimal | None = None
         self.reported_cost_invalid = False
 
+    @property
+    def log_fields(self) -> dict[str, object]:
+        """What the provider said, for a log line; the reason is redacted where it is read."""
+        return {"code": self.code, "status": self.status_code, "reason": self.reason}
+
 
 @dataclass(frozen=True)
 class RequestRecord:

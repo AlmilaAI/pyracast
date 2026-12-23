@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from math import isfinite
 
@@ -68,14 +68,13 @@ def fetch_satellite(
 ) -> SatelliteSeries:
     if request.start < ARCHIVE_START:
         raise ValueError("Satellite window must start within the archive")
-    payload, record = _get(request, access, (SATELLITE_MODEL,), now, transport, meter)
-    latitude, longitude, hours = _decode(payload, request, (GHI_VARIABLE,))
+    light = _get(request, access, (SATELLITE_MODEL,), now, transport, meter)
     ghi_wm2 = {
         request.start + index * HOUR: value
-        for index, value in enumerate(hours[GHI_VARIABLE])
+        for index, value in enumerate(light.ghi_wm2[SATELLITE_MODEL])
         if value is not None
     }
-    return SatelliteSeries(ghi_wm2, latitude, longitude, record.fetched_at)
+    return SatelliteSeries(ghi_wm2, light.latitude, light.longitude, light.record.fetched_at)
 
 
 def fetch_satellite_light(
@@ -86,11 +85,13 @@ def fetch_satellite_light(
     transport: httpx.BaseTransport | None = None,
     meter: ExchangeMeter | None = None,
 ) -> SatelliteLight:
-    payload, record = _get(request, access, LIGHT_MODELS, now, transport, meter)
-    names = {model: f"{GHI_VARIABLE}_{model}" for model in LIGHT_MODELS}
-    latitude, longitude, hours = _decode(payload, request, tuple(names.values()))
-    ghi_wm2 = {model: tuple(hours[name]) for model, name in names.items()}
-    return SatelliteLight(request.start, ghi_wm2, latitude, longitude, record)
+    return _get(request, access, LIGHT_MODELS, now, transport, meter)
+
+
+def _passed_hours(request: SatelliteRequest, now: datetime) -> SatelliteRequest:
+    """The service refuses a whole request that names an hour after the present UTC day."""
+    last_full_hour = now.replace(minute=0, second=0, microsecond=0)
+    return replace(request, end=min(request.end, last_full_hour))
 
 
 def _get(
@@ -100,7 +101,8 @@ def _get(
     now: Callable[[], datetime],
     transport: httpx.BaseTransport | None,
     meter: ExchangeMeter | None,
-) -> tuple[object, RequestRecord]:
+) -> SatelliteLight:
+    """Every hour of the request; one that has not passed is not asked for and stays None."""
     if access.mode != Mode.PAID:
         raise OpenMeteoError("paid_mode_required", retryable=False)
     if not (
@@ -111,17 +113,20 @@ def _get(
         )
     ):
         raise ValueError("Satellite window must contain up to 288 complete UTC hours")
+    asked = _passed_hours(request, now())
+    if asked.end <= asked.start:
+        raise ValueError("Satellite window must start before the last full hour")
     params = (
-        ("latitude", str(request.latitude)),
-        ("longitude", str(request.longitude)),
-        ("start_hour", (request.start + HOUR).isoformat(timespec="minutes")[:-6]),
-        ("end_hour", request.end.isoformat(timespec="minutes")[:-6]),
+        ("latitude", str(asked.latitude)),
+        ("longitude", str(asked.longitude)),
+        ("start_hour", (asked.start + HOUR).isoformat(timespec="minutes")[:-6]),
+        ("end_hour", asked.end.isoformat(timespec="minutes")[:-6]),
         ("timezone", "GMT"),
         ("models", ",".join(models)),
         ("hourly", GHI_VARIABLE),
     )
     with open_client(transport, meter=meter) as client:
-        return get_json(
+        payload, record = get_json(
             client,
             access,
             Endpoint.SATELLITE,
@@ -135,10 +140,17 @@ def _get(
                 ExchangeKind.SATELLITE,
                 "/v1/archive",
                 1,
-                (request.end - request.start) // HOUR,
+                (asked.end - asked.start) // HOUR,
                 model_count=len(models),
             ),
         )
+    names = {
+        model: GHI_VARIABLE if len(models) == 1 else f"{GHI_VARIABLE}_{model}" for model in models
+    }
+    latitude, longitude, hours = _decode(payload, asked, tuple(names.values()))
+    not_passed = (None,) * ((request.end - asked.end) // HOUR)
+    ghi_wm2 = {model: (*hours[name], *not_passed) for model, name in names.items()}
+    return SatelliteLight(request.start, ghi_wm2, latitude, longitude, record)
 
 
 def _number(value: object) -> float | None:
