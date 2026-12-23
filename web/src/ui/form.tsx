@@ -284,6 +284,7 @@ export function Select({
     children,
     required = false,
     hint,
+    warningHint,
     ...select
 }: {
     label: string;
@@ -295,6 +296,7 @@ export function Select({
     disabled?: boolean;
     required?: boolean;
     hint?: string;
+    warningHint?: boolean;
     onChange?: ChangeEventHandler<HTMLSelectElement>;
     ref?: Ref<HTMLSelectElement>;
 }) {
@@ -310,7 +312,12 @@ export function Select({
             <select {...select} {...control.props} required={required}>
                 {children}
             </select>
-            <Messages id={control.id} hint={hint} error={control.error} />
+            <Messages
+                id={control.id}
+                hint={hint}
+                warningHint={warningHint}
+                error={control.error}
+            />
         </div>
     );
 }

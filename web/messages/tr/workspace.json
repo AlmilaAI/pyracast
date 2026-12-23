@@ -161,6 +161,7 @@
     "PlantConfiguration": {
         "plantName": "Santral adı",
         "measurementPoint": "Ölçüm noktası",
+        "meterPointChangeHint": "Bu ölçüm noktasında 7 günden az üretim kaydı varsa tahminler 7 gün dolana kadar durur; tahmin e-postası için 14 gün gerekir.",
         "netExport": "Şebekeye verilen enerji",
         "mountingType": "Panel montajı",
         "fixed": "Arazide, sabit",
