@@ -894,6 +894,7 @@ def test_a_role_change_undone_while_the_worker_connects_is_not_told(
     monkeypatch.setattr(Recorder, "open", undo_while_connecting)
 
     assert deliver_mail() == 0
+    assert deliver_mail() == 0
 
     assert len(connections) == 1
     assert set(OutboundMail.objects.values_list("status", "last_error")) == {
