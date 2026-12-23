@@ -48,6 +48,7 @@ from pyracast.notifications.send_window import regular_slot
 from pyracast.orchestration import restore_hold
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.capacity import Row
+from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import (
     ForecastUpdateState,
     MethodIssueOrigin,
@@ -196,6 +197,20 @@ def test_the_email_starts_with_the_first_settled_forecast(
     assert row.status == "pending"
     assert process_notification(row.pk, SLOT + HOUR)
     assert len(mail.outbox) == 1
+
+
+@pytest.mark.parametrize(("issued_on", "updated_on"), [(13, 14), (14, 13)])
+def test_the_email_has_begun_when_the_last_update_was_settled(
+    morning: Morning, issued_on: int, updated_on: int
+) -> None:
+    row = on_record_days(earlier_forecast(morning.facts), issued_on)
+    stored_again(
+        lowered_version(row, row.issued_at + MINUTE),
+        diagnostics={"method": {"record_days": updated_on}},
+    )
+
+    assert has_settled_forecast(row.plant_id, SLOT) is (updated_on == 14)
+    assert has_settled_forecast(row.plant_id, row.issued_at) is (issued_on == 14)
 
 
 def test_a_forecast_that_turns_provisional_before_sending_is_not_mailed(
