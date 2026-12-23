@@ -10,13 +10,14 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   missing phase row or failed items make a phase unhealthy; advisory and informational checks never change
   the verdict.
 - `official_schedule_incidents` alarms on unresolved catalogue and active unit failures.
-  Only a validated receipt for the same scope resolves one. Stopping moves unresolved incidents
-  to `stopped_official_schedule_incidents` without alarm; reopening restores it. `official_schedule_capacity_refused` counts
-  affected plants under their current configuration and capacity until a successful projection
-  for that day or a later one.
+  Only a validated receipt for the same scope resolves one. Stopping moves them
+  to `stopped_official_schedule_incidents` without alarm; reopening restores it. `official_schedule_capacity_refused`
+  counts plants until a successful projection for that day or a later one.
 - Each check in `pyracast.orchestration.delivery_health.CHECKS` shares one condition for count and
-  console list, reads the time only from its window and alarms only when operators must act
-  (an empty or over-limit customer recipient list never pages).
+  console list, reads the time only from its window and alarms only when operators must act.
+- Three alarms ask for the result, whatever stopped it: `regular_mail_not_planned` (no delivery 15 minutes after
+  a due daily email), `full_stops_not_checked` (the first day waiting for [its check](full-stops.md) was stored
+  two days ago) and `meter_days_missing` (a connected meter gave no complete day among the last three due).
 - Production file imports count exhausted attempts of the last 24 hours, expired leases and unstarted waits
   past the quiet-and-lease window plus lag.
 - Weather checks stay active even with no plants. Each stopped point, open paid incident and paused or
@@ -24,10 +25,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   themselves within 24 hours. Repeated empty replies raise `weather_history_no_data`. Advisory `weather_history_load_limit` counts points blocked by entry or
   repair limits.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
-  console's first item ([backups](host-supervision-and-alerting.md#backups)). It follows the 20-minute rule
-  below. A delivery recorded as skipped after a
+  console's first item ([backups](host-supervision-and-alerting.md#backups)). A delivery recorded as skipped after a
   restore raises no alarm; one whose send a restore interrupted counts in `failed_notifications`.
-- `weather_grid_cell_changed` counts open occurrences once each and never pages.
 - `unchecked_outage_notifications` counts the day's emails that left with unreadable outages,
   until those are read.
 - The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
@@ -49,8 +48,6 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   these rows out.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
   Only a recorded resolution clears it.
-- Unresolved plant codes require a local check problem on that plant; another plant's connection never raises
-  one, and confirmed matches awaiting automatic connection need no action.
 - `outage_reference_unresolved` (`alarm=False`, internal apart) lists approved plants whose
   automatic outage reference is refused, out of area or blocked, with its reason. Only
   `paired_reference_unavailable` and `satellite_access_unavailable` add `outage_reference_missing`

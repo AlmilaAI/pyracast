@@ -9,6 +9,8 @@ HISTORY_DAYS = 366
 HORIZON_DAYS = 90
 ROLLING_DAYS = 7
 ROLLING_MONTHS = 3
+# The market publishes a day's output on the next day (docs/MARKET.md), so one late day is no fault.
+SILENT_METER_DAYS = 3
 # A slot whose repairs keep failing after a request is repaired on at most this many nights, so a
 # deterministic failure ends visibly; each repair job ends after three requests.
 REPAIR_NIGHTS = 3
@@ -52,6 +54,12 @@ def newest_priced_day(now: datetime, final_from: time = PRICES_FINAL) -> date:
 def istanbul_nightly_window(now: datetime) -> tuple[datetime, datetime] | None:
     window = nightly_window(now.astimezone(TIMEZONE).date(), TIMEZONE.key)
     return window if window and window[0] <= now < window[1] else None
+
+
+def newest_due_meter_day(now: datetime) -> date:
+    """Yesterday, once the night that asks for it is over."""
+    today = now.astimezone(TIMEZONE).date()
+    return prior_day(today, 1 if istanbul_nightly_window(now) is None else 2)
 
 
 def horizon(today: date, *, settlement: bool) -> tuple[tuple[date, date], ...]:

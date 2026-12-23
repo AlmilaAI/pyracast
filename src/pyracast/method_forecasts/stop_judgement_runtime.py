@@ -9,7 +9,8 @@ from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Exists, OuterRef, QuerySet
+from django.db.models.functions import TruncDate
 from django.utils import timezone
 from dramatiq import Actor
 
@@ -18,6 +19,7 @@ from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.failures import log_failure, queue_full
+from pyracast.epias import TIMEZONE
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.hosted_weather.satellite_light import LightHours, light_days, light_hours
 from pyracast.incidents.stop_decisions import (
@@ -28,6 +30,7 @@ from pyracast.incidents.stop_decisions import (
     stop_waiting_for_light,
 )
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.models import EpiasSnapshot
 from pyracast.metering.subscriptions import readings_are_returning
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import HOUR, LIGHT_MODELS
@@ -35,10 +38,17 @@ from pyracast.outage_engine.stops import Output, Reading
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
 from pyracast.plants.forecasting import physical_power_ceiling_mw
 from pyracast.plants.measurements import Measurement, select_production_measurements
-from pyracast.plants.models import Plant, PlantCapacity, PlantConfiguration, active_plant
+from pyracast.plants.models import (
+    Plant,
+    PlantCapacity,
+    PlantConfiguration,
+    ProductionObservation,
+    active_plant,
+)
 from pyracast.plants.standing import produced
 from pyracast.solar import daylight_window, sun_degrees
 
+from .outage_sources import in_satellite_area
 from .runtime import lock_plant_for_forecast
 from .stop_light import LATE_LIGHT, LIGHT_DELAY, LIGHT_KEPT, fetch_missing_light
 from .weather_requests import morning_forecast_active
@@ -49,6 +59,8 @@ DISPATCH_LIMIT = 12
 ASK_LIGHT_AGAIN = timedelta(hours=6)
 PROVIDER_RETRY = timedelta(hours=1)
 LOOK_FOR_READINGS_AGAIN = timedelta(minutes=5)
+# A stop that the satellites stay silent about is given up after LATE_LIGHT and its mark cleared.
+UNJUDGED_ALARM_AFTER = LATE_LIGHT - DAY
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +82,38 @@ def _due(now: datetime) -> QuerySet[Plant]:
         active_plant(),
         current_configuration__isnull=False,
         stop_judgement_due_at__lte=now,
+    )
+
+
+def regions_with_stops_unjudged(now: datetime) -> QuerySet[Plant, int]:
+    """Plants whose first unjudged day was stored long enough ago to have been judged.
+
+    The mark says which day waits, not since when: a late file or a new location moves it back.
+    """
+    judged_by_now = now - UNJUDGED_ALARM_AFTER
+    entered_since = ProductionObservation.objects.filter(
+        plant_id=OuterRef("pk"),
+        is_current=True,
+        starts_at__gte=OuterRef("stops_unjudged_since"),
+        starts_at__lt=OuterRef("stops_unjudged_since") + DAY,
+        created_at__gt=judged_by_now,
+    )
+    metered_since = EpiasSnapshot.objects.filter(
+        connection__plant_id=OuterRef("pk"),
+        target_date=OuterRef("unjudged_day"),
+        available_at__gt=judged_by_now,
+    )
+    return (
+        Plant.objects.active()
+        .annotate(unjudged_day=TruncDate("stops_unjudged_since", tzinfo=TIMEZONE))
+        .filter(
+            in_satellite_area("current_configuration"),
+            ~Exists(entered_since),
+            ~Exists(metered_since),
+            stops_unjudged_since__lte=judged_by_now,
+            current_configuration__created_at__lte=judged_by_now,
+        )
+        .values_list("region_id", flat=True)
     )
 
 

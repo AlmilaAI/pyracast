@@ -4,9 +4,10 @@ from functools import partial
 from itertools import chain
 from zoneinfo import ZoneInfo
 
+from django.contrib.postgres.expressions import ArraySubquery
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import F, Max
+from django.db.models import F, Max, OuterRef, QuerySet
 
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import Deferrals, isolate
@@ -41,16 +42,7 @@ def enqueue_due(now: datetime) -> list[int]:
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
     cutoff = restored_cutoff()
-    schedules = list(
-        ReminderSchedule.objects.filter(
-            active_region("region__"),
-            approved_at_current_revision("region__"),
-            enabled=True,
-        )
-        .exclude(pk__in=_deferrals.active(now))
-        .select_related("region")
-        .order_by("pk")
-    )
+    schedules = list(_running_schedules().exclude(pk__in=_deferrals.active(now)))
     batches = isolate(
         schedules,
         partial(_enqueue_schedule, now=now, cutoff=cutoff),
@@ -64,6 +56,18 @@ def enqueue_due(now: datetime) -> list[int]:
         *_reopen_settled(schedules, now, cutoff),
         *enqueue_updates(schedules, now, cutoff),
     ]
+
+
+def _running_schedules() -> QuerySet[ReminderSchedule]:
+    return (
+        ReminderSchedule.objects.filter(
+            active_region("region__"),
+            approved_at_current_revision("region__"),
+            enabled=True,
+        )
+        .select_related("region")
+        .order_by("pk")
+    )
 
 
 def restored_cutoff() -> datetime | None:
@@ -101,6 +105,20 @@ def missing_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:
     slots = due_slots(schedule, now)
     answered = regular_deliveries(schedule, slots, now) if slots else {}
     return [slot for slot in slots if slot not in answered]
+
+
+def regions_missing_regular_mail(now: datetime) -> list[int]:
+    """Plants whose regular email was due by `now` although no delivery answers it."""
+    recent = NotificationDelivery.objects.filter(
+        schedule_id=OuterRef("pk"), gate="", scheduled_for__gte=now - timedelta(days=2)
+    )
+    schedules = _running_schedules().annotate(planned=ArraySubquery(recent.values("scheduled_for")))
+    return [
+        schedule.region_id
+        for schedule in schedules
+        if not set(due_slots(schedule, now)).issubset(schedule.planned)
+        and missing_slots(schedule, now)
+    ]
 
 
 def _enqueue_schedule(

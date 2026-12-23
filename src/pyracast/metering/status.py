@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.db.models import (
@@ -14,12 +14,19 @@ from django.utils import timezone
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.epias import TIMEZONE
 from pyracast.metering.collection_models import RESPONSE_FAULTS, MeterRequirement, MeterSubscription
-from pyracast.metering.market_priority import eligible_meter_jobs
+from pyracast.metering.market_calendar import (
+    SILENT_METER_DAYS,
+    newest_due_meter_day,
+    prior_day,
+)
+from pyracast.metering.market_priority import connected_plants, eligible_meter_jobs
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
+    EpiasConnectionRevision,
     EpiasJobError,
     EpiasJobStatus,
+    EpiasSnapshot,
     EpiasSourceKind,
     OfficialScheduleJob,
 )
@@ -150,6 +157,32 @@ def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasColl
         collection__meterincident__fault_kind__in=RESPONSE_FAULTS,
     ).values_list("plant__region_id", flat=True)
     return meters.union(affected)
+
+
+def regions_with_silent_meters(now: datetime) -> QuerySet[EpiasConnection, int]:
+    """Connected plants without one complete day among the last days that are due."""
+    first_day = prior_day(newest_due_meter_day(now), SILENT_METER_DAYS - 1)
+    connected_before = EpiasConnectionRevision.objects.filter(
+        connection_id=OuterRef("pk"),
+        revision=OuterRef("revision"),
+        connected_at__lt=datetime.combine(first_day, time.min, TIMEZONE),
+    )
+    complete = EpiasSnapshot.objects.filter(
+        connection_id=OuterRef("pk"),
+        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        complete=True,
+        target_date__gte=first_day,
+    )
+    return (
+        connected_plants()
+        .filter(
+            Exists(connected_before),
+            ~Exists(complete),
+            plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+            plant__current_configuration__production_start__lte=first_day,
+        )
+        .values_list("plant__region_id", flat=True)
+    )
 
 
 def regions_with_capacity_refused_official_schedules() -> QuerySet[OfficialScheduleJob, int]:
