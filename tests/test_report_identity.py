@@ -26,6 +26,7 @@ def test_report_filenames_distinguish_equal_or_unsafe_names() -> None:
             timezone="UTC",
             start_date=day,
             end_date=day,
+            first_forecast_date=None,
             evaluated_at=datetime(2026, 11, 17, tzinfo=UTC),
             forecast_times=(),
             forecast_time=None,

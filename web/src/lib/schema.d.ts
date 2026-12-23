@@ -3066,6 +3066,8 @@ export interface components {
             start_date: string;
             /** Format: date */
             end_date: string;
+            /** Format: date */
+            first_forecast_date: string | null;
             /** Format: date-time */
             evaluated_at: string;
             forecast_times: string[];

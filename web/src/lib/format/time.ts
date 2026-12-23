@@ -458,6 +458,12 @@ export function shiftDay(day: string, offset: number): string {
     return date.toISOString().slice(0, 10);
 }
 
+export function shiftYear(day: string, offset: number): string {
+    const date = new Date(`${day}T00:00:00Z`);
+    date.setUTCFullYear(date.getUTCFullYear() + offset);
+    return date.toISOString().slice(0, 10);
+}
+
 export function intervalClock(
     timeZone: string,
     intervals: Iterable<IntervalBounds>,

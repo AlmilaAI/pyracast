@@ -56,6 +56,7 @@
         "last_week": "Last 7 days",
         "last_month": "Last 30 days",
         "last_calendar_month": "Last month",
+        "whole_record": "Whole record",
         "custom_range": "Custom range",
         "cancel_range": "Cancel",
         "start_date": "Start date",
