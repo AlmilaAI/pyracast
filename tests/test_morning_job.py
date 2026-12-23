@@ -941,7 +941,7 @@ def test_a_delayed_first_claim_uses_the_due_check_before_the_next_one(morning: M
 def test_a_reclaimed_check_pins_the_outages_its_interrupted_phase_read(morning: Morning) -> None:
     morning.now = REFERENCE - TICK
     yesterday = morning.meter_day(TODAY - DAY)
-    read = morning.stop(yesterday + 10 * HOUR, yesterday + 11 * HOUR).revisions.get()
+    read = morning.outage(yesterday + 10 * HOUR, yesterday + 11 * HOUR).revisions.get()
     computed = 0
 
     def stop_before_today() -> None:

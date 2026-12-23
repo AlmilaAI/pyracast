@@ -25,6 +25,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.access_probe import deliver_access_probe
+from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
@@ -36,6 +37,7 @@ from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import (
+    FORECAST_UPDATE_FORWARD,
     METHOD_ISSUE,
     MORNING_WEATHER,
     WEATHER_ACCESS,
@@ -165,6 +167,7 @@ class Morning:
         if deliver:
             deliveries: dict[str, Callable[[int], None]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
+                FORECAST_UPDATE_FORWARD.actor: deliver_forecast_update,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,
                 WEATHER_ACCESS.actor: deliver_access_probe
                 if self.access_probes
@@ -207,7 +210,9 @@ class Morning:
         )
         return start
 
-    def stop(self, start: datetime, end: datetime) -> PlantIncident:
+    def outage(
+        self, start: datetime, end: datetime | None, *, panels_mw: float | None = None
+    ) -> PlantIncident:
         return save_incident(
             WorkspaceMember(self.system.member),
             self.system.tenant.pk,
@@ -218,9 +223,9 @@ class Morning:
             notes="",
             starts_at=start,
             ends_at=end,
-            effect="plant_stopped",
+            effect="plant_stopped" if panels_mw is None else "reduced_capacity",
             stations_out=[],
-            available_dc_mw=None,
+            available_dc_mw=panels_mw,
         )
 
 

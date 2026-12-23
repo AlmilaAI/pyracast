@@ -7,16 +7,15 @@ import pytest
 from django.core import mail
 
 from pyracast.forecast_method.contract import Member, MethodInput, MethodOutput
+from pyracast.forecasts.models import CollectionJob
 from pyracast.method_forecasts import issue
-from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
-from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications import reminder_slot
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.send_window import regular_deadline, regular_slot
 from pyracast.orchestration.delivery_health import Window, check, listed
-from pyracast.plants.models import ForecastUpdateState
+from pyracast.plants.models import MethodIssueVersion
 from tests.support.deferrals import reset_deferrals
 from tests.support.late_morning import plant_at_the_same_point, stop
 from tests.support.morning import (
@@ -42,7 +41,12 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 NEVER = "23:59"
-QUIET_CHECKS = ("overdue_notifications", "regular_mail_not_planned", "overdue_method_jobs")
+QUIET_CHECKS = (
+    "overdue_notifications",
+    "regular_mail_not_planned",
+    "overdue_method_jobs",
+    "overdue_forecast_updates",
+)
 
 
 def at(clock: str) -> datetime:
@@ -195,20 +199,24 @@ def test_a_worker_lost_at_the_end_of_the_wait_leaves_the_email_in_time(morning: 
     assert dispatch(morning, "09:51", "09:59") == ["09:55"]
 
 
-def test_an_outage_saved_during_the_wait_is_in_the_email(morning: Morning) -> None:
+@pytest.mark.parametrize("saved", ["09:26", "09:40"])
+def test_the_forecast_follows_an_outage_saved_during_the_wait_before_the_email_leaves(
+    morning: Morning, saved: str
+) -> None:
     before_the_email(morning, {ICON: NEVER})
-    assert dispatch(morning, "09:30", "09:39") == []
-    morning.now = at("09:40")
-    morning.stop(at("00:00") + DAY, at("00:00") + 2 * DAY)
+    CollectionJob.objects.update(status="succeeded")
 
-    def recompute(moment: datetime) -> None:
-        reconcile_forecast_updates(moment)
-        for pk in ForecastUpdateState.objects.values_list("pk", flat=True):
-            deliver_forecast_update(pk, bypass_admission=True)
+    def outage(moment: datetime) -> None:
+        if moment == at(saved):
+            morning.outage(at("00:00"), None, panels_mw=60)
+        quiet(moment)
 
-    assert dispatch(morning, "09:41", "10:00", each=recompute) == ["09:50"]
+    assert dispatch(morning, "09:26", "10:20", each=outage) == ["09:50"]
 
-    assert "Includes the planned full outage." in str(mail.outbox[0].body)
+    delivery = NotificationDelivery.objects.get(gate="", status="sent")
+    assert delivery.tomorrow_update_status == ""
+    recalculated = MethodIssueVersion.objects.filter(issue=delivery.method_issue)
+    assert at(saved) < recalculated.get().committed_at < at("09:50")
 
 
 def test_the_email_of_a_morning_that_brings_no_forecast_leaves_in_time_with_the_last_one(

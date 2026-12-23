@@ -7,8 +7,7 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; one failure never stops
   others. Phases record failure codes, never provider messages. A cycle asks each shared question
   once (live work, projection priority, withdrawals) and again after reconciliation writes or fails.
-  Forward updates ask again under their lock and workers before starting; morning windows always
-  follow the clock.
+  Forward updates and workers ask afresh before starting; morning windows always follow the clock.
 - During a restore hold, no phase runs; only sign-in/reset codes and invitations requested since
   the restore publish ([backups](host-supervision-and-alerting.md#backups)). Unreadable holds
   publish nothing.
@@ -31,7 +30,7 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Background loads (imports, weather history, initial production, past-day updates, past estimates) run
   singly behind mornings and live work (`src/pyracast/method_forecasts/background_admission.py`).
   Forecast updates use three bands with fair rotation (`src/pyracast/accounts/fairness.py`):
-  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind quiet and `live_work_open`) runs
+  `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind `forward_updates_held`) runs
   band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days), skipping superseded
   post-cutoff issues; `update_forecast_background` runs band 2 (past days and superseded
   day-ahead issues, direct before training-only, newest first). Replays commit
