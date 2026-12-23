@@ -17,6 +17,7 @@ import {
     CandidateReview,
     decisionText,
     linkable,
+    type AskedCandidate,
     type CandidateDecision,
 } from "./candidate-review";
 import type { FoundStop, OutageRow } from "./model";
@@ -62,7 +63,7 @@ function CandidateCard({
     onTakeBack,
     review,
 }: {
-    candidate: Candidate;
+    candidate: AskedCandidate;
     timezone: string;
     canDecide: boolean;
     disabled: boolean;
@@ -299,10 +300,11 @@ export function OutageCandidates({
     );
     const page = resource.data;
     const visible = page?.results.filter(
-        (row) =>
-            row.review_status === "pending" ||
-            row.id === reviewId ||
-            answeredRecently(row, timezone),
+        (row): row is AskedCandidate =>
+            row.kind !== "persistent_derating" &&
+            (row.review_status === "pending" ||
+                row.id === reviewId ||
+                answeredRecently(row, timezone)),
     );
     const canHide =
         reviewId === null &&

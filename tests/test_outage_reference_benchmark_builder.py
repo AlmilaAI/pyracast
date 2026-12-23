@@ -24,7 +24,6 @@ from pyracast.method_forecasts.outage_reference_benchmark import (
     BenchmarkWaiting,
     HistoryDay,
     PairedHistoryDay,
-    QuarterlyScore,
     SingleSourceWeeklyErrors,
     automatic_benchmark_id,
     build_paired_benchmark,
@@ -99,27 +98,21 @@ def _day_hours(
     )
 
 
-def _quarter_rows(
-    quarter_starts: list[date],
+def _holdout_rows(
     *,
     actual_per_hour: float = 10.0,
     expected_per_hour: float = 10.0,
-    days_per_quarter: int = 21,
-    hours_per_day: int = 3,
     per_day_overrides: dict[int, tuple[float, float]] | None = None,
 ) -> list[tuple[date, datetime, float, float]]:
+    """Three hours on each of the 21 days from 6 April 2026."""
     rows: list[tuple[date, datetime, float, float]] = []
-    for start_day in quarter_starts:
-        for offset in range(days_per_quarter):
-            day = start_day + offset * DAY
-            a_val, e_val = (
-                per_day_overrides[offset]
-                if per_day_overrides and offset in per_day_overrides
-                else (actual_per_hour, expected_per_hour)
-            )
-            for idx in range(hours_per_day):
-                stamp = datetime.combine(day, time(8 + idx), UTC)
-                rows.append((day, stamp, a_val, e_val))
+    for offset in range(21):
+        day = date(2026, 4, 6) + offset * DAY
+        actual, expected = (per_day_overrides or {}).get(
+            offset, (actual_per_hour, expected_per_hour)
+        )
+        for idx in range(3):
+            rows.append((day, datetime.combine(day, time(8 + idx), UTC), actual, expected))
     return rows
 
 
@@ -349,7 +342,7 @@ def test_an_hour_belongs_to_the_iso_week_of_its_utc_start() -> None:
 )
 def test_single_source_exact_wape_boundary(expected_mwh: float, should_pass: bool) -> None:
     assert SINGLE_SOURCE_MAX_WAPE == 0.15
-    rows = _quarter_rows([date(2026, 4, 6)], actual_per_hour=10.0, expected_per_hour=expected_mwh)
+    rows = _holdout_rows(expected_per_hour=expected_mwh)
     holdout_start = datetime(2026, 4, 6, tzinfo=UTC)
     holdout_end = datetime(2026, 4, 27, tzinfo=UTC)
     benchmark = build_single_source_benchmark(
@@ -360,7 +353,6 @@ def test_single_source_exact_wape_boundary(expected_mwh: float, should_pass: boo
         holdout_end=holdout_end,
         fit_freeze_day=date(2026, 4, 5),
         frozen_factor=0.8,
-        requires_opposite_quarters=False,
         holdout_rows=rows,
         reference_models=MODELS_SINGLE,
     )
@@ -397,13 +389,7 @@ def test_single_source_exact_median_daily_ratio_boundaries(ratio: float, should_
         1.15,
     )
     overrides = {day: (10.0 * ratio, 10.0) for day in range(11)}
-    rows = _quarter_rows(
-        [date(2026, 4, 6)],
-        actual_per_hour=10.0,
-        expected_per_hour=10.0,
-        days_per_quarter=21,
-        per_day_overrides=overrides,
-    )
+    rows = _holdout_rows(per_day_overrides=overrides)
     holdout_start = datetime(2026, 4, 6, tzinfo=UTC)
     holdout_end = datetime(2026, 4, 27, tzinfo=UTC)
     benchmark = build_single_source_benchmark(
@@ -414,7 +400,6 @@ def test_single_source_exact_median_daily_ratio_boundaries(ratio: float, should_
         holdout_end=holdout_end,
         fit_freeze_day=date(2026, 4, 5),
         frozen_factor=0.8,
-        requires_opposite_quarters=False,
         holdout_rows=rows,
         reference_models=MODELS_SINGLE,
     )
@@ -430,104 +415,6 @@ def test_single_source_exact_median_daily_ratio_boundaries(ratio: float, should_
         with pytest.raises(ValidationError) as exc_info:
             benchmark.selection(holdout_end + DAY)
         assert exc_info.value.code == OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED
-
-
-@pytest.mark.parametrize(
-    ("starts", "expected_pair"),
-    [
-        ([date(2026, 1, 5), date(2026, 7, 6)], ["2026-Q1", "2026-Q3"]),
-        ([date(2026, 4, 6), date(2026, 10, 5)], ["2026-Q2", "2026-Q4"]),
-        ([date(2026, 7, 6), date(2027, 1, 4)], ["2026-Q3", "2027-Q1"]),
-        ([date(2026, 10, 5), date(2027, 4, 5)], ["2026-Q4", "2027-Q2"]),
-        # Gap 1, gap 3, gap 4 -> refused.
-        ([date(2026, 1, 5), date(2026, 4, 6)], None),
-        ([date(2026, 1, 5), date(2026, 10, 5)], None),
-        ([date(2026, 1, 5), date(2027, 1, 4)], None),
-    ],
-    ids=[
-        "q1_q3_gap2",
-        "q2_q4_gap2",
-        "q3_next_q1_gap2",
-        "q4_next_q2_gap2",
-        "gap1_refused",
-        "gap3_refused",
-        "gap4_refused",
-    ],
-)
-def test_single_source_horizontal_quarter_gap_rule(
-    starts: list[date], expected_pair: list[str] | None
-) -> None:
-    rows = _quarter_rows(starts)
-    holdout_start = datetime.combine(starts[0], time.min, UTC)
-    holdout_end = datetime.combine(starts[-1] + 22 * DAY, time.min, UTC)
-    benchmark = build_single_source_benchmark(
-        benchmark_id="auto-single-quarters",
-        scope_sha256=scope_digest(1, 2, None),
-        fit_through=holdout_start,
-        holdout_start=holdout_start,
-        holdout_end=holdout_end,
-        fit_freeze_day=starts[0] - DAY,
-        frozen_factor=0.8,
-        requires_opposite_quarters=True,
-        holdout_rows=rows,
-        reference_models=MODELS_SINGLE,
-    )
-    if expected_pair is not None:
-        _, proof = benchmark.selection(holdout_end + DAY)
-        assert proof["passing_quarter_pair"] == expected_pair
-    else:
-        with pytest.raises(ValidationError) as exc_info:
-            benchmark.selection(holdout_end + DAY)
-        assert exc_info.value.code == OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED
-
-
-@pytest.mark.parametrize("failure_mode", ["coverage", "wape", "ratio"])
-def test_single_source_horizontal_refuses_when_one_opposite_quarter_fails(
-    failure_mode: str,
-) -> None:
-    q2_rows = _quarter_rows([date(2026, 4, 6)], days_per_quarter=21, hours_per_day=3)
-    if failure_mode == "coverage":
-        # Only 2 weeks in Q4 -> Q4 fails coverage_suffices even though overall passes.
-        q4_rows = _quarter_rows([date(2026, 10, 5)], days_per_quarter=10, hours_per_day=3)
-    elif failure_mode == "wape":
-        # Q4 WAPE = 0.20 while Q2 is exact 0.0 -> overall WAPE = 0.10 <= 0.15, but Q4 fails.
-        q4_rows = _quarter_rows(
-            [date(2026, 10, 5)],
-            actual_per_hour=10.0,
-            expected_per_hour=12.0,
-            days_per_quarter=21,
-            hours_per_day=3,
-        )
-    else:
-        # Q4 median ratio = 0.80 while Q2 has 25 days at 1.0 -> overall median = 1.0, Q4 fails.
-        q2_rows = _quarter_rows([date(2026, 4, 6)], days_per_quarter=25, hours_per_day=3)
-        q4_rows = _quarter_rows(
-            [date(2026, 10, 5)],
-            actual_per_hour=10.0,
-            expected_per_hour=10.0,
-            days_per_quarter=21,
-            hours_per_day=3,
-            per_day_overrides={offset: (8.0, 10.0) for offset in range(11)},
-        )
-    holdout_start = datetime(2026, 4, 6, tzinfo=UTC)
-    holdout_end = datetime(2026, 10, 27, tzinfo=UTC)
-    benchmark = build_single_source_benchmark(
-        benchmark_id=f"auto-single-qfail-{failure_mode}",
-        scope_sha256=scope_digest(1, 2, None),
-        fit_through=holdout_start,
-        holdout_start=holdout_start,
-        holdout_end=holdout_end,
-        fit_freeze_day=date(2026, 4, 5),
-        frozen_factor=0.8,
-        requires_opposite_quarters=True,
-        holdout_rows=[*q2_rows, *q4_rows],
-        reference_models=MODELS_SINGLE,
-    )
-    assert benchmark.quarters[0].passed is True
-    assert benchmark.quarters[1].passed is False
-    with pytest.raises(ValidationError) as exc_info:
-        benchmark.selection(holdout_end + DAY)
-    assert exc_info.value.code == OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED
 
 
 def test_comparable_hour_predicate_matches_daily_comparison_thresholds_and_partial_outages() -> (
@@ -587,7 +474,7 @@ def test_dst_23h_and_25h_days_preserve_exact_utc_hour_tiling_in_evaluators() -> 
     assert (spring_end - spring_start) // HOUR == 23
     assert (fall_end - fall_start) // HOUR == 25
 
-    # Build 20 seed days + holdout spanning spring DST in Q1 and fall DST in Q4 (with Q3 between).
+    # Build 20 seed days + a holdout over the spring and fall clock changes.
     days: list[HistoryDay] = []
     start = date(2026, 3, 1)
     for offset in range(250):
@@ -616,13 +503,11 @@ def test_dst_23h_and_25h_days_preserve_exact_utc_hour_tiling_in_evaluators() -> 
         zone=zone,
         scope_sha256=scope_digest(3, 4, None),
         reference_models=MODELS_SINGLE,
-        requires_opposite_quarters=True,
         input_fingerprint="a" * 64,
         now=datetime(2026, 11, 10, tzinfo=UTC),
     )
     assert isinstance(outcome, BenchmarkDecided)
     _, proof = outcome.benchmark.selection(datetime(2026, 11, 10, tzinfo=UTC))
-    assert proof["passing_quarter_pair"] == ["2026-Q2", "2026-Q4"]
     assert proof["fit_freeze_day"] == date(2026, 3, 14).isoformat()
     assert proof["frozen_factor"] == pytest.approx(0.8)
     # Every holdout hour lies cleanly on UTC boundaries across both 23h and 25h DST days.
@@ -701,7 +586,6 @@ def test_evaluators_handle_waiting_unfrozen_and_validation_guards() -> None:
             zone="Europe/Istanbul",
             scope_sha256=scope_digest(1, 2, None),
             reference_models=MODELS_SINGLE,
-            requires_opposite_quarters=False,
             input_fingerprint="0" * 64,
             now=NOW,
         ),
@@ -722,7 +606,6 @@ def test_evaluators_handle_waiting_unfrozen_and_validation_guards() -> None:
             zone="Europe/Istanbul",
             scope_sha256=scope_digest(1, 2, None),
             reference_models=MODELS_SINGLE,
-            requires_opposite_quarters=False,
             input_fingerprint="0" * 64,
             now=datetime(2026, 6, 1, tzinfo=UTC),
         ),
@@ -748,7 +631,6 @@ def test_evaluators_handle_waiting_unfrozen_and_validation_guards() -> None:
         zone="Europe/Istanbul",
         scope_sha256=scope_digest(1, 2, None),
         reference_models=MODELS_SINGLE,
-        requires_opposite_quarters=False,
         input_fingerprint="0" * 64,
         now=datetime(2026, 6, 1, tzinfo=UTC),
     )
@@ -792,7 +674,6 @@ def test_evaluators_handle_waiting_unfrozen_and_validation_guards() -> None:
             zone="Europe/Istanbul",
             scope_sha256=scope_digest(1, 2, None),
             reference_models=MODELS_SINGLE,
-            requires_opposite_quarters=False,
             input_fingerprint="0" * 64,
             now=datetime(2026, 6, 1, tzinfo=UTC),
         ),
@@ -821,7 +702,6 @@ def test_evaluators_handle_waiting_unfrozen_and_validation_guards() -> None:
             zone="Europe/Istanbul",
             scope_sha256=scope_digest(1, 2, None),
             reference_models=MODELS_SINGLE,
-            requires_opposite_quarters=False,
             input_fingerprint="0" * 64,
             now=datetime(2026, 6, 1, tzinfo=UTC),
         ),
@@ -842,8 +722,6 @@ def test_evaluators_handle_waiting_unfrozen_and_validation_guards() -> None:
     # Dataclass & selection validation guards.
     with pytest.raises(ValidationError, match="valid single-source"):
         SingleSourceWeeklyErrors(date(2026, 4, 7), 10, 10.0, 10.0, 0.0, 0.0)
-    with pytest.raises(ValidationError, match="quarterly score"):
-        QuarterlyScore(2026, 5, 48, 3, 100.0, 100.0, 0.0, 0.0, 1.0, True)
     valid = build_single_source_benchmark(
         benchmark_id="auto-single-valid",
         scope_sha256=scope_digest(1, 2, None),
@@ -852,8 +730,7 @@ def test_evaluators_handle_waiting_unfrozen_and_validation_guards() -> None:
         holdout_end=datetime(2026, 4, 27, tzinfo=UTC),
         fit_freeze_day=date(2026, 4, 5),
         frozen_factor=0.8,
-        requires_opposite_quarters=False,
-        holdout_rows=_quarter_rows([date(2026, 4, 6)]),
+        holdout_rows=_holdout_rows(),
         reference_models=MODELS_SINGLE,
     )
     end_now = datetime(2026, 4, 28, tzinfo=UTC)

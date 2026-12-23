@@ -43,10 +43,10 @@ const recovered: Candidate = {
     decision_reason: "",
 };
 
-const sustained: Candidate = {
+const ongoing: Candidate = {
     ...recovered,
     id: 2,
-    kind: "persistent_derating",
+    kind: "short_stop",
     status: "ongoing",
     priority: "red",
     starts_at: "2026-07-13T07:00:00Z",
@@ -161,7 +161,7 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     await page.clock.setFixedTime(now);
     const outages: Schemas["IncidentListOutput"][] = [];
     await serveOutages(page, outages);
-    let rows = [sustained, recovered];
+    let rows = [ongoing, recovered];
     await serveCandidates(page, () => candidatePage(rows));
     await page.route(
         "**/plants/21/outage-candidates/2/confirm/",
@@ -191,7 +191,7 @@ test("an administrator checks evidence and records an edited, open outage", asyn
                 starts_at: values.starts_at,
             });
             const saved = {
-                ...sustained,
+                ...ongoing,
                 revision: 2,
                 review_status: "confirmed",
                 incident_id: activeOutage.id,
@@ -203,7 +203,7 @@ test("an administrator checks evidence and records an edited, open outage", asyn
     );
     await openPlant(page, "Outages");
 
-    const candidate = article(page, "Possible sustained underproduction");
+    const candidate = article(page).filter({ hasText: "High priority" });
     await expect(candidate.getByText("End", { exact: true })).toHaveCount(0);
     await expect(candidate.getByText("End undetermined")).toHaveCount(0);
     await expect(candidate.getByText("High priority")).toBeVisible();
@@ -251,7 +251,7 @@ test("an administrator records a possible outage with the default type and unkno
     await signIn(page);
     await page.clock.setFixedTime(now);
     await serveOutages(page, []);
-    let row = sustained;
+    let row = ongoing;
     await serveCandidates(page, () => candidatePage([row]));
     await page.route(
         "**/plants/21/outage-candidates/2/confirm/",
@@ -268,7 +268,7 @@ test("an administrator records a possible outage with the default type and unkno
     );
     await openPlant(page, "Outages");
 
-    const candidate = article(page, "Possible sustained underproduction");
+    const candidate = article(page);
     await candidate
         .getByRole("button", { name: "Record as outage", exact: true })
         .click();
@@ -293,7 +293,7 @@ test("an administrator records a possible outage with the default type and unkno
     expect.soft(request.postDataJSON()).toEqual({
         expected_revision: 1,
         kind: "other",
-        title: "Sustained underproduction",
+        title: "Short stop",
         notes: "",
         starts_at: "2026-07-13T07:00:00.000Z",
         ends_at: null,
@@ -791,7 +791,7 @@ for (const language of ["en", "tr"] as const) {
             await signIn(page, { language });
             await page.clock.setFixedTime(now);
             await serveOutages(page, []);
-            let rows = last ? [recovered] : [recovered, sustained];
+            let rows = last ? [recovered] : [recovered, stopped];
             await serveCandidates(page, () => candidatePage(rows));
             let decisions = 0;
             await page.route(
@@ -964,7 +964,7 @@ test("a viewer reads Turkish candidate facts on a narrow screen without decision
     await page.clock.setFixedTime(now);
     await serveOutages(page, [activeOutage]);
     await serveCandidates(page, () =>
-        candidatePage([sustained, recovered], "missing_production"),
+        candidatePage([ongoing, recovered], "missing_production"),
     );
     await openPlant(page, "Kesintiler");
     const panel = page.getByRole("region", { name: "Olası kesintiler" });
@@ -984,7 +984,9 @@ test("a viewer reads Turkish candidate facts on a narrow screen without decision
     await expect(
         page.getByRole("heading", { name: "Kayıtlı kesintiler", exact: true }),
     ).toBeVisible();
-    const candidate = article(page, "Olası uzun süreli üretim düşüşü");
+    const candidate = article(page, "Olası kısa süreli duruş").filter({
+        hasText: "Devam ediyor",
+    });
     await expect(candidate.getByText("Yüksek öncelik")).toBeVisible();
     await expect(
         candidate.getByText("Devam ediyor", { exact: true }),
@@ -1734,7 +1736,7 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
     await page.clock.setFixedTime(now);
     const outages: Schemas["IncidentListOutput"][] = [];
     await serveOutages(page, outages);
-    let rows = [sustained];
+    let rows = [ongoing];
     const submitted: Schemas["OutageCandidateConfirm"][] = [];
     await serveCandidates(page, () => candidatePage(rows));
     await page.route(
@@ -1764,7 +1766,7 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
             });
             rows = [
                 {
-                    ...sustained,
+                    ...ongoing,
                     revision: 2,
                     review_status: "confirmed",
                     incident_id: activeOutage.id,
@@ -1776,7 +1778,7 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
     );
     await openPlant(page, "Outages");
 
-    const candidate = article(page, "Possible sustained underproduction");
+    const candidate = article(page);
     await candidate
         .getByRole("button", { name: "Record as outage", exact: true })
         .click();
@@ -1801,9 +1803,9 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
             exact: true,
         }),
     ).toHaveCount(0);
-    const recordCard = page
-        .locator("article.provenance")
-        .filter({ hasText: "Sustained underproduction" });
+    const recordCard = page.locator("article.provenance").filter({
+        has: page.getByRole("heading", { name: "Short stop", exact: true }),
+    });
     await expect(recordCard).toBeVisible();
     await expect(
         recordCard.getByText("Still so?", { exact: true }),
@@ -1827,7 +1829,7 @@ test("candidate cards offer plain direct decisions without evidence details and 
     await page.clock.setFixedTime(now);
     await serveOutages(page, [activeOutage]);
     let status: Schemas["OutageCandidatePage"]["data_status"] = "available";
-    let rows: Candidate[] = [sustained];
+    let rows: Candidate[] = [ongoing];
     let reads = 0;
     await page.route("**/plants/21/outage-candidates/", (route) => {
         reads++;
@@ -1836,7 +1838,7 @@ test("candidate cards offer plain direct decisions without evidence details and 
     await openPlant(page, "Outages");
 
     const panel = page.getByRole("region", { name: "Possible outages" });
-    const candidate = article(page, "Possible sustained underproduction");
+    const candidate = article(page);
     await expect(
         candidate.getByRole("button", {
             name: "Record as outage",
@@ -1912,6 +1914,24 @@ test("candidate cards offer plain direct decisions without evidence details and 
     await page.clock.runFor(125_000);
     await expect.poll(() => reads).toBeGreaterThan(beforeUnchanged);
     await expect(announced).toHaveAttribute("data-heard");
+});
+
+test("suggestions of partial losses are not shown, not even from a saved page", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(now);
+    await serveOutages(page, []);
+    const suggested: Candidate = {
+        ...ongoing,
+        id: 4,
+        kind: "persistent_derating",
+    };
+    await serveCandidates(page, () => candidatePage([suggested, recovered]));
+    await openPlant(page, "Outages");
+    const panel = page.getByRole("region", { name: "Possible outages" });
+    await expect(article(page)).toBeVisible();
+    await expect(panel.getByRole("article")).toHaveCount(1);
 });
 
 const stopped: Candidate = {

@@ -106,6 +106,7 @@ class ComparedDay:
     date: date
     reason: DayReason | None
     forecast_slot_at: datetime | None
+    forecast_calculated_afterwards: bool
     provisional_production: ProvisionalProduction
     provisional_record_days: int | None
     plan_state: PlanComparisonState
@@ -190,6 +191,7 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                 "date": day.date,
                 "reason": day.reason,
                 "forecast_slot_at": day.forecast_slot_at,
+                "forecast_calculated_afterwards": day.forecast_calculated_afterwards,
                 "provisional_production": day.provisional_production,
                 "provisional_record_days": day.provisional_record_days,
                 "plan_state": day.plan_state,
@@ -965,6 +967,7 @@ def _build_compared_day(
         date=production.date,
         reason=reason,
         forecast_slot_at=figure.forecast_slot_at if figure is not None else None,
+        forecast_calculated_afterwards=figure is not None and figure.calculated_afterwards,
         provisional_production=production.provisional_production,
         provisional_record_days=figure.provisional_record_days if figure is not None else None,
         plan_state=plan_state,

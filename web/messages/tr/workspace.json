@@ -475,12 +475,10 @@
         "loading": "Olası kesintiler kontrol ediliyor…",
         "kinds": {
             "short_stop": "Olası kısa süreli duruş",
-            "persistent_derating": "Olası uzun süreli üretim düşüşü",
             "full_stop": "Santral üretim yapmadı"
         },
         "recordTitles": {
             "short_stop": "Kısa süreli duruş",
-            "persistent_derating": "Uzun süreli üretim düşüşü",
             "full_stop": "Santral duruşu"
         },
         "priorities": {

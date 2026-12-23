@@ -2982,6 +2982,7 @@ export interface components {
                 | null;
             /** Format: date-time */
             forecast_slot_at: string | null;
+            forecast_calculated_afterwards: boolean;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
             provisional_record_days: number | null;
             plan_state: components["schemas"]["PlanComparisonStateEnum"];

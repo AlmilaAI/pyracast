@@ -59,7 +59,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
-from pyracast.plants.outage_signals import DERATING_ALGORITHM, STOP_ALGORITHM, OutageSignal
+from pyracast.plants.outage_signals import STOP_ALGORITHM, OutageSignal
 from pyracast.plants.production_changes import ProductionChange, change_production
 from pyracast.plants.production_import_runtime import deliver_production_import
 from tests.support.change_request_boundaries import (
@@ -299,6 +299,7 @@ CUSTOMER_FIELDS = {
     "first_date",
     "first_day",
     "forecast",
+    "forecast_calculated_afterwards",
     "forecast_complete",
     "forecast_energy_mwh",
     "forecast_error_average_mwh",
@@ -593,6 +594,8 @@ def _name_tokens(text: str) -> str:
     return re.sub(r"[\W_]+", " ", unmarked.replace("\N{LATIN SMALL LETTER DOTLESS I}", "i")).strip()
 
 
+# Cards that a plant answered keep the name of the rule that raised them.
+ANSWERED_ALGORITHM = "frozen-reference-derating-v1"
 PROVIDER_NAMES = sorted(
     {
         _name_tokens(name)
@@ -611,7 +614,7 @@ PROVIDER_NAMES = sorted(
             "NCEP",
             "open blend",
             STOP_ALGORITHM,
-            DERATING_ALGORITHM,
+            ANSWERED_ALGORITHM,
             *[member.value for member in Member],
             *[model.value for model in Model],
             *[domain for model in Model for domain in model.domains],
@@ -876,7 +879,7 @@ def _store_provider_records(read: SeriesReads) -> None:
 def _outage_candidates(read: SeriesReads) -> set[int]:
     signals = []
     for index, (source, algorithm_version) in enumerate(
-        zip(OutageReferenceSource, (STOP_ALGORITHM, DERATING_ALGORITHM), strict=True)
+        zip(OutageReferenceSource, (STOP_ALGORITHM, ANSWERED_ALGORITHM), strict=True)
     ):
         start = NOW - (4 - 2 * index) * HOUR
         end = start + HOUR
@@ -914,7 +917,7 @@ def _outage_candidates(read: SeriesReads) -> set[int]:
         )
     )
     assert sorted(source for _, source, _ in stored) == sorted(OutageReferenceSource.values)
-    assert {algorithm for _, _, algorithm in stored} == {STOP_ALGORITHM, DERATING_ALGORITHM}
+    assert {algorithm for _, _, algorithm in stored} == {STOP_ALGORITHM, ANSWERED_ALGORITHM}
     return {pk for pk, _, _ in stored}
 
 

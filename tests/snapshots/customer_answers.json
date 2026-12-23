@@ -1246,6 +1246,7 @@
             {
               "compared_intervals": 0,
               "date": "2026-11-08",
+              "forecast_calculated_afterwards": false,
               "forecast_error_average_mwh": null,
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,
@@ -3701,6 +3702,7 @@
             {
               "compared_intervals": 0,
               "date": "2026-11-08",
+              "forecast_calculated_afterwards": false,
               "forecast_error_average_mwh": null,
               "forecast_error_share": null,
               "forecast_error_total_mwh": null,

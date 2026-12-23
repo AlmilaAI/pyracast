@@ -364,7 +364,7 @@ def test_expected_return_day_validation_entry_paths_and_db_checks(
         plant.pk,
         signals=(
             OutageSignal(
-                kind="persistent_derating",
+                kind="short_stop",
                 status="ongoing",
                 starts_at=support_start,
                 ends_at=None,
