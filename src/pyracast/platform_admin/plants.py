@@ -142,12 +142,10 @@ def _number(
     )
 
 
-def format_plain_decimal_value(value: str | Decimal | float | int | None) -> str:
+def format_plain_decimal_value(value: float | None) -> str:
     if value is None:
         return ""
     text = str(value)
-    if not isinstance(value, float):
-        return text
     # The form's number rule refuses an exponent, which str() writes below 1e-4 and from 1e16.
     if "e" in text:
         text = format(Decimal(text), "f")
