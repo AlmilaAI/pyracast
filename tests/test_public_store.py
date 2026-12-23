@@ -1,8 +1,14 @@
 import json
+import resource
+import runpy
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from pathlib import Path
+from threading import Event
+from time import monotonic
 from typing import Any
 
 import httpx
@@ -12,7 +18,7 @@ import pytest
 from omfiles import OmFileWriter
 
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.public_store import objects
+from pyracast.openmeteo.public_store import child, objects
 from pyracast.openmeteo.public_store.cells import NativeGrid, RegularGrid, Site
 from pyracast.openmeteo.public_store.hours import hourly_light, hourly_state
 from pyracast.openmeteo.public_store.named_run import read_named_run
@@ -24,9 +30,11 @@ from tests.support.public_store import (
     PublicStore,
     recorded_run,
     recorded_store,
+    served,
     whole,
 )
 
+ADDRESS = "https://openmeteo.s3.amazonaws.com"
 ICON_RUN = datetime(2026, 12, 23, tzinfo=UTC)
 ICON_FOLDER = "data_run/dwd_icon_global_native/2026/12/23/0000Z"
 TEMPERATURE = f"{ICON_FOLDER}/temperature_2m.om"
@@ -50,7 +58,7 @@ def _read(
     run: datetime = ICON_RUN,
     hours: int = 73,
 ) -> dict[str, object]:
-    with httpx.Client(transport=httpx.MockTransport(store)) as client:
+    with httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(store)) as client:
         return read_named_run(client, model, point, run, hours)
 
 
@@ -84,17 +92,17 @@ def test_store_gives_the_answer_that_the_service_gave(answer: dict[str, Any]) ->
 
 
 @pytest.mark.parametrize("absent", ["meta.json", "cloud_cover_high.om"])
-def test_incomplete_run_is_not_published_yet(absent: str) -> None:
+def test_incomplete_run_is_not_ready_yet(absent: str) -> None:
     store = recorded_store()
     del store.objects[f"{ICON_FOLDER}/{absent}"]
 
     refusal = _refusal(store)
 
-    assert (refusal.code, refusal.retryable) == ("provider_run_unavailable", False)
+    assert (refusal.code, refusal.retryable) == ("provider_run_not_ready", True)
 
 
-def test_hours_past_the_hourly_steps_are_not_published() -> None:
-    assert _refusal(recorded_store(), hours=90).code == "provider_run_unavailable"
+def test_hours_past_the_hourly_steps_are_not_ready() -> None:
+    assert _refusal(recorded_store(), hours=90).code == "provider_run_not_ready"
 
 
 def test_files_of_another_run_are_refused() -> None:
@@ -236,7 +244,7 @@ def test_cell_is_land_near_the_height_of_the_site(
     store = _heights(tmp_path, np.array(heights))
     site = Site(np.float32(39.25), np.float32(-179.75), np.float32(300))
 
-    with httpx.Client(transport=httpx.MockTransport(store)) as client:
+    with httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(store)) as client:
         cell = SMALL_GRID.cell(StoreObjects(client), "heights.om", site)
 
     assert (cell.row, cell.column) == (row, column)
@@ -249,7 +257,7 @@ def test_nearest_triangle_is_kept_when_no_neighbour_has_the_height() -> None:
     grid = NativeGrid(GRID_FILE, 2_949_120, 1111)
     site = Site(np.float32(36.8), np.float32(30.4), np.float32(6000))
 
-    with httpx.Client(transport=httpx.MockTransport(recorded_store())) as client:
+    with httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(recorded_store())) as client:
         cell = grid.cell(StoreObjects(client), "data/dwd_icon_global_native/static/HSURF.om", site)
 
     distance = np.hypot(float(cell.latitude) - 36.8, (float(cell.longitude) - 30.4) * 0.8)
@@ -261,7 +269,7 @@ def test_point_without_a_cell_is_refused(tmp_path: Path) -> None:
     site = Site(np.float32(39.25), np.float32(-179.75), np.float32(300))
 
     with (
-        httpx.Client(transport=httpx.MockTransport(store)) as client,
+        httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(store)) as client,
         pytest.raises(OpenMeteoError, match="invalid_provider_schema"),
     ):
         SMALL_GRID.cell(StoreObjects(client), "heights.om", site)
@@ -270,7 +278,7 @@ def test_point_without_a_cell_is_refused(tmp_path: Path) -> None:
 def test_oversized_pieces_are_refused(tmp_path: Path) -> None:
     store = _heights(tmp_path, np.zeros((400, 400)))
 
-    with httpx.Client(transport=httpx.MockTransport(store)) as client:
+    with httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(store)) as client:
         with pytest.raises(OpenMeteoError, match="invalid_provider_schema"):
             StoredArray(StoreObjects(client), "heights.om")
         asked = len(store.requests)
@@ -336,3 +344,122 @@ def test_light_with_almost_no_sun_is_all_diffuse() -> None:
     light = np.array([3], dtype=np.float32)
 
     assert diffuse_from_global(light, times, np.float32(39), np.float32(35)).tolist() == [3]
+
+
+@pytest.fixture
+def reader(pyracast_logs: pytest.LogCaptureFixture) -> Callable[..., dict[str, object]]:
+    def read(
+        store: Callable[[httpx.Request], httpx.Response], run: datetime = ICON_RUN
+    ) -> dict[str, object]:
+        with served(store) as address:
+            return child.read_run_apart(address, Model.ICON_GLOBAL, POINT, run, 73)
+
+    return read
+
+
+def _failure(reader: Callable[..., dict[str, object]], *order: object) -> tuple[str, bool]:
+    with pytest.raises(OpenMeteoError) as caught:
+        reader(*order)
+    assert caught.value.status_code is None
+    return caught.value.code, caught.value.retryable
+
+
+def test_process_of_its_own_gives_the_same_answer(
+    reader: Callable[..., dict[str, object]],
+) -> None:
+    answer = next(row for row in RECORDED["answers"] if row["model"] == Model.ICON_GLOBAL)
+
+    assert reader(recorded_store()) == answer["payload"]
+
+
+def test_damaged_file_ends_only_the_process_that_reads_it(
+    reader: Callable[..., dict[str, object]], pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    store = recorded_store()
+    # Found by trial: the decoder does not check this byte and ends the whole process.
+    store.damage(f"{ICON_FOLDER}/cloud_cover.om", 54701806, 76)
+
+    assert _failure(reader, store) == ("provider_request_failed", True)
+    assert "weather_store_reader_lost reason=CalledProcessError" in pyracast_logs.text
+
+
+def test_missing_and_half_written_runs_are_no_absence(
+    reader: Callable[..., dict[str, object]],
+) -> None:
+    half = recorded_store()
+    del half.objects[f"{ICON_FOLDER}/meta.json"]
+
+    assert _failure(reader, half) == (child.NOT_READY, True)
+    assert _failure(reader, recorded_store(), ICON_RUN + timedelta(days=1)) == (
+        child.NOT_READY,
+        True,
+    )
+
+
+def test_store_that_answers_too_slowly_is_left(
+    reader: Callable[..., dict[str, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(child, "CHILD_SECONDS", 1)
+    enough = Event()
+
+    def hold(_: httpx.Request) -> httpx.Response:
+        enough.wait(30)
+        return httpx.Response(503)
+
+    try:
+        with served(hold) as address:
+            started = monotonic()
+            refusal = _failure(
+                lambda: child.read_run_apart(address, Model.ICON_GLOBAL, POINT, ICON_RUN, 73)
+            )
+            took = monotonic() - started
+            enough.set()
+    finally:
+        enough.set()
+
+    assert refusal == ("provider_request_failed", True)
+    assert took < 10
+    assert "weather_store_reader_lost reason=TimeoutExpired" in pyracast_logs.text
+
+
+def test_store_that_is_down_is_left() -> None:
+    with served(recorded_store()) as address:
+        pass
+
+    assert _failure(
+        lambda: child.read_run_apart(address, Model.ICON_GLOBAL, POINT, ICON_RUN, 73)
+    ) == ("provider_request_failed", True)
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_reader_limits_itself_before_the_first_byte(
+    held: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    limits: dict[int, tuple[int, int]] = {}
+    monkeypatch.setattr(resource, "setrlimit", lambda kind, limit: limits.update({kind: limit}))
+    store = recorded_store()
+    if not held:
+        del store.objects[f"{ICON_FOLDER}/meta.json"]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert len(limits) == 3
+        return store(request)
+
+    with served(answer) as address:
+        order = {
+            "address": address,
+            "model": "icon_global",
+            "latitude": 39,
+            "longitude": 35,
+            "run": ICON_RUN.isoformat(),
+            "hours": 73,
+        }
+        monkeypatch.setattr(sys, "stdin", StringIO(json.dumps(order)))
+        runpy.run_module(child.__package__, run_name="__main__")
+
+    result = json.loads(capsys.readouterr().out)
+    assert result.keys() == ({"failure"} if not held else RECORDED["answers"][0]["payload"].keys())
+    assert limits[resource.RLIMIT_AS][0] <= 512 * 1024 * 1024
+    assert limits[resource.RLIMIT_CORE] == (0, 0)

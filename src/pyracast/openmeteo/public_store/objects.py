@@ -15,7 +15,6 @@ from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
 
 from ..client import OpenMeteoError
 
-ADDRESS = "https://openmeteo.s3.amazonaws.com"
 # One run at one point takes 31 to 57 requests and at most 0.4 MB.
 MAX_REQUESTS = 120
 MAX_BYTES = 4 * 1024 * 1024
@@ -35,7 +34,7 @@ def _unreachable(status: int | None = None) -> OpenMeteoError:
     return OpenMeteoError("provider_request_failed", retryable=True, status_code=status)
 
 
-def store_client(address: str = ADDRESS) -> httpx.Client:
+def store_client(address: str) -> httpx.Client:
     return httpx.Client(
         base_url=address,
         timeout=TIMEOUT,

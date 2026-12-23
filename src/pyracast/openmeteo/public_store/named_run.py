@@ -11,6 +11,7 @@ import numpy as np
 from ..client import OpenMeteoError
 from ..series import HOUR, VARIABLES, Model, Point, Variable, stamp
 from .cells import Cell, NativeGrid, RegularGrid, Site, read_site
+from .child import NOT_READY
 from .hours import HOUR_SECONDS, hourly_light, hourly_state
 from .objects import ObjectMissingError, StoredArray, StoreObjects, unreadable
 from .sun import Floats, Seconds, diffuse_from_global, direct_normal
@@ -141,8 +142,7 @@ _DOMAINS = {
 
 
 def _not_ready() -> OpenMeteoError:
-    # The service may hold a run that its store lacks, so this is no evidence of absence.
-    return OpenMeteoError("provider_run_not_ready", retryable=True)
+    return OpenMeteoError(NOT_READY, retryable=True)
 
 
 def read_named_run(

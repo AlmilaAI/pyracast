@@ -55,7 +55,7 @@ def _request_point(item: HistoryItem, series: ModelSeries) -> tuple[Decimal, Dec
     if (
         record.mode != series.mode
         or record.endpoint != endpoint
-        or record.host not in [HOSTS[road, endpoint] for road in ROADS[series.mode]]
+        or record.host not in [HOSTS.get((road, endpoint)) for road in ROADS[series.mode]]
         or params.get("models") != item.model
         or record.path != FORECAST_PATH
         or len(params) != len(record.params)

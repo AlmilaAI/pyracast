@@ -30,7 +30,7 @@ from pyracast.method_forecasts.morning_schedule import schedule_morning_opportun
 from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 from pyracast.method_forecasts.weather_requests import fetch_outage_light
 from pyracast.notifications.preparation import compose
-from pyracast.openmeteo.access import Mode, configured_access
+from pyracast.openmeteo.access import Road, configured_access
 from pyracast.openmeteo.client import (
     Endpoint,
     OpenMeteoError,
@@ -205,7 +205,8 @@ def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
     assert "Weather now comes from the free access." in client.get(page).content.decode()
 
     morning.transport(lambda _: key_refusal(403))
-    morning.cycle(REFERENCE + DAY + TICK)
+    for at in WINDOW:
+        morning.cycle(at + DAY + TICK)
     assert _roads(morning) == ["free"]
     alarms = delivery_health(morning.now).alarms
     assert (alarms["weather_history_stopped"], alarms["weather_without_access"]) == (1, 1)
@@ -382,7 +383,7 @@ def test_a_rate_limit_on_the_free_road_waits_and_leaves_the_paid_account_alone(
     morning.transport(_by_road(lambda _: key_refusal(401), lambda _: busy))
     deliver_morning_opportunity(MorningOpportunity.objects.get().pk)
     limits = dict(WeatherService.objects.values_list("mode", "rate_limited_until"))
-    assert limits == {"paid": None, "free": REFERENCE + HOUR / 60}
+    assert limits == {"paid": None, "store": None, "free": REFERENCE + HOUR / 60}
     assert (_open("paid"), _open("free")) == (["authentication_failed"], [])
     assert _roads(morning) == ["paid", "free"]
 
@@ -407,7 +408,7 @@ def test_the_free_day_ends_first_for_history_and_last_for_the_morning(
         calls=used,
         billed_weight=used,
     )
-    road = configured_access().by(Mode.FREE)
+    road = configured_access().by(Road.FREE)
     decisions = {
         "morning": admission(service, road, item_spec("single_run"), Usage.MORNING, REFERENCE),
         "history": admission(service, road, item_spec("single_run"), Usage.ENTRY, REFERENCE),
@@ -491,7 +492,7 @@ def test_the_key_never_reaches_the_free_road(
         sent.append(request)
         return httpx.Response(302, headers={"Location": "https://customer-api.open-meteo.com/v1"})
 
-    road = configured_access().by(Mode.FREE)
+    road = configured_access().by(Road.FREE)
     assert (road.key, road.mode, road.road) == ("", "paid", "free")
     with (
         open_client(httpx.MockTransport(redirect), before_send=lambda: None) as client,

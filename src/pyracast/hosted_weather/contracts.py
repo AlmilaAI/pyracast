@@ -6,7 +6,7 @@ from functools import cache
 from math import isfinite
 from typing import TYPE_CHECKING, cast
 
-from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.access import Mode, Road
 from pyracast.openmeteo.client import FIXED_PARAMS, FORECAST_PATH, HOSTS, Endpoint
 from pyracast.openmeteo.series import HOUR, VARIABLES, Model, Variable
 
@@ -72,7 +72,7 @@ def _profile(mode: str, model: str, kind: str) -> dict[str, object]:
         "model": model,
         "applicable_domains": list(Model(model).domains),
         "endpoint": endpoint,
-        "host": HOSTS[Mode(mode), endpoint],
+        "host": HOSTS[Road(mode), endpoint],
         "path": FORECAST_PATH,
         "kind": kind,
         "lead_days": lead,

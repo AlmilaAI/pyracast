@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 
+from pyracast.openmeteo.client import OpenMeteoError
+
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "public_store" / "recorded.json"
 HOST = "openmeteo.s3.amazonaws.com"
 RECORDED: dict[str, Any] = json.loads(FIXTURE.read_bytes())
@@ -92,6 +94,10 @@ def recorded_store() -> PublicStore:
 
 def recorded_run(answer: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(f"{answer['run']}:00").replace(tzinfo=UTC)
+
+
+def store_is_down(*_: object) -> dict[str, object]:
+    raise OpenMeteoError("provider_request_failed", retryable=True)
 
 
 @contextmanager
