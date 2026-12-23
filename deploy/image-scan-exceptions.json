@@ -3,14 +3,14 @@
     "service": "backend",
     "vulnerability": "CVE-2026-146838",
     "package": "libc6",
-    "reason": "Not reachable: the flaw requires a process in a CP1255 locale, while neither the image nor Compose sets LANG or LC_*, so its Python processes run in the default C/POSIX locale, and the distroless image contains no compiled locales under /usr/lib/locale (and no CP1255 locale). Debian 13 has no fixed libc6 package yet (Debian bug 1157142). Rechecked 2026-12-22. End it by pinning a base image that carries the fix.",
-    "expires": "2027-01-01"
+    "reason": "Not reachable: the flaw requires a process in a CP1255 locale, while neither the image nor Compose sets LANG or LC_*, so its Python processes run in the default C/POSIX locale, and the distroless image contains no compiled locales under /usr/lib/locale (and no CP1255 locale). Debian 13 has no fixed libc6 package yet (Debian bug 1157142). Rechecked 2026-12-23. End it by pinning a base image that carries the fix.",
+    "expires": "2027-01-22"
   },
   {
     "service": "web",
     "vulnerability": "CVE-2026-146838",
     "package": "libc6",
-    "reason": "Not reachable: the flaw requires a process in a CP1255 locale, while neither the image nor Compose sets LANG or LC_*, so the Node.js server runs in the default C/POSIX locale, and the distroless image contains no compiled locales under /usr/lib/locale (and no CP1255 locale). Debian 13 has no fixed libc6 package yet (Debian bug 1157142). Rechecked 2026-12-22. End it by pinning a base image that carries the fix.",
-    "expires": "2027-01-01"
+    "reason": "Not reachable: the flaw requires a process in a CP1255 locale, while neither the image nor Compose sets LANG or LC_*, so the Node.js server runs in the default C/POSIX locale, and the distroless image contains no compiled locales under /usr/lib/locale (and no CP1255 locale). Debian 13 has no fixed libc6 package yet (Debian bug 1157142). Rechecked 2026-12-23. End it by pinning a base image that carries the fix.",
+    "expires": "2027-01-22"
   }
 ]
