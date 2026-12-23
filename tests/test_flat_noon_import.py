@@ -1,15 +1,34 @@
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from typing import NamedTuple
 
 import pytest
 
 from pyracast.plants.capacity import Row
 from pyracast.plants.production_import_analysis import Analysis, analyse_file
 from pyracast.plants.production_import_reader import read_file
+from pyracast.plants.reading_checks import DayConditions, judge_readings
 
+HOUR = timedelta(hours=1)
 TRACKER = Row(1, date(2025, 1, 1), None, 14, inverter_capacity_mw=10)
 
 
-def upload(day: datetime, minutes: int, unit: str, values: str, *capacities: Row) -> Analysis:
+class Stored(NamedTuple):
+    starts_at: datetime
+    ends_at: datetime
+    day: date
+    energy_mwh: Decimal
+    quality: str
+
+
+def upload(
+    day: datetime,
+    minutes: int,
+    unit: str,
+    values: str,
+    *capacities: Row,
+    basis: str = "ac_generation",
+) -> Analysis:
     rows = [
         f"{day + timedelta(minutes=minutes * index):%Y-%m-%d %H:%M},{value}"
         for index, value in enumerate(values.split())
@@ -20,14 +39,14 @@ def upload(day: datetime, minutes: int, unit: str, values: str, *capacities: Row
         zone="Europe/Istanbul",
         latitude=38.4,
         longitude=28.0,
-        basis="ac_generation",
+        basis=basis,
         capacities=capacities,
         cutoff=datetime(2026, 11, 9, tzinfo=UTC),
     )
 
 
 def invalid(result: Analysis) -> list[str]:
-    return [str(row.energy_mwh) for row in result.rows if row.quality == "invalid"]
+    return [row.value for row in result.refused]
 
 
 # Clear-sky days with 0.3 % minute noise: a 12 MWp tracker and a 100 kWp roof.
@@ -76,11 +95,28 @@ STUCK_METER = (
 )
 
 
-@pytest.mark.parametrize("values", [ALL_STATIONS, EIGHT_OF_TEN_STATIONS])
-def test_inverters_at_their_limit_are_not_a_frozen_meter(values: str) -> None:
-    result = upload(datetime(2026, 6, 18), 60, "MWh", values, TRACKER)
+def test_inverters_at_their_limit_are_not_a_frozen_meter() -> None:
+    result = upload(datetime(2026, 6, 18), 60, "MWh", ALL_STATIONS, TRACKER)
     assert result.review["questions"] == []
     assert invalid(result) == []
+
+
+def test_a_fine_value_that_holds_over_noon_below_the_limit_is_frozen() -> None:
+    held = upload(datetime(2026, 6, 18), 60, "MWh", EIGHT_OF_TEN_STATIONS, TRACKER)
+    assert invalid(held) == ["8.00"] * 5
+    two_values_show_no_step = "0 " * 9 + "8.4 " * 4 + "4.2" + " 0" * 10
+    held = upload(datetime(2026, 6, 18), 60, "MWh", two_values_show_no_step, TRACKER)
+    assert invalid(held) == ["8.4"] * 4
+
+
+def test_a_plant_is_frozen_below_its_export_limit_and_not_at_it() -> None:
+    limited = Row(1, date(2025, 1, 1), 5, 14, inverter_capacity_mw=10)
+    day = datetime(2026, 6, 18)
+    at_limit = "0 0 0 0 0 0 0.62 3.76 5.00 5.00 5.00 5.00 5.00 5.00 4.99 4.71 3.86 2.95 1.79 0.30"
+    assert invalid(upload(day, 60, "MWh", at_limit, limited, basis="net_export")) == []
+    below = at_limit.replace("5.00", "4.41").replace("4.99", "4.40").replace("4.71", "4.32")
+    held = upload(day, 60, "MWh", below, limited, basis="net_export")
+    assert invalid(held) == ["4.41"] * 6
 
 
 def test_a_value_that_holds_and_then_jumps_stays_invalid() -> None:
@@ -97,9 +133,26 @@ def month(top_mw: dict[int, float], *capacities: Row) -> Analysis:
     )
 
 
+@pytest.mark.parametrize("fine", [True, False])
+def test_stored_readings_show_the_step_they_were_written_in(fine: bool) -> None:
+    values = [*map(Decimal, (TRACKER_EXACT if fine else TRACKER_ONE_DECIMAL).split())]
+    values[11:14] = [values[11]] * 3
+    start = datetime(2026, 4, 15, 21, tzinfo=UTC)
+    day = date(2026, 4, 16)
+    rows = [
+        Stored(start + index * HOUR, start + (index + 1) * HOUR, day, value, "valid")
+        for index, value in enumerate(values)
+    ]
+    capacity = Row(1, date(2025, 1, 1), None, 12, inverter_capacity_mw=10)
+    lit = ((start + 6 * HOUR, start + 20 * HOUR),)
+    conditions = {day: DayConditions(capacity, 10, 10, lit)}
+    faults = judge_readings({day: rows}, conditions, frozenset()).faults
+    assert len(faults) == (3 if fine else 0)
+
+
 def test_a_meter_frozen_at_the_top_of_its_day_is_known_by_the_days_around_it() -> None:
     assert invalid(month({})) == []
-    assert invalid(month({12: 6.6})) == ["6.600000"] * 10
+    assert invalid(month({12: 6.6})) == ["6.6"] * 10
 
 
 def test_a_hazy_flat_noon_stays_valid_while_the_inverter_power_is_not_known() -> None:
@@ -119,4 +172,4 @@ def test_days_with_another_capacity_do_not_tell_the_usual_peak() -> None:
 def test_a_value_below_the_limit_that_holds_through_the_night_is_frozen() -> None:
     values = " ".join(["8.0"] * 72)
     result = upload(datetime(2026, 6, 18), 60, "MWh", values, TRACKER)
-    assert set(invalid(result)) == {"8.000000"}
+    assert set(invalid(result)) == {"8.0"}

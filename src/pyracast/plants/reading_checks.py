@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from math import gcd
 from statistics import median
 from typing import Protocol
 
@@ -22,6 +23,10 @@ MOST_SOLAR_CAPACITY_FACTOR = 1.10
 SPIKE_RISE = 0.40
 CALM_RANGE = 0.05
 CALM_READINGS = 2
+# Share by which a clear noon moves a tracker's output in two hours; a coarser step hides it.
+NOON_CHANGE = 0.01
+STEPS_PER_MW = 10_000
+FEWEST_VALUES_THAT_SHOW_A_STEP = 3
 # Days on each side whose highest readings tell what the plant usually reaches at that season.
 DAYS_OF_A_SEASON = 15
 
@@ -232,6 +237,12 @@ def held_by_logger(
     return held
 
 
+def _step_mw(rows: Sequence[MeterReading]) -> float:
+    """The step in which a day's values are written, zero when they are too few to show it."""
+    values = {round(mean_power_mw(row) * STEPS_PER_MW) for row in rows}
+    return gcd(*values) / STEPS_PER_MW if len(values) >= FEWEST_VALUES_THAT_SHOW_A_STEP else 0.0
+
+
 def _judge_repeats(
     rows: Sequence[MeterReading],
     conditions: DayConditions,
@@ -245,6 +256,7 @@ def _judge_repeats(
     daylight = [row for row in rows if row.starts_at < end and row.ends_at > begin]
     limited = bool(conditions.power_limit_mw)
     peak = max(map(mean_power_mw, daylight), default=0.0)
+    step = _step_mw(daylight)
     if limited:
         peak = max(peak, usual_peak)
     for group in runs(daylight, _holds):
@@ -254,9 +266,12 @@ def _judge_repeats(
             continue
         power = mean_power_mw(group[0])
         by_logger = group[0].starts_at in held
-        # A flat top, rounded or with some inverters at their limit, is no frozen meter.
-        frozen = not (limited and power >= 0.90 * conditions.ceiling_mw) and (
-            by_logger or power < 0.98 * peak or power < 0.45 * capacity.dc_capacity_mw
+        at_limit = limited and power >= 0.90 * conditions.ceiling_mw
+        frozen = not at_limit and (
+            by_logger
+            or power < 0.98 * peak
+            or power < 0.45 * capacity.dc_capacity_mw
+            or (limited and step < NOON_CHANGE * power)
         )
         standing = within_standing_power(power, capacity) and not by_logger
         if frozen and standing:
