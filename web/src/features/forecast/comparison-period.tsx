@@ -8,11 +8,12 @@ import {
     type SubmitEvent,
 } from "react";
 import { ControlField, Select } from "@/ui/form";
-import { shiftDay } from "@/lib/format/time";
+import { shiftDay, shiftYear } from "@/lib/format/time";
 
 type Period = { start: string; end: string };
-function periodOptions(latest: string) {
+function periodOptions(latest: string, firstForecast?: string | null) {
     const today = shiftDay(latest, 1);
+    const yearAgo = shiftYear(today, -1);
     const lastMonthEnd = shiftDay(`${today.slice(0, 7)}-01`, -1);
     return [
         { label: "last_week", start: shiftDay(latest, -6), end: latest },
@@ -22,6 +23,15 @@ function periodOptions(latest: string) {
             start: `${lastMonthEnd.slice(0, 7)}-01`,
             end: lastMonthEnd,
         },
+        ...(firstForecast
+            ? [
+                  {
+                      label: "whole_record",
+                      start: firstForecast > yearAgo ? firstForecast : yearAgo,
+                      end: latest,
+                  } as const,
+              ]
+            : []),
     ] as const;
 }
 
@@ -44,9 +54,7 @@ function rangeProblem(
     if (start > latest) return { field: "start", message: "past_date" };
     if (end > latest) return { field: "end", message: "past_date" };
     if (end < start) return { field: "end", message: "end_before_start" };
-    const anniversary = new Date(`${start}T00:00:00Z`);
-    anniversary.setUTCFullYear(anniversary.getUTCFullYear() + 1);
-    if (end >= anniversary.toISOString().slice(0, 10))
+    if (end >= shiftYear(start, 1))
         return { field: "end", message: "over_one_year" };
 }
 
@@ -54,6 +62,8 @@ export function ComparisonPeriod({
     period,
     defaultDay,
     latest,
+    firstForecast,
+    whole,
     onChoose,
     picker,
     children,
@@ -61,7 +71,9 @@ export function ComparisonPeriod({
     period?: Period;
     defaultDay: string;
     latest: string;
-    onChoose: (period: Period | undefined) => void;
+    firstForecast?: string | null;
+    whole?: boolean;
+    onChoose: (period: Period | undefined, whole?: boolean) => void;
     picker: RefObject<HTMLSelectElement | null>;
     children: ReactNode;
 }) {
@@ -70,8 +82,10 @@ export function ComparisonPeriod({
     const fieldsId = useId();
     const startInput = useRef<HTMLInputElement>(null);
     const endInput = useRef<HTMLInputElement>(null);
-    const presets = periodOptions(latest);
-    const [preferred, setPreferred] = useState<string>();
+    const presets = periodOptions(latest, firstForecast);
+    const [preferred, setPreferred] = useState(
+        whole ? "whole_record" : undefined,
+    );
     const matches = presets.filter(
         (preset) => preset.start === period?.start && preset.end === period.end,
     );
@@ -101,10 +115,10 @@ export function ComparisonPeriod({
         period ?? { start: defaultDay, end: defaultDay };
     const problem = editing?.problem;
 
-    function choose(next: Period | undefined) {
+    function choose(next: Period | undefined, whole?: boolean) {
         closeEditor();
         if (next?.start !== period?.start || next?.end !== period?.end)
-            onChoose(next);
+            onChoose(next, whole);
     }
 
     function choosePreset(value: string) {
@@ -123,7 +137,7 @@ export function ComparisonPeriod({
         const preset = presets.find(({ label }) => label === value);
         if (!preset) return;
         setPreferred(value);
-        choose({ start: preset.start, end: preset.end });
+        choose(preset, value === "whole_record");
     }
 
     function closeEditor() {
