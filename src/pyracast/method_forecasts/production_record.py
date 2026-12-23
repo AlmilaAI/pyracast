@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.incidents.evidence import select_incidents
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
@@ -26,9 +27,14 @@ def old_production_day(plant: Plant, now: datetime) -> date | None:
     if configuration is None or _has_automatic_meter(plant, configuration):
         return None
     newest = _newest_uploaded_day(plant, configuration, now)
-    if newest is None or not _is_old(newest, plant_today(plant, now)):
+    today = plant_today(plant, now)
+    if newest is None or not _is_old(newest, today):
         return None
-    return None if _stands_still(plant, now) else newest
+    try:
+        return None if _stands_still(plant, now) else newest
+    except DamagedStoredDataError as damage:
+        log_fault("plant", plant.pk, today, "old_production", damage)
+        return None
 
 
 def _has_automatic_meter(plant: Plant, configuration: PlantConfiguration) -> bool:

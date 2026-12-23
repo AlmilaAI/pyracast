@@ -8,6 +8,7 @@ from django.core.mail import EmailMultiAlternatives
 from django.test import Client
 
 from pyracast.accounts.authorization import Member
+from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue_basis
@@ -160,6 +161,24 @@ def test_a_plant_is_not_asked_while_it_stands_still(morning: Morning) -> None:
         cancel=True,
     )
     assert old_production_day(_plant(morning), SLOT) == newest
+
+
+def test_an_unreadable_outage_of_today_costs_the_page_only_the_line(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
+    morning.publish(SLOT - HOUR)
+    _upload(morning, TODAY - 20 * DAY)
+    stop = morning.outage(SLOT, since=TODAY - DAY)
+    ends_at = local_day_bounds(TODAY, "Europe/Istanbul")[1]
+    PlantIncident.objects.filter(pk=stop.pk).update(ends_at=ends_at)
+    IncidentRevision.objects.filter(incident=stop).update(snapshot={})
+    Plant.objects.filter(pk=morning.facts.plant_id).update(forecast_updates_dirty_since=None)
+
+    forecast = _forecast(morning, TOMORROW)
+
+    assert forecast["result"] is not None
+    assert forecast["old_production_day"] is None
+    assert "step=old_production" in caplog.text
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
