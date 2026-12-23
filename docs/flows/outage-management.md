@@ -14,21 +14,21 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   Once an hour passes, the plan leaves it when the plant produced, on average above 2 % of that day's AC
   capacity (`standing.py`); such an hour is scored against the forecast without the plan. Readings never move
   its stated end, and ended early or approved late it stays a plan. Without its end it becomes an open outage.
-- Daily capacity in service scales the row's panels by distinct stations out, capped by the lowest panel
-  total; every station out is refused. Capacity edits keep station records within one count and panel totals
-  under the row's panels. Training per effect: [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the
+- Daily capacity in service loses the panels behind each distinct station out, by its recorded share of the
+  inverter power (equal shares when none is recorded), capped by the lowest panel total; every station out is
+  refused. Capacity edits keep station records within one count and panel totals under the row's panels. Training per effect: [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the
   second figure: [forecast-and-comparison.md](forecast-and-comparison.md).
 - An open full outage is compared with the readings right after either changes and once a day
   (`src/pyracast/method_forecasts/open_stop_runtime.py`). It ends at the first of two consecutive daylight
   hours that produced. Production that only ran on from the recorded start until the outage was recorded,
-  corrected or invalid values, and meters that also carry a battery or another source end nothing. After a
+  corrected or invalid values, and meters also carrying a battery or another source end nothing. After a
   person reopens it, only later hours count; an end a person was entering meanwhile outweighs it. A measured
   standstill (two such hours at zero or one constant value below 0.5 % of AC capacity) rests the question
   below.
 - Every write adds an immutable revision; past reads see the revision known then.
 - An open outage is asked about until its return is recorded: a full outage by day and hour, a partial loss from
-  the day after its start in plant time, and one starting today first ends tomorrow. While the question rests,
-  the return can still be recorded.
+  the day after its start in plant time, and one starting today first ends tomorrow. A return can be recorded
+  while the question rests.
 - For administrators (or editing support visits), “Still so” or “Still out”, “Still stopped” and “Not yet”
   append an `OpenLossAnswer` (`POST .../still-open/`) without a revision or forecast change. The question rests seven
   plant days (or until an earlier expected return day), returning at plant midnight. The hold follows the

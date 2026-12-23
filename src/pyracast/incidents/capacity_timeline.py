@@ -2,10 +2,11 @@ from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from math import fsum, isfinite
+from math import fsum, isclose, isfinite
+from statistics import fmean
 
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row, covering, local_day
+from pyracast.plants.capacity import AC_MATCH_TOLERANCE, Row, covering, local_day
 
 DAY = timedelta(days=1)
 
@@ -49,6 +50,33 @@ def in_force(span: Span, moment: datetime) -> bool:
     return start <= moment and (end is None or moment < end)
 
 
+def _recorded_station_ac(row: Row) -> dict[int, float]:
+    return {
+        station.number: station.ac_capacity_mw
+        for station in row.stations
+        if station.ac_capacity_mw is not None
+    }
+
+
+def _station_weights(row: Row) -> dict[int, float]:
+    """What each station counts for among the plant's stations: its inverter power. A station
+    without one takes its part of what the others leave of the plant's total, else their average."""
+    count = row.inverter_station_count or 0
+    recorded = _recorded_station_ac(row)
+    equal = dict.fromkeys(range(1, count + 1), 1.0)
+    if not recorded:
+        return equal
+    unrecorded_mw = (row.inverter_capacity_mw or 0) - fsum(recorded.values())
+    each_mw = (
+        unrecorded_mw / (count - len(recorded))
+        if len(recorded) < count and unrecorded_mw > AC_MATCH_TOLERANCE
+        else fmean(recorded.values())
+    )
+    weights = dict.fromkeys(equal, each_mw) | recorded
+    # Equal powers count as whole stations, so rounding never tells them from an unrecorded plant.
+    return equal if isclose(min(weights.values()), max(weights.values())) else weights
+
+
 @dataclass(frozen=True)
 class CapacityInService:
     day: date
@@ -67,12 +95,11 @@ class CapacityInService:
 
     @property
     def dc_mw(self) -> float:
-        """Distinct stations out reduce the row's panels by equal shares; a stated panel total is
+        """Distinct stations out take their own part of the row's panels; a stated panel total is
         an absolute ceiling in MWp and the lowest one in force wins."""
         in_service = self.row.dc_capacity_mw
-        if out := self.stations_out:
-            count = self._checked_station_count()
-            in_service = in_service * (count - len(out)) / count
+        if self.stations_out:
+            in_service = self._left_by_stations(in_service)
         ceilings = [loss.panels_mw for loss in self.losses if loss.panels_mw is not None]
         dc_mw = min([in_service, *ceilings])
         if not isfinite(dc_mw) or dc_mw <= 0:
@@ -85,22 +112,18 @@ class CapacityInService:
         A share of the export limit is no substitute: a plant can reach it with a station out."""
         if not (out := self.stations_out):
             return None
-        count = self._checked_station_count()
-        by_station = {
-            station.number: station.ac_capacity_mw
-            for station in self.row.stations
-            if station.ac_capacity_mw is not None
-        }
-        if len(by_station) == count:
+        by_station = _recorded_station_ac(self.row)
+        if len(by_station) == self.row.inverter_station_count:
             return fsum(ac for number, ac in by_station.items() if number not in out)
         whole = self.row.inverter_capacity_mw
-        return None if whole is None else whole * (count - len(out)) / count
+        return None if whole is None else self._left_by_stations(whole)
 
-    def _checked_station_count(self) -> int:
-        count = self.row.inverter_station_count
-        if count is None or max(self.stations_out) > count:
+    def _left_by_stations(self, whole_mw: float) -> float:
+        weights = _station_weights(self.row)
+        if not self.stations_out <= weights.keys():
             raise ValueError(f"Stations out on {self.day} are not in the row's station count.")
-        return count
+        left = fsum(weight for number, weight in weights.items() if number not in self.stations_out)
+        return whole_mw * left / fsum(weights.values())
 
 
 @dataclass(frozen=True)

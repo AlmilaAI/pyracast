@@ -36,6 +36,7 @@ from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, 
 from pyracast.incidents.operations import save_incident
 from pyracast.metering.models import EpiasConnectionRevision
 from pyracast.method_forecasts import outage_runtime
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.outage_runtime import (
     RECHECK,
     _claim,
@@ -47,6 +48,12 @@ from pyracast.method_forecasts.outage_runtime import (
 from pyracast.method_forecasts.outage_sources import PowerEvidence
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
+from pyracast.plants.capacity import (
+    CapacityStation,
+    DeclareLayout,
+    capacity_rows,
+    current_capacity,
+)
 from pyracast.plants.models import PlantEvent
 from pyracast.plants.outage_signals import initial_checkpoint
 from pyracast.update_clock import update_windows
@@ -202,6 +209,38 @@ def test_a_restart_with_a_stop_still_open_lists_what_a_fresh_scan_lists(
     scan_through(scan, K1_DAY + DAY)
     restarted = outcome(site)
     assert restarted == fresh_scan(site, K1_DAY, K1_DAY + DAY)
+
+
+@pytest.mark.parametrize("station_out", [False, True])
+def test_station_powers_reopen_scanned_days_only_while_a_station_is_out(
+    monkeypatch: pytest.MonkeyPatch, *, station_out: bool
+) -> None:
+    site = make_capacity_site(monkeypatch, [period(date(2025, 10, 23), 93.01, 121.08, 2)])
+    if station_out:
+        stations_record(site, K1_DAY, [1])
+    scan_days(monkeypatch, {})
+    scan = new_scan(site)
+    scan_through(scan, K1_DAY + DAY)
+    [row] = capacity_rows(current_capacity(site.plant.pk))
+    save_capacity(
+        Platform(site.system.admin),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        1,
+        DeclareLayout(
+            entry=row.entry,
+            export_limit_mw=row.export_limit_mw,
+            inverter_capacity_mw=row.inverter_capacity_mw,
+            arrays=row.arrays,
+            stations=(CapacityStation(1, ac_capacity_mw=80), CapacityStation(2, ac_capacity_mw=20)),
+            storage=row.storage,
+            other_generation=row.other_generation,
+        ),
+    )
+    scan.refresh_from_db()
+    assert scan.processed_through is not None
+    assert (scan.processed_through < K1_DAY) is station_out
 
 
 def j1_site(monkeypatch: pytest.MonkeyPatch, day: date) -> tuple[CapacitySite, dict[date, Hours]]:
