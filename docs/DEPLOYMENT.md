@@ -106,8 +106,8 @@ and release the file as a runtime change.
   delete it only where "A release that fails during maintenance" says so.
 - Releases, the hourly backup, the watchdog's restarts, the reset tool, the host's release recovery and the
   stop of `pyracast.service` share `/var/lib/pyracast/release.lock`.
-- The application containers are `dispatcher`, `worker`, `notifications`, `api` and `web`; stop them by hand
-  in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
+- The application containers are `dispatcher`, `worker`, `background`, `notifications`, `api` and `web`;
+  stop them by hand in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
 - To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images; if its Release
   reports "Superseded" or "Nothing to release", run **Actions → Release → Run workflow → main**. On exit 3,
   follow "A release that fails during maintenance"; dispatch only as its branch says.

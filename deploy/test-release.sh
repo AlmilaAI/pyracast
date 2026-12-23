@@ -269,8 +269,13 @@ case "$MODE:$*" in
   metadata:*169.254.169.254*) exit 55 ;;
   check-secrets:*' run --rm --no-deps migrate pyracast check_secrets') exit 56 ;;
   resume-failed:*'current/deploy/compose.yaml up -d --wait --wait-timeout 180') exit 57 ;;
-  drain:*'current/deploy/compose.yaml stop -t 660 worker notifications') exit 47 ;;
-  stop-failed:*' stop -t 660 worker notifications') exit 47 ;;
+  drain:*' stop -t 660 worker background notifications')
+    if [[ ! -e /drain-refused ]]; then
+      touch /drain-refused
+      exit 47
+    fi
+    ;;
+  stop-failed:*' stop -t 660 worker background notifications') exit 47 ;;
   deploy-check:*' run --rm --no-deps migrate pyracast check --deploy --fail-level WARNING') exit 48 ;;
   plan:*' run --rm --no-deps migrate pyracast migrate --plan')
     echo 'CommandError: The migration ledger names Pyracast migrations that are not on disk' >&2
@@ -307,7 +312,7 @@ case "$MODE:$*" in
     touch /migration-entered
     if [[ $RUN == 1 ]]; then kill -KILL "$PPID"; fi
     ;;
-  killed-recovery-cleanup:*' stop -t 660 worker notifications')
+  killed-recovery-cleanup:*' stop -t 660 worker background notifications')
     if [[ -e /recovering ]]; then
       stops=$(( $(cat /recovery-stops 2>/dev/null || echo 0) + 1 ))
       echo "$stops" >/recovery-stops
@@ -1028,7 +1033,7 @@ PY
       run_recovery
       [[ "$recovery_result" == 0 && -f /var/lib/pyracast/release-blocked ]]
       grep -q ' stop -t 660 dispatcher$' /calls
-      grep -q ' stop -t 660 worker notifications$' /calls
+      grep -q ' stop -t 660 worker background notifications$' /calls
       grep -q ' stop -t 100 api web$' /calls
       absent ' up '
       grep -Fq 'Release recovery: attempts_spent.' /recovery-run
@@ -1414,7 +1419,7 @@ PY
         esac
         grep -q "$new_release/deploy/compose.yaml up -d --no-deps --wait --wait-timeout 180 maintenance gateway$" /calls
         grep -q 'stop -t 660 dispatcher' /calls
-        grep -q 'stop -t 660 worker notifications' /calls
+        grep -q 'stop -t 660 worker background notifications' /calls
         grep -q 'stop -t 100 api web$' /calls
         absent 'stop .*gateway'
         if [[ $MODE == stop-failed ]]; then
@@ -1543,7 +1548,7 @@ PY
           /^systemctl reset-failed pyracast.service$/ { if (!enabled) exit 1; if (installed) finished=NR; else reset=NR }
           / up -d --no-recreate --wait --wait-timeout 180 postgres$/ { if (!verified || !reset) exit 1 }
           / stop -t 660 dispatcher$/ { if (!verified || !reset) exit 1; producer=NR }
-          / stop -t 660 worker notifications$/ { if (!producer) exit 1; workers=NR }
+          / stop -t 660 worker background notifications$/ { if (!producer) exit 1; workers=NR }
           / up -d --no-deps --wait --wait-timeout 180 maintenance gateway$/ { if (!workers) exit 1; edge=NR }
           / stop -t 100 api web$/ { if (!edge) exit 1; drained=NR }
           /169\.254\.169\.254/ { if (!verified) exit 1; guarded=NR }

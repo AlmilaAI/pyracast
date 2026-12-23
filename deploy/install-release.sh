@@ -133,7 +133,7 @@ resume_previous() {
 }
 stop_application() {
   "${compose[@]}" stop -t 660 dispatcher || stopped=0
-  "${compose[@]}" stop -t 660 worker notifications || stopped=0
+  "${compose[@]}" stop -t 660 worker background notifications || stopped=0
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway || noticed=0
   "${compose[@]}" stop -t 100 api web || stopped=0
 }
@@ -309,7 +309,7 @@ if [[ -L /opt/pyracast/current ]]; then
   if (( blocked_before == 0 )); then resumable=1; fi
   # Only the dispatcher publishes work, so the site keeps serving while it and the workers drain.
   "${old[@]}" stop -t 660 dispatcher
-  "${old[@]}" stop -t 660 worker notifications
+  "${compose[@]}" stop -t 660 worker background notifications
   # This release's gateway answers with the notice once api and web stop.
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 maintenance gateway
   if (( resumable == 1 )); then

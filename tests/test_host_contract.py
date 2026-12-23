@@ -463,7 +463,7 @@ def test_compose_pins_the_fixture_provider_off_and_only_the_smoke_turns_it_on() 
         if service.get("environment", {}).get("DJANGO_SETTINGS_MODULE") == "pyracast.production"
     }
 
-    assert {"api", "worker", "dispatcher", "notifications", "migrate"} <= application
+    assert {"api", "worker", "background", "dispatcher", "notifications", "migrate"} <= application
     assert {services[name]["environment"]["PYRACAST_FIXTURE_PROVIDER"] for name in application} == {
         "0"
     }
@@ -471,7 +471,7 @@ def test_compose_pins_the_fixture_provider_off_and_only_the_smoke_turns_it_on() 
         name: service["environment"]["PYRACAST_FIXTURE_PROVIDER"]
         for name, service in smoke.items()
         if "PYRACAST_FIXTURE_PROVIDER" in (service.get("environment") or {})
-    } == {"api": "1", "worker": "1"}
+    } == {"api": "1", "worker": "1", "background": "1"}
     assert "PYRACAST_FIXTURE_PROVIDER" not in (ROOT / "deploy" / "smoke.sh").read_text(
         encoding="utf-8"
     )

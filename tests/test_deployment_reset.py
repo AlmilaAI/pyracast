@@ -106,7 +106,7 @@ def test_prepare_blocks_drains_dumps_uploads_verifies_and_keeps_the_archive(
     stops = [call[call.index("stop") + 1 :] for call in commands.calls if "stop" in call]
     assert stops == [
         ["-t", "660", "dispatcher"],
-        ["-t", "660", "worker", "notifications"],
+        ["-t", "660", "worker", "background", "notifications"],
         ["-t", "100", "api", "web"],
     ]
     assert commands.calls.index(["sync", "-f", str(host.marker)]) < commands.index(" stop ")
@@ -1275,10 +1275,10 @@ def test_command_line_reports_refusals_failures_and_the_next_step(
 
 
 CLEANUP_HEADER = "Writing the maintenance marker back and stopping the application again"
-ORDERED_STOPS = [["dispatcher"], ["worker", "notifications"], ["api", "web"]]
+ORDERED_STOPS = [["dispatcher"], ["worker", "background", "notifications"], ["api", "web"]]
 STOP_POINTS = {
     "dispatcher stop": "dispatcher",
-    "consumer stop": "worker, notifications",
+    "consumer stop": "worker, background, notifications",
     "ingress stop": "api, web",
 }
 STOP_SUMMARY = "Stop commands in the installer's order: "
