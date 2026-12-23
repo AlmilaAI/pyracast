@@ -384,6 +384,10 @@ msgstr "Her saat için bir değer girin."
 msgid "Enter the document or registry reference you checked."
 msgstr "İncelediğiniz belge veya kayıt referansını girin."
 
+msgid "Enter the inverter capacity; forecasts of the inverter output need it."
+msgstr ""
+"İnverter gücünü girin; inverter çıkışındaki üretimin tahmini için gerekir."
+
 msgid "Enter the start of a whole hour within the delivery day."
 msgstr "Teslimat günü içinde bir saat başı girin."
 
