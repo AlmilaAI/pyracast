@@ -65,6 +65,9 @@ LONG_RECORD_DAYS = 180
 # Set to the usual version, new forecasts go back to it; stored ones keep their own.
 LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
 USUAL_FORECAST = "usual_forecast"
+# Seconds of a call after which only the usual version still ends in time: the one for long
+# records takes about twice as long as all before it, and a call may have no more than 120 left.
+LONG_RECORD_START_LIMIT = 30.0
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
 # no lower bound: standstills in a short record push a sound plant to a third.
 MAX_MEAN_LEVEL = 1.05
@@ -377,31 +380,36 @@ class _Issuance:
             return []
         return self._or_none(OPEN_BLEND_V5, lambda: self.rows(OPEN_BLEND_V5, days)) or []
 
-    def long_record_rows(self, usual: str, days: tuple[date, ...]) -> list[MethodIssue]:
+    def long_record_rows(
+        self, usual: str, days: tuple[date, ...], started: float
+    ) -> list[MethodIssue]:
         """The days that both versions issue; the usual one answers for the others. Its figures
         are kept beside a live forecast, for the operators alone."""
         version = LONG_RECORD_VERSION
         if not days or version == usual:
             return []
+        beside = self._or_none(usual, lambda: self.computed(usual, days))
+        usual_mw = {
+            day.day: [hour.power_mw for hour in day.hours]
+            for day in beside or ()
+            if day.status == "issued"
+        }
+        if beside is not None:
+            days = tuple(day for day in days if day in usual_mw)
+        if not days:
+            return []
+        if self.elapsed() - started > LONG_RECORD_START_LIMIT:
+            self.log_failure(version, TimeoutError())
+            return []
         rows = self._or_none(version, lambda: self.rows(version, days)) or []
         rows = [row for row in rows if row.status == MethodIssueStatus.ISSUED]
-        if not rows:
-            return []
-        issued = tuple(row.target_date for row in rows)
-        beside = self._or_none(usual, lambda: self.computed(usual, issued))
-        if beside is None:
-            return rows
-        kept = []
-        for row, day in zip(rows, beside, strict=True):
-            if day.status != "issued":
-                continue
-            if self.origin == MethodIssueOrigin.LIVE:
+        if beside is not None and self.origin == MethodIssueOrigin.LIVE:
+            for row in rows:
                 row.diagnostics[USUAL_FORECAST] = {
                     "version": usual,
-                    "power_mw": [hour.power_mw for hour in day.hours],
+                    "power_mw": usual_mw[row.target_date],
                 }
-            kept.append(row)
-        return kept
+        return rows
 
     def usual_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         try:
@@ -432,9 +440,10 @@ def compute_rows(
     usual = choose_version(prepared.inputs.plant.layouts_by_date)
     target_days = prepared.inputs.target_days
     try:
+        started = elapsed()
         short, long = issuance.days_by_record()
         rows = [] if past else issuance.short_record_rows(short)
-        rows += issuance.long_record_rows(usual, long)
+        rows += issuance.long_record_rows(usual, long, started)
         done = {row.target_date for row in rows}
         if days := tuple(day for day in target_days if day not in done):
             rows += issuance.usual_rows(usual, days)

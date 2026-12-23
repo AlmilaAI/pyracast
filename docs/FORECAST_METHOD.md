@@ -64,10 +64,10 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 ## By the record
 `src/pyracast/shared_correction/` holds two versions. `open-blend-v5` issues the days with fewer than
 `pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days behind them, `open-blend-v5-shared` those with
-more. Where the latter fails or withholds a day that `open-blend-v4` issues, `open-blend-v4` answers under its
+more. Where the latter fails, runs late or withholds a day that `open-blend-v4` issues, `open-blend-v4` answers under its
 own name; what it refuses stays refused.
 - `pyracast.method_forecasts.issue.LONG_RECORD_VERSION` is the way back: set to `open-blend-v4` it takes
-  new days on a long record; stored ones are updated and replayed by the version that issued them.
+  new long-record days; stored ones are updated and replayed by the version that issued them.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models. Up to that many days both runs are the same.

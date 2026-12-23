@@ -81,17 +81,24 @@ def _versions(plant: Plant) -> set[tuple[str, str]]:
 
 
 def _again(
-    row: MethodIssue, origin: MethodIssueOrigin = MethodIssueOrigin.LIVE
+    row: MethodIssue,
+    origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
+    elapsed: Callable[[], float] = lambda: 0.0,
 ) -> list[MethodIssue]:
     assert row.configuration is not None
     return issue.compute_rows(
         recorded_call(row).site,
         row.configuration,
         prepare_recorded_issue(row),
-        lambda: 0.0,
+        elapsed,
         label=row.slot_at,
         origin=origin,
     )
+
+
+def _clock(seconds: float) -> Callable[[], float]:
+    first = iter((5.0,))
+    return lambda: next(first, 5.0 + seconds)
 
 
 def _at_level(level: float) -> Callable[..., MethodOutput]:
@@ -146,6 +153,10 @@ def test_a_long_record_takes_the_shared_correction_and_keeps_the_usual_forecast_
         for again in _again(row, origin):
             assert again.version == SHARED
             assert "usual_forecast" not in again.diagnostics
+
+    for seconds, version in ((30.0, SHARED), (30.1, USUAL)):
+        late = _again(row, elapsed=_clock(seconds))
+        assert {(again.version, again.status) for again in late} == {(version, "issued")}
 
     with monkeypatch.context() as above_power:
         above_power.setattr(issue, "open_blend_v5_shared", _at_level(1.06))
