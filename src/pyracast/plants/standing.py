@@ -14,8 +14,10 @@ def within_standing_power(power_mw: float, installed: Row) -> bool:
     return power_mw < limit and not isclose(power_mw, limit)
 
 
-def produced(mean_power_mw: float, installed: Row) -> bool:
+def produced(mean_power_mw: float, installed: Row | None) -> bool:
     """Whether the mean power of a whole plant hour shows production rather than a standstill."""
+    if installed is None:
+        return mean_power_mw > 0
     ac_capacity = installed.inverter_capacity_mw
     # Panels exceed the inverters they feed, so an unknown AC capacity asks for more production.
     known_capacity = installed.dc_capacity_mw if ac_capacity is None else ac_capacity

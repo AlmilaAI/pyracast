@@ -24,6 +24,7 @@ from pyracast.forecasts.selection import (
     update_time,
     update_times,
 )
+from pyracast.incidents.stop_decisions import FalseZeros
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.compared_hours import (
@@ -38,6 +39,7 @@ from pyracast.plants.comparison_figure import Figure, comparison_figure
 from pyracast.plants.day_overlays import Overlays, overlays_by_day
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import DisplayUnits, plant_display_units_and_configuration
+from pyracast.plants.false_zeros import without_false_zeros
 from pyracast.plants.forecasting import require_resolution
 from pyracast.plants.history import PendingCallsReader
 from pyracast.plants.incident_forecasts import (
@@ -383,6 +385,7 @@ def production_comparison(
             else ()
         )
         has_incidents: list[bool] = []
+        false_zeros: list[FalseZeros] = []
         pre_deadline: dict[date, tuple[ForecastOption, ...]] = {}
         quarter_intervals: dict[tuple[int, int | None], IntervalEnergies] = {}
         versions: dict[int, MethodIssueVersion] = {}
@@ -399,11 +402,14 @@ def production_comparison(
             extra_pending_calls=lazy_pending,
             has_incidents_expr=has_incident_revisions(plant.pk, now),
             has_incidents_out=has_incidents,
+            false_zeros_out=false_zeros,
             versions_out=versions,
         )
         overlays: dict[date, Overlays] = {}
         if production.days and has_incidents and has_incidents[0]:
             overlays = overlays_by_day(plant, all_dates, now, production_by_day)
+        scored_days = without_false_zeros(plant, production_by_day, false_zeros, overlays)
+        production = replace(production, days=tuple(scored_days.values()))
 
     selected_options: dict[date, ForecastOption] = {}
     selected_resolutions: dict[date, int] = {}

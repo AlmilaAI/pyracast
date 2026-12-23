@@ -47,8 +47,8 @@
   report only interval energy errors (`MWh`/`kWh`, never `MW`/`kW`, daily errors or costs) to every role.
 - Intervals in full stops or unknown-effect outages (`outage=true`) and hours with a reading marked curtailed
   (`curtailed=true`, the whole hour even for one quarter: the plant was limited from outside) stay visible
-  without differences and leave scored sums and the choice of the closest forecast; partial unknown-effect days
-  compare normally. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
+  without differences and leave scored sums and the choice of the closest forecast; so do
+  [false zeros](full-stops.md), shown as missing production. Partial unknown-effect days compare normally. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
   yesterday; multi-day ranges with no comparison and one reason (or only missing production) show one notice.
 - Without a plan (`plan_state="none"`), the error card shows only average error and
   `forecast_error_share` (scored error sum over measured production; null at zero production), never shown

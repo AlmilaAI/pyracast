@@ -29,6 +29,7 @@ from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import Row, begun_by, capacity_rows, history_start
+from pyracast.plants.false_zeros import ExplainedZeros, explained_zeros
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurement_policy import (
@@ -74,7 +75,7 @@ from .assemble import (
 )
 from .gate import HOUR, cycle_at, history_candidates
 from .models import RetrospectiveRequest
-from .standing_hours import ExplainedZeros, LeftOut, explained_zeros, stood_hours, without_hours
+from .standing_hours import LeftOut, stood_hours, without_hours
 
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
 _READ_PINS = ("incident_revision_ids", "facts_sha256")
@@ -283,10 +284,11 @@ def _left_out(
 ) -> LeftOut:
     plant_id, zone = site.facts.plant_id, site.plant.timezone
     rows, period = capacity_rows(site.capacity), (window.start, window.end, known_at)
+    energy = {hour.starts_at: hour.energy_mwh for hour in meter}
     return LeftOut(
         stood_hours(plant_id, rows, zone, meter, *period),
         tuple(
-            explained_zeros(zeros, rows, zone, meter) for zeros in false_zeros(plant_id, *period)
+            explained_zeros(zeros, rows, zone, energy) for zeros in false_zeros(plant_id, *period)
         ),
     )
 
