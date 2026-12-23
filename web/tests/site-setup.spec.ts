@@ -11,6 +11,7 @@ import {
     region,
     sessionIdentity,
     tenantRow,
+    user,
 } from "./support/workspace";
 import {
     expectCoordinateComposition,
@@ -1169,6 +1170,17 @@ test("a restore through the wizard holds the form and goes nowhere once the wiza
             json: paged([binned(15, "Old plant", "2026-11-10T12:00:00Z")]),
         }),
     );
+    await page.route("**/api/tenants/1/members/", (route) =>
+        route.fulfill({
+            json: answer("WorkspaceMembersOutput", {
+                members: [{ id: 1, email: user.email, role: "admin" }],
+                plants_at_recipient_limit: 0,
+            }),
+        }),
+    );
+    await page.route("**/api/tenants/1/invitations/", (route) =>
+        route.fulfill({ json: { invitations: [] } }),
+    );
     let restores = 0;
     let release = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -1189,6 +1201,9 @@ test("a restore through the wizard holds the form and goes nowhere once the wiza
     await expect(page.getByLabel("Latitude (°)")).toBeDisabled();
     await page.getByRole("button", { name: "Members", exact: true }).click();
     await expect(page).toHaveURL("/app/w/1/members/");
+    await expect(
+        page.getByRole("heading", { name: "Members", exact: true, level: 1 }),
+    ).toBeVisible();
     release();
     await expect.poll(() => restores).toBe(1);
     await expect(page).toHaveURL("/app/w/1/members/");
