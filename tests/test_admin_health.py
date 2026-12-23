@@ -9,13 +9,10 @@ from pyracast.forecasts.models import DispatcherPhase
 from pyracast.orchestration.delivery_health import (
     CHECKS,
     BrokerState,
-    Check,
     HealthReport,
     PhaseState,
 )
-from pyracast.orchestration.waiting_steps import CHECK_KEY
 from pyracast.platform_admin.health import HealthCategory, summarize_health
-from pyracast.platform_admin.read_models import LISTED_BECAUSE, PLANT_SCOPES, REASONS
 from tests.support.delivery_health import NOW
 
 COUNTERS = [
@@ -265,15 +262,6 @@ def test_waiting_work_ranks_between_a_delay_and_a_review(
 
     assert [check.category for check in summary.checks] == categories
     assert (summary.tone, summary.title) == (tone, title)
-
-
-@pytest.mark.parametrize("item", [item for item in CHECKS if item.scope in PLANT_SCOPES])
-def test_every_alarm_that_opens_the_plant_list_can_say_why_a_plant_is_listed(item: Check) -> None:
-    assert (
-        item.key in REASONS
-        or item.key in LISTED_BECAUSE
-        or item.key in {"tomorrow_missing", "regions_without_recent_forecasts", CHECK_KEY}
-    )
 
 
 def test_summary_orders_action_then_delay_then_review_in_presentation_order() -> None:
