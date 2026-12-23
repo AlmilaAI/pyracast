@@ -141,6 +141,33 @@ def test_the_email_leaves_as_issued_without_touching_the_outage_tables(
     assert _unchecked_mails(at("12:30")) == 0
 
 
+def test_nothing_reads_the_outages_again_from_the_failed_check_to_the_sent_email(
+    morning: Morning,
+) -> None:
+    m = morning
+    m.outage(at("08:00"))
+    _publish(m)
+    assert Plant.objects.get(pk=m.facts.plant_id).forecast_updates_dirty_since is not None
+    readable = preparation.outages_readable
+    reads: list[str] = []
+
+    def checked(delivery: Delivery, now: datetime) -> bool:
+        answer = readable(delivery, now)
+        reads.clear()
+        return answer
+
+    def watch(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        if f'"{OUTAGES}' in sql:
+            reads.append(sql)
+        return execute(sql, params, many, context)
+
+    m.patch.setattr(jobs, "outages_readable", checked)
+    with revoked(OUTAGES), connection.execute_wrapper(watch):
+        assert _dispatch(m, SLOT, at("09:45"), 5 * MINUTE) == ["09:45"]
+    assert reads == []
+    assert "Could not update." in str(mail.outbox[0].body)
+
+
 def test_a_stop_ended_during_the_fault_follows_as_an_update(morning: Morning) -> None:
     m = morning
     stop = m.outage(at("08:00"))

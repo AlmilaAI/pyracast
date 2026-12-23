@@ -313,7 +313,9 @@ def delivery_matches_live(
         return delivery.method_issue_id is None and delivery.today_issue_id is None
     today, tomorrow = slot_days(delivery)
     days = _mailed_days(published_days(delivery, plant.pk, now), today, outages_read=outages_read)
-    update_statuses = safe_forecast_update_statuses(delivery, plant, days, now)
+    update_statuses = safe_forecast_update_statuses(
+        delivery, plant, days, now, outages_read=outages_read
+    )
     tomorrow_sel = days.get(tomorrow)
     today_sel = days.get(today)
     tomorrow_issue = tomorrow_sel.issue if tomorrow_sel is not None else None
@@ -473,7 +475,9 @@ def precompute_production(
     return replace(
         known,
         latest_usable={key: latest.isoformat() if latest else None},
-        assumed_state=limited_assumed_state(pinned.issue, pinned.version),
+        assumed_state=limited_assumed_state(pinned.issue, pinned.version)
+        if known.outages_read
+        else None,
     )
 
 
@@ -547,7 +551,9 @@ def compose(
     page_days = days_on_page(delivery, plant.pk, now) if plant is not None else {}
     settled_days = without_provisional(page_days)
     days = _mailed_days(settled_days, today, outages_read=outages_read)
-    update_statuses = safe_forecast_update_statuses(delivery, plant, days, now)
+    update_statuses = safe_forecast_update_statuses(
+        delivery, plant, days, now, outages_read=outages_read
+    )
     selection = days.get(tomorrow)
     issue = selection.issue if selection is not None else None
     issue_version = selection.version if selection is not None else None
