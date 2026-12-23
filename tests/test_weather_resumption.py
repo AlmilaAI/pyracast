@@ -19,6 +19,7 @@ from tests.support.weather_loads import (
     addressed_to,
     midnight,
     missing_keys,
+    missing_weather,
     new_load,
     request_key,
     seed_held,
@@ -82,6 +83,31 @@ def test_ten_points_that_stopped_together_start_again_a_minute_apart(
     starts = sorted(at for at in stopped.values_list("next_work_at", flat=True) if at)
     assert len(starts) == 10
     assert all(later - earlier >= MINUTE for earlier, later in pairwise(starts))
+
+    weather_feed(weather.plant("In vain", latitude=36.8), "stopped", failures=7)
+    in_vain = WeatherFeed.objects.get(failures=7)
+    WeatherFeed.objects.filter(pk=in_vain.pk).update(stopped_at=weather.clock.now - DAY)
+    weather.clock.advance(starts[0] - weather.clock.now + SECOND)
+    WeatherFeed.objects.filter(failures=6, next_work_at=starts[0]).update(failures=0)
+    weather.reconcile()
+    assert attention_points(weather.clock.now, "weather_history_stopped").count() == 10
+    in_vain.refresh_from_db()
+    assert in_vain.status == "stopped"
+
+
+def test_an_answer_without_data_ends_the_trial_of_a_stopped_point(
+    weather: WeatherScenario,
+) -> None:
+    load = weather_feed(_plant_missing_one_run(weather), "stopped", failures=6)
+    weather.answer = missing_weather
+    weather.clock.advance(4 * HOUR)
+    weather.reconcile()
+    for message in weather.publish_weather():
+        weather.deliver(message.args[0])
+    assert weather.requests
+    load.refresh_from_db()
+    assert (load.status, load.failures) == ("active", 0)
+    assert not attention_points(weather.clock.now, "weather_history_stopped").exists()
 
 
 def test_only_one_stopped_point_asks_a_service_that_is_still_down(

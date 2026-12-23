@@ -27,9 +27,11 @@ RESUME_SPACING = timedelta(minutes=1)
 
 
 def probing(now: datetime) -> Q:
-    """A resumed feed keeps its failures until a purchase succeeds, so the next one stops it."""
-    return Q(failures__gte=MAX_FAILURES, next_work_at__lte=now) & ~Q(
-        status=WeatherFeedStatus.STOPPED
+    """A resumed feed keeps its failures until the service answers, so the next one stops it."""
+    return (
+        Q(failures__gte=MAX_FAILURES)
+        & ~Q(status=WeatherFeedStatus.STOPPED)
+        & (Q(next_work_at__lte=now) | Q(next_attempt_at__gt=now))
     )
 
 
@@ -43,7 +45,8 @@ def passing_stop_exists() -> Exists:
     )
     return Exists(
         active_feeds().filter(
-            Q(status=WeatherFeedStatus.STOPPED, stop_reason__in=PASSING_STOPS) | Exists(earlier)
+            Q(status=WeatherFeedStatus.STOPPED, stop_reason__in=PASSING_STOPS)
+            | (~Q(status=WeatherFeedStatus.STOPPED) & Exists(earlier))
         )
     )
 
@@ -52,8 +55,10 @@ def is_probing(feed: WeatherFeed, now: datetime) -> bool:
     return bool(
         feed.failures >= MAX_FAILURES
         and feed.status != WeatherFeedStatus.STOPPED
-        and feed.next_work_at
-        and feed.next_work_at <= now
+        and (
+            (feed.next_work_at and feed.next_work_at <= now)
+            or (feed.next_attempt_at and feed.next_attempt_at > now)
+        )
     )
 
 
@@ -128,18 +133,19 @@ def _resume_extensions(answered_at: datetime | None, now: datetime) -> None:
     probe_open = (
         bool(stops)
         and spends.filter(
+            Q(extension_next_work_at__lte=now) | Q(extension_next_attempt_at__gt=now),
             extension_status=WeatherExtensionStatus.ACTIVE,
             extension_failures__gte=MAX_FAILURES,
-            extension_next_work_at__lte=now,
         ).exists()
     )
     for turn, stop in enumerate(_due(stops, answered_at, now, probe_open=probe_open)):
+        at = now + turn * RESUME_SPACING
         changed = stopped.filter(pk=stop.pk, extension_stopped_at=stop.stopped_at).update(
             extension_status=WeatherExtensionStatus.ACTIVE,
             extension_stop_reason="",
             extension_stopped_at=None,
-            extension_next_attempt_at=None,
-            extension_next_work_at=now + turn * RESUME_SPACING,
+            extension_next_attempt_at=at,
+            extension_next_work_at=at,
         )
         logger.info("weather_extension_resumed point=%s changed=%s", stop.pk, changed)
 

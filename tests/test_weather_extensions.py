@@ -2043,15 +2043,7 @@ def test_inventory_preserves_unserved_and_no_feed_records_without_inventing_pair
     assert WeatherFeed.objects.count() == 1
 
 
-@pytest.mark.parametrize("answer", [httpx.Response, None], ids=["down", "back"])
-def test_earlier_history_starts_again_after_hours(
-    weather: WeatherScenario, answer: Callable[[int], httpx.Response] | None
-) -> None:
-    plant = weather.plant()
-    _ready(plant)
-    _facts(weather, plant)
-    _verified(weather)
-    weather.reconcile()
+def _stop_extensions(weather: WeatherScenario) -> None:
     WeatherPointSpend.objects.update(
         extension_status="stopped",
         extension_stop_reason="provider_unavailable",
@@ -2061,7 +2053,50 @@ def test_earlier_history_starts_again_after_hours(
         extension_next_work_at=None,
         extension_next_attempt_at=None,
     )
-    weather.answer = (lambda _: answer(503)) if answer else weather_answer
+
+
+def test_earlier_histories_that_stopped_together_start_again_a_minute_apart(
+    weather: WeatherScenario,
+) -> None:
+    for n in range(3):
+        plant = weather.plant(f"Plant {n}", latitude=37 + n)
+        _ready(plant)
+        _facts(weather, plant)
+    _verified(weather)
+    weather.reconcile()
+    _stop_extensions(weather)
+    weather.clock.advance(60 * SECOND)
+    elsewhere = weather.plant("Elsewhere", latitude=36.5, approved=False)
+    seed_held(elsewhere, {EARLY}, fetched_at=weather.clock.now)
+    weather.clock.advance(60 * SECOND)
+    weather.reconcile()
+
+    spends = WeatherPointSpend.objects.filter(extension_failures=6, extension_status="active")
+    starts = sorted(at for at in spends.values_list("extension_next_work_at", flat=True) if at)
+    assert starts == [weather.clock.now + n * 60 * SECOND for n in range(3)]
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        (lambda _: httpx.Response(503), ("stopped", 7)),
+        (missing_weather, ("active", 0)),
+        (weather_answer, ("active", 0)),
+    ],
+    ids=["down", "without-data", "back"],
+)
+def test_earlier_history_starts_again_after_hours(
+    weather: WeatherScenario,
+    answer: Callable[[httpx.Request], httpx.Response],
+    expected: tuple[str, int],
+) -> None:
+    plant = weather.plant()
+    _ready(plant)
+    _facts(weather, plant)
+    _verified(weather)
+    weather.reconcile()
+    _stop_extensions(weather)
+    weather.answer = answer
     weather.clock.advance(4 * HOUR - SECOND)
     weather.reconcile()
     assert WeatherPointSpend.objects.get().extension_status == "stopped"
@@ -2070,5 +2105,4 @@ def test_earlier_history_starts_again_after_hours(
     for message in weather.publish_weather():
         weather.deliver(message.args[0])
     spend = WeatherPointSpend.objects.get()
-    expected = ("stopped", 7) if answer else ("active", 0)
     assert (spend.extension_status, spend.extension_failures) == expected
