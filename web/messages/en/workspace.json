@@ -468,6 +468,8 @@
         "recordedOutages": "Recorded outages",
         "cancelledOutages": "{count, plural, one {# cancelled} other {# cancelled}}",
         "planOutage": "Plan an outage",
+        "planStopsPlant": "The whole plant stops in these hours.",
+        "planPartialInstead": "If only some stations will be out, report the outage on the day it starts.",
         "editPlan": "Edit planned outage",
         "plannedReason": "Reason",
         "addPeriod": "Add another time",

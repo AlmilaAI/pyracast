@@ -14,7 +14,17 @@ test.use({ timezoneId: "America/New_York" });
 
 test.beforeEach(({ page }) => page.clock.setFixedTime(now));
 
-for (const [language, line, link, save, start, end, reason] of [
+for (const [
+    language,
+    line,
+    link,
+    save,
+    start,
+    end,
+    reason,
+    wholePlant,
+    partial,
+] of [
     [
         "en",
         "The price is zero tomorrow 09:00\u201312:00, 13:00\u201318:00; 41.20\u00a0MWh is expected. If the plant will stop, add a planned outage; otherwise the forecast stays the same.",
@@ -23,6 +33,8 @@ for (const [language, line, link, save, start, end, reason] of [
         "Start",
         "End",
         "Reason",
+        "The whole plant stops in these hours.",
+        "report the outage on the day it starts",
     ],
     [
         "tr",
@@ -32,6 +44,8 @@ for (const [language, line, link, save, start, end, reason] of [
         "Başlangıç",
         "Bitiş",
         "Neden",
+        "Santralin tamamı bu saatlerde durur.",
+        "kesintiyi başladığı gün bildirin",
     ],
 ] as const)
     test(`the forecast page leads to a plan with tomorrow's zero-price hours (${language})`, async ({
@@ -58,6 +72,8 @@ for (const [language, line, link, save, start, end, reason] of [
         await expect(page.getByLabel(reason, { exact: true })).toHaveValue(
             "price",
         );
+        await expect(page.getByText(wholePlant, { exact: true })).toBeVisible();
+        await expect(page.getByText(partial)).toHaveCount(0);
         await ends.last().fill("2026-11-11T17:00");
         await page.getByRole("button", { name: save, exact: true }).click();
 
