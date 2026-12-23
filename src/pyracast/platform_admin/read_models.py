@@ -179,18 +179,12 @@ LISTED_BECAUSE = {
     ),
     "blocked_provider_credentials": gettext_lazy("The provider rejected the current key."),
     "weather_key_refused": gettext_lazy("The weather data key was refused at the latest update."),
-    "official_schedule_capacity_refused": PRESENTATION["official_schedule_capacity_refused"].help,
     "market_response_changed": gettext_lazy(
         "The latest market answer did not match what the collection reads."
     ),
     "provider_cooldowns": gettext_lazy("Provider delay until"),
     "overdue_method_jobs": gettext_lazy("The morning update is waiting past its time."),
     "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
-    "overdue_forecast_updates": PRESENTATION["overdue_forecast_updates"].help,
-    "failed_forecast_updates": PRESENTATION["failed_forecast_updates"].help,
-    "plants_not_forecast_yet": PRESENTATION["plants_not_forecast_yet"].help,
-    "outage_reference_unresolved": PRESENTATION["outage_reference_unresolved"].help,
-    "delayed_shadow_updates": PRESENTATION["delayed_shadow_updates"].help,
 }
 
 
@@ -482,7 +476,7 @@ FAILED_MORNING_REASONS: Mapping[str, StrPromise] = {
 
 
 def failed_morning_reasons(window: Window) -> dict[int, tuple[str, ...]]:
-    regions = listed(check("failed_method_jobs"), window).values("pk")
+    regions = list(listed(check("failed_method_jobs"), window).values_list("pk", flat=True))
     jobs = (
         MethodSlotJob.objects.filter(
             morning_phase(),
@@ -495,13 +489,13 @@ def failed_morning_reasons(window: Window) -> dict[int, tuple[str, ...]]:
         .order_by("-slot_at")
         .values_list("plant__region_id", "slot_at", "last_error")
     )
-    reasons: dict[int, tuple[str, ...]] = {}
+    reasons: dict[int, tuple[str, ...]] = {region_id: () for region_id in regions}
     for region_id, slot_at, error in jobs:
         text = _("Morning update of %(slot)s: %(reason)s") % {
             "slot": _moment(slot_at),
             "reason": FAILED_MORNING_REASONS.get(error, error),
         }
-        reasons[region_id] = (*reasons.get(region_id, ()), text)
+        reasons[region_id] = (*reasons[region_id], text)
     return reasons
 
 
@@ -617,9 +611,10 @@ def listed_because(
         if region.workspace_last_collected_at is None:
             return (_("No provider forecast yet."),), None
         return (_("Last provider forecast"),), region.workspace_last_collected_at
-    if issue == "provider_cooldowns":
-        return (str(LISTED_BECAUSE[issue]),), region.workspace_request_blocked_until
-    return (str(LISTED_BECAUSE[issue]),), None
+    reason = str(LISTED_BECAUSE.get(issue, PRESENTATION[issue].help))
+    return (reason,), (
+        region.workspace_request_blocked_until if issue == "provider_cooldowns" else None
+    )
 
 
 def summarize_plant(

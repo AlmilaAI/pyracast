@@ -36,6 +36,7 @@ from pyracast.background.broker import QueueState, queue_states
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding
+from pyracast.epias import TIMEZONE
 from pyracast.forecasts.jobs import ready as collection_jobs
 from pyracast.forecasts.models import (
     CollectionEndpoint,
@@ -53,7 +54,7 @@ from pyracast.mail.errors import CREDENTIAL_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
 from pyracast.metering.market_prices import missing_price_condition
-from pyracast.metering.market_priority import watched_price_feeds
+from pyracast.metering.market_priority import due_requirements, watched_price_feeds
 from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -356,6 +357,36 @@ def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int
     )
 
 
+def _waiting_answers() -> Q:
+    return Q(
+        Q(requirement__isnull=True) | Q(requirement__status__in=ANSWERED),
+        background=False,
+        status__in=metering_jobs.WAITING,
+    )
+
+
+def _overdue_metering(window: Window) -> Q:
+    # Only yesterday's answers are stored beside the night's reads; older days wait for their end.
+    yesterday = window.now.astimezone(TIMEZONE).date() - timedelta(days=1)
+    return (
+        _waiting_answers()
+        & Q(available_at__lt=window.cutoff)
+        & (
+            Q(target_date__gte=yesterday)
+            | _no_market_request_since(window.cutoff)
+            | ~_night_reads_go_on(window)
+        )
+    )
+
+
+def _night_reads_go_on(window: Window) -> Q:
+    due = due_requirements(window.now).filter(background=False)
+    just_answered = EpiasCollectionJob.objects.filter(
+        _waiting_answers(), available_at__gte=window.cutoff
+    )
+    return Q(Exists(due)) | Q(Exists(just_answered))
+
+
 def _meter_identity_contradictions(_window: Window) -> Q:
     return Q(
         Exists(unresolved_contradictions().filter(connection__plant__region_id=OuterRef("pk")))
@@ -599,16 +630,7 @@ CHECKS: tuple[Check, ...] = (
         "mail",
         lambda window: Q(status=OutboundMailStatus.UNCERTAIN, finished_at__gte=window.recent),
     ),
-    Check(
-        "overdue_metering",
-        "metering",
-        lambda window: Q(
-            Q(requirement__isnull=True) | Q(requirement__status__in=ANSWERED),
-            background=False,
-            status__in=metering_jobs.WAITING,
-            available_at__lt=window.cutoff,
-        ),
-    ),
+    Check("overdue_metering", "metering", _overdue_metering),
     Check(
         "interrupted_metering",
         "metering",

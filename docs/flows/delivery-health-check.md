@@ -11,25 +11,23 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   the verdict.
 - `official_schedule_incidents` alarms on unresolved catalogue and active unit failures.
   Only a validated receipt for the same scope resolves one. Stopping moves unresolved incidents
-  to `stopped_official_schedule_incidents` without alarm. Reopening restores the alarm immediately.
-  Missing data and unproven consistency raise neither. `official_schedule_capacity_refused` counts
+  to `stopped_official_schedule_incidents` without alarm; reopening restores it. `official_schedule_capacity_refused` counts
   affected plants under their current configuration and capacity until a successful projection
   for that day or a later one.
 - Each check in `pyracast.orchestration.delivery_health.CHECKS` shares one condition for count and
   console list, reads the time only from its window and alarms only when operators must act
   (an empty or over-limit customer recipient list never pages).
 - Production file imports count exhausted attempts of the last 24 hours, expired leases and unstarted waits
-  past the quiet-and-lease window plus lag, with internal workspaces counted apart.
+  past the quiet-and-lease window plus lag.
 - Weather checks stay active even with no plants. Each stopped point, open paid incident and paused or
   mismatched credential adds one to `weather_history_stopped`. Repeated empty replies raise
   `weather_history_no_data`. Advisory `weather_history_load_limit` counts points blocked by entry or
-  repair limits. All three link to affected items in Settings.
+  repair limits.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
   console's first item ([backups](host-supervision-and-alerting.md#backups)). It follows the 20-minute rule
   below: the restore that set it has already told its operator. A delivery recorded as skipped after a
   restore raises no alarm; one whose send a restore interrupted counts in `failed_notifications`.
-- `weather_grid_cell_changed` counts open occurrences once each, regardless of age, plants or active
-  feeds. It never pages.
+- `weather_grid_cell_changed` counts open occurrences once each and never pages.
 - The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
 - Overdue checks compare due times with lag; designed waits move their due time without exemption. Morning
   updates share overdue, interrupted and failed checks, listed by plant; morning method alarms exclude shadow
@@ -46,10 +44,9 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   `failed_forecast_updates` alarms from the spent attempts, so a new try never clears it: only success, a
   changed target, a refusal, the day's end or the plant's removal does. `overdue_forecast_updates` leaves
   these rows out.
-- `plants_not_forecast_yet` count and console explanations share `src/pyracast/method_forecasts/readiness.py`
-  reasons, including plants awaiting production data.
+- `plants_not_forecast_yet` takes its reasons from `src/pyracast/method_forecasts/readiness.py`.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
-  Only a recorded resolution clears it—disconnect, removal, retries and later directory reads leave it open.
+  Only a recorded resolution clears it.
 - Unresolved plant codes require a local check problem on that plant; another plant's connection never raises
   one, and confirmed matches awaiting automatic connection need no action.
 - `outage_reference_unresolved` (`alarm=False`, internal apart) lists approved plants whose
@@ -68,5 +65,7 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   informational count until reopening. Valid publication gaps alone never trigger an alarm.
 - Delayed and interrupted checks count public work once per requirement. A night's read is overdue only when
   the market account started no request within the lag or the queue no longer fits before the night ends.
+  Answers of days before yesterday wait for these reads: `overdue_metering` counts them when the account
+  stands still, or the reads are done and nobody takes them.
 - `missing_market_prices` alarms from 15:00 when reads fail or stop; when only tomorrow is missing, from the
   first read after 15:45, the latest publication.
