@@ -3639,7 +3639,7 @@ def test_import_classify_and_manual_projection_agree_on_coverage_violations(
     )
     from pyracast.plants.production_import_analysis import Reading
     from pyracast.plants.production_import_reader import Record
-    from pyracast.plants.production_import_writes import Chunk, _classify_projection
+    from pyracast.plants.production_import_writes import _classify_projection, chunks
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant = make_plant(monkeypatch, label="proj-parity")
@@ -3701,7 +3701,7 @@ def test_import_classify_and_manual_projection_agree_on_coverage_violations(
             reading(h09_30, "1.500000"),
         ],
     ):
-        chunk = Chunk(rows, 1)
+        (chunk,) = chunks(rows)
         selected = select_production_measurements(plant, cfg, h08, h10, NOW)
         c_touched, c_run0, c_active, c_manual = _classify_projection(
             cfg, selected, chunk, blocked=set(), now=NOW

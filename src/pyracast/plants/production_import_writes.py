@@ -44,6 +44,7 @@ from pyracast.plants.production_import_analysis import Reading, Refusal
 class Chunk:
     rows: list[Reading]
     days: int
+    written_steps: dict[timedelta, Decimal]
 
     @property
     def start(self) -> datetime:
@@ -58,18 +59,27 @@ class Chunk:
         return self.rows[-1].day.isoformat()
 
 
+def _written_steps(rows: list[Reading]) -> dict[timedelta, Decimal]:
+    """The finest digit of the whole file for each length: a spreadsheet writes 8.00 as 8."""
+    steps: dict[timedelta, Decimal] = {}
+    for row in rows:
+        steps[row.length] = min(row.last_digit_mwh, steps.get(row.length, row.last_digit_mwh))
+    return steps
+
+
 def chunks(rows: list[Reading]) -> Iterator[Chunk]:
+    steps = _written_steps(rows)
     pending: list[Reading] = []
     count = 0
     for day, group in groupby(rows, key=lambda r: r.day):
         if pending and day - pending[0].day >= timedelta(days=7):
-            yield Chunk(pending, count)
+            yield Chunk(pending, count, steps)
             pending = []
             count = 0
         pending.extend(group)
         count += 1
     if pending:
-        yield Chunk(pending, count)
+        yield Chunk(pending, count, steps)
 
 
 @dataclass(slots=True)
@@ -100,18 +110,15 @@ def _keeps_mark(row: Reading, saved: Measurement, heads: dict[int, ProductionObs
 
 
 def _unchanged(
-    rows: list[Reading],
+    chunk: Chunk,
     overlaps: list[list[Measurement]],
     heads: dict[int, ProductionObservation],
 ) -> set[int]:
-    # A spreadsheet writes 8.00 as 8, so the finest digit among its neighbours tells the step.
-    steps: dict[timedelta, Decimal] = {}
-    for row in rows:
-        steps[row.length] = min(row.last_digit_mwh, steps.get(row.length, row.last_digit_mwh))
     return {
         i
-        for i, (row, group) in enumerate(zip(rows, overlaps, strict=True))
-        if _equal(row, group, steps[row.length]) and all(_keeps_mark(row, m, heads) for m in group)
+        for i, (row, group) in enumerate(zip(chunk.rows, overlaps, strict=True))
+        if _equal(row, group, chunk.written_steps[row.length])
+        and all(_keeps_mark(row, m, heads) for m in group)
     }
 
 
@@ -176,7 +183,7 @@ def _classify_projection(
     code_run = configuration.code_run
     changed: set[int] = set()
     sets: list[Reading] = []
-    unchanged = _unchanged(chunk.rows, overlaps, heads)
+    unchanged = _unchanged(chunk, overlaps, heads)
     for i, row in enumerate(chunk.rows):
         if i in blocked or i in unchanged:
             continue
@@ -239,8 +246,16 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
     blocked: set[int] = set()
     digest = sha256()
     # A worker deployed after confirmation may interpret the same bytes differently.
+    digest.update(repr(sorted(chunk.written_steps.items())).encode())
     for row in chunk.rows:
-        planned = (row.starts_at, row.ends_at, row.energy_mwh, row.quality, row.source)
+        planned = (
+            row.starts_at,
+            row.ends_at,
+            row.energy_mwh,
+            row.quality,
+            row.source,
+            row.status_stated,
+        )
         digest.update(repr(planned).encode())
     for m, indices in affected:
         digest.update(repr((m.pk, m.starts_at, m.ends_at, m.energy_mwh, m.quality)).encode())
@@ -311,7 +326,7 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
         _propagate_blocked(blocked, affected)
     changes.fingerprint = digest.hexdigest()
     changed = set()
-    unchanged = _unchanged(chunk.rows, overlaps, heads)
+    unchanged = _unchanged(chunk, overlaps, heads)
     for i, row in enumerate(chunk.rows):
         if i in blocked:
             changes.refused.append(row.refusal("partial_interval_overlap"))

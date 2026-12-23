@@ -244,6 +244,18 @@ def test_a_whole_number_among_finer_ones_is_not_a_rounded_one(
     assert shown(screen)[NOON] == 36.6
 
 
+def test_the_whole_file_tells_how_finely_its_last_days_are_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screen = Screen(monkeypatch)
+    step = timedelta(minutes=15)
+    save(screen, energy_file([(NOON + i * step, 0.075) for i in range(4)], step=step))
+    earlier = [(NOON - timedelta(days=age), 8.31) for age in (14, 7)]
+    review = save(screen, energy_file([*earlier, (NOON, 0)]))
+    assert (review["unchanged"], review["writable"]) == (0, 3)
+    assert shown(screen)[NOON] == 0
+
+
 @pytest.mark.parametrize(("reading_seconds", "runs"), [(1, 1), (61, 1), (149, 1), (200, 10)])
 def test_a_slow_read_leaves_time_to_write(
     monkeypatch: pytest.MonkeyPatch, reading_seconds: int, runs: int
