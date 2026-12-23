@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from types import MappingProxyType, SimpleNamespace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from django.conf import LazySettings
@@ -378,3 +378,24 @@ def fixed_history(first: date, days: int) -> None:
         for offset in range(days)
         for member in Member
     )
+
+
+def replay_json(
+    username: str, plant_id: int, first_day: str, last_day: str, *extra: str
+) -> dict[str, Any]:
+    out = StringIO()
+    call_command(
+        "replay_forecast_method",
+        "--username",
+        username,
+        "--plant-id",
+        str(plant_id),
+        "--from",
+        first_day,
+        "--to",
+        last_day,
+        *extra,
+        "--json",
+        stdout=out,
+    )
+    return cast(dict[str, Any], json.loads(out.getvalue()))

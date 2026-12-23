@@ -50,9 +50,6 @@ def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "pyracast.orchestration.dispatcher.dispatch_outage_detection", MagicMock(return_value=0)
     )
-    monkeypatch.setattr(
-        "pyracast.orchestration.dispatcher.dispatch_outage_shadow", MagicMock(return_value=0)
-    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -168,13 +165,11 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_forward_forecast_updates", send_forward_updates)
     monkeypatch.setattr(command, "dispatch_background", send_background)
     monkeypatch.setattr(command, "reconcile", reconcile)
-    outage_actor, shadow_actor = MagicMock(), MagicMock()
-    publish_outages, publish_shadow = MagicMock(return_value=0), MagicMock(return_value=0)
+    outage_actor, publish_outages = MagicMock(), MagicMock(return_value=0)
     check_stops = MagicMock()
     monkeypatch.setattr(command, "check_open_stops", check_stops)
     monkeypatch.setattr(command, "dispatch_stop_judgements", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_outage_detection", publish_outages)
-    monkeypatch.setattr(command, "dispatch_outage_shadow", publish_shadow)
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
@@ -193,7 +188,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         update_forecast_background=lambda _: background_update_actor,
         judge_stops=lambda _: MagicMock(),
         detect_outages=lambda _: outage_actor,
-        evaluate_outage_shadow=lambda _: shadow_actor,
     )
     call_command("dispatch")
     purge.assert_called_once_with(moment)
@@ -229,7 +223,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     check_stops.assert_called_once_with(moment)
     publish_outages.assert_called_once_with(outage_actor, now=moment)
-    publish_shadow.assert_called_once_with(shadow_actor, now=moment)
 
     broker.close.assert_called_once()
     with pytest.raises(CommandError, match="positive"):
@@ -254,7 +247,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert reconcile.call_args.kwargs == {"admission": second_admission}
     assert send_background.call_count == 2
     assert publish_outages.call_count == 2
-    assert publish_shadow.call_count == 2
     assert broker.close.call_count == 2
 
 
@@ -270,7 +262,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     revalidation_registration = MagicMock()
     method_registration = MagicMock()
     retrospective_registration, weather_registration = MagicMock(), MagicMock()
-    outages_registration, shadow_registration = MagicMock(), MagicMock()
+    outages_registration = MagicMock()
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
@@ -285,7 +277,6 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         deliver_weather_feed=weather_registration,
         judge_stops=MagicMock(),
         detect_outages=outages_registration,
-        evaluate_outage_shadow=shadow_registration,
     )
     create_worker = MagicMock(return_value=worker)
     monkeypatch.setattr(command, "Worker", create_worker)
@@ -305,7 +296,6 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     retrospective_registration.assert_called_once_with(broker)
     weather_registration.assert_called_once_with(broker)
     outages_registration.assert_called_once_with(broker)
-    shadow_registration.assert_called_once_with(broker)
     worker.start.assert_called_once()
     worker.stop.assert_called_once()
     broker.close.assert_called_once()

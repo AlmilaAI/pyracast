@@ -749,7 +749,7 @@ def _day_is_quarter(
     return (
         figure is not None
         and figure.resolution_minutes == 15
-        and common_interval_minutes(15, production.slots) == 15
+        and common_interval_minutes(production.slots) == 15
         and bool(day.hours)
         and all(hour.end - hour.start == timedelta(minutes=15) for hour in day.hours)
     )

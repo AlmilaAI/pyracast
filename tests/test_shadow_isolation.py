@@ -2,7 +2,6 @@ import json
 from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from io import BytesIO, StringIO
-from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -38,7 +37,6 @@ from pyracast.method_forecasts.models import (
     UnitStatus,
 )
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
-from pyracast.method_forecasts.outage_shadow import evaluate_outage_shadow
 from pyracast.method_forecasts.readiness import ever_issued_live_paid
 from pyracast.method_forecasts.replay_reads import arm_a_versions
 from pyracast.method_forecasts.retrospective import (
@@ -410,7 +408,7 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
     )
     assert first_morning_at(read.plant) == next_morning
 
-    # ever_issued_live_paid, day_ahead_accuracy, replay_reads, outage_shadow ignore SHADOW.
+    # ever_issued_live_paid, day_ahead_accuracy, replay_reads ignore SHADOW.
     assert (
         not Plant.objects.filter(pk=read.plant.pk)
         .filter(Exists(ever_issued_live_paid(NOW)))
@@ -419,8 +417,6 @@ def test_internal_pipelines_retrospective_and_key_refusal_ignore_shadow_rows(
     as_issued = as_issued_report(read.plant, day_past, day_past, NOW)
     assert as_issued.missed_days == (day_past,)
     assert arm_a_versions(read.plant, day_past, day_past, NOW) == {"open-blend-v4"}
-    outage_eval: dict[str, Any] = evaluate_outage_shadow(read.plant, day_past, day_past, NOW)
-    assert outage_eval["days"][0]["status"] == "no_day_ahead_issue"
 
     # retrospective_runtime._finish_replacement locks only customer-visible issues when a SHADOW
     # row shares the exact same (plant, slot_at, target_date) with a smaller primary key.

@@ -1,13 +1,9 @@
-import json
 from decimal import Decimal
-from io import StringIO
 from types import MappingProxyType
-from typing import Any, cast
 
 import pytest
 from django.core import mail
 from django.core.mail import EmailMultiAlternatives
-from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db.models import OuterRef
 from django.test import Client
@@ -15,12 +11,8 @@ from django.test import Client
 from pyracast.forecast_method import method
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
 from pyracast.forecasts.models import CollectionJob
-from pyracast.incidents.candidates import sync_signals
-from pyracast.incidents.detection_state import OutageReferenceDecision, OutageReferenceSource
-from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.models import UnitOutcome
-from pyracast.method_forecasts.outage_shadow import evaluate_outage_shadow
 from pyracast.method_forecasts.retrospective import (
     computable_period,
     issue_keys,
@@ -50,9 +42,8 @@ from pyracast.plants.models import (
     ProductionPlanSource,
     ThermalClass,
 )
-from pyracast.plants.outage_signals import OutageSignal
 from pyracast.regions.models import Region
-from tests.support.forecast_replay import hourly_method
+from tests.support.forecast_replay import hourly_method, replay_json
 from tests.support.method_issues import (
     HISTORY_FROM,
     TRACKING_ARRAYS,
@@ -75,7 +66,6 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.notifications import attached_sheet
-from tests.support.outage_scan import decision_evidence
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -119,27 +109,6 @@ def _declared_fixed_arrays() -> tuple[CapacityArray, ...]:
             thermal_class=ThermalClass.SEMI_INTEGRATED,
         ),
     )
-
-
-def _run_replay_json(
-    username: str, plant_id: int, first_day: str, last_day: str, *extra: str
-) -> dict[str, Any]:
-    out = StringIO()
-    call_command(
-        "replay_forecast_method",
-        "--username",
-        username,
-        "--plant-id",
-        str(plant_id),
-        "--from",
-        first_day,
-        "--to",
-        last_day,
-        *extra,
-        "--json",
-        stdout=out,
-    )
-    return cast(dict[str, Any], json.loads(out.getvalue()))
 
 
 def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morning) -> None:
@@ -275,55 +244,12 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     assert (TOMORROW, MethodIssueOrigin.LIVE) in keys
     assert (past_day, MethodIssueOrigin.RETROSPECTIVE) in keys
 
-    # Outage shadow pairs and replays open-blend-v4 issue.
-    configuration = morning.plant.current_configuration
-    assert configuration is not None
-    morning.now = REFERENCE - 2 * DAY
-    OutageReferenceDecision.objects.create(
-        configuration=configuration,
-        source=OutageReferenceSource.SOLCAST,
-        evidence=decision_evidence(configuration),
-    )
-    signal_day_start, _ = local_day_bounds(TODAY - 2 * DAY, configuration.timezone)
-    starts = (signal_day_start + 9 * HOUR, signal_day_start + 10 * HOUR)
-    sync_signals(
-        morning.plant.pk,
-        signals=(
-            OutageSignal(
-                kind="persistent_derating",
-                starts_at=starts[0],
-                ends_at=None,
-                observed_through=starts[-1] + HOUR,
-                severity=0.6,
-                actual_mwh=4.0,
-                expected_mwh=10.0,
-                status="ongoing",
-                evidence={
-                    "configuration_id": configuration.pk,
-                    "measurement_basis": configuration.measurement_basis,
-                    "meter_identity_revision_id": None,
-                    "reference_source": OutageReferenceSource.SOLCAST,
-                    "meter_sources": [],
-                    "comparison_intervals": [
-                        [begin.isoformat(), (begin + HOUR).isoformat()] for begin in starts
-                    ],
-                },
-                algorithm_version="trial-detector",
-            ),
-        ),
-        evaluated_at=REFERENCE - HOUR,
-        evidence_start=starts[0],
-        evidence_end=REFERENCE - HOUR,
-    )
     replay_at = REFERENCE + 4 * DAY
     morning.now = replay_at
     morning.meter_day(TOMORROW, 20.0)
-    shadow = evaluate_outage_shadow(morning.plant, TOMORROW, TOMORROW, replay_at)
-    summary = cast(dict[str, Any], shadow["summary"])
-    assert summary["status"] == "paired"
 
     # replay_forecast_method on v4 plant: --records-known-at works; --candidate v4 alone refused.
-    v4_replay = _run_replay_json(
+    v4_replay = replay_json(
         morning.system.admin.username,
         morning.plant.pk,
         TOMORROW.isoformat(),
@@ -336,7 +262,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     assert v4_replay["arms"]["b"]["version"] == "open-blend-v4"
 
     with pytest.raises(CommandError) as refused:
-        _run_replay_json(
+        replay_json(
             morning.system.admin.username,
             morning.plant.pk,
             TOMORROW.isoformat(),
@@ -425,7 +351,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         == "open-blend-v2"
     )
     morning.now = replay_at
-    v2_vs_v3 = _run_replay_json(
+    v2_vs_v3 = replay_json(
         v2_system.admin.username,
         v2_plant.pk,
         TOMORROW.isoformat(),
@@ -439,7 +365,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     assert mixed_facts.pk is not None
 
     # Replay over the mixed-version plant reports combined arm A versions.
-    mixed_replay = _run_replay_json(
+    mixed_replay = replay_json(
         mixed_system.admin.username,
         mixed_plant.pk,
         yesterday.isoformat(),
@@ -461,7 +387,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     assert earliest_cap is not None
     before_cap = earliest_cap.recorded_at - DAY
     morning.now = before_cap
-    no_cap_replay = _run_replay_json(
+    no_cap_replay = replay_json(
         v2_system.admin.username,
         v2_plant.pk,
         (before_cap - 2 * DAY).date().isoformat(),
@@ -632,50 +558,9 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     assert retro_issue.version == "open-blend-v4"
     assert retro_issue.status == MethodIssueStatus.ISSUED
 
-    configuration = morning.plant.current_configuration
-    assert configuration is not None
-    morning.now = REFERENCE - 2 * DAY
-    OutageReferenceDecision.objects.create(
-        configuration=configuration,
-        source=OutageReferenceSource.SOLCAST,
-        evidence=decision_evidence(configuration),
-    )
-    signal_day_start, _ = local_day_bounds(TODAY - 2 * DAY, configuration.timezone)
-    starts = (signal_day_start + 9 * HOUR, signal_day_start + 10 * HOUR)
-    sync_signals(
-        morning.plant.pk,
-        signals=(
-            OutageSignal(
-                kind="persistent_derating",
-                starts_at=starts[0],
-                ends_at=None,
-                observed_through=starts[-1] + HOUR,
-                severity=0.6,
-                actual_mwh=4.0,
-                expected_mwh=10.0,
-                status="ongoing",
-                evidence={
-                    "configuration_id": configuration.pk,
-                    "measurement_basis": configuration.measurement_basis,
-                    "meter_identity_revision_id": None,
-                    "reference_source": OutageReferenceSource.SOLCAST,
-                    "meter_sources": [],
-                    "comparison_intervals": [
-                        [begin.isoformat(), (begin + HOUR).isoformat()] for begin in starts
-                    ],
-                },
-                algorithm_version="trial-detector",
-            ),
-        ),
-        evaluated_at=REFERENCE - HOUR,
-        evidence_start=starts[0],
-        evidence_end=REFERENCE - HOUR,
-    )
     replay_at = REFERENCE + 4 * DAY
     morning.now = replay_at
     morning.meter_day(TOMORROW, 5.0)
-    shadow = evaluate_outage_shadow(morning.plant, TOMORROW, TOMORROW, replay_at)
-    assert cast(dict[str, Any], shadow["summary"])["status"] == "paired"
 
     # Mixed v2 / v3 / v4 recorded span: readers and replay serve and report all three versions.
     with morning.monkeypatch.context() as setup:
@@ -743,7 +628,7 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
         day_v4.isoformat(): 420.0,
     }
     morning.now = replay_at
-    records_replay = _run_replay_json(
+    records_replay = replay_json(
         mixed_system.admin.username,
         mixed_plant.pk,
         day_v2.isoformat(),
@@ -766,7 +651,7 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
             == expected_day_mwh
         )
 
-    candidate_replay = _run_replay_json(
+    candidate_replay = replay_json(
         mixed_system.admin.username,
         mixed_plant.pk,
         day_v2.isoformat(),

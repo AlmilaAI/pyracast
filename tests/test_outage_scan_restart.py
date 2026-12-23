@@ -25,7 +25,6 @@ from pyracast.errors import ForbiddenError
 from pyracast.incidents.candidates import (
     ConfirmCandidate,
     RejectCandidate,
-    pending_intervals_as_of,
     review_candidate,
 )
 from pyracast.incidents.detection_state import (
@@ -78,6 +77,7 @@ from tests.support.outage_scan import (
     new_scan,
     outcome,
     readings,
+    recorded_support,
     reference_series,
     restart,
     scan_again,
@@ -385,9 +385,7 @@ def test_a_restart_keeps_a_decision_and_lists_the_stop_it_no_longer_tracks(
     assert (stop.tracked_from, stop.tracked_through) == (stop.starts_at, stop.observed_through)
     assert stop.tracked_support == reviewed_evidence[-1]["support"]
     assert pending_starts(site) == [at(day + DAY, 10)]
-    assert pending_intervals_as_of(
-        site.plant.pk, known_by=detected, first=at(day, 0), last=at(day + DAY, 0)
-    ) == ((at(day, 11), at(day, 13)),)
+    assert recorded_support(stop) == ((at(day, 11), at(day, 13)),)
     assert restarted == fresh_scan(site, day, day + DAY)
 
 
@@ -449,17 +447,12 @@ def test_a_retired_candidate_is_gone_for_people_and_kept_for_history(
     retired.refresh_from_db()
     assert model_to_dict(retired) == kept
 
-    def known_by(moment: datetime) -> tuple[tuple[datetime, datetime], ...]:
-        return pending_intervals_as_of(
-            site.plant.pk, known_by=moment, first=at(day, 0), last=at(day + DAY, 0)
-        )
-
-    stop = ((at(day, 9), at(day, 11)),)
-    assert known_by(detected) == stop
-    assert known_by(restarted) == ()
+    assert retired.retired_at == restarted
     clock(monkeypatch, replayed)
     scan_through(OutageDetectionScan.objects.get(plant=site.plant), day)
-    assert known_by(replayed) == stop
+    current = OutageCandidate.objects.get(plant=site.plant, retired_at__isnull=True)
+    stop = ((at(day, 9), at(day, 11)),)
+    assert recorded_support(retired) == recorded_support(current) == stop
 
 
 def test_a_decision_committed_before_a_restart_keeps_it(

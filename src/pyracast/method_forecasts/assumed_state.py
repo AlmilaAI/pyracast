@@ -13,8 +13,8 @@ from pyracast.incidents.capacity_timeline import (
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import OutageEffect
 from pyracast.method_forecasts.assemble import facts_digest
-from pyracast.method_forecasts.inputs import pinned_ids, pins_reads
-from pyracast.plants.capacity import local_day
+from pyracast.method_forecasts.inputs import pinned_ids, pins_reads, recorded_capacity_until
+from pyracast.plants.capacity import begun_by, local_day
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_source
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
@@ -99,7 +99,7 @@ def assumed_state_for_issue(
         ):
             raise ValueError("Inconsistent forecast site.")
         ZoneInfo(zone)
-        rows = capacity_rows_for_source(issue, version)
+        rows = begun_by(capacity_rows_for_source(issue, version), recorded_capacity_until(stored))
         if (
             not rows
             or (start := max(issue.facts.history_from, rows[0].first_day)) > issue.target_date
