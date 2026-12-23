@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -154,14 +154,17 @@ class AsIssuedReport:
     hours_left_out: LeftOutCounts
 
 
-def count_left_out(evidence: Sequence[MeteredHours]) -> LeftOutCounts:
-    """The hours each variant leaves out by their reason; one that leaves none out is absent."""
+def count_left_out(evidence: Sequence[tuple[MeteredHours, Container[datetime]]]) -> LeftOutCounts:
+    """The hours with a reading and a forecast that each variant leaves out, by their reason; a
+    variant that leaves none out is absent."""
     counts = {
         variant.key: Counter(
             reason
-            for item in evidence
+            for item, forecast_hours in evidence
             for hour in item.scored_hours
-            if (reason := item.left_out_as(hour, variant)) is not None
+            if hour in forecast_hours
+            and hour in item.meter(variant)
+            and (reason := item.left_out_as(hour, variant)) is not None
         )
         for variant in VARIANTS
     }
@@ -304,7 +307,7 @@ def span_report(
         missed_count=len(missed),
         days=days,
         summary=summarise(days),
-        hours_left_out=count_left_out(evidence),
+        hours_left_out=count_left_out([(day, day.forecast) for day in evidence]),
     )
 
 

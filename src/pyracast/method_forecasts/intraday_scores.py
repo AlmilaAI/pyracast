@@ -34,6 +34,14 @@ class ShadowPairEvidence(MeteredHours):
     morning_forecast: Mapping[datetime, float]
     shadow_forecast: Mapping[datetime, float]
 
+    def lead_cutoff(self, lead_minutes: int) -> datetime:
+        return self.shadow_issued_at + timedelta(minutes=lead_minutes)
+
+    def paired_hours(self, lead_minutes: int) -> frozenset[datetime]:
+        cutoff = self.lead_cutoff(lead_minutes)
+        both = self.morning_forecast.keys() & self.shadow_forecast.keys()
+        return frozenset(hour for hour in both if hour > cutoff)
+
 
 @dataclass(frozen=True, slots=True)
 class IntradayBucket:
@@ -149,7 +157,6 @@ def _score_variant(
     lead_minutes: int,
     tolerance_share: Decimal | None,
 ) -> IntradayVariantScore:
-    lead_delta = timedelta(minutes=lead_minutes)
     by_lead_hour: defaultdict[tuple[str, str, str, int, int], _Accumulator] = defaultdict(
         _Accumulator
     )
@@ -160,7 +167,7 @@ def _score_variant(
     without_meter = 0
     missing_forecast = 0
     for item in evidence:
-        cutoff = item.shadow_issued_at + lead_delta
+        cutoff = item.lead_cutoff(lead_minutes)
         meter_map = item.meter(variant)
         month = item.target_date.strftime("%Y-%m")
         update_time_utc = item.slot_at.astimezone(UTC).strftime("%H:%M")
@@ -272,7 +279,9 @@ def score_intraday_pairs(
             variant.key: _score_variant(evidence, variant, lead_minutes, tolerance_share)
             for variant in VARIANTS
         },
-        hours_left_out=count_left_out(evidence),
+        hours_left_out=count_left_out(
+            [(item, item.paired_hours(lead_minutes)) for item in evidence]
+        ),
     )
 
 

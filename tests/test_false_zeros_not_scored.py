@@ -288,15 +288,17 @@ def test_an_answer_costs_the_forecast_screen_no_capacity_query(
     ]
 
 
-def _metered(read: SeriesReads) -> None:
-    """Both meters send zeros at 10-13 and a limited 20 MWh at 13, which only an entry marks."""
+def _metered(
+    read: SeriesReads, kinds: Collection[str] = ("realtime_generation", "settlement_injection")
+) -> None:
+    """The meters send zeros at 10-13 and a limited 20 MWh at 13, which only an entry marks."""
     source = meter_source(read.plant, read.system.member)
     read.plant.refresh_from_db()
     configuration = read.plant.current_configuration
     assert configuration is not None
     values: list[str | None] = ["70"] * 24
     values[10:14] = ["0", "0", "0", "20"]
-    for kind in ("realtime_generation", "settlement_injection"):
+    for kind in kinds:
         acquisition((configuration, source), kind, day=local_day(-1), values=values)
     ProductionObservation.objects.create(
         plant=read.plant,
@@ -353,6 +355,21 @@ def test_day_ahead_accuracy_names_the_hours_it_leaves_out(series_reads: SeriesRe
     assert text.count("Hours left out: 1 outage, 1 curtailed, 2 false zero") == 2
 
 
+def test_an_hour_that_no_figure_could_count_is_not_named_as_left_out(
+    series_reads: SeriesReads,
+) -> None:
+    read, day = series_reads, local_day(-1)
+    _metered(read, ["realtime_generation"])
+    _said_running(read, _at(read, -1, 10), _at(read, -1, 13))
+    assert "left out" not in _report(read, "day_ahead_accuracy", day)
+
+    _issued(read, -1, time(9, 50))
+    report = json.loads(_report(read, "day_ahead_accuracy", day, "--json"))
+    assert report["hours_left_out"] == {
+        "provisional_without_outages": {"curtailed": 1, "false_zero": 3}
+    }
+
+
 def test_intraday_accuracy_names_the_hours_it_leaves_out(series_reads: SeriesReads) -> None:
     read, day = series_reads, local_day(-1)
     _metered(read)
@@ -376,6 +393,11 @@ def test_intraday_accuracy_names_the_hours_it_leaves_out(series_reads: SeriesRea
     }
     text = _report(read, "intraday_accuracy", day)
     assert text.count("Hours left out: 1 curtailed, 3 false zero") == 2
+
+    half_past_noon = (_at(read, -1, 12) + HOUR / 2 - update) // timedelta(minutes=1)
+    lead = ("--lead-minutes", str(half_past_noon))
+    late = json.loads(_report(read, "intraday_accuracy", day, "--json", *lead))
+    assert late["hours_left_out"]["settlement_without_outages"] == {"curtailed": 1}
 
 
 @pytest.mark.parametrize("command", ["day_ahead_accuracy", "intraday_accuracy"])
