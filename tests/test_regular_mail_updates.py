@@ -2369,6 +2369,14 @@ def test_forecast_update_state_classification_and_database_errors(
     assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is True
     assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "failed"}
 
+    # An update that has spent its attempts is tried again each hour, but holds no mail back.
+    state.attempts = forecast_update_scope.FORECAST_UPDATE_MAX_ATTEMPTS
+    state.save(update_fields=("attempts",))
+    assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is False
+    assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "failed"}
+    state.attempts = 1
+    state.save(update_fields=("attempts",))
+
     state.available_at = delivery.preparation_deadline
     state.save(update_fields=("available_at",))
     assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is False

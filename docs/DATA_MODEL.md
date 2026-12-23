@@ -2164,6 +2164,7 @@ erDiagram
         varchar_16 series
         timestamp_with_time_zone available_at
         timestamp_with_time_zone created_at
+        timestamp_with_time_zone answered_at "nullable"
     }
     metering_metercollection {
         bigint id PK

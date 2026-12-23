@@ -8,7 +8,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.db import OperationalError, connection, transaction
-from django.db.models import Case, Exists, F, Max, OuterRef, Q, Value, When, Window
+from django.db.models import Case, Exists, F, Max, OuterRef, Q, QuerySet, Value, When, Window
 from django.db.models.functions import RowNumber, TruncDate
 from psycopg import sql
 
@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 FORWARD_OVERDUE_AFTER = timedelta(minutes=30)
 BACKGROUND_OVERDUE_AFTER = timedelta(hours=24)
 DIRTY_OVERDUE_AFTER = timedelta(minutes=30)
+REOPEN_FAILED_AFTER = timedelta(hours=1)
 
 _OPEN_STATUSES = (
     ForecastUpdateStatus.PENDING,
@@ -98,16 +99,29 @@ def _bounded(deadline: float) -> Iterator[None]:
         _remaining(deadline)
 
 
+def _reopening(now: datetime) -> Q:
+    return Q(
+        status=ForecastUpdateStatus.FAILED,
+        lane=ForecastUpdateLane.FORWARD,
+        settled_at__lte=now - REOPEN_FAILED_AFTER,
+    )
+
+
+def _stalled(now: datetime) -> Q:
+    return claimable(ForecastUpdateStatus.RUNNING, now) | _reopening(now)
+
+
 def _page(
     plant: Plant, now: datetime, progress: dict[str, Any], observation: Observation
 ) -> tuple[list[CallKey], list[str] | None]:
     states = ForecastUpdateState.objects.filter(plant=plant)
-    expired = states.filter(claimable(ForecastUpdateStatus.RUNNING, now))
     if observation.dirty is None or progress.get("blocked"):
-        expired_keys = expired.order_by("lease_expires_at", "pk").values_list(
-            "reference_at", "slot_at", "call_scope"
+        stalled_keys = (
+            states.filter(_stalled(now))
+            .order_by("lease_expires_at", "settled_at", "pk")
+            .values_list("reference_at", "slot_at", "call_scope")
         )
-        return [CallKey(*key) for key in expired_keys[:CALLS_PER_VISIT]], None
+        return [CallKey(*key) for key in stalled_keys[:CALLS_PER_VISIT]], None
     issues = eligible_live_issues(plant, today=observation.today).annotate(
         call_scope=Case(
             When(
@@ -189,8 +203,6 @@ def _apply_target(
     same = (
         row.target_call_fingerprint == item.target_call_fingerprint and row.target_issues == pairs
     )
-    if same and row.status in _SETTLED_STATUSES and not refused:
-        return
     if not same or refused:
         if not same:
             row.due_since = target_due_since(
@@ -217,6 +229,21 @@ def _apply_target(
     row.focus_date = item.focus_date
     row.directly_covered = item.directly_covered
     row.automatic_candidate = item.automatic_candidate
+    _reopen_failed(row, now)
+
+
+def _reopen_failed(row: ForecastUpdateState, now: datetime) -> None:
+    """Grant one more attempt an hour while the day is ahead. The spent attempts stay on the row:
+    they keep the failure reported until the update succeeds or its target changes."""
+    if (
+        row.status == ForecastUpdateStatus.FAILED
+        and row.lane == ForecastUpdateLane.FORWARD
+        and row.settled_at is not None
+        and row.settled_at <= now - REOPEN_FAILED_AFTER
+    ):
+        row.status = ForecastUpdateStatus.RETRY
+        row.available_at = now
+        row.dispatched_at = row.settled_at = None
 
 
 def _apply_page(
@@ -351,11 +378,9 @@ def _reconcile_one_plant(plant: Plant, now: datetime, *, deadline: float | None 
 
 
 def _visits(now: datetime, admission: CycleAdmission | None, deadline: float) -> list[int]:
-    expired = ForecastUpdateState.objects.filter(plant_id=OuterRef("pk")).filter(
-        claimable(ForecastUpdateStatus.RUNNING, now)
-    )
+    stalled = ForecastUpdateState.objects.filter(_stalled(now), plant_id=OuterRef("pk"))
     dirty = Plant.objects.filter(eligible_update_plant()).filter(
-        Q(forecast_updates_dirty_since__isnull=False) | Exists(expired)
+        Q(forecast_updates_dirty_since__isnull=False) | Exists(stalled)
     )
     ordered = (
         dirty.alias(**rotation(RECONCILE_SCOPE, "region__tenant_id", "pk"))
@@ -428,12 +453,34 @@ def reconcile_forecast_updates(now: datetime, *, admission: CycleAdmission | Non
     return wrote
 
 
+def _spent_attempts() -> Q:
+    # The last ordinary attempt still runs with the limit reached; a reopened one runs beyond it.
+    return (
+        Q(status=ForecastUpdateStatus.FAILED)
+        | Q(
+            status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY),
+            attempts__gte=FORECAST_UPDATE_MAX_ATTEMPTS,
+        )
+        | Q(status=ForecastUpdateStatus.RUNNING, attempts__gt=FORECAST_UPDATE_MAX_ATTEMPTS)
+    )
+
+
+def failed_forecast_update_regions() -> QuerySet[ForecastUpdateState, int]:
+    return ForecastUpdateState.objects.filter(
+        _spent_attempts(),
+        eligible_update_plant("plant__"),
+        plant__region__tenant__is_internal=False,
+        lane=ForecastUpdateLane.FORWARD,
+    ).values_list("plant__region_id", flat=True)
+
+
 def overdue_forecast_update_region_ids(now: datetime) -> list[int]:
     forward_cutoff = now - FORWARD_OVERDUE_AFTER
     background_cutoff = now - BACKGROUND_OVERDUE_AFTER
     dirty_cutoff = now - DIRTY_OVERDUE_AFTER
 
     overdue_states = ForecastUpdateState.objects.filter(
+        ~_spent_attempts(),
         eligible_update_plant("plant__"),
         plant__region__tenant__is_internal=False,
         status__in=_OPEN_STATUSES,
