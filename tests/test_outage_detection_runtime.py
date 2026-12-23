@@ -9,7 +9,6 @@ from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
-from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -29,8 +28,8 @@ from pyracast.method_forecasts.outage_runtime import (
     _claim,
     _publish,
     deliver_outage_detection,
-    dispatch_outage_detection,
     evaluate_claim,
+    request_outage_rescan,
 )
 from pyracast.method_forecasts.outage_sources import solcast_hours
 from pyracast.openmeteo.access import Access
@@ -109,24 +108,6 @@ def verified_scan(
             "meter_identity": identity,
         },
     )
-
-
-@pytest.mark.django_db(transaction=True)
-def test_new_scan_is_scheduled_with_a_durable_dispatch_reservation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.orchestration.kinds import OUTAGE_DETECTION
-
-    _, plant = make_plant(monkeypatch)
-    broker = StubBroker()
-    actor = OUTAGE_DETECTION.make_actor(broker)
-    assert dispatch_outage_detection(actor, now=NOW) == 1
-    [queued] = list(broker.queues[actor.queue_name].queue)
-    scan = OutageDetectionScan.objects.get(plant=plant)
-    assert str(scan.pk).encode() in queued
-    assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
-    assert dispatch_outage_detection(actor, now=NOW) == 0
-    assert OutageDetectionScan.objects.filter(plant=plant).count() == 1
 
 
 @pytest.mark.django_db(transaction=True)
@@ -512,16 +493,13 @@ def test_unsupported_cap_does_not_run_a_scan(monkeypatch: pytest.MonkeyPatch) ->
     assert scan.data_status == "unsupported_configuration"
 
 
-def test_outage_dispatch_waits_outside_the_live_forecast_window(
+def test_a_scan_waits_outside_the_live_forecast_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.orchestration.kinds import OUTAGE_DETECTION
     from pyracast.update_clock import MORNING_UTC
 
     near_issue = datetime.combine(TARGET_DAY, MORNING_UTC) - timedelta(minutes=13)
     monkeypatch.setattr(timezone, "now", lambda: near_issue)
-    actor = OUTAGE_DETECTION.make_actor(StubBroker())
-    assert dispatch_outage_detection(actor, now=near_issue) == 0
     deliver_outage_detection(1)
 
 
@@ -529,8 +507,6 @@ def test_outage_dispatch_waits_outside_the_live_forecast_window(
 def test_operator_rescan_retires_old_support_and_invalidates_inflight_delivery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from django.core.management import CommandError, call_command
-
     from pyracast.incidents.candidates import (
         RejectCandidate,
         review_candidate,
@@ -600,18 +576,7 @@ def test_operator_rescan_retires_old_support_and_invalidates_inflight_delivery(
     request_time = NOW
     monkeypatch.setattr(timezone, "now", lambda: request_time)
     reason = "Corrected meter readings"
-    with pytest.raises(CommandError, match="platform administrator"):
-        call_command(
-            "rescan_outages", username=system.member.username, plant_id=plant.pk, reason=reason
-        )
-    with pytest.raises(CommandError, match="No active approved plant"):
-        call_command(
-            "rescan_outages",
-            username=system.admin.username,
-            plant_id=plant.pk + 170000,
-            reason=reason,
-        )
-    call_command("rescan_outages", username=system.admin.username, plant_id=plant.pk, reason=reason)
+    request_outage_rescan(Platform(system.admin), plant.pk, reason=reason, now=request_time)
     configuration = plant.current_configuration
     assert configuration is not None
     limit = _historical_limit(configuration, request_time.date())

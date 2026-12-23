@@ -35,8 +35,7 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   (before first approval, edit row 1 on Edit plant).
 - Invalid edits fail on the field; stale edits fail when the row or its neighbours changed. A correction sets
   or clears station count. Saving a new revision supersedes open calibrations; repeating the list records
-  nothing. Changing `Row.limits` on a scanned day restarts outage scans and starts calibration history from that
-  day; layout-only edits do neither, but station powers restart scans of days with stations out.
+  nothing. Changing `Row.limits` starts calibration history from that day; layout-only edits do not.
 
 ## Licence and sales
 - Licence status, powers, seller, commercial terms, scheme, milestone dates, grid level, consumer presence and

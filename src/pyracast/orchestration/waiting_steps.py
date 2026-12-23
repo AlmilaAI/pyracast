@@ -7,10 +7,6 @@ from typing import TYPE_CHECKING, TypedDict
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
-from pyracast.incidents.detection_state import (
-    ACTIONABLE_UNRESOLVED_REASONS,
-    OutageReferenceUnresolvedReason,
-)
 from pyracast.incidents.stop_decisions import plants_with_readings_missing
 from pyracast.metering.models import (
     OfficialScheduleMapping,
@@ -19,7 +15,6 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_scheduler import schedule_plants
 from pyracast.metering.official_schedule_status import schedule_steps
-from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
 from pyracast.plants.models import Plant
 from pyracast.regions.models import (
     LocationChangeStatus,
@@ -41,7 +36,6 @@ class WaitingStep(StrEnum):
     LOCATION_CHANGE_REVIEW = "location_change_review"
     PLAN_LINK_REVIEW = "plan_link_review"
     PLAN_BASIS_UNCONFIRMED = "plan_basis_unconfirmed"
-    OUTAGE_REFERENCE_MISSING = "outage_reference_missing"
     PLANT_CODE_UNRESOLVED = "plant_code_unresolved"
     READINGS_MISSING = "readings_missing"
 
@@ -114,18 +108,13 @@ def approvals_waiting() -> dict[int, dict[WaitingStep, datetime]]:
 def waiting_steps(
     now: datetime,
     *,
-    unresolved: Mapping[int, OutageReferenceUnresolvedReason] | None = None,
     approvals: Mapping[int, Mapping[WaitingStep, datetime]] | None = None,
 ) -> dict[int, tuple[WaitingStep, ...]]:
     """The steps waiting at each region, in WaitingStep order; the health count, its plant list
     and the console's action links all read this one decision."""
-    reasons = current_unresolved_references() if unresolved is None else unresolved
     found_by_region: dict[int, set[WaitingStep]] = {
         plant.region_id: _plant_steps(plant, now) for plant in _candidates()
     }
-    for region_id, reason in reasons.items():
-        if reason in ACTIONABLE_UNRESOLVED_REASONS:
-            found_by_region.setdefault(region_id, set()).add(WaitingStep.OUTAGE_REFERENCE_MISSING)
     sent = approvals_waiting() if approvals is None else approvals
     for region_id, steps in sent.items():
         found_by_region.setdefault(region_id, set()).update(steps)

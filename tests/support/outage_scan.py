@@ -19,7 +19,7 @@ from pyracast.incidents.detection_state import (
     OutageReferenceSource,
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
-from pyracast.incidents.operations import create_incident, finish_incident, save_incident
+from pyracast.incidents.operations import create_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.outage_reference_benchmark import (
@@ -293,16 +293,10 @@ def restart(
     kind: str,
     site: CapacitySite,
     *,
-    entry: int = 2,
-    row: dict[str, Any] | None = None,
     now: datetime = MORNING,
 ) -> None:
     configuration = configuration_of(site)
-    if kind == "capacity":
-        assert row is not None
-        response = site.save("correct", entry=entry, **row)
-        assert response.status_code == 200, response.content
-    elif kind == "rescan":
+    if kind == "rescan":
         request_outage_rescan(
             Platform(site.system.admin), site.plant.pk, reason="Corrected meter readings", now=now
         )
@@ -463,44 +457,6 @@ def _shifted(support: list[list[str]], by: timedelta) -> list[list[str]]:
     ]
 
 
-def stale_card_of(
-    template: OutageCandidate, configuration_id: int, by: timedelta
-) -> OutageCandidate:
-    """A pending card an earlier configuration's scan left, out of date, `by` from the template."""
-    row = OutageCandidate.objects.get(pk=template.pk)
-    support = OutageCandidateEvidence.objects.filter(candidate=row).latest("revision").support
-    row.pk = None
-    row.evidence = {**row.evidence, "configuration_id": configuration_id}
-    row.status = "stale"
-    row.ends_at = None
-    for name in (
-        "starts_at",
-        "observed_through",
-        "tracked_from",
-        "tracked_through",
-        "evidence_start",
-        "evidence_end",
-    ):
-        setattr(row, name, getattr(row, name) + by)
-    row.tracked_support = _shifted(row.tracked_support, by)
-    row.save()
-    OutageCandidateEvidence.objects.create(
-        candidate=row, revision=row.revision, support=_shifted(support, by)
-    )
-    return row
-
-
-def stations_record(site: CapacitySite, first: date, stations: list[int]) -> PlantIncident:
-    return record_outage(
-        site.system,
-        site.plant,
-        site_midnight(site, first),
-        None,
-        "stations_out",
-        stations=stations,
-    )
-
-
 def viewer_client(site: CapacitySite) -> Client:
     viewer = User.objects.create(username="viewer")
     Membership.objects.create(tenant=site.system.tenant, user=viewer)
@@ -517,51 +473,6 @@ def candidates_page(client: Client, site: CapacitySite) -> dict[str, Any]:
 
 def listed_ids(site: CapacitySite) -> list[int]:
     return [row["id"] for row in candidates_page(site.client, site)["results"]]
-
-
-def edit_outage(site: CapacitySite, record: PlantIncident, **values: Any) -> PlantIncident:
-    record.refresh_from_db()
-    fields = {
-        "kind": record.kind,
-        "title": record.title,
-        "notes": record.notes,
-        "starts_at": record.starts_at,
-        "ends_at": record.ends_at,
-        "effect": record.effect,
-        "stations_out": list(record.stations_out),
-        "available_dc_mw": record.available_dc_mw,
-    }
-    return save_incident(
-        Member(site.system.member),
-        site.system.tenant.pk,
-        site.system.region.pk,
-        site.plant.pk,
-        incident_id=record.pk,
-        expected_revision=record.revision,
-        **(fields | values),
-    )
-
-
-def finish_outage(site: CapacitySite, record: PlantIncident, **how: Any) -> PlantIncident:
-    record.refresh_from_db()
-    return finish_incident(
-        Member(site.system.member),
-        site.system.tenant.pk,
-        site.system.region.pk,
-        site.plant.pk,
-        incident_id=record.pk,
-        expected_revision=record.revision,
-        **how,
-    )
-
-
-def scan_again(scan: OutageDetectionScan, last: date, *, now: datetime = MORNING) -> None:
-    """One claim whatever the cursor says, then on to `last`: a claim pays an owed restart."""
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=now)
-    claim = _claim(scan.pk, now)
-    assert claim is not None
-    _publish(claim, evaluate_claim(claim, now), now)
-    scan_through(scan, last, now=now)
 
 
 def outage_body(site: CapacitySite, effect: str, day: date) -> dict[str, Any]:

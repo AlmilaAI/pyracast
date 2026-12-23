@@ -51,7 +51,6 @@ def test_the_shared_worker_consumes_live_and_past_day_forecast_jobs() -> None:
     assert actors["compute_retrospective_unit"].queue_name == "retrospective"
     assert "outages" in WORKER_QUEUES
     assert actors["judge_stops"].queue_name == "outages"
-    assert actors["detect_outages"].queue_name == "outages"
 
 
 def test_the_worker_arms_each_actor_time_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -88,7 +87,7 @@ def test_the_worker_records_a_running_job_in_its_liveness_directory(
     recorded: list[str] = []
 
     def register(target: Broker) -> None:
-        dramatiq.actor(broker=target, actor_name="detect_outages", queue_name="outages")(
+        dramatiq.actor(broker=target, actor_name="judge_stops", queue_name="outages")(
             lambda: recorded.extend(path.name for path in tmp_path.iterdir())
         ).send()
 
@@ -97,12 +96,44 @@ def test_the_worker_records_a_running_job_in_its_liveness_directory(
         return True
 
     monkeypatch.setattr(command, "make_broker", lambda: broker)
-    stub_actors(monkeypatch, detect_outages=register)
+    stub_actors(monkeypatch, judge_stops=register)
     monkeypatch.setattr(ShutdownRequest, "wait", drained)
 
     call_command("worker", threads=1, liveness_dir=tmp_path)
 
     assert len(recorded) == 1
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_message_of_a_removed_job_is_dropped_and_the_next_one_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    broker = StubBroker()
+    ran = threading.Event()
+
+    def register(target: Broker) -> None:
+        judge = dramatiq.actor(
+            broker=target, actor_name="judge_stops", queue_name="outages", max_retries=0
+        )(lambda _plant_id: ran.set())
+        queued = judge.message(1).copy(actor_name="detect_outages")
+        broker.enqueue(queued)
+        broker.enqueue(queued.copy(args=(), kwargs={"unknown": 1}))
+        judge.send(1)
+
+    monkeypatch.setattr(command, "make_broker", lambda: broker)
+    stub_actors(monkeypatch, judge_stops=register)
+
+    def drained(_self: ShutdownRequest, _timeout: float | None = None) -> bool:
+        broker.join("outages", timeout=3000)
+        return True
+
+    monkeypatch.setattr(ShutdownRequest, "wait", drained)
+
+    call_command("worker", threads=1, liveness_dir=tmp_path)
+
+    assert ran.is_set()
+    assert broker.dead_letters == []
+    assert [entry for entry in caplog.records if entry.levelno >= logging.ERROR] == []
     assert list(tmp_path.iterdir()) == []
 
 
