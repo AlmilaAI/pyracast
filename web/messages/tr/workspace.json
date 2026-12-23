@@ -352,7 +352,7 @@
         "enableForecastEmailsForThisPlant": "Bu santral için tahmin e-postası gönder",
         "recentDeliveries": "Tahmin e-postası geçmişi",
         "noDeliveriesYet": "Henüz tahmin e-postası yok.",
-        "sendTime": "Her gün {time}'da; tahmin değişirse yeniden.",
+        "sendTime": "Her gün {time} civarında, en geç 10:00'da; tahmin değişirse yeniden.",
         "recipientLimitExceeded": "Gönderim duraklatıldı: alıcı sayısı {limit, number} sınırını aşıyor. Adres kaldırın veya Tüm üyeler seçeneğini kapatın.",
         "chooseAtMost": "En fazla {limit, number} alıcı seçin.",
         "emailAddress": "E-posta adresi {index, number}",
