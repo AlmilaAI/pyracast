@@ -469,6 +469,7 @@ def asks_nothing_new(confirmed: dict[str, Any], review: dict[str, Any]) -> bool:
         and not review["questions"]
         and set(warnings_shown(review)) <= set(warnings_shown(confirmed))
         and review["refused"] <= confirmed["refused"]
+        and review["file_unit"] == confirmed["file_unit"]
     )
 
 

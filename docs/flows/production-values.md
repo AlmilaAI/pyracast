@@ -42,8 +42,8 @@
   unless editing is granted.
 - A plant in its first review is read by its declared details (`configuration` stays empty) and
   saves nothing. Approval has the confirmed file read again under the approved details; it is saved
-  unless that brings a question, a warning or more refused rows, which wait for the person. At most
-  `MOST_WAITING_FILES` wait in a workspace.
+  unless that brings a question, a warning, another unit or more refused rows, which wait for the
+  person. At most `MOST_WAITING_FILES` wait in a workspace.
 - Times are plant-local (offsets distinguish repeated hours), in one column or a date beside its hour;
   midnight-ending intervals belong to the prior day. Text such as `1,234` needs other cells of its
   column to prove the decimal mark.

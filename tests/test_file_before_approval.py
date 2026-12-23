@@ -351,6 +351,21 @@ def test_more_refused_rows_than_confirmed_wait_for_the_person(applicant: Applica
     assert applicant.saved() == [4] * 5
 
 
+def test_another_unit_than_the_confirmed_one_waits_for_the_person(applicant: Applicant) -> None:
+    applicant.correct_power(0.4)
+    lines = ["Start,End,Production"]
+    for i, value in enumerate([160, 320, 200]):
+        start = NOON + i * HOUR / 4
+        lines.append(f"{start.isoformat()},{(start + HOUR / 4).isoformat()},{value}")
+    applicant.confirm("\n".join(lines).encode())
+    assert applicant.job().file_unit == "kW"
+    applicant.correct_power(10)
+    applicant.approve()
+    assert applicant.work() == "review"
+    assert applicant.job().file_unit == "kWh"
+    assert applicant.saved() == []
+
+
 def test_readings_of_light_alone_stay_the_choice_after_the_approval(applicant: Applicant) -> None:
     heading = "Start,End,Power (MW),Irradiance (W/m2)"
     lines = [heading]
