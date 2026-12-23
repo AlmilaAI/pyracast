@@ -49,6 +49,7 @@ def isolated_monitoring(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     monkeypatch.setattr(
         command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome(published=0))
     )
+    monkeypatch.setattr(command, "dispatch_access_probe", MagicMock(return_value=0))
     return record
 
 

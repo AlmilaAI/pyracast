@@ -30,6 +30,10 @@ from .models import (
 
 PRE_SEND_CLAIM_TTL = timedelta(seconds=10)
 ARMED_CLAIM_TTL = PROVIDER_REQUEST + PRE_SEND_CLAIM_TTL
+SATELLITE_PURPOSES = {
+    Usage.SATELLITE: "outage_scan",
+    Usage.SATELLITE_BACKFILL: "outage_backfill",
+}
 
 
 def _post(
@@ -85,6 +89,7 @@ def reserve_receipt(
     *,
     attempt: WeatherPurchaseAttempt | None = None,
     bucket: str = "",
+    purpose: str = "diagnostic",
 ) -> WeatherReceipt:
     receipt = WeatherReceipt(
         service=service,
@@ -95,13 +100,7 @@ def reserve_receipt(
         credential_generation=service.credential_generation,
         utc_date=at.date(),
         usage_class=usage,
-        purpose=attempt.purpose
-        if attempt
-        else "outage_scan"
-        if usage == Usage.SATELLITE
-        else "outage_backfill"
-        if usage == Usage.SATELLITE_BACKFILL
-        else "diagnostic",
+        purpose=attempt.purpose if attempt else SATELLITE_PURPOSES.get(usage, purpose),
         endpoint=spec.endpoint,
         exchange_kind=spec.kind,
         site_scoped=usage in SATELLITE_USAGES,

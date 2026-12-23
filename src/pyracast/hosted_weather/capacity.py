@@ -1,11 +1,12 @@
 import calendar
 import hmac
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
 
-from django.db.models import Q, Sum
+from django.db.models import F, Q, QuerySet, Sum
 from django.views.decorators.debug import sensitive_variables
 
 from pyracast.encryption import derived_keys
@@ -226,9 +227,20 @@ def reservation_current(receipt: WeatherReceipt, now: datetime) -> bool:
     )
 
 
-def provider_denial(mode: str) -> str:
+def refused_access(mode: str) -> QuerySet[WeatherIncident]:
+    """The open refusals that one accepted request with the present credential disproves."""
+    return WeatherIncident.objects.filter(
+        service__mode=mode,
+        status="open",
+        kind__in=(IncidentKind.AUTH, IncidentKind.DENIAL),
+        credential_generation=F("service__credential_generation"),
+    )
+
+
+def provider_denial(mode: str, passing: Collection[int] = ()) -> str:
     kind = (
         WeatherIncident.objects.filter(service__mode=mode, status="open", kind__in=ACCESS_CODES)
+        .exclude(pk__in=passing)
         .order_by("generation")
         .values_list("kind", flat=True)
         .first()
@@ -236,8 +248,10 @@ def provider_denial(mode: str) -> str:
     return ACCESS_CODES[IncidentKind(kind)] if kind else ""
 
 
-def account_refusal(service: WeatherService, access: Access | None = None) -> str:
-    return weather_credential_condition(service, access) or provider_denial(service.mode)
+def account_refusal(
+    service: WeatherService, access: Access | None = None, passing: Collection[int] = ()
+) -> str:
+    return weather_credential_condition(service, access) or provider_denial(service.mode, passing)
 
 
 def _free_room(service: WeatherService, terms: WeatherTerms, now: datetime, delta: Decimal) -> bool:
@@ -272,8 +286,9 @@ def admission(
     *,
     own: WeatherReceipt | None = None,
     item_key: str = "",
+    passing: Collection[int] = (),
 ) -> Admission | str:
-    if reason := account_refusal(service, access):
+    if reason := account_refusal(service, access, passing):
         return reason
     if service.rate_limited_until and service.rate_limited_until > now:
         return "rate_limited"

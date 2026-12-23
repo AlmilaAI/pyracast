@@ -1,0 +1,359 @@
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from threading import Barrier
+
+import httpx
+import pytest
+from django.conf import LazySettings
+from django.db import connections
+from django.urls import reverse
+from django.utils import timezone
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
+
+from pyracast.accounts.authorization import Platform
+from pyracast.hosted_weather.accounting import expire_standalone_receipt
+from pyracast.hosted_weather.capacity import item_spec
+from pyracast.hosted_weather.models import (
+    HostedRun,
+    Usage,
+    WeatherIncident,
+    WeatherReceipt,
+    WeatherService,
+    WeatherUsage,
+)
+from pyracast.method_forecasts.access_probe import deliver_access_probe, dispatch_access_probe
+from pyracast.method_forecasts.weather_accounts import (
+    change_weather_credential,
+    resolve_weather_incident,
+)
+from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter
+from pyracast.notifications.preparation import compose
+from pyracast.openmeteo.access import configured_access
+from pyracast.openmeteo.client import ExchangeOutcome
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.kinds import WEATHER_ACCESS
+from tests.support.api import verified_admin
+from tests.support.late_morning import reminder
+from tests.support.morning import (
+    GATE_ICON,
+    HOUR,
+    ICON,
+    MINUTE,
+    REFERENCE,
+    TICK,
+    TOMORROW,
+    WINDOW,
+    Morning,
+    morning_version,
+    weather,
+)
+from tests.support.morning import morning as morning
+from tests.support.weather_accounts import key_refusal, refuse_account
+from tests.support.weather_loads import verified_absence
+
+pytestmark = pytest.mark.django_db(transaction=True)
+LAST_CHECK = REFERENCE + 45 * MINUTE
+MAIL = REFERENCE + 50 * MINUTE
+MARKS = [LAST_CHECK - 15 * MINUTE, LAST_CHECK - 5 * MINUTE]
+QUOTA = {"error": True, "reason": "Your API key is over quota."}
+
+type Answer = Callable[[httpx.Request], httpx.Response]
+
+
+def _probes() -> list[WeatherReceipt]:
+    return list(
+        WeatherReceipt.objects.filter(purpose="access_probe", armed_at__isnull=False).order_by(
+            "armed_at"
+        )
+    )
+
+
+def _sent_at() -> list[datetime]:
+    return [probe.armed_at for probe in _probes() if probe.armed_at]
+
+
+def _open() -> list[str]:
+    return list(
+        WeatherIncident.objects.filter(status="open").order_by("pk").values_list("kind", flat=True)
+    )
+
+
+def _refuse_morning(morning: Morning, status: int = 403) -> None:
+    morning.hold_previous()
+    morning_version(morning)
+    morning.transport(lambda _: key_refusal(status))
+    morning.cycle(REFERENCE + TICK)
+
+
+def _probe(morning: Morning, at: datetime) -> int:
+    """One dispatcher turn for the probe alone, delivered at once; returns the requests sent."""
+    morning.now = at
+    before = len(morning.received)
+    broker = StubBroker()
+    actor = WEATHER_ACCESS.make_actor(broker)
+    if dispatch_access_probe(actor, now=at):
+        message = Message.decode(broker.queues[WEATHER_ACCESS.queue].get_nowait())
+        deliver_access_probe(message.args[0])
+    broker.close()
+    return len(morning.received) - before
+
+
+def _icon_run_mailed(at: datetime) -> str:
+    issue = compose(reminder(), at).issue
+    assert issue is not None
+    assert issue.target_date == TOMORROW
+    return str(issue.inputs["target_runs"][ICON]["initialised_at"])
+
+
+def _morning_until_the_mail(morning: Morning) -> None:
+    for at in (REFERENCE + MINUTE, *WINDOW[1:], *MARKS, LAST_CHECK, MAIL):
+        morning.cycle(at + TICK)
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [
+        (400, "authentication_failed"),
+        (401, "authentication_failed"),
+        (403, "unknown_denial"),
+    ],
+)
+def test_an_access_repaired_before_the_last_check_reaches_the_morning_mail(
+    morning: Morning, status: int, kind: str
+) -> None:
+    morning.access_probes = True
+    _refuse_morning(morning, status)
+    assert _open() == [kind]
+    repaired = MARKS[0] + 2 * MINUTE
+    morning.transport(
+        lambda request: weather(request) if morning.now >= repaired else key_refusal(status)
+    )
+
+    _morning_until_the_mail(morning)
+
+    first, *marks = _sent_at()
+    assert (first, marks) == (REFERENCE + MINUTE + TICK, [mark + TICK for mark in MARKS])
+    accepted = _probes()[-1]
+    closed = WeatherIncident.objects.get()
+    assert (closed.status, closed.resolution_evidence_kind) == ("resolved", "request_accepted")
+    assert closed.resolution_reference == str(accepted.token)
+    assert closed.resolution_evidence_at == accepted.settled_at
+    assert _icon_run_mailed(MAIL + TICK) == GATE_ICON.isoformat()
+    assert {probe.usage_class for probe in _probes()} == {Usage.MORNING}
+    usage = WeatherUsage.objects.get(usage_class=Usage.MORNING, utc_date=REFERENCE.date())
+    assert usage.calls == len(morning.received) + 1
+
+
+def test_a_lasting_refusal_leaves_the_mail_on_held_weather_and_the_alarm_standing(
+    morning: Morning,
+) -> None:
+    morning.access_probes = True
+    _refuse_morning(morning)
+    held = HostedRun.objects.count()
+
+    _morning_until_the_mail(morning)
+
+    assert len(morning.received) == 1 + len(_probes()) == 4
+    assert HostedRun.objects.count() == held
+    assert _icon_run_mailed(MAIL + TICK) < GATE_ICON.isoformat()
+    assert delivery_health(MAIL + TICK).alarms["weather_history_stopped"] == 1
+
+
+@pytest.mark.parametrize("opened_by", ["morning", "satellite"])
+def test_a_lasting_refusal_is_asked_once_an_hour_and_twice_before_the_last_check(
+    morning: Morning, opened_by: str
+) -> None:
+    if opened_by == "morning":
+        _refuse_morning(morning)
+    else:
+        morning.hold_previous()
+        morning.cycle(REFERENCE + TICK, deliver=False)
+        refuse_account(morning.now)
+    morning.transport(lambda _: key_refusal(403))
+    for turn in range(1, 25 * 12):
+        _probe(morning, REFERENCE + 5 * turn * MINUTE)
+
+    hourly = [MARKS[-1] + n * HOUR for n in range(1, 24)]
+    next_morning = [mark + 24 * HOUR for mark in MARKS]
+    assert _sent_at() == [REFERENCE + 5 * MINUTE, *MARKS, *hourly, *next_morning]
+    assert len(morning.received) == len(_probes())
+    assert _open() == ["unknown_denial"]
+
+
+def test_a_service_that_refuses_only_satellite_requests_is_reopened_at_most_once_an_hour(
+    morning: Morning,
+) -> None:
+    _refuse_morning(morning)
+    morning.transport()
+    start = REFERENCE + 2 * HOUR
+    assert _probe(morning, start) == 1
+    assert _open() == []
+    refuse_account(morning.now)
+    assert [_probe(morning, start + n * MINUTE) for n in (5, 30, 59)] == [0, 0, 0]
+    assert _open() == ["unknown_denial"]
+    assert _probe(morning, start + HOUR) == 1
+    assert _open() == []
+
+
+@pytest.mark.parametrize("hold", ["quota", "paused", "changed_key", "rate_limit", "accepted"])
+def test_no_probe_is_sent_while_something_else_holds_the_account(
+    morning: Morning, settings: LazySettings, hold: str
+) -> None:
+    _refuse_morning(morning)
+    _, admin = verified_admin()
+    later = REFERENCE + 2 * HOUR
+    if hold == "quota":
+        morning.transport(lambda _: httpx.Response(403, json=QUOTA))
+        assert _probe(morning, REFERENCE + MINUTE) == 1
+        assert _open() == ["unknown_denial", "quota_exceeded"]
+    elif hold == "paused":
+        change_weather_credential(Platform(admin), "pause", "")
+    elif hold == "changed_key":
+        settings.PYRACAST_OPENMETEO_API_KEY = "another-key"
+    elif hold == "rate_limit":
+        morning.transport(lambda _: httpx.Response(429, headers={"Retry-After": "10800"}))
+        assert _probe(morning, REFERENCE + MINUTE) == 1
+    else:
+        morning.transport()
+        assert _probe(morning, REFERENCE + MINUTE) == 1
+        assert _open() == []
+    morning.transport()
+    assert _probe(morning, later) == 0
+    deliver_access_probe(WeatherService.objects.get(mode="paid").pk)
+    assert not morning.received
+
+
+def _unanswered(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("no answer", request=request)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _unanswered,
+        verified_absence,
+        lambda _: httpx.Response(503),
+        lambda _: httpx.Response(200, json={"hourly": {}}),
+    ],
+    ids=["timeout", "run-unavailable", "server-error", "unreadable"],
+)
+def test_an_answer_that_is_not_the_run_closes_nothing_and_counts_as_the_hours_probe(
+    morning: Morning, answer: Answer
+) -> None:
+    _refuse_morning(morning)
+    before = WeatherIncident.objects.values().get()
+    morning.transport(answer)
+    start = REFERENCE + 2 * HOUR
+    assert _probe(morning, start) == 1
+    assert WeatherIncident.objects.values().get() == before
+    morning.transport()
+    assert _probe(morning, start + 59 * MINUTE) == 0
+    assert _probe(morning, start + HOUR) == 1
+    assert _open() == []
+
+
+def test_two_workers_at_once_send_one_probe(morning: Morning) -> None:
+    _refuse_morning(morning)
+    morning.now = REFERENCE + 2 * HOUR
+    service = WeatherService.objects.get(mode="paid")
+    ready = Barrier(2)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        deliver_access_probe(service.pk)
+        return key_refusal(403)
+
+    morning.transport(answer)
+
+    def deliver() -> None:
+        try:
+            ready.wait(timeout=5)
+            deliver_access_probe(service.pk)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        for result in [workers.submit(deliver) for _ in range(2)]:
+            result.result(timeout=20)
+    assert len(morning.received) == len(_probes()) == 1
+
+
+def test_an_accepted_probe_leaves_a_refusal_it_was_not_sent_for(morning: Morning) -> None:
+    _refuse_morning(morning)
+    _, admin = verified_admin()
+    seen = WeatherIncident.objects.get()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        morning.now += TICK
+        assert resolve_weather_incident(
+            Platform(admin),
+            seen.pk,
+            expected_generation=seen.generation,
+            evidence_kind="provider_clarification",
+            evidence_at=morning.now,
+            evidence_reference="Ticket 18",
+            remedy_note="Provider confirmed access restored.",
+        )
+        refuse_account(morning.now)
+        return weather(request)
+
+    morning.transport(answer)
+    assert _probe(morning, REFERENCE + 2 * HOUR) == 1
+    seen.refresh_from_db()
+    assert seen.resolution_reference == "Ticket 18"
+    assert WeatherIncident.objects.exclude(pk=seen.pk).get().status == "open"
+
+
+def test_an_accepted_probe_leaves_a_refusal_observed_again_after_it_was_sent(
+    morning: Morning,
+) -> None:
+    morning.now = REFERENCE - TICK
+    meter = DatabaseExchangeMeter(configured_access(), Usage.MORNING, timezone.now)
+    earlier = meter.prepare(item_spec("single_run"), morning.now)
+    earlier.before_send()
+    _refuse_morning(morning)
+    morning.now = REFERENCE + 2 * MINUTE
+    expire_standalone_receipt(earlier.token, timezone.now)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        morning.now += TICK
+        earlier.finish(ExchangeOutcome(403, error_code="provider_access_denied"), morning.now)
+        return weather(request)
+
+    morning.transport(answer)
+    assert _probe(morning, REFERENCE + 2 * HOUR) == 1
+    assert _open() == ["unknown_denial"]
+
+
+def test_a_key_changed_while_the_probe_is_out_stays_for_a_person_to_confirm(
+    morning: Morning, settings: LazySettings
+) -> None:
+    _refuse_morning(morning, 401)
+    _, admin = verified_admin()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        change_weather_credential(Platform(admin), "pause", "")
+        morning.now += 2 * MINUTE
+        expire_standalone_receipt(_probes()[-1].token, timezone.now)
+        settings.PYRACAST_OPENMETEO_API_KEY = "another-key"
+        change_weather_credential(Platform(admin), "attest", "release-8")
+        return weather(request)
+
+    morning.transport(answer)
+    assert _probe(morning, REFERENCE + 2 * HOUR) == 1
+    assert WeatherService.objects.get(mode="paid").credential_generation == 2
+    assert _open() == ["authentication_failed"]
+    morning.transport()
+    assert _probe(morning, REFERENCE + 4 * HOUR) == 0
+
+
+def test_settings_says_when_access_opened_again_by_itself(morning: Morning) -> None:
+    _refuse_morning(morning)
+    client, _ = verified_admin()
+    page = reverse("admin:workspace_settings")
+    assert "opened again by itself" not in client.get(page).content.decode()
+    morning.transport()
+    _probe(morning, REFERENCE + 2 * HOUR)
+    text = client.get(page).content.decode()
+    assert "Weather access opened again by itself on 3 Dec 2026, 10:40" in text
