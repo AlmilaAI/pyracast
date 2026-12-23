@@ -325,6 +325,14 @@ def test_a_plant_on_the_usual_version_goes_over_once_after_21_better_days(
     assert not today.exists()
 
     job.delete()
+    with monkeypatch.context() as above_power, caplog.at_level(logging.WARNING):
+        above_power.setattr(issue, "open_blend_v5_shared", _at_level(1.06))
+        job = _run_midday(plant, monkeypatch)
+    assert f"method_version_withheld plant_id={plant.pk} version={SHARED}" in caplog.text
+    assert not today.exists()
+    assert UsualVersionStay.objects.get(plant=plant).left_on is None
+
+    job.delete()
     _run_midday(plant, monkeypatch)
     beside = today.get()
     assert beside.version == SHARED
