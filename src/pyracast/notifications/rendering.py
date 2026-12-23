@@ -11,6 +11,7 @@ from django.utils.translation import ngettext, pgettext
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import OpenLossPrompt, OpenLossQuestionKind, StopQuestionKind
 from pyracast.method_forecasts.issue_basis import latest_usable_production_is_behind
+from pyracast.notifications.event_messages import Step
 from pyracast.notifications.formats import (
     assumed_day,
     day_text,
@@ -94,6 +95,12 @@ def not_ready_text(later_mail_by: datetime | None, timezone: str) -> str:
         later_mail_by,
         timezone,
     )
+
+
+def _missing_text(report: ForecastReport) -> str:
+    if (step := report.missing_forecast) is None:
+        return not_ready_text(report.later_mail_by, report.timezone)
+    return f"{_("Tomorrow's forecast is not ready yet.")} {step.text}"
 
 
 def _incomplete_text(later_mail_by: datetime | None, timezone: str) -> str:
@@ -333,6 +340,7 @@ def render_no_forecast(
     open_losses: tuple[OpenLossPrompt, ...] = (),
     *,
     not_ready: str,
+    step: Step | None = None,
     units: DisplayUnits,
     subject: str | None = None,
     loss_prompt: Mapping[str, object] | None = None,
@@ -351,6 +359,7 @@ def render_no_forecast(
         "kind": _("Generation forecast"),
         "plant": label,
         "no_data": not_ready,
+        "step": step,
         "due_line": mail.due_line,
         "action_label": _("Open plant in Pyracast"),
         "url": mail.plant_url,
@@ -403,7 +412,7 @@ def _render_report_bodies(
     loss_prompt: Mapping[str, object] | None = None,
 ) -> dict[str, str]:
     today, tomorrow = report.days
-    not_ready = not_ready_text(report.later_mail_by, report.timezone)
+    not_ready = _missing_text(report)
     if all(figure(day).gap == "missing" for day in report.days):
         return render_no_forecast(
             report,
@@ -411,6 +420,7 @@ def _render_report_bodies(
             mail,
             report.open_losses,
             not_ready=not_ready,
+            step=report.missing_forecast,
             units=report.display_units,
             subject=subject,
             loss_prompt=loss_prompt,
@@ -462,6 +472,7 @@ def _render_report_bodies(
         "kind": _("Generation forecast"),
         "plant": label,
         "days": days,
+        "step": report.missing_forecast,
         "hour_label": _("Hour"),
         "unit": report.unit,
         "stale": stale,

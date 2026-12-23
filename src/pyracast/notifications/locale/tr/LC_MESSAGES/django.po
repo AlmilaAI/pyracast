@@ -171,6 +171,9 @@ msgstr "Silindiği zaman"
 msgid "Deleted permanently at"
 msgstr "Kalıcı olarak silineceği zaman"
 
+msgid "Downloading weather history for the plant's location."
+msgstr "Santralin konumu için geçmiş hava verileri indiriliyor."
+
 msgid "Estimated actuals"
 msgstr "Gerçekleşen tahmini"
 
@@ -183,6 +186,13 @@ msgstr "Tahmin (%(unit)s)"
 
 msgid "Forecasts and forecast emails for the plant are stopped."
 msgstr "Santralin tahminleri ve tahmin e-postaları durduruldu."
+
+#, python-format
+msgid ""
+"Forecasts return after %(required)s days of production (%(days)s so far)."
+msgstr ""
+"Tahminler %(required)s günlük üretimden sonra yeniden başlar (şu ana kadar "
+"%(days)s gün)."
 
 msgid "From"
 msgstr "Başlangıç"
@@ -395,6 +405,10 @@ msgid "There is nothing for you to do."
 msgstr "Yapmanız gereken bir şey yok."
 
 #, python-format
+msgid "This email carries them again after %(days)s days."
+msgstr "Bu e-postada %(days)s günden sonra yeniden yer alır."
+
+#, python-format
 msgid "Times in %(offset)s"
 msgstr "Saatler %(offset)s"
 
@@ -441,6 +455,9 @@ msgstr ""
 
 msgid "Waiting for in-flight forecast email"
 msgstr "Gönderimdeki tahmin e-postası bekleniyor"
+
+msgid "Waiting for weather data at the plant's location."
+msgstr "Santralin konumu için hava verileri bekleniyor."
 
 msgid "Without full outage (%(unit)s)"
 msgstr "Tam kesinti olmadan (%(unit)s)"

@@ -438,6 +438,30 @@ function PlantConfiguration({
     );
 }
 
+function MeterPointField({
+    initial,
+    saved,
+}: {
+    initial: Configuration["measurement_basis"];
+    saved: Configuration["measurement_basis"];
+}) {
+    const t = useTranslations("PlantConfiguration");
+    const [selected, setSelected] = useState<string>(initial);
+    return (
+        <Select
+            label={t("measurementPoint")}
+            name="measurement_basis"
+            value={selected}
+            onChange={(event) => setSelected(event.currentTarget.value)}
+            hint={selected === saved ? undefined : t("meterPointChangeHint")}
+            warningHint
+        >
+            <option value="net_export">{t("netExport")}</option>
+            <option value="ac_generation">{t("acGeneration")}</option>
+        </Select>
+    );
+}
+
 function TechnicalDetails({
     plant,
     parameters,
@@ -668,16 +692,10 @@ function TechnicalDetails({
                         />
                     )}
                 </div>
-                <Select
-                    label={labels("measurementPoint")}
-                    name="measurement_basis"
-                    defaultValue={values.measurement_basis}
-                >
-                    <option value="net_export">{labels("netExport")}</option>
-                    <option value="ac_generation">
-                        {labels("acGeneration")}
-                    </option>
-                </Select>
+                <MeterPointField
+                    initial={values.measurement_basis}
+                    saved={draft.server.measurement_basis}
+                />
             </div>
         </ActionForm>
     );

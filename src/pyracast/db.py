@@ -253,7 +253,7 @@ def limited_transaction(limit: timedelta) -> Iterator[None]:
 
 
 @contextmanager
-def limited_read(limit: timedelta) -> Iterator[None]:
+def limited_savepoint(limit: timedelta) -> Iterator[None]:
     """The same limit for a read inside a transaction, which goes on when the read fails. The
     block is always rolled back: that restores the former limit, and nothing it writes stays."""
     with transaction.atomic():

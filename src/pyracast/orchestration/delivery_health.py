@@ -86,6 +86,7 @@ from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
     regions_missing_shadow_issue,
     regions_missing_tomorrow,
+    regions_with_stopped_forecasts,
     unreadable_weather,
 )
 from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
@@ -406,6 +407,11 @@ CHECKS: tuple[Check, ...] = (
         "tomorrow_missing",
         "plants",
         lambda window: Q(pk__in=regions_missing_tomorrow(window.now)),
+    ),
+    Check(
+        "forecasts_stopped",
+        "plants",
+        lambda window: Q(pk__in=regions_with_stopped_forecasts(window.now)),
     ),
     Check("overdue_method_jobs", "plants", _overdue_method_jobs),
     Check("interrupted_method_jobs", "plants", _interrupted_method_jobs),

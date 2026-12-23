@@ -12,7 +12,7 @@ from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import DatabaseError, connection, connections, transaction
 
 from pyracast.accounts.authorization import Member
-from pyracast.db import limited_read
+from pyracast.db import limited_savepoint
 from pyracast.incidents.candidates import RejectCandidate, review_candidate
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import OpenLossQuestionKind
@@ -423,7 +423,7 @@ def test_an_unanswered_question_leaves_the_email_as_composed(morning: Morning) -
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_a_limited_read_gives_the_transaction_its_former_limit_back(fails: bool) -> None:
+def test_a_limited_savepoint_gives_the_transaction_its_former_limit_back(fails: bool) -> None:
     def limit() -> str:
         with connection.cursor() as cursor:
             cursor.execute("SHOW statement_timeout")
@@ -433,7 +433,7 @@ def test_a_limited_read_gives_the_transaction_its_former_limit_back(fails: bool)
         former = limit()
         with (
             pytest.raises(DatabaseError) if fails else nullcontext(),
-            limited_read(timedelta(seconds=2)),
+            limited_savepoint(timedelta(seconds=2)),
             connection.cursor() as cursor,
         ):
             assert limit() == "2s"

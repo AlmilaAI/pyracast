@@ -428,6 +428,12 @@ def not_forecast_yet_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     }
 
 
+def stopped_forecast_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    reasons = not_forecast_yet_reasons(window)
+    stopped = listed(check("forecasts_stopped"), window).values_list("pk", flat=True)
+    return {region_id: reasons.get(region_id, ()) for region_id in stopped}
+
+
 OUTAGE_REFERENCE_UNRESOLVED_REASONS: Mapping[OutageReferenceUnresolvedReason, StrPromise] = {
     OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED: gettext_lazy(
         "Baseline could not freeze on available history. Check capacity and recorded outages, "
@@ -499,6 +505,7 @@ REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
     "plants_not_forecast_yet": not_forecast_yet_reasons,
+    "forecasts_stopped": stopped_forecast_reasons,
     "outage_reference_unresolved": outage_reference_unresolved_reasons,
     "failed_method_jobs": failed_morning_reasons,
 }

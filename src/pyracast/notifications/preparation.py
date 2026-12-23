@@ -11,8 +11,8 @@ from django.db.models import Q
 from django.utils import translation
 from django.utils.translation import pgettext
 
-from pyracast.background.failures import log_failure
-from pyracast.db import limited_read, limited_transaction
+from pyracast.background.failures import limited_read, log_failure
+from pyracast.db import limited_savepoint, limited_transaction
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
@@ -29,6 +29,7 @@ from pyracast.method_forecasts.production_record import (
     production_record,
 )
 from pyracast.notifications.delivery_ends import outages_unchecked
+from pyracast.notifications.event_messages import missing_forecast_step
 from pyracast.notifications.forecast_updates import (
     safe_forecast_update_statuses,
     safe_forecast_update_waiting,
@@ -421,6 +422,8 @@ class ProductionDays:
 
     latest_usable: Mapping[IssueKey, str | None]
     record: ProductionRecord = UNREAD
+    # None until it is read; empty where there is no reason to give.
+    missing_forecast: Mapping[str, str] | None = None
     assumed_state: AssumedState | None = None
     outages_read: bool = True
 
@@ -447,7 +450,8 @@ class FigureChangedError(Exception):
 def precompute_production(
     delivery: NotificationDelivery, now: datetime, known: ProductionDays = NOTHING_READ
 ) -> ProductionDays:
-    """Adds what tomorrow's issue counts on to what this attempt knows; nothing is read twice."""
+    """Adds what tomorrow's issue counts on, or why there is none, to what this attempt knows;
+    nothing is read twice."""
     _, day = slot_days(delivery)
     plant_id = (
         Plant.objects.filter(region_id=delivery.schedule.region_id)
@@ -458,7 +462,9 @@ def precompute_production(
         return known
     selected = forward_identity(plant_id, day, now)
     if selected is None:
-        return known
+        if known.missing_forecast is not None:
+            return known
+        return replace(known, missing_forecast=_limited_missing_forecast(delivery, now))
     key = selected.key
     if key in known.latest_usable:
         return known
@@ -481,6 +487,28 @@ def precompute_production(
         assumed_state=limited_assumed_state(pinned.issue, pinned.version)
         if known.outages_read
         else None,
+    )
+
+
+def _missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str, str]:
+    plant = report_plant(delivery)
+    with translation.override(delivery.language):
+        step = missing_forecast_step(plant, slot_days(delivery)[1], now) if plant else None
+        return (
+            {"text": str(step.text), "link_label": str(step.link_label), "link": step.link}
+            if step
+            else {}
+        )
+
+
+def _limited_missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str, str]:
+    return limited_read(
+        lambda: _missing_forecast(delivery, now),
+        {},
+        limit=READ_LIMIT,
+        logger=logger,
+        event="missing_forecast_read_failed",
+        delivery_id=delivery.pk,
     )
 
 
@@ -588,6 +616,12 @@ def compose(
         context["old_production_day"] = record.old_day.isoformat()
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
+    if issue is None:
+        missing = (
+            production.missing_forecast if production else _limited_missing_forecast(delivery, now)
+        )
+        if missing:
+            context["missing_forecast"] = missing
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     tomorrow_payload = cast(dict[str, object] | None, tomorrow_row["normal"])
     tomorrow_figures = report_summary(tomorrow_payload)
@@ -776,7 +810,7 @@ def _drop_questions_just_answered(delivery: NotificationDelivery, now: datetime)
     frozen = cast(dict[str, Any], delivery.prepared_message)
     try:
         with transaction.atomic():
-            _refresh_open_losses(delivery, frozen, now, limited_read(READ_LIMIT))
+            _refresh_open_losses(delivery, frozen, now, limited_savepoint(READ_LIMIT))
     except DatabaseError as error:
         log_failure(logger, "notification_open_loss_refresh_failed", error, delivery_id=delivery.pk)
     return delivery.prepared_message is not frozen
