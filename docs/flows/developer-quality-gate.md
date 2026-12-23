@@ -12,10 +12,10 @@
   migration as [writing-tests](../../.agents/skills/writing-tests/SKILL.md) says; once production applies
   it, retire its data code and its test as [ARCHITECTURE.md](../ARCHITECTURE.md#database) says,
   in the same change.
-- Python parts check `--session-timeout` between tests. In `.github/workflows/ci.yml`, budget an extra
-  ordinary test and teardown in the step, then setup and uploads in the job.
-- Every Sunday the Python suite also runs at 09:20 and 23:50 Istanbul time
-  (`.github/workflows/time-of-day.yml`), gating nothing: repair the test or code a red run names.
+- Python parts check `--session-timeout` between tests: leave an ordinary test and teardown in the step
+  limit, setup and uploads in the job's. A long job gets about 2.5 times its longest successful run.
+- Every Sunday the Python suite also runs at 00:20, 09:20 and 23:50 Istanbul time
+  (`.github/workflows/time-of-day.yml`), gating nothing: repair what a red run names.
 - Web check commands run `scripts/check_web.py` outside the project environment; after editing its header,
   relock with `uv lock --no-config --script scripts/check_web.py`. `PLAYWRIGHT_WEB_PORT=<port> npm --prefix web test`
   moves the mocked web server off port 3100 for parallel checkouts.
