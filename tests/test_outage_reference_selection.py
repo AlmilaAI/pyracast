@@ -22,6 +22,7 @@ from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
+    OutageReferenceUnresolvedReason,
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
@@ -1011,3 +1012,32 @@ def test_recording_the_series_a_waiting_plant_holds_on_a_replacement_meter_resta
     assert scan.processed_through == first_full_meter_day - DAY
     assert scan.checkpoint["generation"] != "waiting"
     assert (scan.next_scan_at, scan.data_status) == (NOW, "pending")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_rescan_needs_a_reason_and_keeps_the_refusal_of_an_unchanged_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    refusal = OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED
+    scan = OutageDetectionScan.objects.create(
+        plant=plant,
+        configuration=configuration,
+        next_scan_at=NOW,
+        reference_unresolved_reason=refusal,
+        reference_unresolved_configuration=configuration,
+        reference_unresolved_models=reference_models_of(configuration),
+        reference_unresolved_at=NOW,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    operator = Platform(system.admin)
+
+    with pytest.raises(ValidationError, match="A reason is required"):
+        request_outage_rescan(operator, plant.pk, reason=" ", now=NOW)
+    request_outage_rescan(operator, plant.pk, reason="Corrected readings", now=NOW)
+
+    scan.refresh_from_db()
+    assert scan.scanned_from is not None
+    assert scan.reference_unresolved_reason == refusal

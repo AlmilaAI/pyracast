@@ -13,6 +13,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.connections.models import SiteBinding
+from pyracast.hosted_weather.models import WeatherService
 from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.detection_state import (
     DetectionDataStatus,
@@ -29,11 +30,13 @@ from pyracast.method_forecasts.outage_reference_benchmark import (
     paired_evidence_digest,
     scope_digest,
 )
+from pyracast.method_forecasts.outage_reference_runtime import MAX_DAILY_SATELLITE_ATTEMPTS
 from pyracast.method_forecasts.outage_runtime import (
     RECHECK,
     request_outage_rescan,
 )
 from pyracast.method_forecasts.outage_sources import current_reference_models
+from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.satellite import HOUR
 from pyracast.plants.capacity import (
     CapacityArray,
@@ -325,6 +328,93 @@ def test_customer_status_stays_reference_unverified_across_rescan_layout_rename_
     assert _candidates_response(unsupported.client, unsupported.candidates_url)["data_status"] == (
         DetectionDataStatus.UNSUPPORTED_CONFIGURATION
     )
+
+    corrected_at = now + timedelta(minutes=2)
+    record_capacity(
+        unsupported.plant,
+        rows=(
+            Row(
+                1, date(2026, 6, 1), 100.0, 100.0, inverter_capacity_mw=100.0, arrays=tracker_arrays
+            ),
+        ),
+        origin=CapacityOrigin.WORKSPACE,
+        revision=current_capacity(unsupported.plant.pk).revision + 1,
+        recorded_at=corrected_at,
+        actor=unsupported.member,
+    )
+    scans = OutageDetectionScan.objects.filter(plant=unsupported.plant)
+    scans.update(next_scan_at=corrected_at)
+    drain_outage_queue(monkeypatch, corrected_at)
+    corrected = scans.get()
+    assert corrected.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
+    assert corrected.reference_work["input_fingerprint"]
+
+
+def test_a_repaired_solcast_connection_clears_its_refusal_while_history_is_short(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    approved_at = midday(date(2026, 6, 1))
+    now = midday(date(2026, 7, 11))
+    bound = make_bound_plant(
+        monkeypatch, approved_at=approved_at, first_day=date(2026, 6, 1), label="repaired"
+    )
+    days = day_range(date(2026, 6, 1), date(2026, 7, 10))
+    seed_satellite_matched_production(bound, days, ghi_wm2=600.0, recorded_at=approved_at)
+    assert bound.binding is not None
+    binding = SiteBinding.objects.filter(pk=bound.binding.pk)
+    scans = OutageDetectionScan.objects.filter(plant=bound.plant)
+    binding.update(settings_verification_reference="")
+    drain_outage_queue(monkeypatch, now)
+    assert scans.get().reference_unresolved_reason == (
+        OutageReferenceUnresolvedReason.PAIRED_REFERENCE_UNAVAILABLE
+    )
+
+    binding.update(settings_verification_reference="repaired")
+    repaired_at = now + timedelta(minutes=1)
+    scans.update(next_scan_at=repaired_at)
+    drain_outage_queue(monkeypatch, repaired_at)
+
+    assert scans.get().reference_unresolved_reason == ""
+
+
+def test_restored_satellite_access_clears_its_refusal_even_at_the_daily_cap(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    approved_at = midday(date(2026, 6, 1))
+    now = midday(date(2026, 7, 11))
+    harness = make_unbound_plant(
+        monkeypatch,
+        approved_at=approved_at,
+        first_day=date(2026, 6, 1),
+        mounting_type=MountingType.TRACKING,
+        label="access-at-cap",
+    )
+    days = day_range(date(2026, 6, 1), date(2026, 7, 10))
+    seed_satellite_matched_production(harness, days, ghi_wm2=600.0, recorded_at=approved_at)
+    requests: list[httpx.Request] = []
+    serve_satellite(monkeypatch, settings, steady(600.0, 600.0), requests)
+    paid = WeatherService.objects.filter(mode=Mode.PAID)
+    opening_weight = paid.get().unverified_opening_weight
+    paid.update(unverified_opening_weight=None)
+    drain_outage_queue(monkeypatch, now)
+    scans = OutageDetectionScan.objects.filter(plant=harness.plant)
+    assert scans.get().reference_unresolved_reason == (
+        OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
+    )
+
+    paid.update(unverified_opening_weight=opening_weight)
+    restored_at = now + timedelta(minutes=1)
+    scans.update(
+        satellite_attempt_day=now.date(),
+        satellite_attempts=MAX_DAILY_SATELLITE_ATTEMPTS,
+        next_scan_at=restored_at,
+    )
+    drain_outage_queue(monkeypatch, restored_at)
+
+    scan = scans.get()
+    assert requests == []
+    assert scan.reference_unresolved_reason == ""
+    assert scan.next_scan_at == datetime(2026, 7, 12, tzinfo=UTC)
 
 
 def test_bound_plant_automatic_paired_decision_and_solcast_precheck(

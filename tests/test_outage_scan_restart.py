@@ -550,6 +550,27 @@ def test_a_rescan_retires_what_a_publication_committed_while_it_waited(
     assert published.retired_at > recorded > requested
 
 
+def test_a_claim_pays_the_restart_its_scan_owes(
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site = capacity_site
+    day, candidate = stop_site(site, monkeypatch)
+    scans = OutageDetectionScan.objects.filter(plant=site.plant)
+    scans.update(
+        restart_owed_from=day,
+        restart_owed_configuration=configuration_of(site),
+        next_scan_at=MORNING,
+    )
+
+    claim = _claim(scans.get().pk, MORNING)
+
+    assert claim is not None
+    assert claim.start_day == history_limit(site)
+    assert scans.get().restart_owed_from is None
+    candidate.refresh_from_db()
+    assert candidate.retired_at is not None
+
+
 def test_a_rescan_by_an_operator_whose_rights_were_withdrawn_changes_nothing(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
