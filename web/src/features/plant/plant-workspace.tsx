@@ -34,12 +34,19 @@ import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
 import { onDemandSection } from "./on-demand-section";
+import { takesFile } from "./forecast-notice";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
 import { ForecastSection } from "./workspace/forecast-section";
 import { latestPlant } from "./workspace/latest-plant";
 import { usePlantNavigation } from "./workspace/navigation";
 
+const ProductionImport = dynamic(() =>
+    import("@/features/production/production-import").then(
+        (module) => module.ProductionImport,
+        sectionUnavailable,
+    ),
+);
 const PendingPlantSummary = dynamic(() =>
     import("./pending-plant-summary").then(
         (module) => module.PendingPlantSummary,
@@ -118,7 +125,7 @@ export function PlantWorkspace({
     const format = useFormat();
     const announce = useAnnounce();
     const headingRef = useRef<HTMLHeadingElement>(null);
-    const { propose } = useWorkspaceCapabilities();
+    const { manage, propose } = useWorkspaceCapabilities();
     const { tenant } = useWorkspace();
     const navigate = useNavigate();
     const refresh = useRefresh();
@@ -148,6 +155,10 @@ export function PlantWorkspace({
     const isPending = status === "pending";
     const neverApproved =
         (isPending || status === "rejected") && !configuration;
+    const takesFileBeforeApproval =
+        manage &&
+        isPending &&
+        currentPlant.parameters?.forecast_reasons.some(takesFile);
     const [comparisonDays, setComparisonDays] = useState<PlantDays>();
     const tomorrow = plantDay(timezone, 1);
     const forecastDate = date ?? tomorrow;
@@ -306,7 +317,18 @@ export function PlantWorkspace({
                                 }}
                             />
                         ) : neverApproved ? (
-                            <Notice>{t("productionAfterApproval")}</Notice>
+                            takesFileBeforeApproval ? (
+                                <ProductionImport
+                                    scope={scope}
+                                    current
+                                    awaitsApproval
+                                    primaryUpload
+                                    editing={false}
+                                    onChanged={() => void changed()}
+                                />
+                            ) : (
+                                <Notice>{t("productionAfterApproval")}</Notice>
+                            )
                         ) : (
                             <ProductionSection
                                 scope={scope}

@@ -13,8 +13,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   and forecast eligibility before submission (`array_overrides` apply only to roof and fixed-ground arrays;
   tracker assumptions stay read-only and are corrected through support).
 - The review and pending summary read ordered reasons from `src/pyracast/method_forecasts/readiness.py`.
-  Missing production data appears alongside dated layout problems, including a file needed after approval.
-  Administrators can correct inputs. Viewers see who can act. Approval alone does not promise a forecast.
+  Missing production data appears alongside dated layout problems. Administrators can correct inputs;
+  viewers see who can act.
 - The location, its plant, its technical details, its initial capacity/layout/equipment rows and its initial
   licence-and-sales row are created in one atomic transaction (`register_plant` → `create_plant`); an optional
   licensed EIC code is proposed in the same transaction without connecting until accepted
@@ -24,7 +24,9 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   (`src/pyracast/metering/directory_search.py`). A search reads only the held real-time list, where a proposal is
   matched; it asks the market nothing and stores nothing.
 - Until a plant is first approved, also after a refusal, the Forecast tab shows the submitted record in the
-  plant's `display_units` with what a forecast still needs, and Production only says when it opens.
+  plant's `display_units` with what a forecast still needs. Production only says when it opens; in the first
+  review of a plant that needs a file it takes the file, which is saved after approval
+  ([file imports](production-values.md#file-imports)). No error of a file may stop an approval.
 
 ## Review
 - A plant or location change in review is a step waiting for the platform administrator, listed with the
@@ -37,7 +39,7 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   withdraw a code before or after approval. Cancelling a correction keeps the proposal and any confirmation.
   After approval the dispatcher attempts connection while the confirmed local evidence still matches.
   An existing connection continues until a switch succeeds.
-- One snapshot supplies the review page, declarations (including consumption sites) and market identity.
+- One snapshot supplies the review page, declarations and market identity.
   Approval rechecks them under lock, with or without a site. A change refuses the submission and presents
   the current evidence for review. The approval event records that market identity or its absence.
 - A live connection takes precedence. A separate pending replacement remains outside that approval.
@@ -51,9 +53,8 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   the first forecast collection ([solcast-collection](solcast-collection.md)).
 - Reject and suspend need a reason the customer reads. Each decision mails the workspace administrators; a
   repeated one records and mails nothing.
-- Approval forms identify connected meters or qualifying proposals by code, registered name,
-  real-time and settlement IDs, with connection revision or customer confirmation; production data
-  and approval summaries list pending replacements separately.
+- Approval forms identify connected meters or qualifying proposals by code, registered name and IDs;
+  pending replacements are listed separately.
 - Workspace administrators confirm the registered name of one unrestricted real-time match with at
   most one settlement result. Local evidence drives approval and confirmation; versions cover
   visible state, receipts bind submissions to displayed proposals through live connection changes

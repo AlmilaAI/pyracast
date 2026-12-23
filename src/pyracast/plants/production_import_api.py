@@ -24,6 +24,7 @@ from pyracast.plants.models import (
     ProductionImportJobStatus,
     ProductionImportUnit,
 )
+from pyracast.plants.production_import_analysis import warnings_shown
 from pyracast.plants.production_import_jobs import review_action, summaries, upload
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
 from pyracast.plants.serializers import DisplayUnitsOutput
@@ -79,15 +80,12 @@ class ProductionImportsOutput(serializers.Serializer[dict[str, Any]]):
 _INTERNAL_REVIEW_FIELDS = frozenset(
     {"capacity_min_mw", "capacity_max_mw", "night_zeroed", "daylight_rest_zeroed"}
 )
-_CUSTOMER_REVIEW_WARNINGS = frozenset({"sun_offset_warning", "timestamp_edge_sun_mismatch"})
 
 
 def _customer_review(review: dict[str, Any]) -> dict[str, Any]:
     filtered = {k: v for k, v in review.items() if k not in _INTERNAL_REVIEW_FIELDS}
     if "warnings" in filtered:
-        filtered["warnings"] = [
-            warning for warning in filtered["warnings"] if warning in _CUSTOMER_REVIEW_WARNINGS
-        ]
+        filtered["warnings"] = warnings_shown(filtered)
     return filtered
 
 
@@ -100,7 +98,7 @@ def _data(plant: Plant, job: ProductionImportJob) -> dict[str, Any]:
         "file_unit": job.file_unit,
         "interval_minutes": job.interval_minutes,
         "measurement_basis": job.measurement_basis,
-        "timezone": job.configuration.timezone,
+        "timezone": (job.configuration or plant.region).timezone,
         "review_version": job.review_version,
         "review": _customer_review(job.review),
         "progress": {k: v for k, v in job.progress.items() if k != "fingerprints"},

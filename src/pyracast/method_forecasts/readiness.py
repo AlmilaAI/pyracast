@@ -35,6 +35,7 @@ from pyracast.plants.layout import (
 )
 from pyracast.plants.models import (
     METHOD_SERIES,
+    OPEN_IMPORT_STATUSES,
     LicenceKind,
     MeasurementBasis,
     MethodIssue,
@@ -42,6 +43,7 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     MountKind,
     Plant,
+    ProductionImportJob,
     ProductionObservation,
     StorageCoupling,
 )
@@ -94,6 +96,7 @@ class ProductionDataRemedy(TextChoices):
     MARKET_CODE = "market_code"
     PRODUCTION_FILE = "production_file"
     PRODUCTION_FILE_OR_MARKET_CODE = "production_file_or_market_code"
+    PRODUCTION_FILE_RECEIVED = "production_file_received"
     MARKET_CODE_CONNECT = "market_code_connect"
     MARKET_CODE_CORRECT = "market_code_correct"
     MARKET_CODE_REVIEW = "market_code_review"
@@ -161,6 +164,7 @@ class PlantReadinessInput:
     region_status: str | None = None
     has_configuration: bool = False
     has_meter_evidence: bool = False
+    has_confirmed_file: bool = False
     market_code: MarketCodeReadiness = field(default_factory=MarketCodeReadiness)
     has_ever_issued: bool = False
     has_facts_in_cell: bool = False
@@ -299,7 +303,7 @@ def _production_data_reason(state: PlantReadinessInput) -> ForecastReason | None
         or state.licence_kind == LicenceKind.UNLICENSED
     ):
         remedy = action.PRODUCTION_FILE
-        after = not approved
+        after = state.preview or (not approved and state.has_configuration)
     elif state.preview_has_eic:
         return None
     elif market.connection_state == "connected" or market.proposal_state == "accepted":
@@ -327,6 +331,11 @@ def _production_data_reason(state: PlantReadinessInput) -> ForecastReason | None
             if state.licence_kind == LicenceKind.LICENSED
             else action.PRODUCTION_FILE_OR_MARKET_CODE
         )
+    if state.has_confirmed_file and remedy in (
+        action.PRODUCTION_FILE,
+        action.PRODUCTION_FILE_OR_MARKET_CODE,
+    ):
+        remedy, owner = action.PRODUCTION_FILE_RECEIVED, actor.NONE
     return ForecastReason(
         ForecastWaitCode.NO_PRODUCTION_DATA, owner, remedy=remedy, after_approval=after
     )
@@ -532,6 +541,7 @@ class _ReadinessFields(TypedDict):
     downloading: bool
     has_proposal: bool
     has_observations: bool
+    has_confirmed_file: bool
 
 
 def _has_readiness(
@@ -565,6 +575,13 @@ def with_readiness(
             downloading=~Exists(history),
             has_proposal=Exists(PlantCodeProposal.objects.open().filter(plant_id=OuterRef("pk"))),
             has_observations=Exists(ProductionObservation.objects.filter(plant_id=OuterRef("pk"))),
+            has_confirmed_file=Exists(
+                ProductionImportJob.objects.filter(
+                    plant_id=OuterRef("pk"),
+                    status__in=OPEN_IMPORT_STATUSES,
+                    confirmed_at__isnull=False,
+                )
+            ),
         )
     )
 
@@ -607,6 +624,7 @@ def plants_forecast_reasons(
             feeds_consumer_at_connection_point=current.feeds_consumer_at_connection_point
             if current
             else None,
+            has_confirmed_file=plant.has_confirmed_file,
             market_code=codes[pk],
             has_ever_issued=plant.issued,
             has_facts_in_cell=plant.facts_pk is not None,

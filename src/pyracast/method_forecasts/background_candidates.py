@@ -35,6 +35,7 @@ from pyracast.update_clock import in_update_window
 from .background_admission import (
     BackgroundKind,
     CycleAdmission,
+    actionable_production_import,
     ordinary_background_due,
     quiet,
     ready_forecast_updates,
@@ -389,12 +390,13 @@ def has_background_candidates(
     )
     imports = (
         ProductionImportJob.objects.filter(
+            actionable_production_import(moment),
             status__in=(
                 ImportStatus.UPLOADED,
                 ImportStatus.QUEUED,
                 ImportStatus.ANALYSING,
                 ImportStatus.WRITING,
-            )
+            ),
         )
         .order_by()
         .annotate(kind=Value("background", output_field=CharField()))

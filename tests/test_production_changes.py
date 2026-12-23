@@ -41,7 +41,12 @@ from pyracast.plants.measurements import (
     select_production_measurements,
 )
 from pyracast.plants.meter_outages import NO_OUTAGES
-from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
+from pyracast.plants.models import (
+    Plant,
+    PlantConfiguration,
+    ProductionImportJob,
+    ProductionObservation,
+)
 from pyracast.plants.observations import effective_entries
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -2466,7 +2471,6 @@ def test_direct_quality_edit_preserves_mwh_energy_bit_for_bit(
 def _upload_csv(system: System, plant: Plant, text: str, name: str = "readings.csv") -> Any:
     from django.core.files.uploadedfile import SimpleUploadedFile
 
-    from pyracast.plants.models import ProductionImportJob
     from pyracast.plants.production_import_jobs import review_action, upload
     from pyracast.plants.production_import_runtime import deliver_production_import
 
@@ -3692,6 +3696,7 @@ def test_import_classify_and_manual_projection_agree_on_coverage_violations(
             "meter",
         )
 
+    run = ProductionImportJob(code_run=cfg.code_run, measurement_basis=cfg.measurement_basis)
     for rows in (
         [reading(h08, "1.500000"), reading(h09, "1.500000")],
         [
@@ -3704,7 +3709,7 @@ def test_import_classify_and_manual_projection_agree_on_coverage_violations(
         (chunk,) = chunks(rows)
         selected = select_production_measurements(plant, cfg, h08, h10, NOW)
         c_touched, c_run0, c_active, c_manual = _classify_projection(
-            cfg, selected, chunk, blocked=set(), now=NOW
+            run, selected, chunk, blocked=set(), now=NOW
         )
         c_violations = _coverage_violations(
             c_touched,
