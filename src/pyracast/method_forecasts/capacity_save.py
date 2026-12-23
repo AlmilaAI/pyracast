@@ -16,12 +16,10 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.incidents.capacity_in_service import check_capacity_change, first_capacity_change
+from pyracast.incidents.capacity_in_service import check_capacity_change
 from pyracast.incidents.operations import live_partial_outages
 from pyracast.incidents.stop_decisions import capacity_behind_stops_changed
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts.outage_runtime import recheck_capacity_history
-from pyracast.method_forecasts.outage_sources import current_reference_models
 from pyracast.plants.calibration_runs import SupersedeReason, supersede_open_runs
 from pyracast.plants.capacity import (
     POSITIVE_CAPACITY,
@@ -567,23 +565,11 @@ def record_capacity_change(
         },
     )
     supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
-    changed = first_capacity_change(before, after, outages, plant.region.timezone)
     Plant.objects.filter(pk=plant.pk, forecast_updates_dirty_since__isnull=True).update(
         forecast_updates_dirty_since=now
     )
     if plant.forecast_updates_dirty_since is None:
         plant.forecast_updates_dirty_since = now
-    past_limit_change = (
-        changed
-        if changed is not None and changed <= local_day(now, plant.region.timezone)
-        else None
-    )
-    configuration = plant.current_configuration
-    models_changed = configuration is not None and current_reference_models(
-        configuration, before
-    ) != current_reference_models(configuration, after)
-    if past_limit_change is not None or models_changed:
-        recheck_capacity_history(plant, past_limit_change, now, models_changed=models_changed)
     metered_differently = first_difference(before, after, key=_shown_by_the_meter)
     if metered_differently is not None:
         since = local_day_bounds(metered_differently, plant.region.timezone)[0]

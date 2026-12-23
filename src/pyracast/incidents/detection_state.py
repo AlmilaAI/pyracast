@@ -58,12 +58,6 @@ class OutageReferenceUnresolvedReason(models.TextChoices):
     )
 
 
-ACTIONABLE_UNRESOLVED_REASONS = frozenset(
-    {
-        OutageReferenceUnresolvedReason.PAIRED_REFERENCE_UNAVAILABLE,
-        OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE,
-    }
-)
 RULE_UNRESOLVED_REASONS = frozenset(
     {
         OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
@@ -156,15 +150,6 @@ class OutageDetectionScan(models.Model):
         )
 
 
-def has_scanned(scan: OutageDetectionScan | None, configuration_id: int, day: date) -> bool:
-    return (
-        scan is not None
-        and scan.configuration_id == configuration_id
-        and scan.processed_through is not None
-        and day <= scan.processed_through
-    )
-
-
 def current_scan(plant: Plant) -> models.QuerySet[OutageDetectionScan]:
     active_meter = current_outage_meter_revisions(plant.current_configuration).values("pk")[:1]
     return (
@@ -195,14 +180,12 @@ class DetectionStatus(TypedDict):
 
 
 def detection_status(plant: Plant) -> DetectionStatus:
-    """The current scan's status and figures, and pending while the plant's scan owes a
-    restart in any scope: until it runs, the cards it replaces are hidden and reviews wait."""
+    """What the last scan stored for the plant's configuration and meter; no scan runs any more."""
     row = (
         OutageDetectionScan.objects.filter(plant=plant)
         .annotate(current=models.Exists(current_scan(plant).filter(pk=models.OuterRef("pk"))))
         .values(
             "current",
-            "restart_owed_from",
             "data_status",
             "evaluated_at",
             "last_usable_at",
@@ -217,12 +200,11 @@ def detection_status(plant: Plant) -> DetectionStatus:
             last_usable_at=row["last_usable_at"],
             processed_through=row["processed_through"],
         )
-    if row is not None and row["restart_owed_from"] is not None:
-        status = DetectionDataStatus.PENDING
-    elif plant.current_configuration_id is None:
-        status = DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-    else:
-        status = DetectionDataStatus.REFERENCE_UNVERIFIED
+    status = (
+        DetectionDataStatus.UNSUPPORTED_CONFIGURATION
+        if plant.current_configuration_id is None
+        else DetectionDataStatus.REFERENCE_UNVERIFIED
+    )
     return DetectionStatus(
         data_status=status, evaluated_at=None, last_usable_at=None, processed_through=None
     )

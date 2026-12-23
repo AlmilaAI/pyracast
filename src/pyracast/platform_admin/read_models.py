@@ -28,7 +28,6 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     SnapshotSourceKind,
 )
-from pyracast.incidents.detection_state import OutageReferenceUnresolvedReason
 from pyracast.json_transforms import KT
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
 from pyracast.metering.market_controls import RECHECK_WAIT
@@ -47,7 +46,6 @@ from pyracast.metering.official_schedule_status import ScheduleSteps, schedule_s
 from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
 from pyracast.method_forecasts.forecast_update_reconcile import forecast_update_summary
 from pyracast.method_forecasts.models import MethodSlotJob
-from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastWaitCode,
@@ -434,40 +432,6 @@ def stopped_forecast_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return {region_id: reasons.get(region_id, ()) for region_id in stopped}
 
 
-OUTAGE_REFERENCE_UNRESOLVED_REASONS: Mapping[OutageReferenceUnresolvedReason, StrPromise] = {
-    OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED: gettext_lazy(
-        "Baseline could not freeze on available history. Check capacity and recorded outages, "
-        "or wait for more comparable days."
-    ),
-    OutageReferenceUnresolvedReason.PAIRED_INCONSISTENT_WEEKS: gettext_lazy(
-        "Candidate references disagreed across holdout weeks. Waiting for more comparable weeks."
-    ),
-    OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED: gettext_lazy(
-        "Holdout error or bias exceeded the acceptance limit. Check capacity and recorded "
-        "outages, or wait for cleaner history."
-    ),
-    OutageReferenceUnresolvedReason.SATELLITE_AREA_UNSUPPORTED: gettext_lazy(
-        "Plant location is outside satellite irradiance coverage. An outage reference cannot "
-        "be established automatically for this location."
-    ),
-    OutageReferenceUnresolvedReason.PAIRED_REFERENCE_UNAVAILABLE: gettext_lazy(
-        "Bound reference connection is unavailable or unverified. Validate and verify the "
-        "reference connection or re-enable its account."
-    ),
-    OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE: gettext_lazy(
-        "Satellite irradiance access is unavailable or blocked. Check the weather credential, "
-        "account exposure buffer and open weather incidents in Settings."
-    ),
-}
-
-
-def outage_reference_unresolved_reasons(_window: Window) -> dict[int, tuple[str, ...]]:
-    return {
-        region_id: (str(OUTAGE_REFERENCE_UNRESOLVED_REASONS[reason]),)
-        for region_id, reason in current_unresolved_references().items()
-    }
-
-
 FAILED_MORNING_REASONS: Mapping[str, StrPromise] = {
     MethodIssueStatus.FACTS_INCOMPLETE: gettext_lazy("the plant's details are incomplete."),
     MethodIssueStatus.NO_CONFIGURATION: gettext_lazy("the plant has no technical details."),
@@ -506,7 +470,6 @@ REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "weather_unreadable": unreadable_reasons,
     "plants_not_forecast_yet": not_forecast_yet_reasons,
     "forecasts_stopped": stopped_forecast_reasons,
-    "outage_reference_unresolved": outage_reference_unresolved_reasons,
     "failed_method_jobs": failed_morning_reasons,
 }
 
@@ -538,10 +501,6 @@ STEP_ACTIONS: Mapping[WaitingStep, tuple[StrPromise, Callable[[int], str]]] = {
         gettext_lazy("Confirm what the plan measures"),
         lambda region_id: _plan_page(region_id, "#basis-title"),
     ),
-    WaitingStep.OUTAGE_REFERENCE_MISSING: (
-        gettext_lazy("Check the outage reference"),
-        lambda region_id: reverse("admin:workspace_plant", args=(region_id,)),
-    ),
     WaitingStep.PLANT_CODE_UNRESOLVED: (
         gettext_lazy("Check the plant code"),
         production_review_url,
@@ -553,45 +512,19 @@ STEP_ACTIONS: Mapping[WaitingStep, tuple[StrPromise, Callable[[int], str]]] = {
 }
 
 
-ACTIONABLE_OUTAGE_ACTIONS: Mapping[
-    OutageReferenceUnresolvedReason | None, tuple[StrPromise, Callable[[int], str]]
-] = {
-    OutageReferenceUnresolvedReason.PAIRED_REFERENCE_UNAVAILABLE: (
-        gettext_lazy("Check the outage reference connection"),
-        lambda region_id: reverse("admin:workspace_plant", args=(region_id,)),
-    ),
-    OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE: (
-        gettext_lazy("Check satellite weather access"),
-        lambda _region_id: reverse("admin:workspace_settings", fragment="weather-history"),
-    ),
-}
-
-
-def _waiting_step_action(
-    step: WaitingStep,
-    region_id: int,
-    unresolved: Mapping[int, OutageReferenceUnresolvedReason],
-    since: datetime | None,
-) -> IssueAction:
-    label, make_url = (
-        ACTIONABLE_OUTAGE_ACTIONS.get(
-            unresolved.get(region_id), STEP_ACTIONS[WaitingStep.OUTAGE_REFERENCE_MISSING]
-        )
-        if step == WaitingStep.OUTAGE_REFERENCE_MISSING
-        else STEP_ACTIONS[step]
-    )
+def _waiting_step_action(step: WaitingStep, region_id: int, since: datetime | None) -> IssueAction:
+    label, make_url = STEP_ACTIONS[step]
     return IssueAction(str(label), make_url(region_id), since)
 
 
 def waiting_step_actions(now: datetime) -> dict[int, tuple[IssueAction, ...]]:
-    unresolved = current_unresolved_references()
     sent = approvals_waiting()
     return {
         region_id: tuple(
-            _waiting_step_action(step, region_id, unresolved, sent.get(region_id, {}).get(step))
+            _waiting_step_action(step, region_id, sent.get(region_id, {}).get(step))
             for step in steps
         )
-        for region_id, steps in waiting_steps(now, unresolved=unresolved, approvals=sent).items()
+        for region_id, steps in waiting_steps(now, approvals=sent).items()
     }
 
 

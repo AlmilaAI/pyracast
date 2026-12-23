@@ -52,10 +52,6 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   these rows out.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
   Only a recorded resolution clears it.
-- `outage_reference_unresolved` (`alarm=False`, internal apart) lists approved plants whose
-  automatic outage reference is refused, out of area or blocked, with its reason. Only
-  `paired_reference_unavailable` and `satellite_access_unavailable` add `outage_reference_missing`
-  to `steps_waiting_for_platform_admin`.
 - A new step for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its
   console link to `STEP_ACTIONS` in `src/pyracast/platform_admin/read_models.py`.
 - After 20 minutes the watchdog reports waiting steps as a warning and everything else as delivery unhealthy

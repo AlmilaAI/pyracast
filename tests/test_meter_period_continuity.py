@@ -120,7 +120,7 @@ from tests.support.outage_scan import (
     scan_days,
     scan_through,
 )
-from tests.support.plant_capacity import FIRST, MORNING, CapacitySite
+from tests.support.plant_capacity import MORNING, CapacitySite
 from tests.support.plant_capacity import capacity_site as capacity_site
 from tests.support.plant_operations import make_plant, set_plant_inverter, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
@@ -1704,10 +1704,9 @@ def test_a_meterless_scan_is_not_published_across_a_reconnect_and_a_disconnect(
 # M13 · A restart in the gap keeps the meter.
 
 
-@pytest.mark.parametrize("kind", ["rescan", "capacity"])
 @pytest.mark.parametrize("comes_back", ["same_meter", "replacement"])
 def test_a_restart_while_the_meter_is_away_keeps_its_meter(
-    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, kind: str, comes_back: str
+    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, comes_back: str
 ) -> None:
     site = capacity_site
     plant, admin = site.plant, site.system.admin
@@ -1721,7 +1720,7 @@ def test_a_restart_while_the_meter_is_away_keeps_its_meter(
     assert pending.count() == 1
     detach(monkeypatch, plant, admin, MORNING - HOUR)
 
-    restart(kind, site, entry=1, row=FIRST | {"dc_capacity_mw": 122})
+    restart("rescan", site)
     scan.refresh_from_db()
     assert scan.checkpoint["meter_identity"] == identity
     assert not pending.exists()

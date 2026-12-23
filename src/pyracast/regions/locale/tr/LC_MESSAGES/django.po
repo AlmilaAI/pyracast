@@ -629,14 +629,6 @@ msgstr "Doğrulama veya kurtarma kodu"
 msgid "Automatic"
 msgstr "Otomatik"
 
-msgid ""
-"Automatic outage detection could not establish a verified reference for "
-"these plants yet. More data, time or a corrected plant record is needed."
-msgstr ""
-"Otomatik kesinti tespiti bu santraller için henüz doğrulanmış bir referans "
-"belirleyemedi. Daha fazla veri, zaman veya düzeltilmiş santral kaydı "
-"gerekiyor."
-
 msgid "Automatic verification"
 msgstr "Otomatik doğrulama"
 
@@ -701,13 +693,6 @@ msgstr "Geri takip"
 msgid "Based on revision"
 msgstr "Esas alınan revizyon"
 
-msgid ""
-"Baseline could not freeze on available history. Check capacity and recorded "
-"outages, or wait for more comparable days."
-msgstr ""
-"Mevcut geçmişte taban çizgisi sabitlenemedi. Kapasite ve kayıtlı kesintileri"
-" kontrol edin veya daha fazla karşılaştırılabilir gün bekleyin."
-
 msgid "Before"
 msgstr "Önce"
 
@@ -736,13 +721,6 @@ msgstr "Her iki kapasite de sonlu ve pozitif olmalıdır."
 
 msgid "Both connections must declare their DC capacity."
 msgstr "Her iki bağlantı da DC kapasitesini bildirmelidir."
-
-msgid ""
-"Bound reference connection is unavailable or unverified. Validate and verify"
-" the reference connection or re-enable its account."
-msgstr ""
-"Bağlı referans bağlantısı kullanılamıyor veya doğrulanmadı. Referans "
-"bağlantısını doğrulayıp onaylayın veya hesabını yeniden etkinleştirin."
 
 msgid "Busiest UTC day of the last 7"
 msgstr "Son 7 günün en yoğun UTC günü"
@@ -790,13 +768,6 @@ msgstr "İptal edildi"
 
 msgid "Cancelled by settings change"
 msgstr "Ayar değişikliğiyle iptal edildi"
-
-msgid ""
-"Candidate references disagreed across holdout weeks. Waiting for more "
-"comparable weeks."
-msgstr ""
-"Aday referanslar doğrulama haftalarında tutarlı sonuç vermedi. Daha fazla "
-"karşılaştırılabilir hafta bekleniyor."
 
 msgid ""
 "Cannot stop collection while an active plant mapping subscribes to this "
@@ -882,9 +853,6 @@ msgid "Check notification worker availability and the delivery deadline."
 msgstr ""
 "Bildirim işçisinin kullanılabilirliğini ve teslim son tarihini denetleyin."
 
-msgid "Check satellite weather access"
-msgstr "Uydu hava erişimini kontrol edin"
-
 msgid "Check the EPİAŞ identifiers and message below."
 msgstr "EPİAŞ kimliklerini ve aşağıdaki mesajı denetleyin."
 
@@ -925,12 +893,6 @@ msgstr ""
 
 msgid "Check the notification worker and the dispatcher."
 msgstr "Bildirim çalışanını ve dağıtıcıyı kontrol edin."
-
-msgid "Check the outage reference"
-msgstr "Kesinti referansını kontrol edin"
-
-msgid "Check the outage reference connection"
-msgstr "Kesinti referansı bağlantısını kontrol edin"
 
 msgid "Check the plant code"
 msgstr "Santral kodunu kontrol edin"
@@ -2226,13 +2188,6 @@ msgstr "Geçmiş veriler eksik"
 msgid "History window closed"
 msgstr "Geçmiş veri toplama aralığı kapandı"
 
-msgid ""
-"Holdout error or bias exceeded the acceptance limit. Check capacity and "
-"recorded outages, or wait for cleaner history."
-msgstr ""
-"Doğrulama hatası veya sapması kabul sınırını aştı. Kapasite ve kayıtlı "
-"kesintileri kontrol edin veya daha temiz geçmiş verisi bekleyin."
-
 msgid "Hourly source unknown"
 msgstr "Saatlik kaynak bilinmiyor"
 
@@ -3469,9 +3424,6 @@ msgstr ""
 "Kesinti kayıtları %(date)s günü istasyon içeriyor. İstasyon sayısını "
 "değiştirmeden önce bu kayıtları sonlandırın."
 
-msgid "Outage reference unresolved"
-msgstr "Kesinti referansı belirlenemedi"
-
 msgid "Outage updated"
 msgstr "Kesinti güncellendi"
 
@@ -3666,13 +3618,6 @@ msgstr "Santral geri dönüşüm kutusunda"
 
 msgid "Plant list"
 msgstr "Santral listesi"
-
-msgid ""
-"Plant location is outside satellite irradiance coverage. An outage reference"
-" cannot be established automatically for this location."
-msgstr ""
-"Santral konumu uydu ışınım kapsama alanının dışında. Bu konum için kesinti "
-"referansı otomatik belirlenemiyor."
 
 msgid "Plant meter: %(basis)s."
 msgstr "Santral sayacı: %(basis)s."
@@ -4673,13 +4618,6 @@ msgstr ""
 
 msgid "Same value repeated for hours"
 msgstr "Saatlerce tekrarlanan aynı değer"
-
-msgid ""
-"Satellite irradiance access is unavailable or blocked. Check the weather "
-"credential, account exposure buffer and open weather incidents in Settings."
-msgstr ""
-"Uydu ışınım erişimi kullanılamıyor veya engelli. Ayarlar sayfasında hava "
-"durumu anahtarını, hesap kullanım tamponunu ve açık olayları kontrol edin."
 
 msgid "Save 1 to 2,000 values at a time."
 msgstr "Tek seferde 1 ile 2.000 arasında değer kaydedin."

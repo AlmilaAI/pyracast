@@ -20,7 +20,6 @@ One page per area: the rules a change there must keep. Rules that span areas are
 | | How do plant facts change over time? | [plant-details](plant-details.md) |
 | | What happens when a plant is deleted? | [plant-trash-and-restore](plant-trash-and-restore.md) |
 | | How are outages recorded and reviewed? | [outage-management](outage-management.md) |
-| | How are possible outages found? | [outage-detection](outage-detection.md) |
 | | How is a stop of the whole plant found and asked about? | [full-stops](full-stops.md) |
 | | When is a plant asked about zero-price hours? | [zero-price-hours](zero-price-hours.md) |
 | Measurements | How are measured values written and exported? | [production-values](production-values.md) |

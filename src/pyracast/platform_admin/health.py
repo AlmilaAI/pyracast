@@ -173,16 +173,6 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
         recent=False,
     ),
-    "outage_reference_unresolved": Presentation(
-        gettext_lazy("Outage reference unresolved"),
-        gettext_lazy(
-            "Automatic outage detection could not establish a verified reference for these "
-            "plants yet. More data, time or a corrected plant record is needed."
-        ),
-        PLANTS,
-        "review",
-        recent=False,
-    ),
     "morning_weather_late": Presentation(
         gettext_lazy("Morning weather data late"),
         gettext_lazy("Some weather data was late on at least 3 mornings in the last 14 days."),

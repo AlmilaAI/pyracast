@@ -56,7 +56,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import configure_reminders, recipient_limit
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, OUTAGE_DETECTION
+from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.method_outlook import method_outlook
@@ -84,6 +84,7 @@ from tests.support.morning import weather
 from tests.support.notifications import LOCAL_MAIL, attached_sheet, freeze, member_set
 from tests.support.ob4 import APPROVED_AT, MORNING, SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
+from tests.support.outage_reference import due_scans
 from tests.support.outage_scan import decision_evidence
 from tests.support.plant_operations import make_plant
 
@@ -468,7 +469,7 @@ def test_method_claim_does_not_read_provider_tables_for_an_approved_plant(
     _without_provider_queries(claim)
 
 
-def test_site_free_forecast_mail_and_outage_paths_do_not_read_provider_tables(
+def test_site_free_forecast_and_mail_paths_do_not_read_provider_tables(
     site_free: SiteFree,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -529,14 +530,6 @@ def test_site_free_forecast_mail_and_outage_paths_do_not_read_provider_tables(
     _without_provider_queries(authorize)
     _without_provider_queries(compose_report)
     _without_provider_queries(read_outlook)
-    actor = OUTAGE_DETECTION.make_actor(StubBroker())
-
-    def scan_outage() -> None:
-        assert outage_runtime.dispatch_outage_detection(actor, now=OUTAGE_TICK) == 1
-        scan = OutageDetectionScan.objects.get(plant=site_free.plant)
-        assert outage_runtime._claim(scan.pk, OUTAGE_TICK) is not None
-
-    _without_provider_queries(scan_outage)
 
 
 def test_site_free_plant_has_a_missing_forecast_alert_and_schedule_link(
@@ -565,8 +558,7 @@ def test_site_free_outage_scan_uses_its_approved_configuration_location(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _approve_ob4_plant(site_free, monkeypatch)
-    actor = OUTAGE_DETECTION.make_actor(StubBroker())
-    assert outage_runtime.dispatch_outage_detection(actor, now=OUTAGE_TICK) == 1
+    due_scans(OUTAGE_TICK)
     scan = OutageDetectionScan.objects.get(plant=site_free.plant)
     assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
 
