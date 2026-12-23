@@ -11,9 +11,9 @@ A plant can have one open request.
   complete, no confirmed production file is still being saved, no market reading older than the two-day
   meter lag is owed, and 60 days with production the calculation can use lie before the day
   (`missing_work` in `src/pyracast/method_forecasts/retrospective.py`). A day with an estimate from any
-  morning time is not missing, nor proposed by the console. Days that older production
-  qualifies later follow by themselves. Internal workspaces, and plants whose newest details rest on
-  withdrawn weather, are left to the administrator.
+  morning time is not missing; unless it is stale, the console leaves it off both ends of its proposal.
+  Days that older production qualifies later follow by themselves. Internal workspaces, and plants whose
+  newest details rest on withdrawn weather, are left to the administrator.
 - Outside live priority, `src/pyracast/method_forecasts/retrospective_reconcile.py` queues existing
   estimates whose capacity or plant facts revision changed, even if the figures would stay the same.
   A corrected site counts even within one weather cell. A weather withdrawal or its automatic

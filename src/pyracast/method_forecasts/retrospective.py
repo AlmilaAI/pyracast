@@ -494,18 +494,16 @@ def _estimated_days(selection: Selection, period: Period) -> set[date]:
 
 
 def _default_days(selection: Selection, period: Period) -> tuple[date, date] | None:
-    slots = _period_slots(period)
-    days = len(slots)
     estimated = _estimated_days(selection, period)
     missing = [
         item.slot.target_date
-        for item in _work(selection, slots)
+        for item in _work(selection, _period_slots(period))
         if item.state != SlotState.ABSENT or item.slot.target_date not in estimated
     ]
     if not missing:
         return None
-    last = period.last if days <= MAX_UNITS else max(missing)
-    return max(period.first, last - (MAX_UNITS - 1) * DAY), last
+    last = max(missing)
+    return max(min(missing), last - (MAX_UNITS - 1) * DAY), last
 
 
 def selection_plant(region_id: int) -> Plant | None:
