@@ -95,7 +95,13 @@ from pyracast.orchestration.kinds import (
     FORECAST_UPDATE_FORWARD,
     register_actors,
 )
-from pyracast.plants.capacity import Correct, Row, capacity_rows, latest_capacity
+from pyracast.plants.capacity import (
+    CapacityStation,
+    Correct,
+    Row,
+    capacity_rows,
+    latest_capacity,
+)
 from pyracast.plants.comparison_figure import comparison_figure, issued_hourly_forecast
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.issue_choice import (
@@ -368,10 +374,12 @@ def test_scope_introducing_times_and_malformed_evidence_boundaries(
             rp.plant.pk,
             baseline_cap_rev=cap0.revision,
             current_cap_rev=cap0.revision + 1,
+            current_incidents=(),
             call_first=HISTORY_FROM,
             last_target_day=FIRST,
             zone=ZONE,
             measurement_basis=MeasurementBasis.NET_EXPORT,
+            inverter_ac=False,
             cutoff=t3 + timedelta(minutes=1),
             cap_history_cache={},
             cap_rows_cache={},
@@ -384,10 +392,12 @@ def test_scope_introducing_times_and_malformed_evidence_boundaries(
             rp.plant.pk,
             baseline_cap_rev=cap0.revision,
             current_cap_rev=cap0.revision + 1,
+            current_incidents=(),
             call_first=HISTORY_FROM,
             last_target_day=FIRST,
             zone=ZONE,
             measurement_basis=MeasurementBasis.NET_EXPORT,
+            inverter_ac=False,
             cutoff=t1,  # cutoff before cap0+1 -> history < 2
             cap_history_cache={},
             cap_rows_cache={},
@@ -420,10 +430,12 @@ def test_scope_introducing_times_and_malformed_evidence_boundaries(
             rp.plant.pk,
             baseline_cap_rev=cap0.revision,
             current_cap_rev=cap0.revision + 3,
+            current_incidents=(),
             call_first=HISTORY_FROM,
             last_target_day=FIRST + timedelta(days=1),
             zone=ZONE,
             measurement_basis=MeasurementBasis.NET_EXPORT,
+            inverter_ac=False,
             cutoff=t5 + timedelta(minutes=1),
             cap_history_cache={},
             cap_rows_cache={},
@@ -1668,3 +1680,84 @@ def test_change_introducing_time_ignores_incident_revisions_after_version_commit
         change_introducing_time(issue, None, version, cutoff=LIVE_SLOT + timedelta(minutes=12))
         == t1
     )
+
+
+def _report_station_out(rp: ReplayPlant, number: int) -> None:
+    save_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        kind="inverter",
+        title="Transformer",
+        notes="",
+        starts_at=local_day_bounds(FIRST - timedelta(days=1), ZONE)[0],
+        ends_at=None,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[number],
+        available_dc_mw=None,
+    )
+
+
+def _record_station_powers(rp: ReplayPlant, at: datetime, powers: tuple[float, ...]) -> None:
+    capacity = latest_capacity(rp.plant.pk, as_of=at)
+    assert capacity is not None
+    for revision, row in enumerate(capacity_rows(capacity), start=capacity.revision):
+        save_capacity(
+            WorkspaceMember(rp.system.member),
+            rp.system.tenant.pk,
+            rp.system.region.pk,
+            rp.plant.pk,
+            revision,
+            Correct(
+                replace(
+                    row,
+                    inverter_station_count=len(powers),
+                    stations=tuple(
+                        CapacityStation(number, ac_capacity_mw=power)
+                        for number, power in enumerate(powers, start=1)
+                    ),
+                )
+            ),
+        )
+
+
+def test_station_powers_entered_during_an_outage_date_the_change(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    rp = _seed_plant(monkeypatch, settings, label="intro_powers")
+    rp.morning(LIVE_SLOT)
+    issue = rp.issue_on(FIRST)
+    out_at, powers_at, renewed_at = (LIVE_SLOT + timedelta(minutes=late) for late in (10, 20, 30))
+    rp.at(out_at)
+    _report_station_out(rp, 1)
+    rp.at(powers_at)
+    _record_station_powers(rp, powers_at, (5.0, *[1.0] * 9))
+    rp.at(renewed_at)
+    call = call_key_for_issue(issue, ZONE)
+    (due,) = assess_plant_calls(rp.plant, renewed_at, call_keys=(call,)).due
+    assert due.due_since == powers_at
+
+    reconcile_forecast_updates(renewed_at)
+    for state in ForecastUpdateState.objects.filter(plant=rp.plant):
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    version = MethodIssueVersion.objects.filter(issue=issue).latest("version_number")
+    assert change_introducing_time(issue, None, version, cutoff=renewed_at) == powers_at
+
+
+def test_an_outage_of_a_station_added_since_the_issue_dates_the_change(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    rp = _seed_plant(monkeypatch, settings, label="intro_added")
+    rp.morning(LIVE_SLOT)
+    issue = rp.issue_on(FIRST)
+    added_at, out_at = (LIVE_SLOT + timedelta(minutes=late) for late in (10, 20))
+    rp.at(added_at)
+    _record_station_powers(rp, added_at, (1.0,) * 11)
+    rp.at(out_at)
+    _report_station_out(rp, 11)
+    call = call_key_for_issue(issue, ZONE)
+    (due,) = assess_plant_calls(rp.plant, out_at, call_keys=(call,)).due
+    assert due.due_since == out_at
