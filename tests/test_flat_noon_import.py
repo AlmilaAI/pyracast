@@ -4,7 +4,7 @@ from typing import NamedTuple
 
 import pytest
 
-from pyracast.plants.capacity import Row
+from pyracast.plants.capacity import Row, assumed_array_for_mounting
 from pyracast.plants.production_import_analysis import Analysis, analyse_file
 from pyracast.plants.production_import_reader import read_file
 from pyracast.plants.reading_checks import DayConditions, judge_readings
@@ -107,6 +107,19 @@ def test_a_fine_value_that_holds_over_noon_below_the_limit_is_frozen() -> None:
     two_values_show_no_step = "0 " * 9 + "8.4 " * 4 + "4.2" + " 0" * 10
     held = upload(datetime(2026, 6, 18), 60, "MWh", two_values_show_no_step, TRACKER)
     assert invalid(held) == ["8.4"] * 4
+
+
+@pytest.mark.parametrize(("mounting", "frozen"), [("fixed", 4), ("tracking", 0)])
+def test_a_step_that_hides_the_noon_of_a_tracker_shows_that_of_fixed_panels(
+    mounting: str, frozen: int
+) -> None:
+    layout = (assumed_array_for_mounting(mounting),)
+    plant = Row(1, date(2025, 1, 1), None, 14, inverter_capacity_mw=10, arrays=layout)
+    quarter_mwh_steps = (
+        "0 0 0 0 0 0 0 1.25 3.5 5.75 7.5 8.5 8.5 8.5 8.5 7.25 5.5 3.25 1.0 0 0 0 0 0"
+    )
+    held = upload(datetime(2026, 6, 18), 60, "MWh", quarter_mwh_steps, plant)
+    assert invalid(held) == ["8.5"] * frozen
 
 
 def test_a_plant_is_frozen_below_its_export_limit_and_not_at_it() -> None:

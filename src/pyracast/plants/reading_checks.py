@@ -11,6 +11,7 @@ from typing import Protocol
 from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import MeterPoint, power_ceiling_mw, power_limit
 from pyracast.plants.intervals import runs
+from pyracast.plants.models import MountKind
 from pyracast.plants.production_changes import PLAUSIBLE_CAPACITY_FACTOR
 from pyracast.plants.standing import within_standing_power
 from pyracast.solar import TimeWindows, daylight_window
@@ -23,8 +24,9 @@ MOST_SOLAR_CAPACITY_FACTOR = 1.10
 SPIKE_RISE = 0.40
 CALM_RANGE = 0.05
 CALM_READINGS = 2
-# Share by which a clear noon moves a tracker's output in two hours; a coarser step hides it.
-NOON_CHANGE = 0.01
+# Share by which a clear noon moves the output in two hours; a coarser step hides it.
+NOON_CHANGE_OF_FIXED_PANELS = 0.04
+NOON_CHANGE_OF_A_TRACKER = 0.01
 STEPS_PER_MW = 10_000
 FEWEST_VALUES_THAT_SHOW_A_STEP = 3
 # Days on each side whose highest readings tell what the plant usually reaches at that season.
@@ -243,6 +245,13 @@ def _step_mw(rows: Sequence[MeterReading]) -> float:
     return gcd(*values) / STEPS_PER_MW if len(values) >= FEWEST_VALUES_THAT_SHOW_A_STEP else 0.0
 
 
+def _noon_change(capacity: Row) -> float:
+    fixed = bool(capacity.arrays) and all(
+        array.mount == MountKind.FIXED for array in capacity.arrays
+    )
+    return NOON_CHANGE_OF_FIXED_PANELS if fixed else NOON_CHANGE_OF_A_TRACKER
+
+
 def _judge_repeats(
     rows: Sequence[MeterReading],
     conditions: DayConditions,
@@ -271,7 +280,7 @@ def _judge_repeats(
             by_logger
             or power < 0.98 * peak
             or power < 0.45 * capacity.dc_capacity_mw
-            or (limited and step < NOON_CHANGE * power)
+            or (limited and step < _noon_change(capacity) * power)
         )
         standing = within_standing_power(power, capacity) and not by_logger
         if frozen and standing:
