@@ -42,9 +42,10 @@ def parse_shard(value: str) -> tuple[int, int]:
 def module_pieces(
     name: str, group: list[str], weight: Fraction, total: Fraction, count: int, *, measured: bool
 ) -> list[tuple[Fraction, str, int, list[str]]]:
-    if not measured or total <= 0 or weight * count <= total or len(group) == 1:
+    if not measured or total <= 0 or weight * count * 2 <= total or len(group) == 1:
         return [(weight, name, 0, group)]
-    pieces = min(len(group), ceil(weight * count / total))
+    # Half a part at most, so a module that grows after its measurement does not fill one part.
+    pieces = min(len(group), ceil(weight * count * 2 / total))
     share = weight / pieces
     # Strided slices interleave parametrised cases of one test function across pieces.
     return [(share, name, slot, group[slot::pieces]) for slot in range(pieces)]

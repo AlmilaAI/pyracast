@@ -1856,7 +1856,7 @@ test("editor preserves untouched MWh across same-unit tier changes and marks ret
     });
     const reopenedWithDifferentTier = reduceScreen(stagedPreserved, {
         type: "open",
-        row: row(DAY, 8),
+        row: item,
         unit: "MWh",
         decimals: 3,
         locale: "en",
@@ -1868,6 +1868,24 @@ test("editor preserves untouched MWh across same-unit tier changes and marks ret
         energy: "123.456",
         energyDirty: false,
         preservedEnergyMwh: exactEnergy,
+    });
+
+    // Energy nobody typed follows a stored value that changed since it was staged.
+    const reopenedOnCorrectedRow = reduceScreen(stagedPreserved, {
+        type: "open",
+        row: {
+            ...item,
+            effective: { ...item.effective!, energy_mwh: 0.2 },
+        },
+        unit: "kWh",
+        decimals: 0,
+        locale: "en",
+    });
+    expect(reopenedOnCorrectedRow.editor).toMatchObject({
+        energy: "200",
+        energyDirty: false,
+        preservedEnergyMwh: 0.2,
+        quality: "curtailed",
     });
 });
 

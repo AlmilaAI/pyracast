@@ -196,6 +196,7 @@
             "no_production_data_file": "No production data yet. Upload a production file on the Production screen.",
             "no_production_data_file_after_approval": "No production data yet. After approval, upload a production file on the Production screen.",
             "no_production_data_file_readonly": "No production data yet. The workspace administrator needs to upload a production file on the Production screen.",
+            "production_file_length": "The last 14 days of hourly production are enough for a forecast. A file of three months or longer also shows your past days in Comparison.",
             "no_production_data_either": "No production data yet. Add the EIC code in Settings → Technical details, or upload a production file on the Production screen.",
             "no_production_data_either_direct": "No production data yet. Add the EIC code, or upload a production file on the Production screen.",
             "no_production_data_either_readonly": "No production data yet. The workspace administrator needs to add the EIC code or upload a production file.",
@@ -479,12 +480,10 @@
         "loading": "Checking for possible outages…",
         "kinds": {
             "short_stop": "Possible short stop",
-            "persistent_derating": "Possible sustained underproduction",
             "full_stop": "The plant produced nothing"
         },
         "recordTitles": {
             "short_stop": "Short stop",
-            "persistent_derating": "Sustained underproduction",
             "full_stop": "Plant stop"
         },
         "priorities": {

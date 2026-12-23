@@ -121,6 +121,9 @@ msgstr "10 yıllık alım dönemi öncesi (%(date)s tarihinde başlar)"
 msgid "Both"
 msgstr "İkisi de"
 
+msgid "Calculated afterwards"
+msgstr "Sonradan hesaplandı"
+
 msgid "Calibration activated"
 msgstr "Kalibrasyon etkinleştirildi"
 

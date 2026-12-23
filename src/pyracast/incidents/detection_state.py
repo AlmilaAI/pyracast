@@ -47,10 +47,6 @@ class OutageReferenceUnresolvedReason(models.TextChoices):
         "single_source_accuracy_refused",
         "Holdout error or bias exceeded limit",
     )
-    SINGLE_SOURCE_SEASONAL_REFUSED = (
-        "single_source_seasonal_refused",
-        "Opposite-season holdout coverage required",
-    )
     SATELLITE_AREA_UNSUPPORTED = "satellite_area_unsupported", "Outside satellite coverage area"
     PAIRED_REFERENCE_UNAVAILABLE = (
         "paired_reference_unavailable",
@@ -73,7 +69,6 @@ RULE_UNRESOLVED_REASONS = frozenset(
         OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
         OutageReferenceUnresolvedReason.PAIRED_INCONSISTENT_WEEKS,
         OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED,
-        OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED,
     }
 )
 ADVISORY_ONLY_UNRESOLVED_REASONS = RULE_UNRESOLVED_REASONS | frozenset(
