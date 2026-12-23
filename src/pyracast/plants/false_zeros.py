@@ -4,11 +4,11 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
-from pyracast.incidents.stop_decisions import FalseZeros
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity
 from pyracast.plants.compared_hours import actual_interval_decimal
 from pyracast.plants.day_overlays import Overlays
+from pyracast.plants.incident_forecasts import FalseZeros
 from pyracast.plants.intervals import Span, merge_spans, overlaps_any
 from pyracast.plants.models import ObservationQuality, Plant
 from pyracast.plants.production import NativeProductionDay, NativeSlot

@@ -15,12 +15,12 @@ from pyracast.incidents.capacity_in_service import dated_facts_in_service, parti
 from pyracast.incidents.capacity_timeline import CapacityTimeline, capacity_timeline
 from pyracast.incidents.evidence import (
     IncidentEvidence,
+    false_zeros,
     incident_evidence,
     plant_incident_revisions,
     select_incidents_from_revisions,
 )
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision
-from pyracast.incidents.stop_decisions import false_zeros
 from pyracast.irradiance import local_day_bounds
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import (

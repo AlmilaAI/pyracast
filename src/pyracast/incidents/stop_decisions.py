@@ -1,13 +1,12 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any
 
-from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import Exists, F, Min, OuterRef, Q, QuerySet
-from django.db.models.functions import Coalesce, JSONObject
+from django.db.models import Exists, Min, OuterRef, Q, QuerySet
+from django.db.models.functions import Coalesce
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
+from pyracast.incidents.evidence import refused_by
 from pyracast.incidents.models import (
     UNPROVEN_VERDICTS,
     WHOLE_PLANT_EFFECTS,
@@ -57,17 +56,6 @@ class ProvenStop:
     # The start of each reading that proves it.
     proven: tuple[datetime, ...]
     decided_at: datetime
-
-
-@dataclass(frozen=True, slots=True)
-class FalseZeros:
-    """A run of zeros of which a person said that the plant was running all the while."""
-
-    # The hours of the question that was answered; they never change.
-    asked: Span
-    until: datetime
-    # No production has been judged since, so later zeros belong to the run too.
-    going_on: bool
 
 
 @dataclass(slots=True)
@@ -130,7 +118,7 @@ def proven_stops(
         .exclude(verdict__in=(*UNPROVEN_VERDICTS, StopVerdict.SHARED_METER))
         # A stop that a record explains may never have been proven itself.
         .exclude(evidence__proven=[])
-        .exclude(_refused_by(known_at))
+        .exclude(refused_by(known_at))
         .order_by("starts_at", "pk")
     )
     return [
@@ -140,66 +128,6 @@ def proven_stops(
             row.decided_at,
         )
         for row in rows
-    ]
-
-
-def _refused_by(known_at: datetime) -> Q:
-    return Q(
-        candidate__review_status=OutageReviewStatus.REJECTED, candidate__reviewed_at__lte=known_at
-    )
-
-
-def false_zeros(
-    plant_id: int, start: datetime, end: datetime, known_at: datetime
-) -> list[FalseZeros]:
-    """The runs of zeros between two moments that a person had explained by `known_at`."""
-    return _false_zeros(
-        _refused_stops(plant_id, known_at).filter(starts_at__lt=end, ends_at__gt=start)
-    )
-
-
-def every_false_zeros(plant_id: int, known_at: datetime) -> list[FalseZeros]:
-    """The runs of all times: one that is going on reaches past the hours judged so far."""
-    return _false_zeros(_refused_stops(plant_id, known_at))
-
-
-def every_false_zeros_subquery(plant_id: int, known_at: datetime) -> ArraySubquery:
-    """`every_false_zeros` as a column beside another read; see `decode_false_zeros`."""
-    return ArraySubquery(
-        _refused_stops(plant_id, known_at).values(
-            item=JSONObject(
-                asked_from=F("candidate__starts_at"),
-                asked_until=F("candidate__observed_through"),
-                until=F("ends_at"),
-                going_on=F("still_standing"),
-            )
-        )
-    )
-
-
-def decode_false_zeros(rows: Iterable[Mapping[str, Any]]) -> list[FalseZeros]:
-    return [
-        FalseZeros(
-            (datetime.fromisoformat(row["asked_from"]), datetime.fromisoformat(row["asked_until"])),
-            datetime.fromisoformat(row["until"]),
-            row["going_on"],
-        )
-        for row in rows
-    ]
-
-
-def _refused_stops(plant_id: int, known_at: datetime) -> QuerySet[StopDecision]:
-    return StopDecision.objects.filter(_refused_by(known_at), plant_id=plant_id).order_by(
-        "starts_at", "pk"
-    )
-
-
-def _false_zeros(stops: QuerySet[StopDecision]) -> list[FalseZeros]:
-    return [
-        FalseZeros((asked_from, asked_until), until, going_on)
-        for asked_from, asked_until, until, going_on in stops.values_list(
-            "candidate__starts_at", "candidate__observed_through", "ends_at", "still_standing"
-        )
     ]
 
 

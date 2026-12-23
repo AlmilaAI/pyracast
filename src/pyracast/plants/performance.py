@@ -24,7 +24,6 @@ from pyracast.forecasts.selection import (
     update_time,
     update_times,
 )
-from pyracast.incidents.stop_decisions import FalseZeros
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.compared_hours import (
@@ -43,6 +42,7 @@ from pyracast.plants.false_zeros import without_false_zeros
 from pyracast.plants.forecasting import require_resolution
 from pyracast.plants.history import PendingCallsReader
 from pyracast.plants.incident_forecasts import (
+    FalseZeros,
     has_incident_revisions,
 )
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval

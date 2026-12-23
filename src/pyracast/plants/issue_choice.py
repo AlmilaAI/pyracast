@@ -20,7 +20,6 @@ from pyracast.forecasts.selection import (
     live_selection,
     manual_selection,
 )
-from pyracast.incidents.stop_decisions import FalseZeros
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import (
     actual_interval_decimal,
@@ -29,7 +28,7 @@ from pyracast.plants.compared_hours import (
 )
 from pyracast.plants.day_overlays import Overlays, overlays_by_day
 from pyracast.plants.false_zeros import without_false_zeros
-from pyracast.plants.incident_forecasts import has_incident_revisions
+from pyracast.plants.incident_forecasts import FalseZeros, has_incident_revisions
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issued_forecasts import (
     _forward_eligible_issues,

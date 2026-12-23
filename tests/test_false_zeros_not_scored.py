@@ -14,9 +14,9 @@ from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.candidates import RejectCandidate, review_candidate, take_back_refusal
+from pyracast.incidents.evidence import FalseZeros
 from pyracast.incidents.models import OutageCandidate, StopDecision
 from pyracast.incidents.operations import save_incident
-from pyracast.incidents.stop_decisions import FalseZeros
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.false_zeros import without_false_zeros
 from pyracast.plants.issue_choice import chosen_days
