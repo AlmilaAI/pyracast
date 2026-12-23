@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from django.core.mail import EmailMultiAlternatives
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError, close_old_connections, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -21,11 +21,11 @@ from pyracast.background.lease import (
     RELEASED,
     carries,
     expired,
-    owns,
     release,
     take,
 )
 from pyracast.background.retry_policy import FORECAST_MAIL, MAIL
+from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -55,6 +55,7 @@ from pyracast.notifications.preparation import (
     delivery_record,
     discard_freeze,
     freeze_outdated,
+    outages_readable,
     precompute_production,
     prepare_delivery,
     revalidate_before_transmit,
@@ -71,7 +72,7 @@ from pyracast.notifications.recipients import (
     record_roles,
     resolve,
 )
-from pyracast.notifications.reminder_slot import record_too_short
+from pyracast.notifications.reminder_slot import later_mail_by, record_too_short
 from pyracast.notifications.report_data import report_plant
 from pyracast.notifications.send_window import (
     PREPARATION_GRACE,
@@ -210,9 +211,15 @@ def _skip(delivery: NotificationDelivery, reason: str, *, decision: str = "") ->
     return False
 
 
+def _defer_outlived(delivery: NotificationDelivery, now: datetime) -> None:
+    """Its worker lives and only took longer than its lease: no death to count."""
+    delivery.last_error = NotificationDeliveryError.INTERRUPTED_CONNECTION
+    defer_before_marker(delivery, _retry_at(delivery, now))
+
+
 def _stopped(delivery: NotificationDelivery, now: datetime, reason: str = "") -> bool:
     if expired(delivery, now):
-        _recover_interrupted(delivery, now)
+        _defer_outlived(delivery, now)
         return True
     decision = ""
     if not reason and delivery_closed(delivery, now):
@@ -323,6 +330,7 @@ class Readiness(enum.Enum):
     WAIT = enum.auto()
     PROVISIONAL = enum.auto()
     READY = enum.auto()
+    UNREAD = enum.auto()
     FAILED = enum.auto()
 
 
@@ -344,7 +352,7 @@ def _only_on_page(delivery: NotificationDelivery, now: datetime) -> bool:
 
 
 def _readiness(delivery: NotificationDelivery, now: datetime) -> Readiness:
-    """A check that fails is no reason to wait: the caller spends the attempt it would save."""
+    """A check that fails spends the attempt it would save."""
     try:
         with transaction.atomic():
             if defer_for_morning_forecast(delivery, now):
@@ -352,7 +360,7 @@ def _readiness(delivery: NotificationDelivery, now: datetime) -> Readiness:
             provisional = _only_on_page(delivery, now)
     except Exception as error:
         log_failure(logger, "notification_readiness_check_failed", error, delivery_id=delivery.pk)
-        return Readiness.FAILED
+        return Readiness.UNREAD if isinstance(error, DatabaseError) else Readiness.FAILED
     return Readiness.PROVISIONAL if provisional else Readiness.READY
 
 
@@ -372,6 +380,15 @@ def _freeze_unavailable(
     return message
 
 
+def _notice_or_retry(
+    delivery: NotificationDelivery, now: datetime, production: ProductionDays, *, frozen: bool
+) -> EmailMultiAlternatives | None:
+    """The plain notice answers the day only while an update can still bring the figures."""
+    if delivery.is_update or not production.outages_read or later_mail_by(delivery, now) is None:
+        return None
+    return _freeze_unavailable(delivery, now, frozen=frozen)
+
+
 def _prepared_message(
     delivery: NotificationDelivery,
     now: datetime,
@@ -379,8 +396,10 @@ def _prepared_message(
     production: ProductionDays,
 ) -> EmailMultiAlternatives | None:
     frozen = delivery.prepared_message is not None
+    if readiness is Readiness.UNREAD and now < delivery.preparation_deadline:
+        return None
     if readiness is Readiness.FAILED and not frozen and not delivery.is_update:
-        return _freeze_unavailable(delivery, now, frozen=False)
+        return _notice_or_retry(delivery, now, production, frozen=False)
     try:
         if delivery.is_update and readiness is Readiness.FAILED:
             raise ValueError("Cannot establish forecast readiness.")
@@ -389,10 +408,10 @@ def _prepared_message(
     except DatabaseError, FigureChangedError:
         raise
     except Exception as error:
+        if isinstance(error, DamagedStoredDataError) and error.kind == "incident_revision":
+            raise
         log_failure(logger, "notification_preparation_failed", error, delivery_id=delivery.pk)
-        if delivery.is_update:
-            return None
-        return _freeze_unavailable(delivery, now, frozen=frozen)
+        return _notice_or_retry(delivery, now, production, frozen=frozen)
 
 
 def _catch_up(delivery: NotificationDelivery, now: datetime) -> None:
@@ -400,9 +419,11 @@ def _catch_up(delivery: NotificationDelivery, now: datetime) -> None:
     outdated freeze is discarded so this attempt composes as of its own moment."""
     changed: tuple[str, ...] = discard_freeze(delivery) if freeze_outdated(delivery, now) else ()
     if not delivery.is_update and overdue(delivery, now) and not is_late(delivery):
-        delivery.preparation_deadline = (
-            now if delivery.forecast_update_waited_at is not None else now + PREPARATION_GRACE
+        waited = (
+            delivery.forecast_update_waited_at is not None
+            or delivery.last_error == MailFailure.PREPARATION_FAILED
         )
+        delivery.preparation_deadline = now if waited else now + PREPARATION_GRACE
         changed = (*changed, "preparation_deadline")
     if changed:
         delivery.save(update_fields=changed)
@@ -483,16 +504,20 @@ def _claim_assessed(
 
 
 def _prepare(
-    claim: ReminderClaim, clock: Clock
+    claim: ReminderClaim, clock: Clock, *, outages_read: bool = True
 ) -> tuple[EmailMultiAlternatives, ProductionDays] | None:
-    production = ProductionDays({}, delivery_record(claim.delivery, clock.now()))
+    record = delivery_record(claim.delivery, clock.now())
+    production = ProductionDays({}, record, outages_read=outages_read)
     for attempt in range(2):
         production = precompute_production(claim.delivery, clock.now(), production)
         with transaction.atomic():
             delivery = _locked_delivery(claim.delivery.pk)
-            if delivery is None or not owns(
-                delivery, claim.token, NotificationDeliveryStatus.SENDING, (now := clock.now())
+            if delivery is None or not carries(
+                delivery, claim.token, NotificationDeliveryStatus.SENDING
             ):
+                return None
+            if expired(delivery, now := clock.now()):
+                _defer_outlived(delivery, now)
                 return None
             delivery.refresh_from_db(fields=("prepared_message",))
             try:
@@ -509,6 +534,41 @@ def _prepare(
     return None
 
 
+def _leaves_as_issued(delivery: NotificationDelivery, now: datetime) -> bool:
+    """The day's email waits its fixed time for the outages, not longer."""
+    return (
+        not delivery.is_update
+        and now >= delivery.preparation_deadline
+        and not outages_readable(delivery, now)
+    )
+
+
+def _prepare_or_defer(
+    claim: ReminderClaim, clock: Clock
+) -> tuple[EmailMultiAlternatives, ProductionDays] | None:
+    try:
+        return _prepare(claim, clock)
+    except Exception as error:
+        _log_unprepared(claim, error)
+    try:
+        if _leaves_as_issued(claim.delivery, clock.now()):
+            return _prepare(claim, clock, outages_read=False)
+    except Exception as error:
+        _log_unprepared(claim, error)
+    with transaction.atomic():
+        delivery = _locked_delivery(claim.delivery.pk)
+        if delivery is not None and carries(
+            delivery, claim.token, NotificationDeliveryStatus.SENDING
+        ):
+            _defer_unprepared(delivery, clock.now())
+    return None
+
+
+def _log_unprepared(claim: ReminderClaim, error: Exception) -> None:
+    log_failure(logger, "notification_preparation_failed", error, delivery_id=claim.delivery.pk)
+    close_old_connections()
+
+
 def _retry_at(delivery: NotificationDelivery, now: datetime) -> datetime:
     """The last retry falls on the last moment a send may start, not past it."""
     retry_at = now + FORECAST_MAIL.delay(
@@ -520,7 +580,8 @@ def _retry_at(delivery: NotificationDelivery, now: datetime) -> datetime:
 
 def _defer_unprepared(delivery: NotificationDelivery, now: datetime) -> None:
     delivery.last_error = MailFailure.PREPARATION_FAILED
-    defer_before_marker(delivery, _retry_at(delivery, now))
+    retry_at, deadline = _retry_at(delivery, now), delivery.preparation_deadline
+    defer_before_marker(delivery, min(retry_at, deadline) if now < deadline else retry_at)
 
 
 def _defer_changed(delivery: NotificationDelivery, now: datetime) -> None:
@@ -538,7 +599,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     )
     if claim is None:
         return False
-    prepared = _prepare(claim, clock)
+    prepared = _prepare_or_defer(claim, clock)
     if prepared is None:
         return False
     message, prepared_production = prepared

@@ -1,0 +1,360 @@
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.core import mail
+from django.core.mail import EmailMessage, EmailMultiAlternatives
+from django.core.serializers.json import DjangoJSONEncoder
+from django.db import DatabaseError, connection
+
+from pyracast.background.failures import ItemsFailedError
+from pyracast.incidents.models import IncidentRevision
+from pyracast.irradiance import local_day_bounds
+from pyracast.mail.errors import NotSentError
+from pyracast.notifications import jobs, preparation
+from pyracast.notifications.jobs import pending_notification_ids, process_notification
+from pyracast.notifications.models import NotificationDelivery as Delivery
+from pyracast.notifications.scheduler import enqueue_due
+from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.plants.incident_forecasts import overlay_records
+from pyracast.plants.method_outlook import overlay_method_figure
+from pyracast.plants.models import MethodIssue, Plant
+from tests.support.deferrals import reset_deferrals
+from tests.support.invariants import stored_again
+from tests.support.method_email import TODAY, TOMORROW
+from tests.support.method_email import local_mail as local_mail
+from tests.support.notification_transmission import replying
+from tests.support.notifications import SLOT, attached_sheet
+from tests.support.updated_forecast_mail import MINUTE, Morning
+from tests.support.updated_forecast_mail import morning as morning
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+ISTANBUL = ZoneInfo("Europe/Istanbul")
+OUTAGES = '"incidents_'
+FORECASTS = '"plants_methodissue"'
+ISSUED = SLOT - 45 * MINUTE
+MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
+UNCHECKED = {
+    "en": "Outages entered or changed after 08:40 could not be checked.",
+    "tr": "08:40 sonras\u0131nda girilen veya değiştirilen kesintiler kontrol edilemedi.",
+}
+
+
+class WorkerDiedError(BaseException):
+    pass
+
+
+def at(clock: str) -> datetime:
+    hour, minute = map(int, clock.split(":"))
+    return datetime(TODAY.year, TODAY.month, TODAY.day, hour, minute, tzinfo=ISTANBUL)
+
+
+@contextmanager
+def _refused(tables: str) -> Iterator[None]:
+    """PostgreSQL itself refuses every statement that reads the tables."""
+
+    def run(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        if tables in sql:
+            return execute("SELECT 1 / 0", None, many, context)
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(run):
+        yield
+
+
+def _dispatch(m: Morning, first: datetime, last: datetime, step: timedelta = MINUTE) -> list[str]:
+    """The dispatcher and the mail worker at each step; the clock of each email that left."""
+    left = []
+    while first <= last:
+        m.at(first)
+        try:
+            due = enqueue_due(first)
+        except ItemsFailedError, DatabaseError:
+            due = []
+        for pk in dict.fromkeys((*due, *pending_notification_ids(first))):
+            try:
+                sent = process_notification(pk, first)
+            except DatabaseError, WorkerDiedError:
+                sent = False
+            if sent:
+                left.append(f"{first.astimezone(ISTANBUL):%H:%M}")
+        first += step
+    return left
+
+
+def _publish(m: Morning, power: float = 50) -> MethodIssue:
+    """Issued with the outages recorded by then, as the morning job stores them."""
+    row = m.publish(ISSUED, power)
+    plant = Plant.objects.get(pk=m.facts.plant_id)
+    bounds = local_day_bounds(TOMORROW, "Europe/Istanbul")
+    known = overlay_records(plant.pk, *bounds, row.reference_at)
+    _, _, scenario = overlay_method_figure(plant, row, 60, row.reference_at, known)
+    stored = json.loads(json.dumps({"60": scenario}, cls=DjangoJSONEncoder))
+    return stored_again(row, outage_scenarios=stored)
+
+
+def _failed_mails(moment: datetime) -> int:
+    return delivery_health(moment).counts["failed_notifications"]
+
+
+@pytest.mark.parametrize(("back", "language"), [("09:50", "tr"), ("11:30", "en"), ("23:55", "en")])
+def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
+    morning: Morning, back: str, language: str
+) -> None:
+    m = morning
+    m.configure(ISSUED, language=language)
+    issued = _publish(m)
+
+    with _refused(OUTAGES):
+        assert _dispatch(m, SLOT, at(back), 5 * MINUTE) == ["09:45"]
+    assert _dispatch(m, at(back), max(at("12:30"), at(back)), 5 * MINUTE) == []
+
+    (message,) = mail.outbox
+    assert isinstance(message, EmailMultiAlternatives)
+    body = str(message.body)
+    assert body.count(UNCHECKED[language]) == 1
+    assert UNCHECKED[language] in str(message.alternatives[0][0])
+    assert UNCHECKED[language] in [cell.value for cell in attached_sheet(message)["A"]]
+    assert ("100.00 MWh" if language == "en" else "100,00 MWh") in body
+    row = Delivery.objects.get()
+    assert (row.gate, row.status, row.method_issue_id) == ("", "sent", issued.pk)
+    assert row.tomorrow_overlay_revision_ids == []
+
+
+def test_the_first_alarm_stays_until_the_unchecked_email_is_old(morning: Morning) -> None:
+    m = morning
+    _publish(m)
+    for clock in ("09:30", "09:40", "09:45", "10:30"):
+        with _refused(OUTAGES):
+            _dispatch(m, at(clock), at(clock))
+        assert _failed_mails(at(clock)) == 1
+    assert len(mail.outbox) == 1
+
+
+def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_read(
+    morning: Morning,
+) -> None:
+    m = morning
+    _publish(m)
+    m.outage(at("09:10"))
+
+    with _refused(OUTAGES):
+        assert _dispatch(m, SLOT, at("10:30"), 5 * MINUTE) == ["09:45"]
+    assert "100.00 MWh" in str(mail.outbox[0].body)
+    (left,) = _dispatch(m, at("10:35"), at("11:00"))
+
+    assert left <= "10:45"
+    body = str(mail.outbox[1].body)
+    assert "replaces the 09:45 email." in body
+    assert " 0.00 MWh" in body
+    assert UNCHECKED["en"] not in body
+
+
+def test_a_stop_the_forecast_was_issued_with_stays_in_the_figure(morning: Morning) -> None:
+    m = morning
+    stop = m.outage(at("08:00"))
+    _publish(m)
+
+    with _refused(OUTAGES):
+        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:45"]
+    assert _dispatch(m, at("10:01"), at("12:30"), 5 * MINUTE) == []
+
+    body = str(mail.outbox[0].body)
+    assert " 0.00 MWh" in body
+    assert "Includes the recorded full outage. Without it: 100.00 MWh." in body
+    row = Delivery.objects.get()
+    assert row.tomorrow_overlay_revision_ids == [IncidentRevision.objects.get(incident=stop).pk]
+
+
+def test_a_damaged_outage_record_does_not_hide_the_stored_forecast(morning: Morning) -> None:
+    m = morning
+    _publish(m)
+    stop = m.outage(at("09:10"))
+    IncidentRevision.objects.filter(incident=stop).update(snapshot={})
+
+    assert _dispatch(m, SLOT, at("10:00")) == ["09:45"]
+
+    assert UNCHECKED["en"] in str(mail.outbox[0].body)
+    assert "100.00 MWh" in str(mail.outbox[0].body)
+
+
+def test_no_email_guesses_while_the_forecast_itself_cannot_be_read(morning: Morning) -> None:
+    m = morning
+    _publish(m)
+
+    with _refused(FORECASTS):
+        assert _dispatch(m, SLOT, at("10:34")) == []
+    assert _failed_mails(at("10:34")) == 1
+    (left,) = _dispatch(m, at("10:35"), at("11:00"))
+
+    assert left <= "10:46"
+    assert "100.00 MWh" in str(mail.outbox[0].body)
+    assert UNCHECKED["en"] not in str(mail.outbox[0].body)
+    assert _failed_mails(at("11:00")) == 0
+
+
+def test_a_fault_until_midnight_ends_the_email_only_then(morning: Morning) -> None:
+    m = morning
+    _publish(m)
+    with _refused(FORECASTS):
+        assert _dispatch(m, SLOT, at("23:30"), 10 * MINUTE) == []
+        assert Delivery.objects.get().status == "retry"
+        assert _dispatch(m, at("23:31"), MIDNIGHT + 5 * MINUTE) == []
+    assert Delivery.objects.get().status == "failed"
+    assert mail.outbox == []
+
+
+def test_a_failed_readiness_read_does_not_hold_the_email_past_its_fixed_wait(
+    morning: Morning,
+) -> None:
+    m = morning
+    _publish(m)
+    with _refused('"method_forecasts_methodslotjob"'):
+        assert _dispatch(m, SLOT, at("10:00")) == ["09:45"]
+    assert "100.00 MWh" in str(mail.outbox[0].body)
+    assert UNCHECKED["en"] not in str(mail.outbox[0].body)
+
+
+@pytest.mark.parametrize(("back", "leaves"), [("11:00", True), ("15:30", False)])
+def test_an_update_waits_for_the_outages_and_never_guesses(
+    morning: Morning, back: str, leaves: bool
+) -> None:
+    m = morning
+    _publish(m)
+    assert _dispatch(m, SLOT, at("09:59")) == ["09:30"]
+    m.publish(at("10:00"), 40)
+    assert _dispatch(m, at("10:00"), at("10:10")) == []
+
+    with _refused(OUTAGES):
+        assert _dispatch(m, at("10:11"), at(back) - MINUTE, 3 * MINUTE) == []
+    left = _dispatch(m, at(back), at(back) + 30 * MINUTE)
+
+    assert len(left) == leaves
+    assert Delivery.objects.filter(gate="", status="sent").count() == 1
+    if leaves:
+        assert "80.00 MWh" in str(mail.outbox[-1].body)
+        assert UNCHECKED["en"] not in str(mail.outbox[-1].body)
+
+
+def test_an_update_refused_its_outages_just_before_sending_leaves_after_the_repair(
+    morning: Morning,
+) -> None:
+    m = morning
+    _publish(m)
+    assert _dispatch(m, SLOT, SLOT) == ["09:30"]
+    m.publish(at("10:00"), 40)
+    precompute = preparation.precompute_production
+    refusal = _refused(OUTAGES)
+    calls: list[None] = []
+
+    def refused_before_sending(*args: Any) -> Any:
+        calls.append(None)
+        if len(calls) == 2:
+            refusal.__enter__()
+        return precompute(*args)
+
+    with m.patch.context() as patch:
+        patch.setattr(jobs, "precompute_production", refused_before_sending)
+        assert _dispatch(m, at("10:00"), at("10:30")) == []
+    refusal.__exit__(None, None, None)
+
+    (left,) = _dispatch(m, at("10:31"), at("11:00"))
+    assert left <= "10:41"
+    assert len(mail.outbox) == 2
+
+
+@pytest.mark.parametrize("died_at", ["09:30", "09:45"])
+def test_a_worker_that_dies_during_the_fault_costs_no_email(morning: Morning, died_at: str) -> None:
+    m = morning
+    _publish(m)
+    compose = preparation.compose
+
+    def dies(delivery: Delivery, now: datetime, **options: Any) -> Any:
+        if now == at(died_at):
+            raise WorkerDiedError
+        return compose(delivery, now, **options)
+
+    m.patch.setattr(preparation, "compose", dies)
+    with _refused(OUTAGES):
+        left = _dispatch(m, SLOT, at("10:30"))
+    assert _dispatch(m, at("10:31"), at("12:30"), 5 * MINUTE) == []
+
+    assert len(left) == len(mail.outbox) == 1
+    assert UNCHECKED["en"] in str(mail.outbox[0].body)
+
+
+@pytest.mark.parametrize("readable_again", [False, True])
+def test_a_retry_of_the_unchecked_email_checks_the_outages_when_it_can(
+    morning: Morning, readable_again: bool
+) -> None:
+    m = morning
+    _publish(m)
+    sent: list[EmailMessage] = []
+
+    def refuse_first(message: EmailMessage) -> None:
+        sent.append(message)
+        if len(sent) == 1:
+            raise NotSentError
+
+    refusal = _refused(OUTAGES)
+    with replying(refuse_first):
+        with refusal:
+            assert _dispatch(m, SLOT, at("09:45")) == []
+            if not readable_again:
+                assert len(_dispatch(m, at("09:46"), at("10:30"))) == 1
+        if readable_again:
+            assert len(_dispatch(m, at("09:46"), at("10:30"))) == 1
+
+    first, second = sent
+    assert UNCHECKED["en"] in str(first.body)
+    assert (UNCHECKED["en"] in str(second.body)) is not readable_again
+
+
+def test_figures_follow_the_notice_of_an_email_that_could_not_be_composed(
+    morning: Morning,
+) -> None:
+    m = morning
+    _publish(m)
+
+    def broken(*_: object, **__: object) -> None:
+        raise RuntimeError("The shared renderer cannot be used.")
+
+    with m.patch.context() as fault:
+        fault.setattr(preparation, "render_message", broken)
+        assert _dispatch(m, SLOT, at("10:34")) == ["09:30"]
+    assert "we will email you again by 15:25." in str(mail.outbox[0].body)
+    (left,) = _dispatch(m, at("10:35"), at("11:00"))
+    assert left <= "10:46"
+    assert "100.00 MWh" in str(mail.outbox[1].body)
+
+
+def test_no_notice_ends_the_day_once_no_update_can_follow(morning: Morning) -> None:
+    m = morning
+    _publish(m)
+
+    def broken(*_: object, **__: object) -> None:
+        raise RuntimeError("The shared renderer cannot be used.")
+
+    with m.patch.context() as fault:
+        fault.setattr(preparation, "render_message", broken)
+        assert _dispatch(m, at("16:00"), at("17:00")) == []
+    (left,) = _dispatch(m, at("17:01"), at("17:20"))
+    assert left <= "17:12"
+    assert "100.00 MWh" in str(mail.outbox[0].body)
+
+
+def test_an_email_whose_first_scheduling_failed_is_tried_within_ten_minutes(
+    morning: Morning,
+) -> None:
+    m = morning
+    _publish(m)
+    reset_deferrals(m.patch)
+    with _refused('"notifications_reminderrecipient"'):
+        _dispatch(m, SLOT, SLOT)
+    (left,) = _dispatch(m, SLOT + MINUTE, SLOT + timedelta(minutes=30))
+    assert left <= "09:40"

@@ -2812,7 +2812,7 @@ def test_recoverable_postgresql_update_read_errors_preserve_figures_and_contract
     assert msg_b.attachments
     assert "140.00 MWh" in str(msg_b.body)
 
-    # (c) Existing method-wait failure path stays: SQL error in method_waiting yields plain notice.
+    # (c) A SQL error in method_waiting costs one attempt; the next one mails the figures.
     mail.outbox.clear()
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
     slot_c = SLOT + timedelta(minutes=40)
@@ -2826,15 +2826,15 @@ def test_recoverable_postgresql_update_read_errors_preserve_figures_and_contract
         return execute(sql, params, many, context)
 
     with connection.execute_wrapper(fail_method_slot_job_sql):
-        assert process_notification(delivery_c.pk, slot_c)
+        assert not process_notification(delivery_c.pk, slot_c)
 
     delivery_c.refresh_from_db()
-    assert delivery_c.status == NotificationDeliveryStatus.SENT
-    assert delivery_c.forecast_kind == PreparedMessageKind.UNAVAILABLE
-    assert delivery_c.prepared_message is not None
-    assert delivery_c.prepared_message["format"] == PreparedMessageFormat.PLAIN
+    assert delivery_c.status == NotificationDeliveryStatus.RETRY
+    assert delivery_c.prepared_message is None
+    assert mail.outbox == []
+    assert process_notification(delivery_c.pk, delivery_c.available_at)
     (msg_c,) = mail.outbox
-    assert not msg_c.attachments
+    assert msg_c.attachments
 
     # (d) Errors that leave the connection/transaction unusable still propagate.
     plant.refresh_from_db()

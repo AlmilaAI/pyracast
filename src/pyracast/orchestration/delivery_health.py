@@ -106,6 +106,7 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.operations import invalid_recipient_region_ids
+from pyracast.notifications.presentation import OUTAGES_UNCHECKED_SINCE
 from pyracast.notifications.update_delivery import PARKED
 from pyracast.notifications.update_delivery import WAITING as REMINDER_WAITING
 from pyracast.orchestration import waiting_steps as waiting
@@ -567,10 +568,11 @@ CHECKS: tuple[Check, ...] = (
             )
             | Q(
                 ~Q(update_decision_reason__in=PARKED),
-                ~Q(last_error=""),
+                Q(last_error=NotificationDeliveryError.MAIL_PREPARATION_FAILED)
+                | (~Q(last_error="") & Q(attempts__gte=MAIL.max_attempts)),
                 status=NotificationDeliveryStatus.RETRY,
-                attempts__gte=MAIL.max_attempts,
             )
+            | _recent(window, prepared_message__report_context__has_key=OUTAGES_UNCHECKED_SINCE)
         ),
     ),
     Check(

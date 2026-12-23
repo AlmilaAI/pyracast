@@ -8,7 +8,8 @@ from django.db.models import F, Q
 from psycopg.errors import DeadlockDetected, LockNotAvailable
 
 from pyracast.accounts.models import Tenant
-from pyracast.background.failures import BACK_OFF, Deferrals, isolate
+from pyracast.background.failures import Deferrals, isolate
+from pyracast.background.retry_policy import FORECAST_MAIL
 from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE, GateWindow, MarketGate, gate_window
 from pyracast.regions.models import Region, approved_at_current_revision
@@ -42,7 +43,7 @@ from .update_delivery import (
 )
 
 logger = logging.getLogger(__name__)
-_update_deferrals = Deferrals(BACK_OFF)
+_update_deferrals = Deferrals(FORECAST_MAIL.longest_delay)
 _not_material_memo: dict[tuple[int, date, str], UpdateAssessmentKey] = {}
 
 
@@ -70,7 +71,7 @@ def _back_off_until(windows: list[GateWindow], now: datetime) -> datetime:
     targets = [
         target for window in windows if (target := last_safe_dispatch_at(window) - RECHECK) > now
     ]
-    return min([now + BACK_OFF, *targets])
+    return min([now + FORECAST_MAIL.longest_delay, *targets])
 
 
 def _plan_assessment(

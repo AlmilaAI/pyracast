@@ -20,6 +20,9 @@ from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, FORECAST_INTERVAL_MINUTES
 from pyracast.plants.report_identity import MailIdentity
 
+# In the context of an email whose outages could not be read when it was written.
+OUTAGES_UNCHECKED_SINCE = "outages_unchecked_since"
+
 
 @dataclass(frozen=True)
 class ReportInterval:
@@ -69,6 +72,7 @@ class ForecastReport(MailIdentity):
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
     zero_price_hours: ZeroPriceHours | None = None
     today_provisional: bool = False
+    outages_unchecked_since: datetime | None = None
 
     @property
     def mailed_days(self) -> tuple[ReportDay, ...]:
@@ -451,4 +455,7 @@ def present_report(
         if isinstance(question := context.get("zero_price_hours"), Mapping)
         else None,
         today_provisional=context.get("today_provisional") is True,
+        outages_unchecked_since=datetime.fromisoformat(unchecked)
+        if isinstance(unchecked := context.get(OUTAGES_UNCHECKED_SINCE), str)
+        else None,
     )

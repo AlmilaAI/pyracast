@@ -11,6 +11,7 @@ from django.utils import translation
 from django.utils.translation import pgettext
 
 from pyracast.background.failures import log_failure
+from pyracast.db import limited_transaction
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
@@ -20,6 +21,7 @@ from pyracast.method_forecasts.assumed_state import AssumedState, limited_assume
 from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
 from pyracast.method_forecasts.issued_days import forward_identity, pinned_days
 from pyracast.method_forecasts.production_record import (
+    READ_LIMIT,
     UNREAD,
     ProductionRecord,
     RecordSource,
@@ -39,7 +41,12 @@ from pyracast.notifications.models import (
     PreparedMessageFormat,
     PreparedMessageKind,
 )
-from pyracast.notifications.presentation import open_loss_prompts, report_summary, tomorrow_total
+from pyracast.notifications.presentation import (
+    OUTAGES_UNCHECKED_SINCE,
+    open_loss_prompts,
+    report_summary,
+    tomorrow_total,
+)
 from pyracast.notifications.reminder_notice import due_line, forecast_mail
 from pyracast.notifications.reminder_slot import (
     days_on_page,
@@ -295,7 +302,7 @@ def _message_kind(
 
 
 def delivery_matches_live(
-    delivery: NotificationDelivery, plant: Plant | None, now: datetime
+    delivery: NotificationDelivery, plant: Plant | None, now: datetime, *, outages_read: bool = True
 ) -> bool:
     """Compare stored durable figure identity on `delivery` against live state without loading
     `prepared_message`."""
@@ -357,6 +364,8 @@ def delivery_matches_live(
         stored_status=delivery.today_update_status,
     ):
         return False
+    if not outages_read:
+        return True
 
     overlay_checks: list[tuple[MethodIssue, list[int], datetime, datetime]] = []
     for live_issue, stored_overlay_ids in (
@@ -397,14 +406,20 @@ type IssueKey = tuple[int, int | None]
 
 @dataclass(frozen=True, slots=True)
 class ProductionDays:
-    """Read before the delivery's locks; the plant state belongs to the issue in `latest_usable`."""
+    """Read before the delivery's locks; the plant state belongs to the issue in `latest_usable`.
+    Without `outages_read` the email keeps the outages its forecast was issued with, and says so."""
 
     latest_usable: Mapping[IssueKey, str | None]
     record: ProductionRecord = UNREAD
     assumed_state: AssumedState | None = None
+    outages_read: bool = True
 
 
 NOTHING_READ = ProductionDays({})
+
+
+def _outages_read(production: ProductionDays | None) -> bool:
+    return production is None or production.outages_read
 
 
 class FigureChangedError(Exception):
@@ -470,6 +485,24 @@ def delivery_record(delivery: NotificationDelivery, now: datetime) -> Production
     return production_record(plant, now) if plant is not None else UNREAD
 
 
+def outages_readable(delivery: NotificationDelivery, now: datetime) -> bool:
+    """Call it outside a transaction: whether an email's reads of the outages work."""
+    plant = report_plant(delivery)
+    if plant is None:
+        return True
+    zone = delivery.schedule.region.timezone
+    today, tomorrow = slot_days(delivery)
+    start, end = local_day_bounds(today, zone)[0], local_day_bounds(tomorrow, zone)[1]
+    try:
+        with limited_transaction(READ_LIMIT):
+            overlay_records(plant.pk, start, end, now)
+            open_loss_prompts_known_at(plant.pk, now, zone)
+    except (DatabaseError, DamagedStoredDataError) as error:
+        log_failure(logger, "notification_outages_unreadable", error, delivery_id=delivery.pk)
+        return False
+    return True
+
+
 def compose(
     delivery: NotificationDelivery,
     now: datetime,
@@ -480,6 +513,7 @@ def compose(
 ) -> PreparedForecast:
     """Composes as of `now`: the issues, their versions, reference morning and outages.
     Without `production`, read before the caller took its locks, it is read here."""
+    outages_read = _outages_read(production)
     today, tomorrow = slot_days(delivery)
     plant = plant if plant is not None else report_plant(delivery)
     requested = plant_forecast_interval(plant, resolution_minutes)
@@ -499,7 +533,11 @@ def compose(
         known_at=now,
         resolution_minutes=requested,
         update_statuses=update_statuses,
+        outages_read=outages_read,
     )
+    issued_with = [day.issue.reference_at for day in days.values() if day.issue]
+    if not outages_read and issued_with:
+        context[OUTAGES_UNCHECKED_SINCE] = min(issued_with).isoformat()
     latest_day = _latest_production_day(issue, issue_version, production) if issue else None
     record = production.record if production else delivery_record(delivery, now)
     if production:
@@ -538,9 +576,19 @@ def compose(
 
 
 def _message_matches_live(
-    delivery: NotificationDelivery, plant: Plant | None, now: datetime
+    delivery: NotificationDelivery,
+    plant: Plant | None,
+    now: datetime,
+    production: ProductionDays | None,
 ) -> bool:
-    return delivery_matches_live(delivery, plant, now) and _question_holds(delivery, plant, now)
+    return delivery_matches_live(
+        delivery, plant, now, outages_read=_outages_read(production)
+    ) and _question_holds(delivery, plant, now)
+
+
+def _outages_were_read(delivery: NotificationDelivery) -> bool:
+    message = cast(Mapping[str, Any], delivery.prepared_message or {})
+    return OUTAGES_UNCHECKED_SINCE not in (message.get("report_context") or {})
 
 
 def _question_holds(delivery: NotificationDelivery, plant: Plant | None, now: datetime) -> bool:
@@ -705,7 +753,9 @@ def prepare_delivery(
         _freeze(delivery, compose(delivery, now, production=production), now)
     elif delivery.prepared_message.get("format") != PreparedMessageFormat.PLAIN:
         plant = report_plant(delivery)
-        if _message_matches_live(delivery, plant, now):
+        if _outages_were_read(delivery) == _outages_read(production) and _message_matches_live(
+            delivery, plant, now, production
+        ):
             _refresh_open_losses(delivery, delivery.prepared_message, now)
         else:
             _recompose(delivery, plant, now, production)
@@ -731,7 +781,7 @@ def revalidate_before_transmit(
     if not is_proven_unsent(delivery):
         return False
     plant = report_plant(delivery)
-    if _message_matches_live(delivery, plant, now):
+    if _message_matches_live(delivery, plant, now, production):
         return False
     delivery.refresh_from_db(fields=("prepared_message",))
     if (

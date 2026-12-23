@@ -38,6 +38,7 @@ from pyracast.notifications.report_notes import (
     panels_text,
     since_day_text,
     stale_notice,
+    unchecked_outages_line,
     update_status_line,
 )
 from pyracast.notifications.workbook import build_workbook
@@ -285,6 +286,7 @@ def _day(
     previous_total: float | None = None,
     include_hours: bool = False,
     assumed_state: str = "",
+    unchecked_outages: str = "",
 ) -> dict[str, object]:
     shown = figure(day)
     gap = {
@@ -296,7 +298,11 @@ def _day(
         _previous_total(previous_total, shown, units, space) + _notes(shown, units, space)
         for space in (NBSP, " ")
     )
-    for line in (assumed_state, update_status_line(day, timezone=timezone, today=today)):
+    for line in (
+        unchecked_outages,
+        assumed_state,
+        update_status_line(day, timezone=timezone, today=today),
+    ):
         if line:
             notes.append(line)
             text_notes.append(line.replace(NBSP, " "))
@@ -423,6 +429,7 @@ def _render_report_bodies(
             previous_total=report.previous_total,
             include_hours=True,
             assumed_state=_unasked_state_line(report),
+            unchecked_outages=unchecked_outages_line(report),
         )
     ]
     if today in report.mailed_days:
