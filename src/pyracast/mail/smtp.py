@@ -13,11 +13,22 @@ from pyracast.mail.errors import (
 )
 from pyracast.mail.policy import wire_policy
 
+# At MAIL FROM these refuse the size or the encoding of the message, every other 5xx its sender.
+_MESSAGE_REFUSED_AT_MAIL = (552, 555)
+
 
 def _rejection(code: int) -> NotSentError:
     if 500 <= code < 600:
         return PermanentlyNotSentError("The mail server rejected the message.")
     return NotSentError("The mail server did not accept the message.")
+
+
+def _mail_from_rejection(code: int) -> NotSentError:
+    if 500 <= code < 600 and code not in _MESSAGE_REFUSED_AT_MAIL:
+        return PermanentlyNotSentError(
+            "The mail server did not accept the sender.", code=MailFailure.SENDER_FORBIDDEN
+        )
+    return _rejection(code)
 
 
 class EmailBackend(SMTPEmailBackend):
@@ -79,7 +90,7 @@ class EmailBackend(SMTPEmailBackend):
             code, _response = connection.mail(sender, options)
             if code != 250:
                 self._reset_transaction(connection, code)
-                raise _rejection(code)
+                raise _mail_from_rejection(code)
             self._address(connection, recipients)
         except smtplib.SMTPNotSupportedError:
             raise PermanentlyNotSentError("The mail transaction is unsupported.") from None

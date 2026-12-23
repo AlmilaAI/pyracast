@@ -23,6 +23,7 @@ from pyracast.accounts.models import (
     InvitationDeliveryStatus,
     OutboundMail,
     OutboundMailError,
+    OutboundMailKind,
     OutboundMailStatus,
     Tenant,
     WorkspaceInvitation,
@@ -190,12 +191,31 @@ def _finish(mail: OutboundMail, status: OutboundMailStatus, error: str, now: dat
     _report(mail)
 
 
+def _tried_until_expiry(mail: OutboundMail) -> bool:
+    """Nobody asks again for the warning before a purge, and the purge does not wait for it."""
+    return mail.kind == OutboundMailKind.PURGE_WARNING
+
+
+def _interrupted_warning(mail: OutboundMail) -> bool:
+    """A warning neither cancelled nor erased while its worker waited for the server's answer."""
+    return (
+        _tried_until_expiry(mail)
+        and mail.last_error == OutboundMailError.INTERRUPTED_SEND
+        and mail.tenant_id is not None
+    )
+
+
+def _backoff(mail: OutboundMail) -> timedelta:
+    return MAIL.delay(mail.attempts, jitter_seconds=provider_retry.draw_jitter_seconds())
+
+
 def _retry_or_fail(mail: OutboundMail, now: datetime, error: str, delay: timedelta) -> None:
     retry_at = now + delay
-    if not MAIL.exhausted(mail.attempts) and retry_at < mail.expires_at:
+    spent = MAIL.exhausted(mail.attempts) and not _tried_until_expiry(mail)
+    if not spent and retry_at < mail.expires_at:
         mail.status, mail.last_error, mail.available_at = OutboundMailStatus.RETRY, error, retry_at
         release(mail)
-        mail.transmit_started_at = None
+        mail.transmit_started_at = mail.finished_at = None
         mail.save()
         logger.warning(
             "outbound_mail_retry mail_id=%s kind=%s attempts=%s error_code=%s",
@@ -213,7 +233,9 @@ def _recover(mail: OutboundMail, now: datetime) -> None:
     if mail.transmit_started_at is not None:
         _finish(mail, OutboundMailStatus.UNCERTAIN, OutboundMailError.INTERRUPTED_SEND, now)
     else:
-        _retry_or_fail(mail, now, OutboundMailError.INTERRUPTED_CONNECTION, timedelta())
+        # A warning is tried for days, so one that kills its worker must not return at once.
+        delay = _backoff(mail) if _tried_until_expiry(mail) else timedelta()
+        _retry_or_fail(mail, now, OutboundMailError.INTERRUPTED_CONNECTION, delay)
 
 
 def _claim(mail_id: int, now: datetime) -> tuple[OutboundMail, uuid.UUID] | None:
@@ -358,16 +380,15 @@ def _record(
         )
         if mail is None:
             return False
-        if outcome == OutboundMailStatus.RETRY and mail.status == OutboundMailStatus.UNCERTAIN:
-            # Its code was erased when it became uncertain, and an uncertain intent never reopens.
+        if (
+            outcome == OutboundMailStatus.RETRY
+            and mail.status == OutboundMailStatus.UNCERTAIN
+            and not _interrupted_warning(mail)
+        ):
+            # Its code was erased when it became uncertain, so the intent never reopens.
             _finish(mail, OutboundMailStatus.FAILED, error, now)
         elif outcome == OutboundMailStatus.RETRY:
-            _retry_or_fail(
-                mail,
-                now,
-                error,
-                MAIL.delay(mail.attempts, jitter_seconds=provider_retry.draw_jitter_seconds()),
-            )
+            _retry_or_fail(mail, now, error, _backoff(mail))
         else:
             _finish(mail, outcome, error, now)
         return outcome == OutboundMailStatus.SENT
@@ -400,10 +421,12 @@ def _attempt_send(mail_id: int, now: datetime) -> bool | None:
             send(message, before_send=before_send)
         except SendCancelledError:
             return False
-        except PermanentlyNotSentError as error:
-            outcome, code = OutboundMailStatus.FAILED, str(error.code)
         except NotSentError as error:
-            outcome, code = OutboundMailStatus.RETRY, str(error.code)
+            final = error.refuses_message or (
+                isinstance(error, PermanentlyNotSentError) and not _tried_until_expiry(mail)
+            )
+            outcome = OutboundMailStatus.FAILED if final else OutboundMailStatus.RETRY
+            code = str(error.code)
         except DeliveryUncertainError:
             outcome, code = OutboundMailStatus.UNCERTAIN, str(MailFailure.OUTCOME_UNCERTAIN)
         except Exception as error:

@@ -11,7 +11,7 @@ from django.core.mail.backends.base import BaseEmailBackend
 from django.test import override_settings
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member, Platform, Support, VisitAct
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
@@ -20,12 +20,15 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.background.failures import ItemsFailedError
-from pyracast.mail.errors import NotSentError
+from pyracast.mail.errors import MailFailure, NotSentError, PermanentlyNotSentError
+from pyracast.notifications import outbox
+from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, purge_expired, restore_region, trash_region
 from tests.support.outbox import deliver_mail
+from tests.support.support_visits import editing_on, operator_in_visit
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -246,6 +249,20 @@ def test_a_region_restored_after_it_was_listed_is_not_warned() -> None:
     assert warnings() == []
 
 
+def test_a_plant_whose_last_administrator_left_after_it_was_listed_can_still_be_warned() -> None:
+    from pyracast import purge_warning
+
+    region, admin = trashed("Abandoned", NOW - RETENTION + LEAD)
+    Membership.objects.filter(user=admin).delete()
+
+    assert purge_warning._warn(region.pk, NOW) is False
+    assert Region.objects.get(pk=region.pk).purge_warning_sent_at is None
+
+    administrator(region.tenant, "successor@example.com")
+    assert warn(NOW + timedelta(hours=1)) == 1
+    assert warnings() == [("plant_purge_warning", "successor@example.com")]
+
+
 def test_a_warning_needs_an_aware_time() -> None:
     with pytest.raises(ValidationError):
         warn(NOW.replace(tzinfo=None))
@@ -396,7 +413,6 @@ def test_purge_while_the_sender_is_finding_the_region_cancels_the_warning(
     monkeypatch: pytest.MonkeyPatch, recorder: type[Recorder], when: str
 ) -> None:
     from pyracast.accounts.processes import lock_account
-    from pyracast.notifications import outbox
 
     region, _ = trashed("Removed", NOW - RETENTION + LEAD)
     assert warn() == 1
@@ -432,3 +448,126 @@ def test_a_newer_bin_event_prevents_an_old_warning_even_with_identical_dates(
     assert deliver_mail(NOW) == 0
     assert recorder.sent == []
     assert OutboundMail.objects.get().last_error == "subject_unavailable"
+
+
+def test_an_administrator_who_joins_after_the_week_began_is_still_warned(
+    recorder: type[Recorder],
+) -> None:
+    tenant = Tenant.objects.create(name="Handed over later")
+    client, visit = operator_in_visit(tenant)
+    region = submit_region(
+        Platform(visit.user), tenant.pk, name="Joined", latitude=40, longitude=29
+    )
+    Plant.objects.create(region=region, name="Joined solar park")
+    editing_on(client, visit)
+    trash_region(Support(visit, VisitAct("DELETE", "regions", region.pk)), tenant.pk, region.pk)
+    Region.objects.filter(pk=region.pk).update(deleted_at=NOW - RETENTION + LEAD)
+
+    warn(NOW)
+    assert warnings() == []
+    administrator(tenant, "joined@example.com")
+    for day in range(1, 7):
+        warn(NOW + timedelta(days=day))
+        deliver_mail(NOW + timedelta(days=day))
+
+    told = [message.to for message in recorder.sent]
+    purge_expired(NOW + LEAD)
+    assert not Region.objects.filter(pk=region.pk).exists()
+    assert told == [["joined@example.com"]]
+
+
+@pytest.mark.parametrize("trouble", ["revoked", "long_refusal"])
+def test_a_warning_proven_unsent_is_tried_until_the_purge(
+    recorder: type[Recorder], trouble: str
+) -> None:
+    trashed("Unwarned", NOW - RETENTION + LEAD)
+    recorder.failure = (
+        PermanentlyNotSentError(code=MailFailure.AUTHORIZATION_REVOKED)
+        if trouble == "revoked"
+        else NotSentError("connection refused")
+    )
+    warn(NOW)
+    back = NOW + timedelta(hours=3)
+    at = NOW
+    while at < back:
+        deliver_mail(at)
+        at += timedelta(minutes=5)
+    assert OutboundMail.objects.get().status == "retry"
+    assert delivery_health(at).counts["failed_outbound_mail"] == 1
+    recorder.failure = None
+
+    assert deliver_mail(back + timedelta(minutes=31)) == 1
+    assert delivery_health(at).counts["failed_outbound_mail"] == 0
+
+
+def test_a_warning_whose_worker_dies_waits_before_the_next_try(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class WorkerDiedError(BaseException):
+        pass
+
+    def die(_backend: Recorder) -> None:
+        raise WorkerDiedError
+
+    trashed("Interrupted", NOW - RETENTION + LEAD)
+    warn(NOW)
+    OutboundMail.objects.update(attempts=20)
+    with monkeypatch.context() as dying:
+        dying.setattr(recorder, "open", die)
+        with pytest.raises(WorkerDiedError):
+            deliver_mail(NOW)
+    ended = NOW + outbox.LEASE_DURATION + timedelta(seconds=1)
+    assert deliver_mail(ended) == 0
+    warning = OutboundMail.objects.get()
+    assert (warning.status, warning.last_error) == ("retry", "interrupted_connection")
+    assert warning.available_at >= ended + timedelta(minutes=30)
+
+    assert deliver_mail(warning.available_at) == 1
+
+
+def test_a_warning_the_mail_server_refuses_ends_at_once(recorder: type[Recorder]) -> None:
+    trashed("Refused", NOW - RETENTION + LEAD)
+    recorder.failure = PermanentlyNotSentError("mailbox unknown")
+    warn(NOW)
+    deliver_mail(NOW)
+    assert OutboundMail.objects.get().status == "failed"
+
+
+def test_plants_nobody_can_be_warned_about_hold_back_no_other_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("pyracast.purge_warning.WARNING_BATCH_SIZE", 1)
+    _, admin = trashed("Unreachable", NOW - RETENTION + LEAD - timedelta(hours=1))
+    EmailAddress.objects.filter(user=admin).update(verified=False)
+    trashed("Reachable", NOW - RETENTION + LEAD)
+
+    assert warn() == 1
+    assert warnings() == [("plant_purge_warning", "reachable@example.com")]
+
+
+def test_a_warning_refused_after_its_lease_ended_is_tried_again(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trashed("Late", NOW - RETENTION + LEAD)
+    warn(NOW)
+    later = NOW + outbox.LEASE_DURATION + timedelta(seconds=1)
+
+    def refuse_late(_backend: Recorder, _messages: Sequence[EmailMessage] | None) -> int:
+        warning = OutboundMail.objects.get()
+        assert not outbox.send_outbound_mail(warning.pk, later)
+        warning.refresh_from_db()
+        assert (warning.status, warning.last_error) == ("uncertain", "interrupted_send")
+        raise NotSentError("try later")
+
+    with monkeypatch.context() as slow:
+        slow.setattr(recorder, "send_messages", refuse_late)
+        assert deliver_mail(NOW) == 0
+    warning = OutboundMail.objects.get()
+    assert (warning.status, warning.transmit_started_at, warning.finished_at) == (
+        "retry",
+        None,
+        None,
+    )
+
+    assert deliver_mail(NOW + timedelta(hours=1)) == 1
+    assert len(recorder.sent) == 1

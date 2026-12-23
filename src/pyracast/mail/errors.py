@@ -13,7 +13,11 @@ class MailFailure(StrEnum):
     OUTCOME_UNCERTAIN = "mail_outcome_uncertain"
 
 
-CREDENTIAL_FAILURES = (MailFailure.CREDENTIALS_REJECTED, MailFailure.AUTHORIZATION_REVOKED)
+SENDER_FAILURES = (
+    MailFailure.CREDENTIALS_REJECTED,
+    MailFailure.AUTHORIZATION_REVOKED,
+    MailFailure.SENDER_FORBIDDEN,
+)
 
 
 class NotSentError(Exception):
@@ -24,6 +28,11 @@ class NotSentError(Exception):
     def __init__(self, message: str = "", *, code: MailFailure | None = None) -> None:
         super().__init__(message)
         self.code = code or self.default_code
+
+    @property
+    def refuses_message(self) -> bool:
+        """The message itself, not the sender account or the connection."""
+        return self.code == MailFailure.REJECTED
 
 
 class PermanentlyNotSentError(NotSentError):

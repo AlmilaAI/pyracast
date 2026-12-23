@@ -1,8 +1,7 @@
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime, time, timedelta
-from decimal import Decimal
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -18,18 +17,15 @@ from pyracast.accounts.models import Membership, OutboundMail, Tenant, Workspace
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident, withdraw_request
 from pyracast.change_requests.zero_price_hours import ZeroPriceHours, zero_price_hours
-from pyracast.epias import TIMEZONE
 from pyracast.errors import DomainError
 from pyracast.forecasts.models import RestoreHold
-from pyracast.incidents.models import PlantIncident
-from pyracast.incidents.operations import create_incidents
-from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import NotSentError
-from pyracast.metering.models import MarketPrice, PriceSeries
+from pyracast.metering.models import MarketPrice
 from pyracast.notifications import jobs, outbox, zero_price_schedule
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.runtime import dispatch_notifications
+from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.notifications.zero_price_question import asked_plants
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
@@ -46,52 +42,24 @@ from pyracast.plants.regime import plant_regime, record_regime
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.domain import NOW as REGISTERED
 from tests.support.invariants import stored_again
-from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import TOMORROW
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT
 from tests.support.outbox import deliver_mail
 from tests.support.updated_forecast_mail import ALICE, BOB, Morning
 from tests.support.updated_forecast_mail import morning as morning
+from tests.support.zero_price import (
+    HOUR,
+    LUNCH_PAID,
+    MIDNIGHT,
+    PRODUCING,
+    at,
+    plan_stop,
+    publish_forecast,
+    publish_prices,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-
-HOUR = timedelta(hours=1)
-MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
-PRODUCING = range(7, 18)
-LUNCH_PAID = frozenset({9, 10, 11, 13, 14, 15, 16, 17})
-
-
-def at(clock: str) -> datetime:
-    return datetime.combine(TODAY, time.fromisoformat(clock), TIMEZONE)
-
-
-def publish_prices(
-    zero_priced: Collection[int], *, publication: int = 1, other: int = 2500
-) -> None:
-    MarketPrice.objects.bulk_create(
-        MarketPrice(
-            series=PriceSeries.DAY_AHEAD,
-            starts_at=MIDNIGHT + hour * HOUR,
-            publication=publication,
-            price=Decimal(0 if hour in zero_priced else other),
-            first_seen_at=at("14:02"),
-        )
-        for hour in range(24)
-    )
-
-
-def publish_forecast(
-    morning: Morning, moment: datetime, power: float = 50, *, hourly_rise: float = 0
-) -> MethodIssue:
-    row = issue(morning.facts, TOMORROW, moment, power, continuous_daylight=True)
-    assert row.payloads
-    assert row.steps
-    payload = row.payloads["60"]
-    day = [power + hourly_rise * hour if hour in PRODUCING else 0.0 for hour in range(24)]
-    for hour, energy in enumerate(day):
-        payload["intervals"][hour]["energy_mwh"] = row.steps[hour]["power_mw"] = energy
-    payload["energy_mwh"] = payload["daylight"]["energy_mwh"] = sum(day)
-    return stored_again(row)
 
 
 @pytest.fixture
@@ -111,25 +79,6 @@ def ask(plant: Morning, clock: str) -> int:
 def question(plant: Morning, clock: str) -> ZeroPriceHours | None:
     row = asked_plants().get(pk=plant.facts.plant_id)
     return zero_price_hours(row, at(clock))
-
-
-def plan_stop(
-    plant: Morning, clock: str, *periods: tuple[int, int], kind: str = "price"
-) -> list[PlantIncident]:
-    plant.at(at(clock))
-    return create_incidents(
-        Member(plant.system.member),
-        plant.system.tenant.pk,
-        plant.system.region.pk,
-        plant.facts.plant_id,
-        periods=[(MIDNIGHT + first * HOUR, MIDNIGHT + last * HOUR) for first, last in periods],
-        kind=kind,
-        title="",
-        notes="",
-        effect="plant_stopped",
-        stations_out=[],
-        available_dc_mw=None,
-    )
 
 
 def viewer(plant: Morning) -> User:
@@ -587,6 +536,40 @@ def update_with_the_question_not_sent(
     return update
 
 
+def test_an_update_the_mail_service_refused_still_asks_itself(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update = update_with_the_question_not_sent(plant, monkeypatch, "14:30")
+    assert ask(plant, "14:30") == 0
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    assert "stop-hours" in mail.outbox[-1].body
+
+
+def test_an_update_that_cannot_be_prepared_leaves_the_question_its_own_email(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant.sent()
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    update = plant.update(at("14:00"), "plan")
+
+    def damaged(*_: object) -> None:
+        raise ValueError
+
+    plant.at(at("14:15"))
+    with monkeypatch.context() as fault:
+        fault.setattr(jobs, "prepare_delivery", damaged)
+        assert not process_notification(update.pk, at("14:15"))
+    assert ask(plant, "14:15") == 1
+    assert "zero" in mail.outbox[-1].subject
+
+    update.refresh_from_db()
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    assert "stop-hours" not in mail.outbox[-1].body
+
+
 def test_an_updated_forecast_asks_about_the_energy_of_the_hours_it_lists(
     plant: Morning, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -697,6 +680,28 @@ def test_an_updated_forecast_after_the_question_does_not_repeat_it(plant: Mornin
     due = update.available_at
     plant.at(due)
     assert process_notification(update.pk, due)
+    assert "stop-hours" not in mail.outbox[-1].body
+
+
+def test_a_further_update_does_not_repeat_the_question_of_the_first(plant: Morning) -> None:
+    plant.sent()
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    first = plant.update(at("14:02"), "plan")
+    plant.at(first.available_at)
+    assert process_notification(first.pk, first.available_at)
+    assert "stop-hours" in mail.outbox[-1].body
+    plan_stop(plant, "14:20", (12, 13), kind="maintenance")
+    plant.at(at("14:21"))
+    enqueue_due(at("14:21"))
+    second = NotificationDelivery.objects.latest("pk")
+    assert second.predecessor_id == first.pk
+    plant.at(second.available_at)
+    enqueue_due(second.available_at)
+
+    assert process_notification(second.pk, second.available_at)
+
+    assert second.available_at < at("15:00")
     assert "stop-hours" not in mail.outbox[-1].body
 
 

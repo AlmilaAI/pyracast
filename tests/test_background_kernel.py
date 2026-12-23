@@ -10,7 +10,13 @@ from django.db.models import Q
 from pyracast.background import clock as monotonic_clock
 from pyracast.background import lease
 from pyracast.background.clock import Clock
-from pyracast.background.retry_policy import CALIBRATION, MAIL, PROVIDER_JOB, RetryPolicy
+from pyracast.background.retry_policy import (
+    CALIBRATION,
+    FORECAST_MAIL,
+    MAIL,
+    PROVIDER_JOB,
+    RetryPolicy,
+)
 
 NOW = datetime(2026, 11, 20, 12, tzinfo=UTC)
 TOKEN = uuid.uuid4()
@@ -117,6 +123,8 @@ def test_mail_waits_twice_as_long_after_each_attempt_up_to_half_an_hour(
     attempts: int, base: int, jitter: int
 ) -> None:
     assert MAIL.delay(attempts, jitter_seconds=jitter) == timedelta(seconds=base + jitter)
+    capped = timedelta(seconds=min(base, 600) + jitter)
+    assert FORECAST_MAIL.delay(attempts, jitter_seconds=jitter) == capped
 
 
 @pytest.mark.parametrize("invalid", [-1, 31, True, False, 0.5])

@@ -360,7 +360,7 @@ def test_repeated_edits_while_claiming_leave_the_attempt_for_the_next_pass(
     assert "72.00 MWh" in str(mail.outbox[-1].body)
 
 
-def test_a_reversion_during_the_last_attempt_closes_the_gate(
+def test_a_reversion_during_a_late_attempt_sends_nothing_until_the_gate_closes(
     site: tuple[System, PlantMethodFacts],
 ) -> None:
     _, facts = site
@@ -381,6 +381,11 @@ def test_a_reversion_during_the_last_attempt_closes_the_gate(
         finally:
             OpeningBackend.action = None
         assert sent == []
+    enqueue_due(gate_cutoff(MarketGate.SALE, TOMORROW) - MINUTE)
+    row.refresh_from_db()
+    assert (row.status, row.attempts) == ("retry", 8)
+    assert row.available_at > gate_cutoff(MarketGate.SALE, TOMORROW)
+    enqueue_due(gate_cutoff(MarketGate.SALE, TOMORROW) + MINUTE)
     row.refresh_from_db()
     assert (row.status, row.attempts) == ("skipped", 8)
     assert row.update_decision_reason == "no_longer_material"
@@ -487,7 +492,7 @@ def test_a_notice_with_no_plant_or_no_complete_forecast_has_no_replacement(
     assert Delivery.objects.count() == 1
     assert not Delivery.objects.exclude(gate="").exists()
     schedule.region.approved_revision = None
-    assert update_assessment.latest_sent_anchor(schedule, TOMORROW, DUE) is None
+    assert update_assessment.last_email(schedule, TOMORROW, DUE) is None
 
 
 def test_a_regular_email_has_no_market_gate(site: tuple[System, PlantMethodFacts]) -> None:

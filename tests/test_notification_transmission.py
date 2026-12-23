@@ -173,14 +173,13 @@ def test_prepared_delivery_stops_after_a_location_move(latitude: float) -> None:
     assert delivery.transmit_started_at is None
 
 
-@pytest.mark.parametrize("exhausted", [False, True])
-def test_expired_connection_is_retried_only_within_its_delivery_budget(
-    exhausted: bool,
+@pytest.mark.parametrize("closed", [False, True])
+def test_expired_connection_is_retried_only_within_its_delivery_window(
+    closed: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     delivery = ready()
-    if exhausted:
-        NotificationDelivery.objects.filter(pk=delivery.pk).update(attempts=7)
+    start = LAST_SECOND if closed else SLOT
     clock = [0.0]
     monkeypatch.setattr(
         "pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: clock[0])
@@ -190,10 +189,10 @@ def test_expired_connection_is_retried_only_within_its_delivery_budget(
         clock[0] = LEASE_DURATION.total_seconds() + 1
 
     OpeningBackend.action = expire
-    assert not process_notification(delivery.pk, SLOT)
+    assert not process_notification(delivery.pk, start)
     assert not OpeningBackend.sent
     delivery.refresh_from_db()
-    assert delivery.status == ("failed" if exhausted else "retry")
+    assert delivery.status == ("failed" if closed else "retry")
     assert delivery.last_error == "interrupted_connection"
 
 

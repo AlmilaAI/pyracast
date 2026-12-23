@@ -282,6 +282,15 @@ msgstr ""
 "%(day)s tahmini güncellendi; %(previous_time)s e-postasının yerine geçer."
 
 #, python-format
+msgctxt "forecast mail update lead"
+msgid ""
+"The forecast for %(day)s was updated. If you received the %(previous_time)s "
+"email, use this one instead."
+msgstr ""
+"%(day)s tahmini güncellendi. %(previous_time)s e-postası size ulaştıysa onun"
+" yerine bunu kullanın."
+
+#, python-format
 msgid ""
 "The plant has produced nothing since %(day)s %(time)s. Is it producing "
 "again?"

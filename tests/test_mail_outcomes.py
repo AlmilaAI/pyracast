@@ -118,7 +118,8 @@ def test_disconnect_once_data_begins_is_uncertain(relay: Script, phase: str) -> 
     ("phase", "reply", "failure", "code"),
     [
         ("mail", "451 4.3.0 try later", NotSentError, MailFailure.NOT_SENT),
-        ("mail", "550 5.7.1 sender refused", PermanentlyNotSentError, MailFailure.REJECTED),
+        ("mail", "550 5.7.1 sender refused", PermanentlyNotSentError, MailFailure.SENDER_FORBIDDEN),
+        ("mail", "552 5.3.4 message too big", PermanentlyNotSentError, MailFailure.REJECTED),
         ("mail", "199 not a transaction reply", NotSentError, MailFailure.NOT_SENT),
         ("rcpt", "450 4.2.0 mailbox busy", NotSentError, MailFailure.NOT_SENT),
         ("rcpt", "550 5.1.1 unknown mailbox", PermanentlyNotSentError, MailFailure.REJECTED),
@@ -199,6 +200,7 @@ def scripted() -> Iterator[type[ScriptedBackend]]:
     ("phase", "reply", "status", "code"),
     [
         ("mail", "451 4.3.0 try later", "retry", "mail_not_sent"),
+        ("mail", "550 5.7.1 sender refused", "retry", "mail_sender_forbidden"),
         ("rcpt", "550 5.1.1 unknown mailbox", "failed", "mail_rejected"),
         ("data", "554 5.6.0 content refused", "failed", "mail_rejected"),
         ("data", "199 not a transaction reply", "uncertain", "mail_outcome_uncertain"),

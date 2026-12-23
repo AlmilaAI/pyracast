@@ -226,7 +226,13 @@ def test_probe_authenticates_without_sending(relay: Script) -> None:
         ({"auth_reply": "535 5.7.8 rejected"}, [], 3, "mail_credentials_rejected"),
         ({"auth_reply": "454 4.7.0 later"}, [], 8, "mail_not_sent"),
         ({"drop_at": "connect"}, [], 8, "mail_not_sent"),
-        ({"mail_reply": "550 5.7.1 refused"}, ["--send-to", "op@example.com"], 6, "mail_rejected"),
+        (
+            {"mail_reply": "550 5.7.1 refused"},
+            ["--send-to", "op@example.com"],
+            5,
+            "mail_sender_forbidden",
+        ),
+        ({"data_reply": "554 5.6.0 refused"}, ["--send-to", "op@example.com"], 6, "mail_rejected"),
         ({"drop_at": "data_end"}, ["--send-to", "op@example.com"], 9, "mail_outcome_uncertain"),
     ],
 )

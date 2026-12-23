@@ -801,9 +801,10 @@ def test_mail_turned_off_after_an_interrupted_send_cancels_its_late_refusal(
     assert (len(sent), resent) == (0 if refused else 1, [])
 
 
-def outcome_update(sql: str) -> bool:
-    return sql.startswith('UPDATE "notifications_notificationdelivery"') and (
-        '"lease_token" = ' in sql.partition(" WHERE ")[2]
+def outcome_lock(sql: str) -> bool:
+    """The recording of an outcome locks its delivery by the lease it was sent under."""
+    return sql.endswith("FOR NO KEY UPDATE") and (
+        '"notifications_notificationdelivery"."lease_token" = ' in sql.partition(" WHERE ")[2]
     )
 
 
@@ -831,7 +832,7 @@ def test_a_refusal_committed_during_a_settings_save_leaves_nothing_to_retry(
     later = SLOT + LEASE_DURATION + 2 * SECOND
     with recording(action=action, reply=reply) as sent:
         behind_held_statement(
-            outcome_update,
+            outcome_lock,
             lambda: process_notification(delivery_id, SLOT),
             lambda: save_mail(system, later, enabled=False),
         )
@@ -856,7 +857,7 @@ def test_a_refusal_committed_during_a_trash_leaves_nothing_to_send_after_a_resto
     access = (Member(system.member), system.tenant.pk, system.region.pk)
     with recording(action=action, reply=reply) as sent:
         behind_held_statement(
-            outcome_update,
+            outcome_lock,
             lambda: process_notification(delivery_id, SLOT),
             lambda: trash_region(*access),
         )

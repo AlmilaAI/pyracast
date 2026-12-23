@@ -131,6 +131,7 @@ def delivery(
     error: str = "",
     kind: str = "",
     complete: bool | None = None,
+    attempts: int = 0,
 ) -> NotificationDelivery:
     count = NotificationDelivery.objects.count()
     region = Region.objects.create(
@@ -148,6 +149,7 @@ def delivery(
         preparation_deadline=scheduled + PREPARATION_GRACE,
         available_at=available,
         status=status,
+        attempts=attempts,
         lease_token=None if lease is None else uuid.uuid4(),
         lease_expires_at=lease,
         last_error=error,
@@ -186,6 +188,9 @@ def test_notification_filters_match_counter_boundaries_across_schedules(
         ),
         "failed": delivery(schedule, "failed", scheduled=RECENT),
         "uncertain": delivery(schedule, "uncertain"),
+        "refused_often": delivery(schedule, "retry", error="mail_not_sent", attempts=8),
+        "refused": delivery(schedule, "retry", error="mail_not_sent", attempts=7),
+        "forbidden": delivery(schedule, "retry", error="mail_sender_forbidden"),
         "old_failed": delivery(schedule, "failed", scheduled=RECENT - BEFORE),
         "missed": delivery(schedule, "skipped", error="missed_schedule"),
         "deadline": delivery(schedule, "failed", error="delivery_deadline_exceeded"),
@@ -226,11 +231,17 @@ def test_notification_filters_match_counter_boundaries_across_schedules(
     names = {
         "overdue_notifications": ("pending", "retry"),
         "interrupted_notifications": ("expired_lease",),
-        "failed_notifications": ("failed", "uncertain", "deadline", "revoked"),
+        "failed_notifications": (
+            "failed",
+            "uncertain",
+            "refused_often",
+            "deadline",
+            "revoked",
+        ),
         "missed_notifications": ("missed", "deadline"),
         "unavailable_forecasts": ("missing",),
         "partial_forecasts": ("partial",),
-        "mail_authentication_failures": ("auth", "revoked"),
+        "mail_authentication_failures": ("auth", "revoked", "forbidden"),
         "paused_notifications": ("over_limit", "no_recipients", "invalid"),
     }[issue]
     assert set(listed_for(issue).order_by("-id")[:20].values_list("pk", flat=True)) == {
