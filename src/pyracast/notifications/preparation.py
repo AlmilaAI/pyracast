@@ -35,11 +35,13 @@ from pyracast.notifications.models import (
 from pyracast.notifications.presentation import open_loss_prompts, report_summary, tomorrow_total
 from pyracast.notifications.reminder_notice import due_line, forecast_mail
 from pyracast.notifications.reminder_slot import (
+    days_on_page,
     later_mail_by,
     method_waiting,
     published_days,
     slot_days,
     update_slot,
+    without_provisional,
 )
 from pyracast.notifications.rendering import (
     EMPTY_LOSS_PROMPT,
@@ -453,7 +455,8 @@ def compose(
     today, tomorrow = slot_days(delivery)
     plant = plant if plant is not None else report_plant(delivery)
     requested = plant_forecast_interval(plant, resolution_minutes)
-    days = published_days(delivery, plant.pk, now) if plant is not None else {}
+    page_days = days_on_page(delivery, plant.pk, now) if plant is not None else {}
+    days = without_provisional(page_days)
     update_statuses = safe_forecast_update_statuses(delivery, plant, days, now)
     selection = days.get(tomorrow)
     issue = selection.issue if selection is not None else None
@@ -473,6 +476,8 @@ def compose(
         latest_day := _latest_production_day(issue, issue_version, production)
     ):
         context["latest_usable_production_day"] = latest_day
+    if today in page_days and today not in days:
+        context["today_provisional"] = True
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])

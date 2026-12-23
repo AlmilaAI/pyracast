@@ -199,6 +199,27 @@ def test_the_email_starts_with_the_first_settled_forecast(
     assert len(mail.outbox) == 1
 
 
+@pytest.mark.parametrize("quarters", [False, True])
+def test_the_first_email_leaves_out_a_provisional_today(morning: Morning, quarters: bool) -> None:
+    today = issue(morning.facts, TODAY, SLOT - 24 * HOUR, 40)
+    on_record_days(today, 13)
+    on_record_days(morning.publish(SLOT - HOUR, quarters=quarters), 14)
+
+    first = morning.sent()
+
+    (message,) = mail.outbox
+    assert isinstance(message, EmailMultiAlternatives)
+    assert "100.00 MWh" in message.body
+    for text in (str(message.body), unescape(str(message.alternatives[0][0]))):
+        assert "Tomorrow" in text
+        assert "Today" not in text
+        assert "No forecast data" not in text
+    cells = [cell.value for row in attached_sheet(message).iter_rows() for cell in row]
+    assert not any("no forecast data" in str(value) for value in cells)
+    assert not any(isinstance(value, datetime) and value.date() == TODAY for value in cells)
+    assert first.today_issue_id is None
+
+
 @pytest.mark.parametrize(("issued_on", "updated_on"), [(13, 14), (14, 13)])
 def test_the_email_has_begun_when_the_last_update_was_settled(
     morning: Morning, issued_on: int, updated_on: int

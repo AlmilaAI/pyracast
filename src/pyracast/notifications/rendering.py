@@ -386,16 +386,19 @@ def _render_report_bodies(
             later_mail_by=report.later_mail_by,
             previous_total=report.previous_total,
             include_hours=True,
-        ),
-        _day(
-            today,
-            f"{_("Today's forecast")} · {long_day(today.day)}",
-            report.display_units,
-            timezone=report.timezone,
-            today=today.day,
-            missing=_("No forecast data for this day."),
-        ),
+        )
     ]
+    if today in report.mailed_days:
+        days.append(
+            _day(
+                today,
+                f"{_("Today's forecast")} · {long_day(today.day)}",
+                report.display_units,
+                timezone=report.timezone,
+                today=today.day,
+                missing=_("No forecast data for this day."),
+            )
+        )
     stale, stale_time = stale_notice(report)
     label = report.mail_plant()
     resolved_loss_prompt = (

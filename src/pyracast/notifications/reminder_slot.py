@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -88,7 +89,10 @@ def published_days(
 ) -> dict[date, Chosen]:
     """What an email composed at `moment` selects: nothing issued or labelled after it, and no
     provisional day, which only the page shows."""
-    days = days_on_page(delivery, plant_id, moment)
+    return without_provisional(days_on_page(delivery, plant_id, moment))
+
+
+def without_provisional(days: Mapping[date, Chosen]) -> dict[date, Chosen]:
     return {day: chosen for day, chosen in days.items() if not _provisional(chosen)}
 
 

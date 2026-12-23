@@ -65,6 +65,12 @@ class ForecastReport(MailIdentity):
     open_losses: tuple[OpenLossPrompt, ...] = ()
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
     zero_price_hours: ZeroPriceHours | None = None
+    today_provisional: bool = False
+
+    @property
+    def mailed_days(self) -> tuple[ReportDay, ...]:
+        """An email carries no provisional forecast, and must not say that today has none."""
+        return self.days[1:] if self.today_provisional else self.days
 
     @property
     def unit(self) -> str:
@@ -437,4 +443,5 @@ def present_report(
         zero_price_hours=ZeroPriceHours.from_dict(question)
         if isinstance(question := context.get("zero_price_hours"), Mapping)
         else None,
+        today_provisional=context.get("today_provisional") is True,
     )

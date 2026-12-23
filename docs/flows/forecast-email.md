@@ -21,9 +21,9 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - It waits up to 15 minutes for the morning forecast job. When that ends without a forecast, the email
   carries the saved forecast with a note. Without a total for tomorrow it says by when an update can
   still follow; without any figure it has no file.
-- A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, or the plant never
-  had a settled forecast, the email is skipped as `provisional_forecast`; it leaves if tomorrow settles by
-  15:25.
+- A [provisional](forecast-and-comparison.md) day is in no email; for today the block is left out. While
+  tomorrow is one, or the plant never had a settled forecast, the email is skipped as
+  `provisional_forecast`; it leaves if tomorrow settles by 15:25.
 - An email proven unsent is tried again, at most ten minutes apart, until its window closes. A refused
   message ends it, and so do eight workers in a row that die on it.
   An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
