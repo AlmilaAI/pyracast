@@ -31,6 +31,8 @@
         "preparedAt": "Prepared {when}",
         "latestUsableProduction": "Latest usable production: {day}",
         "latestUsableProductionStale": "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+        "oldProductionRecord": "The last production record is from {day}.",
+        "oldProductionRecordAdvice": "Upload a new file to keep the forecast close.",
         "latestUsableProductionImport": "Upload production file",
         "provisionalForecast": "Provisional forecast, based on {days} days of the plant's production. It improves as the record grows.",
         "inService": "In service: {state}",

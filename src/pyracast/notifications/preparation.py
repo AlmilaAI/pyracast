@@ -2,7 +2,7 @@ import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, cast
 
 from django.db import DatabaseError, close_old_connections
@@ -48,6 +48,7 @@ from pyracast.notifications.rendering import (
     render_forecast_bodies,
 )
 from pyracast.notifications.report_data import (
+    OLD_PRODUCTION_FAILED,
     OPEN_LOSS_PROMPT_FAILED,
     PREVIOUS_TOTAL_FAILED,
     isolate_optional_part,
@@ -66,6 +67,7 @@ from pyracast.plants.intervals import (
 )
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant, PlantConfiguration
+from pyracast.plants.production_record import old_production_day
 from pyracast.update_clock import morning_of
 
 logger = logging.getLogger(__name__)
@@ -440,6 +442,12 @@ def _latest_production_day(
     return production[key]
 
 
+def _old_production_day(delivery: NotificationDelivery, plant: Plant, now: datetime) -> date | None:
+    return isolate_optional_part(
+        delivery.pk, lambda: old_production_day(plant, now), None, event=OLD_PRODUCTION_FAILED
+    )
+
+
 def compose(
     delivery: NotificationDelivery,
     now: datetime,
@@ -473,6 +481,8 @@ def compose(
         latest_day := _latest_production_day(issue, issue_version, production)
     ):
         context["latest_usable_production_day"] = latest_day
+    if plant is not None and (old_day := _old_production_day(delivery, plant, now)):
+        context["old_production_day"] = old_day.isoformat()
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])

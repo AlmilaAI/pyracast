@@ -19,6 +19,10 @@ def assumed_day(day: date) -> str:
     return date_format(day, pgettext("forecast mail assumed day", "j M Y"))
 
 
+def recorded_day(day: date, today: date) -> str:
+    return date_format(day, "j F" if day.year == today.year else "j F Y")
+
+
 def subject_day(day: date) -> str:
     return date_format(day, pgettext("forecast mail subject day", "D j M"))
 

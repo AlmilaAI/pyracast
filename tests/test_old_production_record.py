@@ -1,0 +1,169 @@
+from datetime import UTC, date, datetime, time, timedelta
+from html import unescape
+from typing import Any
+
+import pytest
+from django.core import mail
+from django.core.mail import EmailMultiAlternatives
+from django.test import Client
+
+from pyracast.accounts.authorization import Member
+from pyracast.incidents.operations import finish_incident
+from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts import issue_basis
+from pyracast.plants.models import Plant, ProductionObservation
+from pyracast.plants.production_record import old_production_day
+from tests.support.domain import NOW
+from tests.support.forecast_replay import HOUR
+from tests.support.method_email import TODAY, TOMORROW
+from tests.support.method_email import local_mail as local_mail
+from tests.support.notifications import SLOT, links
+from tests.support.production_changes import provider
+from tests.support.updated_forecast_mail import Morning
+from tests.support.updated_forecast_mail import morning as morning
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+DAY = timedelta(days=1)
+ADVICE = {
+    "en": "The last production record is from 27 October. "
+    "Upload a new file to keep the forecast close.",
+    "tr": "Son üretim kayd\u0131 27 Ekim. Yeni dosyay\u0131 yüklerseniz tahmin yeniden güçlenir.",
+}
+UPLOAD = {"en": "Upload production file", "tr": "Üretim dosyas\u0131 yükle"}
+
+
+def _plant(morning: Morning) -> Plant:
+    return Plant.objects.select_related("region", "current_configuration").get(
+        pk=morning.facts.plant_id
+    )
+
+
+def _upload(morning: Morning, day: date, *, quality: str = "valid") -> None:
+    plant = _plant(morning)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    noon = local_day_bounds(day, "Europe/Istanbul")[0] + 12 * HOUR
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=configuration,
+        code_run=configuration.code_run,
+        measurement_basis=configuration.measurement_basis,
+        starts_at=noon,
+        ends_at=noon + HOUR,
+        energy_mwh=10,
+        quality=quality,
+        source="file",
+        recorded_by=morning.system.member,
+    )
+
+
+def _on(day: date) -> datetime:
+    return datetime.combine(day, time(6, 30), UTC)
+
+
+def _forecast(morning: Morning, day: date) -> dict[str, Any]:
+    client = Client()
+    client.force_login(morning.system.member)
+    region = morning.system.region
+    response = client.get(
+        f"/api/tenants/{region.tenant_id}/regions/{region.pk}/plants/{morning.facts.plant_id}/forecast/",
+        {"date": day.isoformat()},
+    )
+    assert response.status_code == 200
+    return dict(response.json())
+
+
+@pytest.mark.parametrize(
+    ("newest", "today", "old"),
+    [
+        (date(2026, 12, 1), date(2026, 12, 14), False),
+        (date(2026, 12, 1), date(2026, 12, 15), True),
+        (date(2026, 6, 5), date(2026, 6, 14), False),
+        (date(2026, 6, 5), date(2026, 6, 15), True),
+        (date(2026, 5, 20), date(2026, 5, 31), False),
+        (date(2026, 5, 20), date(2026, 6, 1), True),
+        (date(2026, 9, 20), date(2026, 10, 1), True),
+        (date(2026, 9, 21), date(2026, 10, 1), False),
+    ],
+)
+def test_a_record_is_old_after_two_weeks_and_after_ten_days_in_summer(
+    morning: Morning, newest: date, today: date, old: bool
+) -> None:
+    _upload(morning, newest)
+    assert old_production_day(_plant(morning), _on(today)) == (newest if old else None)
+
+
+def test_only_accepted_readings_make_the_record_newer(morning: Morning) -> None:
+    newest = TODAY - 14 * DAY
+    assert old_production_day(_plant(morning), SLOT) is None
+    _upload(morning, newest)
+    _upload(morning, TODAY - 2 * DAY, quality="invalid")
+    assert old_production_day(_plant(morning), SLOT) == newest
+    _upload(morning, TODAY - DAY)
+    assert old_production_day(_plant(morning), SLOT) is None
+
+
+def test_a_plant_with_an_automatic_meter_is_never_asked(morning: Morning) -> None:
+    _upload(morning, TODAY - 30 * DAY)
+    connection = provider(morning.system, _plant(morning))
+    assert old_production_day(_plant(morning), SLOT) is None
+    connection.enabled, connection.reconnect_required = False, True
+    connection.save()
+    assert old_production_day(_plant(morning), SLOT) is None
+    connection.reconnect_required = False
+    connection.save()
+    assert old_production_day(_plant(morning), SLOT) == TODAY - 30 * DAY
+
+
+def test_a_plant_is_not_asked_while_it_stands_still(morning: Morning) -> None:
+    newest = TODAY - 20 * DAY
+    _upload(morning, newest)
+    stop = morning.outage(NOW, since=TODAY - DAY)
+    assert old_production_day(_plant(morning), SLOT) is None
+    finish_incident(
+        Member(morning.system.member),
+        morning.system.tenant.pk,
+        morning.system.region.pk,
+        morning.facts.plant_id,
+        incident_id=stop.pk,
+        expected_revision=stop.revision,
+        cancel=True,
+    )
+    assert old_production_day(_plant(morning), SLOT) == newest
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_mail_and_the_page_name_the_old_record_in_one_place(
+    morning: Morning, language: str
+) -> None:
+    newest = TODAY - 14 * DAY
+    morning.configure(NOW, language=language)
+    morning.patch.setattr(issue_basis, "latest_usable_production_day", lambda *_, **__: newest)
+    morning.publish(SLOT - HOUR)
+    _upload(morning, newest)
+
+    morning.sent()
+
+    message = mail.outbox[-1]
+    assert isinstance(message, EmailMultiAlternatives)
+    html = str(message.alternatives[0][0])
+    region = morning.system.region
+    address = f"/app/w/{region.tenant_id}/plants/{region.pk}/production/#production-import"
+    assert f"{ADVICE[language]}\n{UPLOAD[language]}:\n" in str(message.body)
+    assert unescape(html).count(ADVICE[language]) == 1
+    assert [link.endswith(address) for link in links(html)].count(True) == 1
+    for text in (str(message.body), unescape(html)):
+        assert "Latest usable production" not in text
+        assert "Son kullan\u0131labilir üretim" not in text
+    assert _forecast(morning, TOMORROW)["old_production_day"] == newest.isoformat()
+    assert _forecast(morning, TODAY - DAY)["old_production_day"] is None
+
+
+def test_the_mail_of_the_day_before_the_limit_does_not_ask(morning: Morning) -> None:
+    morning.publish(SLOT - HOUR)
+    _upload(morning, TODAY - 13 * DAY)
+    morning.sent()
+    assert "production record" not in str(mail.outbox[-1].body)
+    assert "/production/" not in str(mail.outbox[-1].body)
+    assert _forecast(morning, TOMORROW)["old_production_day"] is None

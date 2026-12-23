@@ -17,6 +17,7 @@ from pyracast.notifications.formats import (
     energy_number,
     file_name,
     long_day,
+    recorded_day,
     subject_day,
     utc_offset,
 )
@@ -54,6 +55,7 @@ class ForecastMail:
     edition: str | None = None
     due_line: str = ""
     outages_url: str = ""
+    production_upload_url: str = ""
 
 
 def text_heading(plant: str) -> str:
@@ -353,6 +355,31 @@ def render_no_forecast(
     }
 
 
+def _production_warning(report: ForecastReport, mail: ForecastMail) -> dict[str, object]:
+    today, tomorrow = (day.day for day in report.days)
+    if old := report.old_production_day:
+        return {
+            "production_warning": _(
+                "The last production record is from %(day)s. Upload a new file to keep the "
+                "forecast close."
+            )
+            % {"day": recorded_day(old, today)},
+            "production_upload_label": _("Upload production file"),
+            "production_upload_url": mail.production_upload_url,
+        }
+    latest = report.latest_usable_production_day
+    if latest is None or not latest_usable_production_is_behind(tomorrow, latest):
+        return {}
+    line = pgettext("forecast mail latest production", "Latest usable production: %(day)s") % {
+        "day": assumed_day(latest)
+    }
+    explanation = _(
+        "Until new production data arrives, the forecast cannot be corrected "
+        "by the plant's own data."
+    )
+    return {"production_warning": f"{line}. {explanation}"}
+
+
 def _render_report_bodies(
     report: ForecastReport,
     *,
@@ -403,22 +430,11 @@ def _render_report_bodies(
         if loss_prompt is None
         else loss_prompt
     )
-    warning = ""
-    latest = report.latest_usable_production_day
-    if latest and latest_usable_production_is_behind(tomorrow.day, latest):
-        line = pgettext("forecast mail latest production", "Latest usable production: %(day)s") % {
-            "day": assumed_day(latest)
-        }
-        explanation = _(
-            "Until new production data arrives, the forecast cannot be corrected "
-            "by the plant's own data."
-        )
-        warning = f"{line}. {explanation}"
     template_context = {
         **resolved_loss_prompt,
         **_zero_price_question(report, mail),
         "update_lead": report.update_lead,
-        "production_warning": warning,
+        **_production_warning(report, mail),
         "subject": resolved_subject,
         "preheader": _preheader(tomorrow_shown, str(days[0]["value"]), report.unit),
         "heading": text_heading(label),

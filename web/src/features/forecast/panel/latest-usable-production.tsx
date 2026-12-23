@@ -61,7 +61,7 @@ export function LatestUsableProductionNotice({
         return null;
     const importHref =
         write && productionFromFiles
-            ? `${routes.plant(plant.tenantId, plant.regionId, "production")}#production-import`
+            ? routes.productionImport(plant.tenantId, plant.regionId)
             : undefined;
     return (
         <div data-latest-usable-production="warning">

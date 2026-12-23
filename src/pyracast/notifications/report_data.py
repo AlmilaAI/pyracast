@@ -39,6 +39,7 @@ from pyracast.plants.report_identity import mail_plant_name
 logger = logging.getLogger(__name__)
 OPEN_LOSS_PROMPT_FAILED = "notification_open_loss_prompt_failed"
 PREVIOUS_TOTAL_FAILED = "notification_previous_total_failed"
+OLD_PRODUCTION_FAILED = "notification_old_production_failed"
 
 
 def isolate_optional_part[T](

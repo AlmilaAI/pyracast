@@ -29,6 +29,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
+from pyracast.plants.production_record import old_production_day
 from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.regions.models import Region
 
@@ -216,6 +217,9 @@ def plant_outlook(
                 region_id=region.pk,
                 plant_name=plant.name,
                 forecast_basis=forecast_basis(effective_chosen) if forecast_basis else None,
+                old_production_day=(
+                    old_production_day(plant, now) if target_date >= today else None
+                ),
                 forecast_update=_forecast_update_payload(
                     plant,
                     chosen,
