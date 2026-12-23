@@ -31,6 +31,7 @@ from pyracast.plants.models import (
     ProductionImportJobStatus as ImportStatus,
 )
 from pyracast.plants.production_import_jobs import summaries as production_import_summaries
+from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window, update_windows
 
 from . import retrospective_throttle
@@ -261,8 +262,16 @@ def ready_weather(now: datetime) -> QuerySet[WeatherFeed]:
 PRODUCTION_IMPORT_WAITING = (ImportStatus.UPLOADED, ImportStatus.QUEUED)
 
 
+# Every import but a confirmed one that waits for its plant's approval.
+NOT_WAITING_FOR_APPROVAL = Q(configuration__isnull=False) | ~Q(status=ImportStatus.QUEUED)
+
+
 def actionable_production_import(now: datetime) -> Q:
-    return Q(expires_at__gt=now) & (Q(fenced_until__isnull=True) | Q(fenced_until__lte=now))
+    return (
+        Q(expires_at__gt=now)
+        & (Q(fenced_until__isnull=True) | Q(fenced_until__lte=now))
+        & (NOT_WAITING_FOR_APPROVAL | approved_at_current_revision("plant__region__"))
+    )
 
 
 def ready_production_imports(now: datetime) -> QuerySet[ProductionImportJob]:

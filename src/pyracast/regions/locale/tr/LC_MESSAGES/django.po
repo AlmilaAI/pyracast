@@ -1929,6 +1929,13 @@ msgstr "İlk geçerlilik tarihi"
 msgid "First hour"
 msgstr "İlk saat"
 
+msgid ""
+"Five production files already wait for approval in this workspace. Upload "
+"this one once a plant is approved."
+msgstr ""
+"Bu çalışma alanında beş üretim dosyası zaten onay bekliyor. Bunu bir santral"
+" onaylandıktan sonra yükleyin."
+
 msgid "Fixed"
 msgstr "Sabit"
 
@@ -3042,6 +3049,9 @@ msgstr "Henüz üretim verisi yok (piyasa kodu bulunamadı)."
 
 msgid "No production data yet (no uploaded file)."
 msgstr "Henüz üretim verisi yok (yüklenmiş dosya yok)."
+
+msgid "No production data yet (production file received)."
+msgstr "Henüz üretim verisi yok (üretim dosyası alındı)."
 
 msgid "No production data yet (waiting for connected meter readings)."
 msgstr "Henüz üretim verisi yok (bağlı sayaç verileri bekleniyor)."

@@ -51,6 +51,7 @@ from .background_admission import (
     BackgroundKind,
     CycleAdmission,
     Resource,
+    actionable_production_import,
     may_start,
     ordinary_background_due,
     ready_forecast_updates,
@@ -395,12 +396,13 @@ def has_background_candidates(
     )
     imports = (
         ProductionImportJob.objects.filter(
+            actionable_production_import(moment),
             status__in=(
                 ImportStatus.UPLOADED,
                 ImportStatus.QUEUED,
                 ImportStatus.ANALYSING,
                 ImportStatus.WRITING,
-            )
+            ),
         )
         .order_by()
         .annotate(kind=Value("background", output_field=CharField()))

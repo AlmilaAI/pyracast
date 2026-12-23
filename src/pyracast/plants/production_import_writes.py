@@ -19,7 +19,6 @@ from pyracast.plants.measurements import (
     select_production_measurements,
 )
 from pyracast.plants.models import (
-    PlantConfiguration,
     ProductionImport,
     ProductionImportJob,
     ProductionObservation,
@@ -163,7 +162,7 @@ def _propagate_blocked(blocked: set[int], affected: list[tuple[Measurement, rang
 
 
 def _classify_projection(
-    configuration: PlantConfiguration,
+    job: ProductionImportJob,
     selected: ProductionMeasurements,
     chunk: Chunk,
     *,
@@ -182,7 +181,7 @@ def _classify_projection(
         affected, overlaps, heads = _classify_overlaps(selected, chunk)
     starts = [r.starts_at for r in chunk.rows]
     ends = [r.ends_at for r in chunk.rows]
-    code_run = configuration.code_run
+    code_run = job.code_run
     changed: set[int] = set()
     sets: list[Reading] = []
     unchanged = _unchanged(chunk, overlaps, heads)
@@ -215,7 +214,7 @@ def _classify_projection(
     ]
     pending = [
         ProductionObservation(
-            measurement_basis=configuration.measurement_basis,
+            measurement_basis=job.measurement_basis,
             code_run=code_run,
             starts_at=row.starts_at,
             ends_at=row.ends_at,
@@ -237,7 +236,7 @@ def _classify_projection(
 
 
 def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
-    zone = ZoneInfo(job.configuration.timezone)
+    zone = ZoneInfo((job.configuration or job.plant.region).timezone)
     h_start, h_end = local_hour_span(chunk.rows, zone)
     start, end = utc_hour_bounds(h_start - timedelta(hours=1), h_end + timedelta(hours=1))
     selected = select_production_measurements(job.plant, job.configuration, start, end, now)
@@ -269,7 +268,7 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
             blocked.update(indices)
     # Hash hidden protected rows (entries of earlier runs and unmasked providers) so review and
     # commit agree.
-    for entry in earlier_entries(selected.eligible_manual, job.configuration.code_run):
+    for entry in earlier_entries(selected.eligible_manual, job.code_run):
         if entry.starts_at < h_end and entry.ends_at > h_start:
             hidden = (
                 entry.pk,
@@ -289,7 +288,7 @@ def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
     # Fixed-point pass enforcing the post-change coverage rule across hidden entries and providers.
     while True:
         touched_spans, earlier, post_active_spans, post_manual_spans = _classify_projection(
-            job.configuration,
+            job,
             selected,
             chunk,
             blocked=blocked,
@@ -388,12 +387,15 @@ def ensure_production_import(job: ProductionImportJob) -> ProductionImport:
 
 
 def commit_chunk(job: ProductionImportJob, chunk: Chunk, changes: Changes) -> None:
+    configuration = job.configuration
+    if configuration is None:
+        raise ValueError("An import saves only under approved technical details.")
     if changes.sets:
         ensure_production_import(job)
     prepared_reverts: list[PreparedChange] = []
     if changes.reverts:
         prepared_reverts = prepare_production_changes(
-            job.configuration,
+            configuration,
             "MWh",
             changes.reverts,
             allowed_intervals=SUPPORTED_INTERVAL_MINUTES,
@@ -403,14 +405,14 @@ def commit_chunk(job: ProductionImportJob, chunk: Chunk, changes: Changes) -> No
         )
         _commit(
             job.actor,
-            job.configuration,
+            configuration,
             [r for r in prepared_reverts if r.writes],
             production_import=job.production_import,
         )
     prepared_sets: list[PreparedChange] = []
     if changes.sets:
         prepared_sets = prepare_production_changes(
-            job.configuration,
+            configuration,
             "MWh",
             changes.sets,
             allowed_intervals=SUPPORTED_INTERVAL_MINUTES,
@@ -420,14 +422,14 @@ def commit_chunk(job: ProductionImportJob, chunk: Chunk, changes: Changes) -> No
         )
     if prepared_reverts or prepared_sets:
         verify_coverage(
-            job.configuration,
+            configuration,
             [*prepared_reverts, *prepared_sets],
             now=timezone.now(),
         )
     if prepared_sets:
         _commit(
             job.actor,
-            job.configuration,
+            configuration,
             [r for r in prepared_sets if r.writes],
             production_import=job.production_import,
         )
