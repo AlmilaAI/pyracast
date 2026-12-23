@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from django.db import transaction
 from django.db.models import Q, QuerySet
 
 from pyracast.background.lease import holding
@@ -78,23 +79,26 @@ def open_method_slots(now: datetime, lookahead: datetime) -> QuerySet[MethodSlot
     )
 
 
+def refusal_cleared(slot: datetime, now: datetime) -> bool:
+    """Whether the last check ahead of the mail can still ask for the newest weather."""
+    return now < catch_up_checks(slot)[0] and not provider_denial(Mode.PAID)
+
+
+@transaction.atomic
 def reopen_refused_morning(now: datetime) -> None:
     """A refusal cleared before the last check ahead of the mail sends the morning back to it."""
     reference = morning_of(now)
-    before_mail = catch_up_checks(reference)[0]
-    if now >= before_mail or provider_denial(Mode.PAID):
+    if not refusal_cleared(reference, now):
         return
-    MethodSlotJob.objects.filter(
-        morning_phase(),
-        slot_at=reference,
-        key_refused=True,
-        status__in=(SlotStatus.SUCCEEDED, SlotStatus.FAILED),
-    ).update(
+    jobs = MethodSlotJob.objects.filter(morning_phase(), slot_at=reference, key_refused=True)
+    # A job ending at this moment may not have seen the refusal cleared; its lock waits for it.
+    list(jobs.order_by("pk").select_for_update(of=("self",)).values_list("pk"))
+    jobs.filter(status__in=(SlotStatus.SUCCEEDED, SlotStatus.FAILED)).update(
         status=SlotStatus.RETRY,
         phase=SlotPhase.CATCH_UP,
         key_refused=False,
         attempts=0,
         last_error="",
-        available_at=before_mail,
+        available_at=catch_up_checks(reference)[0],
         finished_at=None,
     )
