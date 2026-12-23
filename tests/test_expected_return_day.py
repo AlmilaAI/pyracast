@@ -50,7 +50,11 @@ from pyracast.incidents.operations import (
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
-from pyracast.method_forecasts.assumed_state import AssumedState, assumed_state_for_issue
+from pyracast.method_forecasts.assumed_state import (
+    AssumedState,
+    CountedLoss,
+    assumed_state_for_issue,
+)
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -935,6 +939,10 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
             panels_mwp=122.0,
             whole_plant=False,
             since=None,
+            losses=(
+                CountedLoss(date(2026, 12, 1), 1, None),
+                CountedLoss(date(2026, 12, 7), None, 122.0),
+            ),
         )
     schedule = save_forecast_schedule(
         system,

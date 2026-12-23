@@ -141,7 +141,7 @@ def _notes(
             notes.append(_("%(date)s: an outage of unknown effect is not included.") % values)
         elif shown.outage in ("excluded", "unknown"):
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
-    today, tomorrow = (day.day for day in report.days)
+    today, tomorrow = report.days[0].day, report.days[-1].day
     if state := report.assumed_state:
         line = assumed_state_line(state, report.display_units, today=today)
         notes.append(f"{day_text(tomorrow)}: {line.replace(NBSP, ' ')}")
