@@ -25,7 +25,6 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import (
     Row,
-    begun_by,
     capacity_rows,
     details,
     latest_capacity,
@@ -741,10 +740,12 @@ def _capacity_introducing_time(
     *,
     baseline_cap_rev: int,
     current_cap_rev: int,
+    current_incidents: Sequence[IncidentEvidence],
     call_first: date,
     last_target_day: date,
     zone: str,
     measurement_basis: str,
+    inverter_ac: bool,
     cutoff: datetime,
     cap_history_cache: dict[int, list[PlantCapacity]],
     cap_rows_cache: dict[int, tuple[Row, ...]],
@@ -764,6 +765,22 @@ def _capacity_introducing_time(
     if len(history) < 2:
         return None
 
+    def _facts_under_outages(rows: tuple[Row, ...]) -> object:
+        try:
+            facts = call_facts(
+                rows,
+                current_incidents,
+                zone,
+                measurement_basis,
+                call_first,
+                last_target_day,
+                inverter_ac=inverter_ac,
+            )
+        except ValueError:
+            # An earlier list may not hold the stations or panels of an outage recorded after it.
+            return None
+        return clipped_series(facts, call_first, last_target_day)
+
     def _cap_signature(cap: PlantCapacity) -> tuple[date, object, object]:
         if cap.pk not in cap_rows_cache:
             cap_rows_cache[cap.pk] = capacity_rows(cap)
@@ -772,11 +789,10 @@ def _capacity_introducing_time(
         layouts = layouts_cache[cap.pk]
         if not rows:
             return date.min, (), ()
-        facts = effective_facts_series(begun_by(rows, last_target_day), (), zone, measurement_basis)
         return (
             rows[0].first_day,
             clipped_series(layouts, call_first, last_target_day),
-            clipped_series(facts, call_first, last_target_day),
+            _facts_under_outages(rows),
         )
 
     latest_sig = _cap_signature(history[-1])
@@ -805,6 +821,7 @@ def _target_due_since(
     call_target_end: datetime,
     zone: str,
     measurement_basis: str,
+    inverter_ac: bool,
     cap_history_cache: dict[int, list[PlantCapacity]],
     cap_rows_cache: dict[int, tuple[Row, ...]],
     layouts_cache: dict[int, LayoutSeries],
@@ -815,10 +832,12 @@ def _target_due_since(
         plant_id,
         baseline_cap_rev=baseline_cap_rev,
         current_cap_rev=current_cap_rev,
+        current_incidents=current_incidents,
         call_first=call_first,
         last_target_day=last_target_day,
         zone=zone,
         measurement_basis=measurement_basis,
+        inverter_ac=inverter_ac,
         cutoff=cutoff,
         cap_history_cache=cap_history_cache,
         cap_rows_cache=cap_rows_cache,
@@ -924,6 +943,7 @@ def change_introducing_time(
         call_target_end=target_end,
         zone=zone,
         measurement_basis=configuration.measurement_basis,
+        inverter_ac=reads_inverter_ac((issue,)),
         cap_history_cache={},
         cap_rows_cache={},
         layouts_cache={},
@@ -1412,6 +1432,7 @@ def _evaluate_call(
         call_target_end=call_target_end,
         zone=zone,
         measurement_basis=measurement_basis,
+        inverter_ac=inverter_ac,
         cap_history_cache=cap_history_cache,
         cap_rows_cache=cap_rows_cache,
         layouts_cache=layouts_cache,

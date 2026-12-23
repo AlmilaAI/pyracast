@@ -117,6 +117,7 @@ async function workspace(
                             revision: 1,
                             rows: capacityRows ?? [
                                 {
+                                    ...defaultRowLayout,
                                     entry: 1,
                                     first_day: "2026-01-01",
                                     state: "current",
@@ -2629,6 +2630,41 @@ test("the station help shows only with the stations effect", async ({
         page.getByText(/^When the stations are back, end this outage/),
     ).toHaveCount(0);
 });
+
+for (const [recorded, powers, help] of [
+    ["every", [5, 1], "Also choose a station running at less than half."],
+    [
+        "one",
+        [5, null, null],
+        "Also choose a station running at less than half. If the stations differ in size, choose 'Some panels out'.",
+    ],
+] as const)
+    test(`the station help with the power of ${recorded} station recorded`, async ({
+        page,
+    }) => {
+        await workspace(page, false, {
+            capacityRows: [
+                {
+                    ...defaultRowLayout,
+                    entry: 1,
+                    first_day: "2026-01-01",
+                    state: "current",
+                    dc_capacity_mw: 8.4,
+                    export_limit_mw: 6,
+                    inverter_station_count: powers.length,
+                    stations: powers.map((ac_capacity_mw, index) => ({
+                        number: index + 1,
+                        name: "",
+                        ac_capacity_mw,
+                        inverter_make: "",
+                        field_sources: {},
+                    })),
+                },
+            ],
+        });
+        await openStationsForm(page);
+        await expect(page.getByText(help, { exact: true })).toBeVisible();
+    });
 
 test("changing the effect keeps the period the operator entered", async ({
     page,
