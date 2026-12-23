@@ -14,6 +14,8 @@ from django.db import transaction
 from django.db.models import F, OuterRef, QuerySet, Subquery, TextField
 from django.db.models.functions import Cast, JSONObject
 from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.authorization import Platform, WorkspaceAccess
@@ -40,6 +42,7 @@ NONNEGATIVE_CAPACITY = _("Enter 0 or a higher value.")
 STATION_COUNT_RANGE = _("Enter a whole number from 1 to 100.")
 STATION_NUMBERS_MATCH = _("Station numbers must match the inverter station count.")
 EARLIER_DAY = _("Choose today or an earlier day.")
+EARLIEST_PRODUCTION_START = date(2000, 1, 1)
 BEFORE_PRODUCTION = _("Choose the production start date or a later day.")
 DUPLICATE_DAY = _("There is already a change on this day.")
 EQUAL_BEFORE = _("The values are the same as the period before. Change a value.")
@@ -458,6 +461,18 @@ def first_difference[T: Dated](
 
 def station_count_is_valid(count: int | None) -> bool:
     return count is None or (type(count) is int and 1 <= count <= MOST_INVERTER_STATIONS)
+
+
+def check_production_start(day: date, today: date) -> None:
+    if day > today:
+        raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="production_start")
+    if day < EARLIEST_PRODUCTION_START:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            gettext("Choose %(date)s or a later day.")
+            % {"date": date_format(EARLIEST_PRODUCTION_START, "j F Y")},
+            field="production_start",
+        )
 
 
 def check_rows(

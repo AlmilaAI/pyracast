@@ -84,6 +84,38 @@ def test_an_approved_plant_remains_editable_with_a_disabled_account(
     assert _states(system, system.region) == (None, None)
 
 
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        ("en", "Choose 1 January 2000 or a later day."),
+        ("tr", "1 Ocak 2000 veya daha sonraki bir gün seçin."),
+    ],
+)
+def test_a_production_start_before_2000_is_refused_on_its_field_in_the_settings(
+    monkeypatch: pytest.MonkeyPatch, language: str, message: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    client = Client()
+    client.force_login(system.member)
+
+    def save(day: str) -> Any:
+        return client.put(
+            f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/",
+            {
+                "name": "Plant",
+                "expected_revision": plant.parameters_revision,
+                "production_start": day,
+            },
+            content_type="application/json",
+            headers={"accept-language": language},
+        )
+
+    refused = save("1999-12-31")
+    assert refused.status_code == 400, refused.content
+    assert refused.json()["fields"] == {"production_start": message}
+    assert save("2000-01-01").status_code == 200
+
+
 def test_a_suspended_plant_is_marked_and_its_technical_details_are_refused_with_the_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

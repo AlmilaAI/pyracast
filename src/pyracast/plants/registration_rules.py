@@ -11,7 +11,6 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.plants.capacity import (
     ARRAY_SHARES_SUM,
-    EARLIER_DAY,
     POSITIVE_CAPACITY,
     SHARE_ONE,
     SHARE_QUANTUM,
@@ -20,6 +19,7 @@ from pyracast.plants.capacity import (
     Row,
     StorageSpec,
     assumed_array_for_mounting,
+    check_production_start,
 )
 from pyracast.plants.models import (
     ArrayPlacement,
@@ -440,8 +440,7 @@ def build_registration(
     if answers.permitted_power_mw is not None:
         permitted_mw = _check_positive_float(answers.permitted_power_mw, "permitted_power_mw")
 
-    if answers.production_start > today:
-        raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="production_start")
+    check_production_start(answers.production_start, today)
 
     storage_present, other_generation_present = equipment_presence(answers.site_equipment)
 
