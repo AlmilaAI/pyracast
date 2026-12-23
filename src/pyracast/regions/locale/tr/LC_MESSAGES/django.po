@@ -3644,6 +3644,9 @@ msgstr "Santral çöp kutusuna taşındı"
 msgid "Plant name"
 msgstr "Santral adı"
 
+msgid "Plant name search"
+msgstr "Santral adı araması"
+
 msgid "Plant not approved"
 msgstr "Santral onaylanmadı"
 

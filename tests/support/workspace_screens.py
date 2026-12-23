@@ -109,6 +109,7 @@ class WorkspaceScreens:
             TENANT + "invitations/": (paths["invitations"],),
             TENANT + "market-participant/": (paths["market_participant"],),
             TENANT + "members/": (paths["members"],),
+            TENANT + "registered-plants/": (self.base + "registered-plants/?name=solar",),
             TENANT + "sites/": (paths["sites"],),
             TENANT + "trash/regions/": (paths["trash"],),
             REGION + "location-change-requests/": (paths["location"],),

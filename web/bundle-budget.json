@@ -17,7 +17,7 @@
         "ForecastPerformance": 23950,
         "ReminderEditor": 12924,
         "SettingsSection": 38838,
-        "PlantCode": 7664,
+        "PlantCode": 10132,
         "RegimeSection": 13954,
         "MarketParticipantSection": 9061,
         "PlantOnboarding": 42998,
@@ -27,5 +27,5 @@
         "english": 81607,
         "turkish": 87063
     },
-    "otherOnDemand": 116909
+    "otherOnDemand": 124490
 }

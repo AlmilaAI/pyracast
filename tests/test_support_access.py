@@ -564,6 +564,8 @@ def test_a_visit_editing_with_another_workspaces_ids_gets_the_administrators_ans
         url = address(route, ids)
         if method == "GET":
             expected = NOT_FOUND if "<int:" in route.removeprefix(TENANT) else OK
+            if route == TENANT + "registered-plants/":
+                expected = INVALID  # asked without a name
             assert outcome(admin.get(url)) == expected, route
             assert outcome(client.get(url, headers=headers)) == expected, route
             continue
