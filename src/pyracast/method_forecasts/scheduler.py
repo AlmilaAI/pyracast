@@ -194,7 +194,7 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
         missing |= Q(~Exists(saved.filter(target_date=day)), region__timezone=zone)
     filters = layout_filters()
     return (
-        with_latest_capacity_id(Plant.objects.active())
+        with_latest_capacity_id(Plant.objects.active(), reference, days_ahead=1)
         .filter(
             approved_at_current_revision("region__"),
             Exists(enrolled),
@@ -231,7 +231,7 @@ def regions_missing_shadow_issue(now: datetime) -> tuple[int, ...]:
         missing |= Q(Exists(enrolled), ~Exists(settled), region__approved_at__lte=slot)
     filters = layout_filters()
     return tuple(
-        with_latest_capacity_id(Plant.objects.active())
+        with_latest_capacity_id(Plant.objects.active(), now, days_ahead=0)
         .filter(
             approved_at_current_revision("region__"),
             Exists(ever_issued),

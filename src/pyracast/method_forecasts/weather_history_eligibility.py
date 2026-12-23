@@ -23,7 +23,7 @@ from pyracast.metering.models import (
 from pyracast.metering.subscriptions import DeliveryWindow, batched_expected_meter_delivery_days
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import Row, check_rows, plant_capacity
-from pyracast.plants.layout import method_serves_plant, method_serves_rows
+from pyracast.plants.layout import forecast_rows, method_serves_plant, method_serves_rows
 from pyracast.plants.measurements import (
     current_meter_publications,
     select_plant_meter,
@@ -109,7 +109,7 @@ def history_capacity(
         check_rows(rows, today, record.production_start)
     except PlantCapacity.DoesNotExist, DomainError:
         return None
-    if not method_serves_rows(rows, record.measurement_basis):
+    if not method_serves_rows(forecast_rows(rows, today), record.measurement_basis):
         return None
     return revision, rows
 
