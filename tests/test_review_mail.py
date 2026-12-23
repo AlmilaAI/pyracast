@@ -880,6 +880,27 @@ def test_nobody_hears_of_a_role_change_undone_while_the_mail_server_was_down(
     }
 
 
+def test_a_role_change_undone_while_the_worker_connects_is_not_told(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, platform, former, chosen = role_system()
+    move_role(platform, tenant, former, chosen)
+    connections: list[Recorder] = []
+
+    def undo_while_connecting(self: Recorder) -> None:
+        connections.append(self)
+        move_role(platform, tenant, chosen, former)
+
+    monkeypatch.setattr(Recorder, "open", undo_while_connecting)
+
+    assert deliver_mail() == 0
+
+    assert len(connections) == 1
+    assert set(OutboundMail.objects.values_list("status", "last_error")) == {
+        ("skipped", "subject_unavailable")
+    }
+
+
 @pytest.mark.parametrize("uncertain", [False, True])
 def test_a_role_change_undone_after_its_mail_left_is_told(
     recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch, uncertain: bool
