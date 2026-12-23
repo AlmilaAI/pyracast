@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
+from django.db.models import QuerySet
+
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, finite_numbers, log_fault
 from pyracast.forecasts.selection import ForecastSelection, day_total
 from pyracast.plants.capacity import Row
@@ -31,6 +33,8 @@ from pyracast.plants.issued_forecasts import capacity_for_source, issue_is_stale
 from pyracast.plants.models import (
     ForecastSeries,
     MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
     MethodIssueVersion,
     Plant,
     PlantConfiguration,
@@ -105,6 +109,20 @@ def provisional_record_days(
         log_fault("plant", issue.plant_id, issue.target_date, "record_days", damage)
         return None
     return days if days < SETTLED_RECORD_DAYS else None
+
+
+def settled_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
+    """The plant's live forecasts that rest on enough of its own production to be mailed."""
+    return MethodIssue.objects.filter(
+        plant_id=plant_id,
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+        issued_at__lte=known_by,
+    ).exclude(
+        version=ForecastSeries.OPEN_BLEND_V5,
+        diagnostics__method__record_days__lt=SETTLED_RECORD_DAYS,
+    )
 
 
 def display_changed(

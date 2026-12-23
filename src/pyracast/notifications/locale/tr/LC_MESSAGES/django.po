@@ -84,8 +84,14 @@ msgstr "15 dakikalık değerler"
 msgid "A supported reminder language is required."
 msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
 
+msgid "Add EIC code"
+msgstr "EIC kodunu ekle"
+
 msgid "Add planned outage"
 msgstr "Planlı kesinti ekle"
+
+msgid "Add your EIC code; we fetch your production from EPİAŞ."
+msgstr "EIC kodunuzu ekleyin; üretiminizi EPİAŞ'tan biz alırız."
 
 msgid "An outage of unknown effect is not included."
 msgstr "Etkisi bilinmeyen kesinti dahil değildir."
@@ -105,8 +111,20 @@ msgstr "Değişiklik artık eşik altında"
 msgid "Changed past last safe dispatch time"
 msgstr "Son güvenli gönderim saatinden sonra değişti"
 
-msgid "Choose who receives the forecast email and when."
-msgstr "Tahmin e-postasının alıcılarını ve saatlerini belirleyin."
+msgid "Check EIC code"
+msgstr "EIC kodunu kontrol et"
+
+msgid "Check the technical details; the forecast is waiting for them."
+msgstr "Teknik bilgileri kontrol edin; tahmin bunları bekliyor."
+
+msgid "Choose who receives the forecast email."
+msgstr "Tahmin e-postasının alıcılarını belirleyin."
+
+msgid "Confirm EIC code"
+msgstr "EIC kodunu onayla"
+
+msgid "Correct the details"
+msgstr "Bilgileri düzelt"
 
 msgid "Correct the details and send the plant for approval again."
 msgstr "İstenen bilgileri düzeltip santrali yeniden onaya gönderin."
@@ -206,12 +224,22 @@ msgctxt "forecast mail latest production"
 msgid "Latest usable production: %(day)s"
 msgstr "Son kullanılabilir üretim: %(day)s"
 
+msgid "No forecast can be made for this plant yet; its page says why."
+msgstr ""
+"Bu santral için henüz tahmin yapılamıyor; nedeni santral sayfasında yazıyor."
+
 msgid "No forecast data for this day."
 msgstr "Bu gün için tahmin verisi yok."
+
+msgid "No registered plant was found for the entered EIC code. Check it."
+msgstr "Girilen EIC koduyla kayıtlı santral bulunamadı. Kontrol edin."
 
 #, python-format
 msgid "Only %(panels)s of panel capacity in service"
 msgstr "yalnızca %(panels)s panel gücü devrede"
+
+msgid "Open deleted plants"
+msgstr "Silinen santralleri aç"
 
 msgid "Open forecast in Pyracast"
 msgstr "Tahmini Pyracast'te aç"
@@ -225,8 +253,8 @@ msgstr "Santrali aç"
 msgid "Open plant in Pyracast"
 msgstr "Santrali Pyracast'te aç"
 
-msgid "Open recycle bin"
-msgstr "Geri dönüşüm kutusunu aç"
+msgid "Open technical details"
+msgstr "Teknik bilgileri aç"
 
 msgid "Open workspace"
 msgstr "Çalışma alanını aç"
@@ -273,6 +301,9 @@ msgstr "Tahmin sütunu kayıtlı tam kesintiyi içerir."
 msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."
 
+msgid "The forecast email is switched on for the person who added the plant."
+msgstr "Tahmin e-postası santrali ekleyen kişiye açıldı."
+
 #, python-format
 msgctxt "forecast mail update lead"
 msgid ""
@@ -296,9 +327,6 @@ msgid ""
 "again?"
 msgstr ""
 "Santral %(day)s %(time)s itibarıyla üretmiyor. Üretim yeniden başladı mı?"
-
-msgid "The plant is in the recycle bin."
-msgstr "Santral geri dönüşüm kutusunda."
 
 #, python-format
 msgid ""
@@ -332,6 +360,9 @@ msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 
 msgid "The workspace administrators choose who receives this email."
 msgstr "Alıcıları çalışma alanı yöneticileri belirler."
+
+msgid "There is nothing for you to do."
+msgstr "Yapmanız gereken bir şey yok."
 
 #, python-format
 msgid "Times in %(offset)s"
@@ -373,6 +404,16 @@ msgctxt "forecast mail update"
 msgid "Updating"
 msgstr "Güncelleniyor"
 
+msgid "Upload production file"
+msgstr "Üretim dosyası yükle"
+
+msgid ""
+"Upload your past production file; the first forecast needs at least 7 days "
+"of production."
+msgstr ""
+"Geçmiş üretim dosyanızı yükleyin; ilk tahmin için en az 7 günlük üretim "
+"gerekir."
+
 msgid "Waiting for in-flight forecast email"
 msgstr "Gönderimdeki tahmin e-postası bekleniyor"
 
@@ -388,6 +429,10 @@ msgstr "Artık %(workspace)s çalışma alanının yöneticisi değilsiniz"
 
 msgid "You are now the workspace administrator of %(workspace)s"
 msgstr "Artık %(workspace)s çalışma alanının yöneticisisiniz"
+
+msgid ""
+"Your EIC code was found. Confirm it; we fetch your production from EPİAŞ."
+msgstr "EIC kodunuz bulundu. Onaylayın; üretiminizi EPİAŞ'tan biz alırız."
 
 msgctxt "Excel date format"
 msgid "dd mmm yyyy"

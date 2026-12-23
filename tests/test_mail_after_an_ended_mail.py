@@ -618,7 +618,7 @@ def test_a_skipped_mail_stays_skipped_when_email_is_turned_off_meanwhile(
         ReminderSchedule.objects.update(**change)
         return False
 
-    m.patch.setattr(scheduler, "tomorrow_provisional", turned_off_meanwhile)
+    m.patch.setattr(scheduler, "record_too_short", turned_off_meanwhile)
 
     assert enqueue_due(at("09:55")) == [Delivery.objects.get().pk]
     assert rows() == [("", "skipped", "provisional_forecast")]

@@ -72,7 +72,7 @@ from tests.support.forecast_replay import (
 )
 from tests.support.invariants import stored_again
 from tests.support.lock_order import lock_order
-from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import TODAY, TOMORROW, earlier_forecast, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import HISTORY_FROM, LIVE_SLOT
 from tests.support.notification_transmission import BACKEND, OpeningBackend
@@ -176,12 +176,29 @@ def test_a_forecast_that_turns_provisional_sends_no_second_email(morning: Mornin
     assert morning.update(NOON + HOUR, "plan").predecessor_id == first.pk
 
 
+def test_the_email_starts_with_the_first_settled_forecast(morning: Morning) -> None:
+    row = morning.regular()
+    assert not process_notification(row.pk, SLOT)
+    row.refresh_from_db()
+    assert (row.status, row.last_error) == ("skipped", "provisional_forecast")
+    assert mail.outbox == []
+
+    morning.publish(SLOT + HOUR)
+    morning.at(SLOT + HOUR)
+    enqueue_due(SLOT + HOUR)
+
+    row.refresh_from_db()
+    assert row.status == "pending"
+    assert process_notification(row.pk, SLOT + HOUR)
+    assert len(mail.outbox) == 1
+
+
 def test_a_forecast_that_turns_provisional_before_sending_is_not_mailed(
     morning: Morning, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     morning.publish(SLOT - HOUR)
     answers = iter((False, True))
-    monkeypatch.setattr(jobs, "tomorrow_provisional", lambda *_: next(answers))
+    monkeypatch.setattr(jobs, "record_too_short", lambda *_: next(answers))
     row = morning.regular()
 
     assert not process_notification(row.pk, SLOT)
@@ -398,6 +415,7 @@ def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
     morning: Morning, anchor: str
 ) -> None:
     m = morning
+    earlier_forecast(m.facts)
     if anchor in {"partial", "complete"}:
         m.publish(SLOT - HOUR, hours=(50, 0), partial=anchor == "partial")
     with m.patch.context() as patch:
@@ -799,6 +817,7 @@ def test_a_market_midnight_dispatch_keeps_the_target_day_across_a_local_date_bou
     morning: Morning,
 ) -> None:
     m = morning
+    earlier_forecast(m.facts)
     zone = "Europe/Berlin"
     Region.objects.filter(pk=m.system.region.pk).update(timezone=zone)
     assert m.facts.plant.current_configuration_id is not None

@@ -792,12 +792,9 @@ def test_workspace_event_mails_drop_redundant_text_and_guide_approval_when_email
         assert "people with a role in it" not in text
         assert "rolü olan kişilere" not in text
     expected_next = (
-        "Choose who receives the forecast email and when."
+        "Choose who receives the forecast email."
         if language == "en"
-        else (
-            "Tahmin e-postas\u0131n\u0131n al\u0131c\u0131lar\u0131n\u0131 "
-            "ve saatlerini belirleyin."
-        )
+        else "Tahmin e-postas\u0131n\u0131n al\u0131c\u0131lar\u0131n\u0131 belirleyin."
     )
     expected_action = (
         "Set up the forecast email" if language == "en" else "Tahmin e-postas\u0131n\u0131 ayarla"

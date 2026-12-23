@@ -18,7 +18,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.send_window import last_safe_dispatch_at, may_wait, wait_cutoff
 from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
-from pyracast.plants.method_outlook import provisional_record_days
+from pyracast.plants.method_outlook import provisional_record_days, settled_issues
 from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.update_clock import morning_of
 
@@ -92,9 +92,13 @@ def published_days(
     return {day: chosen for day, chosen in days.items() if not _provisional(chosen)}
 
 
-def tomorrow_provisional(delivery: NotificationDelivery, plant_id: int, moment: datetime) -> bool:
+def record_too_short(delivery: NotificationDelivery, plant_id: int, moment: datetime) -> bool:
+    """The email starts with the plant's first settled forecast: until then it would say every
+    morning that there is none."""
     chosen = days_on_page(delivery, plant_id, moment).get(slot_days(delivery)[1])
-    return chosen is not None and _provisional(chosen)
+    if chosen is None or chosen.issue is None:
+        return not settled_issues(plant_id, moment).exists()
+    return _provisional(chosen)
 
 
 def upcoming_slot_issues(

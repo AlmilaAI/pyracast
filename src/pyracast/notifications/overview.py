@@ -308,7 +308,7 @@ def reminder_overview(
         state=assessment.state,
         revision=schedule.revision,
         include_workspace_members=schedule.include_workspace_members,
-        hide_recipients=schedule.hide_recipients and schedule.pk is not None,
+        hide_recipients=schedule.hide_recipients,
         language=schedule.language,
         send_time=REGULAR_SEND_TIME.strftime("%H:%M"),
         recipient_limit=limit,

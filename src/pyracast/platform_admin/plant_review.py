@@ -66,6 +66,7 @@ from pyracast.method_forecasts.weather_extension_preview import (
 )
 from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.method_forecasts.weather_history_eligibility import method_served_at_approved_location
+from pyracast.notifications.first_schedule import start_forecast_email
 from pyracast.plants.approval import (
     BLOCKER_MESSAGES,
     DECLARATION_CHANGED,
@@ -498,6 +499,8 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
                         else initial_requests(rows, timezone.now(), lock=True),
                     ),
                 )
+                if approval.changed and locked_plant is not None:
+                    start_forecast_email(_actor(request), locked_region, timezone.now())
         except Region.DoesNotExist as missing:
             raise Http404 from missing
         if approval.changed:

@@ -23,11 +23,20 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.change_requests.zero_price_hours import zero_price_hours
+from pyracast.method_forecasts.readiness import (
+    ForecastReason,
+    ForecastReasonActor,
+    ForecastWaitCode,
+    ProductionDataRemedy,
+    plant_forecast_reasons,
+)
 from pyracast.notifications.links import (
     outages_url,
     plant_url,
+    production_url,
     reminders_url,
     stop_hours_url,
+    technical_details_url,
     workspace_url,
 )
 from pyracast.notifications.models import ReminderSchedule
@@ -57,34 +66,21 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
-class ReviewText:
-    subject: StrPromise
-    sentence: StrPromise | None = None
-    next_step: StrPromise | None = None
+class Step:
+    """What the reader may do next, if anything, and the page for it."""
 
-
-REVIEW_TEXTS = {
-    AuditAction.REGION_APPROVED: ReviewText(_("%(plant)s is approved")),
-    AuditAction.REGION_REJECTED: ReviewText(
-        _("%(plant)s was not approved"),
-        next_step=_("Correct the details and send the plant for approval again."),
-    ),
-    AuditAction.REGION_SUSPENDED: ReviewText(
-        _("%(plant)s is suspended"),
-        _("Forecasts and forecast emails for the plant are stopped."),
-    ),
-}
+    text: StrPromise | str
+    link_label: StrPromise | str
+    link: str
 
 
 @dataclass(frozen=True)
 class EventMessage:
     tenant_id: int
     subject: str
-    sentence: str
-    action_label: str
-    action_url: str
+    sentence: StrPromise | str
+    steps: tuple[Step, ...]
     details: tuple[tuple[str, str], ...] = ()
-    next_step: str = ""
 
 
 def plant_name(region: Region) -> str:
@@ -100,10 +96,22 @@ def _plant_details(region: Region) -> tuple[tuple[str, str], ...]:
     return ((str(_("Workspace")), region.tenant.name),)
 
 
-REVIEW_SUBJECTS: dict[str, tuple[AuditAction, RegionStatus]] = {
-    OutboundMailKind.PLANT_APPROVED: (AuditAction.REGION_APPROVED, RegionStatus.APPROVED),
-    OutboundMailKind.PLANT_REJECTED: (AuditAction.REGION_REJECTED, RegionStatus.REJECTED),
-    OutboundMailKind.PLANT_SUSPENDED: (AuditAction.REGION_SUSPENDED, RegionStatus.SUSPENDED),
+REVIEW_SUBJECTS: dict[str, tuple[AuditAction, RegionStatus, StrPromise]] = {
+    OutboundMailKind.PLANT_APPROVED: (
+        AuditAction.REGION_APPROVED,
+        RegionStatus.APPROVED,
+        _("%(plant)s is approved"),
+    ),
+    OutboundMailKind.PLANT_REJECTED: (
+        AuditAction.REGION_REJECTED,
+        RegionStatus.REJECTED,
+        _("%(plant)s was not approved"),
+    ),
+    OutboundMailKind.PLANT_SUSPENDED: (
+        AuditAction.REGION_SUSPENDED,
+        RegionStatus.SUSPENDED,
+        _("%(plant)s is suspended"),
+    ),
 }
 BIN_TRANSITIONS = (AuditAction.REGION_TRASHED, AuditAction.REGION_RESTORED)
 REVIEW_TRANSITIONS = (
@@ -136,8 +144,99 @@ def _plant_subject(
     return event, region, plant.name if plant else region.name
 
 
+type StepText = tuple[StrPromise, StrPromise, Callable[[Region], str]]
+
+UPLOAD_PRODUCTION: StepText = (
+    _("Upload your past production file; the first forecast needs at least 7 days of production."),
+    _("Upload production file"),
+    production_url,
+)
+PRODUCTION_STEPS: dict[ProductionDataRemedy | None, StepText] = {
+    ProductionDataRemedy.MARKET_CODE: (
+        _("Add your EIC code; we fetch your production from EPİAŞ."),
+        _("Add EIC code"),
+        technical_details_url,
+    ),
+    ProductionDataRemedy.MARKET_CODE_CONNECT: (
+        _("Your EIC code was found. Confirm it; we fetch your production from EPİAŞ."),
+        _("Confirm EIC code"),
+        technical_details_url,
+    ),
+    ProductionDataRemedy.MARKET_CODE_CORRECT: (
+        _("No registered plant was found for the entered EIC code. Check it."),
+        _("Check EIC code"),
+        technical_details_url,
+    ),
+}
+CHECK_DETAILS: StepText = (
+    _("Check the technical details; the forecast is waiting for them."),
+    _("Open technical details"),
+    technical_details_url,
+)
+CHOOSE_RECIPIENTS: StepText = (
+    _("Choose who receives the forecast email."),
+    _("Set up the forecast email"),
+    reminders_url,
+)
+CORRECT_DETAILS: StepText = (
+    _("Correct the details and send the plant for approval again."),
+    _("Correct the details"),
+    technical_details_url,
+)
+
+
+def _step(region: Region, step: StepText) -> Step:
+    text, link_label, link = step
+    return Step(text, link_label, link(region))
+
+
+def _open_plant(region: Region, text: StrPromise | str = "") -> Step:
+    return Step(text, _("Open plant"), plant_url(region))
+
+
+def _asked(reason: ForecastReason) -> StepText | None:
+    if reason.actor != ForecastReasonActor.WORKSPACE_ADMIN:
+        return None
+    if reason.code == ForecastWaitCode.NO_PRODUCTION_DATA:
+        return PRODUCTION_STEPS.get(reason.remedy, UPLOAD_PRODUCTION)
+    return CHECK_DETAILS
+
+
+def _beyond_the_reader(reason: ForecastReason) -> bool:
+    """A layout Pyracast cannot forecast yet, or a code connection it stopped."""
+    return _asked(reason) is None and (
+        reason.first_day is not None or reason.remedy == ProductionDataRemedy.MARKET_CODE_HELD
+    )
+
+
+def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tuple[Step, ...]:
+    if any(map(_beyond_the_reader, reasons)):
+        return (
+            _open_plant(
+                region, _("No forecast can be made for this plant yet; its page says why.")
+            ),
+        )
+    asked = dict.fromkeys(step for reason in reasons if (step := _asked(reason)))
+    return tuple(_step(region, step) for step in asked)
+
+
+def _approved(region: Region, plant: Plant | None) -> tuple[StrPromise | str, tuple[Step, ...]]:
+    if plant is None:
+        return "", (_open_plant(region),)
+    schedule = ReminderSchedule.objects.filter(region=region, enabled=True).first()
+    steps = _forecast_steps(region, plant_forecast_reasons(plant))
+    if schedule is None:
+        return "", (*steps, _step(region, CHOOSE_RECIPIENTS))
+    return (
+        ""
+        if schedule.configured_by_id is not None
+        else _("The forecast email is switched on for the person who added the plant."),
+        steps or (_open_plant(region, _("There is nothing for you to do.")),),
+    )
+
+
 def _review(mail: OutboundMail) -> EventMessage | None:
-    action, status = REVIEW_SUBJECTS[mail.kind]
+    action, status, title = REVIEW_SUBJECTS[mail.kind]
     subject = _plant_subject(mail, action, REVIEW_TRANSITIONS)
     if subject is None:
         return None
@@ -149,30 +248,24 @@ def _review(mail: OutboundMail) -> EventMessage | None:
         or (status == RegionStatus.APPROVED and region.approved_revision != event.revision)
     ):
         return None
-    text = REVIEW_TEXTS[action]
+    match status:
+        case RegionStatus.APPROVED:
+            sentence, steps = _approved(region, mail.plant)
+        case RegionStatus.REJECTED:
+            sentence, steps = "", (_step(region, CORRECT_DETAILS),)
+        case _:
+            sentence = _("Forecasts and forecast emails for the plant are stopped.")
+            steps = (_open_plant(region),)
     reason = str(event.details.get("reason", ""))
-    setup_email = (
-        action == AuditAction.REGION_APPROVED
-        and not ReminderSchedule.objects.filter(region=region, enabled=True).exists()
-    )
-    action_label = str(_("Set up the forecast email")) if setup_email else str(_("Open plant"))
-    action_url = reminders_url(region) if setup_email else plant_url(region)
-    next_step = (
-        str(_("Choose who receives the forecast email and when."))
-        if setup_email
-        else str(text.next_step or "")
-    )
     return EventMessage(
         region.tenant_id,
-        text.subject % {"plant": plant},
-        str(text.sentence or ""),
-        action_label,
-        action_url,
+        title % {"plant": plant},
+        sentence,
+        steps,
         (
             *_plant_details(region),
             *(((str(_("Reason")), reason),) if reason else ()),
         ),
-        next_step,
     )
 
 
@@ -195,8 +288,7 @@ def _role(mail: OutboundMail, *, assigned: bool) -> EventMessage | None:
                     "invitations. Check the members and invite again where needed."
                 )
             ),
-            str(_("Open members")),
-            workspace_url(change.tenant_id, "members/"),
+            (Step("", _("Open members"), workspace_url(change.tenant_id, "members/")),),
         )
     return EventMessage(
         change.tenant_id,
@@ -207,8 +299,7 @@ def _role(mail: OutboundMail, *, assigned: bool) -> EventMessage | None:
                 "are now a member of the workspace."
             )
         ),
-        str(_("Open workspace")),
-        workspace_url(change.tenant_id),
+        (Step("", _("Open workspace"), workspace_url(change.tenant_id)),),
     )
 
 
@@ -229,16 +320,20 @@ def _purge_warning(mail: OutboundMail) -> EventMessage | None:
     return EventMessage(
         region.tenant_id,
         _("%(plant)s will be deleted permanently") % {"plant": plant},
-        str(_("The plant is in the recycle bin.")),
-        str(_("Open recycle bin")),
-        workspace_url(region.tenant_id, "trash/"),
+        "",
+        (
+            Step(
+                _("Restore the plant before then to keep it with its forecasts and history."),
+                _("Open deleted plants"),
+                workspace_url(region.tenant_id, "trash/"),
+            ),
+        ),
         (
             *_plant_details(region),
             (str(_("Deleted at")), plant_time(region.deleted_at, region)),
             # The warning expires when the purge is due.
             (str(_("Deleted permanently at")), plant_time(mail.expires_at, region)),
         ),
-        str(_("Restore the plant before then to keep it with its forecasts and history.")),
     )
 
 
@@ -254,8 +349,7 @@ def _zero_price_hours(mail: OutboundMail) -> EventMessage | None:
         region.tenant_id,
         f"{plant.name}: {question_headline(question)}",
         question_advice(question, units, region.timezone),
-        question_action(),
-        stop_hours_url(outages_url(region), question.day),
+        (Step("", question_action(), stop_hours_url(outages_url(region), question.day)),),
         _plant_details(region),
     )
 
@@ -323,9 +417,7 @@ def compose_event_mail(mail: OutboundMail) -> EmailMultiAlternatives | OutboundM
             "title": message.subject,
             "sentence": message.sentence,
             "details": message.details,
-            "next_step": message.next_step,
-            "action_label": message.action_label,
-            "action_url": message.action_url,
+            "steps": message.steps,
         }
         email = EmailMultiAlternatives(
             " ".join(message.subject.split()),
