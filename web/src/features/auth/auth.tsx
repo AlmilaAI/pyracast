@@ -94,7 +94,6 @@ export function Auth({
     const { ended } = useSessionState();
     const locale = useLocale();
     const language = isLanguage(locale) ? locale : "en";
-    const invitationLabels = useTranslations("WorkspaceMembers");
     const [mode, setMode] = useState<Mode>(initialMode);
     const [message, setMessage] = useState<AuthMessage>("");
     const social = useTranslations("SocialAuth");
@@ -230,7 +229,7 @@ export function Auth({
     const createLabel = t("createAccount");
     if (completing) return <LaunchCard />;
     const titles: Record<Mode, string> = {
-        login: t("welcome"),
+        login: t(invitationToken ? "signIn" : "welcome"),
         register: createLabel,
         verify: t("verifyTitle"),
         mfa: t("twoFactor"),
@@ -420,7 +419,7 @@ export function Auth({
                                 window.location.replace(routes.workspaces());
                             }}
                         >
-                            {invitationLabels("cancel")}
+                            {t("notNow")}
                         </button>
                     )}
                     {mode === "login" && (

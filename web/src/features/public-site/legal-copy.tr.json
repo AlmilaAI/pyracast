@@ -84,7 +84,7 @@
     "terms": {
         "title": "Kullanım koşulları",
         "intro": "Pyracast kullanımı ve güneş enerjisi tahminlerinin değerlendirilmesi.",
-        "updated": "2026-11-25",
+        "updated": "2026-12-23",
         "sections": [
             {
                 "id": "service",
@@ -114,7 +114,7 @@
                 "id": "estimates",
                 "title": "Tahminleri değerlendirin",
                 "paragraphs": [
-                    "Tahminler ve enerji hesapları model çıktılarıdır; ölçülmüş üretim veya üretim ve finansal performans garantisi değildir. Hava koşulları, eksik girdiler, santral bilgileri, kesintiler ve kalibrasyon sonuçları etkiler. Birimleri, zaman bilgilerini, veri bütünlüğünü ve varsayımları kontrol edin.",
+                    "Tahminler ve enerji hesapları model çıktılarıdır; ölçülmüş üretim veya üretim ve finansal performans garantisi değildir. Hava koşulları, eksik girdiler, santral bilgileri ve kesintiler sonuçları etkiler. Birimleri, zaman bilgilerini, veri bütünlüğünü ve varsayımları kontrol edin.",
                     "Önemli sonuçlar doğurabilecek kararlardan önce bilgileri işletim gereksinimlerinize ve bağımsız kaynaklara göre doğrulayın. Verilerin sürekli erişilebilirliği ve e-posta teslimi garanti edilmez."
                 ]
             },

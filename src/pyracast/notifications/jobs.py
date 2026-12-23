@@ -71,7 +71,7 @@ from pyracast.notifications.recipients import (
     record_roles,
     resolve,
 )
-from pyracast.notifications.reminder_slot import tomorrow_provisional
+from pyracast.notifications.reminder_slot import record_too_short
 from pyracast.notifications.report_data import report_plant
 from pyracast.notifications.send_window import (
     PREPARATION_GRACE,
@@ -340,7 +340,7 @@ def _only_on_page(delivery: NotificationDelivery, now: datetime) -> bool:
     if delivery.is_update:
         return False
     plant = report_plant(delivery)
-    return plant is not None and tomorrow_provisional(delivery, plant.pk, now)
+    return plant is not None and record_too_short(delivery, plant.pk, now)
 
 
 def _readiness(delivery: NotificationDelivery, now: datetime) -> Readiness:

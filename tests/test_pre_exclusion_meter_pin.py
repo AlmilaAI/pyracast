@@ -356,7 +356,8 @@ def test_replay_keeps_recorded_withdrawal_presence(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, withdrawals: str, with_snapshot: bool
 ) -> None:
     from pyracast.metering.periods import withdraw_meter_edition
-    from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
+    from pyracast.method_forecasts.inputs import recorded_inputs_match
+    from tests.support.forecast_replay import prepare_recorded_issue
 
     rp = replay_plant(monkeypatch, settings)
     rp.register()
@@ -396,7 +397,7 @@ def test_worker_restores_only_original_unpublished_hours(
 ) -> None:
     from pyracast.accounts.authorization import Member
     from pyracast.incidents.operations import save_incident
-    from pyracast.method_forecasts.inputs import prepare_recorded_issue
+    from tests.support.forecast_replay import prepare_recorded_issue
 
     rp = replay_plant(monkeypatch, settings)
     rp.register()

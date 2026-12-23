@@ -12037,10 +12037,11 @@
                     "incomplete_or_invalid_day",
                     "production_not_in_yet",
                     "outage_impact_unknown",
-                    "full_outage"
+                    "full_outage",
+                    "curtailed"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `outage_impact_unknown` - Outage Impact Unknown\n* `full_outage` - Full Outage"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `outage_impact_unknown` - Outage Impact Unknown\n* `full_outage` - Full Outage\n* `curtailed` - Curtailed"
             },
             "PerformanceHour": {
                 "type": "object",
@@ -12095,12 +12096,16 @@
                     "outage": {
                         "type": "boolean"
                     },
+                    "curtailed": {
+                        "type": "boolean"
+                    },
                     "scored": {
                         "type": "boolean"
                     }
                 },
                 "required": [
                     "actual_energy_mwh",
+                    "curtailed",
                     "end",
                     "forecast_energy_mwh",
                     "forecast_error_mwh",

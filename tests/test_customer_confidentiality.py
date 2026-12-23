@@ -207,6 +207,7 @@ CUSTOMER_FIELDS = {
     "current",
     "current_configuration",
     "currency",
+    "curtailed",
     "damping_pct",
     "data_status",
     "date",

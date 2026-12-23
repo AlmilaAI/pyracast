@@ -1,13 +1,8 @@
 "use client";
-import { ForecastNoticeLine } from "@/features/plant/forecast-notice-line";
-import {
-    formatForecastReason,
-    sufficientFileRequest,
-} from "@/features/plant/forecast-notice";
-import { useWorkspaceCapabilities } from "@/ui/workspace-access";
-import { useLocale, useTranslations } from "next-intl";
+import { ForecastWait } from "./panel/forecast-wait";
+import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
-import { Fragment, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
 import {
     ForecastIntervals,
@@ -42,46 +37,15 @@ export function ForecastPanel({
     onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("Forecast");
-    const locale = useLocale();
-    const config = useTranslations("PlantConfiguration");
-    const onboarding = useTranslations("PlantOnboarding");
-    const canWrite = useWorkspaceCapabilities().write;
     const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const day = shownDay(forecast);
-    if (day.kind === "none") {
-        const fileRequest = sufficientFileRequest(
-            forecast.forecast_reasons,
-            canWrite,
-        );
+    if (day.kind === "none")
         return (
             <>
                 <ForecastHeading date={forecast.date}>
                     {forecast.forecast_reasons.length ? (
-                        forecast.forecast_reasons.map((reason) => (
-                            <Fragment key={reason.code}>
-                                <ForecastNoticeLine
-                                    reason={reason}
-                                    text={formatForecastReason(
-                                        config,
-                                        onboarding,
-                                        reason,
-                                        {
-                                            locale,
-                                            canWrite,
-                                            surface: "forecast",
-                                        },
-                                    )}
-                                />
-                                {reason === fileRequest && (
-                                    <p className="fine">
-                                        {config(
-                                            "forecastNotice.production_file_length",
-                                        )}
-                                    </p>
-                                )}
-                            </Fragment>
-                        ))
+                        <ForecastWait reasons={forecast.forecast_reasons} />
                     ) : (
                         <p>{freshness("missing")}</p>
                     )}
@@ -90,7 +54,6 @@ export function ForecastPanel({
                 {afterHours}
             </>
         );
-    }
     const figure = day.kind === "issued" ? day.result : day.value;
     const scenario =
         day.kind === "issued" ? (forecast.outage_scenario ?? null) : null;

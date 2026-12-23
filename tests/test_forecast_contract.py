@@ -32,6 +32,7 @@ def test_the_comparison_schema_types_reasons_without_exposing_selection_rules() 
         "production_not_in_yet",
         "outage_impact_unknown",
         "full_outage",
+        "curtailed",
     }
     assert "rule" not in day
 

@@ -1,0 +1,319 @@
+from datetime import date
+from typing import Any
+
+import pytest
+from allauth.account.models import EmailAddress
+from django.core.mail import EmailMultiAlternatives
+from django.test import Client, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from pyracast.accounts.models import (
+    Membership,
+    OutboundMail,
+    OutboundMailKind,
+    UserLanguagePreference,
+    WorkspaceRole,
+)
+from pyracast.forecasts.validation import validate_binding
+from pyracast.method_forecasts.readiness import (
+    ForecastReason,
+    ForecastReasonActor,
+    ForecastWaitCode,
+    ProductionDataRemedy,
+)
+from pyracast.notifications import event_messages
+from pyracast.notifications.event_messages import compose_event_mail
+from pyracast.notifications.first_schedule import start_forecast_email
+from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
+from pyracast.platform_admin import plant_review
+from pyracast.regions.models import AuditAction, AuditEvent, RegionStatus
+from tests.support.admin_setup import admin_system, form_fields, submitted_plant
+from tests.support.api import verified_admin
+from tests.support.domain import FakeAdapter, System
+from tests.support.notification_groups import member
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+ORIGIN = "https://pyracast.example"
+CREATOR = "creator@example.com"
+
+
+def with_address(
+    system: System, *, address: str = CREATOR, verified: bool = True, language: str = "en"
+) -> System:
+    system.member.email = address
+    system.member.save(update_fields=["email"])
+    EmailAddress.objects.create(user=system.member, email=address, verified=verified, primary=True)
+    UserLanguagePreference.objects.create(user=system.member, language=language)
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
+    return system
+
+
+def registered(*, address: str = CREATOR, verified: bool = True, language: str = "tr") -> System:
+    system = admin_system()
+    submitted_plant(system)
+    return with_address(system, address=address, verified=verified, language=language)
+
+
+def approve(system: System, client: Client | None = None) -> int:
+    client = client or verified_admin()[0]
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+    seen = form_fields(client.get(url).content, "approve")
+    return client.post(url, {**seen, "action": "approve"}).status_code
+
+
+def decide(system: System, client: Client, action: str) -> None:
+    system.region.refresh_from_db()
+    client.post(
+        reverse("admin:workspace_decision", args=(system.region.pk,)),
+        {
+            "expected_revision": system.region.revision,
+            "expected_status": system.region.status,
+            "action": action,
+            "decision_reason": "The capacity is unclear.",
+        },
+    )
+
+
+def status(system: System) -> str:
+    system.region.refresh_from_db()
+    return system.region.status
+
+
+def test_the_first_approval_switches_the_email_on_for_the_person_who_added_the_plant() -> None:
+    system = registered()
+
+    assert approve(system) == 302
+
+    schedule = ReminderSchedule.objects.get()
+    assert schedule.region_id == system.region.pk
+    assert (schedule.enabled, schedule.hide_recipients, schedule.include_workspace_members) == (
+        True,
+        True,
+        False,
+    )
+    assert (schedule.language, schedule.configured_by_id, schedule.revision) == ("tr", None, 1)
+    assert list(ReminderRecipient.objects.values_list("address", flat=True)) == [CREATOR]
+    event = AuditEvent.objects.get(action=AuditAction.REMINDER_SCHEDULE_UPDATED)
+    assert event.region_id == system.region.pk
+
+
+def test_a_second_approval_does_not_switch_the_email_on_again() -> None:
+    system = registered()
+    client, _ = verified_admin()
+    approve(system, client)
+    ReminderSchedule.objects.all().delete()
+    decide(system, client, "suspend")
+
+    assert approve(system, client) == 302
+
+    assert status(system) == RegionStatus.APPROVED
+    assert not ReminderSchedule.objects.exists()
+
+
+def test_a_saved_schedule_stays_as_it_is() -> None:
+    system = registered()
+    saved = ReminderSchedule.objects.create(
+        region=system.region,
+        configured_by=system.member,
+        enabled=False,
+        language="en",
+        effective_from=timezone.now(),
+    )
+    before = ReminderSchedule.objects.values().get(pk=saved.pk)
+
+    assert approve(system) == 302
+
+    assert ReminderSchedule.objects.values().get() == before
+    assert not ReminderRecipient.objects.exists()
+
+
+@pytest.mark.parametrize("case", ["departed", "unverified", "inactive", "not_plain"])
+def test_nobody_else_receives_the_email_when_its_creator_cannot(case: str) -> None:
+    system = registered(
+        address="g\u00fcne\u015f@example.com" if case == "not_plain" else CREATOR,
+        verified=case != "unverified",
+    )
+    if case == "departed":
+        Membership.objects.filter(user=system.member).delete()
+    if case == "inactive":
+        system.member.is_active = False
+        system.member.save(update_fields=["is_active"])
+
+    assert approve(system) == 302
+
+    assert status(system) == RegionStatus.APPROVED
+    assert not ReminderSchedule.objects.exists()
+
+
+def test_a_failed_approval_leaves_no_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
+    system = registered()
+
+    def fail_after(*args: Any) -> None:
+        start_forecast_email(*args)
+        assert ReminderSchedule.objects.exists()
+        raise RuntimeError
+
+    monkeypatch.setattr(plant_review, "start_forecast_email", fail_after)
+    with pytest.raises(RuntimeError):
+        approve(system)
+
+    assert status(system) == RegionStatus.PENDING
+    assert not ReminderSchedule.objects.exists()
+
+
+ASKED = ForecastReasonActor.WORKSPACE_ADMIN
+CODE_PAGE = "settings/?view=configuration"
+
+
+def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
+    return ForecastReason(ForecastWaitCode.NO_PRODUCTION_DATA, ASKED, remedy=remedy)
+
+
+@pytest.mark.parametrize(
+    ("reasons", "language", "text", "label", "page"),
+    [
+        (
+            (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
+            "tr",
+            "Geçmiş üretim dosyan\u0131z\u0131 yükleyin. "
+            "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya "
+            "geçmiş günlerinizi Karş\u0131laşt\u0131rma'da da gösterir.",
+            "Üretim dosyas\u0131 yükle",
+            "production/",
+        ),
+        (
+            (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
+            "en",
+            "Upload your past production file. The last 14 days of hourly production are enough "
+            "for a forecast. A file of three months or longer also shows your past days in "
+            "Comparison.",
+            "Upload production file",
+            "production/",
+        ),
+        (
+            (no_production(ProductionDataRemedy.MARKET_CODE),),
+            "tr",
+            "EIC kodunuzu ekleyin; üretiminizi piyasa sayac\u0131n\u0131zdan biz al\u0131r\u0131z.",
+            "EIC kodunu ekle",
+            CODE_PAGE,
+        ),
+        (
+            (no_production(ProductionDataRemedy.MARKET_CODE),),
+            "en",
+            "Add your EIC code; we fetch your production from the market meter.",
+            "Add EIC code",
+            CODE_PAGE,
+        ),
+        (
+            (no_production(ProductionDataRemedy.MARKET_CODE_CONNECT),),
+            "tr",
+            "EIC kodunuz bulundu. Onaylay\u0131n; "
+            "üretiminizi piyasa sayac\u0131n\u0131zdan biz al\u0131r\u0131z.",
+            "EIC kodunu onayla",
+            CODE_PAGE,
+        ),
+        (
+            (no_production(ProductionDataRemedy.MARKET_CODE_CONNECT),),
+            "en",
+            "Your EIC code was found. Confirm it; we fetch your production from the market meter.",
+            "Confirm EIC code",
+            CODE_PAGE,
+        ),
+        (
+            (ForecastReason(ForecastWaitCode.GATHERING_HISTORY),),
+            "tr",
+            "Yapman\u0131z gereken bir şey yok.",
+            "Santrali aç",
+            "forecast/",
+        ),
+        ((), "en", "There is nothing for you to do.", "Open plant", "forecast/"),
+        (
+            (ForecastReason(ForecastWaitCode.EXPORT_LIMIT_NOT_KNOWN, ASKED, date(2026, 1, 1)),),
+            "en",
+            "Check the technical details; the forecast is waiting for them.",
+            "Open technical details",
+            CODE_PAGE,
+        ),
+        (
+            (
+                ForecastReason(ForecastWaitCode.EXPORT_LIMIT_ZERO, first_day=date(2026, 1, 1)),
+                no_production(ProductionDataRemedy.PRODUCTION_FILE),
+            ),
+            "tr",
+            "Bu santral için henüz tahmin yap\u0131lam\u0131yor; nedeni santral sayfas\u0131nda "
+            "yaz\u0131yor.",
+            "Santrali aç",
+            "forecast/",
+        ),
+    ],
+)
+@override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
+def test_the_approval_mail_says_the_one_next_step(
+    monkeypatch: pytest.MonkeyPatch,
+    reasons: tuple[ForecastReason, ...],
+    language: str,
+    text: str,
+    label: str,
+    page: str,
+) -> None:
+    system = registered(language=language)
+    approve(system)
+    monkeypatch.setattr(event_messages, "plant_forecast_reasons", lambda plant: reasons)
+
+    message = compose_event_mail(OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED))
+
+    assert isinstance(message, EmailMultiAlternatives)
+    link = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/{page}"
+    switched_on = (
+        "Tahmin e-postas\u0131 santrali ekleyen kişiye aç\u0131ld\u0131."
+        if language == "tr"
+        else "The forecast email is switched on for the person who added the plant."
+    )
+    assert message.body.endswith(f"\n\n{text}\n\n{label}: {link}")
+    assert message.body.count("https://") == 1
+    assert switched_on in message.body
+
+
+@pytest.mark.parametrize("creator_left", [False, True])
+def test_a_later_approval_mail_tells_the_state_of_the_forecast_email(
+    monkeypatch: pytest.MonkeyPatch, creator_left: bool
+) -> None:
+    system = registered(language="en")
+    colleague = member(system, "colleague@example.com")
+    monkeypatch.setattr(event_messages, "plant_forecast_reasons", lambda plant: ())
+    client, _ = verified_admin()
+    approve(system, client)
+    decide(system, client, "suspend")
+    creator = Membership.objects.filter(user=system.member)
+    if creator_left:
+        creator.delete()
+    else:
+        creator.update(role=WorkspaceRole.VIEWER)
+    Membership.objects.filter(user=colleague).update(role=WorkspaceRole.ADMIN)
+    assert approve(system, client) == 302
+
+    message = compose_event_mail(
+        OutboundMail.objects.filter(
+            kind=OutboundMailKind.PLANT_APPROVED, recipient_user=colleague
+        ).latest("pk")
+    )
+
+    assert isinstance(message, EmailMultiAlternatives)
+    assert "switched on" not in message.body
+    assert ("Choose who receives the forecast email." in message.body) is creator_left
+    assert ("There is nothing for you to do." in message.body) is not creator_left
+
+
+@override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
+def test_the_approval_mail_of_a_place_without_a_plant_only_opens_it() -> None:
+    system = with_address(admin_system())
+    assert approve(system) == 302
+
+    message = compose_event_mail(OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED))
+
+    assert isinstance(message, EmailMultiAlternatives)
+    link = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/"
+    assert message.body.endswith(f"\n\nOpen plant: {link}")
+    assert not ReminderSchedule.objects.exists()

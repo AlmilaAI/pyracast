@@ -889,8 +889,12 @@ def overview_context() -> dict[str, Any]:
     now = timezone.now()
     regions = workspace_regions().filter(tenant__is_internal=False)
     internal = Region.objects.active().filter(tenant__is_internal=True)
+    location_changes = RegionLocationChangeRequest.objects.filter(
+        status=LocationChangeStatus.PENDING
+    )
     totals = internal.aggregate(
         plants=Count("pk"),
+        location_changes=Count("pk", filter=Exists(location_changes.filter(region=OuterRef("pk")))),
         **{state: Count("pk", filter=Q(status=state)) for state in RegionStatus.values},
     )
     totals["workspaces"] = Tenant.objects.filter(is_internal=True).count()
@@ -904,6 +908,7 @@ def overview_context() -> dict[str, Any]:
                 (_("Internal plants"), "plants"),
                 (_("Internal approved"), "approved"),
                 (_("Internal in review"), "pending"),
+                (_("Location changes"), "location_changes"),
                 (_("Suspended"), "suspended"),
                 (_("Internal production jobs waiting"), "production_waiting"),
                 (_("Internal production jobs running"), "production_running"),
@@ -930,8 +935,8 @@ def overview_context() -> dict[str, Any]:
                 "created_at": change.created_at,
                 "review_url": reverse("admin:workspace_plant", args=(change.region_id,)),
             }
-            for change in RegionLocationChangeRequest.objects.filter(
-                active_region("region__"), status=LocationChangeStatus.PENDING
+            for change in location_changes.filter(
+                active_region("region__"), region__tenant__is_internal=False
             )
             .select_related("region__tenant")
             .order_by("created_at", "pk")[:6]

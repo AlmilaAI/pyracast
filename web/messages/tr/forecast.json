@@ -34,7 +34,8 @@
         "oldProductionRecord": "Son üretim kaydı {day}.",
         "oldProductionRecordAdvice": "Yeni dosyayı yüklerseniz tahmin yeniden güçlenir.",
         "latestUsableProductionImport": "Üretim dosyası yükle",
-        "provisionalForecast": "Geçici tahmin: santralin {days} günlük üretimiyle hesaplandı. Kayıt uzadıkça iyileşir.",
+        "provisionalForecast": "Geçici tahmin: santralin {days} günlük üretimiyle hesaplandı.",
+        "forecastEmailLater": "Tahmin e-postası 14 günden sonra başlar.",
         "inService": "Devrede: {state}",
         "stateSince": "{state} ({day}'dan beri)",
         "inServiceWithStations": "{working}/{count} istasyon, {panels}",
@@ -102,6 +103,7 @@
         "actual": "Gerçekleşen",
         "difference": "Fark",
         "outage": "Kesinti",
+        "curtailed": "Kısıldı",
         "provisional": "Geçici",
         "provisional_production": "Geçici üretim",
         "provisional_forecast": "Geçici tahmin",
@@ -120,7 +122,8 @@
             "invalid_forecast_data": "Veri kullanılamıyor",
             "outage_impact_unknown": "Kesinti etkisi bilinmiyor",
             "production_not_in_yet": "Üretim henüz gelmedi",
-            "full_outage": "Kesinti"
+            "full_outage": "Kesinti",
+            "curtailed": "Kısıldı"
         },
         "file": "karsilastirma",
         "download_excel": "Excel indir",

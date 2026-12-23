@@ -303,8 +303,13 @@ def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_
 ) -> None:
     from pyracast.forecast_method.contract import DatedLayout
     from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
-    from pyracast.method_forecasts.inputs import prepare_recorded_issue
-    from tests.support.forecast_replay import FIRST, HOUR, local_hour, replay_plant
+    from tests.support.forecast_replay import (
+        FIRST,
+        HOUR,
+        local_hour,
+        prepare_recorded_issue,
+        replay_plant,
+    )
     from tests.support.method_issues import FACTS, LIVE_SLOT
 
     replay = replay_plant(monkeypatch, settings)

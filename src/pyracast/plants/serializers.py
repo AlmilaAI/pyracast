@@ -857,6 +857,7 @@ class PerformanceHour(serializers.Serializer[dict[str, Any]]):
     lower_error = serializers.ChoiceField(choices=COMPARISON_SIDES, allow_null=True)
     provisional_production = serializers.BooleanField()
     outage = serializers.BooleanField()
+    curtailed = serializers.BooleanField()
     scored = serializers.BooleanField()
 
 

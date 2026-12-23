@@ -22,19 +22,19 @@
     "features": [
         {
             "title": "Generation forecast for tomorrow",
-            "text": "Tomorrow's production, hour by hour."
+            "text": "Hour by hour: before the daily plan for licensed plants, for planning tomorrow at unlicensed ones."
         },
         {
             "title": "Compare with actual production",
             "text": "Compare every hour's forecast with actual production."
         },
         {
-            "title": "Keep your team informed",
-            "text": "Share plant information, record outages and send forecast emails with an Excel file."
+            "title": "In your inbox every morning",
+            "text": "The forecast arrives at 09:30 every day with an Excel file, and again if it changes."
         }
     ],
     "startTitle": "Start with your plant.",
-    "startText": "Create an account and add your plant.",
+    "startText": "Add your plant. The last 14 days of hourly production are enough for a forecast.",
     "updated": "Last updated",
     "contents": "On this page",
     "back": "Back to home"

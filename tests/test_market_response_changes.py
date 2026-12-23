@@ -63,7 +63,6 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.measurements import select_measurements, select_plant_meter
 from pyracast.plants.models import CapacityOrigin, Plant, ProductionObservation
-from pyracast.plants.production import production_total
 from pyracast.platform_admin.health import summarize_health
 from pyracast.regions.models import Region
 from pyracast.trash import purge_expired
@@ -75,6 +74,7 @@ from tests.support.metering import (
     connected,
     day_data,
     disconnect,
+    production_total,
     run_admitted_epias_job,
 )
 from tests.support.metering_settlement import link_settlement

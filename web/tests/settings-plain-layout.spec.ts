@@ -385,4 +385,22 @@ test("Rejected plant combines reason and instruction into one line", async ({
             { exact: true },
         ),
     ).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Submitted record" }),
+    ).toBeVisible();
+
+    const notice = page.locator(".notice.warning", {
+        hasText: "Pyracast did not approve this plant",
+    });
+    await expect(notice.getByRole("button")).toHaveText([
+        "Correct the details",
+        "Send for approval again",
+    ]);
+    await notice.getByRole("button", { name: "Correct the details" }).click();
+    await expect(page).toHaveURL(
+        "/app/w/1/plants/11/settings/?view=configuration",
+    );
+    await expect(notice.getByRole("button")).toHaveText([
+        "Send for approval again",
+    ]);
 });

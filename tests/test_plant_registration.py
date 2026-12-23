@@ -11,7 +11,6 @@ from pyracast.accounts.models import Membership, SupportChange, Tenant, Workspac
 from pyracast.forecast_method.contract import DatedLayout
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.metering.models import PlantCodeProposal
-from pyracast.method_forecasts.inputs import prepare_recorded_issue
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.capacity import capacity_rows, current_capacity
@@ -34,6 +33,7 @@ from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW
+from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.hosted_weather import POINT
 from tests.support.method_issues import HISTORY_FROM, fake_version
 from tests.support.morning import AFTER, HOUR, REFERENCE, TICK, TODAY, TOMORROW, Morning

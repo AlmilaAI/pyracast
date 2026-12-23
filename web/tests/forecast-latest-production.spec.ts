@@ -816,8 +816,8 @@ test("saved offline forecast omits recent line and renders stale warning with ex
 });
 
 const provisionalText = {
-    en: "Provisional forecast, based on 9 days of the plant's production. It improves as the record grows.",
-    tr: "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı. Kayıt uzadıkça iyileşir.",
+    en: "Provisional forecast, based on 9 days of the plant's production. The forecast email starts after 14 days.",
+    tr: "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı. Tahmin e-postası 14 günden sonra başlar.",
 } as const;
 
 for (const language of ["en", "tr"] as const) {

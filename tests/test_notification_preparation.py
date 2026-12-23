@@ -17,7 +17,13 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
-from tests.support.method_email import MORNING, TOMORROW, enroll_reminder, issue
+from tests.support.method_email import (
+    MORNING,
+    TOMORROW,
+    earlier_forecast,
+    enroll_reminder,
+    issue,
+)
 from tests.support.notification_transmission import replying
 from tests.support.notifications import (
     SLOT,
@@ -35,7 +41,7 @@ def test_missing_morning_job_waits_only_to_fixed_deadline_then_sends_honest_unav
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    enroll_reminder(system, monkeypatch, at=NOW)
+    earlier_forecast(enroll_reminder(system, monkeypatch, at=NOW))
     delivery_id = enqueue_due(SLOT)[0]
     deadline = SLOT + PREPARATION_GRACE
     delivered = process_notification(delivery_id, deadline - timedelta(seconds=1))
@@ -149,7 +155,7 @@ def test_morning_waits_without_an_explicit_provider_schedule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    enroll_reminder(system, monkeypatch, at=NOW)
+    earlier_forecast(enroll_reminder(system, monkeypatch, at=NOW))
     configure_reminders(
         Member(system.member),
         system.tenant.pk,

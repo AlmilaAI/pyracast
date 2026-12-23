@@ -90,7 +90,8 @@ const TEXTS = {
         latestUsableProductionStale:
             "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
         provisionalForecast: (days) =>
-            `Provisional forecast, based on ${days} days of the plant's production. It improves as the record grows.`,
+            `Provisional forecast, based on ${days} days of the plant's production.`,
+        forecastEmailLater: "The forecast email starts after 14 days.",
         updatedAt: (when) => `Updated ${when}`,
         checkOnline: "Connect to the internet to check this day's forecast.",
         forecastOverdue: "Newer forecast data was not available.",
@@ -113,6 +114,14 @@ const TEXTS = {
                 curve: "without and with the full outage",
                 legend: "Left bar: without full outage. Right bar: with full outage.",
                 column: (unit) => `With full outage (${unit})`,
+            },
+            planned: {
+                baseTotal: "Without full outage",
+                baseColumn: (unit) => `Without full outage (${unit})`,
+                total: "With planned full outage",
+                curve: "without and with the planned full outage",
+                legend: "Left bar: without full outage. Right bar: with planned full outage.",
+                column: (unit) => `With planned full outage (${unit})`,
             },
             other: {
                 baseTotal: "Without outages",
@@ -218,7 +227,8 @@ const TEXTS = {
         latestUsableProductionStale:
             "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
         provisionalForecast: (days) =>
-            `Geçici tahmin: santralin ${days} günlük üretimiyle hesaplandı. Kayıt uzadıkça iyileşir.`,
+            `Geçici tahmin: santralin ${days} günlük üretimiyle hesaplandı.`,
+        forecastEmailLater: "Tahmin e-postası 14 günden sonra başlar.",
         updatedAt: (when) => `Güncellendi ${when}`,
         checkOnline:
             "Bu günün tahminini kontrol etmek için internete bağlanın.",
@@ -241,6 +251,14 @@ const TEXTS = {
                 curve: "tam kesinti olmadan ve dahil",
                 legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: tam kesinti dahil.",
                 column: (unit) => `Tam kesinti dahil (${unit})`,
+            },
+            planned: {
+                baseTotal: "Tam kesinti olmadan",
+                baseColumn: (unit) => `Tam kesinti olmadan (${unit})`,
+                total: "Planlı tam kesinti dahil",
+                curve: "tam kesinti olmadan ve planlı tam kesinti dahil",
+                legend: "Soldaki çubuk: tam kesinti olmadan. Sağdaki çubuk: planlı tam kesinti dahil.",
+                column: (unit) => `Planlı tam kesinti dahil (${unit})`,
             },
             other: {
                 baseTotal: "Kesinti olmadan",
@@ -1306,6 +1324,10 @@ function label(labels, code) {
     return Object.hasOwn(labels, code) ? labels[code] : code;
 }
 
+function isFullOutage({ status }) {
+    return status === "estimated" || status === "planned";
+}
+
 function sourceLabel(sources, code) {
     return typeof code === "string" && Object.hasOwn(sources, code)
         ? sources[code]
@@ -1387,7 +1409,7 @@ function forecastNotes(text, day, format, language, units) {
         state.panels_mwp >= 0 &&
         isFlag(state.whole_plant);
     if (showState) {
-        const stopped = day.affected?.status === "estimated";
+        const stopped = day.affected !== null && isFullOutage(day.affected);
         const panels = power(state.panels_mwp, units.dc_power);
         const count =
             Number.isInteger(state.station_count) &&
@@ -1506,13 +1528,13 @@ function forecastDay(text, plant, day, format, language) {
         latestDay !== null && isLatestProductionStale(day.date, latestDay);
     const notes = [
         Number.isSafeInteger(day.provisional_record_days)
-            ? text.provisionalForecast(day.provisional_record_days)
+            ? `${text.provisionalForecast(day.provisional_record_days)}${day.date === plantDay(zone, 1, format.now) ? ` ${text.forecastEmailLater}` : ""}`
             : "",
         day.stale_reason !== null ? text.forecastOverdue : "",
         latestStale
             ? `${text.latestUsableProduction(format.day(latestDay))} ${text.latestUsableProductionStale}`
             : "",
-        day.affected && day.affected.status !== "estimated"
+        day.affected && !isFullOutage(day.affected)
             ? label(text.impacts, day.affected.status)
             : "",
     ].filter(Boolean);
@@ -1527,9 +1549,7 @@ function forecastDay(text, plant, day, format, language) {
 ${notes.map((value) => `<p class="mark">${escape(value)}</p>`).join("")}`;
     const affected = day.affected;
     const scenario = affected
-        ? text.scenarios[
-              affected.status === "estimated" ? "estimated" : "other"
-          ]
+        ? text.scenarios[isFullOutage(affected) ? affected.status : "other"]
         : null;
     const totals = `<div class="totals">
 ${total(text, scenario ? scenario.baseTotal : text.total, day.total_mwh, day.partial, unitFormat)}

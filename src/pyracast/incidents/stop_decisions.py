@@ -72,7 +72,7 @@ class FalseZeros:
 class _Judged:
     stop: Stop
     verdict: StopVerdict
-    # Open cards for partial losses that show nothing but this stop.
+    # Open cards for short stops that show nothing but this stop.
     replaced: Sequence[OutageCandidate] = ()
     decision: StopDecision | None = None
 
@@ -304,7 +304,7 @@ def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judge
         for stop in (find_stops(measured.readings) if recorded else ())
         if _touches(stop, recorded) and not _touches(stop, asking_more)
     ]
-    refused, open_cards = _partial_loss_cards(plant_id, first, last)
+    refused, open_cards = _short_stop_cards(plant_id, first, last)
     asking_wider = [
         (card.starts_at, card.ends_at or card.observed_through)
         for card in open_cards
@@ -367,10 +367,10 @@ def _shows_only(card: OutageCandidate, stop: Stop) -> bool:
     )
 
 
-def _partial_loss_cards(
+def _short_stop_cards(
     plant_id: int, first: datetime, last: datetime
 ) -> tuple[list[Span], list[OutageCandidate]]:
-    """The hours a person refused on cards for partial losses, and the cards still open."""
+    """The hours a person refused on cards for short stops, and the cards still open."""
     refused: list[Span] = []
     still_open: list[OutageCandidate] = []
     cards = (

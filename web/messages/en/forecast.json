@@ -34,7 +34,8 @@
         "oldProductionRecord": "The last production record is from {day}.",
         "oldProductionRecordAdvice": "Upload a new file to keep the forecast close.",
         "latestUsableProductionImport": "Upload production file",
-        "provisionalForecast": "Provisional forecast, based on {days} days of the plant's production. It improves as the record grows.",
+        "provisionalForecast": "Provisional forecast, based on {days} days of the plant's production.",
+        "forecastEmailLater": "The forecast email starts after 14 days.",
         "inService": "In service: {state}",
         "stateSince": "{state} (since {day})",
         "inServiceWithStations": "{working}/{count} {count, plural, one {station} other {stations}}, {panels}",
@@ -102,6 +103,7 @@
         "actual": "Actual",
         "difference": "Difference",
         "outage": "Outage",
+        "curtailed": "Curtailed",
         "provisional": "Provisional",
         "provisional_production": "Provisional production",
         "provisional_forecast": "Provisional forecast",
@@ -120,7 +122,8 @@
             "invalid_forecast_data": "Data unusable",
             "outage_impact_unknown": "Outage effect unknown",
             "production_not_in_yet": "Production not in yet",
-            "full_outage": "Outage"
+            "full_outage": "Outage",
+            "curtailed": "Curtailed"
         },
         "file": "comparison",
         "download_excel": "Download Excel",

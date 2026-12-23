@@ -421,13 +421,17 @@ def test_an_unreadable_record_costs_the_page_only_the_line(
     _upload(morning, TODAY - 14 * DAY)
     morning.at(SLOT)
     expected = _forecast(morning, TOMORROW)
-    assert expected.pop("old_production_day")
-    assert expected.pop("production_by_upload")
+    old_day = expected.pop("old_production_day")
+    by_upload = expected.pop("production_by_upload")
+    assert old_day
+    assert by_upload
 
     with _answering(table, answer):
         forecast = _forecast(morning, TOMORROW)
 
-    assert forecast.pop("old_production_day") is None
-    assert forecast.pop("production_by_upload") is False
+    old_day = forecast.pop("old_production_day")
+    by_upload = forecast.pop("production_by_upload")
+    assert old_day is None
+    assert by_upload is False
     assert forecast == expected
     assert caplog.text.count("old_production_read_failed") == 1

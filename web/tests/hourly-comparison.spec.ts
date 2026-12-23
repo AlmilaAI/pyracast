@@ -523,3 +523,67 @@ for (const language of ["en", "tr"] as const) {
         expect(await accessibilityViolations(page)).toEqual([]);
     });
 }
+
+for (const [language, curtailed, columns] of [
+    ["en", "Curtailed", "plan"],
+    ["tr", "Kısıldı", "plan"],
+    ["tr", "Kısıldı", "difference"],
+] as const)
+    test(`a curtailed hour shows its production and the word for it in place of an error beside the ${columns} in ${language}`, async ({
+        page,
+    }) => {
+        const day = "2026-11-10";
+        const planned = columns === "plan" ? 11 : null;
+        const data = hourlyComparison();
+        const base = data.days.at(-1)!;
+        const state = {
+            plan_state:
+                columns === "plan" ? ("paired" as const) : ("none" as const),
+            compared_intervals: 1,
+            forecast_error_total_mwh: 1,
+            forecast_error_average_mwh: 1,
+            plan_error_total_mwh: planned && 1,
+            plan_error_average_mwh: planned && 1,
+            lower_error: null,
+        };
+        await mockHourlyComparison(page, language, "viewer", () => ({
+            ...data,
+            ...state,
+            start_date: day,
+            end_date: day,
+            requested_days: 1,
+            compared_days: 1,
+            days: [
+                {
+                    ...base,
+                    ...state,
+                    date: day,
+                    hours: [
+                        comparisonHour(day, 10, 11, 10, { planned }),
+                        comparisonHour(day, 11, 12, 4, {
+                            planned,
+                            curtailed: true,
+                            scored: false,
+                        }),
+                    ],
+                },
+            ],
+        }));
+        await page.goto(
+            `${plantPath}/production/?view=comparison&start=${day}&end=${day}`,
+        );
+        const limited = page.locator(".comparison-hours tbody tr").nth(1);
+        const number = (text: string) =>
+            language === "tr" ? text.replace(".", ",") : text;
+        await expect(limited.locator("th, td")).toHaveText(
+            columns === "plan"
+                ? [
+                      `11:00–12:00${curtailed}`,
+                      number("4.000"),
+                      number("12.000"),
+                      number("11.000"),
+                  ]
+                : ["11:00–12:00", number("4.000"), number("12.000"), curtailed],
+        );
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });

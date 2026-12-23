@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -18,7 +19,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.send_window import last_safe_dispatch_at, may_wait, wait_cutoff
 from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
-from pyracast.plants.method_outlook import provisional_record_days
+from pyracast.plants.method_outlook import has_settled_forecast, provisional_record_days
 from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.update_clock import morning_of
 
@@ -88,13 +89,20 @@ def published_days(
 ) -> dict[date, Chosen]:
     """What an email composed at `moment` selects: nothing issued or labelled after it, and no
     provisional day, which only the page shows."""
-    days = days_on_page(delivery, plant_id, moment)
+    return without_provisional(days_on_page(delivery, plant_id, moment))
+
+
+def without_provisional(days: Mapping[date, Chosen]) -> dict[date, Chosen]:
     return {day: chosen for day, chosen in days.items() if not _provisional(chosen)}
 
 
-def tomorrow_provisional(delivery: NotificationDelivery, plant_id: int, moment: datetime) -> bool:
+def record_too_short(delivery: NotificationDelivery, plant_id: int, moment: datetime) -> bool:
+    """The email starts with the plant's first settled forecast: until then it would say every
+    morning that there is none."""
     chosen = days_on_page(delivery, plant_id, moment).get(slot_days(delivery)[1])
-    return chosen is not None and _provisional(chosen)
+    if chosen is None or chosen.issue is None:
+        return not has_settled_forecast(plant_id, moment)
+    return _provisional(chosen)
 
 
 def upcoming_slot_issues(

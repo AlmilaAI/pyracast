@@ -112,7 +112,7 @@ test("one plant request saves location and technical details before approval", a
         .getByRole("radio", { name: "The plant's own company", exact: true })
         .check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Total panel power (DC)").fill("130");
+    await page.getByLabel("Panel power (DC)").fill("130");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("100");
     await page
@@ -128,7 +128,7 @@ test("one plant request saves location and technical details before approval", a
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await expect(page.getByLabel("Total panel power (DC)")).toHaveValue("130");
+    await expect(page.getByLabel("Panel power (DC)")).toHaveValue("130");
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Send for approval" }).click();
     await expect(

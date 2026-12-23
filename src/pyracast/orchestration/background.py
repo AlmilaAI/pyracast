@@ -3,32 +3,26 @@ from datetime import datetime
 from functools import partial
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F
 from django.utils import timezone
 from dramatiq import Actor
 
 from pyracast.accounts.fairness import band, rotation
 from pyracast.background.admission import try_admission_lock, try_forward_update_lock
-from pyracast.background.deadlines import DISPATCH_RESERVATION
-from pyracast.background.lease import holding
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
+    forecast_updates_in_flight,
     quiet,
+    ready_forecast_updates,
 )
 from pyracast.method_forecasts.background_candidates import (
     has_background_candidates,
     ranked_background_candidates,
     reserve_background_candidate,
 )
-from pyracast.method_forecasts.forecast_update_runtime import ready_forward_forecast_updates
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
-from pyracast.plants.models import (
-    ForecastUpdateLane,
-    ForecastUpdateState,
-    ForecastUpdateStatus,
-    eligible_update_plant,
-)
+from pyracast.plants.models import ForecastUpdateLane
 from pyracast.update_clock import in_pre_morning_quiet
 
 
@@ -42,7 +36,7 @@ def dispatch_forward_forecast_updates(
     moment = timezone.now() if now is None else now
     if in_pre_morning_quiet(moment):
         return 0
-    if not ready_forward_forecast_updates(moment).exists():
+    if not ready_forecast_updates(moment, ForecastUpdateLane.FORWARD).exists():
         return 0
     if live(moment):
         return 0
@@ -53,23 +47,9 @@ def dispatch_forward_forecast_updates(
         # A worker that refuses keeps this reservation, which holds every plant's forward update.
         if in_pre_morning_quiet(moment) or live_work_open(moment):
             return 0
-        recently_dispatched = Q(dispatched_at__gt=moment - DISPATCH_RESERVATION)
-        in_flight = (
-            ForecastUpdateState.objects.filter(
-                eligible_update_plant("plant__"), lane=ForecastUpdateLane.FORWARD
-            )
-            .filter(
-                holding(ForecastUpdateStatus.RUNNING, moment)
-                | (
-                    recently_dispatched
-                    & Q(status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY))
-                )
-            )
-            .exists()
-        )
-        if in_flight:
+        if forecast_updates_in_flight(moment, ForecastUpdateLane.FORWARD).exists():
             return 0
-        ready = ready_forward_forecast_updates(moment)
+        ready = ready_forecast_updates(moment, ForecastUpdateLane.FORWARD)
         internal = not ready.filter(plant__region__tenant__is_internal=False).exists()
         scope = band("forecast_update_forward", internal)
         row = (
