@@ -30,7 +30,7 @@ per plant for today and the following two days.
   it, issues stay; missed checks collapse until local midnight).
 - `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase `phase='shadow'` job at
   `10:15 UTC` reading held `00 UTC` runs; without a newer run or same-day baseline it ends `no_new_run`
-  (`no_baseline`). Its unpublished issues are unrelated to outage-detection scoring (`outage_shadow`).
+  (`no_baseline`). Its issues are never published.
 - Every customer reader calls `MethodIssue.objects.customer_visible()`, and a PostgreSQL trigger on
   `notifications_notificationdelivery` forbids linking `origin='shadow'` issues to email.
 - Each admitted point collects all three days via `MorningOpportunity` (spending once; reclaim seals
@@ -68,8 +68,8 @@ per plant for today and the following two days.
   rows with a refused layout.
 - `forecast_method_status` inspects morning and shadow slots read-only (`--export-inputs --origin shadow`
   replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores morning and shadow
-  issues on common post-lead daylight hours, with excess energy when `--tolerance-percent` is passed. `day_ahead_accuracy`, fresh outage-shadow scoring and enrollment
-  select paid live issues on the current basis; other readers keep the recorded one.
+  issues on common post-lead daylight hours, with excess energy when `--tolerance-percent` is passed.
+  `day_ahead_accuracy` selects paid live issues on the current basis; other readers keep the recorded one.
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or
   record sets per day and hour, and fails on drift. Run
   `bash deploy/one-off.sh pyracast replay_forecast_method` outside `api`.

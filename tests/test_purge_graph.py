@@ -228,7 +228,6 @@ FOREIGN_KEYS = {
     ("metering.OfficialScheduleUnit", "mapping"): ORDERED,
     ("method_forecasts.MethodCheck", "job"): ORDERED,
     ("method_forecasts.MethodSlotJob", "plant"): ORDERED,
-    ("method_forecasts.OutageShadowSample", "plant"): ORDERED,
     ("method_forecasts.RetrospectiveRequest", "capacity"): ORDERED,
     ("method_forecasts.RetrospectiveRequest", "facts"): ORDERED,
     ("method_forecasts.RetrospectiveRequest", "plant"): ORDERED,

@@ -52,6 +52,7 @@ from tests.support.outage_scan import (
     local_midnight,
     readings,
     record_outage,
+    recorded_support,
     reference_models_of,
     reference_series,
     scan_through,
@@ -525,14 +526,13 @@ def test_outage_dispatch_waits_outside_the_live_forecast_window(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_delivery(
+def test_operator_rescan_retires_old_support_and_invalidates_inflight_delivery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from django.core.management import CommandError, call_command
 
     from pyracast.incidents.candidates import (
         RejectCandidate,
-        pending_intervals_as_of,
         review_candidate,
         sync_signals,
     )
@@ -634,21 +634,7 @@ def test_operator_rescan_retracts_old_shadow_support_and_invalidates_inflight_de
     assert pending.review_status == "pending"
     assert reviewed.revision == reviewed_revision
     assert reviewed.review_status == "rejected"
-    assert pending_intervals_as_of(
-        plant.pk,
-        known_by=reported,
-        first=left,
-        last=right,
-    ) == ((left, right),)
-    assert (
-        pending_intervals_as_of(
-            plant.pk,
-            known_by=request_time,
-            first=left,
-            last=right,
-        )
-        == ()
-    )
+    assert recorded_support(pending) == ((left, right),)
     rescanned = evaluate_claim(rescan, request_time)
     _publish(rescan, rescanned, request_time)
     scan.refresh_from_db()
@@ -800,7 +786,7 @@ def test_rescan_reproduces_a_shorter_stop_from_corrected_readings(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    from pyracast.incidents.candidates import pending_intervals_as_of, sync_signals
+    from pyracast.incidents.candidates import sync_signals
     from pyracast.method_forecasts.outage_runtime import request_outage_rescan
     from pyracast.plants.outage_signals import OutageSignal
 
@@ -866,18 +852,8 @@ def test_rescan_reproduces_a_shorter_stop_from_corrected_readings(
     assert report.observed_through == corrected_end
     assert report.ends_at == corrected_end
     assert "recheck_requested_at" not in report.evidence
-    assert pending_intervals_as_of(
-        plant.pk,
-        known_by=reported,
-        first=left,
-        last=old_end,
-    ) == ((left, old_end),)
-    assert pending_intervals_as_of(
-        plant.pk,
-        known_by=NOW,
-        first=left,
-        last=old_end,
-    ) == ((left, corrected_end),)
+    assert recorded_support(retired) == ((left, old_end),)
+    assert recorded_support(report) == ((left, corrected_end),)
 
 
 @pytest.mark.django_db(transaction=True)
