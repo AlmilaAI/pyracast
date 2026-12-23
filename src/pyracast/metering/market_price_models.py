@@ -12,6 +12,8 @@ class PriceSeries(models.TextChoices):
 class MarketPriceFeed(models.Model):
     series = models.CharField(max_length=16, choices=PriceSeries)
     available_at = models.DateTimeField()
+    # Empty while the last read failed.
+    answered_at = models.DateTimeField(null=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:

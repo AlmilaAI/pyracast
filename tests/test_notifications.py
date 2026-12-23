@@ -339,14 +339,20 @@ def test_delivery_failure_and_retry_policy(mode: str, monkeypatch: pytest.Monkey
             assert pending_notification_ids(delivery.available_at) == [delivery.pk]
             retried = process_notification(delivery.pk, delivery.available_at)
             assert not retried
-            for attempt in range(3, 9):
+            for attempt in range(3, 12):
                 delivery.refresh_from_db()
-                delivered = process_notification(delivery.pk, delivery.available_at)
+                retried_at = delivery.available_at
+                delivered = process_notification(delivery.pk, retried_at)
                 assert not delivered
                 delivery.refresh_from_db()
-                assert delivery.attempts == attempt
+                assert (delivery.status, delivery.attempts) == ("retry", attempt)
+                assert delivery.available_at - retried_at <= timedelta(minutes=10)
+            assert not process_notification(
+                delivery.pk,
+                local_day_bounds(SLOT.date(), "Europe/Istanbul")[1] - timedelta(seconds=1),
+            )
+            delivery.refresh_from_db()
             assert delivery.status == "failed"
-            assert delivery.attempts == 8
     assert accepted == []
 
 

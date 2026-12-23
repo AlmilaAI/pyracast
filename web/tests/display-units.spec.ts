@@ -1340,7 +1340,7 @@ test("P9 operational inbox renders production and reduced-capacity outage propos
     );
 
     await page.goto("/app/w/1/inbox/");
-    await page.getByRole("button", { name: "Review details" }).first().click();
+    await page.getByRole("button", { name: "Review" }).first().click();
     await expect(page.getByText("456\u00a0kWh", { exact: true })).toBeVisible();
     await expect(page.getByText("400\u00a0kWh", { exact: true })).toBeVisible();
     await expect(page.getByText("Value when sent: 400\u00a0kWh")).toBeVisible();
@@ -1351,7 +1351,7 @@ test("P9 operational inbox renders production and reduced-capacity outage propos
     await expect(page.getByText(/380\u00a0kWh/)).toBeVisible();
     await page.getByRole("button", { name: "Close" }).click();
 
-    await page.getByRole("button", { name: "Review details" }).nth(1).click();
+    await page.getByRole("button", { name: "Review" }).nth(1).click();
     const availableCapacity = page
         .locator("dl.incident-proposal-values > div")
         .filter({ hasText: "Panel capacity still in service (kWp)" });

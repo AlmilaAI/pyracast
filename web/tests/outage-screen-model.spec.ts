@@ -142,21 +142,19 @@ const valuesOf = (row: Outage): Values => ({
 function sentChange({ screen }: Step): OutageChange {
     const { workflow } = screen;
     if (!workflow || workflow.kind === "create")
-        return { action: "create", values: valuesOf(outage(4)), reason: "" };
+        return { action: "create", values: valuesOf(outage(4)) };
     const target = workflow.outage;
     if (workflow.kind === "update")
         return {
             action: "update",
             outage: target,
             values: valuesOf(target),
-            reason: "",
         };
     if (workflow.kind === "resolve")
         return {
             action: "resolve",
             outage: target,
             ends_at: "2026-11-10T10:00:00Z",
-            reason: "",
         };
     return { action: "cancel", outage: target, reason: "" };
 }
@@ -991,7 +989,6 @@ test("a direct creation whose answer was lost keeps its key while the values sen
             stations_out: [],
             available_dc_mw: null,
         },
-        reason: "",
     });
     const send = (step: Step, change: OutageChange, key: string) =>
         run(step, {
@@ -1039,7 +1036,6 @@ test("a direct edit refused as stale ends as saved only when an unanswered try o
         action: "update",
         outage: outage(4),
         values: { ...sent, ...values },
-        reason: "",
     });
     const send = (step: Step, change: OutageChange) =>
         run(step, {
@@ -1262,7 +1258,6 @@ test("restoring the input of an outage edit whose answer was lost sends that edi
             action: "update",
             outage: target,
             values: { ...valuesOf(target), title },
-            reason: "",
         };
     };
     const send = (step: Step, change: OutageChange, key: string) =>
@@ -1306,21 +1301,26 @@ test("restoring the input of an outage edit whose answer was lost sends that edi
 });
 
 test("an outage request is named by its trimmed reason, the viewer's access and the plant's configuration", () => {
-    const create = (reason: string): OutageChange => ({
-        action: "create",
-        values: valuesOf(outage(4)),
+    const cancel = (reason: string): OutageChange => ({
+        action: "cancel",
+        outage: outage(4),
         reason,
     });
-    const named = attemptPayload(create("Meter checked"), false, 31);
-    expect(attemptPayload(create(" Meter checked  "), false, 31)).toBe(named);
-    expect(attemptPayload(create("Meter checked"), false, 32)).not.toBe(named);
-    expect(attemptPayload(create("Meter checked"), true, 31)).not.toBe(named);
-    expect(attemptPayload(create("Meter"), false, 31)).not.toBe(named);
+    const named = attemptPayload(cancel("Meter checked"), false, 31);
+    expect(attemptPayload(cancel(" Meter checked  "), false, 31)).toBe(named);
+    const create: OutageChange = {
+        action: "create",
+        values: valuesOf(outage(4)),
+    };
+    expect(attemptPayload(create, false, 32)).not.toBe(
+        attemptPayload(create, false, 31),
+    );
+    expect(attemptPayload(cancel("Meter checked"), true, 31)).not.toBe(named);
+    expect(attemptPayload(cancel("Meter"), false, 31)).not.toBe(named);
     const update = (revision: number): OutageChange => ({
         action: "update",
         outage: outage(4, { revision }),
         values: valuesOf(outage(4)),
-        reason: "",
     });
     expect(attemptPayload(update(2), false, 31)).toBe(
         attemptPayload(update(3), false, 31),
@@ -1332,7 +1332,6 @@ test("an outage request is named by the configuration the server checks it again
         action: "update",
         outage: outage(4, { ends_at, declared_configuration_id: 31 }),
         values: { ...valuesOf(outage(4)), ends_at },
-        reason: "",
     });
     const ended = "2026-11-09T10:00:00Z";
     expect(attemptPayload(update(ended), true, 32)).toBe(
@@ -1345,21 +1344,20 @@ test("an outage request is named by the configuration the server checks it again
         action: "resolve",
         outage: outage(4),
         ends_at: ended,
-        reason: "Restarted",
     };
     expect(attemptPayload(resolve, false, 32)).toBe(
         attemptPayload(resolve, false, 31),
     );
-    const create = (reason: string): OutageChange => ({
-        action: "create",
-        values: valuesOf(outage(4)),
+    const cancel = (reason: string): OutageChange => ({
+        action: "cancel",
+        outage: outage(4),
         reason,
     });
-    const named = attemptPayload(create("Meter checked"), false, 31);
+    const named = attemptPayload(cancel("Meter checked"), false, 31);
     expect(
-        attemptPayload(create("\u0085Meter checked\u001f　"), false, 31),
+        attemptPayload(cancel("\u0085Meter checked\u001f　"), false, 31),
     ).toBe(named);
-    expect(attemptPayload(create("Meter checked﻿"), false, 31)).not.toBe(named);
+    expect(attemptPayload(cancel("Meter checked﻿"), false, 31)).not.toBe(named);
 });
 
 test("a newer edit keeps the pending return beside its loss", () => {
@@ -1542,7 +1540,6 @@ test("only a return for an active loss with a known effect gets a return receipt
         action: "update",
         outage: row,
         values: { ...valuesOf(row), title: "Changed" },
-        reason: "",
     } as const;
     const proposal = { id: 7, status: "pending" } as const;
     expect(classifyReturnChange(update, proposal)).toBeNull();
@@ -1558,7 +1555,7 @@ test("only a return for an active loss with a known effect gets a return receipt
     };
     expect(classifyReturnChange(ended, null)).toEqual({
         kind: "direct",
-        title: "Changed",
+        outage: ended.values,
         targetId: 4,
         forecastUpdate: null,
     });
@@ -1569,13 +1566,13 @@ test("only a return for an active loss with a known effect gets a return receipt
     };
     expect(classifyReturnChange(ended, null, receipt)).toEqual({
         kind: "direct",
-        title: "Changed",
+        outage: ended.values,
         targetId: 4,
         forecastUpdate: receipt,
     });
     expect(classifyReturnChange(ended, proposal)).toEqual({
         kind: "proposal",
-        title: row.title,
+        outage: row,
         targetId: 4,
         requestId: 7,
         status: "pending",

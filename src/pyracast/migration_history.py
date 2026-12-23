@@ -22,6 +22,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("change_requests", "0006_production_change_item_decimal_energy"),
     ("change_requests", "0007_incident_change_expected_return_on"),
     ("change_requests", "0008_planned_stop"),
+    ("change_requests", "0009_optional_incident_title"),
     ("connections", "0001_initial"),
     ("connections", "0002_initial"),
     ("connections", "0003_provider_account_and_binding_checks"),
@@ -90,6 +91,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("metering", "0026_market_dispatch_cleanup"),
     ("metering", "0027_independent_connections"),
     ("metering", "0028_market_prices"),
+    ("metering", "0029_price_read_answered"),
     ("method_forecasts", "0001_initial"),
     ("method_forecasts", "0002_retrospective_values"),
     ("method_forecasts", "0003_retrospective_unit_dispatch"),
@@ -198,5 +200,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("method_forecasts", "0013_remove_outage_shadow_sample"),
     ("incidents", "0017_withdraw_partial_loss_cards"),
     ("incidents", "0018_drop_seasonal_reference_reason"),
+    ("notifications", "0030_update_after_an_ended_update"),
     ("plants", "0044_read_a_file_again"),
 )

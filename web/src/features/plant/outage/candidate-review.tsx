@@ -10,13 +10,7 @@ import {
 } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
-import {
-    ActionForm,
-    formText,
-    Select,
-    TextAreaField,
-    type Submitted,
-} from "@/ui/form";
+import { ActionForm, formText, Select, type Submitted } from "@/ui/form";
 import {
     LargeUpdateConfirmNotice,
     largeUpdateConfirmation,
@@ -56,7 +50,7 @@ type Change =
           >;
       }
     | { decision: "link"; incident_id: number }
-    | { decision: "reject"; reason: string };
+    | { decision: "reject" };
 
 function sendDecision(scope: PlantScope, candidate: Candidate, change: Change) {
     const path = { ...scope, candidate_id: candidate.id };
@@ -81,7 +75,7 @@ function sendDecision(scope: PlantScope, candidate: Candidate, change: Change) {
         case "reject":
             return api.post(
                 "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/{candidate_id}/reject/",
-                { path, body: { expected_revision, reason: change.reason } },
+                { path, body: { expected_revision } },
             );
     }
 }
@@ -247,7 +241,7 @@ export function CandidateReview({
                 break;
             }
             case "reject":
-                change = { decision, reason: formText(data, "reason").trim() };
+                change = { decision };
                 break;
         }
         setBusy(true);
@@ -421,14 +415,8 @@ export function CandidateReview({
                                 ))}
                             </Select>
                         )
-                    ) : stopped ? (
-                        <p>{t("runningEffect")}</p>
                     ) : (
-                        <TextAreaField
-                            label={t("reasonOptional")}
-                            name="reason"
-                            maxLength={2000}
-                        />
+                        stopped && <p>{t("runningEffect")}</p>
                     )}
                 </ActionForm>
             </div>

@@ -10,28 +10,28 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   container, or one the Engine is restarting, is reported and left alone. It ignores `compose run` containers.
   A `worker` or `notifications` container whose check finds a thread past its actor's bound is restarted only
   once that check fails again, right before its stop. A restart begins only with time left to wait for its
-  stop, start and inspect what it acted on; a service it only had to start is started even when another
-  one's restart hangs. It restarts RabbitMQ only when it does not answer `ping`, and never restarts a running
-  PostgreSQL. After three heals of one service in an hour it reports `cap_reached` instead.
+  stop, start and inspect what it acted on. It restarts RabbitMQ only when it does not answer `ping`, and
+  never restarts a running PostgreSQL. After three heals of one service in an hour it reports `cap_reached`
+  instead.
 - `notifications` is restarted only while no sender is at work and no claimed mail may still begin
   (`src/pyracast/notifications/transmitting.py`). A sender holds a database session lock from its transmit
   marker until its outcome is stored, and PostgreSQL drops it when the sender dies, so a cancellation, reclaim
-  or erasure of the row never hides a live sender; safety rests on that recorded state, never on a time
-  bound. A claim counts while its lease runs on the wall clock. A sender at work for
-  `LASTING_DEFERRAL_SECONDS`, measured on the host's monotonic clock and longer than any mail actor may be
-  busy, is reported `not_restarted` with reason `mail_transmitting` and left to a person, since a slow relay
-  may still be answering it. A consumer still partly alive can begin a mail after the guard's read; that mail
-  is cut unless it ends within the 60 s stop grace and is never sent twice; unless its row was erased, it is
-  stored as not known whether sent and alarmed unless its region is in the recycle bin. A sender whose
-  database session is lost mid-exchange is no longer seen.
+  or erasure of the row never hides a live sender. A claim counts while its lease runs on the wall clock. A
+  sender at work for `LASTING_DEFERRAL_SECONDS`, longer than any
+  mail actor may be busy, is reported `not_restarted` with reason `mail_transmitting` and left to a person. A
+  consumer still partly alive can begin a mail after the guard's read; that mail is cut unless it ends within
+  the 60 s stop grace and is never sent twice; unless its row was erased, it is stored as not known whether
+  sent and alarmed unless its region is in the recycle bin. A sender whose database session is lost is no
+  longer seen.
 - The watchdog never ends a maintenance and reports any marker older than 30 minutes. Of the timers only
   `deploy/release_recovery.py` ends one, that of an interrupted release with no recorded database or broker
   change or one promoted before it was interrupted, never an operator's
   ([DEPLOYMENT.md](../DEPLOYMENT.md#host-recovery-states)). A failed recovery try is a journal line until
   its three tries are spent, which alerts.
-- A delivery failure is sent once it has lasted 20 minutes, longer than any heal or catch-up leaves work
-  waiting (`deploy/lasting_failures.py`); the line names the lasting failures in `checks`, and a new set is
-  sent at once, the same set at most every four hours.
+- A delivery failure is sent once it has lasted 20 minutes, longer than any heal or catch-up needs
+  (`deploy/lasting_failures.py`). A release restarts that count; a second, which only a report without the
+  failure or a reboot ends, sends it after 60 minutes. A new set is sent at once, the same set at most every
+  four hours.
 - `/health/live/` skips the database (container check); `/health/ready/` runs one query (releases, uptime).
 - Each host event is declared once in `deploy/operations_events.py`, with its policy in
   `infra/terraform/monitoring.tf` or its reason to stay silent, and its row under

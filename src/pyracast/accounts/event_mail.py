@@ -22,7 +22,7 @@ REVIEW_MAIL = {
 }
 
 
-def reachable_members(tenant_id: int) -> QuerySet[Membership]:
+def reachable_members(tenant_id: int | OuterRef) -> QuerySet[Membership]:
     """Active members whose account address is verified: the only addresses event mail uses."""
     verified = EmailAddress.objects.filter(
         user=OuterRef("user"), email__iexact=OuterRef("user__email"), verified=True

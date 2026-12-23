@@ -72,18 +72,21 @@ const OutageCandidates = dynamic(() =>
 
 type Configuration = NonNullable<Plant["current_configuration"]>;
 
+// The control that opened a workflow carries both as `data-opens` and `data-outage`.
+function openerOf(target: OutageTarget): [opens: string, id: number | ""] {
+    if (target.kind !== "create") return [target.kind, target.outage.id];
+    if (target.foundStop) return ["found-stop", target.foundStop.id];
+    return [target.planned ? "plan" : "create", ""];
+}
+
 // After a workflow closed or was sent, the focus it lost goes to the control that opened it, else to its outage's
 // heading, else to the screen's status messages, else to the screen's heading; a hidden candidate takes no focus.
-const openerOf = (target: OutageTarget) =>
-    target.kind === "create" && target.planned ? "plan" : target.kind;
-
 function returnFocus(screen: HTMLElement, closed: Workflow) {
-    const outage = closed.kind === "create" ? "" : String(closed.outage.id);
+    const [opens, id] = openerOf(closed);
     const candidates = [
-        screen.querySelector(
-            `[data-opens="${openerOf(closed)}"][data-outage="${outage}"]`,
-        ),
-        outage && screen.querySelector(`h3[data-outage="${outage}"]`),
+        screen.querySelector(`[data-opens="${opens}"][data-outage="${id}"]`),
+        closed.kind !== "create" &&
+            screen.querySelector(`h3[data-outage="${id}"]`),
         screen.querySelector("[data-screen-status]:not(:empty)"),
         screen.querySelector("h2"),
     ];
@@ -112,7 +115,6 @@ export function Outages({
     const exportFile = useTranslations("ExportFile");
     const reason = useCodeLabel("Outages.proposalReasons");
     const label = useLabel();
-    const proposals = useTranslations("ChangeRequests");
     const receipt = useReceipt();
     const { manage: direct, propose } = useWorkspaceCapabilities();
     const plant = useExportPlant();
@@ -392,10 +394,8 @@ export function Outages({
         });
         const cardWorkflow = carded?.outage.id === outage.id ? carded : null;
         const resolveLabel = isPartial(outage.effect)
-            ? losses(direct ? "backInService" : "proposeReturn")
-            : direct
-              ? t("resolveOutage")
-              : proposals("proposeResolution");
+            ? losses("backInService")
+            : t("resolveOutage");
         const active = outage.status === "active";
         return (
             <OutageCard
@@ -444,34 +444,28 @@ export function Outages({
             <h2 className="sr-only" tabIndex={-1}>
                 {t("plantOutages")}
             </h2>
-            {(direct || propose) &&
-                derived.create &&
-                workflow?.kind !== "create" && (
-                    <div className="toolbar">
-                        <button
-                            className="button"
-                            data-opens="create"
-                            data-outage=""
-                            disabled={!derived.acts}
-                            onClick={() => open({ kind: "create" })}
-                        >
-                            {direct
-                                ? t("reportOutage")
-                                : proposals("proposeOutage")}
-                        </button>
-                        <button
-                            className="button secondary"
-                            data-opens="plan"
-                            data-outage=""
-                            disabled={!derived.acts}
-                            onClick={() =>
-                                open({ kind: "create", planned: true })
-                            }
-                        >
-                            {t(direct ? "planOutage" : "proposePlan")}
-                        </button>
-                    </div>
-                )}
+            {(direct || propose) && derived.create && !editing && (
+                <div className="toolbar">
+                    <button
+                        className="button"
+                        data-opens="create"
+                        data-outage=""
+                        disabled={!derived.acts}
+                        onClick={() => open({ kind: "create" })}
+                    >
+                        {t("reportOutage")}
+                    </button>
+                    <button
+                        className="button secondary"
+                        data-opens="plan"
+                        data-outage=""
+                        disabled={!derived.acts}
+                        onClick={() => open({ kind: "create", planned: true })}
+                    >
+                        {t("planOutage")}
+                    </button>
+                </div>
+            )}
             <div data-screen-status tabIndex={-1}>
                 {screen.receipt && <Notice>{receipt(screen.receipt)}</Notice>}
                 {updateReceipt && (
@@ -496,6 +490,11 @@ export function Outages({
                     key={editing.kind === "create" ? "new" : editing.outage.id}
                     outage={
                         editing.kind === "create" ? undefined : editing.outage
+                    }
+                    foundStop={
+                        editing.kind === "create"
+                            ? editing.foundStop
+                            : undefined
                     }
                     planning={
                         editing.kind === "create"
@@ -524,111 +523,123 @@ export function Outages({
             {lost && !editing && !(carded && resource.data) && (
                 <UnconfirmedNotice repeatable={false} />
             )}
-            <LossQuestions
-                surface="outages"
-                resource={resource}
-                scope={scope}
-                timezone={timezone}
-                locked={!!workflow || !!lost || reviewId !== null}
-                onChanged={reload}
-                onActivity={setLossActivity}
-                slots={lossSlots}
-                returnOutcome={returnOutcome}
-                onReturnOutcome={setReturnOutcome}
-                onStart={() => {
-                    setUpdateReceipt(null);
-                    apply({ type: "clearReceipt" });
-                }}
-            />
-            <OutageCandidates
-                scope={scope}
-                timezone={timezone}
-                direct={direct}
-                locked={!!workflow || !!lost || locked}
-                outages={resource.data?.results}
-                ceilings={ceilings}
-                reviewId={reviewId}
-                onReview={setReviewId}
-                onChanged={onChanged}
-                onOutagesReload={resource.reload}
-                onVisibleChange={setCandidatesShown}
-            />
-            <Resource resource={resource} loading={t("loadingOutages")}>
-                {(list) => {
-                    // The card of the open resolution or cancellation stays among the listed outages while the
-                    // workflow is open: also once its outage was cancelled, and from the workflow once it left the list.
-                    const open = carded?.outage.id;
-                    const cancelled = list.results.filter(
-                        (outage) =>
-                            outage.status === "cancelled" && outage.id !== open,
-                    );
-                    const activeRows = list.results.filter(
-                        (outage) =>
-                            outage.status !== "cancelled" || outage.id === open,
-                    );
-                    const hasOpenPrompt = (outage: OutageRow) =>
-                        outage.id === lossActivity.editingId ||
-                        openLossPlacement(outage, {
-                            propose,
-                            hasCard: true,
-                            timezone,
-                            today,
-                        }).upper !== null;
-                    const listed = [
-                        ...activeRows.filter(hasOpenPrompt),
-                        ...activeRows.filter((row) => !hasOpenPrompt(row)),
-                    ];
-                    const gone =
-                        carded &&
-                        !list.results.some((outage) => outage.id === open)
-                            ? [
-                                  {
-                                      ...carded.outage,
-                                      pending_request_id: null,
-                                      pending_return_request_id: null,
-                                      open_loss_question: null,
-                                      open_loss_next_ask_on: null,
-                                      open_loss_answer_id: null,
-                                  },
-                              ]
-                            : [];
-                    return (
-                        <>
-                            {candidatesShown && (
-                                <h3 className="fine">{t("recordedOutages")}</h3>
-                            )}
-                            {!list.results.length && (
-                                <p>{t("noOutagesRecorded")}</p>
-                            )}
-                            {[...listed, ...gone].map(card)}
-                            {cancelled.length > 0 && (
-                                <details>
-                                    <summary>
-                                        {t("cancelledOutages", {
-                                            count: cancelled.length,
-                                        })}
-                                    </summary>
-                                    {cancelled.map(card)}
-                                </details>
-                            )}
-                            {list.results.length > 0 && (
-                                <div className="toolbar">
-                                    <ExportDownload
-                                        pending={reloads > 0}
-                                        build={() =>
-                                            outagesExport(
-                                                plant,
-                                                list.results,
-                                                exportFile("files.outages"),
-                                            )
-                                        }
-                                    />
-                                </div>
-                            )}
-                        </>
-                    );
-                }}
-            </Resource>
+            {/* An open form stands alone; what it hides keeps its state and its opener. */}
+            <div hidden={!!editing}>
+                <LossQuestions
+                    surface="outages"
+                    resource={resource}
+                    scope={scope}
+                    timezone={timezone}
+                    locked={!!workflow || !!lost || reviewId !== null}
+                    onChanged={reload}
+                    onActivity={setLossActivity}
+                    slots={lossSlots}
+                    returnOutcome={returnOutcome}
+                    onReturnOutcome={setReturnOutcome}
+                    onStart={() => {
+                        setUpdateReceipt(null);
+                        apply({ type: "clearReceipt" });
+                    }}
+                />
+                <OutageCandidates
+                    scope={scope}
+                    timezone={timezone}
+                    direct={direct}
+                    locked={!!workflow || !!lost || locked}
+                    outages={resource.data?.results}
+                    ceilings={ceilings}
+                    reviewId={reviewId}
+                    onReview={setReviewId}
+                    onReport={
+                        propose && derived.create
+                            ? (foundStop) => open({ kind: "create", foundStop })
+                            : undefined
+                    }
+                    onChanged={onChanged}
+                    onOutagesReload={resource.reload}
+                    onVisibleChange={setCandidatesShown}
+                />
+                <Resource resource={resource} loading={t("loadingOutages")}>
+                    {(list) => {
+                        // The card of the open resolution or cancellation stays among the listed outages while the
+                        // workflow is open: also once its outage was cancelled, and from the workflow once it left the list.
+                        const open = carded?.outage.id;
+                        const cancelled = list.results.filter(
+                            (outage) =>
+                                outage.status === "cancelled" &&
+                                outage.id !== open,
+                        );
+                        const activeRows = list.results.filter(
+                            (outage) =>
+                                outage.status !== "cancelled" ||
+                                outage.id === open,
+                        );
+                        const hasOpenPrompt = (outage: OutageRow) =>
+                            outage.id === lossActivity.editingId ||
+                            openLossPlacement(outage, {
+                                propose,
+                                hasCard: true,
+                                timezone,
+                                today,
+                            }).upper !== null;
+                        const listed = [
+                            ...activeRows.filter(hasOpenPrompt),
+                            ...activeRows.filter((row) => !hasOpenPrompt(row)),
+                        ];
+                        const gone =
+                            carded &&
+                            !list.results.some((outage) => outage.id === open)
+                                ? [
+                                      {
+                                          ...carded.outage,
+                                          pending_request_id: null,
+                                          pending_return_request_id: null,
+                                          open_loss_question: null,
+                                          open_loss_next_ask_on: null,
+                                          open_loss_answer_id: null,
+                                      },
+                                  ]
+                                : [];
+                        return (
+                            <>
+                                {candidatesShown && (
+                                    <h3 className="fine">
+                                        {t("recordedOutages")}
+                                    </h3>
+                                )}
+                                {!list.results.length && (
+                                    <p>{t("noOutagesRecorded")}</p>
+                                )}
+                                {[...listed, ...gone].map(card)}
+                                {cancelled.length > 0 && (
+                                    <details>
+                                        <summary>
+                                            {t("cancelledOutages", {
+                                                count: cancelled.length,
+                                            })}
+                                        </summary>
+                                        {cancelled.map(card)}
+                                    </details>
+                                )}
+                                {list.results.length > 0 && (
+                                    <div className="toolbar">
+                                        <ExportDownload
+                                            pending={reloads > 0}
+                                            build={() =>
+                                                outagesExport(
+                                                    plant,
+                                                    list.results,
+                                                    exportFile("files.outages"),
+                                                )
+                                            }
+                                        />
+                                    </div>
+                                )}
+                            </>
+                        );
+                    }}
+                </Resource>
+            </div>
         </section>
     );
 }

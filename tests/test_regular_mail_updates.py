@@ -25,8 +25,6 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.background.deadlines import HEARTBEAT_LAG
-from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import PlantIncident
@@ -82,10 +80,6 @@ from tests.support.domain import System, make_system
 from tests.support.forecast_replay import (
     DAY,
     HOUR,
-    ReplayPlant,
-    fixed_history,
-    hourly_method,
-    replay_plant,
     rewrite,
     short_record_method,
     without_reconcile_time_budget,
@@ -106,7 +100,6 @@ from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import (
     HISTORY_FROM,
     LIVE_SLOT,
-    VERSION,
     capacity_of,
     enrol_capacity,
     enroll,
@@ -120,6 +113,7 @@ from tests.support.notifications import (
     member_set,
     prepare_without_wait,
 )
+from tests.support.replay_mail import seed_replay_mail_plant
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -235,46 +229,6 @@ def _commit_version(
         steps=steps,
         stages=deepcopy(row.stages),
     )
-
-
-def _seed_replay_mail_plant(
-    monkeypatch: pytest.MonkeyPatch,
-    settings: LazySettings,
-    *,
-    label: str,
-    seed_weather: bool = True,
-    language: str = "en",
-) -> tuple[ReplayPlant, ReminderSchedule]:
-    rp = replay_plant(monkeypatch, settings, label=label)
-    Region.objects.filter(pk=rp.system.region.pk).update(approved_at=LIVE_SLOT - 2 * DAY)
-    rp.system.region.refresh_from_db()
-    first_hist = LIVE_SLOT.date() - timedelta(days=5)
-    if seed_weather:
-        fixed_history(first_hist, 12)
-    rp.named_runs(LIVE_SLOT.date(), (Member.ICON_GLOBAL, Member.GFS), LIVE_SLOT - HOUR)
-    rp.named_runs(LIVE_SLOT.date() + DAY, (Member.ICON_GLOBAL, Member.GFS), LIVE_SLOT - HOUR)
-    rp.named_runs(LIVE_SLOT.date() + 2 * DAY, (Member.ICON_GLOBAL, Member.GFS), LIVE_SLOT - HOUR)
-    for offset in range(1, 5):
-        rp.meters(
-            LIVE_SLOT.date() - timedelta(days=offset),
-            collected_at=LIVE_SLOT - timedelta(days=offset) + 6 * HOUR,
-        )
-    rp.issue_with(hourly_method(VERSION, rp.issued_calls))
-    rp.morning(LIVE_SLOT)
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
-    schedule = configure_reminders(
-        WorkspaceMember(rp.system.member),
-        rp.system.tenant.pk,
-        rp.system.region.pk,
-        expected_member_set=member_set(rp.system.tenant.pk),
-        enabled=True,
-        recipients=["trader@example.com"],
-        language=language,
-        now=LIVE_SLOT,
-    )
-    return rp, schedule
 
 
 def _workbook_rows(message: EmailMultiAlternatives) -> list[list[object]]:
@@ -509,7 +463,7 @@ def test_regular_mail_waits_for_due_forecast_update_on_dirty_and_clean_plants(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-dirty")
+    rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-dirty")
     today_day = LIVE_SLOT.date()
     slot_at = datetime.combine(today_day, time(10, 0), ISTANBUL).astimezone(UTC)
     day0_start, _ = local_day_bounds(today_day, ZONE)
@@ -590,7 +544,7 @@ def test_regular_mail_waits_for_due_forecast_update_on_dirty_and_clean_plants(
 def test_the_first_mail_waits_for_a_correction_that_can_end_the_provisional_state(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, record_days: int
 ) -> None:
-    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-provisional")
+    rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-provisional")
     for row in MethodIssue.objects.filter(plant=rp.plant):
         rewrite(row, version="open-blend-v5", diagnostics={"method": {"record_days": 13}})
     slot_at = datetime.combine(LIVE_SLOT.date(), time(10, 0), ISTANBUL).astimezone(UTC)
@@ -629,7 +583,7 @@ def test_wait_releases_on_commit_or_revert_and_prepared_retry_waits_without_exte
     settings: LazySettings,
     opening_backend: None,
 ) -> None:
-    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-release")
+    rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-release")
     today_day = LIVE_SLOT.date()
     slot_at = datetime.combine(today_day, time(10, 0), ISTANBUL).astimezone(UTC)
     day0_start, _ = local_day_bounds(today_day, ZONE)
@@ -850,7 +804,7 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
     settings: LazySettings,
     opening_backend: None,
 ) -> None:
-    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-race-open")
+    rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-race-open")
     today_day = LIVE_SLOT.date()
     slot_at = regular_slot(today_day, ZONE)
     day0_start, _ = local_day_bounds(today_day, ZONE)
@@ -1085,7 +1039,7 @@ def test_deadline_crossing_lag_after_wait_and_two_slot_independence(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-lag-slots", language="tr")
+    rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-lag-slots", language="tr")
     today_day = LIVE_SLOT.date()
     slot_09 = regular_slot(today_day, ZONE)
     slot_10 = datetime.combine(today_day, time(10, 30), ISTANBUL).astimezone(UTC)
@@ -1151,7 +1105,7 @@ def test_combined_morning_and_update_wait_does_not_renew_window_after_lag(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    rp, _ = _seed_replay_mail_plant(monkeypatch, settings, label="mail-combo-wait", language="en")
+    rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-combo-wait", language="en")
     today_day = LIVE_SLOT.date()
     slot_09 = regular_slot(today_day, ZONE)
     day0_start, _ = local_day_bounds(today_day, ZONE)
@@ -1943,7 +1897,7 @@ def test_attempt_cap_evening_cutoff_legacy_freeze_and_pre_marker_crash_recovery(
     assert today_issue.pk == d2.today_issue_id
 
     # (c) Pre-marker crash (expired SENDING lease, transmit_started_at is None) recovers cleanly
-    # and composes fresh version on retry; attempt 8 exhausts cleanly without extra attempts.
+    # and composes fresh version on retry; a refusal spends one attempt.
     OpeningBackend.sent.clear()
     slot_3 = SLOT + timedelta(minutes=40)
     d3 = delivery_at(delivery.schedule, slot_3)
@@ -1966,7 +1920,6 @@ def test_attempt_cap_evening_cutoff_legacy_freeze_and_pre_marker_crash_recovery(
     assert d3.status == NotificationDeliveryStatus.SENT
     assert d3.method_issue_version_id == ver.pk
 
-    # Attempt 8 exhausts cleanly on refusal without spending extra attempts.
     slot_4 = SLOT + timedelta(minutes=50)
     d4 = delivery_at(delivery.schedule, slot_4)
     NotificationDelivery.objects.filter(pk=d4.pk).update(
@@ -1980,7 +1933,7 @@ def test_attempt_cap_evening_cutoff_legacy_freeze_and_pre_marker_crash_recovery(
     OpeningBackend.reply = fail_smtp
     assert not process_notification(d4.pk, slot_4)
     d4.refresh_from_db()
-    assert (d4.status, d4.attempts) == (NotificationDeliveryStatus.FAILED, 8)
+    assert (d4.status, d4.attempts) == (NotificationDeliveryStatus.RETRY, 8)
 
 
 def test_forecast_api_mime_and_xlsx_agree_for_unknown_cancelled_quarter_and_dst(
@@ -2415,6 +2368,14 @@ def test_forecast_update_state_classification_and_database_errors(
     state.save(update_fields=("status", "lease_token", "lease_expires_at", "available_at"))
     assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is True
     assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "failed"}
+
+    # An update that has spent its attempts is tried again each hour, but holds no mail back.
+    state.attempts = forecast_update_scope.FORECAST_UPDATE_MAX_ATTEMPTS
+    state.save(update_fields=("attempts",))
+    assert safe_forecast_update_waiting(delivery, plant, days, SLOT) is False
+    assert forecast_update_statuses(plant, days, SLOT) == {TOMORROW: "failed"}
+    state.attempts = 1
+    state.save(update_fields=("attempts",))
 
     state.available_at = delivery.preparation_deadline
     state.save(update_fields=("available_at",))

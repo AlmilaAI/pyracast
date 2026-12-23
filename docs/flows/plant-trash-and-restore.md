@@ -35,7 +35,8 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   [platform-console](platform-console.md#changing-settings-and-workspaces). A new workspace request for that
   code stays and its verified activation closes the hold.
 - The purge starts at the instant restore refuses; once it has started, restore stays refused. A warning to
-  the administrators goes ahead of it (`src/pyracast/purge_warning.py`); the purge never waits for it.
+  the administrators goes ahead of it (`src/pyracast/purge_warning.py`), written once there is one to write
+  to and tried until the purge, which never waits for it.
 - The purge deletes children before parents without Django cascades; a forgotten child fails at commit on a
   deferred foreign key ([ARCHITECTURE](../ARCHITECTURE.md#database)). Each cycle's work is bounded, and a cut
   purge resumes first in the next cycle. Purge scrubs addresses and links from notices while preserving

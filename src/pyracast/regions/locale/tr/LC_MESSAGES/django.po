@@ -977,8 +977,8 @@ msgstr "Bugünden önce biten, en fazla bir yıllık bir tarih aralığı seçin
 msgid "Choose a day after %(date)s, or leave this blank."
 msgstr "%(date)s tarihinden sonraki bir gün seçin veya boş bırakın."
 
-msgid "Choose a day after the first day out."
-msgstr "Devre dışı ilk günden sonraki bir gün seçin."
+msgid "Choose a day after the day it started."
+msgstr "Başladığı günden sonraki bir gün seçin."
 
 msgid "Choose a day between %(first)s and %(last)s."
 msgstr "%(first)s ile %(last)s arasında bir gün seçin."
@@ -1873,6 +1873,9 @@ msgstr "Başarısız kalibrasyonlar"
 
 msgid "Failed collections"
 msgstr "Başarısız veri toplama işleri"
+
+msgid "Failed forecast updates"
+msgstr "Başarısız tahmin güncellemeleri"
 
 msgid "Failed morning updates"
 msgstr "Başarısız sabah güncellemeleri"
@@ -5278,6 +5281,13 @@ msgstr "Tahmin verisi yüklenirken değişti. Tekrar deneyin."
 
 msgid "The forecast for this day could not be calculated."
 msgstr "Bu günün tahmini hesaplanamadı."
+
+msgid ""
+"The forecast of a coming day lacks an outage or capacity change. The update "
+"is tried again every hour; check the worker's logs."
+msgstr ""
+"Önümüzdeki bir günün tahmininde bir kesinti veya kurulu güç değişikliği "
+"eksik. Güncelleme her saat yeniden denenir; çalışanın günlüklerine bakın."
 
 msgid ""
 "The invitation is valid for seven days and can be accepted only with this "

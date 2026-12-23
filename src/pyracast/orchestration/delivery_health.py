@@ -13,6 +13,8 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.models import (
     BooleanField,
     Count,
+    DateTimeField,
+    DurationField,
     Exists,
     Expression,
     ExpressionWrapper,
@@ -23,16 +25,19 @@ from django.db.models import (
     Subquery,
     Value,
 )
+from django.db.models import Window as SqlWindow
 from django.db.models.functions import Coalesce, Greatest, Least
-from django.db.models.lookups import LessThan
+from django.db.models.lookups import IsNull, LessThan
 from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
 
 from pyracast.accounts.models import OutboundMailStatus
 from pyracast.background.broker import QueueState, queue_states
-from pyracast.background.deadlines import HEARTBEAT_LAG, LEASE
+from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable, holding
+from pyracast.background.retry_policy import MAIL
+from pyracast.epias import TIMEZONE
 from pyracast.forecasts.jobs import ready as collection_jobs
 from pyracast.forecasts.models import (
     CollectionEndpoint,
@@ -46,17 +51,18 @@ from pyracast.forecasts.models import (
     SnapshotSourceKind,
 )
 from pyracast.incidents.detection_state import OutageReferenceUnresolvedReason
-from pyracast.mail.errors import CREDENTIAL_FAILURES
+from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
-from pyracast.metering.market_calendar import PRICE_ALARM, newest_priced_day
 from pyracast.metering.market_prices import missing_price_condition
-from pyracast.metering.market_priority import watched_price_feeds
+from pyracast.metering.market_priority import due_requirements, watched_price_feeds
 from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
+    MeterRequest,
     MeterRequirement,
+    OfficialAttempt,
     OfficialIncident,
 )
 from pyracast.metering.requirements import open_meter_incidents
@@ -68,7 +74,10 @@ from pyracast.method_forecasts.background_admission import (
     PRODUCTION_IMPORT_WAITING,
     actionable_production_import,
 )
-from pyracast.method_forecasts.forecast_update_reconcile import overdue_forecast_update_region_ids
+from pyracast.method_forecasts.forecast_update_reconcile import (
+    failed_forecast_update_regions,
+    overdue_forecast_update_region_ids,
+)
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
@@ -313,6 +322,72 @@ def _failed_method_jobs(window: Window) -> Q:
     )
 
 
+def _overdue_market_acquisitions(window: Window) -> Q:
+    # The market account takes one request a cycle, so a night's reads queue for hours by design.
+    return Q(background=False, status="pending", available_at__lt=window.cutoff) & (
+        Q(retry_until__isnull=True)
+        | _no_market_request_since(window.cutoff)
+        | Q(pk__in=_night_reads_past_their_end(window.now))
+    )
+
+
+def _no_market_request_since(moment: datetime) -> Q:
+    # Meter reads and official plans; nothing else takes the account ahead of a night's reads.
+    # Neither log has an index on its time, so only the newest row of each is read.
+    read = MeterRequest.objects.order_by("-pk").values("requested_at")[:1]
+    plan = OfficialAttempt.objects.order_by("-pk").values("started_at")[:1]
+    newest = Greatest(Subquery(read), Subquery(plan))
+    return Q(LessThan(newest, moment)) | Q(IsNull(newest, True))
+
+
+def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int]:
+    turn = SqlWindow(Count("pk"), order_by="retry_until")
+    wait = ExpressionWrapper(
+        turn * Value(timedelta(seconds=DISPATCH_POLL_SECONDS)), output_field=DurationField()
+    )
+    return (
+        MeterRequirement.objects.filter(
+            background=False,
+            status="pending",
+            retry_until__isnull=False,
+            period__collection__status="active",
+        )
+        .annotate(served_by=ExpressionWrapper(now + wait, output_field=DateTimeField()))
+        .filter(retry_until__lt=F("served_by"))
+        .values_list("pk", flat=True)
+    )
+
+
+def _waiting_answers() -> Q:
+    return Q(
+        Q(requirement__isnull=True) | Q(requirement__status__in=ANSWERED),
+        background=False,
+        status__in=metering_jobs.WAITING,
+    )
+
+
+def _overdue_metering(window: Window) -> Q:
+    # Only yesterday's answers are stored beside the night's reads; older days wait for their end.
+    yesterday = window.now.astimezone(TIMEZONE).date() - timedelta(days=1)
+    return (
+        _waiting_answers()
+        & Q(available_at__lt=window.cutoff)
+        & (
+            Q(target_date__gte=yesterday)
+            | _no_market_request_since(window.cutoff)
+            | ~_night_reads_go_on(window)
+        )
+    )
+
+
+def _night_reads_go_on(window: Window) -> Q:
+    due = due_requirements(window.now).filter(background=False)
+    just_answered = EpiasCollectionJob.objects.filter(
+        _waiting_answers(), available_at__gte=window.cutoff
+    )
+    return Q(Exists(due)) | Q(Exists(just_answered))
+
+
 def _meter_identity_contradictions(_window: Window) -> Q:
     return Q(
         Exists(unresolved_contradictions().filter(connection__plant__region_id=OuterRef("pk")))
@@ -415,7 +490,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "overdue_market_acquisitions",
         "market_acquisitions",
-        lambda w: Q(background=False, status="pending", available_at__lt=w.cutoff),
+        _overdue_market_acquisitions,
     ),
     Check(
         "interrupted_market_acquisitions",
@@ -425,9 +500,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "missing_market_prices",
         "market_prices",
-        lambda w: missing_price_condition(
-            newest_priced_day(w.now, PRICE_ALARM), watched_since=w.cutoff
-        ),
+        lambda w: missing_price_condition(w.now, watched_since=w.cutoff),
     ),
     Check(
         "official_schedule_incidents",
@@ -484,9 +557,20 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "failed_notifications",
         "deliveries",
-        lambda window: _recent(
-            window,
-            status__in=(NotificationDeliveryStatus.FAILED, NotificationDeliveryStatus.UNCERTAIN),
+        lambda window: (
+            _recent(
+                window,
+                status__in=(
+                    NotificationDeliveryStatus.FAILED,
+                    NotificationDeliveryStatus.UNCERTAIN,
+                ),
+            )
+            | Q(
+                ~Q(update_decision_reason__in=PARKED),
+                ~Q(last_error=""),
+                status=NotificationDeliveryStatus.RETRY,
+                attempts__gte=MAIL.max_attempts,
+            )
         ),
     ),
     Check(
@@ -514,7 +598,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "mail_authentication_failures",
         "deliveries",
-        lambda window: _recent(window, last_error__in=CREDENTIAL_FAILURES),
+        lambda window: _recent(window, last_error__in=SENDER_FAILURES),
     ),
     Check(
         "saved_forecast_notifications",
@@ -551,23 +635,20 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "failed_outbound_mail",
         "mail",
-        lambda window: Q(status=OutboundMailStatus.FAILED, finished_at__gte=window.recent),
+        lambda window: (
+            Q(status=OutboundMailStatus.FAILED, finished_at__gte=window.recent)
+            | Q(
+                status__in=(OutboundMailStatus.RETRY, OutboundMailStatus.SENDING),
+                attempts__gte=MAIL.max_attempts,
+            )
+        ),
     ),
     Check(
         "uncertain_outbound_mail",
         "mail",
         lambda window: Q(status=OutboundMailStatus.UNCERTAIN, finished_at__gte=window.recent),
     ),
-    Check(
-        "overdue_metering",
-        "metering",
-        lambda window: Q(
-            Q(requirement__isnull=True) | Q(requirement__status__in=ANSWERED),
-            background=False,
-            status__in=metering_jobs.WAITING,
-            available_at__lt=window.cutoff,
-        ),
-    ),
+    Check("overdue_metering", "metering", _overdue_metering),
     Check(
         "interrupted_metering",
         "metering",
@@ -657,6 +738,11 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: _regions(overdue_forecast_update_region_ids(window.now)),
         alarm=True,
+    ),
+    Check(
+        "failed_forecast_updates",
+        "plants",
+        lambda _: Q(pk__in=failed_forecast_update_regions()),
     ),
 )
 _BY_KEY = {item.key: item for item in CHECKS}

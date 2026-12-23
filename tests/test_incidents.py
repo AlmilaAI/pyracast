@@ -131,7 +131,7 @@ def test_validation_and_overlap() -> None:
         save_incident(*scope, **(data | {"available_dc_mw": 11}))
     for invalid in (
         {"kind": "bad"},
-        {"title": " "},
+        {"title": "x" * 201},
         {"effect": "partly"},
         {"stations_out": [2, 1]},
         {"stations_out": [True]},
@@ -251,7 +251,7 @@ def test_incident_updates_and_validation() -> None:
         {"starts_at": (timezone.now() + timedelta(days=1)).isoformat()},
         {"ends_at": (start - timedelta(hours=1)).isoformat()},
         {"kind": "unknown"},
-        {"title": ""},
+        {"title": "x" * 201},
         {"available_dc_mw": 11},
         {"available_dc_mw": -1},
         {"effect": "partly"},

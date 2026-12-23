@@ -905,6 +905,72 @@ def _immutable(table: str, rows: str, migration: MigrationKey) -> RowTrigger:
     )
 
 
+def _update_mail_guard(*, prior_not_mailed: str, prior_not_earlier: str) -> str:
+    body = """
+        DECLARE
+            pred record;
+        BEGIN
+            IF TG_OP = 'UPDATE' AND (
+                NEW.gate IS DISTINCT FROM OLD.gate
+                OR NEW.target_date IS DISTINCT FROM OLD.target_date
+                OR NEW.cutoff_at IS DISTINCT FROM OLD.cutoff_at
+                OR (OLD.gate <> '' AND (
+                    NEW.schedule_id IS DISTINCT FROM OLD.schedule_id
+                    OR NEW.region_revision IS DISTINCT FROM OLD.region_revision
+                    OR (OLD.transmit_started_at IS NOT NULL AND (
+                        NEW.predecessor_id IS DISTINCT FROM OLD.predecessor_id
+                        OR NEW.scheduled_for IS DISTINCT FROM OLD.scheduled_for
+                    ))
+                ))
+            ) THEN
+                RAISE EXCEPTION 'Cannot change the identity of a forecast email'
+                    USING ERRCODE = '23514';
+            END IF;
+            IF NEW.gate = '' THEN
+                RETURN NEW;
+            END IF;
+            IF TG_OP = 'INSERT' OR NEW.predecessor_id IS DISTINCT FROM OLD.predecessor_id
+                OR NEW.region_revision IS DISTINCT FROM OLD.region_revision
+                OR NEW.schedule_id IS DISTINCT FROM OLD.schedule_id
+            THEN
+                SELECT prior.*, issue.target_date AS issue_day, reg.timezone
+                INTO pred
+                FROM notifications_notificationdelivery AS prior
+                JOIN notifications_reminderschedule AS schedule ON schedule.id = prior.schedule_id
+                JOIN regions_region AS reg ON reg.id = schedule.region_id
+                LEFT JOIN plants_methodissue AS issue ON issue.id = prior.method_issue_id
+                WHERE prior.id = NEW.predecessor_id
+                FOR KEY SHARE OF prior;
+
+                IF NOT FOUND OR pred.id = NEW.id OR {prior_not_mailed}
+                    OR pred.schedule_id <> NEW.schedule_id
+                    OR pred.region_revision <> NEW.region_revision
+                    OR pred.snapshot_id IS NOT NULL
+                    OR pred.forecast_kind NOT IN
+                        ('current', 'saved_complete', 'saved_partial', 'unavailable')
+                    OR (pred.method_issue_id IS NULL AND (
+                        pred.gate <> '' OR pred.forecast_kind <> 'unavailable'
+                        OR (pred.scheduled_for AT TIME ZONE pred.timezone)::date + 1
+                            IS DISTINCT FROM NEW.target_date
+                    ))
+                    OR (pred.method_issue_id IS NOT NULL AND
+                        COALESCE(pred.target_date, pred.issue_day) IS DISTINCT FROM NEW.target_date)
+                    OR (pred.gate <> '' AND (
+                        {prior_not_earlier}
+                        OR pred.method_issue_id IS NULL
+                        OR pred.forecast_kind NOT IN ('current', 'saved_complete')
+                    ))
+                THEN
+                    RAISE EXCEPTION 'Invalid predecessor for an updated forecast email'
+                        USING ERRCODE = '23514';
+                END IF;
+            END IF;
+            RETURN NEW;
+        END;
+        """
+    return body.format(prior_not_mailed=prior_not_mailed, prior_not_earlier=prior_not_earlier)
+
+
 def _delivery_figure_guard(*, with_target: bool) -> str:
     today = "(NEW.scheduled_for AT TIME ZONE issue_row.timezone)::date"
     tomorrow = f"{today} + 1"
@@ -2428,69 +2494,22 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "notifications_notificationdelivery",
         "BEFORE INSERT OR UPDATE",
         "guard_notificationdelivery_update_mail",
-        """
-        DECLARE
-            pred record;
-        BEGIN
-            IF TG_OP = 'UPDATE' AND (
-                NEW.gate IS DISTINCT FROM OLD.gate
-                OR NEW.target_date IS DISTINCT FROM OLD.target_date
-                OR NEW.cutoff_at IS DISTINCT FROM OLD.cutoff_at
-                OR (OLD.gate <> '' AND (
-                    NEW.schedule_id IS DISTINCT FROM OLD.schedule_id
-                    OR NEW.region_revision IS DISTINCT FROM OLD.region_revision
-                    OR (OLD.transmit_started_at IS NOT NULL AND (
-                        NEW.predecessor_id IS DISTINCT FROM OLD.predecessor_id
-                        OR NEW.scheduled_for IS DISTINCT FROM OLD.scheduled_for
-                    ))
-                ))
-            ) THEN
-                RAISE EXCEPTION 'Cannot change the identity of a forecast email'
-                    USING ERRCODE = '23514';
-            END IF;
-            IF NEW.gate = '' THEN
-                RETURN NEW;
-            END IF;
-            IF TG_OP = 'INSERT' OR NEW.predecessor_id IS DISTINCT FROM OLD.predecessor_id
-                OR NEW.region_revision IS DISTINCT FROM OLD.region_revision
-                OR NEW.schedule_id IS DISTINCT FROM OLD.schedule_id
-            THEN
-                SELECT prior.*, issue.target_date AS issue_day, reg.timezone
-                INTO pred
-                FROM notifications_notificationdelivery AS prior
-                JOIN notifications_reminderschedule AS schedule ON schedule.id = prior.schedule_id
-                JOIN regions_region AS reg ON reg.id = schedule.region_id
-                LEFT JOIN plants_methodissue AS issue ON issue.id = prior.method_issue_id
-                WHERE prior.id = NEW.predecessor_id
-                FOR KEY SHARE OF prior;
-
-                IF NOT FOUND OR pred.id = NEW.id OR pred.status <> 'sent'
-                    OR pred.schedule_id <> NEW.schedule_id
-                    OR pred.region_revision <> NEW.region_revision
-                    OR pred.snapshot_id IS NOT NULL
-                    OR pred.forecast_kind NOT IN
-                        ('current', 'saved_complete', 'saved_partial', 'unavailable')
-                    OR (pred.method_issue_id IS NULL AND (
-                        pred.gate <> '' OR pred.forecast_kind <> 'unavailable'
-                        OR (pred.scheduled_for AT TIME ZONE pred.timezone)::date + 1
-                            IS DISTINCT FROM NEW.target_date
-                    ))
-                    OR (pred.method_issue_id IS NOT NULL AND
-                        COALESCE(pred.target_date, pred.issue_day) IS DISTINCT FROM NEW.target_date)
-                    OR (pred.gate <> '' AND (
-                        NEW.gate <> 'plan' OR pred.gate <> 'sale'
-                        OR pred.method_issue_id IS NULL
-                        OR pred.forecast_kind NOT IN ('current', 'saved_complete')
-                    ))
-                THEN
-                    RAISE EXCEPTION 'Invalid predecessor for an updated forecast email'
-                        USING ERRCODE = '23514';
-                END IF;
-            END IF;
-            RETURN NEW;
-        END;
-        """,
+        _update_mail_guard(
+            prior_not_mailed="""(pred.status NOT IN ('sent', 'uncertain')
+                        OR pred.transmit_started_at IS NULL)""",
+            prior_not_earlier="""pred.id > NEW.id
+                        OR (NEW.gate = 'sale' AND pred.gate = 'plan')""",
+        ),
         ("notifications", "0026_updated_forecast_mail"),
+        revisions=(
+            BodyRevision(
+                _update_mail_guard(
+                    prior_not_mailed="pred.status <> 'sent'",
+                    prior_not_earlier="NEW.gate <> 'plan' OR pred.gate <> 'sale'",
+                ),
+                ("notifications", "0030_update_after_an_ended_update"),
+            ),
+        ),
     ),
     CompositeForeignKey(
         "plantregimerow_regime_plant_fk",

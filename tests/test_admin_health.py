@@ -58,6 +58,7 @@ COUNTERS = [
     ("interrupted_production_imports", "action", "production_imports"),
     ("failed_production_imports", "review", "production_imports"),
     ("overdue_forecast_updates", "action", "plants"),
+    ("failed_forecast_updates", "action", "plants"),
     ("delayed_shadow_updates", "delay", "plants"),
 ]
 

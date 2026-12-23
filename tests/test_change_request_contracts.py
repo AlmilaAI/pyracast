@@ -694,6 +694,7 @@ TRIAGE_FIELDS = (
     "period_start",
     "period_end",
     "incident_action",
+    "incident_kind",
     "incident_title",
 )
 
@@ -784,6 +785,7 @@ def test_inbox_summaries_name_the_period_item_count_and_outage(
         assert _moment(summary["period_start"]) == start
         assert _moment(summary["period_end"]) == end
         assert summary["incident_action"] == action
+        assert summary["incident_kind"] == (None if action is None else "inverter")
         assert summary["incident_title"] == title
         detail = client.get(f"/api/tenants/{case.system.tenant.pk}/change-requests/{request_id}/")
         assert {field: detail.json()[field] for field in TRIAGE_FIELDS} == {
@@ -815,7 +817,12 @@ def test_resolve_and_cancel_summaries_describe_the_revision_they_name(
         *case.scope(case.system.member),
         incident_id=ongoing.pk,
         expected_revision=ongoing.revision,
-        **{**incident_values(), "title": "Grid outage", "starts_at": NOW - timedelta(minutes=20)},
+        **{
+            **incident_values(),
+            "kind": "grid",
+            "title": "Grid outage",
+            "starts_at": NOW - timedelta(minutes=20),
+        },
     )
     client, rows = _inbox(case)
     for request, end, action in (
@@ -824,7 +831,10 @@ def test_resolve_and_cancel_summaries_describe_the_revision_they_name(
     ):
         summary = rows[request.pk]
         assert summary["incident_action"] == action
-        assert summary["incident_title"] == "Inverter maintenance"
+        assert (summary["incident_kind"], summary["incident_title"]) == (
+            "inverter",
+            "Inverter maintenance",
+        )
         assert _moment(summary["period_start"]) == ongoing.starts_at
         assert _moment(summary["period_end"]) == end
         detail = client.get(case.detail_path(request)).json()
