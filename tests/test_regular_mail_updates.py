@@ -2649,7 +2649,7 @@ def test_combined_wait_recheck_and_database_error_isolation(
     monkeypatch.setattr(jobs, "revalidate_before_transmit", revalidate_db_error)
     caplog.clear()
     with pytest.raises(OperationalError):
-        jobs._revalidate_message(delivery, SLOT, EmailMultiAlternatives(), {})
+        jobs._revalidate_message(delivery, SLOT, EmailMultiAlternatives(), ProductionDays({}))
     assert "notification_revalidation_failed" not in caplog.text
 
 

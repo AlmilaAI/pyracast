@@ -16,6 +16,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
+import { OldProductionRecordNotice } from "./old-production-record";
 import {
     dayFigure,
     displayedForecastVersion,
@@ -183,13 +184,17 @@ export function ForecastSummary({
             {forecast.freshness === "stale" && (
                 <Notice warning>{freshness("stale")}</Notice>
             )}
-            <LatestUsableProductionNotice
-                forecastDate={forecast.date}
-                latestUsableDay={
-                    forecast.forecast_basis?.latest_usable_production_day
-                }
-                productionFromFiles={productionFromFiles}
-            />
+            {forecast.old_production_day ? (
+                <OldProductionRecordNotice day={forecast.old_production_day} />
+            ) : (
+                <LatestUsableProductionNotice
+                    forecastDate={forecast.date}
+                    latestUsableDay={
+                        forecast.forecast_basis?.latest_usable_production_day
+                    }
+                    productionFromFiles={productionFromFiles}
+                />
+            )}
             <ProvisionalForecastNotice
                 recordDays={forecast.provisional_record_days}
                 comingDay={forecast.date === plantDay(plant.timezone, 1)}

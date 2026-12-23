@@ -75,6 +75,8 @@ export const routes = {
         const search = query.toString();
         return `${workspace(tenant)}plants/${site}/${section}/${search ? `?${search}` : ""}`;
     },
+    productionImport: (tenant: number, site: number): string =>
+        `${routes.plant(tenant, site, "production")}#production-import`,
 };
 
 export type Screen =

@@ -176,8 +176,10 @@ function forecastWithLatestProduction(
         date = FORECAST_DATE,
         forecastUpdate,
         provisionalRecordDays = null,
+        oldProductionDay = null,
     }: {
         date?: string;
+        oldProductionDay?: string | null;
         provisionalRecordDays?: number | null;
         forecastUpdate?: {
             state: "none" | "updated" | "updating" | "failed";
@@ -198,6 +200,7 @@ function forecastWithLatestProduction(
         forecast_reasons: [],
         forecast_basis: basisPayload(latestUsableDay, { measurementBasis }),
         provisional_record_days: provisionalRecordDays,
+        old_production_day: oldProductionDay,
         ...(forecastUpdate ? { forecast_update: forecastUpdate } : {}),
         result: {
             complete: true,
@@ -491,6 +494,63 @@ test("stale production shows exact localized date and warning notice with role a
     );
     await expect(meteredWarning.getByRole("link")).toHaveCount(0);
 });
+
+const oldRecordText = {
+    en: {
+        record: "The last production record is from 1 December.",
+        advice: "Upload a new file to keep the forecast close.",
+        link: "Upload production file",
+    },
+    tr: {
+        record: "Son üretim kaydı 1 Aralık.",
+        advice: "Yeni dosyayı yüklerseniz tahmin yeniden güçlenir.",
+        link: "Üretim dosyası yükle",
+    },
+} as const;
+
+for (const language of ["en", "tr"] as const) {
+    test(`an old production record asks for a new file in one line in ${language}`, async ({
+        page,
+    }) => {
+        const { record, advice, link } = oldRecordText[language];
+        await page.setViewportSize({ width: 390, height: 844 });
+        for (const role of ["admin", "viewer"] as const) {
+            await setupApp(page, { role, language });
+            await page.route(
+                `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+                (route) =>
+                    route.fulfill({
+                        json: forecastWithLatestProduction(
+                            "2026-12-01",
+                            "ac_generation",
+                            { oldProductionDay: "2026-12-01" },
+                        ),
+                    }),
+            );
+            await openForecast(page);
+            const notice = page.locator("[data-old-production-record]");
+            await expect(notice).toHaveText(
+                role === "admin" ? `${record} ${advice} ${link}` : record,
+            );
+            await expect(
+                page.locator("[data-latest-usable-production]"),
+            ).toHaveCount(0);
+            if (role === "admin")
+                await expect(notice.getByRole("link")).toHaveAttribute(
+                    "href",
+                    `/app/w/1/plants/${region.id}/production/#production-import`,
+                );
+            else await expect(notice.getByRole("link")).toHaveCount(0);
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth -
+                        document.documentElement.clientWidth,
+                ),
+            ).toBeLessThanOrEqual(0);
+        }
+    });
+}
 
 test("support visits gate the import link on write capability in both forecast and retrospective summaries", async ({
     page,

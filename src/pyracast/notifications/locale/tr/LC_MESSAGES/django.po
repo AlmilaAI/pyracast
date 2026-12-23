@@ -321,6 +321,12 @@ msgstr ""
 "%(day)s tahmini güncellendi. %(previous_time)s e-postası size ulaştıysa onun"
 " yerine bunu kullanın."
 
+msgid ""
+"The last production record is from %(day)s. Upload a new file to keep the "
+"forecast close."
+msgstr ""
+"Son üretim kaydı %(day)s. Yeni dosyayı yüklerseniz tahmin yeniden güçlenir."
+
 #, python-format
 msgid ""
 "The plant has produced nothing since %(day)s %(time)s. Is it producing "

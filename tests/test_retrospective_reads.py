@@ -31,6 +31,7 @@ ENVELOPE = {
     "forecast_basis",
     "assumed_state",
     "provisional_record_days",
+    "old_production_day",
     "forecast_update",
     "forecast_reasons",
     "plant_id",

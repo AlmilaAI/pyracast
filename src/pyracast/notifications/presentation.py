@@ -59,6 +59,7 @@ class ForecastReport(MailIdentity):
     display_units: DisplayUnits
     stale: bool
     latest_usable_production_day: date | None = None
+    old_production_day: date | None = None
     update_lead: str = ""
     previous_total: float | None = None
     later_mail_by: datetime | None = None
@@ -429,6 +430,7 @@ def present_report(
         latest_usable_production_day=date.fromisoformat(latest)
         if isinstance(latest := context.get("latest_usable_production_day"), str)
         else None,
+        old_production_day=decode_optional_day(context.get("old_production_day")),
         update_lead=cast(str, context.get("update_lead", "")),
         previous_total=cast(float | None, context.get("previous_total_mwh")),
         later_mail_by=datetime.fromisoformat(later)
