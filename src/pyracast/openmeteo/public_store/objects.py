@@ -2,6 +2,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from threading import Lock
 from time import monotonic
 
 import httpx
@@ -10,11 +11,11 @@ import numpy.typing as npt
 from omfiles import OmFileReader
 
 from pyracast.background.deadlines import HTTP_BODY_SECONDS
-from pyracast.outbound import UnboundedResponseError, read_bounded
+from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
 
 from ..client import OpenMeteoError
 
-HOST = "openmeteo.s3.amazonaws.com"
+ADDRESS = "https://openmeteo.s3.amazonaws.com"
 # One run at one point takes 31 to 57 requests and at most 0.4 MB.
 MAX_REQUESTS = 120
 MAX_BYTES = 4 * 1024 * 1024
@@ -34,6 +35,16 @@ def _unreachable(status: int | None = None) -> OpenMeteoError:
     return OpenMeteoError("provider_request_failed", retryable=True, status_code=status)
 
 
+def store_client(address: str = ADDRESS) -> httpx.Client:
+    return httpx.Client(
+        base_url=address,
+        timeout=TIMEOUT,
+        follow_redirects=False,
+        trust_env=False,
+        headers={"Accept-Encoding": "identity"},
+    )
+
+
 class ObjectMissingError(Exception):
     pass
 
@@ -47,7 +58,10 @@ class _Part:
 
 
 class StoreObjects:
-    """Parts of the store's objects, read within one limit of time, requests and bytes."""
+    """Parts of the store's objects, read within one limit of time, requests and bytes.
+
+    Different objects may be read side by side.
+    """
 
     def __init__(self, client: httpx.Client) -> None:
         self._client = client
@@ -56,6 +70,7 @@ class StoreObjects:
         self._held: dict[str, _Part] = {}
         self._requests = 0
         self._bytes = 0
+        self._counting = Lock()
 
     def document(self, path: str) -> object:
         try:
@@ -82,19 +97,20 @@ class StoreObjects:
         return part.body
 
     def _read(self, path: str, span: str, version: str = "") -> _Part:
-        if (
-            self._requests >= MAX_REQUESTS
-            or self._bytes >= MAX_BYTES
-            or monotonic() - self._started > HTTP_BODY_SECONDS
-        ):
-            raise _unreachable()
-        self._requests += 1
+        with self._counting:
+            if (
+                self._requests >= MAX_REQUESTS
+                or self._bytes >= MAX_BYTES
+                or monotonic() - self._started > HTTP_BODY_SECONDS
+            ):
+                raise _unreachable()
+            self._requests += 1
         headers = {"Range": f"bytes={span}"}
         if version:
             # An object replaced between two reads answers 412 instead of mixing both versions.
             headers["If-Match"] = version
         try:
-            with self._client.stream("GET", f"https://{HOST}/{path}", headers=headers) as response:
+            with self._client.stream("GET", f"/{path}", headers=headers) as response:
                 if response.status_code == 404:
                     raise ObjectMissingError(path)
                 if response.status_code != 206:
@@ -102,7 +118,8 @@ class StoreObjects:
                 body = read_bounded(response, self._started, limit=MAX_PART_BYTES)
         except httpx.HTTPError, UnboundedResponseError:
             raise _unreachable() from None
-        self._bytes += len(body)
+        with self._counting:
+            self._bytes += len(body)
         place = re.fullmatch(
             r"bytes ([0-9]+)-[0-9]+/([0-9]+)", response.headers.get("Content-Range", "")
         )

@@ -1,9 +1,13 @@
 import json
 import re
 from base64 import b64decode
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from typing import Any
 
 import httpx
@@ -64,6 +68,12 @@ class PublicStore:
             headers={"Content-Range": f"bytes {start}-{end - 1}/{held.size}", "ETag": held.etag},
         )
 
+    def damage(self, path: str, at: int, value: int) -> None:
+        held = self.objects[path]
+        body = bytearray(held.read(at, at + 1))
+        body[0] = value
+        self.objects[path] = replace(held, pieces=(*held.pieces, (at, bytes(body))))
+
     @staticmethod
     def _refusal(status: int, code: str) -> httpx.Response:
         return httpx.Response(status, text=f"<Error><Code>{code}</Code></Error>")
@@ -82,3 +92,34 @@ def recorded_store() -> PublicStore:
 
 def recorded_run(answer: dict[str, Any]) -> datetime:
     return datetime.fromisoformat(f"{answer['run']}:00").replace(tzinfo=UTC)
+
+
+@contextmanager
+def served(answer: Callable[[httpx.Request], httpx.Response]) -> Iterator[str]:
+    """The store on a loopback address, for a reader in another process."""
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self) -> None:
+            response = answer(
+                httpx.Request("GET", f"https://{HOST}{self.path}", headers=dict(self.headers))
+            )
+            self.send_response(response.status_code)
+            for name, value in response.headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(response.content)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        server.daemon_threads = True
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
