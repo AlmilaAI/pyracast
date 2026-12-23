@@ -505,7 +505,7 @@ test("a licensed plant is chosen by its registered name with the keyboard and it
         .toMatchObject({ licence_choice: "licensed", eic: ISIKLAR.code });
 });
 
-test("a late answer never replaces the answer to the newer name", async ({
+test("an answer is shown only under the name it was asked for", async ({
     page,
 }) => {
     const form = await startRegistration(page);
@@ -540,6 +540,9 @@ test("a late answer never replaces the answer to the newer name", async ({
     await expect(results.getByRole("button")).toHaveText([
         `${ISIKLAR.name} ${ISIKLAR.code}`,
     ]);
+
+    await search.fill("ova");
+    expect(await results.count()).toBe(0);
 });
 
 test("a search without a plant to choose says what to do and holds nothing up", async ({

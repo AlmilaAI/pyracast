@@ -23,13 +23,13 @@ function PlantNameSearch({
     const t = useTranslations("PlantNameSearch");
     const [typed, setTyped] = useState("");
     const [wanted, setWanted] = useState("");
-    const name = typed.trim();
+    const name = typed.trim().normalize("NFC");
+    const longEnough = name.length >= MINIMUM_LETTERS;
+    const searching = longEnough && wanted === name;
     useEffect(() => {
         const pause = setTimeout(() => setWanted(name), TYPING_PAUSE_MS);
         return () => clearTimeout(pause);
     }, [name]);
-    const searching =
-        name.length >= MINIMUM_LETTERS && wanted.length >= MINIMUM_LETTERS;
     const { data, error, retry } = useApiQuery(
         "/api/tenants/{tenant_id}/registered-plants/",
         { path: { tenant_id: tenant }, query: { name: wanted } },
@@ -38,7 +38,8 @@ function PlantNameSearch({
     const plants = searching && !error ? (data?.plants ?? []) : [];
 
     function message() {
-        if (!searching) return "";
+        if (!longEnough) return "";
+        if (!searching) return t("searching");
         if (error) return `${error} ${t("orTypeTheCode")}`;
         if (!data) return t("searching");
         if (!data.list_held) return `${t("notReady")} ${t("orTypeTheCode")}`;
