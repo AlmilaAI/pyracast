@@ -154,7 +154,7 @@ def test_a_long_record_takes_the_shared_correction_and_keeps_the_usual_forecast_
             assert again.version == SHARED
             assert "usual_forecast" not in again.diagnostics
 
-    for seconds, version in ((30.0, SHARED), (30.1, USUAL)):
+    for seconds, version in ((45.0, SHARED), (45.1, USUAL)):
         late = _again(row, elapsed=_clock(seconds))
         assert {(again.version, again.status) for again in late} == {(version, "issued")}
 

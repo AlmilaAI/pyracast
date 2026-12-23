@@ -136,7 +136,7 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
         slot_day + timedelta(days=offset) for offset in range(3)
     ]
     for row in saved:
-        assert row.status == "issued"
+        assert (row.status, row.version) == ("issued", issue.LONG_RECORD_VERSION)
         assert row.payloads
     assert [inputs.target_days for inputs in captured] == [
         (slot_day + timedelta(days=1), slot_day + timedelta(days=2)),

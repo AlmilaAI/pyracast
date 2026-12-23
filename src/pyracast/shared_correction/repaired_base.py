@@ -18,8 +18,10 @@ from pyracast.forecast_method.analog import (
 )
 from pyracast.forecast_method.blend import MIN_MEMBERS, Blend, blend_members
 from pyracast.forecast_method.contract import BoolArray, ChainMatrices, FloatArray, Member
-from pyracast.forecast_method.levels import METER_LAG_DAYS, _eligible_day_counts, fit_levels
+from pyracast.forecast_method.levels import METER_LAG_DAYS, _eligible_day_counts
 from pyracast.forecast_method.open_blend import World
+
+from .level_fits import LevelFits
 
 RECENT_DAYS = 30
 MIN_SIMILAR_HOURS = 40
@@ -182,12 +184,17 @@ class RepairedBase:
         self._records: dict[tuple[Member, ...], _LevelledRecord] = {}
 
     @cached_property
-    def _levels(self) -> Mapping[Member, FloatArray]:
-        # The level of a day rests only on readings two days older, so one fit serves every day.
+    def _fits(self) -> Mapping[Member, LevelFits]:
         return {
-            member: fit_levels(self._world, matrices.power_mw, self._world.meter_mwh)
+            member: LevelFits.of(self._world, matrices.power_mw)
             for member, matrices in self._chains.items()
         }
+
+    @cached_property
+    def _levels(self) -> Mapping[Member, FloatArray]:
+        # The level of a day rests only on readings two days older, so one fit serves every day.
+        last = len(self._world.days) - 1
+        return {member: fits.levels(0, last) for member, fits in self._fits.items()}
 
     def _in_hand(self, day: int) -> tuple[Member, ...]:
         return tuple(m for m in Member if (m, self._world.days[day]) in self._world.runs)
@@ -248,10 +255,7 @@ class RepairedBase:
         first = int(counted[-RECENT_DAYS])
         world, chains = _span(self._world, self._chains, first, day)
         last = day - first
-        fitted = {
-            member: fit_levels(world, chains[member].power_mw, world.meter_mwh)
-            for member in self._in_hand(day)
-        }
+        fitted = {member: self._fits[member].levels(first, day) for member in self._in_hand(day)}
         levels = {member: level for member, level in fitted.items() if np.isfinite(level[last])}
         if len(levels) < MIN_MEMBERS:
             return None

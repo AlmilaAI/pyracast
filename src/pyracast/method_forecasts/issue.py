@@ -66,8 +66,8 @@ LONG_RECORD_DAYS = 180
 LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
 USUAL_FORECAST = "usual_forecast"
 # Seconds of a call after which only the usual version still ends in time: the one for long
-# records takes about twice as long as all before it, and a call may have no more than 120 left.
-LONG_RECORD_START_LIMIT = 30.0
+# records takes about as long as all before it, and a call may have no more than 120 left.
+LONG_RECORD_START_LIMIT = 45.0
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
 # no lower bound: standstills in a short record push a sound plant to a third.
 MAX_MEAN_LEVEL = 1.05
