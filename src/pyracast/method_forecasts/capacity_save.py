@@ -14,7 +14,7 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.incidents.capacity_in_service import check_capacity_change
+from pyracast.incidents.capacity_in_service import check_capacity_change, first_capacity_change
 from pyracast.incidents.operations import live_partial_outages
 from pyracast.incidents.stop_decisions import capacity_behind_stops_changed
 from pyracast.irradiance import local_day_bounds
@@ -434,10 +434,11 @@ def record_capacity_change(
     origin: CapacityOrigin,
 ) -> None:
     """The caller holds the plant lock that outage writes take too."""
+    outages = live_partial_outages(plant.pk)
     check_capacity_change(
         before,
         after,
-        live_partial_outages(plant.pk),
+        outages,
         plant.region.timezone,
         units=plant_display_units(plant),
     )
@@ -456,7 +457,7 @@ def record_capacity_change(
         },
     )
     supersede_open_runs([plant.pk], SupersedeReason.CAPACITY_CHANGED, now)
-    changed = first_difference(before, after)
+    changed = first_capacity_change(before, after, outages, plant.region.timezone)
     Plant.objects.filter(pk=plant.pk, forecast_updates_dirty_since__isnull=True).update(
         forecast_updates_dirty_since=now
     )

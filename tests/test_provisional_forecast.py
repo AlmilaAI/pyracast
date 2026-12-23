@@ -191,6 +191,7 @@ def _call_reopened_by(
     settings: LazySettings,
     *,
     capacity: tuple[Row, ...] = (),
+    panels_left_mw: float | None = None,
     **outage: Any,
 ) -> Iterator[tuple[ReplayPlant, int]]:
     """Tomorrow issued from 9 record days and the day after by today's method, in one call that a
@@ -210,6 +211,14 @@ def _call_reopened_by(
         )
         saved_at = LIVE_SLOT + timedelta(hours=1)
         today, _ = local_day_bounds(LIVE_SLOT.date(), plant.system.region.timezone)
+        if panels_left_mw is not None:
+            plant.outage(
+                today,
+                None,
+                recorded_at=saved_at,
+                effect="reduced_capacity",
+                panels_mw=panels_left_mw,
+            )
         plant.outage(today, None, recorded_at=saved_at, **outage)
         plant.at(saved_at + timedelta(minutes=1))
         reconcile_forecast_updates(saved_at + timedelta(minutes=1))
@@ -336,7 +345,7 @@ def test_a_late_outage_tells_the_new_base_the_inverter_ac_in_service(
 def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    """The panels in service stay the same; only the inverter AC left tells the records apart."""
+    """A lower panel total holds either way; only the inverter AC left tells the records apart."""
     unequal = replace(
         FACTS[0],
         inverter_station_count=2,
@@ -350,14 +359,22 @@ def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
         return method(inputs, inverter_ac)
 
     with _call_reopened_by(
-        monkeypatch, settings, capacity=(unequal,), effect="stations_out", stations_out=[1]
+        monkeypatch,
+        settings,
+        capacity=(unequal,),
+        panels_left_mw=10,
+        effect="stations_out",
+        stations_out=[1],
     ) as (plant, state):
         monkeypatch.setattr(issue_module, "open_blend_v5", new_base)
         deliver_forecast_update(state, bypass_admission=True)
-        wrong = PlantIncident.objects.get(plant=plant.plant)
+        fewer_panels, wrong = PlantIncident.objects.filter(plant=plant.plant).order_by("pk")
         corrected_at = LIVE_SLOT + timedelta(hours=2)
-        before = pinned_incidents(plant.plant.pk, [wrong.revisions.get().pk])
-        after = (replace(before[0], stations_out=(2,)),)
+        panels, station = pinned_incidents(
+            plant.plant.pk, [row.revisions.get().pk for row in (fewer_panels, wrong)]
+        )
+        before = (panels, station)
+        after = (panels, replace(station, stations_out=(2,)))
         impact = incident_forecast_impact(plant.plant, before, after, corrected_at)
 
         plant.cancel(wrong, corrected_at)
