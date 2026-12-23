@@ -3,14 +3,17 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from django.db.models import QuerySet
 from django.utils import timezone
 from dramatiq import Actor, Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
 from pyracast.epias import EpiasDay, EpiasPlant
-from pyracast.metering.collection_models import CollectionState, Fault
+from pyracast.forecasts.models import CollectionJob
+from pyracast.metering.collection_models import ANSWERED, CollectionState, Fault
 from pyracast.metering.models import (
+    EpiasCollectionJob,
     MeterCollection,
     MeterPeriod,
     MeterRequest,
@@ -47,6 +50,7 @@ class Night:
     clock: datetime = MIDNIGHT
     answered: int = 0
     broker: StubBroker = field(default_factory=StubBroker)
+    answers_held: bool = False
 
     def __post_init__(self) -> None:
         self.actors: dict[str, Actor[[int], None]] = register_actors(self.broker)
@@ -56,7 +60,9 @@ class Night:
         return replace(day_data(plant, day), collected_at=self.clock)
 
     def dispatch(self) -> None:
-        dispatcher.dispatch_epias(self.actors, now=self.clock, extra_live_due=lambda *_: False)
+        dispatcher.dispatch_epias(
+            self.actors, now=self.clock, extra_live_due=lambda *_: self.answers_held
+        )
 
     def cycle(self) -> None:
         self.dispatch()
@@ -78,11 +84,24 @@ class Night:
             scope_key="b" * 64,
             target_date=date(2026, 11, 11),
             available_at=self.clock,
+            status="succeeded",
         )
         OfficialAttempt.objects.create(request=request, started_at=self.clock)
 
     def overdue(self) -> int:
         return delivery_health(self.clock).alarms.get("overdue_market_acquisitions", 0)
+
+    def overdue_answers(self) -> int:
+        return delivery_health(self.clock).alarms.get("overdue_metering", 0)
+
+    def oldest_answer_waits(self) -> timedelta:
+        oldest = self.answers().first()
+        return self.clock - oldest.available_at if oldest else timedelta(0)
+
+    def answers(self) -> QuerySet[EpiasCollectionJob]:
+        return EpiasCollectionJob.objects.filter(
+            requirement__status__in=ANSWERED, status="pending"
+        ).order_by("available_at", "pk")
 
     def waiting(self) -> int:
         return MeterRequirement.objects.filter(status="pending", background=False).count()
@@ -190,3 +209,76 @@ def test_a_paused_feed_takes_no_place_in_the_night_queue(night: Night) -> None:
 
     night.clock += CYCLE
     assert night.overdue() == served
+
+
+@pytest.fixture
+def older_days(night: Night, monkeypatch: pytest.MonkeyPatch) -> Night:
+    """The same night, whose next fourteen reads are all of days before yesterday and the only
+    live work."""
+    monkeypatch.setattr(dispatcher, "enqueue_discovery", lambda _: None)
+    CollectionJob.objects.all().delete()
+    night.serve(1)
+    pending = MeterRequirement.objects.filter(status="pending", background=False)
+    older = pending.filter(period__period_start__lt=date(2026, 11, 10)).order_by("pk")
+    kept = list(older.values_list("pk", flat=True)[:14])
+    pending.exclude(pk__in=kept).update(
+        available_at=NIGHT_ENDS - timedelta(hours=1), dispatched_at=None
+    )
+    night.answered = 0
+    return night
+
+
+def test_answers_of_older_days_are_not_overdue_while_the_night_is_read(older_days: Night) -> None:
+    night = older_days
+    waits: list[timedelta] = []
+
+    def look() -> None:
+        waits.append(night.oldest_answer_waits())
+        assert night.overdue_answers() == 0
+
+    night.serve(17, look)
+    assert night.answered == 14
+    assert max(waits) > timedelta(minutes=5)
+    assert not night.answers().exists()
+
+
+def test_answers_are_overdue_once_the_market_account_stands_still(older_days: Night) -> None:
+    night = older_days
+    night.serve(12)
+    assert night.answered == 12
+    assert night.oldest_answer_waits() > timedelta(minutes=5)
+
+    # The dispatcher or the worker stops.
+    night.clock += timedelta(minutes=4)
+    assert night.overdue_answers() == 0
+    night.clock += timedelta(minutes=1)
+    assert night.overdue_answers() > 0
+
+
+def test_answers_nobody_takes_after_the_last_read_are_overdue(older_days: Night) -> None:
+    night = older_days
+    night.answers_held = True
+    night.serve(14)
+    assert night.answered == 14
+    night.read_plan()
+    assert night.overdue_answers() == 0
+
+    night.clock += timedelta(minutes=5)
+    night.read_plan()
+    assert night.overdue_answers() > 0
+
+    night.answers_held = False
+    night.serve(3)
+    assert night.overdue_answers() == 0
+
+
+def test_an_answer_for_yesterday_does_not_wait_for_the_reads_of_older_days(
+    older_days: Night,
+) -> None:
+    night = older_days
+    night.serve(12)
+    assert night.overdue_answers() == 0
+
+    late = night.answers()[0]
+    EpiasCollectionJob.objects.filter(pk=late.pk).update(target_date=date(2026, 11, 10))
+    assert night.overdue_answers() == 1
