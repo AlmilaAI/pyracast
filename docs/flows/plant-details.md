@@ -8,8 +8,8 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - Mounting and inverter AC live on each dated capacity row. While one assumed fixed or tracking array spans all
   rows, workspace admins can switch mounting and edit total AC; once platform staff declare a layout, Technical
   details omits mounting and refuses overrides while keeping name, meter point, production start and AC editable.
-- For inverter output, rows without an inverter AC take the present one as `derived`, shown under Capacity; one
-  with panels or an export limit below it refuses the save until platform staff declare it.
+- For inverter output, a row without an inverter AC takes its stations' total or its neighbour's as `derived`,
+  shown under Capacity; panels or an export limit below it refuse a new AC until platform staff declare the row.
 - Before approval, edits stay on the submission and apply at approval. New configurations start uncalibrated and
   supersede open calibrations and prior meter jobs ([calibration](calibration.md)).
 - EPİAŞ EIC codes live in Settings ([epias-collection](epias-collection.md)), unseen while an unlicensed plant has
@@ -64,9 +64,8 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - API figures stay in MW/MWh and carry `display_units`. Open editors bind unit and decimals and guard
   ambiguous thousands separators.
 - Interval displays, mails and Excel exports use fixed `hourly_decimals`; totals use fixed `summary_decimals`
-  (rounded once, so they may differ from shown rows). Browser downloads
-  show 15-minute mean power with `summary_decimals`, omit it for whole hours, and show recorded capacities as
-  entered. All surfaces round half away from zero from shifted decimal text.
+  (rounded once; shown rows may differ). Browser downloads
+  show 15-minute mean power with `summary_decimals`, not for whole hours, and recorded capacities as entered. All surfaces round half away from zero from shifted decimal text.
 
 ## Location
 - Service continues during a proposed move; approval moves the site and requires renewed review. Never-approved

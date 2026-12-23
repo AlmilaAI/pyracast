@@ -195,7 +195,7 @@ test("the capacity row is current and Add uses the plant day across midnight", a
     expect(await form.date.getAttribute("max")).toBeNull();
 });
 
-test("an earlier period says that it carries the present inverter capacity", async ({
+test("an earlier period says that its inverter capacity was filled in", async ({
     page,
 }) => {
     await mockCapacity(page, {
@@ -210,7 +210,7 @@ test("an earlier period says that it carries the present inverter capacity", asy
     });
     const form = await openCapacity(page);
     await expect(form.row(/23 October 2025/)).toContainText(
-        "Inverter capacity 90 MW AC (present value)",
+        "Inverter capacity 90 MW AC (filled in automatically)",
     );
     await expect(form.row(/Since 8 March 2026/)).not.toContainText("Inverter");
 });

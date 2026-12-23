@@ -745,7 +745,7 @@
         "planned": "Planned",
         "figures": "Export limit {limit} · Panel power (DC) {panels}",
         "figuresWithStations": "Export limit {limit} · Panel power (DC) {panels} · {stations, plural, one {# inverter station} other {# inverter stations}}",
-        "presentInverterCapacity": "Inverter capacity {power} (present value)",
+        "filledInverterCapacity": "Inverter capacity {power} (filled in automatically)",
         "notKnown": "Not known",
         "stationCount": "Number of inverter stations (optional)",
         "stationCountRange": "Enter a whole number from 1 to 100.",

@@ -307,7 +307,7 @@ function CapacityLine({
             </span>
             {row.field_sources.inverter_capacity_mw === "derived" && (
                 <span>
-                    {t("presentInverterCapacity", {
+                    {t("filledInverterCapacity", {
                         power: format.recordedQuantityScaled(
                             row.inverter_capacity_mw,
                             units.ac_power,
