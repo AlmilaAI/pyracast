@@ -1243,6 +1243,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     forecast_basis = ForecastDayBasisOutput(allow_null=True)
     assumed_state = AssumedStateOutput(allow_null=True, default=None)
     provisional_record_days = serializers.IntegerField(allow_null=True, default=None)
+    production_by_upload = serializers.BooleanField(default=False)
     old_production_day = serializers.DateField(allow_null=True, default=None)
     forecast_update = ForecastUpdateOutput()
     forecast_reasons = ForecastReasonOutput(many=True)

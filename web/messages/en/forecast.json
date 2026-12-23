@@ -30,7 +30,7 @@
         "interval_tooltip": "{time}: {value} {unit}",
         "preparedAt": "Prepared {when}",
         "latestUsableProduction": "Latest usable production: {day}",
-        "latestUsableProductionStale": "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+        "latestUsableProductionStale": "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
         "oldProductionRecord": "The last production record is from {day}.",
         "oldProductionRecordAdvice": "Upload a new file to keep the forecast close.",
         "latestUsableProductionImport": "Upload production file",

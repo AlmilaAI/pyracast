@@ -7,18 +7,20 @@ from unittest.mock import patch
 
 import pytest
 from django.core import mail
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import connection
 from django.test import Client
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.acting import ActingRole
+from pyracast.accounts.authorization import ActedBy, Member
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident
 from pyracast.irradiance import local_day_bounds
+from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue_basis, production_record
-from pyracast.method_forecasts.production_record import old_production_day
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.preparation import ProductionDays, compose
+from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
@@ -29,8 +31,10 @@ from tests.support.domain import NOW
 from tests.support.forecast_replay import HOUR
 from tests.support.method_email import TODAY, TOMORROW
 from tests.support.method_email import local_mail as local_mail
+from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, links
 from tests.support.production_changes import provider
+from tests.support.provisional_measurements import acquisition
 from tests.support.updated_forecast_mail import DUE, Morning
 from tests.support.updated_forecast_mail import morning as morning
 
@@ -100,6 +104,10 @@ def _upload(
     )
 
 
+def old_production_day(plant: Plant, now: datetime) -> date | None:
+    return production_record.production_record(plant, now).old_day
+
+
 def _on(day: date) -> datetime:
     return datetime.combine(day, time(6, 30), UTC)
 
@@ -156,6 +164,43 @@ def test_a_plant_with_an_automatic_meter_is_never_asked(morning: Morning) -> Non
     connection.reconnect_required = False
     connection.save()
     assert old_production_day(_plant(morning), SLOT) == TODAY - 30 * DAY
+
+
+@pytest.mark.parametrize(
+    ("cause", "metered_age", "old_age"),
+    [
+        (DisconnectCause.BIN, 13, None),
+        (DisconnectCause.BIN, 14, 14),
+        (DisconnectCause.CODE_REMOVED, 13, 30),
+    ],
+)
+def test_the_newest_reading_the_forecast_learns_from_dates_the_record_of_an_ended_meter(
+    morning: Morning, cause: DisconnectCause, metered_age: int, old_age: int | None
+) -> None:
+    _upload(morning, TODAY - 30 * DAY)
+    plant = _plant(morning)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    connection = provider(morning.system, plant)
+    acquisition((configuration, connection), day=TODAY - metered_age * DAY)
+    not_over_yet: list[str | None] = [None] * 12 + ["26"] * 12
+    acquisition(
+        (configuration, connection),
+        day=TODAY,
+        values=not_over_yet,
+        collected_at=SLOT,
+        available_at=SLOT,
+    )
+    connection.disable(
+        by=ActedBy(None, ActingRole.PLATFORM),
+        cause=cause,
+        require_reconnect=cause == DisconnectCause.BIN,
+    )
+
+    record = production_record.production_record(_plant(morning), SLOT)
+
+    assert record.source is production_record.RecordSource.UPLOAD
+    assert record.old_day == (TODAY - old_age * DAY if old_age else None)
 
 
 @pytest.mark.parametrize("earlier_run", [0, 1])
@@ -255,6 +300,78 @@ def test_the_mail_of_the_day_before_the_limit_does_not_ask(morning: Morning) -> 
     assert _forecast(morning, TOMORROW)["old_production_day"] is None
 
 
+WARNING = {
+    "en": "The forecast is corrected with production up to that day.",
+    "tr": "Tahmin o tarihe kadarki üretimle düzeltiliyor.",
+}
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("age", [5, 13, 14])
+@pytest.mark.parametrize("metered", [False, True])
+def test_only_a_plant_with_a_meter_is_warned_before_its_record_is_old(
+    morning: Morning, language: str, age: int, metered: bool
+) -> None:
+    newest = TODAY - age * DAY
+    morning.configure(NOW, language=language)
+    morning.patch.setattr(issue_basis, "latest_usable_production_day", lambda *_, **__: newest)
+    _upload(morning, newest)
+    if metered:
+        provider(morning.system, _plant(morning))
+    morning.publish(SLOT - HOUR)
+
+    morning.sent()
+
+    message = mail.outbox[-1]
+    assert isinstance(message, EmailMultiAlternatives)
+    asked = not metered and age == 14
+    for text in (str(message.body), unescape(str(message.alternatives[0][0]))):
+        assert (WARNING[language] in text) is metered
+        assert (UPLOAD[language] in text) is asked
+    forecast = _forecast(morning, TOMORROW)
+    assert forecast["forecast_basis"]["latest_usable_production_day"] == newest.isoformat()
+    assert forecast["production_by_upload"] is not metered
+    assert forecast["old_production_day"] == (newest.isoformat() if asked else None)
+    assert _forecast(morning, TODAY - DAY)["production_by_upload"] is False
+
+
+def test_a_record_that_a_meter_left_behind_keeps_the_warning(morning: Morning) -> None:
+    latest = TODAY - 5 * DAY
+    morning.patch.setattr(issue_basis, "latest_usable_production_day", lambda *_, **__: latest)
+    morning.publish(SLOT - HOUR)
+    morning.sent()
+    assert WARNING["en"] in str(mail.outbox[-1].body)
+    assert _forecast(morning, TOMORROW)["production_by_upload"] is False
+
+
+def test_a_meter_connected_before_a_retry_brings_the_warning_into_the_mail(
+    morning: Morning,
+) -> None:
+    newest = TODAY - 5 * DAY
+    morning.patch.setattr(issue_basis, "latest_usable_production_day", lambda *_, **__: newest)
+    _upload(morning, newest)
+    issue = morning.publish(SLOT - HOUR)
+    row = morning.regular()
+
+    def refuse(message: EmailMessage) -> None:
+        raise NotSentError
+
+    with replying(refuse):
+        assert not process_notification(row.pk, SLOT)
+    row.refresh_from_db()
+    assert row.prepared_message is not None
+    assert WARNING["en"] not in row.prepared_message["body"]
+
+    provider(morning.system, _plant(morning))
+    morning.outage(row.available_at)
+    Plant.objects.filter(pk=morning.facts.plant_id).update(forecast_updates_dirty_since=None)
+    assert process_notification(row.pk, row.available_at)
+
+    row.refresh_from_db()
+    assert row.method_issue_id == issue.pk
+    assert WARNING["en"] in str(mail.outbox[-1].body)
+
+
 @pytest.mark.parametrize(("table", "answer"), [*UNREADABLE, SESSION_LOST])
 @pytest.mark.parametrize("update", [False, True])
 def test_an_unreadable_record_costs_the_mail_only_the_line(
@@ -289,6 +406,14 @@ def test_an_unreadable_record_costs_the_mail_only_the_line(
 
 
 @pytest.mark.parametrize(("table", "answer"), UNREADABLE)
+def test_a_failed_read_is_not_taken_for_a_meter(morning: Morning, table: str, answer: str) -> None:
+    _upload(morning, TODAY - 5 * DAY)
+    with _answering(table, answer):
+        record = production_record.production_record(_plant(morning), SLOT)
+    assert record is production_record.UNREAD
+
+
+@pytest.mark.parametrize(("table", "answer"), UNREADABLE)
 def test_an_unreadable_record_costs_the_page_only_the_line(
     morning: Morning, caplog: pytest.LogCaptureFixture, table: str, answer: str
 ) -> None:
@@ -296,11 +421,17 @@ def test_an_unreadable_record_costs_the_page_only_the_line(
     _upload(morning, TODAY - 14 * DAY)
     morning.at(SLOT)
     expected = _forecast(morning, TOMORROW)
-    assert expected.pop("old_production_day")
+    old_day = expected.pop("old_production_day")
+    by_upload = expected.pop("production_by_upload")
+    assert old_day
+    assert by_upload
 
     with _answering(table, answer):
         forecast = _forecast(morning, TOMORROW)
 
-    assert forecast.pop("old_production_day") is None
+    old_day = forecast.pop("old_production_day")
+    by_upload = forecast.pop("production_by_upload")
+    assert old_day is None
+    assert by_upload is False
     assert forecast == expected
     assert caplog.text.count("old_production_read_failed") == 1

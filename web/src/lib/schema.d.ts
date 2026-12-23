@@ -3249,6 +3249,8 @@ export interface components {
                 components["schemas"]["ForecastDayBasisOutput"] | null;
             assumed_state?: components["schemas"]["AssumedStateOutput"] | null;
             provisional_record_days?: number | null;
+            /** @default false */
+            production_by_upload?: boolean;
             /** Format: date */
             old_production_day?: string | null;
             forecast_update: components["schemas"]["ForecastUpdateOutput"];

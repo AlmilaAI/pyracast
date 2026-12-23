@@ -177,9 +177,11 @@ function forecastWithLatestProduction(
         forecastUpdate,
         provisionalRecordDays = null,
         oldProductionDay = null,
+        productionByUpload = oldProductionDay !== null,
     }: {
         date?: string;
         oldProductionDay?: string | null;
+        productionByUpload?: boolean;
         provisionalRecordDays?: number | null;
         forecastUpdate?: {
             state: "none" | "updated" | "updating" | "failed";
@@ -200,6 +202,7 @@ function forecastWithLatestProduction(
         forecast_reasons: [],
         forecast_basis: basisPayload(latestUsableDay, { measurementBasis }),
         provisional_record_days: provisionalRecordDays,
+        production_by_upload: productionByUpload,
         old_production_day: oldProductionDay,
         ...(forecastUpdate ? { forecast_update: forecastUpdate } : {}),
         result: {
@@ -422,7 +425,7 @@ test("stale production shows exact localized date and warning notice with role a
         "Son kullanılabilir üretim: 1 Aralık 2026",
     );
     await expect(trWarning).toContainText(
-        "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
+        "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
     );
     const trLink = trWarning.getByRole("link", {
         name: "Üretim dosyası yükle",
@@ -463,7 +466,7 @@ test("stale production shows exact localized date and warning notice with role a
         "Latest usable production: 16 Dec 2026",
     );
     await expect(viewerWarning).toContainText(
-        "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+        "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
     );
     await expect(viewerWarning.getByRole("link")).toHaveCount(0);
 
@@ -552,6 +555,29 @@ for (const language of ["en", "tr"] as const) {
     });
 }
 
+test("a plant that uploads files sees no production warning before its record is old", async ({
+    page,
+}) => {
+    await setupApp(page, { role: "admin", language: "en" });
+    await page.route(
+        `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+        (route) =>
+            route.fulfill({
+                json: forecastWithLatestProduction(
+                    "2026-12-08",
+                    "ac_generation",
+                    { productionByUpload: true },
+                ),
+            }),
+    );
+    await openForecast(page);
+    await expect(page.getByText(/^Prepared /)).toBeVisible();
+    await expect(page.locator("[data-latest-usable-production]")).toHaveCount(
+        0,
+    );
+    await expect(page.locator("[data-old-production-record]")).toHaveCount(0);
+});
+
 test("support visits gate the import link on write capability in both forecast and retrospective summaries", async ({
     page,
 }) => {
@@ -591,7 +617,7 @@ test("support visits gate the import link on write capability in both forecast a
             "Latest usable production: 1 Dec 2026",
         );
         await expect(forecastWarning).toContainText(
-            "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+            "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
         );
         await expect(forecastWarning.getByRole("link")).toHaveCount(
             expectLink ? 1 : 0,
@@ -607,7 +633,7 @@ test("support visits gate the import link on write capability in both forecast a
             "Latest usable production: 3 Dec 2026",
         );
         await expect(retroWarning).toContainText(
-            "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+            "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
         );
         await expect(retroWarning.getByRole("link")).toHaveCount(
             expectLink ? 1 : 0,
@@ -770,19 +796,19 @@ test("saved offline forecast omits recent line and renders stale warning with ex
     const enFresh = await savedForecastHtml("en", "2026-12-19");
     expect(enFresh).not.toContain("Latest usable production:");
     expect(enFresh).not.toContain(
-        "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+        "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
     );
 
     const enStale = await savedForecastHtml("en", "2026-12-01");
     expect(enStale).toContain("Latest usable production: December 1, 2026");
     expect(enStale).toContain(
-        "Until new production data arrives, the forecast cannot be corrected by the plant's own data.",
+        "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
     );
 
     const trStale = await savedForecastHtml("tr", "2026-12-01");
     expect(trStale).toContain("Son kullanılabilir üretim: 1 Aralık 2026");
     expect(trStale).toContain(
-        "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
+        "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
     );
 
     const missing = await savedForecastHtml("en", null);

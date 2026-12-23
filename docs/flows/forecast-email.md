@@ -47,18 +47,17 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Only a genuine miss raises an alarm.
 
 ## Contents
-- Use Forecast's live issued figures and known overlays. Keep names,
+- Use Forecast's issued figures and overlays. Keep names,
   [display units](plant-details.md#display-units) and rounding the same in every format. Show tomorrow
-  first, stopped hours as zero and incomplete hours as "—", naming a stop that has not begun as planned. The body leaves out the night; the workbook lists
-  every hour of tomorrow, zero at night and empty where the forecast is missing. Name an unknown effect
-  beside a full stop. Body tables stay hourly.
+  first, stopped hours as zero, incomplete hours as "—" and a stop not yet begun as planned. The body leaves out the night; the workbook lists
+  every hour of tomorrow, zero at night and empty where the forecast is missing. Name unknown effects
+  beside a full stop. Body tables stay hourly when workbooks carry quarters.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
-  production is behind, both emails repeat Forecast's one warning. A plant whose production comes by
-  file is asked for a newer one, with a link, from the age in
-  `src/pyracast/method_forecasts/production_record.py`. A failed or slow read omits only its own line.
-  Open partial losses and full outages prompt a recorded-state question with an Outages link and
-  expected return day when reached, without titles, notes or station numbers.
+  production is behind, both emails repeat Forecast's one warning. A plant fed by files gets it only
+  from the age in `src/pyracast/method_forecasts/production_record.py`, with a link; when that cannot
+  be read in time, it gets the warning of a metered plant.
+- Open partial losses and full outages prompt a recorded-state question with an Outages link and
+  expected return day when reached, without titles, notes or station numbers; omit damaged prompts.
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
   answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`; an
-  overdue retry, or one that crosses the last update time, composes again. Address
-  mismatches stop transmission.
+  overdue retry, or one past the last update time, composes again. Address mismatches stop transmission.

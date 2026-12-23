@@ -273,8 +273,9 @@ def test_a_late_refusal_never_sends_what_a_later_update_replaces(
     sale = m.change()
     claim = jobs._claim(sale.pk, Clock(DUE))
     assert claim is not None
-    message = jobs._prepare(claim, Clock(DUE))
-    assert message is not None
+    prepared = jobs._prepare(claim, Clock(DUE))
+    assert prepared is not None
+    message, _ = prepared
     assessment = assess_delivery(sale, DUE)
     assert jobs._mark_transmit(sale.pk, claim.token, DUE, message, ProductionDays({}), assessment)
     late = DUE + jobs.LEASE_DURATION + SECOND
@@ -308,8 +309,9 @@ def test_a_stop_is_mailed_after_an_update_whose_morning_mail_was_refused_late(
     row = m.regular()
     claim = jobs._claim(row.pk, Clock(SLOT))
     assert claim is not None
-    message = jobs._prepare(claim, Clock(SLOT))
-    assert message is not None
+    prepared = jobs._prepare(claim, Clock(SLOT))
+    assert prepared is not None
+    message, _ = prepared
     assert jobs._mark_transmit(row.pk, claim.token, SLOT, message, ProductionDays({}), None)
     late = SLOT + jobs.LEASE_DURATION + SECOND
     assert not process_notification(row.pk, late)

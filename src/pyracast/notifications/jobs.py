@@ -2,7 +2,7 @@ import enum
 import logging
 import uuid
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import datetime
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, transaction
@@ -52,9 +52,9 @@ from pyracast.notifications.preparation import (
     FigureChangedError,
     ProductionDays,
     defer_for_morning_forecast,
+    delivery_record,
     discard_freeze,
     freeze_outdated,
-    old_record_day,
     precompute_production,
     prepare_delivery,
     revalidate_before_transmit,
@@ -333,7 +333,6 @@ class ReminderClaim:
     now: datetime
     addresses: list[str]
     readiness: Readiness
-    old_record: date | None = None
 
 
 def _only_on_page(delivery: NotificationDelivery, now: datetime) -> bool:
@@ -483,11 +482,12 @@ def _claim_assessed(
         return ReminderClaim(delivery, token, now, resolved.addresses, readiness)
 
 
-def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | None:
+def _prepare(
+    claim: ReminderClaim, clock: Clock
+) -> tuple[EmailMultiAlternatives, ProductionDays] | None:
+    production = ProductionDays({}, delivery_record(claim.delivery, clock.now()))
     for attempt in range(2):
-        production = replace(
-            precompute_production(claim.delivery, clock.now()), old_record=claim.old_record
-        )
+        production = precompute_production(claim.delivery, clock.now(), production)
         with transaction.atomic():
             delivery = _locked_delivery(claim.delivery.pk)
             if delivery is None or not owns(
@@ -505,7 +505,7 @@ def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | Non
                 _defer_unprepared(delivery, clock.now())
                 return None
             message.bcc = claim.addresses
-            return message
+            return message, production
     return None
 
 
@@ -538,10 +538,10 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     )
     if claim is None:
         return False
-    claim = replace(claim, old_record=old_record_day(claim.delivery, clock.now()))
-    message = _prepare(claim, clock)
-    if message is None:
+    prepared = _prepare(claim, clock)
+    if prepared is None:
         return False
+    message, prepared_production = prepared
     delivery, token, now = claim.delivery, claim.token, claim.now
     available_at = now
     error_code: str
@@ -563,9 +563,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
                 .get(pk=delivery_id)
             )
             assessment = assess_delivery(frozen, clock.now()) if frozen.is_update else None
-            production = replace(
-                precompute_production(frozen, clock.now()), old_record=claim.old_record
-            )
+            production = precompute_production(frozen, clock.now(), prepared_production)
             with transaction.atomic():
                 at_work.take()
                 transmitting = _mark_transmit(

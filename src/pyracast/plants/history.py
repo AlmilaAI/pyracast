@@ -133,7 +133,7 @@ def plant_outlook(
     prepare: Callable[[QuerySet[Plant], datetime], QuerySet[Plant]] | None = None,
     forecast_basis: Callable[[Chosen], Mapping[str, object] | None] | None = None,
     assumed_state: Callable[[Chosen], Mapping[str, object] | None] | None = None,
-    old_production_day: Callable[[Plant, datetime], date | None] | None = None,
+    production_record: Callable[[Plant, datetime], Mapping[str, object]] | None = None,
     readiness: Callable[[Plant, datetime, date], Sequence[object]] | None = None,
     pending_calls: PendingCallsReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
@@ -263,8 +263,8 @@ def plant_outlook(
                     and outlook["retrospective"] is None
                     else ()
                 )
-    if old_production_day and target_date >= today and chosen.issue is not None:
-        outlook["old_production_day"] = old_production_day(plant, now)
+    if production_record and target_date >= today and chosen.issue is not None:
+        outlook.update(production_record(plant, now))
     return outlook
 
 
