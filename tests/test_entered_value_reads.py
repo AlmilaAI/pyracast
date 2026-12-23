@@ -701,7 +701,7 @@ def test_recorded_v2_calibration_run_keeps_v2_reads_and_input_sha256(
     assert fresh_run.measurement_selection_policy == V3_POLICY
 
 
-def test_code_run_isolation_across_switch_and_return_and_stale_run0_conflict(
+def test_entries_stay_across_a_code_switch_and_return_and_a_stale_run0_id_conflicts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     plant: Plant
@@ -785,20 +785,20 @@ def test_code_run_isolation_across_switch_and_return_and_stale_run0_conflict(
     assert c_run3 is not None
     assert c_run3.code_run == 3
 
+    kept = [(slot08 + HALF, 0.8), (slot09, 3.0)]
     rows, _ = select_measurements(c_run3, start, end, NOW)
-    assert rows == []
+    assert [(row.starts_at, row.energy_mwh) for row in rows] == kept
     meter_rows, dropped = select_plant_meter(plant, start, end, NOW)
-    assert dropped == 0
-    assert not meter_rows
+    assert dropped == 1
+    assert [(row.starts_at, row.energy_mwh) for row in meter_rows] == kept[1:]
     earlier, _ = select_measurements(c_run1, start, end, NOW, policy=V2_POLICY)
-    assert [(row.starts_at, row.energy_mwh) for row in earlier] == [
-        (slot08 + HALF, 0.8),
-        (slot09, 3.0),
-    ]
+    assert [(row.starts_at, row.energy_mwh) for row in earlier] == kept
     history = production_history(plant, start_date=DAY, end_date=DAY, native_intervals=True)
     row10 = _interval_by_start(history, slot10)
     assert row10["effective"] is None
-    assert row10["other_basis_observations"] == []
+    others = row10["other_basis_observations"]
+    assert isinstance(others, list)
+    assert [row["energy_mwh"] for row in others] == [5.0]
 
 
 def test_ac_generation_configuration_ignores_epias_snapshot_stored_under_it(
@@ -1339,7 +1339,7 @@ def test_basis_switch_does_not_withhold_point_weather(
 
 
 @pytest.mark.parametrize("basis", [MeasurementBasis.NET_EXPORT, MeasurementBasis.AC_GENERATION])
-def test_renumbering_keeps_fallback_but_a_code_switch_excludes_straddlers_and_reverts(
+def test_renumbering_and_a_code_switch_keep_the_entries_below(
     monkeypatch: pytest.MonkeyPatch, basis: MeasurementBasis
 ) -> None:
     from pyracast.plants.observations import select_manual_observations
@@ -1403,12 +1403,16 @@ def test_renumbering_keeps_fallback_but_a_code_switch_excludes_straddlers_and_re
         source="meter",
         recorded_by=system.member,
     )
-    assert select_measurements(current, start, later, later) == ([], [])
-    assert select_plant_meter(plant, start, later, later) == ([], 0)
-    assert not select_manual_observations(
-        plant.pk, basis, current.code_run, later, unbound_floor=floor
-    )
-    saved = write(system, plant, [edit(start, 2)])
+    kept = [(start, 2), (start + HOUR, 1), (floor - HALF, 1)]
+    selected, _ = select_measurements(current, start, later, later)
+    assert [(row.starts_at, row.energy_mwh) for row in selected] == kept
+    hours, dropped = select_plant_meter(plant, start, later, later)
+    assert ([(row.starts_at, row.energy_mwh) for row in hours], dropped) == (kept[:2], 1)
+    assert [
+        (row.starts_at, float(row.energy_mwh))
+        for row in select_manual_observations(plant.pk, basis, later)
+    ] == kept
+    saved = write(system, plant, [edit(start, 3)])
     preview = preview_production_changes(
         Member(system.member),
         system.tenant.pk,
@@ -1418,7 +1422,8 @@ def test_renumbering_keeps_fallback_but_a_code_switch_excludes_straddlers_and_re
         unit="MWh",
         changes=[edit(start, revision_id=saved["ids"][0], action="revert")],
     )
-    assert preview["changes"][0]["revert_effective"]["intervals"] == []
+    below = preview["changes"][0]["revert_effective"]["intervals"]
+    assert [(row["energy_mwh"], row["source_kind"]) for row in below] == [(2, "earlier_entered")]
     history = production_history(plant, start_date=day, end_date=day, native_intervals=True)
     assert (
         _interval_by_start(history, start)["revert_effective"]

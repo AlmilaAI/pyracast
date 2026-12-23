@@ -236,7 +236,7 @@
             "gaps": "{gaps, number} eksik",
             "sensors": "{readings, plural, other {# sensör ölçümü kaydedildi}}"
         },
-        "duplicate": "Bu dosya {date} tarihinde zaten yüklenmişti. Hiçbir şey değişmedi.",
+        "duplicate": "Bu dosyadaki değerlerin hepsi zaten kayıtlı. Hiçbir şey değişmedi.",
         "stopped": "Santral ayarları değiştiği için yükleme durdu. Dosyayı yeniden yükleyin.",
         "refused": "Bu dosya yüklenemedi.",
         "cancelled": "Yükleme iptal edildi.",
@@ -252,8 +252,7 @@
         "sensors": {
             "light": "Işık ölçümü de bulundu: {first} – {last}{percent, select, 100 {} other {, dolu değerler: %{percent}}}.",
             "panel_temperature": "Panel sıcaklığı ölçümü de bulundu: {first} – {last}{percent, select, 100 {} other {, dolu değerler: %{percent}}}.",
-            "both": "Işık ve panel sıcaklığı ölçümü de bulundu: {first} – {last}{percent, select, 100 {} other {, dolu değerler: %{percent}}}.",
-            "saved": "Bu dosyadaki üretim zaten kayıtlı, değişmeyecek."
+            "both": "Işık ve panel sıcaklığı ölçümü de bulundu: {first} – {last}{percent, select, 100 {} other {, dolu değerler: %{percent}}}."
         },
         "edge": "Her satırdaki saat neyi gösteriyor?",
         "start": "Aralığın başını",
@@ -268,7 +267,6 @@
         "wrong_meter_basis": "Bu dosya {fileBasis} için, ancak santral {plantBasis} olarak ayarlı.",
         "unsupported_interval": "Her satır 15, 30 veya 60 dakikayı kapsamalıdır.",
         "mixed_days": "Bu günlerin satırları tek bir 15, 30 veya 60 dakikalık aralıkta değil: {days}. Günün tamamını tek aralıkla, örneğin saatlik, düzenleyip dosyayı yeniden yükleyin.",
-        "no_sensor_readings": "Bu dosyadaki üretim daha önce yüklenmişti; dosyada ışık veya panel sıcaklığı ölçümü yok.",
         "no_valid_rows": "Bu dosyadan geçerli hiçbir değer yüklenemedi. Ayrıntılar için reddedilen satırları indirin.",
         "counts": {
             "writable": "Yüklenecek değerler",

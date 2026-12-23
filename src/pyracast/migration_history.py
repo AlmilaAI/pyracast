@@ -201,4 +201,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("incidents", "0017_withdraw_partial_loss_cards"),
     ("incidents", "0018_drop_seasonal_reference_reason"),
     ("notifications", "0030_update_after_an_ended_update"),
+    ("plants", "0044_read_a_file_again"),
 )

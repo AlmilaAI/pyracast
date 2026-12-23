@@ -1488,7 +1488,6 @@ erDiagram
 - `productionimportjob_open_uniq`: `UNIQUE INDEX ("plant_id") WHERE "status" IN ('uploaded', 'analysing', 'review', 'queued', 'writing')`
 - `productionimportjob_plant_idx`: `INDEX ("plant_id", "created_at" DESC)`
 - `productionimportjob_plant_key_uniq`: `UNIQUE ("plant_id", "import_key")`
-- `productionimportjob_plant_sha_uniq`: `UNIQUE INDEX ("plant_id", "file_sha256") WHERE (NOT "sensors_only" AND "status" = 'succeeded')`
 - `productionimportjob_rsnap_chk`: `CHECK ((("reviewed_at" IS NULL AND "reviewed_observation_id" IS NULL) OR ("reviewed_at" IS NOT NULL AND "reviewed_observation_id" IS NOT NULL)))`
 - `productionimportjob_rver_chk`: `CHECK ("review_version" >= 1)`
 - `productionimportjob_sha_chk`: `CHECK ("file_sha256"::text ~ '^[0-9a-f]{64}$')`

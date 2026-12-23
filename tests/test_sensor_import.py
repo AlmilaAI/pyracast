@@ -110,7 +110,6 @@ def test_sensor_readings_are_saved_with_the_production_of_their_file(
     assert set(PlantSensorReading.objects.values_list("production_import", flat=True)) == {
         job.production_import_id
     }
-    assert uploads.upload(FOUR, 200)["duplicate_of_existing"] is True
 
 
 def test_a_later_file_replaces_only_what_it_measured(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,11 +128,9 @@ def test_a_file_saved_before_sensors_were_read_fills_the_past_without_touching_p
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     uploads = Uploads(monkeypatch)
-    first = uploads.confirm(uploads.review(FOUR))
+    uploads.confirm(uploads.review(FOUR))
     # The state a file uploaded before this feature left behind.
     PlantSensorReading.objects.all().delete()
-    del first.review["sensors"]
-    first.save(update_fields=["review"])
     write(
         uploads.system,
         uploads.plant,
@@ -148,23 +145,11 @@ def test_a_file_saved_before_sensors_were_read_fills_the_past_without_touching_p
     )
     saved = uploads.production()
     job = uploads.review(FOUR)
-    assert job.sensors_only
-    assert job.review["refused"] == 0
-    job = uploads.confirm(job)
+    assert (job.review["displaced_typed"], job.review["unchanged"]) == (1, 3)
+    job = uploads.confirm(job, sensors_only=True)
     assert (job.status, job.progress["written"]) == ("succeeded", 0)
     assert uploads.production() == saved
     assert len(uploads.light()) == 4
-    assert uploads.upload(FOUR, 200)["duplicate_of_existing"] is True
-
-
-def test_a_saved_file_without_sensors_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    uploads = Uploads(monkeypatch)
-    plain = b"Start,End,MW\n2026-11-01 12:00,2026-11-01 13:00,10\n"
-    first = uploads.confirm(uploads.review(plain))
-    del first.review["sensors"]
-    first.save(update_fields=["review"])
-    again = uploads.review(plain)
-    assert (again.status, again.review["refusal_code"]) == ("refused", "no_sensor_readings")
 
 
 def test_a_fuller_file_can_add_its_sensors_and_keep_saved_production(

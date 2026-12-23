@@ -4,7 +4,7 @@ from typing import Any
 
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
@@ -19,7 +19,6 @@ from pyracast.plants.models import (
     OPEN_IMPORT_STATUSES,
     Plant,
     PlantEventAction,
-    ProductionImport,
     ProductionImportJob,
 )
 from pyracast.plants.models import (
@@ -32,6 +31,9 @@ from pyracast.plants.operations import configuration_is_current
 from pyracast.plants.preparation import readings_changed
 from pyracast.plants.production_import_reader import MAX_PRODUCTION_IMPORT_BYTES
 from pyracast.regions.models import Region
+
+# How long an upload waits for its confirmation, and a confirmed one for its writing.
+OPEN_FOR = timedelta(days=1)
 
 
 def summaries() -> QuerySet[ProductionImportJob]:
@@ -113,7 +115,7 @@ def finish(
                 "refused": job.progress.get("refused", 0),
             },
         )
-    if written and reason != Reason.TRASHED:
+    if written:
         first_day = date.fromisoformat(job.review["period"]["first_day"])
         readings_changed(job.plant_id, local_day_bounds(first_day, job.configuration.timezone)[0])
 
@@ -147,7 +149,9 @@ def stop_if_changed(job: ProductionImportJob, now: datetime) -> bool:
 
 def upload(
     access: WorkspaceAccess, tenant_id: int, region_id: int, plant_id: int, file: UploadedFile[Any]
-) -> tuple[ProductionImportJob | ProductionImport, bool]:
+) -> tuple[ProductionImportJob, bool]:
+    """Open an import, or answer with the open one of the same file. A finished file is read again:
+    what it once saved, or the plant details it was judged by, may have changed since."""
     name = (file.name or "").strip()
     kind = name.rpartition(".")[2].lower()
     if kind not in ("csv", "xlsx") or not file.size:
@@ -166,24 +170,10 @@ def upload(
         config = plant.current_configuration
         if not config or not configuration_is_current(config):
             raise ConflictError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-        jobs = summaries().filter(plant=plant)
-        if current := jobs.filter(status__in=OPEN_IMPORT_STATUSES).first():
+        if current := summaries().filter(plant=plant, status__in=OPEN_IMPORT_STATUSES).first():
             if current.file_sha256 == fingerprint:
                 return current, False
             raise ConflictError(ErrorCode.PRODUCTION_IMPORT_IN_PROGRESS)
-        finished = jobs.filter(status=Status.SUCCEEDED, file_sha256=fingerprint)
-        saved = finished.filter(sensors_only=False).first()
-        if saved and ("sensors" in saved.review or finished.filter(sensors_only=True).exists()):
-            return saved, False
-        legacy = (
-            ProductionImport.objects.filter(plant=plant, file_sha256=fingerprint)
-            .filter(
-                ~Exists(ProductionImportJob.objects.filter(production_import_id=OuterRef("pk")))
-            )
-            .first()
-        )
-        if legacy and not saved:
-            return legacy, False
         now = timezone.now()
         return ProductionImportJob.objects.create(
             plant=plant,
@@ -197,11 +187,8 @@ def upload(
             file_sha256=fingerprint,
             file_size=len(data),
             file_bytes=bytes(data),
-            # Files saved before sensor columns were read are read again for those alone.
-            sensors_only=saved is not None,
-            answers=saved.answers if saved else {},
             cutoff_at=now,
-            expires_at=now + timedelta(days=1),
+            expires_at=now + OPEN_FOR,
             available_at=now,
         ), True
 
@@ -262,6 +249,7 @@ def review_action(
                         job.progress = nothing_to_write()
                         job.refused_csv_gz = None
                     job.confirmed_at = now
+                    job.expires_at = now + OPEN_FOR
                     job.status = Status.QUEUED
                 else:
                     raise ConflictError(ErrorCode.PRODUCTION_IMPORT_STALE_REVIEW)

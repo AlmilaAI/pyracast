@@ -1309,7 +1309,7 @@ def test_p4_non_contradicting_enabled_recheck_retires_and_enriches(
     ).exists()
 
 
-def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
+def test_p4_switch_aba_isolates_readings_and_keeps_entries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -1328,6 +1328,7 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
     snap_a = _record_meter_day(conn, cfg_a, mon, 10.0)
     _record_meter_day(conn, cfg_a, tue, 10.0)
     tue_noon = local_day_bounds(tue, TIMEZONE.key)[0] + timedelta(hours=12)
+    typed = tue_noon - timedelta(hours=1)
     change_production(
         Member(system.member),
         system.tenant.pk,
@@ -1335,9 +1336,7 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
         plant.pk,
         configuration_id=cfg_a.pk,
         unit="MWh",
-        changes=[
-            ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", Decimal("9.0"))
-        ],
+        changes=[ProductionChange(typed, typed + timedelta(hours=1), None, "set", Decimal("9.0"))],
     )
     cal_a = ready_run(system, plant)
     cal_a.production_snapshot_ids = [snap_a.pk]
@@ -1368,6 +1367,7 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
     meter_rows, _ = select_plant_meter(plant, mon_start, tue_end, NOW)
     assert all(r.starts_at >= local_day_bounds(tue, TIMEZONE.key)[0] for r in meter_rows)
     assert next(r.energy_mwh for r in meter_rows if r.starts_at == tue_noon) == 3.0
+    assert next(r.energy_mwh for r in meter_rows if r.starts_at == typed) == 9.0
     for user in (system.member, viewer):
         comp = plant_production_comparison(
             Member(user),
@@ -1381,7 +1381,7 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
         assert sum(
             (h.actual_energy_mwh for h in comp.days[0].hours if h.actual_energy_mwh is not None),
             Decimal(0),
-        ) == Decimal("3")
+        ) == Decimal("12")
 
     change_production(
         Member(system.member),
@@ -1390,14 +1390,10 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
         plant.pk,
         configuration_id=cfg_b.pk,
         unit="MWh",
-        changes=[
-            ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", Decimal("3.5"))
-        ],
+        changes=[ProductionChange(typed, typed + timedelta(hours=1), None, "set", Decimal("3.5"))],
     )
     assert (
-        ProductionObservation.objects.filter(
-            plant=plant, starts_at=tue_noon, is_current=True
-        ).count()
+        ProductionObservation.objects.filter(plant=plant, starts_at=typed, is_current=True).count()
         == 2
     )
 
@@ -1409,7 +1405,7 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
     assert not production_identity_current(cal_a)
     assert not production_identity_at(cal_a, NOW)
     rows_a2, _ = select_plant_meter(plant, mon_start, tue_end, NOW)
-    assert rows_a2 == []
+    assert [(r.starts_at, r.energy_mwh) for r in rows_a2] == [(typed, 3.5)]
     change_production(
         Member(system.member),
         system.tenant.pk,
@@ -1417,14 +1413,10 @@ def test_p4_switch_aba_and_handover_isolate_runs_and_readings(
         plant.pk,
         configuration_id=cfg_a2.pk,
         unit="MWh",
-        changes=[
-            ProductionChange(tue_noon, tue_noon + timedelta(hours=1), None, "set", Decimal("7.0"))
-        ],
+        changes=[ProductionChange(typed, typed + timedelta(hours=1), None, "set", Decimal("7.0"))],
     )
     assert (
-        ProductionObservation.objects.filter(
-            plant=plant, starts_at=tue_noon, is_current=True
-        ).count()
+        ProductionObservation.objects.filter(plant=plant, starts_at=typed, is_current=True).count()
         == 3
     )
 

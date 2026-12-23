@@ -610,7 +610,6 @@ def plants_forecast_reasons(
             not plant.has_observations and codes[pk].connection_state != "connected"
         ):
             continue
-        configuration = plant.current_configuration
         first = max(
             today - ANNUAL_WINDOW,
             record.production_start,
@@ -620,7 +619,6 @@ def plants_forecast_reasons(
         windows[pk] = MeterEvidenceWindow(
             plant.current_configuration_id,
             record.measurement_basis,
-            configuration.code_run if configuration else 0,
             first,
             today,
             local_day_bounds(first, zone)[0],

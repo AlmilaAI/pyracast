@@ -1,5 +1,6 @@
 from abc import abstractmethod
-from collections.abc import Callable, Iterable, Iterator
+from bisect import bisect_left
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from math import fsum
 from typing import Protocol
@@ -63,6 +64,25 @@ class Interval(Protocol):
     @abstractmethod
     def ends_at(self) -> datetime:
         """Exclusive end of the interval."""
+
+
+type Span = tuple[datetime, datetime]
+
+
+def merge_spans(spans: Iterable[Span]) -> list[Span]:
+    merged: list[Span] = []
+    for begin, finish in sorted(spans):
+        if merged and begin <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], finish))
+        else:
+            merged.append((begin, finish))
+    return merged
+
+
+def overlaps_any(spans: Sequence[Span], start: datetime, end: datetime) -> bool:
+    # `spans` are sorted and disjoint, so only the last one starting before `end` can overlap.
+    index = bisect_left(spans, (end,))
+    return index > 0 and spans[index - 1][1] > start
 
 
 def aligned(start: datetime, end: datetime, zone: ZoneInfo, allowed: tuple[int, ...]) -> bool:

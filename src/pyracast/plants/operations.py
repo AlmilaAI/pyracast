@@ -45,7 +45,6 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.intervals import require_forecast_interval
-from pyracast.plants.measurements import unbound_observation_floor
 from pyracast.plants.models import (
     COMPARED_CONFIGURATION_FIELDS,
     CalibrationRun,
@@ -546,12 +545,7 @@ def request_calibration(
             raise ValidationError(gettext("A calibration is already queued or being calculated."))
         watermark = (
             ProductionObservation.objects.filter(
-                manual_observation_scope(
-                    plant.pk,
-                    configuration.measurement_basis,
-                    configuration.code_run,
-                    unbound_floor=unbound_observation_floor(plant.pk, now),
-                ),
+                manual_observation_scope(plant.pk, configuration.measurement_basis),
                 created_at__lte=now,
             ).aggregate(last=Max("pk"))["last"]
             or 0
