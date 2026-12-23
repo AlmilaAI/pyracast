@@ -21,21 +21,27 @@ from pyracast.notifications.recipients import (
 from pyracast.regions.models import AuditAction, AuditEvent, Region
 
 
+def is_first_approval(region: Region) -> bool:
+    """Of an approval that is already recorded."""
+    return AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED).count() == 1
+
+
 def start_forecast_email(approver: User, region: Region, now: datetime) -> None:
     """At a plant's first approval, switches the forecast email on for the person who added it. A
     saved schedule, also one that is off, is the workspace's own choice. `configured_by` stays
     empty until someone saves the settings."""
-    events = AuditEvent.objects.filter(region=region)
     if (
         region.tenant.is_internal
-        or events.filter(action=AuditAction.REGION_APPROVED).count() > 1
+        or not is_first_approval(region)
         or ReminderSchedule.objects.filter(region=region).exists()
     ):
         return
     creator = (
         Membership.objects.filter(
             tenant_id=region.tenant_id,
-            user__in=events.filter(action=AuditAction.REGION_CREATED).values("actor"),
+            user__in=AuditEvent.objects.filter(
+                region=region, action=AuditAction.REGION_CREATED
+            ).values("actor"),
         )
         .select_related("user")
         .first()

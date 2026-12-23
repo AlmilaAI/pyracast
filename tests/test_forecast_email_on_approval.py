@@ -13,6 +13,7 @@ from pyracast.accounts.models import (
     OutboundMail,
     OutboundMailKind,
     UserLanguagePreference,
+    WorkspaceRole,
 )
 from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.readiness import (
@@ -30,6 +31,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, RegionStatus
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.domain import FakeAdapter, System
+from tests.support.notification_groups import member
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -270,6 +272,36 @@ def test_the_approval_mail_says_the_one_next_step(
     assert message.body.endswith(f"\n\n{text}\n\n{label}: {link}")
     assert message.body.count("https://") == 1
     assert switched_on in message.body
+
+
+@pytest.mark.parametrize("creator_left", [False, True])
+def test_a_later_approval_mail_tells_the_state_of_the_forecast_email(
+    monkeypatch: pytest.MonkeyPatch, creator_left: bool
+) -> None:
+    system = registered(language="en")
+    colleague = member(system, "colleague@example.com")
+    monkeypatch.setattr(event_messages, "plant_forecast_reasons", lambda plant: ())
+    client, _ = verified_admin()
+    approve(system, client)
+    decide(system, client, "suspend")
+    creator = Membership.objects.filter(user=system.member)
+    if creator_left:
+        creator.delete()
+    else:
+        creator.update(role=WorkspaceRole.VIEWER)
+    Membership.objects.filter(user=colleague).update(role=WorkspaceRole.ADMIN)
+    assert approve(system, client) == 302
+
+    message = compose_event_mail(
+        OutboundMail.objects.filter(
+            kind=OutboundMailKind.PLANT_APPROVED, recipient_user=colleague
+        ).latest("pk")
+    )
+
+    assert isinstance(message, EmailMultiAlternatives)
+    assert "switched on" not in message.body
+    assert ("Choose who receives the forecast email." in message.body) is creator_left
+    assert ("There is nothing for you to do." in message.body) is not creator_left
 
 
 @override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)

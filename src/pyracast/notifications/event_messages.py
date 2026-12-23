@@ -30,6 +30,7 @@ from pyracast.method_forecasts.readiness import (
     ProductionDataRemedy,
     plant_forecast_reasons,
 )
+from pyracast.notifications.first_schedule import is_first_approval
 from pyracast.notifications.links import (
     outages_url,
     plant_url,
@@ -41,7 +42,7 @@ from pyracast.notifications.links import (
 )
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import recipient_limit
-from pyracast.notifications.recipients import recipient_key, recipient_keys
+from pyracast.notifications.recipients import effective_recipients, recipient_key, recipient_keys
 from pyracast.notifications.zero_price_question import (
     asked_plants,
     question_action,
@@ -225,12 +226,12 @@ def _approved(region: Region, plant: Plant | None) -> tuple[StrPromise | str, tu
         return "", (_open_plant(region),)
     schedule = ReminderSchedule.objects.filter(region=region, enabled=True).first()
     steps = _forecast_steps(region, plant_forecast_reasons(plant))
-    if schedule is None:
+    if schedule is None or not effective_recipients(schedule):
         return "", (*steps, _step(region, CHOOSE_RECIPIENTS))
     return (
-        ""
-        if schedule.configured_by_id is not None
-        else _("The forecast email is switched on for the person who added the plant."),
+        _("The forecast email is switched on for the person who added the plant.")
+        if schedule.configured_by_id is None and is_first_approval(region)
+        else "",
         steps or (_open_plant(region, _("There is nothing for you to do.")),),
     )
 
