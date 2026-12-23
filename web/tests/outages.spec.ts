@@ -117,6 +117,7 @@ async function workspace(
                             revision: 1,
                             rows: capacityRows ?? [
                                 {
+                                    ...defaultRowLayout,
                                     entry: 1,
                                     first_day: "2026-01-01",
                                     state: "current",
@@ -2628,6 +2629,38 @@ test("the station help shows only with the stations effect", async ({
     await expect(
         page.getByText(/^When the stations are back, end this outage/),
     ).toHaveCount(0);
+});
+
+test("stations of recorded power are chosen without a word about their size", async ({
+    page,
+}) => {
+    const station = (number: number, ac_capacity_mw: number) => ({
+        number,
+        name: "",
+        ac_capacity_mw,
+        inverter_make: "",
+        field_sources: {},
+    });
+    await workspace(page, false, {
+        capacityRows: [
+            {
+                ...defaultRowLayout,
+                entry: 1,
+                first_day: "2026-01-01",
+                state: "current",
+                dc_capacity_mw: 8.4,
+                export_limit_mw: 6,
+                inverter_station_count: 2,
+                stations: [station(1, 5), station(2, 1)],
+            },
+        ],
+    });
+    await openStationsForm(page);
+    await expect(
+        page.getByText("Also choose a station running at less than half.", {
+            exact: true,
+        }),
+    ).toBeVisible();
 });
 
 test("changing the effect keeps the period the operator entered", async ({
