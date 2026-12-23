@@ -91,7 +91,7 @@
         "equipmentNoneSummary": "No battery or other generation",
         "exportLimitLabel": "Grid export limit",
         "marketCodeLabel": "EIC code",
-        "marketCodeHint": "With this code we fetch your production from the market meter ourselves. It is in your market registration and starts with 40W; if you do not know it, you can add it later.",
+        "marketCodeHint": "With this code we fetch your production from the market meter ourselves. It starts with 40W; if you do not know it, you can add it later.",
         "enterPlantName": "Enter the plant name.",
         "chooseOne": "Choose one.",
         "writeOneSentence": "Write one sentence.",
@@ -216,7 +216,7 @@
         "stationAcClearedHint": "Saving a different value clears the stations' AC values.",
         "productionStart": "Production start date",
         "eicCode": "EIC code",
-        "eicHint": "16 characters: letters, digits and hyphens. It is in your plant's market registration.",
+        "eicHint": "If you cannot find it by name, type the code: 16 letters, digits and hyphens.",
         "eicLength": "Enter 16 characters.",
         "eicCharacters": "Use only letters A-Z, digits or hyphens.",
         "eicMistyped": "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: {contact}",
@@ -265,6 +265,19 @@
         "held": "Pyracast stopped this code's connection. To connect it again, write to us: {contact}",
         "removeConfirm": "Removing the code stops production data from the meter. Meter readings collected so far also leave Production and Comparison.",
         "removeConfirmTitle": "Remove EIC code {code}?"
+    },
+    "PlantNameSearch": {
+        "label": "Find your plant by name",
+        "hint": "Type at least three letters of its registered name.",
+        "searching": "Searching…",
+        "found": "{count, plural, one {# plant found.} other {# plants found.}} Choose yours.",
+        "moreFound": "The closest {count, number} plants are shown. If yours is missing, type more of its name.",
+        "nothingFound": "No plant found with this name. Check the spelling, type the EIC code, or add it later.",
+        "notReady": "The plant list is not ready yet.",
+        "orTypeTheCode": "You can type the EIC code or add it later.",
+        "retry": "Try again",
+        "results": "Plants found",
+        "chosen": "Chosen plant: {name}"
     },
     "PlantWorkspace": {
         "allPlants": "← All plants",

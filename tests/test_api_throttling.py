@@ -44,6 +44,7 @@ def test_production_rates_cover_every_endpoint_kind() -> None:
         "days",
         "production_import",
         "submission",
+        "plant_search",
         "invitation",
     }
 

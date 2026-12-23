@@ -251,6 +251,7 @@ REST_FRAMEWORK = {
         "days": "120/hour",
         "production_import": "120/hour",
         "submission": "30/hour",
+        "plant_search": "60/min",
         "invitation": "60/hour",
     },
     "DEFAULT_SCHEMA_CLASS": "pyracast.api.schema.AutoSchema",

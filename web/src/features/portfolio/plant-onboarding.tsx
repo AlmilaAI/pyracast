@@ -46,7 +46,7 @@ import {
     refusalTarget,
     unplacedFields,
 } from "./onboarding-steps";
-import { EicField } from "./plant-configuration-fields";
+import { PlantCodeEntry } from "./plant-code-entry";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
 import {
     clearCreatedPlantArrivalFor,
@@ -1214,8 +1214,9 @@ export function PlantOnboarding({
                                                 }
                                             />
                                         )}
-                                        <EicField
+                                        <PlantCodeEntry
                                             key={eicResetKey}
+                                            tenant={tenant}
                                             initial={answers.eic}
                                             label={t("marketCodeLabel")}
                                             hint={t("marketCodeHint")}
