@@ -153,3 +153,21 @@ test("an hour adds up its daylight quarters and keeps a missing one and a stoppe
         comparedQuarterHours({ ...base, hours: [] }, "Europe/Istanbul"),
     ).toEqual([]);
 });
+
+test("an hour with a curtailed quarter keeps its production and has no error", () => {
+    const hours = quarters("2026-11-11T08:00:00+03:00", 4).map((quarter) => ({
+        ...quarter,
+        forecast_error_mwh: null,
+        curtailed: true,
+        scored: false,
+    }));
+    const [group] = comparedQuarterHours({ ...base, hours }, "Europe/Istanbul");
+
+    expect(group!.hour).toMatchObject({
+        actual_energy_mwh: 0.4,
+        forecast_error_mwh: null,
+        curtailed: true,
+        outage: false,
+        scored: false,
+    });
+});

@@ -17,7 +17,6 @@ from pyracast.method_forecasts.capacity_save import revise_plant_declaration, sa
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.inputs import (
-    prepare_recorded_issue,
     recorded_inputs_match,
 )
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -52,7 +51,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.parameters import PlantParameters
 from tests.support.delivery_health import answering_broker
-from tests.support.forecast_replay import without_reconcile_time_budget
+from tests.support.forecast_replay import prepare_recorded_issue, without_reconcile_time_budget
 from tests.support.method_issues import (
     HISTORY_FROM,
     TRACKING_ARRAYS,

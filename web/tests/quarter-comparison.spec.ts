@@ -49,6 +49,7 @@ function quarterHours(
         lower_error: null,
         provisional_production: false,
         outage: false,
+        curtailed: false,
         scored: true,
     }));
 }

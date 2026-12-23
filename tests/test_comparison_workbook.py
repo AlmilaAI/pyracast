@@ -176,6 +176,7 @@ def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
         lower_error="plan",
         provisional_production=False,
         outage=False,
+        curtailed=False,
         scored=True,
     )
     result = replace(
@@ -420,6 +421,7 @@ def test_unlicensed_kwh_workbook_scales_full_precision_decimal_cells() -> None:
                 lower_error=None,
                 provisional_production=False,
                 outage=False,
+                curtailed=False,
                 scored=True,
             ),
         ),
@@ -503,7 +505,7 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Pyracast \u2212 gerçekleşen (MWh)",
                 "KGÜP (MWh)",
                 "KGÜP \u2212 gerçekleşen (MWh)",
-                "Kesinti",
+                "Durum",
                 "Geçici",
                 "Tahmin saati",
             )
@@ -525,7 +527,7 @@ def test_automatic_workbook_exports_summary_days_and_hours_with_official_kgup(
                 "Pyracast \u2212 actual (MWh)",
                 "KGÜP (MWh)",
                 "KGÜP \u2212 actual (MWh)",
-                "Outage",
+                "Status",
                 "Provisional",
                 "Forecast time",
             )
@@ -767,6 +769,7 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
                 lower_error=None,
                 provisional_production=False,
                 outage=False,
+                curtailed=False,
                 scored=True,
             )
             for s in starts
@@ -824,6 +827,7 @@ def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change(
                 lower_error=None,
                 provisional_production=False,
                 outage=False,
+                curtailed=False,
                 scored=False,
             ),
         ),
@@ -1167,6 +1171,7 @@ def test_quarter_plant_workbook_uses_15_minutes_without_plan_and_hours_with_plan
                     lower_error=None,
                     provisional_production=False,
                     outage=False,
+                    curtailed=False,
                     scored=True,
                 )
                 for idx in range(4)

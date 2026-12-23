@@ -17,7 +17,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import DisplayUnits
-from pyracast.plants.performance import ComparedDay, ComparisonResult
+from pyracast.plants.performance import ComparedDay, ComparedInterval, ComparisonResult
 from pyracast.plants.report_identity import (
     ReportIdentity,
     export_stem,
@@ -78,8 +78,15 @@ def _reason_label(reason: DayReason | None) -> str | None:
         DayReason.OUTAGE_IMPACT_UNKNOWN: _("Outage effect unknown"),
         DayReason.PRODUCTION_NOT_IN_YET: _("Production not in yet"),
         DayReason.FULL_OUTAGE: _("Outage"),
+        DayReason.CURTAILED: _("Curtailed"),
     }
     return labels[reason]
+
+
+def _interval_status(interval: ComparedInterval) -> str | None:
+    if interval.outage:
+        return _("Outage")
+    return _("Curtailed") if interval.curtailed else None
 
 
 def _coverage_label(data: ComparisonResult, *, is_quarter: bool) -> str:
@@ -268,7 +275,7 @@ def _interval_columns(units: DisplayUnits, *, show_plan_columns: bool) -> tuple[
         (_("Pyracast (%(unit)s)") % energy_unit, 20, hourly_format),
         (_("Pyracast \u2212 actual (%(unit)s)") % energy_unit, 26, hourly_format),
         *plan_columns,
-        (_("Outage"), 14, ""),
+        (_("Status"), 14, ""),
         (_("Provisional"), 14, ""),
         (_("Forecast time"), 26, ""),
     )
@@ -298,7 +305,7 @@ def _interval_rows(
                 _finite_scaled(units, hour.forecast_energy_mwh),
                 _finite_scaled(units, hour.forecast_error_mwh) if hour.scored else None,
                 *plan_cells,
-                _("Yes") if hour.outage else None,
+                _interval_status(hour),
                 _("Yes") if hour.provisional_production else None,
                 slot,
             )

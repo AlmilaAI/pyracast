@@ -267,12 +267,12 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
         pyracast_col = hourly_headers.index("Pyracast (MWh)")
         pyracast_diff_col = hourly_headers.index("Pyracast \u2212 actual (MWh)")
         plan_diff_col = hourly_headers.index("KGÜP \u2212 actual (MWh)")
-        outage_col = hourly_headers.index("Outage")
+        status_col = hourly_headers.index("Status")
         hourly_rows = list(hourly_sheet.iter_rows(min_row=2, values_only=True))
         versioned_daylight = [
             row for row in hourly_rows if row[pyracast_col] == pytest.approx(21.0)
         ]
-        stopped_workbook_rows = [row for row in hourly_rows if row[outage_col] == "Yes"]
+        stopped_workbook_rows = [row for row in hourly_rows if row[status_col] == "Outage"]
         assert len(versioned_daylight) >= 16
         assert all(row[pyracast_diff_col] == pytest.approx(1.0) for row in versioned_daylight)
         assert all(row[plan_diff_col] == pytest.approx(5.0) for row in versioned_daylight)

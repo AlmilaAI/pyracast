@@ -1,5 +1,5 @@
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from copy import deepcopy
 from dataclasses import replace as dc_replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -128,6 +128,7 @@ def _quarter_meter(
     *,
     by_quarter: Mapping[int, Decimal | float] | None = None,
     skip_quarters: set[int] | None = None,
+    curtailed_quarters: Collection[int] = (),
     step_minutes: int = 15,
 ) -> None:
     configuration = read.plant.current_configuration
@@ -149,7 +150,7 @@ def _quarter_meter(
                 starts_at=start + index * step,
                 ends_at=start + (index + 1) * step,
                 energy_mwh=Decimal(str(value)),
-                quality="valid",
+                quality="curtailed" if index in curtailed_quarters else "valid",
                 source="meter",
                 recorded_by=read.system.member,
             )
@@ -711,6 +712,32 @@ def test_comparison_refuses_mismatched_resolution_in_normal_payload_or_frozen_sc
         [day_row] = compared.days
         assert day_row.reason == DayReason.INVALID_FORECAST_DATA
         assert day_row.compared_intervals == 0
+
+
+def test_one_curtailed_quarter_leaves_out_its_whole_hour_at_either_resolution(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    _set_interval(read, 15)
+    noon = plan_day_start(read, -1) + 12 * HOUR
+    _quarter_meter(read, -1, by_quarter={49: 0.1}, curtailed_quarters={49})
+    issue = read.issue(-1, issued_at=_morning(-1), power_mw=5.0)
+    _attach_quarter_payload(issue, plan_day_start(read, -1), default_quarter_mwh=1.25)
+
+    for minutes, intervals, error in ((15, 4, 0.25), (60, 1, 1.0)):
+        result = production_comparison(
+            read.plant,
+            start_date=local_day(-1),
+            end_date=local_day(-1),
+            resolution_minutes=minutes,
+        )
+        assert result.comparison_interval_minutes == minutes
+        [day] = result.days
+        left_out = [row for row in day.hours if row.curtailed]
+        assert [row.scored for row in left_out] == [False] * intervals
+        assert (left_out[0].start, left_out[-1].end) == (noon, noon + HOUR)
+        assert day.compared_intervals == len(day.hours) - intervals
+        assert day.forecast_error_average_mwh == Decimal(str(error))
 
 
 def test_quarter_plant_compares_at_quarters_without_x4_and_preserves_hourly_fallbacks(

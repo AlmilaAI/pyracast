@@ -3016,6 +3016,7 @@ export interface components {
          *     * `production_not_in_yet` - Production Not In Yet
          *     * `outage_impact_unknown` - Outage Impact Unknown
          *     * `full_outage` - Full Outage
+         *     * `curtailed` - Curtailed
          * @enum {string}
          */
         PerformanceDayReasonEnum:
@@ -3026,7 +3027,8 @@ export interface components {
             | "incomplete_or_invalid_day"
             | "production_not_in_yet"
             | "outage_impact_unknown"
-            | "full_outage";
+            | "full_outage"
+            | "curtailed";
         PerformanceHour: {
             /** Format: date-time */
             start: string;
@@ -3050,6 +3052,7 @@ export interface components {
                 | null;
             provisional_production: boolean;
             outage: boolean;
+            curtailed: boolean;
             scored: boolean;
         };
         PerformanceOutput: {

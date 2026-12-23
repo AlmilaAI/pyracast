@@ -94,11 +94,11 @@ def test_partly_stopped_hourly_day_excludes_stopped_hours_and_keeps_daily_in_for
         headers = [str(cell.value or "") for cell in hourly_sheet[1]]
         fc_col = headers.index("Pyracast (MWh)")
         diff_col = headers.index("Pyracast \u2212 actual (MWh)")
-        outage_col = headers.index("Outage")
+        status_col = headers.index("Status")
         outage_rows = [
             row
             for row in hourly_sheet.iter_rows(min_row=2, values_only=True)
-            if row[outage_col] == "Yes"
+            if row[status_col] == "Outage"
         ]
         assert len(outage_rows) == 2
         for row in outage_rows:
@@ -516,11 +516,11 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
         headers = [str(cell.value or "") for cell in hours_sheet[1]]
         fc_col = headers.index("Pyracast (MWh)")
         diff_col = headers.index("Pyracast \u2212 actual (MWh)")
-        outage_col = headers.index("Outage")
+        status_col = headers.index("Status")
         outage_rows = [
             row
             for row in hours_sheet.iter_rows(min_row=2, values_only=True)
-            if row[outage_col] == "Yes"
+            if row[status_col] == "Outage"
         ]
         assert len(outage_rows) == 1
         assert outage_rows[0][fc_col] == pytest.approx(5.0)
