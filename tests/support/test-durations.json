@@ -440,7 +440,6 @@
   "tests/test_outage_candidates.py": 7.304,
   "tests/test_outage_comparison_scoring.py": 18.15,
   "tests/test_outage_create_keys.py": 6.003,
-  "tests/test_outage_detection_debt.py": 20.556,
   "tests/test_outage_detection_runtime.py": 23.722,
   "tests/test_outage_engine.py": 0.114,
   "tests/test_outage_evidence.py": 7.947,

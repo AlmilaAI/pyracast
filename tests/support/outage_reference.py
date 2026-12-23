@@ -11,11 +11,10 @@ from astral.sun import elevation
 from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
-from dramatiq import Message
-from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.connections.models import Provider, ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.forecasts.models import (
@@ -25,14 +24,16 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     SnapshotSourceKind,
 )
+from pyracast.incidents.detection_state import DetectionDataStatus, OutageDetectionScan
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.outage_reference_runtime import eligible_plants
 from pyracast.method_forecasts.outage_runtime import (
+    _due_scans,
     deliver_outage_detection,
-    dispatch_outage_detection,
 )
 from pyracast.method_forecasts.outage_sources import HALF_HOUR, MIN_ELEVATION_DEGREES
+from pyracast.method_forecasts.weather_requests import morning_forecast_active
 from pyracast.openmeteo.satellite import HOUR
-from pyracast.orchestration.kinds import OUTAGE_DETECTION
 from pyracast.plants.capacity import (
     CapacityArray,
     Row,
@@ -308,25 +309,40 @@ def seed_solcast_actuals(
     )
 
 
+def due_scans(now: datetime) -> list[int]:
+    """Give each eligible plant its scan and reserve those due at `now`, outside morning work."""
+    if morning_forecast_active(now, LEASE):
+        return []
+    new = (
+        eligible_plants()
+        .filter(outagedetectionscan__isnull=True)
+        .order_by("pk")
+        .values_list("pk", "current_configuration_id")
+    )
+    OutageDetectionScan.objects.bulk_create(
+        OutageDetectionScan(
+            plant_id=plant_id,
+            configuration_id=configuration_id,
+            next_scan_at=now,
+            data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
+        )
+        for plant_id, configuration_id in new
+    )
+    due = list(_due_scans(now).order_by("next_scan_at", "pk").values_list("pk", flat=True))
+    OutageDetectionScan.objects.filter(pk__in=due).update(next_scan_at=now + DISPATCH_RESERVATION)
+    return due
+
+
 def drain_outage_queue(
     monkeypatch: pytest.MonkeyPatch,
     now: datetime,
 ) -> int:
-    """Run one dispatch_outage_detection pass and deliver every enqueued scan at `now`."""
+    """Deliver every scan due at `now`."""
     monkeypatch.setattr(timezone, "now", lambda: now)
-    broker = StubBroker()
-    actor = OUTAGE_DETECTION.make_actor(broker)
-    dispatched = dispatch_outage_detection(actor, now=now)
-    queue = broker.queues[actor.queue_name]
-    delivered = 0
-    while not queue.empty():
-        raw = queue.get(block=False)
-        message = Message.decode(raw) if isinstance(raw, bytes) else raw
-        (scan_id,) = message.args
+    due = due_scans(now)
+    for scan_id in due:
         deliver_outage_detection(scan_id)
-        delivered += 1
-    assert delivered == dispatched
-    return delivered
+    return len(due)
 
 
 def cycle_outage_until(
@@ -338,7 +354,6 @@ def cycle_outage_until(
     max_clock: datetime | None = None,
 ) -> tuple[int, datetime]:
     """Cycle dispatch + deliver advancing the explicit clock to due scan times outside morning."""
-    from pyracast.incidents.detection_state import OutageDetectionScan
     from pyracast.update_clock import update_windows
 
     now = start_now

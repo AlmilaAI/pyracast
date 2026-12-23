@@ -28,7 +28,6 @@ from pyracast.method_forecasts.background_admission import (
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
-from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -132,7 +131,6 @@ PRODUCTION_IMPORT = JobKind(
     priority=80,
 )
 WEATHER_FEED = JobKind("deliver_weather_feed", "retrospective", deliver_weather_feed, priority=80)
-OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection, priority=60)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 KINDS = (
     COLLECTION,
@@ -150,7 +148,6 @@ KINDS = (
     WEATHER_FEED,
     PRODUCTION_IMPORT,
     STOP_JUDGEMENT,
-    OUTAGE_DETECTION,
 )
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
 # The mail queue has a worker service of its own (deploy/compose.yaml).
@@ -163,3 +160,16 @@ def register_actors(
     market = () if extra_live_due is None else _market_kinds(extra_live_due)
     overrides = {kind.actor: kind for kind in market}
     return {kind.actor: overrides.get(kind.actor, kind).make_actor(broker) for kind in KINDS}
+
+
+# A message the previous release queued for a job this one no longer has: without an actor of its
+# name Dramatiq logs an error and keeps it as a dead letter for a week.
+REMOVED_JOBS = (("detect_outages", "outages"),)
+
+
+def drop_removed_jobs(broker: Broker) -> None:
+    def drop(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    for actor, queue in REMOVED_JOBS:
+        Actor(drop, broker=broker, actor_name=actor, queue_name=queue, priority=0, options={})

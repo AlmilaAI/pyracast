@@ -60,7 +60,7 @@
 - Twenty first misses trigger hourly trials. A refused key, quota or satellite request is retried hourly,
   the first two also twice before the last pre-mail check; changed keys and other incidents need dated
   evidence in Settings. Buyers share each service's rate limit, at most a day.
-  A refused diagnostic, scan or backfill blocks only that endpoint use.
+  A refused diagnostic or satellite read blocks only that endpoint use.
 
 ## Release and recovery
 - Drain workers, sweep claims and run `rehearse_weather_feeds --username USER` on a migrated copy.

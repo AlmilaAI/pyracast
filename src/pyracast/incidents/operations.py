@@ -20,14 +20,11 @@ from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
 from pyracast.incidents.capacity_in_service import (
     WHOLE_HOUR,
-    DetectionInputs,
     check_partial_outages,
     check_whole_days,
     is_whole_plant_hour,
-    merged_spans,
 )
 from pyracast.incidents.capacity_timeline import PartialOutage
-from pyracast.incidents.detection_debt import outage_records_changed, wake_unverified_scan
 from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
     PARTIAL_EFFECTS,
@@ -120,13 +117,6 @@ def live_partial_outages(
     if excluding is not None:
         rows = rows.exclude(pk=excluding)
     return tuple(partial_outage(row) for row in rows.order_by("pk"))
-
-
-def live_detection_inputs(plant_id: int) -> DetectionInputs:
-    hidden = PlantIncident.objects.filter(
-        plant_id=plant_id, cancelled_at__isnull=True, effect__in=WHOLE_PLANT_EFFECTS
-    ).values_list("starts_at", "ends_at")
-    return DetectionInputs(live_partial_outages(plant_id), merged_spans(hidden))
 
 
 def _check_partial(plant: Plant, row: PlantIncident) -> None:
@@ -334,10 +324,6 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
         if row.pk is not None
         else None
     )
-    partial = row.effect in PARTIAL_EFFECTS or (
-        previous is not None and previous[3] in PARTIAL_EFFECTS
-    )
-    inputs_before = live_detection_inputs(plant.pk) if partial else None
     current_fields = tuple(getattr(row, field) for field in FORECAST_AFFECTING_INCIDENT_FIELDS)
     forecast_changed = previous is None or previous != current_fields
     row.save()
@@ -356,8 +342,7 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
         if plant.forecast_updates_dirty_since is None:
             plant.forecast_updates_dirty_since = now
     before = incident_period(*previous[:3]) if previous is not None else None
-    period_changed = before != incident_period(row.starts_at, row.ends_at, row.cancelled_at)
-    if period_changed:
+    if before != incident_period(row.starts_at, row.ends_at, row.cancelled_at):
         incidents_changed(row.plant_id)
     starts, effects = {row.starts_at}, {row.effect}
     if previous is not None:
@@ -365,10 +350,6 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
         effects.add(previous[3])
     if forecast_changed and effects.intersection(WHOLE_PLANT_EFFECTS):
         whole_plant_record_changed(plant.pk, min(starts), now)
-    if inputs_before is not None:
-        outage_records_changed(plant, inputs_before, live_detection_inputs(plant.pk), now)
-    elif period_changed:
-        wake_unverified_scan(plant, now)
     return row
 
 

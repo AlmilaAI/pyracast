@@ -7,7 +7,6 @@ import pytest
 from django.conf import LazySettings
 from django.urls import reverse
 from django.utils import timezone
-from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Platform
 from pyracast.background.deadlines import LEASE
@@ -38,7 +37,6 @@ from pyracast.method_forecasts.outage_reference_runtime import MAX_DAILY_SATELLI
 from pyracast.method_forecasts.outage_runtime import (
     _claim,
     deliver_outage_detection,
-    dispatch_outage_detection,
     request_outage_rescan,
 )
 from pyracast.method_forecasts.outage_sources import satellite_request
@@ -53,9 +51,6 @@ from pyracast.method_forecasts.weather_requests import (
 )
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeSpec, OpenMeteoError
-from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.orchestration.kinds import OUTAGE_DETECTION
-from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.models import MountingType
 from pyracast.plants.outage_signals import initial_checkpoint
 from tests.support.api import verified_admin
@@ -75,7 +70,7 @@ DAY = timedelta(days=1)
 
 
 # ---------------------------------------------------------------------------
-# 40/UTC-day cap across build, replay, crashes, and rescan_outages
+# 40/UTC-day cap across build, replay, crashes and a rescan
 # ---------------------------------------------------------------------------
 
 
@@ -122,7 +117,7 @@ def test_daily_cap_of_40_spans_build_crashes_rescan_and_replay_with_exact_midnig
     next_midnight = datetime(2027, 4, 7, 0, 0, tzinfo=UTC)
     for step in range(55):
         if step == 10:
-            # Mid-day rescan_outages MUST NOT reset the plant's daily satellite attempt counter.
+            # A rescan at midday MUST NOT reset the plant's daily satellite attempt counter.
             request_outage_rescan(
                 Platform(harness.admin), harness.plant.pk, reason="Cap invariance", now=t
             )
@@ -139,9 +134,6 @@ def test_daily_cap_of_40_spans_build_crashes_rescan_and_replay_with_exact_midnig
     assert scan.satellite_attempts == 40
     assert scan.satellite_attempt_day == date(2027, 4, 6)
     assert scan.next_scan_at == next_midnight
-    # Reaching the cap does NOT page platform admins or raise unresolved alarm.
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(t).get(harness.region.pk, ())
-    assert delivery_health(t).counts["steps_waiting_for_platform_admin"] == 0
 
     # Even dispatching again before midnight sends 0 extra requests.
     drain_outage_queue(monkeypatch, next_midnight - timedelta(seconds=10))
@@ -200,9 +192,6 @@ def test_daily_cap_of_40_spans_build_crashes_rescan_and_replay_with_exact_midnig
     replay_scan.refresh_from_db()
     assert replay_scan.data_status == DetectionDataStatus.PENDING
     assert replay_scan.next_scan_at == datetime(2026, 9, 26, 0, 0, tzinfo=UTC)
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(replay_now).get(
-        replay_plant.region.pk, ()
-    )
 
     # Next UTC day resumes replay cleanly!
     drain_outage_queue(monkeypatch, datetime(2026, 9, 26, 0, 1, tzinfo=UTC))
@@ -315,7 +304,6 @@ def test_satellite_backfill_uses_non_operations_room_and_enforces_blockers_vs_ba
         scan.reference_unresolved_reason
         == OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
     )
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(t_block).get(harness.region.pk, ())
 
     # Restoring opening weight + open IncidentKind.ENDPOINT -> still satellite_access_unavailable.
     WeatherService.objects.filter(pk=service.pk).update(unverified_opening_weight=Decimal("100000"))
@@ -411,9 +399,6 @@ def test_satellite_backfill_uses_non_operations_room_and_enforces_blockers_vs_ba
     assert len(requests) == before_cap_reqs
     scan.refresh_from_db()
     assert scan.reference_unresolved_reason == ""
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(t_cap).get(
-        harness.region.pk, ()
-    )
 
     # Shared 429 cooldown backs off quietly past rate_limited_until with 0 alarms.
     WeatherService.objects.filter(pk=service.pk).update(
@@ -460,11 +445,8 @@ def test_backfill_yields_to_morning_windows_slots_and_opportunities_across_all_g
         next_scan_at=morning_win,
         data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
     )
-    broker = StubBroker()
-    actor = OUTAGE_DETECTION.make_actor(broker)
 
-    # 1. During update_windows: dispatch, _claim, deliver, prepare and before_send all yield.
-    assert dispatch_outage_detection(actor, now=morning_win) == 0
+    # 1. During update_windows: _claim, deliver, prepare and before_send all yield.
     monkeypatch.setattr(timezone, "now", lambda: morning_win)
     assert _claim(scan.pk) is None
     deliver_outage_detection(scan.pk)
@@ -478,7 +460,6 @@ def test_backfill_yields_to_morning_windows_slots_and_opportunities_across_all_g
         status=SlotStatus.PENDING,
     )
     OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=off_peak)
-    assert dispatch_outage_detection(actor, now=off_peak) == 0
     monkeypatch.setattr(timezone, "now", lambda: off_peak)
     assert _claim(scan.pk) is None
     deliver_outage_detection(scan.pk)
@@ -502,7 +483,7 @@ def test_backfill_yields_to_morning_windows_slots_and_opportunities_across_all_g
         )
     slot.delete()
 
-    # 3. During an open MorningOpportunity: dispatch, _claim and before_send yield (refunding).
+    # 3. During an open MorningOpportunity: _claim and before_send yield (refunding).
     spec = ExchangeSpec(Mode.PAID, Endpoint.SATELLITE, ExchangeKind.SATELLITE, "/v1/archive", 1, 24)
     meter = DatabaseExchangeMeter(access, Usage.SATELLITE_BACKFILL, lambda: off_peak)
     # Prepare succeeds while no morning work is open (creates RESERVED receipt).
@@ -522,7 +503,6 @@ def test_backfill_yields_to_morning_windows_slots_and_opportunities_across_all_g
         status=MorningOpportunityStatus.PENDING,
         available_at=off_peak + timedelta(minutes=2),
     )
-    assert dispatch_outage_detection(actor, now=off_peak) == 0
     assert _claim(scan.pk) is None
     with pytest.raises(OpenMeteoError, match="live_priority"):
         pending.before_send()
@@ -683,7 +663,6 @@ def test_resolved_satellite_blocker_clears_directly_into_cooldown_and_processing
         scan.reference_unresolved_reason
         == OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE
     )
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(now).get(harness.region.pk, ())
 
     # Resume admission but clear opening weight alongside a 429 cooldown: blocker must NOT clear.
     t_still_blocked = now + timedelta(hours=2, minutes=10)
@@ -710,9 +689,6 @@ def test_resolved_satellite_blocker_clears_directly_into_cooldown_and_processing
     assert requests == []
     assert scan.reference_unresolved_reason == ""
     assert scan.next_scan_at >= t_cooldown + timedelta(hours=2)
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(t_cooldown).get(
-        harness.region.pk, ()
-    )
 
     # 3. Re-enter SATELLITE_ACCESS_UNAVAILABLE via open ENDPOINT incident, then resolve it while
     # account is processing_busy (armed receipts filling max_processing_slots).
@@ -764,9 +740,6 @@ def test_resolved_satellite_blocker_clears_directly_into_cooldown_and_processing
     scan.refresh_from_db()
     assert requests == []
     assert scan.reference_unresolved_reason == ""
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(t_busy).get(
-        harness.region.pk, ()
-    )
 
 
 def test_clock_crossing_utc_midnight_during_gathering_and_replay_respects_daily_bounds(
@@ -971,7 +944,6 @@ def test_missing_paid_weather_service_records_satellite_access_unavailable_witho
     )
     assert scan.satellite_attempts == 0
     assert requests == []
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(now).get(harness.region.pk, ())
 
 
 def test_lost_claim_before_satellite_debit_exits_without_sending_or_overwriting_competitor(

@@ -12,7 +12,6 @@ from django.utils import timezone
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.incidents.detection_state import DetectionDataStatus, detection_status
 from pyracast.incidents.models import (
     PARTIAL_EFFECTS,
     UNPROVEN_VERDICTS,
@@ -323,43 +322,24 @@ def with_evidence_meter(
 
 
 def scan_scope_candidates(
-    plant_id: int, *, configuration_id: int | F, meter_identity_id: int | F | None
+    plant_id: int, *, configuration_id: int, meter_identity_id: int | None
 ) -> QuerySet[OutageCandidate]:
-    """The unretired candidates a scan of this configuration and meter found; the scope may
-    be read from the plant's scan row by an expression over the candidate's evidence."""
+    """The unretired candidates a scan of this configuration and meter found."""
     in_scope = with_evidence_meter(
         OutageCandidateEvidence.objects.alias(
             evidence_configuration=KeyTextTransform("configuration_id", "candidate__evidence")
         ).filter(
             candidate__plant_id=plant_id,
-            evidence_configuration=Cast(
-                configuration_id if isinstance(configuration_id, F) else Value(configuration_id),
-                CharField(),
-            ),
+            evidence_configuration=str(configuration_id),
         ),
         meter_identity_id,
     ).values("candidate_id")
     return OutageCandidate.objects.filter(pk__in=in_scope, retired_at__isnull=True)
 
 
-_OWED = "candidate__plant__outagedetectionscan__restart_owed_"
-
-
-def owed_restart_candidates(plant_id: int) -> QuerySet[OutageCandidate]:
-    """The pending cards the restart the plant's scan owes will replace, read in the same
-    statement as the debt: hidden from the write's commit until the restart retires them."""
-    return scan_scope_candidates(
-        plant_id,
-        configuration_id=F(f"{_OWED}configuration_id"),
-        meter_identity_id=F(f"{_OWED}meter_id"),
-    ).filter(review_status=OutageReviewStatus.PENDING)
-
-
 def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
-    return (
-        OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True)
-        .filter(~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"))
-        .exclude(pk__in=owed_restart_candidates(plant.pk).values("pk"))
+    return OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True).filter(
+        ~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through")
     )
 
 
@@ -403,14 +383,7 @@ def review_candidate(
     actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
     plant = lock_incident_plant(tenant_id, region_id, plant_id)
     row = available_candidates(plant).select_for_update().get(pk=candidate_id)
-    if (
-        row.revision != expected_revision
-        or row.review_status != OutageReviewStatus.PENDING
-        or (
-            row.kind != OutageCandidateKind.FULL_STOP
-            and detection_status(plant)["data_status"] == DetectionDataStatus.PENDING
-        )
-    ):
+    if row.revision != expected_revision or row.review_status != OutageReviewStatus.PENDING:
         raise StaleCandidateError(row)
     if isinstance(decision, ConfirmCandidate):
         incident = create_incident(access, tenant_id, region_id, plant_id, **decision.values)
