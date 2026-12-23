@@ -164,7 +164,7 @@ for (const { outage, action } of [
     { outage: plannedOutage, action: "Cancel planned outage" },
     { outage: activeOutage, action: "Cancel this record" },
 ])
-    test(`"${action}" stays unsaved and keeps the focus when a large update is not confirmed`, async ({
+    test(`"${action}" offers no date to correct when a large update asks for confirmation`, async ({
         page,
     }) => {
         await signIn(page);
@@ -186,14 +186,12 @@ for (const { outage, action } of [
         const form = page.locator("details form");
         const submit = form.getByRole("button", { name: action, exact: true });
         await submit.click();
-        const editDate = page.getByRole("button", {
-            name: "Edit date",
-            exact: true,
+        const confirmation = page.locator(".notice").filter({
+            hasText: "This change updates the forecasts of 38 days",
         });
-        await expect(editDate).toBeVisible();
+        await expect(confirmation).toBeFocused();
+        await expect(confirmation.getByRole("button")).toHaveText([action]);
         expect(await asksBeforeLeaving(page)).toBe(true);
-        await editDate.click();
-        await expect(submit).toBeFocused();
     });
 
 test("a planned outage keeps its second repeated hour when only its note changes", async ({

@@ -289,7 +289,7 @@ function ResolveOutageForm({
             {...form}
             stale={stale}
             saveLabel={t("save")}
-            dismissFocus='input[name="ends_at"]'
+            dateField='input[name="ends_at"]'
             changeOf={changeOf}
             onSubmit={(data) => onSubmit(changeOf(data))}
             onDiscard={onClose}
@@ -339,7 +339,6 @@ function CancelOutageForm({
             {...form}
             stale={stale}
             saveLabel={t(planned ? "cancelPlan" : "cancelOutage")}
-            dismissFocus="input, textarea, button"
             changeOf={changeOf}
             onSubmit={(data) => onSubmit(changeOf(data))}
             onDiscard={onDiscard}

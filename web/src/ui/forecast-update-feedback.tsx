@@ -60,7 +60,8 @@ export function LargeUpdateConfirmNotice({
     submitLabel: string;
     pending?: boolean;
     onConfirm: () => void;
-    onEditDate: () => void;
+    // Left out where the form has no date to correct.
+    onEditDate?: () => void;
 }) {
     const t = useTranslations("ForecastUpdates");
     const format = useFormat();
@@ -91,14 +92,16 @@ export function LargeUpdateConfirmNotice({
                 >
                     {submitLabel}
                 </button>
-                <button
-                    type="button"
-                    className="button secondary"
-                    disabled={pending}
-                    onClick={onEditDate}
-                >
-                    {t("editDate")}
-                </button>
+                {onEditDate && (
+                    <button
+                        type="button"
+                        className="button secondary"
+                        disabled={pending}
+                        onClick={onEditDate}
+                    >
+                        {t("editDate")}
+                    </button>
+                )}
             </div>
         </div>
     );

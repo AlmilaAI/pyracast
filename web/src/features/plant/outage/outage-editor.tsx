@@ -60,8 +60,6 @@ import {
 } from "./outage-workflow-form";
 import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
 
-export { useHeldFocus } from "./outage-workflow-form";
-
 // `capacityHref` links an administrator to the capacity rows; a viewer, who cannot change them, gets none.
 export type Ceilings = {
     rows: CapacityRow[];
@@ -584,7 +582,7 @@ export function OutageEditor({
                 {...form}
                 stale={stale}
                 saveLabel={t("save")}
-                dismissFocus='input[name="starts_at"], input[name="ends_at"]'
+                dateField='input[name="starts_at"], input[name="ends_at"]'
                 changeOf={changeOf}
                 onDiscard={onClose}
                 close={{ label: t("closeForm"), onClose }}
