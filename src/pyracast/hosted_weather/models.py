@@ -283,7 +283,7 @@ class WeatherGridDisposition(models.Model):
 
 
 SUBSCRIPTION_MONTHLY_CALLS = 5_000_000
-# Reserve one fifth for morning forecasts, outage scans and same-day reads.
+# Reserve one fifth for morning forecasts, stop checks and same-day reads.
 OPERATIONS_RESERVE = SUBSCRIPTION_MONTHLY_CALLS // 5
 HISTORY_MAX_MONTHLY_CALLS = min(1_000_000, SUBSCRIPTION_MONTHLY_CALLS - OPERATIONS_RESERVE)
 

@@ -50,7 +50,6 @@ from pyracast.forecasts.models import (
     RestoreHold,
     SnapshotSourceKind,
 )
-from pyracast.incidents.detection_state import OutageReferenceUnresolvedReason
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
@@ -81,7 +80,6 @@ from pyracast.method_forecasts.forecast_update_reconcile import (
 )
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
-from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
 from pyracast.method_forecasts.readiness import not_forecast_yet_region_ids
 from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
@@ -173,10 +171,6 @@ class Window:
     @property
     def recent(self) -> datetime:
         return self.now - RECENT_WINDOW
-
-    @cached_property
-    def unresolved_references(self) -> Mapping[int, OutageReferenceUnresolvedReason]:
-        return current_unresolved_references()
 
     @cached_property
     def restore_hold(self) -> RestoreHold | None:
@@ -287,9 +281,7 @@ def _regular_mail_not_planned(window: Window) -> Q:
 
 
 def _steps_waiting(window: Window) -> Q:
-    return _regions(
-        waiting.waiting_steps(window.now, unresolved=window.unresolved_references).keys()
-    )
+    return _regions(waiting.waiting_steps(window.now).keys())
 
 
 def _not_forecast_yet(window: Window) -> Q:
@@ -773,12 +765,6 @@ CHECKS: tuple[Check, ...] = (
         "delayed_shadow_updates",
         "plants",
         lambda window: _regions(regions_missing_shadow_issue(window.now)),
-        alarm=False,
-    ),
-    Check(
-        "outage_reference_unresolved",
-        "plants",
-        lambda window: _regions(window.unresolved_references.keys()),
         alarm=False,
     ),
     Check(

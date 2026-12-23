@@ -50,7 +50,6 @@ from pyracast.method_forecasts.background_admission import (
 )
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
-from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
 from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judgements
@@ -72,7 +71,6 @@ from pyracast.orchestration.kinds import (
     METERING,
     METHOD_ISSUE,
     MORNING_WEATHER,
-    OUTAGE_DETECTION,
     OUTBOUND_MAIL,
     PRODUCTION_IMPORT,
     REMINDER,
@@ -256,11 +254,7 @@ def dispatch_epias(
     )
 
 
-def _outages(
-    judge: Actor[[int], None],
-    detector: Actor[[int], None],
-    now: datetime,
-) -> PhaseOutcome:
+def _outages(judge: Actor[[int], None], now: datetime) -> PhaseOutcome:
     published = 0
     failure = ""
     try:
@@ -269,16 +263,12 @@ def _outages(
         failure = type(error).__name__
         log_failure(logger, "open_stop_checks_failed", error)
         close_old_connections()
-    for dispatch, actor in (
-        (dispatch_stop_judgements, judge),
-        (dispatch_outage_detection, detector),
-    ):
-        try:
-            published += dispatch(actor, now=now)
-        except Exception as error:
-            failure = failure or type(error).__name__
-            log_failure(logger, "outage_publish_failed", error, actor=actor.actor_name)
-            close_old_connections()
+    try:
+        published = dispatch_stop_judgements(judge, now=now)
+    except Exception as error:
+        failure = failure or type(error).__name__
+        log_failure(logger, "outage_publish_failed", error, actor=judge.actor_name)
+        close_old_connections()
     return PhaseOutcome(published=published, error=failure)
 
 
@@ -343,15 +333,7 @@ def phases(
                 )
             ),
         ),
-        (
-            "outage_detection",
-            partial(
-                _outages,
-                actors[STOP_JUDGEMENT.actor],
-                actors[OUTAGE_DETECTION.actor],
-                now,
-            ),
-        ),
+        ("outage_detection", partial(_outages, actors[STOP_JUDGEMENT.actor], now)),
     )
 
 
