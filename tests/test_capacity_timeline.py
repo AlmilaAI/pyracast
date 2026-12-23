@@ -104,6 +104,12 @@ def powers(*station_ac: float | None, total: float | None = None, dc: float = 12
     )
 
 
+@pytest.mark.parametrize("row", [Row(1, FIRST, 100, 120), powers(5, 1)])
+def test_inverter_ac_in_service_refuses_a_station_the_row_does_not_hold(row: Row) -> None:
+    with pytest.raises(ValueError, match="not in the row's station count"):
+        inverter_ac(row, stations(at(8), None, 3))
+
+
 def panels_left(rows: Sequence[Row], *losses: PartialOutage, hour: float = 12) -> float:
     return capacity_timeline(rows, losses, ZONE).at(at(hour)).capacity.dc_mw
 

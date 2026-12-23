@@ -112,16 +112,21 @@ class CapacityInService:
         A share of the export limit is no substitute: a plant can reach it with a station out."""
         if not (out := self.stations_out):
             return None
+        weights = self._checked_weights()
         by_station = _recorded_station_ac(self.row)
-        if len(by_station) == self.row.inverter_station_count:
+        if len(by_station) == len(weights):
             return fsum(ac for number, ac in by_station.items() if number not in out)
         whole = self.row.inverter_capacity_mw
         return None if whole is None else self._left_by_stations(whole)
 
-    def _left_by_stations(self, whole_mw: float) -> float:
+    def _checked_weights(self) -> dict[int, float]:
         weights = _station_weights(self.row)
         if not self.stations_out <= weights.keys():
             raise ValueError(f"Stations out on {self.day} are not in the row's station count.")
+        return weights
+
+    def _left_by_stations(self, whole_mw: float) -> float:
+        weights = self._checked_weights()
         left = fsum(weight for number, weight in weights.items() if number not in self.stations_out)
         return whole_mw * left / fsum(weights.values())
 
