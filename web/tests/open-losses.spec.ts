@@ -1252,6 +1252,51 @@ test("Forecast announces only the matching return when the loss read lands last"
     expect(data.writes).toHaveLength(1);
 });
 
+test("Forecast tells a member's station losses apart while their requests wait for approval", async ({
+    page,
+}) => {
+    await site(page, "viewer");
+    await page.route("**/plants/21/outages/**", (route) =>
+        route.fulfill({
+            json: {
+                ...paged([
+                    {
+                        ...station,
+                        pending_request_id: 8,
+                        pending_return_request_id: 8,
+                    },
+                    {
+                        ...station,
+                        id: 53,
+                        title: "Fuse change",
+                        stations_out: [7],
+                        pending_request_id: 9,
+                    },
+                ]),
+                can_propose: true,
+                proposal_unavailable_reason: null,
+            },
+        }),
+    );
+    await page.goto(forecast);
+    for (const [title, number, request] of [
+        [station.title, 4, 8],
+        ["Fuse change", 7, 9],
+    ] as const) {
+        const row = loss(page, title);
+        await expect(
+            row.getByText(`Inverter station ${number} out since 7 Dec 2026.`, {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(row.getByRole("link")).toHaveAttribute(
+            "href",
+            "/app/w/1/inbox/?request=" + request,
+        );
+        await expect(row.getByRole("button")).toHaveCount(0);
+    }
+});
+
 for (const screen of ["outages", "forecast"] as const) {
     test(`${screen} retires a matched receipt when the return stops waiting`, async ({
         page,

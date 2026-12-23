@@ -399,7 +399,6 @@ function useReturnReceipt(
 
 function lossState(
     row: OutageRow,
-    question: OpenLossQuestion,
     since: string,
     t: ReturnType<typeof useTranslations<"OpenLosses">>,
     format: ReturnType<typeof useFormat>,
@@ -427,7 +426,8 @@ function lossState(
                   ),
                   since,
               });
-    if (question !== "expected_return" || !row.expected_return_on) return state;
+    if (row.open_loss_question !== "expected_return" || !row.expected_return_on)
+        return state;
     const day = format.day(row.expected_return_on).replaceAll(" ", "\u00a0");
     return `${state} ${t("expectedReturnState", { day })}`;
 }
@@ -736,9 +736,7 @@ export function OpenLossCheck({
         const first = toPlantInput(row.starts_at, timezone).slice(0, 10);
         const day = format.day(first).replaceAll(" ", "\u00a0");
         const state =
-            upper?.kind === "question" &&
-            !inline &&
-            lossState(row, upper.question, day, t, format, units, timezone);
+            upper && !inline && lossState(row, day, t, format, units, timezone);
         const question =
             upper?.kind === "question" &&
             direct &&
@@ -751,34 +749,36 @@ export function OpenLossCheck({
             !upper.returnHeld &&
             canReturn &&
             (direct || (propose && !limit));
-        const showText =
-            !!text &&
-            (showAnswer ||
-                (!inline && showReturn) ||
-                !!rowError ||
-                inCardConflict === row.id ||
-                (!inline && limit));
         if (
             !active &&
             upper?.kind === "question" &&
-            !showText &&
+            !text &&
             !showReturn &&
             !upper.link
         )
             return null;
         return (
             <>
-                {upper?.kind === "waiting_return" ? (
-                    matched === row.id ? (
-                        result
-                    ) : (
-                        <p>{receipt("pending")}</p>
-                    )
-                ) : showText ? (
+                {!inline && (
+                    <h4
+                        id={`${heading}-${row.id}`}
+                        className={
+                            // The sentence below names the stations.
+                            state && row.effect === "stations_out"
+                                ? "sr-only"
+                                : undefined
+                        }
+                    >
+                        {titleOf(row)}
+                    </h4>
+                )}
+                {text && (
                     <p className={question ? "notice warning" : undefined}>
                         {text}
                     </p>
-                ) : null}
+                )}
+                {upper?.kind === "waiting_return" &&
+                    (matched === row.id ? result : <p>{receipt("pending")}</p>)}
                 {upper?.link && (
                     <OutageApproval
                         link={upper.link}
@@ -869,25 +869,13 @@ export function OpenLossCheck({
             ? shown.flatMap((row) => {
                   const body = renderLossBody(row, false);
                   if (!body) return [];
-                  const titleId = `${heading}-${row.id}`;
                   return [
                       <div
                           key={row.id}
                           className="outage-candidate"
                           role="group"
-                          aria-labelledby={titleId}
+                          aria-labelledby={`${heading}-${row.id}`}
                       >
-                          <h4
-                              id={titleId}
-                              className={
-                                  // The sentence below names the stations.
-                                  row.effect === "stations_out"
-                                      ? "sr-only"
-                                      : undefined
-                              }
-                          >
-                              {titleOf(row)}
-                          </h4>
                           {body}
                       </div>,
                   ];
