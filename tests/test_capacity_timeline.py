@@ -1,9 +1,12 @@
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from pyracast.errors import DomainError
 from pyracast.incidents.capacity_in_service import (
@@ -12,7 +15,11 @@ from pyracast.incidents.capacity_in_service import (
     check_partial_outages,
     check_whole_days,
 )
-from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
+from pyracast.incidents.capacity_timeline import (
+    CapacityInServiceError,
+    PartialOutage,
+    capacity_timeline,
+)
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import CapacityStation, Row
 
@@ -72,7 +79,7 @@ def test_inverter_ac_in_service_leaves_out_the_stations_named_by_any_record() ->
     assert inverter_ac(equal, *losses) == 88
     assert inverter_ac(unequal, *losses) == 80
     one_unknown = (replace(unequal.stations[0], ac_capacity_mw=None), *unequal.stations[1:])
-    assert inverter_ac(replace(unequal, stations=one_unknown), *losses) == 88
+    assert inverter_ac(replace(unequal, stations=one_unknown), *losses) == 80
 
 
 def test_inverter_ac_in_service_is_unknown_without_a_station_out_or_its_ac() -> None:
@@ -81,6 +88,105 @@ def test_inverter_ac_in_service_is_unknown_without_a_station_out_or_its_ac() -> 
     assert inverter_ac(known, panels(at(8), at(14), 60)) is None
     assert inverter_ac(known, stations(at(14), None, 1)) is None
     assert inverter_ac(SITE, stations(at(8), None, 1)) is None
+
+
+def powers(*station_ac: float | None, total: float | None = None, dc: float = 120) -> Row:
+    return Row(
+        1,
+        FIRST,
+        100,
+        dc,
+        len(station_ac),
+        total,
+        stations=tuple(
+            CapacityStation(number, ac_capacity_mw=ac) for number, ac in enumerate(station_ac, 1)
+        ),
+    )
+
+
+@pytest.mark.parametrize("row", [Row(1, FIRST, 100, 120), powers(5, 1)])
+def test_inverter_ac_in_service_refuses_a_station_the_row_does_not_hold(row: Row) -> None:
+    with pytest.raises(ValueError, match="not in the row's station count"):
+        inverter_ac(row, stations(at(8), None, 3))
+
+
+def panels_left(rows: Sequence[Row], *losses: PartialOutage, hour: float = 12) -> float:
+    return capacity_timeline(rows, losses, ZONE).at(at(hour)).capacity.dc_mw
+
+
+def out(*numbers: int) -> PartialOutage:
+    return stations(at(0), None, *numbers)
+
+
+@pytest.mark.parametrize(
+    ("row", "numbers", "left"),
+    [
+        pytest.param(powers(5, 1), [1], 20, id="own-power"),
+        pytest.param(powers(5, None, None, total=8), [2], 97.5, id="what-the-total-leaves"),
+        pytest.param(powers(5, 1, None), [1], 120 * 4 / 9, id="average-without-a-total"),
+        pytest.param(powers(5, 1, None, total=6), [3], 80, id="average-when-nothing-is-left"),
+        pytest.param(powers(None, None, None, total=8), [2], 80, id="nothing-recorded"),
+    ],
+)
+def test_a_station_out_takes_the_panels_of_its_recorded_power(
+    row: Row, numbers: list[int], left: float
+) -> None:
+    assert panels_left((row,), out(*numbers)) == pytest.approx(left)
+
+
+def test_the_station_powers_of_each_hour_count_during_one_outage() -> None:
+    changed = replace(powers(5, 5), entry=2, first_day=MONDAY + DAY)
+    grown = replace(powers(5, 5, 10, dc=240), entry=3, first_day=MONDAY + 2 * DAY)
+    rows = (powers(5, 1), changed, grown)
+    left = [panels_left(rows, out(1), hour=hour) for hour in (12, 36, 60)]
+    assert left == pytest.approx([20, 60, 180])
+
+
+def test_unequal_stations_out_together_are_taken_once_each() -> None:
+    row = powers(5, 1, 2)
+    assert panels_left((row,), out(1), out(1, 2)) == pytest.approx(30)
+    assert panels_left((row,), out(1), panels(at(0), None, 40)) == 40
+    assert panels_left((row,), out(1), panels(at(0), None, 50)) == pytest.approx(45)
+
+
+@pytest.mark.parametrize(
+    ("count", "station_ac", "total"),
+    [(2, 0.7, 1.4), (3, 1.4, 4.2), (7, 0.1, 0.7), (28, 3.57, 99.96)],
+)
+def test_equal_stations_leave_the_same_figure_recorded_or_not(
+    count: int, station_ac: float, total: float
+) -> None:
+    dc = 130.48
+    unrecorded = powers(*[None] * count, total=total, dc=dc)
+    recorded = powers(*[station_ac] * count, total=total, dc=dc)
+    partly = powers(station_ac, *[None] * (count - 1), total=total, dc=dc)
+    for lost in range(1, count):
+        loss = out(*range(1, lost + 1))
+        expected = dc * (count - lost) / count
+        assert [panels_left((row,), loss) for row in (unrecorded, recorded, partly)] == [
+            expected
+        ] * 3
+        assert inverter_ac(unrecorded, loss) == total * (count - lost) / count
+
+
+@settings(max_examples=200)
+@given(
+    station_ac=st.lists(st.none() | st.floats(0.01, 500), min_size=1, max_size=12),
+    total=st.none() | st.floats(0.01, 6000),
+    data=st.data(),
+)
+def test_the_panels_left_fall_with_each_station_and_end_with_the_last(
+    station_ac: list[float | None], total: float | None, data: st.DataObject
+) -> None:
+    row = powers(*station_ac, total=total)
+    order = data.draw(st.permutations(range(1, len(station_ac) + 1)))
+    left = [120.0, *(panels_left((row,), out(*order[:lost])) for lost in range(1, len(order)))]
+    assert all(0 < after <= before for before, after in pairwise(left))
+
+    stopped = capacity_timeline((row,), [out(*order)], ZONE).at(at(12)).capacity
+    assert stopped.every_station_out
+    with pytest.raises(CapacityInServiceError):
+        _ = stopped.dc_mw
 
 
 def test_changes_at_one_moment_make_one_period() -> None:

@@ -202,17 +202,18 @@ export function outageValues(
 }
 
 function StationChoice({
-    count,
+    capacity,
     chosen,
     capacityHref,
 }: {
-    count: number | null | undefined;
+    capacity: CapacityRow;
     chosen: readonly number[];
     capacityHref: string | null;
 }) {
     const t = useTranslations("Outages");
     const help = useId();
     const error = useFieldError("stations_out");
+    const count = capacity.inverter_station_count;
     if (!count)
         return (
             <Notice>
@@ -223,6 +224,9 @@ function StationChoice({
                 )}
             </Notice>
         );
+    const sizesRecorded =
+        capacity.stations.filter((station) => station.ac_capacity_mw !== null)
+            .length === count;
     return (
         <fieldset
             className={styles.stations}
@@ -231,6 +235,7 @@ function StationChoice({
             <legend>{t("stationsLegend")}</legend>
             <p className="field-hint" id={help}>
                 {t("stationsHelp")}
+                {!sizesRecorded && ` ${t("stationsDifferHelp")}`}
             </p>
             {error && (
                 <p className="field-error" id={`${help}-error`}>
@@ -417,7 +422,7 @@ export function OutageFields({
             )}
             {effect === "stations_out" && ceilings && capacity && (
                 <StationChoice
-                    count={capacity.inverter_station_count}
+                    capacity={capacity}
                     chosen={outage?.stations_out ?? []}
                     capacityHref={ceilings.capacityHref}
                 />

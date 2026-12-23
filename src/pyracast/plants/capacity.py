@@ -442,11 +442,11 @@ def limit_changes(rows: Sequence[Row]) -> tuple[Row, ...]:
     return tuple(next(run) for _, run in groupby(rows, key=lambda row: row.limits))
 
 
-def first_difference(
-    before: Sequence[Row],
-    after: Sequence[Row],
+def first_difference[T: Dated](
+    before: Sequence[T],
+    after: Sequence[T],
     *,
-    key: Callable[[Row], object] = attrgetter("limits"),
+    key: Callable[[T], object] = attrgetter("limits"),
 ) -> date | None:
     """The first day on which the values in force differ."""
     for day in sorted({row.first_day for row in (*before, *after)}):
