@@ -166,10 +166,6 @@ def test_setup_csrf_deleted_regions_and_missing_binding_states() -> None:
     response = client.get(reverse("admin:workspace_plant", args=(region.pk,)))
     assert response.status_code == 200
     assert b"No plant has been submitted" in response.content
-    assert (
-        b'<span class="step-state">To do</span>'
-        b'<span class="step-name">Plant sent for approval</span>' in response.content
-    )
     assert b'value="approve"' not in response.content
     assert b'id="provider-title"' not in response.content
     plant_without_declaration(system, region, "Legacy plant")

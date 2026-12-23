@@ -2532,8 +2532,8 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
     assert "weather_history_stopped" not in delivery_health(weather.clock.now).alarms
     deadline = GATE_DAY + DAY + due_hour * HOUR
     for language, copy in (
-        ("en", f"Next attempt: 11 Dec 2026, {due_hour:02}:00 UTC"),
-        ("tr", f"Sonraki deneme: 11 Ara 2026, {due_hour:02}:00 UTC"),
+        ("en", f"Next attempt: 11 Dec 2026, {due_hour + 3:02}:00"),
+        ("tr", f"Sonraki deneme: 11 Ara 2026, {due_hour + 3:02}:00"),
     ):
         plain = re.sub(r"\s+", " ", strip_tags(weather.page(plant, language)))
         assert copy in plain

@@ -12,7 +12,7 @@
     {% for issue in incidents %}
       <article>
         <h3><a href="#feed-{{ issue.collection_id }}">{{ issue.collection.eic }} · {% if issue.collection.source_kind == "realtime_generation" %}{% translate "Real-time generation" %}{% else %}{% translate "Settlement injection" %}{% endif %}</a></h3>
-        <p>{{ issue.message }} · {{ issue.opened_at|date:"j M Y H:i T" }}</p>
+        <p>{{ issue.message }} · {{ issue.opened_at|date:"j M Y H:i" }}</p>
         {% if issue.period %}
           <p>{{ issue.period.period_start|date:"j M Y" }} – {{ issue.period.period_end|date:"j M Y" }}</p>
           {% with call=issue.causal_transmission %}
@@ -36,7 +36,7 @@
         <dl class="facts facts--compact">
           <div><dt>{% translate "Active plants" %}</dt><dd>{{ feed.consumers }}</dd></div>
           <div><dt>{% translate "Latest complete" %}</dt><dd>{{ feed.latest|date:"j M Y"|default:"—" }}</dd></div>
-          <div><dt>{% translate "Next check" %}</dt><dd>{{ feed.next_check|date:"j M Y H:i T"|default:"—" }}</dd></div>
+          <div><dt>{% translate "Next check" %}</dt><dd>{{ feed.next_check|date:"j M Y H:i"|default:"—" }}</dd></div>
           <div><dt>{% translate "Remaining gaps" %}</dt><dd>{{ feed.gaps|default:"0" }}</dd></div>
           {% if feed.overdue_months %}<div><dt>{% translate "Months still missing" %}</dt><dd>{% for month in feed.overdue_months %}{{ month.period_start|date:"M Y" }}{% if not forloop.last %}, {% endif %}{% endfor %}</dd></div>{% endif %}
           <div><dt>{% translate "Open incidents" context "market collection" %}</dt><dd>{{ feed.incidents|default:"0" }}</dd></div>

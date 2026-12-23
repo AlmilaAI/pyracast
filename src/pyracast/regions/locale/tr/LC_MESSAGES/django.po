@@ -8,9 +8,6 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
-msgid "%(calls)s calls (%(weight)s weight)"
-msgstr "%(calls)s çağrı (%(weight)s ağırlık)"
-
 msgid "%(count)s arrays"
 msgstr "%(count)s dizi"
 
@@ -166,14 +163,6 @@ msgstr ""
 msgid "%(provider)s · %(identity)s · key revision %(revision)s"
 msgstr "%(provider)s · %(identity)s · anahtar revizyonu %(revision)s"
 
-#, python-format
-msgid ""
-"%(queues)s holds messages, but nothing consumes them. Check that its worker "
-"runs."
-msgstr ""
-"%(queues)s kuyruğunda bekleyen mesajlar var ama onları tüketen yok. "
-"İşçisinin çalıştığını denetleyin."
-
 msgid "%(ready)s of %(total)s records ready"
 msgstr "%(total)s kaydın %(ready)s tanesi hazır"
 
@@ -191,8 +180,8 @@ msgstr ""
 msgid "(%(count)s already saved)"
 msgstr "(%(count)s zaten kayıtlı)"
 
-msgid "0 calls (0 weight)"
-msgstr "0 çağrı (0 ağırlık)"
+msgid "(Türkiye time)"
+msgstr "(Türkiye saati)"
 
 msgid "30 minutes"
 msgstr "30 dakika"
@@ -322,6 +311,9 @@ msgstr "Kabul edilen piyasa önerisi"
 msgid "Account"
 msgstr "Hesap"
 
+msgid "Account and alarm emails"
+msgstr "Hesap ve alarm e-postaları"
+
 msgid "Account and invitation emails with an unknown outcome"
 msgstr "Sonucu bilinmeyen hesap ve davet e-postaları"
 
@@ -429,6 +421,9 @@ msgstr "Tüm işlemler"
 
 msgid "All plants in review"
 msgstr "İncelemedeki tüm santraller"
+
+msgid "All records"
+msgstr "Tüm kayıtlar"
 
 msgid "All results (%(count)s)"
 msgstr "Tüm sonuçlar (%(count)s)"
@@ -679,6 +674,9 @@ msgstr "Santrale dön"
 msgid "Back to plants"
 msgstr "Santrallere dön"
 
+msgid "Back to the console"
+msgstr "Konsola dön"
+
 msgid "Background"
 msgstr "Arka plan"
 
@@ -771,6 +769,9 @@ msgstr "Kalibrasyon çalışması sayfaları"
 msgid "Calibration runs"
 msgstr "Kalibrasyon çalışmaları"
 
+msgid "Calibrations in use"
+msgstr "Kullanılan kalibrasyonlar"
+
 msgctxt "console"
 msgid "Cancel"
 msgstr "Vazgeç"
@@ -817,6 +818,9 @@ msgstr "Türü değiştir"
 
 msgid "Change requests"
 msgstr "Değişiklik talepleri"
+
+msgid "Change the EIC code"
+msgstr "EIC kodunu değiştir"
 
 msgid "Change workspace administrator"
 msgstr "Çalışma alanı yöneticisini değiştir"
@@ -890,9 +894,6 @@ msgstr "Bağlantı alanlarını ve aşağıdaki mesajları denetleyin."
 
 msgid "Check the connection, daily quota and recent collections."
 msgstr "Bağlantıyı, günlük kotayı ve son veri toplama işlerini kontrol edin."
-
-msgid "Check the dedicated notification worker."
-msgstr "Ayrı bildirim işçisini denetleyin."
 
 msgid ""
 "Check the dispatcher and worker; the dispatcher recovers expired leases."
@@ -1074,9 +1075,6 @@ msgstr "Devre dışı istasyonlar veya azalan panel gücü için tam günler se�
 msgid "Choose yes or no."
 msgstr "Evet veya hayır seçin."
 
-msgid "Claimed turns (ordinary vs internal)"
-msgstr "Alınan sıralar (normal / dahili)"
-
 msgid "Clear"
 msgstr "Temizle"
 
@@ -1241,9 +1239,6 @@ msgid ""
 msgstr ""
 "Bağlantı doğrulanamadı. Özel kimlik bilgilerini ve tesis ayarlarını "
 "denetleyin."
-
-msgid "Connections needing attention"
-msgstr "İşlem gereken bağlantılar"
 
 msgid "Consumers"
 msgstr "Tüketiciler"
@@ -1431,9 +1426,6 @@ msgstr "Zamanlayıcı sorunları"
 
 msgid "Distance of the move"
 msgstr "Taşıma mesafesi"
-
-msgid "Distinct observed plants"
-msgstr "Tekil izlenen santraller"
 
 msgid "Distinct open series"
 msgstr "Etkilenen açık seri"
@@ -1975,6 +1967,11 @@ msgstr "İnceleme için"
 msgid "Forecast"
 msgstr "Tahmin"
 
+msgid ""
+"Forecast and email work has stopped. Look at the rabbitmq service on the "
+"server."
+msgstr "Tahmin ve e-posta işleri durdu. Sunucuda rabbitmq servisine bakın."
+
 msgid "Forecast check"
 msgstr "Tahmin kontrolü"
 
@@ -2004,6 +2001,10 @@ msgstr "Tahmin e-postası ayarları kaydedildi"
 
 msgid "Forecast email updated"
 msgstr "Tahmin e-postası güncellendi"
+
+msgid ""
+"Forecast emails are late. Look at the notifications service on the server."
+msgstr "Tahmin e-postaları gecikti. Sunucuda notifications servisine bakın."
 
 msgid "Forecast emails prepared with partial forecasts"
 msgstr "Kısmi tahminle hazırlanan tahmin e-postaları"
@@ -2266,9 +2267,6 @@ msgstr "Dahili"
 
 msgid "Internal approved"
 msgstr "Dahili onaylı"
-
-msgid "Internal claims"
-msgstr "Dahili alımlar"
 
 msgid "Internal in review"
 msgstr "Dahili incelemede"
@@ -2576,6 +2574,9 @@ msgstr "Konum revizyonu"
 msgid "Location saved. Plant in review."
 msgstr "Konum kaydedildi. Santral incelemede."
 
+msgid "Locations"
+msgstr "Konumlar"
+
 msgid "Lock contention"
 msgstr "Kilit çakışması"
 
@@ -2633,8 +2634,8 @@ msgstr "E-posta reddedildi"
 msgid "Mail sender forbidden"
 msgstr "E-posta göndericisine izin verilmedi"
 
-msgid "Make workspace administrator"
-msgstr "Çalışma alanı yöneticisi yap"
+msgid "Make administrator"
+msgstr "Yönetici yap"
 
 msgid "Manage in settings"
 msgstr "Ayarlarda yönet"
@@ -2682,9 +2683,6 @@ msgid ""
 msgstr ""
 "Piyasa veri toplama durduruldu. Kayıtlı geçmiş ve açık sorunlar korundu. "
 "Diğer akışlar ve planlar devam ediyor."
-
-msgid "Market data"
-msgstr "Piyasa verileri"
 
 #, python-format
 msgid ""
@@ -2746,6 +2744,9 @@ msgstr "Üye: santralleri görür ve değişiklik talebi gönderir"
 
 msgid "Members"
 msgstr "Üyeler"
+
+msgid "Members removed"
+msgstr "Çıkarılan üyeler"
 
 msgid "Menu"
 msgstr "Menü"
@@ -2821,6 +2822,10 @@ msgstr "Aylık onarım sınırına ulaşıldı"
 
 msgid "Months still missing"
 msgstr "Hâlâ gelmeyen aylar"
+
+#, python-format
+msgid "Morning update of %(slot)s: %(reason)s"
+msgstr "%(slot)s sabah güncellemesi: %(reason)s"
 
 msgid "Morning weather data late"
 msgstr "Sabah hava verisi geç geliyor"
@@ -2945,9 +2950,6 @@ msgstr "Açık davet yok."
 
 msgid "No live forecast for today or later used this observation."
 msgstr "Bugün veya sonrası için bu gözlemi kullanan canlı tahmin yok."
-
-msgid "No location changes are waiting for review."
-msgstr "İnceleme bekleyen konum değişikliği yok."
 
 msgid "No market units verified yet."
 msgstr "Henüz bir piyasa birimi doğrulanmadı."
@@ -3313,9 +3315,6 @@ msgstr ""
 "Yalnızca dosyadaki bilgiler kontrol edilir. Eksik bilgiler doğrulanmış "
 "sayılmaz."
 
-msgid "Open"
-msgstr "Aç"
-
 msgctxt "grid status"
 msgid "Open"
 msgstr "Açık"
@@ -3363,9 +3362,6 @@ msgstr "İşlemleri aç"
 msgid "Open the running calculation"
 msgstr "Süren hesaplamayı aç"
 
-msgid "Open weather grid review"
-msgstr "Hava ızgarası incelemesini aç"
-
 msgid "Open weather incidents"
 msgstr "Açık hava verisi olayları"
 
@@ -3389,9 +3385,6 @@ msgstr "İşletme (sabahlar ve taramalar): %(calls)s çağrı · %(weight)s ağ�
 
 msgid "Ordinary"
 msgstr "Normal"
-
-msgid "Ordinary claims"
-msgstr "Normal alımlar"
 
 msgid "Ordinary workspaces"
 msgstr "Normal çalışma alanları"
@@ -3422,6 +3415,9 @@ msgstr "Kesinti eklendi"
 
 msgid "Outage cancelled"
 msgstr "Kesinti iptal edildi"
+
+msgid "Outage decisions"
+msgstr "Kesinti kararları"
 
 msgid "Outage detection"
 msgstr "Kesinti tespiti"
@@ -3714,9 +3710,6 @@ msgstr "Santral teknik bilgileri eklendi"
 msgid "Plant time zone"
 msgstr "Santralin saat dilimi"
 
-msgid "Plant totals"
-msgstr "Santral toplamları"
-
 msgid "Plant, location or workspace"
 msgstr "Santral, konum veya çalışma alanı"
 
@@ -3991,9 +3984,6 @@ msgstr ""
 msgid "Publication failure"
 msgstr "Yayımlama başarısız"
 
-msgid "Published"
-msgstr "Yayımlanan"
-
 msgid "Purpose"
 msgstr "Amaç"
 
@@ -4223,6 +4213,10 @@ msgstr "Kalan kapasite: %(ops)s işletme · %(non_ops)s geçmiş ve tanı"
 
 msgid "Remove"
 msgstr "Kaldır"
+
+msgctxt "workspace member"
+msgid "Remove"
+msgstr "Çıkar"
 
 msgid "Remove code (held)"
 msgstr "Kodu sil (durdurulmuş)"
@@ -4544,9 +4538,6 @@ msgstr ""
 msgid "Review the recorded error before requesting the calibration again."
 msgstr "Kalibrasyonu yeniden istemeden önce kaydedilen hatayı inceleyin."
 
-msgid "Review the recorded error of the plant's morning update."
-msgstr "Santralin sabah güncellemesindeki kayıtlı hatayı inceleyin."
-
 msgid ""
 "Review the recorded error, target period and reported-production connection."
 msgstr "Kayıtlı hatayı, ilgili dönemi ve EPİAŞ bağlantısını inceleyin."
@@ -4584,9 +4575,6 @@ msgstr "İnceleyen"
 
 msgid "Reviewed occurrences"
 msgstr "İncelenen kayıt"
-
-msgid "Revision"
-msgstr "Revizyon"
 
 msgid "Revision conflict"
 msgstr "Sürüm çakışması"
@@ -4801,9 +4789,6 @@ msgstr "Seri geçmişi incelendi; devam ediliyor"
 
 msgid "Service health"
 msgstr "Hizmet sağlığı"
-
-msgid "Service lane"
-msgstr "Hizmet kuyruğu"
 
 msgid ""
 "Set a new effective mapping with the verified market units to resume daily "
@@ -5205,13 +5190,6 @@ msgid "The account changed. Reload this page."
 msgstr "Hesap değişti. Bu sayfayı yeniden yükleyin."
 
 msgid ""
-"The broker has not declared %(queues)s, so nothing consumes its messages. "
-"Check that its worker runs."
-msgstr ""
-"%(queues)s kuyruğu mesaj kuyruğunda tanımlı değil; iletilerini tüketen yok. "
-"İşçisinin çalıştığını denetleyin."
-
-msgid ""
 "The calibration in use changed after this one was calculated. Calculate a "
 "new calibration."
 msgstr ""
@@ -5249,13 +5227,6 @@ msgstr ""
 
 msgid "The directory no longer matches the meter."
 msgstr "Dizin artık sayaçla eşleşmiyor."
-
-msgid ""
-"The dispatcher renews its heartbeat only after the message broker answers "
-"and is restarted otherwise. Check the message broker."
-msgstr ""
-"Dağıtıcı, kalp atışını yalnızca mesaj kuyruğu yanıt verdiğinde yeniler; aksi"
-" hâlde yeniden başlatılır. Mesaj kuyruğunu denetleyin."
 
 msgid "The file contains a NUL character."
 msgstr "Dosya bir NUL karakteri içeriyor."
@@ -5313,6 +5284,9 @@ msgstr ""
 msgid "The latest market answer did not match what the collection reads."
 msgstr "Son piyasa yanıtı toplamanın okuduğu biçimle uyuşmadı."
 
+msgid "The list gives the reason."
+msgstr "Nedeni listede yazıyor."
+
 msgid ""
 "The mail server's acceptance is unknown. Confirm with the mail provider "
 "before a manual resend."
@@ -5338,8 +5312,11 @@ msgstr "Üye çıkarılmadı"
 msgid "The meter is missing from the directory."
 msgstr "Sayaç dizinde yok."
 
-msgid "The morning update failed."
-msgstr "Sabah güncellemesi başarısız oldu."
+msgid ""
+"The morning forecast has not started. Look at the dispatcher and worker "
+"services on the server."
+msgstr ""
+"Sabah tahmini başlamadı. Sunucuda dispatcher ve worker servislerine bakın."
 
 msgid ""
 "The morning update has not saved the next day's forecast 20 minutes after "
@@ -5347,11 +5324,6 @@ msgid ""
 msgstr ""
 "Sabah güncellemesi, saatinden 20 dakika sonra ertesi günün tahminini hâlâ "
 "kaydetmedi."
-
-msgid ""
-"The morning update has not started on time. Check the dispatcher and worker."
-msgstr ""
-"Sabah güncellemesi zamanında başlamadı. Dağıtıcıyı ve işçiyi denetleyin."
 
 msgid "The morning update is waiting past its time."
 msgstr "Sabah güncellemesi zamanı geçtiği hâlde bekliyor."
@@ -5791,6 +5763,10 @@ msgstr "Bu değerler şu günden beri geçerli"
 
 msgid "These values apply from (optional)"
 msgstr "Bu değerler şu günden beri geçerli (isteğe bağlı)"
+
+#, python-format
+msgid "They count as %(weight)s calls."
+msgstr "Kotadan %(weight)s çağrı düşer."
 
 msgid ""
 "They may have arrived and are never resent. The person can request an "
@@ -6522,6 +6498,25 @@ msgstr "Doğrulanmış eşlemesi olmayan"
 msgid "Work is late"
 msgstr "İşler gecikti"
 
+#, python-format
+msgid ""
+"Work is not picked up because these queues are missing: %(queues)s. Look at "
+"this service on the server: %(services)s."
+msgstr ""
+"Şu kuyruklar olmadığı için işler alınmıyor: %(queues)s. Sunucuda şu servise "
+"bakın: %(services)s."
+
+msgid "Work is waiting for you"
+msgstr "Sizi bekleyen iş var"
+
+#, python-format
+msgid ""
+"Work waits in these queues and nothing picks it up: %(queues)s. Look at this"
+" service on the server: %(services)s."
+msgstr ""
+"Şu kuyruklarda iş bekliyor ama alan yok: %(queues)s. Sunucuda şu servise "
+"bakın: %(services)s."
+
 msgid "Workers"
 msgstr "Arka plan işleri"
 
@@ -6534,6 +6529,9 @@ msgstr "%(name)s çalışma alanı oluşturuldu."
 msgid "Workspace administrator"
 msgstr "Çalışma alanı yöneticisi"
 
+msgid "Workspace administrator changes"
+msgstr "Çalışma alanı yöneticisi değişiklikleri"
+
 msgid "Workspace administrator email (optional)"
 msgstr "Çalışma alanı yöneticisinin e-posta adresi (isteğe bağlı)"
 
@@ -6545,9 +6543,6 @@ msgstr "Çalışma alanı adı"
 
 msgid "Workspace name or member email"
 msgstr "Çalışma alanı adı veya üye e-postası"
-
-msgid "Workspace notifications"
-msgstr "Çalışma alanı bildirimleri"
 
 msgid "Workspace pages"
 msgstr "Çalışma alanı sayfaları"
@@ -6603,6 +6598,9 @@ msgstr "Sıfır (şebekeye veriş yok)"
 msgid "about %(duration)s; live work can extend this."
 msgstr "yaklaşık %(duration)s; canlı işler uzatabilir."
 
+msgid "all attempts were used up."
+msgstr "tüm denemeler tükendi."
+
 msgid "and %(count)s more"
 msgid_plural "and %(count)s more"
 msgstr[0] "ve %(count)s gün daha"
@@ -6637,6 +6635,18 @@ msgstr ""
 
 msgid "technical details"
 msgstr "teknik bilgiler"
+
+msgid "the forecast could not be calculated."
+msgstr "tahmin hesaplanamadı."
+
+msgid "the plant has no technical details."
+msgstr "santralin teknik bilgileri yok."
+
+msgid "the plant's details are incomplete."
+msgstr "santralin bilgileri eksik."
+
+msgid "too few weather runs arrived."
+msgstr "yeterli hava tahmini gelmedi."
 
 msgid "· Plant review"
 msgstr "· Santral incelemesi"

@@ -1,10 +1,10 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n l10n %}
+{% load i18n l10n tz %}
 {% block title %}{{ title }} #{{ change.id|unlocalize }}{% endblock %}
 {% block heading %}{% include "admin/workspace/weather_grid_kind.html" %} · #{{ change.id|unlocalize }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_weather_grid' %}{% if change.disposition %}?status=reviewed{% endif %}">{% translate "Weather grid changes" %}</a>{% endblock %}
-{% block lead %}<p class="lead">{% translate "Detected" %} {{ change.detected_at|date:"j M Y, H:i:s" }} UTC</p>{% endblock %}
-{% block content %}
+{% block lead %}<p class="lead">{% translate "Detected" %} {{ change.detected_at|utc|date:"j M Y, H:i:s" }} UTC</p>{% endblock %}
+{% block content %}{% timezone "UTC" %}
   {% if error %}<p class="notice notice--warning" role="alert">{{ error }}</p>{% endif %}
   <section class="panel">
     <div class="panel-head">
@@ -82,4 +82,4 @@
       {% endif %}
     {% endwith %}
   </section>
-{% endblock %}
+{% endtimezone %}{% endblock %}

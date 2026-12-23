@@ -13,8 +13,10 @@ from pyracast.orchestration.delivery_health import HealthReport, check
 if TYPE_CHECKING:
     from django_stubs_ext import StrPromise
 
-type HealthCategory = Literal["action", "delay", "review"]
-type HealthTone = Literal["attention", "delay", "review", "healthy"]
+type HealthCategory = Literal["action", "delay", "waiting", "review"]
+type HealthTone = Literal["attention", "delay", "waiting", "review", "healthy"]
+
+CATEGORY_ORDER: tuple[HealthCategory, ...] = ("action", "delay", "waiting", "review")
 
 
 @dataclass(frozen=True)
@@ -65,7 +67,7 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Steps waiting for you"),
         gettext_lazy("Customers see an incomplete or paused result until you act."),
         PLANTS,
-        "action",
+        "waiting",
     ),
     "invalid_reminder_recipients": Presentation(
         gettext_lazy("Invalid forecast email recipients"),
@@ -93,7 +95,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "overdue_method_jobs": Presentation(
         gettext_lazy("Delayed morning updates"),
         gettext_lazy(
-            "The morning update has not started on time. Check the dispatcher and worker."
+            "The morning forecast has not started. Look at the dispatcher and worker services "
+            "on the server."
         ),
         PLANTS,
         "action",
@@ -103,9 +106,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "failed_method_jobs": Presentation(
         gettext_lazy("Failed morning updates"),
-        gettext_lazy("Review the recorded error of the plant's morning update."),
+        gettext_lazy("The list gives the reason."),
         PLANTS,
-        "review",
+        "action",
     ),
     "plants_not_forecast_yet": Presentation(
         gettext_lazy("Plants not forecast yet"),
@@ -300,7 +303,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "overdue_notifications": Presentation(
         gettext_lazy("Delayed forecast emails"),
-        gettext_lazy("Check the dedicated notification worker."),
+        gettext_lazy("Forecast emails are late. Look at the notifications service on the server."),
         EMAILS,
         "action",
     ),
@@ -499,11 +502,12 @@ def presented(key: str, count: int) -> HealthCheck:
 
 
 def queue_check(key: str, label: str, help_text: str, queues: list[str]) -> HealthCheck:
+    services = sorted({"notifications" if name == "notifications" else "worker" for name in queues})
     return HealthCheck(
         key=key,
         label=label,
         count=len(queues),
-        help=help_text % {"queues": ", ".join(queues)},
+        help=help_text % {"queues": ", ".join(queues), "services": ", ".join(services)},
         action_url=f"{reverse('admin:workspace_operations')}#queues-title",
         action_label=_("Review queues"),
         category="action",
@@ -534,8 +538,8 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 "missing_queues",
                 _("Missing message queues"),
                 _(
-                    "The broker has not declared %(queues)s, so nothing consumes its messages. "
-                    "Check that its worker runs."
+                    "Work is not picked up because these queues are missing: %(queues)s. "
+                    "Look at this service on the server: %(services)s."
                 ),
                 missing,
             ),
@@ -547,8 +551,8 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 "unconsumed_queues",
                 _("Message queues without a worker"),
                 _(
-                    "%(queues)s holds messages, but nothing consumes them. "
-                    "Check that its worker runs."
+                    "Work waits in these queues and nothing picks it up: %(queues)s. "
+                    "Look at this service on the server: %(services)s."
                 ),
                 unconsumed,
             ),
@@ -561,11 +565,11 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 label=_("Message broker not answering"),
                 count=1,
                 help=_(
-                    "The dispatcher renews its heartbeat only after the message broker answers "
-                    "and is restarted otherwise. Check the message broker."
+                    "Forecast and email work has stopped. Look at the rabbitmq service "
+                    "on the server."
                 ),
-                action_url=f"{reverse('admin:workspace_operations')}#dispatch-title",
-                action_label=_("Review dispatcher"),
+                action_url=f"{reverse('admin:workspace_operations')}#queues-title",
+                action_label=_("Review queues"),
                 category="action",
             ),
         )
@@ -585,7 +589,7 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 category="action",
             ),
         )
-    checks.sort(key=lambda item: ("action", "delay", "review").index(item.category))
+    checks.sort(key=lambda item: CATEGORY_ORDER.index(item.category))
     categories = {item.category for item in checks}
     if "action" in categories:
         return HealthSummary(_("Action needed"), "attention", tuple(checks), report.checked_at)
@@ -593,6 +597,9 @@ def summarize_health(report: HealthReport) -> HealthSummary:
     if delays:
         title = _("Provider delay") if delays == {"provider_cooldowns"} else _("Work is late")
         return HealthSummary(title, "delay", tuple(checks), report.checked_at)
+    if "waiting" in categories:
+        title = _("Work is waiting for you")
+        return HealthSummary(title, "waiting", tuple(checks), report.checked_at)
     if "review" in categories:
         return HealthSummary(_("Outcomes need review"), "review", tuple(checks), report.checked_at)
     return HealthSummary(_("Healthy"), "healthy", (), report.checked_at)

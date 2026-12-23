@@ -17,21 +17,29 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.openmeteo.series import Model
 from pyracast.orchestration import waiting_steps
-from pyracast.orchestration.delivery_health import CHECKS, delivery_health
+from pyracast.orchestration.delivery_health import CHECKS, Window, delivery_health, listed
+from pyracast.orchestration.delivery_health import check as health_check
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.plants.approval import ReviewDecision, decide_review
+from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import Plant
 from pyracast.platform_admin import read_models
 from pyracast.platform_admin.health import action_url
 from pyracast.platform_admin.read_models import (
     PLANT_SCOPES,
+    failed_morning_reasons,
     operations_context,
     plant_list_context,
     recent_work_context,
 )
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
-from tests.support.delivery_health import NOW, recent_forecast, weather_issue
+from tests.support.delivery_health import (
+    NOW,
+    answering_broker,
+    recent_forecast,
+    weather_issue,
+)
 from tests.support.domain import make_system
 from tests.support.job_states import fail_meter_requirements
 from tests.support.metering import connected
@@ -99,6 +107,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
         forecast_complete=False,
         prepared_at=NOW,
     )
+    answering_broker(monkeypatch)
     client, _ = verified_admin()
     overview = client.get("/admin/")
     summary = overview.context["health_summary"]
@@ -256,7 +265,12 @@ def method_job_of(plant: Plant, key: str) -> None:
             "lease_token": uuid4(),
             "lease_expires_at": NOW - timedelta(minutes=1),
         },
-        "failed_method_jobs": {"available_at": slot_at, "status": "failed", "finished_at": slot_at},
+        "failed_method_jobs": {
+            "available_at": slot_at,
+            "status": "failed",
+            "finished_at": slot_at,
+            "last_error": "facts_incomplete",
+        },
     }
     MethodSlotJob.objects.create(plant=plant, slot_at=slot_at, **fields[key])
 
@@ -268,15 +282,16 @@ def method_job_of(plant: Plant, key: str) -> None:
             "overdue_method_jobs",
             "en",
             "Delayed morning updates",
-            "The morning update has not started on time. Check the dispatcher and worker.",
+            "The morning forecast has not started. Look at the dispatcher and worker services "
+            "on the server.",
             "The morning update is waiting past its time.",
         ),
         (
             "overdue_method_jobs",
             "tr",
             "Geciken sabah g\u00fcncellemeleri",
-            "Sabah g\u00fcncellemesi zaman\u0131nda ba\u015flamad\u0131. "
-            "Da\u011f\u0131t\u0131c\u0131y\u0131 ve i\u015f\u00e7iyi denetleyin.",
+            "Sabah tahmini ba\u015flamad\u0131. "
+            "Sunucuda dispatcher ve worker servislerine bak\u0131n.",
             "Sabah g\u00fcncellemesi zaman\u0131 ge\u00e7ti\u011fi h\u00e2lde bekliyor.",
         ),
         (
@@ -298,15 +313,15 @@ def method_job_of(plant: Plant, key: str) -> None:
             "failed_method_jobs",
             "en",
             "Failed morning updates",
-            "Review the recorded error of the plant's morning update.",
-            "The morning update failed.",
+            "The list gives the reason.",
+            "Morning update of 12 Nov 2026, 14:00: the plant's details are incomplete.",
         ),
         (
             "failed_method_jobs",
             "tr",
             "Ba\u015far\u0131s\u0131z sabah g\u00fcncellemeleri",
-            "Santralin sabah g\u00fcncellemesindeki kay\u0131tl\u0131 hatay\u0131 inceleyin.",
-            "Sabah g\u00fcncellemesi ba\u015far\u0131s\u0131z oldu.",
+            "Nedeni listede yaz\u0131yor.",
+            "12 Kas 2026, 14:00 sabah g\u00fcncellemesi: santralin bilgileri eksik.",
         ),
     ],
 )
@@ -334,6 +349,65 @@ def test_a_morning_update_check_links_to_its_plant_and_says_why_it_is_listed(
     filtered = client.get(url, headers={"Accept-Language": language})
     assert [row.id for row in filtered.context["plants"]] == [system.region.pk]
     assert escape(reason) in filtered.content.decode()
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [
+        ("facts_incomplete", "the plant's details are incomplete."),
+        ("no_configuration", "the plant has no technical details."),
+        ("too_few_members", "too few weather runs arrived."),
+        ("attempts_exhausted", "all attempts were used up."),
+        ("method_error", "the forecast could not be calculated."),
+        ("compute_budget", "compute_budget"),
+    ],
+)
+def test_the_plant_list_gives_the_reason_of_each_failed_morning_update(
+    monkeypatch: pytest.MonkeyPatch, code: str, reason: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    recent_forecast(system)
+    method_job_of(plant, "failed_method_jobs")
+    MethodSlotJob.objects.filter(plant=plant).update(last_error=code)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+    page = verified_admin()[0].get("/admin/plants/?issue=failed_method_jobs")
+
+    assert escape(f"Morning update of 12 Nov 2026, 14:00: {reason}") in page.content.decode()
+
+
+@pytest.mark.parametrize(
+    ("age", "code"),
+    [
+        (timedelta(hours=3), LAYOUT_REFUSALS[0]),
+        (timedelta(days=1, seconds=1), "facts_incomplete"),
+    ],
+)
+def test_the_failed_morning_list_shows_exactly_what_its_alarm_counts(
+    monkeypatch: pytest.MonkeyPatch, age: timedelta, code: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    window = Window(NOW, timedelta(minutes=5))
+    failed_updates = health_check("failed_method_jobs")
+    uncounted = NOW - age
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=uncounted,
+        available_at=uncounted,
+        finished_at=uncounted,
+        status="failed",
+        last_error=code,
+    )
+
+    assert not listed(failed_updates, window).exists()
+    assert failed_morning_reasons(window) == {}
+
+    method_job_of(plant, "failed_method_jobs")
+
+    assert [region.pk for region in listed(failed_updates, window)] == [system.region.pk]
+    reasons = failed_morning_reasons(window)
+    assert list(reasons) == [system.region.pk]
+    assert len(reasons[system.region.pk]) == 1
 
 
 def test_metering_periods_publication_waits_and_email_content_are_distinct(
@@ -547,7 +621,7 @@ def test_plant_preparation_distinguishes_weather_history_states(
     assert "Weather history" in rendered
     assert label in rendered
     if state == "retry":
-        assert "11:00 UTC" in rendered
+        assert "14:00" in rendered
     assert ("Manage in settings" in rendered) == label.startswith("Stopped:")
     assert "retry_weather" not in rendered
 
@@ -641,7 +715,7 @@ def test_local_progress_hides_point_spending_and_shows_the_recheck_date(
     assert previous_calls not in settled
     assert pending in settled
     assert next_attempt in settled
-    assert "10:00 UTC" in settled
+    assert "13:00" in settled
     assert 'value="retry_weather_feed"' not in settled
     assert delivery_health(weather.clock.now).counts.get("weather_history_no_data", 0) == 0
 
@@ -699,7 +773,7 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
             "en",
             "Weather collection requests returned no data",
             "At least 20 requests yielded no weather data. Check the point in Settings.",
-            "Next attempt: 9 Jan 2027, 10:00 UTC",
+            "Next attempt: 9 Jan 2027, 13:00",
             "20 records awaiting recheck",
         ),
         (
@@ -707,7 +781,7 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
             "Hava verisi toplama isteklerinden veri al\u0131namad\u0131",
             "En az 20 istekte hava verisi al\u0131namad\u0131. "
             "Ayarlar'dan noktay\u0131 kontrol edin.",
-            "Sonraki deneme: 9 Oca 2027, 10:00 UTC",
+            "Sonraki deneme: 9 Oca 2027, 13:00",
             "20 kay\u0131t yeniden kontrol edilmeyi bekliyor",
         ),
     ):
@@ -734,7 +808,7 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
 
     holds = WeatherService.objects.filter(mode="paid")
     assert holds.update(rate_limited_until=AS_OF + timedelta(days=30, hours=1)) == 1
-    assert "Next attempt: 9 Jan 2027, 11:00 UTC" in weather.page(plant)
+    assert "Next attempt: 9 Jan 2027, 14:00" in weather.page(plant)
     assert holds.update(rate_limited_until=None) == 1
 
     neighbor = weather.plant("Nearby plant", first=first)
