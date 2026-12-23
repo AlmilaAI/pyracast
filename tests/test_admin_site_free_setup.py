@@ -334,6 +334,12 @@ def test_approved_provider_plant_keeps_validation_and_uses_the_short_approval_me
     client, _ = verified_admin()
     url = plant_url(system.region)
     page = client.get(url)
+    assert steps(page.content.decode()) == [
+        "Plant sent for approval",
+        "Private connection saved",
+        "Connection validated",
+        "Plant approved",
+    ]
     response = client.post(
         url, {**form_fields(page.content, "approve"), "action": "approve"}, follow=True
     )

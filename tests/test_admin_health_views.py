@@ -16,11 +16,14 @@ from pyracast.method_forecasts.weather_history_progress import weather_history_p
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.openmeteo.series import Model
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.delivery_health import Window, delivery_health, listed
+from pyracast.orchestration.delivery_health import check as health_check
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.plants.approval import ReviewDecision, decide_review
+from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.read_models import (
+    failed_morning_reasons,
     operations_context,
     plant_list_context,
     recent_work_context,
@@ -320,6 +323,40 @@ def test_the_plant_list_gives_the_reason_of_each_failed_morning_update(
     page = verified_admin()[0].get("/admin/plants/?issue=failed_method_jobs")
 
     assert escape(f"Morning update of 12 Nov 2026, 14:00: {reason}") in page.content.decode()
+
+
+@pytest.mark.parametrize(
+    ("age", "code"),
+    [
+        (timedelta(hours=3), LAYOUT_REFUSALS[0]),
+        (timedelta(days=1, seconds=1), "facts_incomplete"),
+    ],
+)
+def test_the_failed_morning_list_shows_exactly_what_its_alarm_counts(
+    monkeypatch: pytest.MonkeyPatch, age: timedelta, code: str
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    window = Window(NOW, timedelta(minutes=5))
+    failed_updates = health_check("failed_method_jobs")
+    uncounted = NOW - age
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=uncounted,
+        available_at=uncounted,
+        finished_at=uncounted,
+        status="failed",
+        last_error=code,
+    )
+
+    assert not listed(failed_updates, window).exists()
+    assert failed_morning_reasons(window) == {}
+
+    method_job_of(plant, "failed_method_jobs")
+
+    assert [region.pk for region in listed(failed_updates, window)] == [system.region.pk]
+    reasons = failed_morning_reasons(window)
+    assert list(reasons) == [system.region.pk]
+    assert len(reasons[system.region.pk]) == 1
 
 
 def test_metering_periods_publication_waits_and_email_content_are_distinct(

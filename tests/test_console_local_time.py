@@ -5,7 +5,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.connections.models import SiteBinding
-from pyracast.platform_admin.records import RECORD_LABELS, all_records
+from pyracast.platform_admin.records import ADMINS, RECORD_LABELS, all_records
 from pyracast.platform_admin.weather_account import Opening
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker, dispatched
@@ -49,7 +49,7 @@ def test_every_record_list_is_reached_from_operations_and_leads_back_to_the_cons
     client, _ = verified_admin()
     operations = client.get(reverse("admin:workspace_operations")).content.decode()
 
-    assert len(all_records()) == len(RECORD_LABELS)
+    assert set(RECORD_LABELS) == set(ADMINS)
     for label, url in all_records():
         assert f'<a class="text-link" href="{url}">{label}</a>' in operations
         page = client.get(url)
