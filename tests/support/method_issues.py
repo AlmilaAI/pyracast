@@ -243,6 +243,14 @@ def _sample_day(
     return DayForecast(day, status, members, hours, diagnostics, stages=sample_stages(len(hours)))
 
 
+def issue_only_by(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
+    """Any day not on a short record is issued by this version, with none beside it."""
+    from pyracast.method_forecasts import issue
+
+    monkeypatch.setattr(issue, "choose_version", lambda _layouts: version)
+    monkeypatch.setattr(issue, "LONG_RECORD_VERSION", version)
+
+
 def accept_any_record(monkeypatch: pytest.MonkeyPatch) -> None:
     """Lets a plant with few or no readings be computed, by the usual version."""
     from pyracast.method_forecasts import issue
