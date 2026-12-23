@@ -10,18 +10,15 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
-from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.mail import render_message
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.preparation import compose
-from pyracast.plants.capacity import Row, capacity_rows
-from pyracast.plants.models import MethodIssue, Plant
+from pyracast.plants.capacity import Row
+from pyracast.plants.models import Plant
 from tests.support.change_request_boundaries import approve, make_request_case
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System
@@ -38,6 +35,7 @@ from tests.support.morning import (
     morning_version,
 )
 from tests.support.morning import morning as morning
+from tests.support.pinned_losses import pinned
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 from tests.support.support_visits import changes, editing_on, operator_in_visit, support_headers
@@ -128,23 +126,6 @@ def test_unchanged_return_validation_viewer_proposal_and_support_visit_guards(
     other.refresh_from_db()
     assert other.ends_at == today
     assert changes().objects.get().visit_id == visit.pk
-
-
-def pinned(row: MethodIssue, *records: PlantIncident) -> MethodIssue:
-    ids = [record.revisions.get(revision=record.revision).pk for record in records]
-    partial = partial_outages(pinned_incidents(row.plant_id, ids))
-    assert row.configuration
-    facts = dated_facts_in_service(
-        capacity_rows(row.capacity), partial, ZONE, row.configuration.measurement_basis
-    )
-    return stored_again(
-        row,
-        inputs={
-            "site": {"timezone": ZONE},
-            "incident_revision_ids": ids,
-            "facts_sha256": facts_digest(facts),
-        },
-    )
 
 
 def scheduled(system: System, at: datetime) -> NotificationDelivery:
@@ -512,7 +493,8 @@ def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
         assert message.attachments
         assert "Assumes:" not in message.body
         assert "assumption unavailable" not in message.body
-        assert "forecast_read_fault" not in caplog.text
+        assert "In service:" not in message.body
+        assert caplog.text.count("forecast_read_fault") == 1
 
 
 def test_return_and_concurrent_morning_claim_pin_assumed_state(morning: Morning) -> None:
