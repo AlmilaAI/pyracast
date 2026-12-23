@@ -22,6 +22,7 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.change_requests.zero_price_hours import zero_price_hours
+from pyracast.forecast_method.levels import MIN_METER_DAYS
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastReasonActor,
@@ -237,20 +238,21 @@ WEATHER_WAITS: dict[ForecastWaitCode, StrPromise] = {
 def _collecting(reason: ForecastReason) -> str:
     if reason.code != ForecastWaitCode.GATHERING_HISTORY:
         return str(WEATHER_WAITS.get(reason.code, ""))
-    progress = reason.progress
-    gathering = (
-        _("Gathering history for the first forecast: %(days)s of %(required)s days.")
-        % {
-            "days": min(progress.meter_days, progress.required_meter_days),
-            "required": progress.required_meter_days,
-        }
-        if progress is not None
-        else _("Gathering history before the first forecast.")
-    )
-    starts = _("The forecast email starts after %(days)s days of production.") % {
+    settled = _("This email carries them again after %(days)s days.") % {
         "days": SETTLED_RECORD_DAYS
     }
-    return f"{gathering} {starts}"
+    if (progress := reason.progress) is None:
+        returning = _("Forecasts return after %(required)s days of production.") % {
+            "required": MIN_METER_DAYS
+        }
+    else:
+        returning = _(
+            "Forecasts return after %(required)s days of production (%(days)s so far)."
+        ) % {
+            "required": progress.required_meter_days,
+            "days": min(progress.meter_days, progress.required_meter_days),
+        }
+    return f"{returning} {settled}"
 
 
 def missing_forecast_step(plant: Plant, day: date, now: datetime) -> Step | None:

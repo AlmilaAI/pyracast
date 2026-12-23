@@ -465,6 +465,7 @@ def _render_report_bodies(
         "kind": _("Generation forecast"),
         "plant": label,
         "days": days,
+        "step": report.missing_forecast,
         "hour_label": _("Hour"),
         "unit": report.unit,
         "stale": stale,

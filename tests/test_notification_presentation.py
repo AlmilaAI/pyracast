@@ -438,6 +438,22 @@ def test_a_mail_after_the_last_update_promises_no_other_and_carries_no_file(
     assert "attachment_name" not in message
 
 
+def test_what_a_missing_tomorrow_waits_for_has_its_link_beside_todays_figure() -> None:
+    link = "https://testserver/app/w/3/plants/9/settings/"
+    source = context(None)
+    source["missing_forecast"] = {
+        "text": "Check the technical details; the forecast is waiting for them.",
+        "link_label": "Open technical details",
+        "link": link,
+    }
+
+    message = rendered(source)
+
+    assert "Today's forecast" in message["body"]
+    assert f"waiting for them.\nOpen technical details:\n{link}\n" in message["body"]
+    assert message["html"].count(f'href="{link}"') == 1
+
+
 @pytest.mark.parametrize(
     ("previous", "language", "line"),
     [

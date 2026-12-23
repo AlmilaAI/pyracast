@@ -187,19 +187,22 @@ msgstr "Tahmin (%(unit)s)"
 msgid "Forecasts and forecast emails for the plant are stopped."
 msgstr "Santralin tahminleri ve tahmin e-postaları durduruldu."
 
+#, python-format
+msgid ""
+"Forecasts return after %(required)s days of production (%(days)s so far)."
+msgstr ""
+"Tahminler %(required)s günlük üretimden sonra yeniden başlar (şu ana kadar "
+"%(days)s gün)."
+
+#, python-format
+msgid "Forecasts return after %(required)s days of production."
+msgstr "Tahminler %(required)s günlük üretimden sonra yeniden başlar."
+
 msgid "From"
 msgstr "Başlangıç"
 
 msgid "Gate cutoff passed"
 msgstr "Eşik saati geçti"
-
-msgid "Gathering history before the first forecast."
-msgstr "İlk tahmin için geçmiş veriler toplanıyor."
-
-#, python-format
-msgid ""
-"Gathering history for the first forecast: %(days)s of %(required)s days."
-msgstr "İlk tahmin için geçmiş veriler toplanıyor: %(days)s/%(required)s gün."
 
 msgid "Generation forecast"
 msgstr "Üretim tahmini"
@@ -328,10 +331,6 @@ msgid "The forecast email is switched on for the person who added the plant."
 msgstr "Tahmin e-postası santrali ekleyen kişiye açıldı."
 
 #, python-format
-msgid "The forecast email starts after %(days)s days of production."
-msgstr "Tahmin e-postası %(days)s günlük üretimden sonra başlar."
-
-#, python-format
 msgctxt "forecast mail update lead"
 msgid ""
 "The forecast for %(day)s was updated and replaces the %(previous_time)s "
@@ -403,6 +402,10 @@ msgstr "Alıcıları çalışma alanı yöneticileri belirler."
 
 msgid "There is nothing for you to do."
 msgstr "Yapmanız gereken bir şey yok."
+
+#, python-format
+msgid "This email carries them again after %(days)s days."
+msgstr "Bu e-postada %(days)s günden sonra yeniden yer alır."
 
 #, python-format
 msgid "Times in %(offset)s"
