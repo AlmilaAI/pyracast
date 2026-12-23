@@ -11,6 +11,7 @@ import {
     region,
     sessionIdentity,
     tenantRow,
+    user,
 } from "./support/workspace";
 import {
     expectCoordinateComposition,
@@ -1177,6 +1178,19 @@ test("a restore through the wizard holds the form and goes nowhere once the wiza
         await held;
         return route.fulfill({ json: { ...region, id: 15 } });
     });
+    await page.route("**/api/tenants/1/members/", (route) =>
+        route.fulfill({
+            json: answer("WorkspaceMembersOutput", {
+                members: [{ id: user.id, email: user.email, role: "admin" }],
+                plants_at_recipient_limit: 0,
+            }),
+        }),
+    );
+    await page.route("**/api/tenants/1/invitations/", (route) =>
+        route.fulfill({
+            json: answer("WorkspaceInvitationsOutput", { invitations: [] }),
+        }),
+    );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Restore Old plant" }).click();
@@ -1189,6 +1203,9 @@ test("a restore through the wizard holds the form and goes nowhere once the wiza
     await expect(page.getByLabel("Latitude (°)")).toBeDisabled();
     await page.getByRole("button", { name: "Members", exact: true }).click();
     await expect(page).toHaveURL("/app/w/1/members/");
+    await expect(
+        page.getByRole("main").getByText(user.email, { exact: true }),
+    ).toBeVisible();
     release();
     await expect.poll(() => restores).toBe(1);
     await expect(page).toHaveURL("/app/w/1/members/");
