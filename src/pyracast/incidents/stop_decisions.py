@@ -72,7 +72,7 @@ class FalseZeros:
 class _Judged:
     stop: Stop
     verdict: StopVerdict
-    # Open cards for partial losses that show nothing but this stop.
+    # Open cards for short stops that show nothing but this stop.
     replaced: Sequence[OutageCandidate] = ()
     decision: StopDecision | None = None
 
