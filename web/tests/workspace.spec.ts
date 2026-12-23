@@ -1671,7 +1671,7 @@ test("a finished import persists until dismissed and downloads its refused rows 
     state = "expired";
     await page.reload();
     await expect(result).toContainText(
-        "The upload expired after 24 hours. Upload the file again.",
+        "The upload expired. Upload the file again.",
     );
     id++;
     state = "stopped";

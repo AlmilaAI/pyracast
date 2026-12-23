@@ -17,6 +17,7 @@ from pyracast.plants.models import (
     LEASED_IMPORT_STATUSES,
     OPEN_IMPORT_STATUSES,
     Plant,
+    PlantConfiguration,
     PlantEventAction,
     ProductionImportJob,
     ProductionObservation,
@@ -28,12 +29,16 @@ from pyracast.plants.models import (
     ProductionImportStopReason as Reason,
 )
 from pyracast.plants.operations import configuration_is_current
+from pyracast.plants.parameters import declaration
 from pyracast.plants.preparation import readings_changed
 from pyracast.plants.production_import_reader import MAX_PRODUCTION_IMPORT_BYTES
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
 
 # How long an upload waits for its confirmation, and a confirmed one for its writing.
 OPEN_FOR = timedelta(days=1)
+# How long a confirmed file waits for its plant's approval: the owner's decision.
+WAITS_FOR_APPROVAL = timedelta(days=30)
+MOST_WAITING_FILES = 5
 
 
 def summaries() -> QuerySet[ProductionImportJob]:
@@ -134,6 +139,8 @@ def stop_if_changed(job: ProductionImportJob, now: datetime) -> bool:
     if job.expires_at <= now:
         finish(job, Status.EXPIRED, now, Reason.EXPIRED)
         return True
+    if job.configuration_id is None:
+        return False
     current = plant.current_configuration
     if current and current.measurement_basis != job.measurement_basis:
         reason = Reason.BASIS_CHANGED
@@ -151,6 +158,44 @@ def stop_if_changed(job: ProductionImportJob, now: datetime) -> bool:
         return False
     finish(job, Status.STOPPED, now, reason)
     return True
+
+
+def _approved_details(plant: Plant) -> PlantConfiguration | None:
+    current = plant.current_configuration
+    return current if current is not None and configuration_is_current(current) else None
+
+
+def read_by_present_details(job: ProductionImportJob, now: datetime) -> None:
+    """Until an approval gives a job its technical details, each reading follows the plant's own."""
+    if job.configuration_id is not None:
+        return
+    approved = _approved_details(job.plant)
+    details = approved or declaration(job.plant)
+    if details is None:
+        raise ConflictError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+    job.measurement_basis = details.measurement_basis
+    job.capacity_revision = current_capacity(job.plant_id).revision
+    if approved is None:
+        return
+    job.configuration = approved
+    job.code_run = approved.code_run
+    if job.confirmed_at is not None:
+        job.expires_at = max(job.expires_at, now + OPEN_FOR)
+
+
+def _in_first_review(plant: Plant) -> bool:
+    return plant.region.status == RegionStatus.PENDING and plant.current_configuration_id is None
+
+
+def _require_room_before_approval(plant: Plant) -> None:
+    """The caller holds the workspace lock."""
+    waiting = ProductionImportJob.objects.filter(
+        plant__region__tenant_id=plant.region.tenant_id,
+        configuration__isnull=True,
+        status__in=OPEN_IMPORT_STATUSES,
+    )
+    if waiting.count() >= MOST_WAITING_FILES:
+        raise ConflictError(ErrorCode.PRODUCTION_IMPORT_WAITING_LIMIT)
 
 
 def upload(
@@ -173,21 +218,20 @@ def upload(
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         plant = _lock_plant(tenant_id, region_id, plant_id)
-        config = plant.current_configuration
-        if not config or not configuration_is_current(config):
+        approved = _approved_details(plant)
+        if approved is None and not _in_first_review(plant):
             raise ConflictError(ErrorCode.CONFIGURATION_UNAVAILABLE)
         if current := summaries().filter(plant=plant, status__in=OPEN_IMPORT_STATUSES).first():
             if current.file_sha256 == fingerprint:
                 return current, False
             raise ConflictError(ErrorCode.PRODUCTION_IMPORT_IN_PROGRESS)
+        if approved is None:
+            _require_room_before_approval(plant)
         now = timezone.now()
-        return ProductionImportJob.objects.create(
+        job = ProductionImportJob(
             plant=plant,
             actor=actor,
-            configuration=config,
-            code_run=config.code_run,
-            measurement_basis=config.measurement_basis,
-            capacity_revision=current_capacity(plant.pk).revision,
+            code_run=0,
             file_name=name,
             file_format=kind,
             file_sha256=fingerprint,
@@ -196,7 +240,10 @@ def upload(
             cutoff_at=now,
             expires_at=now + OPEN_FOR,
             available_at=now,
-        ), True
+        )
+        read_by_present_details(job, now)
+        job.save()
+        return job, True
 
 
 def review_action(
@@ -255,7 +302,9 @@ def review_action(
                         job.progress = nothing_to_write()
                         job.refused_csv_gz = None
                     job.confirmed_at = now
-                    job.expires_at = now + OPEN_FOR
+                    job.expires_at = now + (
+                        WAITS_FOR_APPROVAL if job.configuration_id is None else OPEN_FOR
+                    )
                     job.status = Status.QUEUED
                 else:
                     raise ConflictError(ErrorCode.PRODUCTION_IMPORT_STALE_REVIEW)

@@ -234,6 +234,7 @@
         "reading": "Reading your file…",
         "updating": "Updating the review…",
         "queued": "Upload confirmed. Waiting to start…",
+        "held": "We have your production file; it is saved once the plant is approved.",
         "writing": "Uploading history ({done, number} of {total, number} days)…",
         "success": {
             "written": "Uploaded {written, plural, one {# value} other {# values}}",
@@ -246,7 +247,7 @@
         "stopped": "Plant settings changed, so this upload stopped. Upload the file again.",
         "refused": "This file could not be uploaded.",
         "cancelled": "Upload cancelled.",
-        "expired": "The upload expired after 24 hours. Upload the file again.",
+        "expired": "The upload expired. Upload the file again.",
         "heading": "Review file",
         "facts": {
             "interval": "Each row",
