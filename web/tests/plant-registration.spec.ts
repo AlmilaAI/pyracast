@@ -20,8 +20,8 @@ type Language = "en" | "tr";
 
 const waitsForHistory = (tr: boolean) =>
     tr
-        ? "Onaydan sonra tahminler yeterli üretim ve hava geçmişi toplanana kadar bekler."
-        : "After approval, forecasts wait for enough production and weather history.";
+        ? "İlk tahmin için en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
+        : "The first forecast needs at least 7 days of production; past days count too.";
 const fileLength = (tr: boolean) =>
     tr
         ? "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
@@ -540,8 +540,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(
                 tr
-                    ? "Panellerin ortası; 41,0082; 28,9784 gibi bir çifti iki alandan birine yapıştırın."
-                    : "The middle of the panels; paste a pair such as 41.0082, 28.9784 into either field.",
+                    ? "Harita uygulamasında panellerin ortasına basılı tutun; çıkan iki sayıyı kopyalayıp buraya yapıştırın."
+                    : "In a map app, press and hold the middle of the panels, then copy the two numbers and paste them here.",
             ),
         ).toBeVisible();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("38.5");
@@ -613,9 +613,7 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.locator("main")).not.toContainText("jeneratör");
         await expect(page.getByLabel(tr ? /^Yok$/ : /^No$/)).toBeChecked();
         await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("12");
         await expect(
             page.getByText(
@@ -764,9 +762,7 @@ for (const language of ["en", "tr"] as const) {
         // Screen 4: kW default for roof, connection agreement power + surplus Yes
         await expect(page.getByLabel("kW / kWp")).toBeChecked();
         await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("1200");
         await expect(
             page.getByText(
@@ -934,7 +930,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
 
         const dcInput = page.getByLabel(
-            tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
+            tr ? "Panel gücü (DC)" : "Panel power (DC)",
         );
         const typed = tr ? "1.200" : "1,200";
         await dcInput.fill(typed);
@@ -1137,7 +1133,7 @@ test("Review preview gating, compass-word direction correction, tilt override an
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
 
-    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Panel power (DC)").fill("500");
     await page.getByLabel("Enter power (kW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("400");
     await page
@@ -1325,7 +1321,7 @@ test("refused field opens its step, failed send keeps answers, and stored site e
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Panel power (DC)").fill("5");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("4");
     await page
@@ -1429,7 +1425,7 @@ test("keyboard-only full flow, 320 px reflow, 200 % text resize, 44 px targets a
         page.getByRole("heading", { name: "How big is the plant?" }),
     ).toBeFocused();
     await checkReflowAndA11y();
-    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Panel power (DC)").fill("10");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("8");
     await page
@@ -1441,7 +1437,7 @@ test("keyboard-only full flow, 320 px reflow, 200 % text resize, 44 px targets a
     await expect(
         page.getByRole("heading", { name: "Check and send" }),
     ).toBeFocused();
-    await expect(page.getByText("Assumed").first()).toBeVisible();
+    await expect(page.locator(".review-summary .assumed-badge")).toHaveCount(0);
     await checkReflowAndA11y();
 });
 
@@ -1490,7 +1486,7 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
 
-    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Panel power (DC)").fill("500");
     await page.getByLabel("Not sure").check();
     await page
         .getByLabel("When did the plant start producing?")
@@ -1605,7 +1601,7 @@ test("pending page distinguishes the agreement from the assumed inverter and met
         .getByLabel(/Unlicensed, its own site uses the energy first/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("1200");
+    await page.getByLabel("Panel power (DC)").fill("1200");
     await page.getByLabel("Enter power (kW)").check();
     await page
         .getByLabel("Power in the connection agreement (kW)")
@@ -1667,7 +1663,7 @@ test("a missing market code has one Add action after sending", async ({
     await page.getByLabel(/^Licensed/).check();
     await page.getByLabel(/The plant's own company/).check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Panel power (DC)").fill("10");
     await page.getByLabel("Enter power (MW)").check();
     await page.getByLabel("Electrical power in the licence (MW)").fill("8");
     await page
@@ -1709,7 +1705,7 @@ test("a stored power with two readings returns to its step and sends the one cho
     await page.getByLabel(/^Licensed/).check();
     await page.getByLabel(/The plant's own company/).check();
     await page.getByRole("button", { name: "Continue" }).click();
-    const panels = page.getByLabel("Total panel power (DC)");
+    const panels = page.getByLabel("Panel power (DC)");
     await panels.fill("1,300.5");
     await page.getByLabel("Enter power (MW)").check();
     const licence = page.getByLabel("Electrical power in the licence (MW)");
@@ -1773,7 +1769,7 @@ test("pending mounting and power refusals both identify their date", async ({
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Panel power (DC)").fill("5");
     await page.getByLabel("Not sure").check();
     await page
         .getByLabel("When did the plant start producing?")
@@ -1867,6 +1863,11 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page.getByLabel(/Something else/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("Write one sentence.")).toBeVisible();
+    await expect(
+        page.getByText(
+            "No forecast for this mounting yet. Pyracast will read your description.",
+        ),
+    ).toBeVisible();
 
     await page.getByLabel(/On land, fixed/).check();
     await page.getByLabel(/East and west \(both\)/).check();
@@ -1903,7 +1904,7 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await expect(
         page.getByText("Choose the production start date."),
     ).toBeVisible();
-    await page.getByLabel("Total panel power (DC)").fill("1500");
+    await page.getByLabel("Panel power (DC)").fill("1500");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("2000");
     await expect(
@@ -2006,9 +2007,18 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page
         .locator('input[name="permitted_power_mode"][value="not_sure"]')
         .check();
+    await expect(
+        page.getByText(
+            "No forecasts until we know the power in the connection agreement.",
+        ),
+    ).toBeVisible();
     await page.getByLabel(/^A battery$/).check();
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByText("Choose one.")).toBeVisible();
+    await page.locator('input[name="surplus_to_grid"][value="no"]').check();
+    await expect(
+        page.getByText("No forecast yet when no surplus goes to the grid."),
+    ).toBeVisible();
     await page
         .locator('input[name="surplus_to_grid"][value="not_sure"]')
         .check();
@@ -2076,9 +2086,7 @@ for (const lang of ["en", "tr"] as const) {
             .click();
 
         await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("500");
         await page
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
@@ -2152,7 +2160,7 @@ test("undeclared direction shows not known yet instead of assumed South on revie
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Panel power (DC)").fill("500");
     await page.getByLabel("Enter power (kW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("400");
     await page
@@ -2197,7 +2205,7 @@ test("undeclared direction shows not known yet instead of assumed South on revie
     await expect(mountRow).not.toContainText(/south/i);
     await expect(
         page.getByText(
-            "After approval, forecasts wait for enough production and weather history.",
+            "The first forecast needs at least 7 days of production; past days count too.",
         ),
     ).toHaveCount(0);
     await page.reload();
@@ -2225,7 +2233,7 @@ test("unknown agreement or licence power names the administrator's question once
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Panel power (DC)").fill("5");
     await page.getByLabel("Not sure").check();
     await page
         .getByLabel("When did the plant start producing?")
@@ -2283,7 +2291,7 @@ test("failed inline override refresh keeps the entered value on the row and expl
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Panel power (DC)").fill("500");
     await page.getByLabel("Enter power (kW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("400");
     await page
@@ -2332,7 +2340,7 @@ test("changing mount card from land to roof from Review keeps MW and sends megaw
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("14");
+    await page.getByLabel("Panel power (DC)").fill("14");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("12");
     await page
@@ -2386,7 +2394,7 @@ test("changing mount card from roof to tracker from Review keeps kW and sends me
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("800");
+    await page.getByLabel("Panel power (DC)").fill("800");
     await page.getByLabel("Enter power (kW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("600");
     await page
@@ -2440,7 +2448,7 @@ test("reloading a draft after changing mount card from Review keeps the power un
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("14");
+    await page.getByLabel("Panel power (DC)").fill("14");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("12");
     await page
@@ -2495,7 +2503,7 @@ test("starting over resets power fields so choosing roof preselects kW again", a
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Panel power (DC)").fill("5");
     await page.getByRole("button", { name: "Start over" }).click();
     await page.getByLabel("Latitude (°)").fill("39.0");
     await page.getByLabel("Longitude (°)").fill("33.0");
@@ -2548,9 +2556,7 @@ for (const lang of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("500");
         await page
             .locator('input[name="permitted_power_mode"][value="not_sure"]')
@@ -2671,7 +2677,7 @@ test("stored site arrival survives a slow POST overtaken by a background sites r
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Panel power (DC)").fill("10");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("8");
     await page
@@ -2737,7 +2743,7 @@ test("new plant arrival survives a full-document navigation after a dismissed le
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Panel power (DC)").fill("10");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("8");
     await page
@@ -2811,7 +2817,7 @@ test("failed compass direction correction keeps entered direction across row, Se
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Panel power (DC)").fill("500");
     await page.getByLabel("Enter power (kW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("400");
     await page
@@ -2908,7 +2914,7 @@ test("abandoned arrival marker clears after failed refresh navigation and does n
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Panel power (DC)").fill("10");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("8");
     await page
@@ -3017,7 +3023,7 @@ test("refused stored-site submission clears its arrival marker", async ({
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("10");
+    await page.getByLabel("Panel power (DC)").fill("10");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("8");
     await page
@@ -3074,9 +3080,7 @@ for (const language of ["en", "tr"] as const) {
             .click();
 
         await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("1200");
         await page
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
@@ -3187,9 +3191,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("500");
         await page
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
@@ -3384,9 +3386,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("1200");
         await page
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
@@ -3406,12 +3406,15 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
 
+        const technicalLabels = tr
+            ? ["Satıcı", "Şebeke seviyesi"]
+            : ["Seller", "Grid level"];
         const expectedLabels = tr
             ? [
                   "Konum",
                   "Santral nasıl kurulu?",
                   "Santralin üretim lisansı var mı?",
-                  "Panellerin toplam gücü (DC)",
+                  "Panel gücü (DC)",
                   "Bağlantı anlaşmasındaki güç",
                   "Fazla enerji şebekeye veriliyor mu?",
                   "Üretime başlama tarihi",
@@ -3429,7 +3432,7 @@ for (const language of ["en", "tr"] as const) {
                   "Location",
                   "How is the plant built?",
                   "Does the plant hold a generation licence?",
-                  "Total panel power (DC)",
+                  "Panel power (DC)",
                   "Power in the connection agreement",
                   "Does the surplus go to the grid?",
                   "Production start date",
@@ -3449,7 +3452,17 @@ for (const language of ["en", "tr"] as const) {
         ).toBeVisible();
         await expect(
             page.locator(".review-summary .review-row > dt"),
-        ).toHaveText(expectedLabels);
+        ).toHaveText(
+            expectedLabels.filter((name) => !technicalLabels.includes(name)),
+        );
+        const technical = page.locator(".review-technical-details");
+        await expect(technical).not.toHaveAttribute("open");
+        await expect(
+            technical.locator("li", { hasText: `${technicalLabels[0]}: ` }),
+        ).toHaveCount(1);
+        await expect(
+            technical.locator("li", { hasText: `${technicalLabels[1]}: ` }),
+        ).toHaveCount(1);
 
         await page
             .getByRole("button", {
@@ -3517,9 +3530,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("1200");
         await page
             .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
@@ -3678,11 +3689,7 @@ for (const language of ["en", "tr"] as const) {
                 .getByRole("button", { name: tr ? "Devam et" : "Continue" })
                 .click();
             await page
-                .getByLabel(
-                    tr
-                        ? "Panellerin toplam gücü (DC)"
-                        : "Total panel power (DC)",
-                )
+                .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
                 .fill("1200");
             await page
                 .getByLabel(tr ? "Güç girin (kW)" : "Enter power (kW)")
@@ -3817,9 +3824,7 @@ for (const language of ["en", "tr"] as const) {
             .getByRole("button", { name: tr ? "Devam et" : "Continue" })
             .click();
         await page
-            .getByLabel(
-                tr ? "Panellerin toplam gücü (DC)" : "Total panel power (DC)",
-            )
+            .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("10");
         await page
             .getByLabel(tr ? "Güç girin (MW)" : "Enter power (MW)")
@@ -3927,9 +3932,9 @@ test("unlicensed 14 MW land plant typed in MW keeps MWp on Review and switches t
     const mixedUnits = page.getByText(
         "Very high for an unlicensed plant: did you mix up kW and MW?",
     );
-    await page.getByLabel("Total panel power (DC)").fill("900");
+    await page.getByLabel("Panel power (DC)").fill("900");
     await expect(mixedUnits).toBeVisible();
-    await page.getByLabel("Total panel power (DC)").fill("14");
+    await page.getByLabel("Panel power (DC)").fill("14");
     await expect(mixedUnits).toHaveCount(0);
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("12");
@@ -3974,7 +3979,7 @@ test("licensed 1 MW roof plant typed in kW keeps kWp on Review and switches to M
     await page.getByLabel(/The plant's own company/).check();
     await page.getByRole("button", { name: "Continue" }).click();
 
-    await page.getByLabel("Total panel power (DC)").fill("1000");
+    await page.getByLabel("Panel power (DC)").fill("1000");
     await page.getByLabel("Enter power (kW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("800");
     await page
@@ -4011,7 +4016,7 @@ async function openReview(page: Page, direction: RegExp) {
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Panel power (DC)").fill("500");
     await page.getByLabel("Enter power (kW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("400");
     await page
@@ -4167,7 +4172,7 @@ test("sending one plant keeps the plant being registered in another tab", async 
         .getByLabel(/Unlicensed, all its energy goes to the grid/)
         .check();
     await page.getByRole("button", { name: "Continue" }).click();
-    await page.getByLabel("Total panel power (DC)").fill("500");
+    await page.getByLabel("Panel power (DC)").fill("500");
     await page.getByLabel("Enter power (kW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("400");
     await page

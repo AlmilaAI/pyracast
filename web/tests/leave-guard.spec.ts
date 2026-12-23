@@ -930,7 +930,7 @@ test("a plant the wizard created opens in the page without a question", async ({
         .getByRole("radio", { name: "The plant's own company", exact: true })
         .check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Panel power (DC)").fill("5");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("4");
     await page

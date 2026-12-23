@@ -1519,7 +1519,7 @@ for (const language of ["en", "tr"] as const)
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
-        await page.getByLabel("Total panel power (DC)").fill("5");
+        await page.getByLabel("Panel power (DC)").fill("5");
         await page.getByLabel("Enter power (MW)").check();
         await page.locator('input[name="permitted_power_text"]').fill("4");
         await page

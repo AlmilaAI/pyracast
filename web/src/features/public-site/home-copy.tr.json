@@ -22,19 +22,19 @@
     "features": [
         {
             "title": "Yarın için üretim tahmini",
-            "text": "Yarının saat saat üretim tahmini."
+            "text": "Lisanslı santral için günlük plandan önce, lisanssız santral için yarını planlarken: saat saat."
         },
         {
             "title": "Gerçekleşen üretimle karşılaştırın",
             "text": "Her saatin tahminini gerçekleşen üretimle karşılaştırın."
         },
         {
-            "title": "Ekibinizle paylaşın",
-            "text": "Santral bilgilerini paylaşın, kesintileri kaydedin ve Excel dosyası ekli tahmin e-postaları gönderin."
+            "title": "Her sabah e-postanızda",
+            "text": "Tahmin her gün 09:30'da Excel dosyasıyla gelir; değişirse yeniden gönderilir."
         }
     ],
     "startTitle": "Santralinizle başlayın.",
-    "startText": "Hesabınızı oluşturun ve santralinizi ekleyin.",
+    "startText": "Santralinizi ekleyin. İlk tahmin için en az 7 günlük üretim gerekir.",
     "updated": "Son güncelleme",
     "contents": "Bu sayfada",
     "back": "Ana sayfaya dön"

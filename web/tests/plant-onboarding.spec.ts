@@ -390,7 +390,7 @@ for (const section of ["Forecast", "Settings"] as const) {
         await page
             .getByRole("button", { name: "Continue", exact: true })
             .click();
-        await page.getByLabel("Total panel power (DC)").fill("5");
+        await page.getByLabel("Panel power (DC)").fill("5");
         await page.getByLabel("Enter power (MW)").check();
         await page.locator('input[name="permitted_power_text"]').fill("4");
         await page
@@ -482,7 +482,7 @@ test("plant submission errors preserve the declaration for retry", async ({
     await page.getByLabel(/^Licensed/).check();
     await page.getByLabel(/The plant's own company/).check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Panel power (DC)").fill("5");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("4");
     await page
@@ -530,7 +530,7 @@ test("an existing location without a plant offers complete setup", async ({
     await page.getByLabel(/^Licensed/).check();
     await page.getByLabel(/The plant's own company/).check();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
-    await page.getByLabel("Total panel power (DC)").fill("5");
+    await page.getByLabel("Panel power (DC)").fill("5");
     await page.getByLabel("Enter power (MW)").check();
     await page.locator('input[name="permitted_power_text"]').fill("4");
     await page
@@ -680,7 +680,7 @@ for (const [language, copy] of [
             longitude: "Longitude",
             continueBtn: "Continue",
             tracker: /On land, sun-tracking/,
-            panelCap: "Total panel power (DC)",
+            panelCap: "Panel power (DC)",
             enterPower: "Enter power (MW)",
             prodStart: "When did the plant start producing?",
             licensed: /^Licensed/,
@@ -702,7 +702,7 @@ for (const [language, copy] of [
             longitude: "Boylam",
             continueBtn: "Devam et",
             tracker: /Arazide, güneşi izleyen/,
-            panelCap: "Panellerin toplam gücü (DC)",
+            panelCap: "Panel gücü (DC)",
             enterPower: "Güç girin (MW)",
             prodStart: "Santral ne zaman üretime başladı?",
             licensed: /^Lisanslı/,

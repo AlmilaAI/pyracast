@@ -306,18 +306,18 @@ export function PendingPlantSummary({
                 r.missing_field === "agreement_and_export_limit",
         );
 
-    const openTech = () =>
-        navigate(
-            routes.plant(scope.tenant_id, scope.region_id, "settings", {
-                view: "configuration",
-            }),
-        );
     const settingsButton = (subject: string, action: string) => (
         <button
             type="button"
             className="text-button"
             aria-label={onboarding("actionSubject", { action, subject })}
-            onClick={openTech}
+            onClick={() =>
+                navigate(
+                    routes.plant(scope.tenant_id, scope.region_id, "settings", {
+                        view: "configuration",
+                    }),
+                )
+            }
         >
             {action}
         </button>
@@ -325,6 +325,12 @@ export function PendingPlantSummary({
 
     return (
         <div className="pending-plant-summary">
+            {inReview && (
+                <p>
+                    {t(canManage ? "inReview" : "inReviewReadonly")}
+                    {!region.reminder && ` ${t("forecastEmailAfterApproval")}`}
+                </p>
+            )}
             {reasons.length || (canManage && missingLimit) ? (
                 <Notice>
                     {reasons.map((item) => {

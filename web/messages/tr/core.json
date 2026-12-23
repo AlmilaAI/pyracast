@@ -39,6 +39,7 @@
         "tooManyRequests": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip tekrar deneyin.",
         "codeRequested": "Yeni kod için e-postanızı kontrol edin.",
         "forgotPassword": "Şifremi unuttum",
+        "notNow": "Şimdi değil",
         "passwordChanged": "Şifreniz kaydedildi. Yeni şifrenizle giriş yapın.",
         "signInFailed": "Giriş yapılamadı",
         "registrationFailed": "Hesap oluşturulamadı",

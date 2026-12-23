@@ -84,7 +84,7 @@
     "terms": {
         "title": "Terms of use",
         "intro": "Using Pyracast and understanding its solar forecasts.",
-        "updated": "2026-11-25",
+        "updated": "2026-12-23",
         "sections": [
             {
                 "id": "service",
@@ -114,7 +114,7 @@
                 "id": "estimates",
                 "title": "Understand the estimates",
                 "paragraphs": [
-                    "Forecasts and energy estimates are model outputs, not metered production or guarantees of generation or financial performance. Weather, missing inputs, plant details, outages and calibration affect results. Check units, timestamps, completeness and assumptions.",
+                    "Forecasts and energy estimates are model outputs, not metered production or guarantees of generation or financial performance. Weather, missing inputs, plant details and outages affect results. Check units, timestamps, completeness and assumptions.",
                     "Verify information against your operational requirements and independent sources before consequential decisions. Data availability and email delivery are not guaranteed."
                 ]
             },

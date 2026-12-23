@@ -52,6 +52,10 @@ test("an invitee sees the workspace and inviter before signing in and then accep
     await expect(invitation).toContainText(
         "Sign in or create an account with solar@example.test to accept it.",
     );
+    await expect(
+        page.getByRole("heading", { name: "Sign in", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText("Not now", { exact: true })).toBeVisible();
     await page.getByLabel("Email", { exact: true }).fill("solar@example.test");
     await page
         .getByLabel("Password", { exact: true })

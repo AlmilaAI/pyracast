@@ -39,6 +39,7 @@
         "tooManyRequests": "Too many attempts. Wait a few minutes and try again.",
         "codeRequested": "Check your email for a new code.",
         "forgotPassword": "Forgot password",
+        "notNow": "Not now",
         "passwordChanged": "Password saved. Sign in with your new password.",
         "signInFailed": "Could not sign in",
         "registrationFailed": "Could not create the account",

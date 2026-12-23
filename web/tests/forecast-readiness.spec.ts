@@ -153,8 +153,15 @@ for (const language of ["en", "tr"] as const)
             await show(
                 [review],
                 tr
-                    ? "Onaydan sonra tahminler yeterli üretim ve hava geçmişi toplanana kadar bekler."
-                    : "After approval, forecasts wait for enough production and weather history.",
+                    ? "İlk tahmin için en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
+                    : "The first forecast needs at least 7 days of production; past days count too.",
+            );
+            await expect(
+                page.locator(".pending-plant-summary > p").first(),
+            ).toHaveText(
+                tr
+                    ? "Pyracast bilgilerinizi inceliyor; sonucu e-postayla bildireceğiz. Santral onaylanınca tahmin e-postası santrali ekleyen kişiye açılır."
+                    : "Pyracast is reviewing your details; we will email you the result. When the plant is approved, the forecast email is switched on for the person who added it.",
             );
             expect(await accessibilityViolations(page, "main")).toEqual([]);
             await show(
@@ -372,9 +379,7 @@ for (const language of ["en", "tr"] as const)
                     production("production_file"),
                     { code: "waiting_for_weather_data" },
                 ],
-                tr
-                    ? "Henüz üretim verisi yok. Üretim ekranından üretim dosyası yükleyin."
-                    : "No production data yet. Upload a production file on the Production screen.",
+                tr ? "Henüz üretim verisi yok." : "No production data yet.",
             );
             await expect(
                 page.getByText(
@@ -382,7 +387,17 @@ for (const language of ["en", "tr"] as const)
                         ? "Santralin konumu için hava verileri bekleniyor."
                         : "Waiting for weather data at the plant's location.",
                 ),
-            ).toBeVisible();
+            ).toHaveCount(0);
+            await expect(
+                page.getByRole("link", {
+                    name: tr
+                        ? "Üretim dosyası yükle"
+                        : "Upload production file",
+                }),
+            ).toHaveAttribute(
+                "href",
+                "/app/w/1/plants/11/production/#production-import",
+            );
             const lines = page.locator("section.panel .section-heading p");
             await expect(
                 lines.filter({ hasText: fileLength(tr) }),
@@ -398,6 +413,28 @@ for (const language of ["en", "tr"] as const)
                 ) + 1,
             );
             expect(await accessibilityViolations(page, "main")).toEqual([]);
+            const codePage = "/app/w/1/plants/11/settings/?view=configuration";
+            for (const [remedy, link] of [
+                ["market_code", tr ? "EIC kodunu ekle" : "Add EIC code"],
+                [
+                    "market_code_connect",
+                    tr ? "EIC kodunu onayla" : "Confirm EIC code",
+                ],
+                [
+                    "market_code_correct",
+                    tr ? "EIC kodunu kontrol et" : "Check EIC code",
+                ],
+            ] as const) {
+                await show(
+                    [production(remedy)],
+                    tr
+                        ? "İlk tahmin için en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
+                        : "The first forecast needs at least 7 days of production; past days count too.",
+                );
+                await expect(
+                    page.getByRole("link", { name: link }),
+                ).toHaveAttribute("href", codePage);
+            }
             await show([production("market_code_held")], heldNotice(tr));
             await expect(
                 page
@@ -433,6 +470,20 @@ for (const language of ["en", "tr"] as const)
         });
     }
 
+test("Production waits for the approval of a new plant", async ({ page }) => {
+    const show = await workspace(page, "en", true);
+    await show([review], "Submitted record");
+    await page.goto("/app/w/1/plants/11/production/");
+    await expect(
+        page.getByText(
+            "Production data appears here once the plant is approved.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(page.locator("main input[type=date]")).toHaveCount(0);
+    await expect(page.locator("main table")).toHaveCount(0);
+});
+
 test("viewers see who can supply the missing production data", async ({
     page,
 }) => {
@@ -442,6 +493,11 @@ test("viewers see who can supply the missing production data", async ({
         "No production data yet. The workspace administrator needs to add the EIC code.",
     );
     await expect(page.locator(".pending-plant-summary button")).toHaveCount(0);
+    await expect(
+        page.getByText("Pyracast is reviewing your details. ", {
+            exact: false,
+        }),
+    ).toBeVisible();
     const forecastForViewer = await workspace(page, "en", false, "viewer");
     await forecastForViewer(
         [production("production_file")],
@@ -522,10 +578,13 @@ test("forecast tab renders measured progress, either-source, connecting and unsu
         ),
     ).toBeVisible();
     await expect(
-        panel.getByText(
-            "No production data yet. Add the EIC code in Settings → Technical details, or upload a production file on the Production screen.",
-            { exact: true },
-        ),
+        panel.getByText("No production data yet.", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        panel.getByRole("link", { name: "Add EIC code" }),
+    ).toBeVisible();
+    await expect(
+        panel.getByRole("link", { name: "Upload production file" }),
     ).toBeVisible();
     await expect(
         panel.getByText(

@@ -20,7 +20,6 @@ import {
     sufficientFileRequest,
     type ForecastReason,
 } from "@/features/plant/forecast-notice";
-import { AssumedBadge } from "./assumed-badge";
 import { decimalValue } from "./decimal";
 import {
     REGISTRATION_ANSWER_ROW_ORDER,
@@ -34,6 +33,11 @@ import type {
     PowerUnit,
 } from "./registration-draft";
 import type { OnboardingStep } from "./onboarding-steps";
+
+const UNLICENSED_TECHNICAL_ROWS = ["seller", "grid_level"] as const;
+const UNLICENSED_ASSUMED_ROWS = REGISTRATION_ASSUMED_ROW_ORDER.filter(
+    (key) => key !== "seller" && key !== "grid_level",
+);
 
 type PreviewOutput = components["schemas"]["RegistrationPreviewOutput"];
 type PreviewArray = components["schemas"]["CapacityArrayOutput"];
@@ -607,22 +611,52 @@ export function ReviewSummary({
         );
     };
 
-    const renderTechnicalAssumptions = (array: PreviewArray) => {
-        const isTracker = array.mount === "single_axis";
-        if (
-            !isTracker &&
-            array.gamma_pdc === null &&
-            array.thermal_class === null
-        ) {
-            return null;
-        }
-        const axisText =
-            array.axis_azimuth === 0 || array.axis_azimuth === 180
-                ? t("trackerAxisNorthSouth")
-                : t("trackerAxisFromNorth", {
-                      deg: format.recorded(array.axis_azimuth ?? 180),
-                  });
-        const gcrPercent = format.percent(array.gcr ?? 0.45, 2);
+    const isLicensed = answers.licence_choice === "licensed";
+    const technicalAssumptions = (array: PreviewArray): string[] => [
+        ...(array.mount === "single_axis"
+            ? [
+                  t("trackerGcr", {
+                      percent: format.percent(array.gcr ?? 0.45, 2),
+                  }),
+                  array.axis_azimuth === 0 || array.axis_azimuth === 180
+                      ? t("trackerAxisNorthSouth")
+                      : t("trackerAxisFromNorth", {
+                            deg: format.recorded(array.axis_azimuth ?? 180),
+                        }),
+                  ...(array.max_angle !== null
+                      ? [
+                            `${layout("rotationLimit")}: ${format.recorded(array.max_angle)}°`,
+                        ]
+                      : []),
+                  ...(array.backtrack !== null
+                      ? [
+                            `${layout("shadeAvoidance")}: ${layout(array.backtrack ? "on" : "off")}`,
+                        ]
+                      : []),
+              ]
+            : []),
+        ...(array.gamma_pdc !== null
+            ? [
+                  t("heatLoss", {
+                      value: format.percent(Math.abs(array.gamma_pdc), 4),
+                  }),
+              ]
+            : []),
+        ...(array.thermal_class !== null
+            ? [`${t("airFlowLabel")}: ${t(`airFlow.${array.thermal_class}`)}`]
+            : []),
+    ];
+
+    const renderTechnicalAssumptions = (data: PreviewOutput) => {
+        const lines = [
+            ...(isLicensed
+                ? []
+                : assumedRows(data, UNLICENSED_TECHNICAL_ROWS).map(
+                      ({ term, value }) => `${term}: ${value}`,
+                  )),
+            ...(data.arrays[0] ? technicalAssumptions(data.arrays[0]) : []),
+        ];
+        if (lines.length === 0) return null;
         return (
             <details
                 className={
@@ -635,44 +669,9 @@ export function ReviewSummary({
                 <summary>{t("technicalAssumptions")}</summary>
                 <div className="review-technical-body">
                     <ul className="review-assumptions-list">
-                        {isTracker && (
-                            <>
-                                <li>
-                                    {t("trackerGcr", { percent: gcrPercent })}
-                                </li>
-                                <li>{axisText}</li>
-                                {array.max_angle !== null && (
-                                    <li>
-                                        {layout("rotationLimit")}:{" "}
-                                        {format.recorded(array.max_angle)}°
-                                    </li>
-                                )}
-                                {array.backtrack !== null && (
-                                    <li>
-                                        {layout("shadeAvoidance")}:{" "}
-                                        {array.backtrack
-                                            ? layout("on")
-                                            : layout("off")}
-                                    </li>
-                                )}
-                            </>
-                        )}
-                        {array.gamma_pdc !== null && (
-                            <li>
-                                {t("heatLoss", {
-                                    value: format.percent(
-                                        Math.abs(array.gamma_pdc),
-                                        4,
-                                    ),
-                                })}
-                            </li>
-                        )}
-                        {array.thermal_class !== null && (
-                            <li>
-                                {t("airFlowLabel")}:{" "}
-                                {t(`airFlow.${array.thermal_class}`)}
-                            </li>
-                        )}
+                        {lines.map((line) => (
+                            <li key={line}>{line}</li>
+                        ))}
                     </ul>
                     <p className="fine">
                         <ContactText
@@ -701,10 +700,6 @@ export function ReviewSummary({
                 {arrays.map((array) => {
                     const pendingOverride = pendingOverrideFor(array.position);
                     const displayTilt = pendingOverride?.tilt ?? array.tilt;
-                    const displayTiltAssumed =
-                        pendingOverride?.tilt !== undefined
-                            ? false
-                            : array.field_sources.tilt === "assumed";
                     const azimuthAssumed =
                         array.field_sources.azimuth === "assumed";
                     const displayAzimuth =
@@ -770,12 +765,7 @@ export function ReviewSummary({
                                                     {format.recorded(
                                                         displayTilt,
                                                     )}
-                                                    °{" "}
-                                                    {displayTiltAssumed && (
-                                                        <AssumedBadge
-                                                            label={t("assumed")}
-                                                        />
-                                                    )}
+                                                    °
                                                 </span>
                                                 {renderChangeButton(
                                                     tiltSubject,
@@ -868,11 +858,6 @@ export function ReviewSummary({
                             ov2 !== undefined
                                 ? Number(ov2)
                                 : Number(arrays[1].dc_share);
-                        const shareAssumed =
-                            ov1 !== undefined
-                                ? false
-                                : arrays[0].field_sources.dc_share ===
-                                  "assumed";
                         return (
                             <div className="review-row">
                                 <dt>{rowLabels.east_west_share}</dt>
@@ -917,12 +902,7 @@ export function ReviewSummary({
                                             <span>
                                                 {format.percent(firstShare, 2)}{" "}
                                                 /{" "}
-                                                {format.percent(secondShare, 2)}{" "}
-                                                {shareAssumed && (
-                                                    <AssumedBadge
-                                                        label={t("assumed")}
-                                                    />
-                                                )}
+                                                {format.percent(secondShare, 2)}
                                             </span>
                                             {renderChangeButton(
                                                 rowLabels.east_west_share,
@@ -1144,6 +1124,7 @@ export function ReviewSummary({
 
     const assumedRows = (
         data: PreviewOutput,
+        keys: readonly RegistrationSummaryRowKey[],
     ): Array<{
         term: string;
         value: string;
@@ -1192,7 +1173,7 @@ export function ReviewSummary({
                 onChange: () => onEditStep("size", "surplus_to_grid"),
                 changeLabel: t("changeSurplusAnswer"),
             };
-        return REGISTRATION_ASSUMED_ROW_ORDER.flatMap((key) => {
+        return keys.flatMap((key) => {
             const entry = entries[key];
             return entry ? [{ term: rowLabels[key], ...entry }] : [];
         });
@@ -1261,54 +1242,44 @@ export function ReviewSummary({
                                 : ""}
                         </p>
                         <dl className="review-grid">
-                            {assumedRows(shownData).map(
-                                ({ term, value, onChange, changeLabel }) => (
-                                    <div key={term} className="review-row">
-                                        <dt>{term}</dt>
-                                        <dd
-                                            className={
-                                                isRefreshing
-                                                    ? "review-updating"
-                                                    : undefined
-                                            }
-                                            aria-busy={
-                                                isRefreshing || undefined
-                                            }
-                                        >
-                                            {onChange ? (
-                                                <span className="review-value-row">
-                                                    <span>
-                                                        {value}{" "}
-                                                        <AssumedBadge
-                                                            label={t("assumed")}
-                                                        />
-                                                    </span>
-                                                    <button
-                                                        type="button"
-                                                        className="text-button"
-                                                        onClick={onChange}
-                                                    >
-                                                        {changeLabel}
-                                                    </button>
-                                                </span>
-                                            ) : (
-                                                <>
-                                                    {value}{" "}
-                                                    <AssumedBadge
-                                                        label={t("assumed")}
-                                                    />
-                                                </>
-                                            )}
-                                        </dd>
-                                    </div>
-                                ),
-                            )}
+                            {assumedRows(
+                                shownData,
+                                isLicensed
+                                    ? REGISTRATION_ASSUMED_ROW_ORDER
+                                    : UNLICENSED_ASSUMED_ROWS,
+                            ).map(({ term, value, onChange, changeLabel }) => (
+                                <div key={term} className="review-row">
+                                    <dt>{term}</dt>
+                                    <dd
+                                        className={
+                                            isRefreshing
+                                                ? "review-updating"
+                                                : undefined
+                                        }
+                                        aria-busy={isRefreshing || undefined}
+                                    >
+                                        {onChange ? (
+                                            <span className="review-value-row">
+                                                <span>{value}</span>
+                                                <button
+                                                    type="button"
+                                                    className="text-button"
+                                                    onClick={onChange}
+                                                >
+                                                    {changeLabel}
+                                                </button>
+                                            </span>
+                                        ) : (
+                                            value
+                                        )}
+                                    </dd>
+                                </div>
+                            ))}
                             {(answers.mount_card === "roof" ||
                                 answers.mount_card === "ground_fixed") &&
                                 renderFixedAssumptions(shownData.arrays)}
                         </dl>
-                        {shownData.arrays[0] &&
-                            renderTechnicalAssumptions(shownData.arrays[0])}
+                        {renderTechnicalAssumptions(shownData)}
                     </section>
 
                     {renderNotKnown(shownData)}
