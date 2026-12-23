@@ -470,6 +470,17 @@ for (const language of ["en", "tr"] as const)
         });
     }
 
+test("a file that waits for approval has no upload link", async ({ page }) => {
+    const show = await workspace(page, "en", false);
+    await show(
+        [production("production_file", true), review],
+        "No production data yet. After approval, upload a production file on the Production screen.",
+    );
+    await expect(
+        page.getByRole("link", { name: "Upload production file" }),
+    ).toHaveCount(0);
+});
+
 test("Production waits for the approval of a new plant", async ({ page }) => {
     const show = await workspace(page, "en", true);
     await show([review], "Submitted record");

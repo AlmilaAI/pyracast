@@ -164,8 +164,9 @@ const productionActions: Partial<
 export function productionActionsFor({
     code,
     remedy,
+    after_approval,
 }: ForecastReason): readonly ProductionAction[] {
-    return code === "no_production_data"
+    return code === "no_production_data" && !after_approval
         ? (productionActions[remedy ?? "production_file_or_market_code"] ?? [])
         : [];
 }
