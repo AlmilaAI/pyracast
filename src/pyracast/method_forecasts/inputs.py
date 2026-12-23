@@ -28,7 +28,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.outage_engine.stops import Span
-from pyracast.plants.capacity import Row, capacity_rows, history_start
+from pyracast.plants.capacity import Row, begun_by, capacity_rows, history_start
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurement_policy import (
@@ -292,10 +292,12 @@ def _left_out(
     )
 
 
-def _plant_in_service(site: WeatherSite, outages: Iterable[IncidentEvidence]) -> PlantFacts:
+def _plant_in_service(
+    site: WeatherSite, outages: Iterable[IncidentEvidence], capacity_until: date = date.max
+) -> PlantFacts:
     if site.measurement_basis is None:
         raise ValueError("Forecast method requires a measurement basis.")
-    rows = capacity_rows(site.capacity)
+    rows = begun_by(capacity_rows(site.capacity), capacity_until)
     facts = dated_facts_in_service(
         rows, partial_outages(outages), site.plant.timezone, site.measurement_basis
     )
@@ -355,7 +357,10 @@ def prepare(
     max_meter_end: datetime | None = None,
     recorded_left_out: LeftOut | None = None,
     stops_known_at: datetime | None = None,
+    capacity_until: date | None = None,
 ) -> Prepared:
+    """Capacity rows that begin after `capacity_until`, by default the last target day, are not
+    read: they cannot change a figure and one of them may not be computable."""
     if measurement_selection_policy not in MEASUREMENT_POLICIES:
         raise ValueError("Unknown measurement selection policy")
     slot = site.slot
@@ -378,7 +383,10 @@ def prepare(
             for row in pinned_incidents(site.facts.plant_id, meter_incident_revision_ids)
         )
     )
-    plant = _plant_in_service(site, outages)
+    held_rows = capacity_rows(site.capacity)
+    last_capacity_day = max(days) if capacity_until is None else capacity_until
+    installed = begun_by(held_rows, last_capacity_day)
+    plant = _plant_in_service(site, outages, last_capacity_day)
     if snapshot_ids is None and meter_evidence_id_cutoff is None:
         configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
             site.facts.plant, window.cutoff
@@ -457,10 +465,12 @@ def prepare(
         "stood_hours": _encoded(left_out.stood),
         "incident_revision_ids": revision_ids,
         "facts_sha256": facts_digest(inputs.plant.facts_by_date),
-        "layout_sha256": layout_digest(canonical_layout_rows(capacity_rows(site.capacity))),
+        "layout_sha256": layout_digest(canonical_layout_rows(held_rows)),
         "measurement_selection_policy": measurement_selection_policy,
         "provider_outcomes": errors,
     }
+    if installed != held_rows:
+        manifest["capacity_until"] = last_capacity_day.isoformat()
     if left_out.false_zeros:
         manifest["false_zeros"] = [
             {"asked": _encoded((zeros.asked,))[0], "left_out": _encoded(zeros.left_out)}
@@ -488,9 +498,7 @@ def prepare(
         elevations,
         dropped,
         tuple(learnt),
-        capacity_timeline(
-            capacity_rows(site.capacity), partial_outages(outages), site.plant.timezone
-        ).periods,
+        capacity_timeline(installed, partial_outages(outages), site.plant.timezone).periods,
     )
 
 
@@ -509,6 +517,7 @@ class RecordedCall:
     meter_withdrawal_ids: list[int] | None = None
     # An issue made before stops were left out holds none and is replayed with every hour.
     left_out: LeftOut = field(default_factory=LeftOut)
+    capacity_until: date | None = None
 
     @property
     def window(self) -> MeterWindow:
@@ -553,6 +562,7 @@ class RecordedCall:
             max_meter_end=effective_max_end,
             recorded_left_out=self.left_out if stops_known_at is None else None,
             stops_known_at=stops_known_at,
+            capacity_until=self.capacity_until,
         )
 
 
@@ -595,6 +605,12 @@ def pins_reads(stored: Mapping[str, object]) -> bool:
     return any(key in stored for key in _READ_PINS)
 
 
+def recorded_capacity_until(inputs: Mapping[str, Any]) -> date:
+    """An issue that names no day read every capacity row it held."""
+    recorded = inputs.get("capacity_until")
+    return date.max if recorded is None else date.fromisoformat(recorded)
+
+
 def recorded_call(
     row: MethodIssue,
     *,
@@ -630,6 +646,7 @@ def recorded_call(
         source.get("meter_evidence_id_cutoff"),
         pinned_ids(source["meter_withdrawal_ids"]) if "meter_withdrawal_ids" in source else None,
         recorded_left_out(source),
+        recorded_capacity_until(source) if capacity is None or stored is not None else None,
     )
 
 

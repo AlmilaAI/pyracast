@@ -419,6 +419,10 @@ def in_force[T: Dated](rows: Sequence[T], day: date) -> T | None:
     return next((row for row in reversed(rows) if row.first_day <= day), None)
 
 
+def begun_by[T: Dated](rows: Sequence[T], day: date) -> tuple[T, ...]:
+    return tuple(row for row in rows if row.first_day <= day)
+
+
 def covering[T: Dated](rows: Sequence[T], day: date) -> T:
     """The row in force on a day the caller's own bounds keep on or after the earliest row."""
     if (row := in_force(rows, day)) is None:

@@ -70,7 +70,7 @@ function reasonText(
     const registration = surface === "pending" || surface === "registration";
     switch (reason.code) {
         case "gathering_history":
-            return reason.progress?.basis === "measured"
+            return reason.progress && reason.progress.meter_days > 0
                 ? progressText(config, reason.progress)
                 : config("forecastNotice.gathering_history");
         case "no_production_data": {
@@ -141,6 +141,18 @@ function reasonText(
             break;
     }
     return config(`forecastNotice.${reason.code}`);
+}
+
+export function sufficientFileRequest(
+    reasons: readonly ForecastReason[],
+    canWrite: boolean,
+) {
+    if (!canWrite || reasons.some((reason) => reason.first_day)) return;
+    return reasons.find(
+        (reason) =>
+            reason.code === "no_production_data" &&
+            reason.remedy === "production_file",
+    );
 }
 
 export function formatForecastReason(

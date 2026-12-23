@@ -6,6 +6,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.test import Client
 from django.utils import timezone
 
@@ -25,18 +27,25 @@ from pyracast.method_forecasts.outage_reference_benchmark import (
     WeeklyErrors,
     scope_digest,
 )
+from pyracast.method_forecasts.outage_reference_runtime import (
+    OutageBenchmark,
+    eligible_plants,
+    reconcile_candidates,
+)
 from pyracast.method_forecasts.outage_runtime import (
+    _apply_recorded_decision,
     _claim,
     _historical_limit,
     _meter_identity,
     _publish,
     evaluate_claim,
-    record_outage_reference,
     request_outage_rescan,
 )
 from pyracast.openmeteo.satellite import SatelliteRequest, SatelliteSeries
+from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.outage_signals import DetectionHour, ReferencePiece, initial_checkpoint
+from pyracast.regions.models import Region
 from tests.support.domain import System
 from tests.support.plant_capacity import MORNING, CapacitySite
 
@@ -152,6 +161,15 @@ def configuration_of(site: CapacitySite) -> PlantConfiguration:
     return configuration
 
 
+def recorded_support(candidate: OutageCandidate) -> tuple[tuple[datetime, datetime], ...]:
+    """The hours the candidate's newest evidence rests on."""
+    newest = OutageCandidateEvidence.objects.filter(candidate=candidate).latest("revision")
+    return tuple(
+        (datetime.fromisoformat(start), datetime.fromisoformat(end))
+        for start, end in newest.support
+    )
+
+
 def new_scan(site: CapacitySite, *, now: datetime = MORNING) -> OutageDetectionScan:
     configuration = configuration_of(site)
     identity = _meter_identity(configuration).identity
@@ -234,6 +252,41 @@ def fresh_scan(site: CapacitySite, *batch_ends: date, now: datetime = MORNING) -
     for last in batch_ends:
         scan_through(scan, last, now=now)
     return outcome(site)
+
+
+@transaction.atomic
+def record_outage_reference(
+    plant_id: int,
+    *,
+    configuration_id: int,
+    meter_identity_id: int | None,
+    benchmark: OutageBenchmark,
+    now: datetime,
+) -> OutageReferenceDecision:
+    """Record the benchmark's decision as an accepted evaluation does, without gathering light."""
+    selected = benchmark.selection(now)
+    region_id = Plant.objects.values_list("region_id", flat=True).get(pk=plant_id)
+    Region.objects.select_for_update().filter(pk=region_id).first()
+    plant = eligible_plants().select_for_update(of=("self",)).get(pk=plant_id)
+    configuration = cast(PlantConfiguration, plant.current_configuration)
+    rows = capacity_rows(current_capacity(plant.pk))
+    meter = _meter_identity(configuration)
+    if (configuration.pk, meter.identity) != (configuration_id, meter_identity_id):
+        raise ValidationError(
+            "The outage benchmark no longer matches the plant configuration or meter."
+        )
+    decision = _apply_recorded_decision(
+        plant,
+        configuration,
+        rows,
+        meter.identity,
+        meter.replacement_starts_at,
+        benchmark,
+        now,
+        selection=selected,
+    )
+    reconcile_candidates(configuration, decision, rows, timezone.now())
+    return decision
 
 
 def restart(

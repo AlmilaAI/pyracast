@@ -418,8 +418,7 @@ def test_ordinary_work_displaces_internal_claims_in_secondary_lanes(
     from pyracast.forecasts.jobs.ready import pending_job_ids
     from pyracast.forecasts.models import CollectionJob
     from pyracast.incidents.detection_state import DetectionDataStatus, OutageDetectionScan
-    from pyracast.method_forecasts import outage_runtime, outage_shadow_runtime
-    from pyracast.method_forecasts.models import OutageShadowSample
+    from pyracast.method_forecasts import outage_runtime
     from pyracast.plants import training
     from pyracast.plants.models import CalibrationRun
 
@@ -443,12 +442,6 @@ def test_ordinary_work_displaces_internal_claims_in_secondary_lanes(
             next_scan_at=NOW,
             data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
         )
-        OutageShadowSample.objects.create(
-            plant=plant,
-            target_date=NOW.date() - timedelta(days=3),
-            next_attempt_at=NOW,
-            reserved_until=NOW + timedelta(seconds=1) if plant == internal[1] else None,
-        )
     system, plant = internal
     private = CollectionJob.objects.get(binding=system.binding, scheduled_for=NOW)
     assert private.pk not in pending_job_ids(NOW)
@@ -459,11 +452,8 @@ def test_ordinary_work_displaces_internal_claims_in_secondary_lanes(
     assert not training.run_calibration(CalibrationRun.objects.get(plant=plant).pk, NOW)
     scan = OutageDetectionScan.objects.get(plant=plant)
     assert outage_runtime._claim(scan.pk, NOW) is None
-    sample = OutageShadowSample.objects.get(plant=plant)
-    assert outage_shadow_runtime._claim(sample.pk, NOW) is None
-    sample.refresh_from_db()
-    assert sample.attempts == 0
-    assert sample.reserved_until is None
+    scan.refresh_from_db()
+    assert scan.claimed_until is None
 
 
 def test_a_security_code_displaces_internal_notices_and_reminders_at_claim(

@@ -7,12 +7,12 @@
   `METER_LAG_DAYS + 3` days on file-upload plants, with the upload link for writers, never in emails);
   retrospective estimates flag later settings.
 - Figures of `open-blend-v5` resting on fewer than 14 counted days of production are marked provisional on every
-  page (`src/pyracast/plants/method_outlook.py`).
+  page (`src/pyracast/plants/method_outlook.py`); the file request names the same length.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location).
 - Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
-  notices measured days); missing past days stay unavailable.
-- Today and later keep `live_selection` over all live options (intraday and same-day too) and show update state
+  notices the counted days of the last check, never a zero); missing past days stay unavailable.
+- Today and later keep `live_selection` over all live options, intraday too, and show update state
   (`Updating`, `Updated`, or failure text with displayed forecast time); only scheduled retries send
   `Retry-After`.
 - Past days (`D < plant today`) in Comparison, Forecast online, saved days and `best_selection` share one
@@ -38,7 +38,7 @@
   forecast visible. Damaged stored data is logged: discovery omits the rows; decoding answers 400
   `calculation_out_of_range`.
 - Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`), fall back
-  from `15` to `60`, and show quarter days in hour-grouped tables with per-quarter downloads.
+  from `15` to `60`, and show quarter days in hour-grouped tables.
 
 ## Comparison
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
@@ -56,10 +56,10 @@
   and pre-15:30 times pair on non-outage daylight hours (`plan_state="paired"`), setting `lower_error` on shown
   rounded values (`src/pyracast/plants/plan_comparison.py`). Paired days set `plan_matches_forecast` when every
   compared hour equals the compared or newest pre-15:30 forecast version rounded half-up to plan decimals (0–3)
-  with `>= 4` positive plan hours: a compared match shows one shared card row, no day/hour highlights and a note
-  above the hourly table; a match at another time names it and keeps highlights; both mark `"Aynı"`/`"Same"` in
-  the day list. Times `>= 15:30` score the current version (`plan_state="late"`, `"15:30 sonrası"`/`"After
-  15:30"`) without KGÜP columns.
+  with `>= 4` positive plan hours: a compared match shows one shared card row, a note and no highlights;
+  a match at another time names it and keeps them; both mark `"Aynı"`/`"Same"` in the day list. Times
+  `>= 15:30` score the current version (`plan_state="late"`, `"15:30 sonrası"`/`"After 15:30"`) without KGÜP
+  columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
 - The day list shows the average error of each day's card; quarters sit inside their hours. Below

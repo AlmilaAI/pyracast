@@ -82,7 +82,7 @@ from pyracast.plants.approval import (
     regime_evidence_missing,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
-from pyracast.plants.layout import layout_refusal
+from pyracast.plants.layout import forecast_rows, layout_refusal
 from pyracast.plants.models import (
     GridLevel,
     LicenceKind,
@@ -902,7 +902,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if primary_record is not None
         else MeasurementBasis.NET_EXPORT
     )
-    refusal = layout_refusal(rows, basis) if rows else None
+    refusal = layout_refusal(forecast_rows(rows, today), basis) if rows else None
     served = configuration is not None and bool(rows) and refusal is None
     reasons = plant_forecast_reasons(shown[0][0], now=now) if shown else ()
     layout_refusal_reason = " ".join(

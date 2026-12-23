@@ -18,6 +18,15 @@ import {
 
 type Language = "en" | "tr";
 
+const waitsForHistory = (tr: boolean) =>
+    tr
+        ? "Onaydan sonra tahminler yeterli üretim ve hava geçmişi toplanana kadar bekler."
+        : "After approval, forecasts wait for enough production and weather history.";
+const fileLength = (tr: boolean) =>
+    tr
+        ? "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
+        : "The last 14 days of hourly production are enough for a forecast. A file of three months or longer also shows your past days in Comparison.";
+
 type PreviewPayload = {
     name: string;
     latitude: number;
@@ -694,14 +703,8 @@ for (const language of ["en", "tr"] as const) {
         await expect(
             page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
         ).toBeVisible();
-        // Single footer applies to every plant.
-        await expect(
-            page.getByText(
-                tr
-                    ? "Onaydan sonra tahminler yeterli üretim ve hava geçmişi toplanana kadar bekler."
-                    : "After approval, forecasts wait for enough production and weather history.",
-            ),
-        ).toBeVisible();
+        await expect(page.getByText(waitsForHistory(tr))).toBeVisible();
+        await expect(page.getByText(fileLength(tr))).toHaveCount(0);
 
         await page
             .getByRole("button", {
@@ -891,6 +894,8 @@ for (const language of ["en", "tr"] as const) {
                     : "No production data yet. After approval, upload a production file on the Production screen.",
             ),
         ).toBeVisible();
+        await expect(page.getByText(fileLength(tr))).toBeVisible();
+        await expect(page.getByText(waitsForHistory(tr))).toHaveCount(0);
     });
 
     test(`a power with two readings asks which one is meant, surplus No vs Not sure neutral copy, and Something else mount refusal (${language})`, async ({
@@ -1072,13 +1077,8 @@ for (const language of ["en", "tr"] as const) {
             ),
         ).toBeVisible();
         // V1: Review footer does NOT contradict a non-forecast notice.
-        await expect(
-            page.getByText(
-                tr
-                    ? "Onaydan sonra tahminler yeterli üretim ve hava geçmişi toplanana kadar bekler."
-                    : "After approval, forecasts wait for enough production and weather history.",
-            ),
-        ).toHaveCount(0);
+        await expect(page.getByText(waitsForHistory(tr))).toHaveCount(0);
+        await expect(page.getByText(fileLength(tr))).toHaveCount(0);
         await page
             .getByRole("button", {
                 name: tr ? "Onaya gönder" : "Send for approval",
@@ -2100,6 +2100,12 @@ for (const lang of ["en", "tr"] as const) {
             name: tr ? "Onaya gönder" : "Send for approval",
         });
         await expect(send).toBeEnabled();
+        await expect(page.getByText(fileLength(tr))).toBeVisible();
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= innerWidth,
+            ),
+        ).toBe(true);
         await send.scrollIntoViewIfNeeded();
         expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
 
