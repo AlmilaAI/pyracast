@@ -181,6 +181,7 @@ export function comparisonHour(
         planned?: number | null;
         provisional?: boolean;
         outage?: boolean;
+        curtailed?: boolean;
         scored?: boolean;
         lowerError?: "forecast" | "plan" | null;
     } = {},
@@ -189,16 +190,16 @@ export function comparisonHour(
         `${day}T${String(clock).padStart(2, "0")}:00:00+03:00`;
     const planned = options.planned ?? null;
     const outage = options.outage ?? false;
+    const curtailed = options.curtailed ?? false;
     const scored =
-        options.scored ?? (!outage && actual !== null && forecast !== null);
+        options.scored ??
+        (!outage && !curtailed && actual !== null && forecast !== null);
     const forecastError =
-        !outage && actual !== null && forecast !== null
+        scored && actual !== null && forecast !== null
             ? forecast - actual
             : null;
     const planError =
-        !outage && actual !== null && planned !== null
-            ? planned - actual
-            : null;
+        scored && actual !== null && planned !== null ? planned - actual : null;
     let lowerError: "forecast" | "plan" | null = options.lowerError ?? null;
     if (
         options.lowerError === undefined &&
@@ -221,6 +222,7 @@ export function comparisonHour(
         lower_error: lowerError,
         provisional_production: options.provisional ?? false,
         outage,
+        curtailed,
         scored,
     };
 }

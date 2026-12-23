@@ -21,7 +21,11 @@ from pyracast.forecasts.selection import (
     manual_selection,
 )
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.compared_hours import actual_interval_decimal, common_interval_minutes
+from pyracast.plants.compared_hours import (
+    actual_interval_decimal,
+    common_interval_minutes,
+    curtailed_hours,
+)
 from pyracast.plants.day_overlays import overlays_by_day
 from pyracast.plants.incident_forecasts import has_incident_revisions
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
@@ -127,7 +131,8 @@ def scored_day_actuals(
     resolution_minutes: int,
     compatible_plan_intervals: Collection[IntervalKey] | None = None,
 ) -> dict[IntervalKey, Decimal]:
-    """Exact Decimal actual MWh over daylight non-outage intervals at `resolution_minutes`.
+    """Exact Decimal actual MWh over daylight intervals at `resolution_minutes`, without outages
+    and curtailed hours.
 
     When `compatible_plan_intervals` overlaps at least one such interval (a paired plan day),
     intersects with those plan hours so selection and the error card score identical hours.
@@ -138,10 +143,6 @@ def scored_day_actuals(
     )
     if not windows:
         return {}
-    norm_spans = tuple(
-        (s_start.astimezone(UTC), s_end.astimezone(UTC) if s_end is not None else None)
-        for s_start, s_end in excluded_spans
-    )
     norm_slots = tuple(
         replace(
             slot,
@@ -151,6 +152,13 @@ def scored_day_actuals(
         for slot in production.slots
     )
     day_start, day_end = local_day_bounds(production.date, zone_name)
+    norm_spans = (
+        *(
+            (s_start.astimezone(UTC), s_end.astimezone(UTC) if s_end is not None else None)
+            for s_start, s_end in excluded_spans
+        ),
+        *curtailed_hours(norm_slots, day_start),
+    )
     step = timedelta(minutes=resolution_minutes)
     actuals: dict[IntervalKey, Decimal] = {}
     cursor = day_start.astimezone(UTC)

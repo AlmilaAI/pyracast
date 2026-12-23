@@ -36,6 +36,7 @@ function hourOf(
             (quarter) => quarter.provisional_production,
         ),
         outage: quarters.some((quarter) => quarter.outage),
+        curtailed: quarters.some((quarter) => quarter.curtailed),
         scored,
     };
 }

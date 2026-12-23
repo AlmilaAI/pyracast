@@ -249,6 +249,9 @@ msgstr "Şebeke seviyesini düzelt"
 msgid "Coverage"
 msgstr "Kapsam"
 
+msgid "Curtailed"
+msgstr "Kısıldı"
+
 msgid "DC-coupled"
 msgstr "DC bağlı"
 

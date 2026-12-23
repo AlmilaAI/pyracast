@@ -7,7 +7,8 @@ from math import fsum, isfinite
 from typing import TYPE_CHECKING, Any
 
 from pyracast.energy import ENERGY_ROUNDING
-from pyracast.plants.intervals import tile_exact
+from pyracast.plants.intervals import Span, tile_exact
+from pyracast.plants.models import ObservationQuality
 
 if TYPE_CHECKING:
     from pyracast.plants.production import NativeSlot
@@ -100,6 +101,19 @@ def actual_interval_decimal(
         total += as_decimal(value["energy_mwh"])
         provisional |= bool(value.get("provisional", False))
     return total, provisional
+
+
+def curtailed_hours(slots: Sequence[NativeSlot], day_start: datetime) -> tuple[Span, ...]:
+    """The hours of the day with a reading marked as curtailed, whole even when only a quarter is:
+    the hours left out are then the same at 15 and at 60 minutes."""
+    hour = timedelta(hours=1)
+    first = day_start.astimezone(UTC)
+    starts = {
+        first + (slot.starts_at.astimezone(UTC) - first) // hour * hour
+        for slot in slots
+        if slot.effective is not None and slot.effective["quality"] == ObservationQuality.CURTAILED
+    }
+    return tuple((start, start + hour) for start in sorted(starts))
 
 
 def _forecast(value: object) -> float | None:
