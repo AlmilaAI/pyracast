@@ -563,28 +563,70 @@ for (const { record, now, first, start, end } of [
         await expect(chosen).toHaveText("Whole record");
     });
 
-test("a plant without past forecasts is not offered a whole record", async ({
+test("a whole record as long as a ready range keeps the chosen name", async ({
     page,
 }) => {
     await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
     await mockApi(page);
-    await page.route("**/plants/21/performance/**", (route) =>
-        route.fulfill({
-            json: { ...methodComparison(), first_forecast_date: null },
-        }),
-    );
+    await page.route("**/plants/21/performance/**", (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        const answered = methodComparison();
+        return route.fulfill({
+            json: {
+                ...answered,
+                first_forecast_date: "2026-10-13",
+                start_date: query.get("start_date") ?? answered.start_date,
+                end_date: query.get("end_date") ?? answered.end_date,
+            },
+        });
+    });
     await page.goto(`${plantPath}/production/?view=comparison`);
+    const range = page.getByLabel("Date range", { exact: true });
+    await range.selectOption("last_month");
+    await expect(page).toHaveURL(/start=2026-10-13&end=2026-11-11/);
+    await range.selectOption("whole_record");
+    await expect(page).toHaveURL(/whole=1/);
+    await expect(range).toHaveValue("whole_record");
+    await page.reload();
     await expect(page.locator(".comparison-results")).toBeVisible();
-    await expect(
-        page.getByLabel("Date range", { exact: true }).getByRole("option"),
-    ).toHaveText([
-        "Latest compared day",
-        "Last 7 days",
-        "Last 30 days",
-        "Last month",
-        "Custom range",
-    ]);
+    await expect(range).toHaveValue("whole_record");
+    await range.selectOption("last_month");
+    await expect(page).not.toHaveURL(/whole=1/);
+    await expect(range).toHaveValue("last_month");
+    await page.reload();
+    await expect(page.locator(".comparison-results")).toBeVisible();
+    await expect(range).toHaveValue("last_month");
 });
+
+for (const { record, first } of [
+    { record: "no past forecasts", first: null },
+    {
+        record: "a first forecast after the page's yesterday",
+        first: "2026-11-12",
+    },
+])
+    test(`a plant with ${record} is not offered a whole record`, async ({
+        page,
+    }) => {
+        await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
+        await mockApi(page);
+        await page.route("**/plants/21/performance/**", (route) =>
+            route.fulfill({
+                json: { ...methodComparison(), first_forecast_date: first },
+            }),
+        );
+        await page.goto(`${plantPath}/production/?view=comparison`);
+        await expect(page.locator(".comparison-results")).toBeVisible();
+        await expect(
+            page.getByLabel("Date range", { exact: true }).getByRole("option"),
+        ).toHaveText([
+            "Latest compared day",
+            "Last 7 days",
+            "Last 30 days",
+            "Last month",
+            "Custom range",
+        ]);
+    });
 
 test("a one-year custom period paginates the daily table without hiding forecast-only days", async ({
     page,

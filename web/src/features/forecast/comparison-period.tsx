@@ -23,7 +23,7 @@ function periodOptions(latest: string, firstForecast?: string | null) {
             start: `${lastMonthEnd.slice(0, 7)}-01`,
             end: lastMonthEnd,
         },
-        ...(firstForecast
+        ...(firstForecast && firstForecast <= latest
             ? [
                   {
                       label: "whole_record",
@@ -83,9 +83,8 @@ export function ComparisonPeriod({
     const startInput = useRef<HTMLInputElement>(null);
     const endInput = useRef<HTMLInputElement>(null);
     const presets = periodOptions(latest, firstForecast);
-    const [preferred, setPreferred] = useState(
-        whole ? "whole_record" : undefined,
-    );
+    const [chosen, setChosen] = useState<string>();
+    const preferred = whole ? "whole_record" : chosen;
     const matches = presets.filter(
         (preset) => preset.start === period?.start && preset.end === period.end,
     );
@@ -115,10 +114,14 @@ export function ComparisonPeriod({
         period ?? { start: defaultDay, end: defaultDay };
     const problem = editing?.problem;
 
-    function choose(next: Period | undefined, whole?: boolean) {
+    function choose(next: Period | undefined, nextWhole?: boolean) {
         closeEditor();
-        if (next?.start !== period?.start || next?.end !== period?.end)
-            onChoose(next, whole);
+        if (
+            next?.start !== period?.start ||
+            next?.end !== period?.end ||
+            nextWhole !== whole
+        )
+            onChoose(next, nextWhole);
     }
 
     function choosePreset(value: string) {
@@ -136,8 +139,9 @@ export function ComparisonPeriod({
         }
         const preset = presets.find(({ label }) => label === value);
         if (!preset) return;
-        setPreferred(value);
-        choose(preset, value === "whole_record");
+        const nextWhole = value === "whole_record" || undefined;
+        setChosen(nextWhole ? undefined : value);
+        choose(preset, nextWhole);
     }
 
     function closeEditor() {
