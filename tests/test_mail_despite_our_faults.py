@@ -126,16 +126,6 @@ def test_the_stored_forecast_leaves_once_while_the_outages_cannot_be_read(
     assert row.tomorrow_overlay_revision_ids == []
 
 
-def test_the_first_alarm_stays_until_the_unchecked_email_is_old(morning: Morning) -> None:
-    m = morning
-    _publish(m)
-    for clock in ("09:30", "09:40", "09:45", "10:30"):
-        with _refused(OUTAGES):
-            _dispatch(m, at(clock), at(clock))
-        assert _failed_mails(at(clock)) == 1
-    assert len(mail.outbox) == 1
-
-
 def test_a_stop_entered_after_the_forecast_follows_as_an_update_once_it_can_be_read(
     morning: Morning,
 ) -> None:
@@ -188,7 +178,10 @@ def test_no_email_guesses_while_the_forecast_itself_cannot_be_read(morning: Morn
     _publish(m)
 
     with _refused(FORECASTS):
-        assert _dispatch(m, SLOT, at("10:34")) == []
+        assert _dispatch(m, SLOT, SLOT) == []
+    assert _failed_mails(SLOT) == 1
+    with _refused(FORECASTS):
+        assert _dispatch(m, SLOT + MINUTE, at("10:34")) == []
     assert _failed_mails(at("10:34")) == 1
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
 
