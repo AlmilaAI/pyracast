@@ -8,7 +8,7 @@ from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, Max, Q, Sum
+from django.db.models import Count, Max, Q, QuerySet, Sum
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -17,13 +17,13 @@ from pyracast.hosted_weather.capacity import (
     capacity,
     fingerprints,
     lock_service,
-    refused_access,
     reset_after,
     weather_credential_condition,
 )
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     OPERATIONS,
+    AttemptStatus,
     IncidentKind,
     Reset,
     WeatherIncident,
@@ -350,16 +350,21 @@ def resolve_weather_incident(
 
 @transaction.atomic(durable=True)
 def reopen_accepted_access(
-    access: Access, receipt: WeatherReceipt, answered: Mapping[int, datetime], now: datetime
+    access: Access,
+    receipt: WeatherReceipt,
+    still_open: QuerySet[WeatherIncident],
+    answered: Mapping[int, datetime],
+    now: datetime,
 ) -> bool:
     """Close the refusals an accepted request was sent for, unless anything happened to them since.
 
-    `answered` holds each refusal open when the request was sent and when it was last observed.
+    `answered` holds each refusal open when the request was sent and when it was last observed;
+    `still_open` selects the same kind of refusals now.
     """
     service = lock_service(access.mode, access)
-    refusals = list(refused_access(service.mode).select_for_update(of=("self",)).order_by("pk"))
+    refusals = list(still_open.select_for_update(of=("self",)).order_by("pk"))
     if (
-        not receipt.settled_at
+        receipt.status != AttemptStatus.SETTLED
         or receipt.credential_generation != service.credential_generation
         or weather_credential_condition(service, access)
         or {row.pk: row.last_observed_at for row in refusals} != answered
@@ -369,7 +374,8 @@ def reopen_accepted_access(
         refusals,
         now,
         evidence_kind=REQUEST_ACCEPTED,
-        evidence_at=receipt.settled_at,
+        # The receipt of a satellite request keeps no times.
+        evidence_at=receipt.settled_at or now,
         evidence_reference=str(receipt.token),
     )
     _revise(service)

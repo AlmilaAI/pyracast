@@ -6,7 +6,7 @@
 - Production requires `PYRACAST_OPENMETEO_API_KEY`. Only debug without a key uses free hosts.
   Paid readers exclude free runs. Scrub keys from logs and reject echoes.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
-  Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and outage reference
+  Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
   satellite backfill share the rest (backfill bypasses the monthly history guard, yields to morning work and
   keeps site-scoped minimization). Free usage has rolling minute, hour and day limits.
 
@@ -16,8 +16,8 @@
 - Reuse requires the same point, mode and versioned contract pinning product, model, domains,
   endpoint, lead or cycle, interval, fields, units, timing, grid, height and processing.
   Multi-domain replies omit per-hour domains.
-- Immutable runs keep numerical digests; separate evidence binds cell, height, receipt and contract to
-  them. Altitude comes from the first compatible run in the configured mode with valid metadata and
+- Immutable runs keep numerical digests; separate evidence binds cell, height, receipt and
+  contract. Altitude comes from the first compatible run in the configured mode with valid metadata and
   a daylight hour holding all required values (any such hour in polar night).
 - Readers record availability after commit, no earlier than receipt. Dispatch recovers missing publications.
   Unpublished or late answers prevent duplicate purchases without qualifying at cutoff. Platform
@@ -59,9 +59,9 @@
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata cannot authorize spending.
 - [Bad answers](weather-extensions.md#bad-answers) hold up only their own span.
-- Twenty first misses trigger hourly trials. A refused key is retried hourly and twice before
-  the last pre-mail check; changed keys and other incidents need dated evidence in Settings.
-  Buyers share the rate limit, at most a day.
+- Twenty first misses trigger hourly trials. A refused key or satellite request is retried hourly,
+  the key also twice before the last pre-mail check; changed keys and other incidents need dated
+  evidence in Settings. Buyers share the rate limit, at most a day.
   A refused diagnostic, scan or backfill blocks only that endpoint use.
 
 ## Release and recovery

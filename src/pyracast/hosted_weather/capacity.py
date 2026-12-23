@@ -239,6 +239,16 @@ def refused_access(mode: str) -> QuerySet[WeatherIncident]:
     )
 
 
+def refused_satellites(mode: str) -> QuerySet[WeatherIncident]:
+    """The open refusals of a satellite request that an accepted one disproves."""
+    return WeatherIncident.objects.filter(
+        service__mode=mode,
+        status="open",
+        kind=IncidentKind.ENDPOINT,
+        endpoint=Endpoint.SATELLITE,
+    )
+
+
 def provider_denial(mode: str, passing: Collection[int] = ()) -> str:
     kind = (
         open_denials(mode)
@@ -305,7 +315,8 @@ def admission(
         blocked |= Q(kind=IncidentKind.POINT, scope_key=item_key)
     if not ops:
         blocked |= Q(kind=IncidentKind.PRICE, endpoint=spec.endpoint, exchange_kind=spec.kind)
-    if blocked and WeatherIncident.objects.filter(blocked, service=service, status="open").exists():
+    refusals = WeatherIncident.objects.filter(service=service, status="open")
+    if blocked and refusals.filter(blocked).exclude(pk__in=passing).exists():
         return "request_refused"
     pending = WeatherReceipt.objects.filter(
         service=service, status__in=ACTIVE_CLAIMS, processing_released=False
