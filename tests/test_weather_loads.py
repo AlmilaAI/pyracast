@@ -98,6 +98,7 @@ from tests.support.weather_loads import (
     DECLARED_START,
     EVENING_MODELS,
     HOUR,
+    JUNE,
     MIDNIGHT_MODELS,
     SECOND,
     TODAY,
@@ -109,6 +110,8 @@ from tests.support.weather_loads import (
     complete_horizon,
     history_rows,
     midnight,
+    missing_keys,
+    new_load,
     request_key,
     seed_held,
     store_answer,
@@ -122,7 +125,6 @@ from tests.support.weather_loads import (
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-JUNE = date(2026, 6, 1)
 GATE_DAY = midnight(TODAY)
 RECENT_START = TODAY - 30 * DAY
 REFUSED_RUN = {"error": True, "reason": "No archived run for this initialization"}
@@ -194,11 +196,6 @@ def _annual_plant(
     plant = weather.plant(name, longitude=longitude)
     weather.connect(plant, measured=measured)
     return plant
-
-
-def _new_load(weather: WeatherScenario, plant: Plant) -> WeatherFeed:
-    weather.reconcile()
-    return weather.feeds(plant).get()
 
 
 def _allowance(now: datetime) -> int:
@@ -404,7 +401,7 @@ def test_manual_days_leave_gaps_and_paid_held_runs_are_shared(weather: WeatherSc
     assert quote.first_day == first
     assert quote.planned > 0
     assert not _quote_has(quote, gap)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     assert (load.entry_first_day, len(delivery_items(load, weather.clock.now))) == (
         ANNUAL_FLOOR,
         1984,
@@ -461,7 +458,7 @@ def test_reapproval_quotes_production_at_the_reviewed_point(weather: WeatherScen
     assert weather.requests == []
     approve_region(weather.admin, plant.region_id, None, AS_OF, verified_market_code=False)
     plant.refresh_from_db()
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     assert (load.entry_first_day, len(delivery_items(load, weather.clock.now))) == (
         quote.first_day,
         quote.planned,
@@ -541,7 +538,7 @@ def test_only_private_preparation_waits_for_the_first_current_meter_day(
         complete=True,
     ).exists()
     assert "Waiting for production data" not in weather.page(plant)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     assert (load.entry_first_day, load.opened_at, charged(load)) == (ANNUAL_FLOOR, AS_OF, 0)
     assert load == original
     assert _allowance(next_night) == 0
@@ -562,7 +559,7 @@ def test_weather_purchases_ignore_a_committed_meter_correction(weather: WeatherS
         plant,
         complete_horizon(ANNUAL_FLOOR) - missing,
     )
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     assert len(delivery_items(load, weather.clock.now)) == 2
     scans = 0
 
@@ -672,7 +669,7 @@ def test_weather_delivery_buys_recent_keys_first_and_paces_each_slice(
     weather: WeatherScenario,
 ) -> None:
     plant = _annual_plant(weather)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     for _ in range(10):
         before = len(weather.requests)
         weather.slice(load.pk)
@@ -709,7 +706,7 @@ def test_weather_delivery_buys_recent_keys_first_and_paces_each_slice(
 def test_weather_delivery_checks_time_again_after_claim(
     weather: WeatherScenario, boundary: str
 ) -> None:
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
 
     def advance_after_claim(
         execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
@@ -735,7 +732,7 @@ def test_weather_delivery_checks_time_again_after_claim(
 
 
 def test_weather_delivery_yields_on_the_morning_boundary(weather: WeatherScenario) -> None:
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
     weather.clock.now = AS_OF.replace(hour=5, minute=24, second=59) + DAY
     (message,) = weather.publish()
     assert tuple(message.args) == (load.pk,)
@@ -759,7 +756,7 @@ def test_weather_delivery_yields_on_the_morning_boundary(weather: WeatherScenari
 def test_expired_weather_worker_stores_the_answer_and_cannot_start_again(
     weather: WeatherScenario,
 ) -> None:
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
 
     def lose_lease(request: httpx.Request) -> httpx.Response:
         weather.clock.advance(timedelta(seconds=301))
@@ -796,7 +793,7 @@ def test_weather_per_load_limit_resumes_the_same_load_after_an_increase(
 
     plant = _annual_plant(weather)
     weather.limits(40, 10000)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     assert len(delivery_items(load, weather.clock.now)) == 1984
     for _ in range(2):
         weather.slice(load.pk)
@@ -825,9 +822,9 @@ def test_weather_monthly_allowance_matches_every_send_and_resets_at_utc_month(
 ) -> None:
     weather.limits(40, 50)
     first = _annual_plant(weather, name="First plant")
-    one = _new_load(weather, first)
+    one = new_load(weather, first)
     second = _annual_plant(weather, name="Second plant", longitude=36)
-    two = _new_load(weather, second)
+    two = new_load(weather, second)
     assert _allowance(AS_OF) == 0
 
     def check_commit(request: httpx.Request) -> httpx.Response:
@@ -868,7 +865,7 @@ def test_weather_monthly_allowance_matches_every_send_and_resets_at_utc_month(
 
 def test_history_waits_through_the_final_minute_of_the_utc_month(weather: WeatherScenario) -> None:
     weather.limits(1, 1)
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
     midnight_utc = datetime(2027, 1, 1, tzinfo=UTC)
     weather.clock.now = midnight_utc - timedelta(seconds=60)
     assert weather.publish() == []
@@ -888,8 +885,8 @@ def test_a_month_rollover_before_handoff_refunds_the_original_month(
     from pyracast.openmeteo.client import open_client
 
     weather.limits(1, 1)
-    first = _new_load(weather, _annual_plant(weather))
-    second = _new_load(weather, _annual_plant(weather, name="Second plant", longitude=36))
+    first = new_load(weather, _annual_plant(weather))
+    second = new_load(weather, _annual_plant(weather, name="Second plant", longitude=36))
     next_month = datetime(2027, 1, 1, tzinfo=UTC)
     weather.clock.now = next_month - timedelta(seconds=61)
 
@@ -914,7 +911,7 @@ def test_history_admission_rechecks_the_month_while_spending(
     weather: WeatherScenario, statement: str, boundary: str
 ) -> None:
     weather.limits(1, 1)
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
     next_month = datetime(2027, 1, 1, tzinfo=UTC)
     before_guard = next_month - 61 * SECOND
     weather.clock.now = before_guard
@@ -964,7 +961,7 @@ def test_weather_reservation_observes_a_concurrently_lowered_limit(
     weather: WeatherScenario,
 ) -> None:
     weather.limits(1, 150)
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
     weather.slice(load.pk)
     weather.limits(100, 150)
     weather.reconcile()
@@ -997,7 +994,7 @@ def test_weather_reservation_skips_keys_outside_the_purchase_inventory(
         reserve_weather_call,
     )
 
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
     token = uuid4()
     WeatherFeed.objects.filter(pk=load.pk).update(
         status="collecting", lease_token=token, lease_expires_at=AS_OF + 300 * SECOND
@@ -1035,8 +1032,8 @@ def _race_weather_publications(weather: WeatherScenario) -> None:
 
 def test_weather_dispatchers_share_one_first_month_reservation(weather: WeatherScenario) -> None:
     weather.limits(1, 1)
-    first = _new_load(weather, _annual_plant(weather, name="First month plant"))
-    other = _new_load(weather, _annual_plant(weather, name="Other month plant", longitude=36))
+    first = new_load(weather, _annual_plant(weather, name="First month plant"))
+    other = new_load(weather, _annual_plant(weather, name="Other month plant", longitude=36))
     _race_weather_publications(weather)
     (message,) = weather.messages()
     assert message.args[0] in {first.pk, other.pk}
@@ -1066,8 +1063,8 @@ def test_weather_reservation_serializes_distinct_plant_leases_in_one_utc_month(
     second_delay: int,
 ) -> None:
     weather.limits(min(100, monthly_limit), monthly_limit)
-    first = _new_load(weather, _annual_plant(weather, name="West plant"))
-    second = _new_load(weather, _annual_plant(weather, name="East plant", longitude=36))
+    first = new_load(weather, _annual_plant(weather, name="West plant"))
+    second = new_load(weather, _annual_plant(weather, name="East plant", longitude=36))
     allowances = history_usage()
     if prior_month_full:
         seed_calls(month=(admission_time - SECOND).date().replace(day=1), calls=monthly_limit)
@@ -1156,7 +1153,7 @@ def _retry(weather: WeatherScenario, plant: Plant) -> None:
 def test_weather_transient_faults_retry_exactly_once_per_delivery(
     weather: WeatherScenario, failure: str
 ) -> None:
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
     weather.answer = lambda _: httpx.Response(503)
     for count, minutes in enumerate((1, 5, 15, 60, 60), start=1):
         started = weather.clock.now
@@ -1220,7 +1217,7 @@ def test_an_empty_weather_scope_quotes_no_work(weather: WeatherScenario) -> None
 
 def test_weather_retry_after_503_delays_only_its_load(weather: WeatherScenario) -> None:
     failing = _annual_plant(weather, name="Rate limited plant")
-    load = _new_load(weather, failing)
+    load = new_load(weather, failing)
     weather.answer = lambda _: httpx.Response(503)
     weather.slice(load.pk)
     weather.clock.advance(60 * SECOND)
@@ -1234,7 +1231,7 @@ def test_weather_retry_after_503_delays_only_its_load(weather: WeatherScenario) 
     assert quote.deferred_until == started + 75 * SECOND
     assert not _quote_has(quote, key)
     assert _quote_has(_quote(failing, started + 75 * SECOND), key)
-    neighbor = _new_load(weather, _annual_plant(weather, name="Other plant", longitude=36))
+    neighbor = new_load(weather, _annual_plant(weather, name="Other plant", longitude=36))
     weather.answer = weather_answer
     weather.slice(neighbor.pk)
     assert _allowance(AS_OF) == 22
@@ -1245,11 +1242,11 @@ def test_weather_retry_after_503_delays_only_its_load(weather: WeatherScenario) 
 def test_weather_429_holds_existing_and_new_loads_until_retry_after(
     weather: WeatherScenario,
 ) -> None:
-    first = _new_load(weather, _annual_plant(weather, name="First plant"))
-    second = _new_load(weather, _annual_plant(weather, name="Existing plant", longitude=36))
+    first = new_load(weather, _annual_plant(weather, name="First plant"))
+    second = new_load(weather, _annual_plant(weather, name="Existing plant", longitude=36))
     weather.answer = lambda _: httpx.Response(429, headers={"Retry-After": "120"})
     weather.slice(first.pk)
-    third = _new_load(weather, _annual_plant(weather, name="Later plant", longitude=37))
+    third = new_load(weather, _annual_plant(weather, name="Later plant", longitude=37))
     assert WeatherService.objects.get(mode="paid").rate_limited_until == AS_OF + 120 * SECOND
     weather.clock.now += 119 * SECOND
     assert weather.publish() == []
@@ -1286,8 +1283,8 @@ def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
     from pyracast.method_forecasts.models import MethodSlotJob
 
     plant = _annual_plant(weather, name="First plant")
-    first = _new_load(weather, plant)
-    _new_load(weather, _annual_plant(weather, name="Existing plant", longitude=36))
+    first = new_load(weather, plant)
+    new_load(weather, _annual_plant(weather, name="Existing plant", longitude=36))
     morning = MethodSlotJob.objects.create(
         plant=plant,
         slot_at=GATE_DAY - DAY + 5 * HOUR + timedelta(minutes=40),
@@ -1304,7 +1301,7 @@ def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
     MarketAccount.objects.update_or_create(pk=1, defaults={"provider_pause_until": pause_until})
     weather.answer = lambda _: httpx.Response(status)
     weather.slice(first.pk)
-    _new_load(weather, _annual_plant(weather, name="Later plant", longitude=37))
+    new_load(weather, _annual_plant(weather, name="Later plant", longitude=37))
     assert delivery_health(AS_OF).alarms["weather_history_stopped"] == 1
     assert weather.publish() == []
     assert _allowance(AS_OF) == 1
@@ -1342,7 +1339,7 @@ def test_weather_local_access_failure_holds_paid_history_without_spending(
     plant = _annual_plant(weather)
     with override_settings(DEBUG=debug, PYRACAST_OPENMETEO_API_KEY=key):
         assert _quote(plant, AS_OF).planned == 1984
-        load = _new_load(weather, plant)
+        load = new_load(weather, plant)
         assert weather.publish() == []
         weather.deliver(load.pk)
     load.refresh_from_db()
@@ -1398,7 +1395,7 @@ def test_a_stored_history_limit_cannot_spend_the_operational_reserve(
 
     assert models.monthly_history_limit(5_000_000) == models.HISTORY_MAX_MONTHLY_CALLS == 1_000_000
     weather.limits(2, 2)
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
     assert (
         models.HISTORY_MAX_MONTHLY_CALLS
         <= models.SUBSCRIPTION_MONTHLY_CALLS - models.OPERATIONS_RESERVE
@@ -1517,7 +1514,7 @@ def test_history_after_the_morning_buys_only_remaining_weather_keys(
     assert all(outcomes[key] == "complete" for key in gate_keys)
     assert _allowance(AS_OF) == 0
     weather.clock.now = after_midnight + 8 * HOUR
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     assert delivery_items(load, weather.clock.now) == ()
     weather.clock.now = after_midnight + timedelta(hours=9, minutes=25)
     assert len(delivery_items(load, weather.clock.now)) == 2
@@ -1547,7 +1544,7 @@ def test_history_yields_when_live_production_becomes_due_during_http(
 ) -> None:
     install_store(weather.monkeypatch)
     plant = _annual_plant(weather)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     production = EpiasCollectionJob.objects.get(
         plant=plant, target_date=TODAY - DAY, source_kind=EpiasSourceKind.REALTIME_GENERATION
     )
@@ -1568,17 +1565,6 @@ def test_history_yields_when_live_production_becomes_due_during_http(
     weather.slice(load.pk)
     load.refresh_from_db()
     assert (load.status, load.failures, charged(load), len(weather.requests)) == ("active", 0, 1, 1)
-
-
-def _missing_keys(weather: WeatherScenario, keys: set[WeatherKey], *, first: date = JUNE) -> Plant:
-    plant = weather.plant(first=first)
-    weather.connect(plant)
-    expected = (
-        complete_horizon(weather.feeds(plant).get().entry_first_day, weather.clock.now.date())
-        - keys
-    )
-    seed_held(plant, expected, fetched_at=weather.clock.now)
-    return plant
 
 
 def _observe_missing_run(
@@ -1602,7 +1588,7 @@ def _incident_pair(weather: WeatherScenario) -> tuple[Plant, list[WeatherKey]]:
     hours = (midnight(date(2026, 6, 11)), midnight(date(2026, 6, 10)) + 18 * HOUR)
     missing = [WeatherKey(Model.ECMWF_AIFS025_SINGLE, hour) for hour in hours]
     observed = {WeatherKey(Model.ECMWF_IFS025, hour) for hour in hours}
-    plant = _missing_keys(weather, set(missing) | observed)
+    plant = missing_keys(weather, set(missing) | observed)
     for key in observed:
         _observe_missing_run(plant, key, weather.clock.now - 10 * DAY)
     return plant, missing
@@ -1617,7 +1603,7 @@ def test_weather_delivery_buys_same_hour_runs_of_a_different_model(
         missing
     )
     assert quote.total - quote.ready == 4
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     assert len(delivery_items(load, weather.clock.now)) == 2
     weather.slice(load.pk)
     assert [request_key(request) for _, request in weather.requests] == missing
@@ -1637,7 +1623,7 @@ def test_mature_missing_pair_finishes_and_leaves_the_plant_free_for_new_work(
 ) -> None:
     plant, missing = _incident_pair(weather)
     before = _quote(plant, AS_OF)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
 
     def respond(request: httpx.Request) -> httpx.Response:
         if first_answer == "readable-empty" and request_key(request) == missing[0]:
@@ -1709,8 +1695,8 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
     )
 
     key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
-    plant = _missing_keys(weather, {key})
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, {key})
+    load = new_load(weather, plant)
 
     def skip(*args: Any, **kwargs: Any) -> Any:
         if resolution != "still-pending":
@@ -1779,12 +1765,12 @@ def test_weather_feed_retries_add_boundary_jitter(
     retry_jitter(30)
     if mode == "delivery-failed":
         key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
-        load = _new_load(weather, _missing_keys(weather, {key}))
+        load = new_load(weather, missing_keys(weather, {key}))
         monkeypatch.setattr(
             delivery, "reserve_weather_call", lambda *args, **kwargs: ReservationDecision.SKIP
         )
     else:
-        load = _new_load(weather, _annual_plant(weather))
+        load = new_load(weather, _annual_plant(weather))
         status = 503 if mode == "503" else 429
         weather.answer = lambda _: httpx.Response(status)
     started = weather.clock.now
@@ -1800,7 +1786,7 @@ def test_weather_feed_retries_add_boundary_jitter(
 def test_weather_preparation_never_attributes_shared_calls_to_a_plant(
     weather: WeatherScenario,
 ) -> None:
-    plant = _missing_keys(weather, set())
+    plant = missing_keys(weather, set())
     feed = weather_feed(plant, calls=14)
     for _ in range(2):
         weather.clock.advance(31 * SECOND)
@@ -1963,9 +1949,9 @@ def test_mature_missing_run_rechecks_after_thirty_days_and_stores_a_later_repair
     monkeypatch.setattr(retrospective, "missing_work", lambda *_: None)
     missing = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
     repaired_elsewhere = WeatherKey(Model.GFS_GLOBAL, midnight(JUNE))
-    plant = _missing_keys(weather, {missing, repaired_elsewhere})
+    plant = missing_keys(weather, {missing, repaired_elsewhere})
     _observe_missing_run(plant, repaired_elsewhere, AS_OF - 10 * DAY)
-    first = _new_load(weather, plant)
+    first = new_load(weather, plant)
     ready = _quote(plant, AS_OF).ready
     weather.answer = verified_absence
     weather.slice(first.pk)
@@ -2049,8 +2035,8 @@ def test_mature_miss_is_rechecked_even_after_the_private_history_start_changes(
     weather.clock.now = datetime(2027, 3, 20, 8, tzinfo=UTC)
     first = date(2026, 4, 10)
     missing = WeatherKey(Model.ICON_GLOBAL, midnight(first))
-    plant = _missing_keys(weather, {missing}, first=first)
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, {missing}, first=first)
+    load = new_load(weather, plant)
     observed = weather.clock.now
     weather.answer = verified_absence
     weather.slice(load.pk)
@@ -2121,7 +2107,7 @@ def test_missing_mature_run_defers_history_for_thirty_days(
 ) -> None:
     key = WeatherKey(model, datetime(2020, 1, 1, tzinfo=UTC))
     plant = _plant_for_recorded_answer(weather, key)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     now = weather.clock.now
     weather.answer = lambda _: httpx.Response(400, content=body(f"run-unavailable-{model}"))
     weather.slice(load.pk)
@@ -2158,7 +2144,7 @@ def test_all_null_previous_run_fills_the_fixed_slot_once(
             recorded_at=now - DAY,
             due_at=now,
         )
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     weather.answer = lambda _: httpx.Response(
         200, content=body("previous-runs-before-archive-icon_global")
     )
@@ -2189,8 +2175,8 @@ def test_only_an_empty_fixed_lead_sets_a_shared_recheck(
 ) -> None:
     first = date(2026, 4, 1)
     refused = WeatherKey(Model.ECMWF_IFS025, midnight(first), "fixed_24h")
-    plant = _missing_keys(weather, {refused}, first=first)
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, {refused}, first=first)
+    load = new_load(weather, plant)
     ready = _quote(plant, AS_OF).ready
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -2247,7 +2233,7 @@ def test_weather_progress_resets_the_streak_before_a_transient_cooldown(
     weather: WeatherScenario, code: int
 ) -> None:
     keys = {WeatherKey(model, midnight(JUNE)) for model in (Model.ICON_GLOBAL, Model.GFS_GLOBAL)}
-    load = _new_load(weather, _missing_keys(weather, keys))
+    load = new_load(weather, missing_keys(weather, keys))
     WeatherFeed.objects.filter(pk=load.pk).update(failures=5)
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -2273,7 +2259,7 @@ def test_weather_storage_faults_consume_the_bounded_failure_budget(
     attempts: int,
 ) -> None:
     key = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
-    load = _new_load(weather, _missing_keys(weather, {key}))
+    load = new_load(weather, missing_keys(weather, {key}))
 
     def fail_to_store(*args: object, **kwargs: object) -> None:
         raise fault("weather storage invariant details")
@@ -2334,9 +2320,9 @@ def test_a_mature_miss_gets_its_own_recheck_regardless_of_its_sibling(
         if order == "miss-first"
         else [success, refused]
     )
-    plant = _missing_keys(weather, set(expected), first=first)
+    plant = missing_keys(weather, set(expected), first=first)
     ready = _quote(plant, AS_OF).ready
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     before_sibling: list[tuple[bool, datetime | None, int]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -2454,8 +2440,8 @@ def test_weather_permanent_faults_stop_without_recording_a_recheck(
 ) -> None:
     faulty = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
     sibling = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
-    plant = _missing_keys(weather, {faulty, sibling})
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, {faulty, sibling})
+    load = new_load(weather, plant)
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request_key(request) != faulty:
@@ -2495,8 +2481,8 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
         success, young = evening, icon
         due_hour = 5
     keys = {young} if order == "alone" else {young, success}
-    plant = _missing_keys(weather, keys, first=first)
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, keys, first=first)
+    load = new_load(weather, plant)
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request_key(request) != young:
@@ -2561,7 +2547,7 @@ def test_young_weather_is_deferred_until_its_exact_publication_age(
     ) == [(young.model, young.first_hour, deadline)]
     assert delivery_health(deadline).counts["weather_history_stopped"] == 0
     assert 'value="retry_weather_feed"' not in weather.page(plant)
-    neighbor = _new_load(weather, _annual_plant(weather, name="Unblocked neighbor", longitude=36))
+    neighbor = new_load(weather, _annual_plant(weather, name="Unblocked neighbor", longitude=36))
     weather.answer = weather_answer
     weather.slice(neighbor.pk)
     neighbor.refresh_from_db()
@@ -2577,9 +2563,9 @@ def test_only_validated_recovery_suppresses_another_delivery(
     first = TODAY - 10 * DAY
     partial = WeatherKey(Model.ICON_GLOBAL, GATE_DAY - 3 * DAY)
     other = WeatherKey(Model.ICON_GLOBAL, GATE_DAY - 4 * DAY)
-    plant = _missing_keys(weather, {partial, other}, first=first)
+    plant = missing_keys(weather, {partial, other}, first=first)
     seed_held(plant, {partial}, fetched_at=partial.first_hour + 6 * HOUR, missing_hour=12)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     assert len(delivery_items(load, weather.clock.now)) == 2
 
     def response(request: httpx.Request) -> httpx.Response:
@@ -2674,8 +2660,8 @@ def test_trash_and_restore_during_http_preserve_the_same_weather_feed(
 ) -> None:
     ready = WeatherKey(Model.ICON_GLOBAL, GATE_DAY)
     still_missing = WeatherKey(Model.GFS_GLOBAL, GATE_DAY)
-    plant = _missing_keys(weather, {ready, still_missing})
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, {ready, still_missing})
+    load = new_load(weather, plant)
     access = _member(plant)
     tenant_id, region_id = plant.region.tenant_id, plant.region_id
     weather.limits(1, 10000)
@@ -2738,7 +2724,7 @@ def test_weather_stays_at_its_original_point_after_a_plant_change(
     from tests.support.metering import disconnect
 
     plant = _annual_plant(weather)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
 
     def invalidate(request: httpx.Request) -> httpx.Response:
         def update_scope() -> None:
@@ -2779,8 +2765,8 @@ def test_pinned_weather_continues_after_the_horizon_and_purge_preserves_shared_e
 ) -> None:
 
     key = WeatherKey(Model.ICON_GLOBAL, GATE_DAY)
-    plant = _missing_keys(weather, {key})
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, {key})
+    load = new_load(weather, plant)
     weather.clock.advance(2 * HOUR)
     weather.reconcile()
     weather.slice(load.pk)
@@ -2831,7 +2817,7 @@ def test_pinned_weather_continues_after_the_horizon_and_purge_preserves_shared_e
 def test_expired_weather_lease_only_applies_shared_feedback(
     weather: WeatherScenario, status: int
 ) -> None:
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
 
     def late_error(request: httpx.Request) -> httpx.Response:
         weather.clock.advance(301 * SECOND)
@@ -2852,7 +2838,7 @@ def test_expired_weather_lease_only_applies_shared_feedback(
 def test_expiry_while_locking_the_provider_hold_preserves_feedback(
     weather: WeatherScenario, status: int
 ) -> None:
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
     weather.answer = lambda _: httpx.Response(status)
     table = WeatherService._meta.db_table
 
@@ -2881,8 +2867,8 @@ def test_another_acquisition_can_fill_missing_weather_while_history_is_queued_or
 
     first = WeatherKey(Model.ICON_GLOBAL, GATE_DAY)
     second = WeatherKey(Model.GFS_GLOBAL, GATE_DAY)
-    plant = _missing_keys(weather, {first, second}, first=TODAY - 4 * DAY)
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, {first, second}, first=TODAY - 4 * DAY)
+    load = new_load(weather, plant)
     if arrival == "before-claim":
         seed_held(plant, {first, second})
         progress = weather_history_progress(plant, weather.clock.now)
@@ -2921,7 +2907,7 @@ def test_delayed_weather_message_observes_the_committed_load_state(
     weather: WeatherScenario, change: str
 ) -> None:
     plant = _annual_plant(weather)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     assert [tuple(message.args) for message in weather.publish()] == [(load.pk,)]
     if change == "pause":
         WeatherService.objects.filter(mode="paid").update(rate_limited_until=AS_OF + HOUR)
@@ -2961,7 +2947,7 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     )
 
     plant = _annual_plant(weather)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     item = HistoryItem(
         Model.ICON_GLOBAL, "single_run", GATE_DAY, HourWindow(GATE_DAY, GATE_DAY + 3 * DAY)
     )
@@ -3020,7 +3006,7 @@ def test_weather_worker_observes_the_morning_boundary_after_a_slow_database_step
     from pyracast.method_forecasts import weather_history_delivery as delivery
 
     weather.clock.now = AS_OF.replace(hour=5, minute=24, second=59)
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
     assert len(weather.publish()) == 1
     weather.clock.now = AS_OF.replace(hour=5, minute=29, second=59)
 
@@ -3076,7 +3062,7 @@ def test_weather_load_resumes_through_its_existing_retry_or_queued_schedule(
 
     if initial == "stopped-empty":
         keys = [WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))]
-        plant = _missing_keys(weather, set(keys))
+        plant = missing_keys(weather, set(keys))
     else:
         plant, keys = _incident_pair(weather)
     queued = initial == "queued-refusal"
@@ -3176,7 +3162,7 @@ def test_weather_load_resumes_through_its_existing_retry_or_queued_schedule(
 
 def test_a_nighttime_gap_does_not_trigger_a_paid_recovery(weather: WeatherScenario) -> None:
     key = WeatherKey(Model.ICON_GLOBAL, GATE_DAY - 3 * DAY)
-    plant = _missing_keys(weather, {key}, first=TODAY - 5 * DAY)
+    plant = missing_keys(weather, {key}, first=TODAY - 5 * DAY)
     seed_held(plant, {key}, fetched_at=key.first_hour + HOUR, missing_hour=0)
     assert _quote(plant, AS_OF).planned == 0
     weather.reconcile()
@@ -3209,7 +3195,7 @@ def test_reconciliation_reports_both_failed_plants_and_continues_with_a_healthy_
     from pyracast.background.failures import ItemsFailedError
     from pyracast.method_forecasts import weather_history_reconcile as planner
 
-    first = _new_load(weather, _annual_plant(weather))
+    first = new_load(weather, _annual_plant(weather))
     failed = _annual_plant(weather, name="Second", longitude=36)
     healthy = _annual_plant(weather, name="Third", longitude=37)
 
@@ -3287,8 +3273,8 @@ def test_discovery_locks_all_parents_before_qualifying_a_plant(weather: WeatherS
 
 
 def test_history_keeps_its_first_completion_time(weather: WeatherScenario) -> None:
-    plant = _missing_keys(weather, set())
-    feed = _new_load(weather, plant)
+    plant = missing_keys(weather, set())
+    feed = new_load(weather, plant)
     weather.clock.advance(HOUR)
     weather.reconcile()
     feed.refresh_from_db()
@@ -3298,7 +3284,7 @@ def test_history_keeps_its_first_completion_time(weather: WeatherScenario) -> No
 def test_removing_a_weather_load_keeps_the_platform_response(
     weather: WeatherScenario,
 ) -> None:
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
 
     def remove_load(request: httpx.Request) -> httpx.Response:
         committed_elsewhere(lambda: WeatherFeed.objects.filter(pk=load.pk).delete())
@@ -3319,7 +3305,7 @@ def test_mismatched_series_from_the_weather_adapter_cannot_be_stored(
     from pyracast.hosted_weather.fetching import fetch_history_item
     from pyracast.openmeteo.series import ModelSeries
 
-    load = _new_load(weather, _annual_plant(weather))
+    load = new_load(weather, _annual_plant(weather))
 
     def mismatched_series(*args: Any, **kwargs: Any) -> ModelSeries:
         series = fetch_history_item(*args, **kwargs)
@@ -3340,7 +3326,7 @@ def test_a_limited_load_with_no_remaining_production_days_waits_for_new_data(
     weather: WeatherScenario,
 ) -> None:
     plant = _annual_plant(weather, measured=False)
-    load = _new_load(weather, plant)
+    load = new_load(weather, plant)
     weather.feeds(plant).update(entry_limit_reached=True)
     MeterRequirement.objects.filter(epiascollectionjob__plant=plant).update(status="superseded")
     EpiasCollectionJob.objects.filter(plant=plant).update(status="superseded")
@@ -3359,7 +3345,7 @@ def test_reconciliation_tolerates_a_region_purged_after_open_loads_are_listed(
     from tests.support.concurrency import paused_in
 
     plant = _annual_plant(weather)
-    _new_load(weather, plant)
+    new_load(weather, plant)
 
     def purge() -> None:
         trash_region(_member(plant), plant.region.tenant_id, plant.region_id)
@@ -3378,8 +3364,8 @@ def test_a_worker_losing_its_lease_during_storage_keeps_the_acquisition(
     from pyracast.hosted_weather.store import insert_run
 
     key = WeatherKey(Model.ICON_GLOBAL, GATE_DAY)
-    plant = _missing_keys(weather, {key}, first=TODAY - 3 * DAY)
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, {key}, first=TODAY - 3 * DAY)
+    load = new_load(weather, plant)
 
     def slow_store(*args: Any, **kwargs: Any) -> None:
         insert_run(*args, **kwargs)
@@ -3415,8 +3401,8 @@ def test_weather_redelivery_keeps_an_acquisition_committed_before_the_worker_sto
     from pyracast.method_forecasts import weather_history_delivery as delivery
 
     key = WeatherKey(Model.ICON_GLOBAL, GATE_DAY)
-    plant = _missing_keys(weather, {key}, first=TODAY - 3 * DAY)
-    load = _new_load(weather, plant)
+    plant = missing_keys(weather, {key}, first=TODAY - 3 * DAY)
+    load = new_load(weather, plant)
 
     def interrupt_finish(*args: object, **kwargs: object) -> None:
         raise InterruptedDeliveryError

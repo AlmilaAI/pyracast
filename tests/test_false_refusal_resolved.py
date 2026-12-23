@@ -1,11 +1,7 @@
-from decimal import Decimal
-
 import pytest
 
 from pyracast.accounts.authorization import Platform
-from pyracast.hosted_weather.models import WeatherIncident
 from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
-from pyracast.openmeteo.client import ExchangeOutcome
 from tests.support.api import verified_admin
 from tests.support.morning import (
     CATCH_UP,
@@ -20,7 +16,7 @@ from tests.support.morning import (
     morning_version,
 )
 from tests.support.morning import morning as morning
-from tests.test_weather_account_lifecycle import SATELLITE, satellite_meter
+from tests.support.weather_accounts import refuse_account
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -36,12 +32,7 @@ def test_a_resolved_refusal_gives_the_morning_its_newest_weather(
     morning.hold_previous()
     morning_version(morning)
     morning.now = REFERENCE - 10 * MINUTE
-    handle = satellite_meter().prepare(SATELLITE, morning.now)
-    handle.before_send()
-    handle.finish(
-        ExchangeOutcome(403, Decimal("0.25"), error_code="provider_access_denied"), morning.now
-    )
-    incident = WeatherIncident.objects.get(status="open", scope="account")
+    incident = refuse_account(morning.now)
     _, admin = verified_admin()
 
     def resolve() -> None:

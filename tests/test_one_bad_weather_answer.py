@@ -10,14 +10,16 @@ from pyracast.openmeteo.series import Model
 from tests.support.weather_loads import (
     DAY,
     HOUR,
+    JUNE,
     WeatherKey,
     WeatherScenario,
     midnight,
+    missing_keys,
+    new_load,
     request_key,
     weather_answer,
 )
 from tests.support.weather_loads import weather as weather
-from tests.test_weather_loads import JUNE, _missing_keys, _new_load
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -35,7 +37,7 @@ def test_one_bad_answer_does_not_end_the_history(
 ) -> None:
     faulty = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
     sibling = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
-    load = _new_load(weather, _missing_keys(weather, {faulty, sibling}))
+    load = new_load(weather, missing_keys(weather, {faulty, sibling}))
     sent: list[WeatherKey] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -73,7 +75,7 @@ def test_a_span_that_stays_unreadable_is_set_aside_while_the_history_goes_on(
 ) -> None:
     faulty = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
     sibling = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
-    load = _new_load(weather, _missing_keys(weather, {faulty, sibling}))
+    load = new_load(weather, missing_keys(weather, {faulty, sibling}))
     began = weather.clock.now
     weather.answer = lambda request: (
         bad(request) if request_key(request) == faulty else weather_answer(request)
@@ -103,7 +105,7 @@ def test_a_span_that_stays_unreadable_is_set_aside_while_the_history_goes_on(
 
 def test_a_service_that_answers_nothing_readable_stops_the_feed(weather: WeatherScenario) -> None:
     keys = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + n * DAY)) for n in range(12)}
-    load = _new_load(weather, _missing_keys(weather, keys))
+    load = new_load(weather, missing_keys(weather, keys))
     weather.answer = lambda _: httpx.Response(200, text="<html>Maintenance</html>")
     for _ in range(6):
         weather.slice(load.pk)

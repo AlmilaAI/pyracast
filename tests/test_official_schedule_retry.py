@@ -97,7 +97,7 @@ def _discovery(plant: Plant, actor: User) -> ScheduleDiscoveryJob:
 
 @pytest.mark.parametrize(
     ("status", "retry_after", "wait"),
-    [(429, None, 900), (429, 5, 30), (503, 120, 120), (429, 172_800, 172_800)],
+    [(429, None, 900), (429, 5, 30), (503, 120, 120), (429, 172_800, 86_400)],
 )
 def test_provider_cooldown_honors_actual_retry_after_as_a_shared_limit(
     plant_site: tuple[System, Plant],

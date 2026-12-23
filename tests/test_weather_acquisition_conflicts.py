@@ -146,7 +146,7 @@ def test_mismatched_and_corrupt_answers_never_generate_absence() -> None:
         attempt = purchase(NAMED, AT)
         result = settle_acquisition_attempt(attempt.token, response, clock=lambda: LATER)
         assert result.outcome == "malformed_response"
-        assert result.item.due_at is None
+        assert result.item.cause == "legacy_ambiguous_recheck"
     assert not HostedRun.objects.exists()
 
 

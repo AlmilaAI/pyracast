@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from datetime import datetime
 from itertools import pairwise
 
@@ -6,26 +5,27 @@ import httpx
 import pytest
 from django.urls import reverse
 
-from pyracast.hosted_weather.models import WeatherFeed, WeatherPointSpend
+from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.method_forecasts.weather_history_progress import attention_points
 from pyracast.openmeteo.series import Model
 from pyracast.plants.models import Plant
 from tests.support.weather_loads import (
     DAY,
     HOUR,
+    JUNE,
     SECOND,
     WeatherKey,
     WeatherScenario,
     addressed_to,
     midnight,
+    missing_keys,
+    new_load,
     request_key,
     seed_held,
     weather_answer,
     weather_feed,
 )
 from tests.support.weather_loads import weather as weather
-from tests.test_weather_extensions import _facts, _ready, _verified
-from tests.test_weather_loads import JUNE, _missing_keys, _new_load
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -41,13 +41,13 @@ def _advance(weather: WeatherScenario, until: datetime, step: int = 30) -> None:
 
 
 def _plant_missing_one_run(weather: WeatherScenario) -> Plant:
-    return _missing_keys(weather, {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))})
+    return missing_keys(weather, {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))})
 
 
 def test_a_service_down_for_a_day_is_asked_seldom_and_finishes_after_its_return(
     weather: WeatherScenario,
 ) -> None:
-    load = _new_load(weather, _plant_missing_one_run(weather))
+    load = new_load(weather, _plant_missing_one_run(weather))
     began = weather.clock.now
     weather.answer = lambda _: httpx.Response(503)
     _advance(weather, began + DAY)
@@ -140,43 +140,12 @@ def test_the_alarm_and_the_console_keep_a_point_that_is_being_tried_again(
     assert "Trying the weather service again" in page()
 
 
-@pytest.mark.parametrize("answer", [httpx.Response, None], ids=["down", "back"])
-def test_earlier_history_starts_again_after_hours(
-    weather: WeatherScenario, answer: Callable[[int], httpx.Response] | None
-) -> None:
-    plant = weather.plant()
-    _ready(plant)
-    _facts(weather, plant)
-    _verified(weather)
-    weather.reconcile()
-    WeatherPointSpend.objects.update(
-        extension_status="stopped",
-        extension_stop_reason="provider_unavailable",
-        extension_stop_generation=1,
-        extension_stopped_at=weather.clock.now,
-        extension_failures=6,
-        extension_next_work_at=None,
-        extension_next_attempt_at=None,
-    )
-    weather.answer = (lambda _: answer(503)) if answer else weather_answer
-    weather.clock.advance(4 * HOUR - MINUTE)
-    weather.reconcile()
-    assert WeatherPointSpend.objects.get().extension_status == "stopped"
-    weather.clock.advance(MINUTE)
-    weather.reconcile()
-    for message in weather.publish_weather():
-        weather.deliver(message.args[0])
-    spend = WeatherPointSpend.objects.get()
-    expected = ("stopped", 7) if answer else ("active", 0)
-    assert (spend.extension_status, spend.extension_failures) == expected
-
-
 def test_a_span_the_working_service_keeps_failing_on_does_not_block_the_others(
     weather: WeatherScenario,
 ) -> None:
     faulty = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + DAY))
     sibling = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
-    load = _new_load(weather, _missing_keys(weather, {faulty, sibling}))
+    load = new_load(weather, missing_keys(weather, {faulty, sibling}))
     weather.answer = lambda request: (
         httpx.Response(503) if request_key(request) == faulty else weather_answer(request)
     )

@@ -33,6 +33,21 @@ def probing(now: datetime) -> Q:
     )
 
 
+def passing_stop_exists() -> Exists:
+    earlier = WeatherPointSpend.objects.filter(
+        latitude=OuterRef("latitude"),
+        longitude=OuterRef("longitude"),
+        mode=OuterRef("mode"),
+        extension_status=WeatherExtensionStatus.STOPPED,
+        extension_stop_reason__in=PASSING_STOPS,
+    )
+    return Exists(
+        active_feeds().filter(
+            Q(status=WeatherFeedStatus.STOPPED, stop_reason__in=PASSING_STOPS) | Exists(earlier)
+        )
+    )
+
+
 def is_probing(feed: WeatherFeed, now: datetime) -> bool:
     return bool(
         feed.failures >= MAX_FAILURES
@@ -76,15 +91,15 @@ def _resume_feeds(answered_at: datetime | None, now: datetime) -> None:
     probe_open = bool(stops) and active_feeds().filter(probing(now)).exists()
     for turn, stop in enumerate(_due(stops, answered_at, now, probe_open=probe_open)):
         at = now + turn * RESUME_SPACING
-        if stopped.filter(pk=stop.pk, stopped_at=stop.stopped_at).update(
+        changed = stopped.filter(pk=stop.pk, stopped_at=stop.stopped_at).update(
             status=WeatherFeedStatus.ACTIVE,
             stop_reason="",
             stopped_at=None,
             next_attempt_at=at,
             next_work_at=at,
             next_work_tier=0,
-        ):
-            logger.info("weather_feed_resumed feed=%s", stop.pk)
+        )
+        logger.info("weather_feed_resumed feed=%s changed=%s", stop.pk, changed)
 
 
 def _resume_extensions(answered_at: datetime | None, now: datetime) -> None:
@@ -119,14 +134,14 @@ def _resume_extensions(answered_at: datetime | None, now: datetime) -> None:
         ).exists()
     )
     for turn, stop in enumerate(_due(stops, answered_at, now, probe_open=probe_open)):
-        if stopped.filter(pk=stop.pk, extension_stopped_at=stop.stopped_at).update(
+        changed = stopped.filter(pk=stop.pk, extension_stopped_at=stop.stopped_at).update(
             extension_status=WeatherExtensionStatus.ACTIVE,
             extension_stop_reason="",
             extension_stopped_at=None,
             extension_next_attempt_at=None,
             extension_next_work_at=now + turn * RESUME_SPACING,
-        ):
-            logger.info("weather_extension_resumed point=%s", stop.pk)
+        )
+        logger.info("weather_extension_resumed point=%s changed=%s", stop.pk, changed)
 
 
 def resume_stopped_weather(now: datetime) -> None:

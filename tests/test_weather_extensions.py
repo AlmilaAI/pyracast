@@ -47,6 +47,7 @@ from tests.support.weather_loads import (
     DAY,
     HOUR,
     MIDNIGHT_MODELS,
+    SECOND,
     TODAY,
     WeatherKey,
     WeatherScenario,
@@ -57,6 +58,7 @@ from tests.support.weather_loads import (
     missing_weather,
     request_key,
     seed_held,
+    weather_answer,
     weather_feed,
 )
 from tests.support.weather_loads import weather as weather
@@ -965,7 +967,6 @@ def test_extension_transient_backoff_and_access_refusal_do_not_trip_the_ordinary
 ) -> None:
     from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
     from pyracast.method_forecasts.weather_history_operations import retry_weather_extension
-    from tests.support.weather_loads import weather_answer
 
     plant = weather.plant()
     feed = _ready(plant)
@@ -2040,3 +2041,34 @@ def test_inventory_preserves_unserved_and_no_feed_records_without_inventing_pair
     assert site["potential_paired_daylight_hours"] == 1
     assert site["paired_daylight_hours"] == 0
     assert WeatherFeed.objects.count() == 1
+
+
+@pytest.mark.parametrize("answer", [httpx.Response, None], ids=["down", "back"])
+def test_earlier_history_starts_again_after_hours(
+    weather: WeatherScenario, answer: Callable[[int], httpx.Response] | None
+) -> None:
+    plant = weather.plant()
+    _ready(plant)
+    _facts(weather, plant)
+    _verified(weather)
+    weather.reconcile()
+    WeatherPointSpend.objects.update(
+        extension_status="stopped",
+        extension_stop_reason="provider_unavailable",
+        extension_stop_generation=1,
+        extension_stopped_at=weather.clock.now,
+        extension_failures=6,
+        extension_next_work_at=None,
+        extension_next_attempt_at=None,
+    )
+    weather.answer = (lambda _: answer(503)) if answer else weather_answer
+    weather.clock.advance(4 * HOUR - SECOND)
+    weather.reconcile()
+    assert WeatherPointSpend.objects.get().extension_status == "stopped"
+    weather.clock.advance(SECOND)
+    weather.reconcile()
+    for message in weather.publish_weather():
+        weather.deliver(message.args[0])
+    spend = WeatherPointSpend.objects.get()
+    expected = ("stopped", 7) if answer else ("active", 0)
+    assert (spend.extension_status, spend.extension_failures) == expected
