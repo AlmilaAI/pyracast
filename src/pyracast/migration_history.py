@@ -22,6 +22,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("change_requests", "0006_production_change_item_decimal_energy"),
     ("change_requests", "0007_incident_change_expected_return_on"),
     ("change_requests", "0008_planned_stop"),
+    ("change_requests", "0009_optional_incident_title"),
     ("connections", "0001_initial"),
     ("connections", "0002_initial"),
     ("connections", "0003_provider_account_and_binding_checks"),

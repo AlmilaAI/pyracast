@@ -5,16 +5,16 @@ import type { components } from "@/lib/schema";
 export type Outage = components["schemas"]["IncidentOutput"];
 type OutageInput = components["schemas"]["IncidentInput"];
 export type OutageRow = components["schemas"]["IncidentListOutput"];
+export type NamedOutage = Pick<Outage, "title" | "kind">;
 
 export type OutageChange =
     | {
           action: "create";
           values: OutageInput;
           further?: Period[];
-          reason: string;
       }
-    | { action: "update"; outage: Outage; values: OutageInput; reason: string }
-    | { action: "resolve"; outage: Outage; ends_at: string; reason: string }
+    | { action: "update"; outage: Outage; values: OutageInput }
+    | { action: "resolve"; outage: Outage; ends_at: string }
     | { action: "cancel"; outage: Outage; reason: string };
 
 export type Stale = { before: Outage; current: Outage };
@@ -49,8 +49,19 @@ type Phase =
 
 export type Period = components["schemas"]["PeriodInput"];
 
+// A detected full stop that a member reports as an outage.
+export type FoundStop = Pick<
+    components["schemas"]["OutageCandidate"],
+    "id" | "starts_at" | "ends_at"
+>;
+
 export type OutageTarget =
-    | { kind: "create"; planned?: boolean; stopHours?: Period[] }
+    | {
+          kind: "create";
+          planned?: boolean;
+          stopHours?: Period[];
+          foundStop?: FoundStop;
+      }
     | { kind: "update" | "resolve" | "cancel"; outage: Outage };
 
 // `outage` is the version the workflow sends against; `form` counts restarts of its form after a discarded stale change.
@@ -301,7 +312,6 @@ export function reduceOutages(
     }
 }
 
-// The server strips the reason before it compares a proposal with an earlier one.
 // The configuration the server validates a change against: the plant's current one for a new or ongoing outage,
 // the outage's own once it has an end, none for a resolution or a cancellation.
 function configurationOf(change: OutageChange, current: number | null) {
@@ -318,12 +328,10 @@ export function attemptPayload(
     direct: boolean,
     configuration: number | null,
 ) {
-    const { reason, ...content } = contentOf(change);
     return JSON.stringify({
         direct,
         configuration: configurationOf(change, configuration),
-        ...content,
-        ...(direct ? {} : { reason }),
+        ...contentOf(change),
     });
 }
 

@@ -329,6 +329,7 @@ CUSTOMER_FIELDS = {
     "incident_action",
     "incident_id",
     "incident_revision_ids",
+    "incident_kind",
     "incident_title",
     "incidents",
     "include_workspace_members",

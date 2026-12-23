@@ -75,12 +75,10 @@ const labels = {
         editReport: "Edit outage",
         saveChanges: "Save",
         resolve: "End outage",
-        saveResolution: "End outage",
-        cancelEntry: "Mark as entered in error",
-        confirmCancel: "I confirm this outage was entered in error.",
-        cancelOutage: "Mark as entered in error",
+        saveResolution: "Save",
+        cancelEntry: "Cancel this record",
+        cancelOutage: "Cancel this record",
         proposeResolution: "End outage",
-        optionalReason: "Reason (optional)",
         sent: "Sent for approval.",
         closed: (status: string) =>
             `This change request is already closed. Status: ${status}. No second change request was created.`,
@@ -111,12 +109,10 @@ const labels = {
         editReport: "Kesintiyi düzenle",
         saveChanges: "Kaydet",
         resolve: "Kesintiyi sonlandır",
-        saveResolution: "Kesintiyi sonlandır",
-        cancelEntry: "Hatalı kayıt olarak işaretle",
-        confirmCancel: "Bu kesintinin hatalı kaydedildiğini onaylıyorum.",
-        cancelOutage: "Hatalı kayıt olarak işaretle",
+        saveResolution: "Kaydet",
+        cancelEntry: "Kaydı iptal et",
+        cancelOutage: "Kaydı iptal et",
         proposeResolution: "Kesintiyi sonlandır",
-        optionalReason: "Gerekçe (isteğe bağlı)",
         sent: "Onaya gönderildi.",
         closed: (status: string) =>
             `Bu değişiklik talebi zaten kapandı. Durum: ${status}. İkinci bir değişiklik talebi oluşturulmadı.`,
@@ -186,7 +182,12 @@ async function readAgainOnFocus(page: Page) {
 // A focus joins a read on its way; the export is enabled again once the reads a lost outage change started answered.
 async function outageReadsAnswered(page: Page) {
     await expect(
-        page.getByRole("button", { name: "Download Excel", exact: true }),
+        page.getByRole("button", {
+            name: "Download Excel",
+            exact: true,
+            // An open form hides the list.
+            includeHidden: true,
+        }),
     ).toBeEnabled();
 }
 
@@ -255,6 +256,7 @@ async function reportOutage(page: Page, language: Language = "en") {
     const said = labels[language];
     await page.getByRole("button", { name: said.report, exact: true }).click();
     const form = page.getByRole("region", { name: said.report });
+    await form.locator('[name="effect"]').selectOption("plant_stopped");
     await form.getByLabel(said.title).fill("Grid fault");
     return {
         form,
@@ -297,7 +299,6 @@ async function cancelOutage(page: Page, language: Language = "en") {
     const said = labels[language];
     const card = outageCard(page);
     await card.getByText(said.cancelEntry, { exact: true }).click();
-    await card.getByRole("checkbox", { name: said.confirmCancel }).check();
     return {
         card,
         save: card.getByRole("button", {
@@ -534,7 +535,6 @@ for (const language of ["en", "tr"] as const) {
                 })
                 .click();
             const card = outageCard(page);
-            await card.getByLabel(said.optionalReason).fill("Restarted");
             const release = await holdReads(page, outageReads);
             const send = card.getByRole("button", {
                 name: labels[language].send,
@@ -793,10 +793,7 @@ test("a member's lost resolution is told without the advice after a promotion, a
     session.changeRole("admin");
     direct = true;
     await readAgainOnFocus(page);
-    const save = card.getByRole("button", {
-        name: "End outage",
-        exact: true,
-    });
+    const save = card.getByRole("button", { name: "Save", exact: true });
     await expect(save).toBeEnabled();
     await expectUnconfirmed(card, false);
     await save.click();
@@ -1010,12 +1007,10 @@ async function proposeOutage(page: Page) {
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     const form = page.getByRole("region", { name: "Report outage" });
+    await form.getByLabel("Effect").selectOption("plant_stopped");
     await form.getByLabel("Title").fill("Grid fault");
-    const reason = form.getByLabel("Reason (optional)");
-    await reason.fill("Meter checked");
     return {
         form,
-        reason,
         send: form.getByRole("button", {
             name: "Send for approval",
             exact: true,
@@ -1023,7 +1018,22 @@ async function proposeOutage(page: Page) {
     };
 }
 
-test("a member's lost outage proposal is told without the advice once a promotion and a demotion emptied its reason, and sent with that reason again stores one proposal", async ({
+async function proposeCancellation(page: Page) {
+    const card = outageCard(page);
+    await card.getByText("Cancel this record", { exact: true }).click();
+    const reason = card.getByLabel("Reason (optional)");
+    await reason.fill("Entered twice");
+    return {
+        card,
+        reason,
+        send: card.getByRole("button", {
+            name: "Send for approval",
+            exact: true,
+        }),
+    };
+}
+
+test("a member's lost cancellation is told without the advice once a promotion and a demotion emptied its reason, and sent with that reason again stores one proposal", async ({
     page,
 }) => {
     await page.clock.install({ time: now });
@@ -1031,28 +1041,28 @@ test("a member's lost outage proposal is told without the advice once a promotio
     let direct = false;
     const server = await serveOutageProposals(
         page,
-        answers("abort"),
+        answers("drop"),
         () => direct,
     );
     await openPlant(page, "Outages");
-    const { form, reason, send } = await proposeOutage(page);
+    const { card, reason, send } = await proposeCancellation(page);
     await send.click();
-    await expectUnconfirmed(form, true);
+    await expectUnconfirmed(card, true);
     await outageReadsAnswered(page);
     session.changeRole("admin");
     direct = true;
     await readAgainOnFocus(page);
     await expect(
-        form.getByRole("button", { name: "Save", exact: true }),
+        card.getByRole("button", { name: "Cancel this record", exact: true }),
     ).toBeVisible();
     session.changeRole("viewer");
     direct = false;
     await readAgainOnFocus(page);
     await expect(send).toBeVisible();
     await expect(reason).toHaveValue("");
-    await expectUnconfirmed(form, false);
-    await reason.fill("Meter checked");
-    await expectUnconfirmed(form, true);
+    await expectUnconfirmed(card, false);
+    await reason.fill("Entered twice");
+    await expectUnconfirmed(card, true);
     await send.click();
     await expect(page.getByText(labels.en.sent)).toBeVisible();
     expect(server.requests).toHaveLength(2);
@@ -1068,23 +1078,23 @@ const outerSpace = {
 };
 
 for (const [name, padded] of Object.entries(outerSpace)) {
-    test(`a lost outage proposal whose reason only gained ${name} is sent again with its key and stores one proposal`, async ({
+    test(`a lost cancellation whose reason only gained ${name} is sent again with its key and stores one proposal`, async ({
         page,
     }) => {
         await page.clock.setFixedTime(now);
         await signIn(page, { role: "viewer" });
-        const server = await serveOutageProposals(page, answers("abort"));
+        const server = await serveOutageProposals(page, answers("drop"));
         await openPlant(page, "Outages");
-        const { form, reason, send } = await proposeOutage(page);
+        const { card, reason, send } = await proposeCancellation(page);
         await send.click();
-        await expectUnconfirmed(form, true);
-        await reason.fill(padded("Meter checked"));
-        await expectUnconfirmed(form, true);
+        await expectUnconfirmed(card, true);
+        await reason.fill(padded("Entered twice"));
+        await expectUnconfirmed(card, true);
         await send.click();
         await expect(page.getByText(labels.en.sent)).toBeVisible();
         expect(server.requests).toHaveLength(2);
         expect(server.requests[1]).toEqual(server.requests[0]);
-        expect(server.requests[0]?.reason).toBe("Meter checked");
+        expect(server.requests[0]?.reason).toBe("Entered twice");
         expect(server.created()).toBe(1);
     });
 
@@ -1206,7 +1216,7 @@ test("an outage edit lost after it was applied, another edit refused as stale an
     });
 });
 
-test("unchecking the confirmation of a lost cancellation removes the advice without sending, and checking it brings the advice back", async ({
+test("a lost cancellation keeps its advice and is sent again as it was", async ({
     page,
 }) => {
     await page.clock.setFixedTime(now);
@@ -1217,13 +1227,6 @@ test("unchecking the confirmation of a lost cancellation removes the advice with
     await openPlant(page, "Outages");
     const { card, save } = await cancelOutage(page);
     await save.click();
-    await expectUnconfirmed(card, true);
-    const confirmation = card.getByRole("checkbox", {
-        name: labels.en.confirmCancel,
-    });
-    await confirmation.uncheck();
-    await expectUnconfirmed(card, false);
-    await confirmation.check();
     await expectUnconfirmed(card, true);
     expect(server.writes).toHaveLength(1);
     await save.click();
@@ -1461,7 +1464,11 @@ test("a lost rejection is told once by its form, follows its reason, and is told
         answers("drop"),
     );
     const reason = detail.getByLabel("Reason for rejection");
-    const reject = detail.getByRole("button", { name: "Reject", exact: true });
+    await detail.getByRole("button", { name: "Reject", exact: true }).click();
+    const reject = detail.getByRole("button", {
+        name: "Send rejection",
+        exact: true,
+    });
     await reason.fill("The meter reading is wrong");
     await reject.click();
     await expectUnconfirmed(detail, true);
@@ -1621,10 +1628,13 @@ test("an edit of a resolved outage lost after it was applied is advised and save
     await expect(
         page
             .locator("article", {
-                has: page.getByRole("heading", { name: "Grid fault" }),
+                has: page.getByRole("heading", {
+                    name: "Grid fault",
+                    includeHidden: true,
+                }),
             })
             .getByText(/^Technical details changed./),
-    ).toBeVisible();
+    ).toBeAttached();
     await expectUnconfirmed(form, true);
     await save.click();
     await expect(save).toHaveCount(0);
@@ -1811,7 +1821,7 @@ test("an orphaned direct change whose outcome is unknown keeps its notice once t
     expect(server.requests).toHaveLength(1);
 });
 
-test("a lost rejection keeps its reason and its notice while its request cannot be read, and Reject then applies it once", async ({
+test("a lost rejection keeps its reason and its notice while its request cannot be read, and sending it again applies it once", async ({
     page,
 }) => {
     const { applied, detail, refresh } = await reviewRequest(
@@ -1819,7 +1829,11 @@ test("a lost rejection keeps its reason and its notice while its request cannot 
         answers("drop"),
     );
     const reason = detail.getByLabel("Reason for rejection");
-    const reject = detail.getByRole("button", { name: "Reject", exact: true });
+    await detail.getByRole("button", { name: "Reject", exact: true }).click();
+    const reject = detail.getByRole("button", {
+        name: "Send rejection",
+        exact: true,
+    });
     await reason.fill("The meter reading is wrong");
     await reject.click();
     await expectUnconfirmed(detail, true);
@@ -1870,7 +1884,7 @@ test("a lost approval whose repeat is throttled keeps its notice beside the thro
     expect(applied()).toBe(1);
 });
 
-test("a lost outage proposal whose reason changed without an input event is sent as a new proposal, told without the advice while it runs", async ({
+test("a lost cancellation whose reason changed without an input event is sent as a new proposal, told without the advice while it runs", async ({
     page,
 }) => {
     await page.clock.setFixedTime(now);
@@ -1878,20 +1892,20 @@ test("a lost outage proposal whose reason changed without an input event is sent
     const server = await serveOutageProposals(page, answers("drop"));
     const writes = await holdWrites(page, "**/change-requests/incidents/");
     await openPlant(page, "Outages");
-    const { form, reason, send } = await proposeOutage(page);
+    const { card, reason, send } = await proposeCancellation(page);
     await send.click();
-    await expectUnconfirmed(form, true);
+    await expectUnconfirmed(card, true);
     await reason.evaluate((field: HTMLTextAreaElement) => {
-        field.value = "Meter replaced";
+        field.value = "Entered by mistake";
     });
     writes.hold();
     await send.click();
-    await expectUnconfirmed(form, false);
+    await expectUnconfirmed(card, false);
     writes.release();
     await expect(page.getByText(labels.en.sent)).toBeVisible();
     const [first, second] = server.requests;
     expect(second?.idempotency_key).not.toBe(first?.idempotency_key);
-    expect(second).toMatchObject({ reason: "Meter replaced" });
+    expect(second).toMatchObject({ reason: "Entered by mistake" });
     expect(server.created()).toBe(1);
 });
 
@@ -1996,38 +2010,37 @@ test("a lost resolution whose outage list is then refused is told beside the ref
     expect(server.applied()).toBe(1);
 });
 
-test("a lost outage report sent again after opening another outage form makes one outage", async ({
+test("a lost end of an outage sent again after opening the cancellation of another ends it once", async ({
     page,
 }) => {
     await page.clock.install({ time: now });
     await signIn(page);
-    const server = await serveOutageWrites(page, answers("cut"), [
-        {
-            ...activeOutage,
-            status: "resolved",
-            ends_at: "2026-11-09T10:00:00Z",
-        },
+    const server = await serveOutageWrites(page, answers("drop"), [
+        activeOutage,
+        { ...activeOutage, id: 52, title: "Grid fault" },
     ]);
     await openPlant(page, "Outages");
-    const { form, save } = await reportOutage(page);
+    const card = outageCard(page);
+    const end = card.getByRole("button", { name: "End outage", exact: true });
+    const save = card.getByRole("button", { name: "Save", exact: true });
+    await end.click();
     await save.click();
-    await expectUnconfirmed(form, true);
+    await expectUnconfirmed(card, true);
     await outageReadsAnswered(page);
-    await outageCard(page)
-        .getByRole("button", { name: labels.en.editReport, exact: true })
+    await page
+        .locator("article", {
+            has: page.getByRole("heading", { name: "Grid fault" }),
+        })
+        .getByText(labels.en.cancelEntry, { exact: true })
         .click();
-    await expect(form).toHaveCount(0);
+    await expect(save).toHaveCount(0);
     await page.clock.runFor(1_000);
-    await reportOutage(page);
-    await expectUnconfirmed(form, true);
+    await end.click();
+    await expectUnconfirmed(card, true);
     await save.click();
-    await expect(form).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Grid fault" })).toHaveCount(
-        1,
-    );
+    await expect(save).toHaveCount(0);
     expect(server.writes).toHaveLength(2);
     expect(server.writes[1]).toEqual(server.writes[0]);
-    expect(server.writes[0]?.body.starts_at).toBe(now.toISOString());
     expect(server.applied()).toBe(1);
 });
 

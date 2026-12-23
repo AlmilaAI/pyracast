@@ -485,7 +485,7 @@
         "OutageEffect": {
             "plant_stopped": "Full outage",
             "stations_out": "Inverter stations out",
-            "reduced_capacity": "Less panel capacity in service",
+            "reduced_capacity": "Some panels out",
             "unknown": "Effect unknown"
         },
         "SiteAttention": {

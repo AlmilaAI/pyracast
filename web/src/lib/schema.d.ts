@@ -1378,6 +1378,12 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            incident_kind:
+                | (
+                      | components["schemas"]["IncidentKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             incident_title: string | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
@@ -1427,6 +1433,12 @@ export interface components {
             incident_action:
                 | (
                       | components["schemas"]["IncidentChangeActionEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            incident_kind:
+                | (
+                      | components["schemas"]["IncidentKindEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;

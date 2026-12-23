@@ -255,8 +255,8 @@ def test_expected_return_day_validation_entry_paths_and_db_checks(
     # Rejects expected_return_on <= first_day in EN and TR.
     for bad_day in ("2026-12-07", "2026-12-06"):
         for lang, expected_msg in (
-            ("en", "Choose a day after the first day out."),
-            ("tr", "Devre d\u0131ş\u0131 ilk günden sonraki bir gün seçin."),
+            ("en", "Choose a day after the day it started."),
+            ("tr", "Başlad\u0131ğ\u0131 günden sonraki bir gün seçin."),
         ):
             with translation.override(lang):
                 res = admin_client.post(
