@@ -791,18 +791,21 @@ def _issued_before_past_daylight(today: date) -> Q:
 
 
 def first_forecast_day(plant_id: int, today: date, *, known_by: datetime) -> date | None:
-    live = _eligible_issues(plant_id, known_by).filter(
-        _issued_before_past_daylight(today), version__in=METHOD_SERIES
+    # An estimate from the first live day on is not shown, but it cannot be the earliest day either.
+    first: date | None = (
+        _paid_issues(plant_id, known_by)
+        .filter(
+            Q(origin=MethodIssueOrigin.RETROSPECTIVE)
+            | Q(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at")),
+            target_date__lt=today,
+        )
+        .aggregate(first=Min("target_date"))["first"]
     )
-    estimates = _retrospective_issues(plant_id, date.min, today, today, known_by=known_by)
-    first: date | None = (live | estimates).aggregate(first=Min("target_date"))["first"]
     return first
 
 
-def _retrospective_issues(
-    plant_id: int, first: date, last: date, today: date, *, known_by: datetime
-) -> QuerySet[MethodIssue]:
-    paid_issues = MethodIssue.objects.customer_visible().filter(
+def _paid_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.customer_visible().filter(
         issue_at_current_basis(),
         plant_id=plant_id,
         status=MethodIssueStatus.ISSUED,
@@ -810,6 +813,12 @@ def _retrospective_issues(
         version__in=METHOD_SERIES,
         issued_at__lte=known_by,
     )
+
+
+def _retrospective_issues(
+    plant_id: int, first: date, last: date, today: date, *, known_by: datetime
+) -> QuerySet[MethodIssue]:
+    paid_issues = _paid_issues(plant_id, known_by)
     first_live_day = (
         paid_issues.filter(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
         .order_by("target_date")
