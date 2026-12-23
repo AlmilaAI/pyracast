@@ -74,7 +74,7 @@ class MeterOutages:
 
     def _produced(self, mean_power_mw: float, moment: datetime) -> bool:
         installed = in_force(self.capacity, moment.astimezone(self.zone).date())
-        return mean_power_mw > 0 if installed is None else produced(mean_power_mw, installed)
+        return produced(mean_power_mw, installed)
 
 
 NO_OUTAGES = MeterOutages((), (), ZoneInfo("UTC"))

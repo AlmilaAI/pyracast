@@ -156,6 +156,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     morning_actor = MagicMock()
     method_actor, send_method_issues = MagicMock(), MagicMock(return_value=PhaseOutcome())
     monkeypatch.setattr(command, "dispatch_method_issues", send_method_issues)
+    monkeypatch.setattr(command, "dispatch_access_probe", MagicMock(return_value=0))
     import_actor = MagicMock()
     retrospective_actor, weather_actor = MagicMock(), MagicMock()
     forward_update_actor, background_update_actor = MagicMock(), MagicMock()

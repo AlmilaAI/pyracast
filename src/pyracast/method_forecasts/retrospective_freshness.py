@@ -14,11 +14,11 @@ from django.db.models.functions import TruncDate
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.incidents.evidence import (
     IncidentInterval,
+    false_zeros,
     historical_incident_intervals,
     newest_incident_intervals,
 )
 from pyracast.incidents.models import IncidentRevision
-from pyracast.incidents.stop_decisions import false_zeros
 from pyracast.irradiance import local_day_bounds
 from pyracast.json_transforms import KeyTransform
 from pyracast.outage_engine.stops import Span

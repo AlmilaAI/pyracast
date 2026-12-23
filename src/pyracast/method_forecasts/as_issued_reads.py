@@ -1,18 +1,23 @@
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
-from pyracast.incidents.evidence import IncidentEvidence, select_incidents
+from pyracast.incidents.evidence import IncidentEvidence, every_false_zeros, select_incidents
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.official_schedules import official_schedule_hours
+from pyracast.plants.capacity import plant_capacity
+from pyracast.plants.compared_hours import curtailed_hours
 from pyracast.plants.comparison_figure import issued_hourly_forecast
+from pyracast.plants.false_zeros import false_zero_spans
+from pyracast.plants.intervals import Span, overlaps_any
 from pyracast.plants.issued_forecasts import day_ahead_issues
 from pyracast.plants.measurements import MeterHoursBySource, meter_hours_by_source
 from pyracast.plants.meter_outages import meter_outages
 from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
 from pyracast.plants.plan_source import OfficialPlanHour
+from pyracast.plants.production import native_production_days
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 
@@ -36,6 +41,8 @@ class SpanTruth:
     meters: MeterHoursBySource
     plans: Mapping[date, Mapping[datetime, float]]
     outages: Mapping[Meter, tuple[IncidentEvidence, ...]]
+    curtailed: Sequence[Span]
+    false_zeros: Mapping[Meter, Sequence[Span]]
 
     def outage_hours(self, hours: Collection[datetime]) -> dict[Meter, frozenset[datetime]]:
         """The hours each meter leaves out; a planned stop needs the reading that confirms it."""
@@ -50,6 +57,16 @@ class SpanTruth:
             )
             for meter, readings in _by_meter(self.meters).items()
         }
+
+    def curtailed_hours(self, hours: Collection[datetime]) -> frozenset[datetime]:
+        return _within(self.curtailed, hours)
+
+    def false_zero_hours(self, hours: Collection[datetime]) -> dict[Meter, frozenset[datetime]]:
+        return {meter: _within(spans, hours) for meter, spans in self.false_zeros.items()}
+
+
+def _within(spans: Sequence[Span], hours: Collection[datetime]) -> frozenset[datetime]:
+    return frozenset(hour for hour in hours if overlaps_any(spans, hour, hour + HOUR))
 
 
 def _by_meter(meters: MeterHoursBySource) -> dict[Meter, Mapping[datetime, float]]:
@@ -75,7 +92,27 @@ def span_truth(plant: Plant, first: date, last: date, now: datetime) -> SpanTrut
             )
             for meter, readings in _by_meter(meters).items()
         },
+        curtailed=[
+            span
+            for day in native_production_days(
+                plant, first, last, now, configuration=configuration
+            ).days
+            for span in curtailed_hours(day.slots, local_day_bounds(day.date, location.timezone)[0])
+        ],
+        false_zeros=_false_zeros(plant, meters, location.timezone, now),
     )
+
+
+def _false_zeros(
+    plant: Plant, meters: MeterHoursBySource, zone: str, now: datetime
+) -> dict[Meter, Sequence[Span]]:
+    if not (runs := every_false_zeros(plant.pk, now)):
+        return {}
+    installations = plant_capacity(plant)[1]
+    return {
+        meter: false_zero_spans(runs, installations, zone, readings)
+        for meter, readings in _by_meter(meters).items()
+    }
 
 
 def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> AsIssuedReport:
@@ -126,6 +163,8 @@ def day_evidence(
         issue=issue,
         scored_hours=hours,
         outage_hours=truth.outage_hours(hours),
+        curtailed_hours=truth.curtailed_hours(hours),
+        false_zero_hours=truth.false_zero_hours(hours),
         forecast=forecast,
         provisional=truth.meters.provisional,
         settlement=truth.meters.settlement,

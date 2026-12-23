@@ -175,14 +175,17 @@ def test_health_filter_lists_only_affected_plants_and_preserves_search(
             "en",
             "Weather data key refused",
             "Forecast updates continue from the weather data already stored. "
-            "Ask the deployment operator to replace the weather data key.",
+            "Check the payment or the key; access opens by itself once the service accepts the "
+            "same key. Confirm a changed key or a renewed quota in Settings.",
             "The weather data key was refused at the latest update.",
         ),
         (
             "tr",
             "Hava verisi anahtar\u0131 reddedildi",
             "Tahmin güncellemeleri kay\u0131tl\u0131 hava verisiyle sürüyor. "
-            "Hava verisi anahtar\u0131n\u0131 sistem sorumlusu değiştirmelidir.",
+            "Ödemeyi veya anahtar\u0131 kontrol edin; servis ayn\u0131 anahtar\u0131 kabul edince "
+            "erişim kendiliğinden aç\u0131l\u0131r. Değişen anahtar\u0131 "
+            "veya yenilenen kotay\u0131 Ayarlar sayfas\u0131nda onaylay\u0131n.",
             "Hava verisi anahtar\u0131 son güncellemede reddedildi.",
         ),
     ],
@@ -481,8 +484,8 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
     overview = weather.client.get("/admin/")
     assert "Weather collection stopped" in overview.content.decode()
     assert (
-        "Open Settings to review the stopped point, credential status or open "
-        "weather incident and record recovery evidence." in overview.content.decode()
+        "If the key was refused, check the payment or the key; access opens by itself once the "
+        "service accepts the same key." in overview.content.decode()
     )
     assert issue in overview.content.decode()
     assert "Plant schedule (KGÜP)" in overview.content.decode()

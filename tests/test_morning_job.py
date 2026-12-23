@@ -14,7 +14,7 @@ from pyracast.accounts.authorization import Platform
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
-from pyracast.hosted_weather.models import MorningOpportunity
+from pyracast.hosted_weather.models import HostedRunRecheck, MorningOpportunity
 from pyracast.incidents.operations import save_incident
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
@@ -64,6 +64,7 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
+from tests.support.weather_accounts import key_refusal
 from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -453,7 +454,10 @@ def test_retry_after_does_not_shorten_a_block_when_the_clock_steps_back(
     assert morning.job().requests_blocked_until == deadline
 
 
-def test_a_refused_weather_key_ends_the_morning_using_held_runs(morning: Morning) -> None:
+@pytest.mark.parametrize("status", [400, 401])
+def test_a_refused_weather_key_ends_the_morning_using_held_runs(
+    morning: Morning, status: int
+) -> None:
     morning.hold_previous()
     morning_version(morning)
     CollectionJob.objects.create(
@@ -463,7 +467,7 @@ def test_a_refused_weather_key_ends_the_morning_using_held_runs(morning: Morning
         available_at=REFERENCE,
         target_date=TOMORROW,
     )
-    morning.transport(lambda _: httpx.Response(401))
+    morning.transport(lambda _: key_refusal(status))
     morning.cycle(REFERENCE + TICK)
     assert len(morning.received) == 1
     job = morning.job()
@@ -479,6 +483,7 @@ def test_a_refused_weather_key_ends_the_morning_using_held_runs(morning: Morning
             morning.rows().get(target_date=day).inputs["target_runs"][ICON]["initialised_at"]
             == (GATE_ICON - DAY).isoformat()
         )
+    assert not HostedRunRecheck.objects.exclude(cause="", last_validated_outcome="").exists()
     assert_rows(morning.rows())
     for check in CATCH_UP:
         morning.cycle(check + TICK)

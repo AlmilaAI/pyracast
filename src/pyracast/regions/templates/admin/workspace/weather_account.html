@@ -6,6 +6,7 @@
   <p class="callout callout--warn">{% blocktranslate with gen=account.credential_generation %}Deployed weather credential does not match attested generation #{{ gen }}. Paid requests are blocked until attested.{% endblocktranslate %}</p>
 {% endif %}
 {% if account.cooldown %}<p>{% blocktranslate with when=account.cooldown|date:"j M Y, H:i" %}Provider delay active until {{ when }}.{% endblocktranslate %}</p>{% endif %}
+{% if account.reopened_at %}<p>{% blocktranslate with when=account.reopened_at|date:"j M Y, H:i" %}Weather access opened again by itself on {{ when }}.{% endblocktranslate %}</p>{% endif %}
 <p>{% if account.terms.verified %}{% translate "Verified terms" %}{% if account.rolling %} · {% translate "Opening balance unverified" %}{% endif %}{% else %}{% translate "Unverified terms — rolling limit active" %}{% endif %}</p>
 <p>{% translate "Monthly allowance" %} · {{ account.terms.monthly_allowance|floatformat:"-4g" }} · {% translate "Reserved for operations (20%)" %}</p>
 <p>{% translate "Requests in progress" %} · {{ account.pending }} / {{ account.terms.max_pending_queue }}</p>
@@ -27,6 +28,7 @@
 {% for incident,title,form in account.resolutions %}
   <details class="disclosure"><summary>{{ title }} #{{ incident.generation }}</summary>
     <p>{% if incident.service.mode == "paid" %}{% translate "Paid account" %}{% else %}{% translate "Free account" %}{% endif %} · {{ incident.opened_at|date:"j M Y, H:i" }}</p>
+    <p>{% translate "Last seen" %} · {{ incident.last_observed_at|utc|date:"j M Y, H:i:s" }} UTC</p>
     {% if incident.point_latitude != None %}<p>{{ incident.point_latitude }}, {{ incident.point_longitude }} · {{ incident.model }} · {{ incident.contract_sha256|slice:":12" }}</p>{% endif %}
     {% if incident.endpoint %}<p>{{ incident.endpoint }} {{ incident.exchange_kind }} {{ incident.observed_weight|default_if_none:"" }}</p>{% endif %}
     <form method="post" class="form">

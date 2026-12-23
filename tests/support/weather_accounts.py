@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
+import httpx
 from django.contrib.auth.models import User
 from django.db.models import QuerySet, Sum
 from django.utils import timezone
@@ -18,6 +19,12 @@ from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
 from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeOutcome, ExchangeSpec
+
+UNKNOWN_KEY = {"error": True, "reason": "The supplied API key is invalid."}
+
+
+def key_refusal(status: int) -> httpx.Response:
+    return httpx.Response(status, json=UNKNOWN_KEY if status == 400 else {})
 
 
 def history_usage() -> QuerySet[WeatherUsage]:

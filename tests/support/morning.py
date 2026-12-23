@@ -24,6 +24,7 @@ from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
+from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
@@ -34,7 +35,12 @@ from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model
 from pyracast.orchestration.dispatcher import phases
-from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
+from pyracast.orchestration.kinds import (
+    METHOD_ISSUE,
+    MORNING_WEATHER,
+    WEATHER_ACCESS,
+    register_actors,
+)
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
 from tests.support.domain import System
 from tests.support.hosted_weather import POINT, recorded_history
@@ -133,6 +139,7 @@ class Morning:
     facts: PlantMethodFacts
     monkeypatch: pytest.MonkeyPatch
     now: datetime = REFERENCE
+    access_probes: bool = False
     received: list[httpx.Request] = field(default_factory=list, repr=False)
 
     def transport(self, answer: Callable[[httpx.Request], httpx.Response] = weather) -> None:
@@ -158,6 +165,9 @@ class Morning:
             deliveries: dict[str, Callable[[int], None]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,
+                WEATHER_ACCESS.actor: deliver_access_probe
+                if self.access_probes
+                else lambda _service_id: None,
             }
             for message in messages[METHOD_ISSUE.queue]:
                 deliveries[message.actor_name](message.args[0])

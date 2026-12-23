@@ -45,8 +45,8 @@ per plant for today and the following two days.
   horizons, and keep original cutoffs on replay. Repairs use request-point daylight; plan comparisons
   and calculation use site daylight. Permanent model gaps
   (`src/pyracast/hosted_weather/completeness.py`) never trigger waits.
-- Buyers share leases and rate limits; account refusals last until resolved in Settings and stop
-  history work, not morning fallbacks.
+- Buyers share leases and rate limits; [account refusals](hosted-weather.md#point-feeds) stop history
+  work, not morning fallbacks.
 - Live issues (`origin='live'`) stay immutable for mail and as-issued evaluation readers; later outage or
   capacity changes append `MethodIssueVersion` rows (or `MethodIssueRefusal` rows on permanent refusal) from
   each live call's recorded weather and pre-exclusion meter inputs without calling weather providers, while
@@ -69,6 +69,7 @@ per plant for today and the following two days.
   replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores morning and shadow
   issues on common post-lead daylight hours, with excess energy when `--tolerance-percent` is passed.
   `day_ahead_accuracy` selects paid live issues on the current basis; other readers keep the recorded one.
+  Both leave [false zeros](full-stops.md) and curtailed hours out with outages, and count them.
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or
   record sets per day and hour, and fails on drift. Run
   `bash deploy/one-off.sh pyracast replay_forecast_method` outside `api`.

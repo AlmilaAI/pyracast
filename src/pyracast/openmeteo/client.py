@@ -26,6 +26,9 @@ FIXED_PARAMS = (
     ("cell_selection", "land"),
 )
 _REDIRECT_TARGET = "pyracast_openmeteo_redirect_target"
+# Sent with status 400 for a key the service does not know or no longer accepts.
+UNKNOWN_KEY_REASON = "The supplied API key is invalid."
+OVER_QUOTA_REASON = "Your API key is over quota."
 
 
 class Endpoint(StrEnum):
@@ -393,6 +396,14 @@ def _refusal(
     return None
 
 
+def _states(payload: object, reason: str) -> bool:
+    return (
+        isinstance(payload, dict)
+        and payload.get("error") is True
+        and payload.get("reason") == reason
+    )
+
+
 def _status_error(
     status: int,
     retry_after: str | None,
@@ -408,14 +419,10 @@ def _status_error(
             status_code=status,
             retry_after_seconds=seconds,
         )
-    if status == 401:
+    if status == 401 or (status == 400 and _states(payload, UNKNOWN_KEY_REASON)):
         return OpenMeteoError("provider_authentication_failed", retryable=False, status_code=status)
     if status == 403:
-        if (
-            isinstance(payload, dict)
-            and payload.get("error") is True
-            and payload.get("reason") == "Your API key is over quota."
-        ):
+        if _states(payload, OVER_QUOTA_REASON):
             return OpenMeteoError("provider_quota_exceeded", retryable=False, status_code=status)
         return OpenMeteoError("provider_access_denied", retryable=False, status_code=status)
     if status == 404 and payload is None:

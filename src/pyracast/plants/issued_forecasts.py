@@ -36,6 +36,11 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.compared_hours import decimal_interval_values
 from pyracast.plants.forecasting import stored_figure
+from pyracast.plants.incident_forecasts import (
+    FalseZeros,
+    decode_false_zeros,
+    every_false_zeros_subquery,
+)
 from pyracast.update_clock import MORNING_UTC
 
 from .models import (
@@ -456,6 +461,7 @@ def issue_options(
     | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
     has_incidents_expr: Any | None = None,
     has_incidents_out: list[bool] | None = None,
+    false_zeros_out: list[FalseZeros] | None = None,
     retrospective_rows_out: dict[int, MethodIssue] | None = None,
     versions_out: dict[int, MethodIssueVersion] | None = None,
 ) -> dict[date, tuple[ForecastOption, ...]]:
@@ -475,16 +481,18 @@ def issue_options(
             candidates |= _retrospective_issues(
                 plant_id, min(target_dates), max(target_dates), today, known_by=known_by
             )
+    plant_annotations: dict[str, Any] = {}
+    if has_incidents_expr is not None:
+        plant_annotations["has_incidents"] = has_incidents_expr
+    if false_zeros_out is not None:
+        plant_annotations["false_zeros"] = every_false_zeros_subquery(plant_id, known_by)
     if retrospective_only and retrospective_rows_out is not None:
-        retro_annotations = (
-            {"has_incidents": has_incidents_expr} if has_incidents_expr is not None else {}
-        )
         issues = list(
             _with_capacity(candidates)
             .select_related("configuration")
             .filter(target_date__in=target_dates)
             .defer("steps", "stages", "outage_scenarios")
-            .annotate(**retro_annotations)
+            .annotate(**plant_annotations)
             .order_by("target_date", "-slot_at", "-issued_at", "-pk")
         )
         for row in issues:
@@ -526,8 +534,6 @@ def issue_options(
                         settled_at__lte=known_by,
                     )
                 )
-        if has_incidents_expr is not None:
-            annotations["has_incidents"] = has_incidents_expr
         issues = list(
             candidates.select_related("configuration")
             .filter(target_date__in=target_dates)
@@ -539,7 +545,7 @@ def issue_options(
                 "issued_at",
                 "configuration__timezone",
             )
-            .annotate(**annotations)
+            .annotate(**annotations, **plant_annotations)
             .order_by("target_date", "-slot_at", "-issued_at", "-pk")
         )
     if not issues:
@@ -547,6 +553,8 @@ def issue_options(
     has_inc = bool(getattr(issues[0], "has_incidents", True))
     if has_incidents_expr is not None and has_incidents_out is not None:
         has_incidents_out.append(has_inc)
+    if false_zeros_out is not None:
+        false_zeros_out.extend(decode_false_zeros(cast(Any, issues[0]).false_zeros))
 
     live_ids = [row.pk for row in issues if row.origin == MethodIssueOrigin.LIVE]
     versioned_live_ids = [
