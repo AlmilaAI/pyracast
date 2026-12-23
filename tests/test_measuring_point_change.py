@@ -14,7 +14,9 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
+from pyracast.errors import DomainError
 from pyracast.hosted_weather.models import WeatherFeed
+from pyracast.method_forecasts.capacity_save import revise_plant_declaration
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
@@ -23,8 +25,9 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MeasurementBasis, MethodIssue, Plant
 from pyracast.plants.operations import revise_plant
-from pyracast.plants.parameters import declared_parameters
+from pyracast.plants.parameters import PlantParameters, declared_parameters
 from pyracast.regions.operations import correct_location
+from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.delivery_health import answering_broker
 from tests.support.method_issues import TRACKING_ARRAYS, enrol_capacity
@@ -59,17 +62,18 @@ class ForecastPlant:
     def at(self, moment: datetime) -> None:
         self.monkeypatch.setattr(timezone, "now", lambda: moment)
 
-    def revise(self, **changes: Any) -> None:
+    def scope(self) -> tuple[WorkspaceMember, int, int, int]:
+        region = self.plant.region
+        return WorkspaceMember(self.member), region.tenant_id, region.pk, self.plant.pk
+
+    def parameters(self, **changes: Any) -> PlantParameters:
         self.plant.refresh_from_db()
         parameters = declared_parameters(self.plant)
         assert parameters is not None
-        revise_plant(
-            WorkspaceMember(self.member),
-            self.plant.region.tenant_id,
-            self.plant.region_id,
-            self.plant.pk,
-            replace(parameters, **changes),
-        )
+        return replace(parameters, **changes)
+
+    def revise(self, **changes: Any) -> None:
+        revise_plant(*self.scope(), self.parameters(**changes))
         self.plant.refresh_from_db()
 
     def forecast(self, day: date) -> dict[str, Any]:
@@ -105,7 +109,7 @@ class ForecastPlant:
 
     def health(self) -> tuple[int, int]:
         counts = delivery_health(timezone.now()).counts
-        return counts["tomorrow_missing"], counts["plants_not_forecast_yet"]
+        return counts["forecasts_stopped"], counts["tomorrow_missing"]
 
 
 @pytest.fixture
@@ -156,7 +160,11 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
     served.revise(measurement_basis=MeasurementBasis.AC_GENERATION)
 
     assert served.reasons(TOMORROW) == ["no_production_data"]
-    assert served.health() == (1, 1)
+    assert served.health() == (1, 0)
+    console, _ = verified_admin()
+    listing = console.get("/admin/plants/", {"issue": "forecasts_stopped"}).content.decode()
+    assert served.plant.name in listing
+    assert "No production data yet (no uploaded file)." in listing
 
     assert served.morning(TOMORROW) == ["short_meter_history"] * 3
     delivery, body = served.daily_email(TOMORROW)
@@ -173,11 +181,11 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
     assert served.morning(third) == ["short_meter_history"] * 3
     _, body = served.daily_email(third)
     assert (
-        "Tomorrow's forecast is not ready yet. Gathering history for the first forecast: "
-        "3 of 7 days. The forecast email starts after 14 days of production."
+        "Tomorrow's forecast is not ready yet. Forecasts return after 7 days of production "
+        "(3 so far). This email carries them again after 14 days."
     ) in body
     assert served.reasons(third + DAY) == ["gathering_history"]
-    assert served.health() == (1, 1)
+    assert served.health() == (1, 0)
 
     seed_meter_days(served.plant, served.member, third, TODAY + 6 * DAY)
     seventh = TODAY + 7 * DAY
@@ -208,7 +216,7 @@ def test_a_meter_point_changed_back_the_same_day_brings_the_forecast_back(
     issued = served.forecast(TOMORROW)["result"]["energy_mwh"]
 
     served.revise(measurement_basis=MeasurementBasis.AC_GENERATION)
-    assert served.health() == (1, 1)
+    assert served.health() == (1, 0)
     served.revise(measurement_basis=MeasurementBasis.NET_EXPORT)
 
     assert served.forecast(TOMORROW)["result"]["energy_mwh"] == issued
@@ -233,11 +241,39 @@ def test_a_moved_plant_without_a_forecast_alarms_from_the_next_morning(
         reason="Wrong pin",
     )
     approve_region(admin, region.pk, None, timezone.now(), verified_market_code=False)
-    assert served.health() == (0, 1)
+    assert served.health() == (0, 0)
 
     _, body = served.daily_email(TOMORROW)
 
     assert (
         "Tomorrow's forecast is not ready yet. Waiting for weather data at the plant's location."
     ) in body
-    assert served.health() == (1, 1)
+    assert served.health() == (1, 0)
+
+
+def test_a_meter_point_the_layout_cannot_serve_alarms(served: ForecastPlant) -> None:
+    revise_plant_declaration(
+        *served.scope(),
+        served.parameters(measurement_basis=MeasurementBasis.AC_GENERATION),
+        inverter_capacity_mw=95,
+    )
+
+    assert "export_limit_below_inverter_capacity" in served.reasons(TOMORROW)
+    assert served.health() == (1, 0)
+
+
+def test_inverter_output_is_not_saved_without_the_inverter_capacity(
+    served: ForecastPlant,
+) -> None:
+    with pytest.raises(DomainError) as refused:
+        revise_plant_declaration(
+            *served.scope(),
+            served.parameters(measurement_basis=MeasurementBasis.AC_GENERATION),
+            inverter_capacity_mw=None,
+        )
+
+    assert refused.value.field == "inverter_capacity_mw"
+    assert served.forecast(TOMORROW)["result"] is not None
+
+    revise_plant_declaration(*served.scope(), served.parameters(), inverter_capacity_mw=None)
+    assert served.forecast(TOMORROW)["result"] is not None

@@ -24,7 +24,7 @@ per plant for today and the following two days.
   where `open-blend-v5` fails and for past-day estimates. A level above the declared power is stored as
   `facts_incomplete`. One customer-visible and one shadow row per plant, slot and day
   (`methodissue_slot_day_uniq`).
-- `LAYOUT_REFUSALS` stops calculation without retry or [alarm](delivery-health-check.md).
+- `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight).
 - `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase `phase='shadow'` job at

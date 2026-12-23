@@ -43,6 +43,7 @@ from pyracast.method_forecasts.scheduler import (
     _schedule_enrolled,
     dispatch_method_issues,
     regions_missing_tomorrow,
+    regions_with_stopped_forecasts,
 )
 from pyracast.notifications.jobs import _authorize, _locked_delivery, process_notification
 from pyracast.notifications.models import (
@@ -412,6 +413,11 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
                     [] if expected else [system.region.pk]
                 )
 
+    if reader == "missing_alert":
+        assert list(regions_missing_tomorrow(REMINDER_TICK)) == []
+        assert list(regions_with_stopped_forecasts(REMINDER_TICK)) == [system.region.pk]
+        issue(facts, FORECAST_DAY, MORNING - DAY, 15)
+        assert list(regions_with_stopped_forecasts(REMINDER_TICK)) == []
     assert_current_issue(None)
     new_issue = issue(facts, tomorrow, MORNING + timedelta(minutes=5), 30, reference=MORNING)
     assert new_issue.configuration_id != old_upcoming.configuration_id

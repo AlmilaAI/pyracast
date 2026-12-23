@@ -183,7 +183,11 @@ def missing_tomorrow_reference(now: datetime) -> datetime:
 
 def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
     reference = missing_tomorrow_reference(now)
-    saved = issued_as_the_plant_is_now(now).filter(reference_at__gte=reference)
+    enrolled = site_epoch_facts_queryset().filter(
+        plant_id=OuterRef("pk"), recorded_at__lte=reference
+    )
+    ever_issued = issued_as_the_plant_is_now(now)
+    saved = ever_issued.filter(reference_at__gte=reference)
     missing = Q()
     for zone in QUALIFIED_ZONES:
         day = slot_day(reference, zone) + timedelta(days=1)
@@ -193,10 +197,25 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
         with_latest_capacity_id(Plant.objects.active(), reference, days_ahead=1)
         .filter(
             approved_at_current_revision("region__"),
-            Exists(ever_issued_live_paid(now)),
+            Exists(enrolled),
+            Exists(ever_issued),
             missing,
             filters.computable,
             region__approved_at__lte=reference,
+        )
+        .values_list("region_id", flat=True)
+    )
+
+
+def regions_with_stopped_forecasts(now: datetime) -> QuerySet[Plant, int]:
+    """Had live forecasts, but none since the location or meter point changed."""
+    return (
+        Plant.objects.active()
+        .filter(
+            approved_at_current_revision("region__"),
+            Exists(ever_issued_live_paid(now)),
+            ~Exists(issued_as_the_plant_is_now(now)),
+            region__approved_at__lte=missing_tomorrow_reference(now),
         )
         .values_list("region_id", flat=True)
     )
