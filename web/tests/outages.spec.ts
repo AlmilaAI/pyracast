@@ -2631,37 +2631,40 @@ test("the station help shows only with the stations effect", async ({
     ).toHaveCount(0);
 });
 
-test("stations of recorded power are chosen without a word about their size", async ({
-    page,
-}) => {
-    const station = (number: number, ac_capacity_mw: number) => ({
-        number,
-        name: "",
-        ac_capacity_mw,
-        inverter_make: "",
-        field_sources: {},
+for (const [recorded, powers, help] of [
+    ["every", [5, 1], "Also choose a station running at less than half."],
+    [
+        "one",
+        [5, null, null],
+        "Also choose a station running at less than half. If the stations differ in size, choose 'Some panels out'.",
+    ],
+] as const)
+    test(`the station help with the power of ${recorded} station recorded`, async ({
+        page,
+    }) => {
+        await workspace(page, false, {
+            capacityRows: [
+                {
+                    ...defaultRowLayout,
+                    entry: 1,
+                    first_day: "2026-01-01",
+                    state: "current",
+                    dc_capacity_mw: 8.4,
+                    export_limit_mw: 6,
+                    inverter_station_count: powers.length,
+                    stations: powers.map((ac_capacity_mw, index) => ({
+                        number: index + 1,
+                        name: "",
+                        ac_capacity_mw,
+                        inverter_make: "",
+                        field_sources: {},
+                    })),
+                },
+            ],
+        });
+        await openStationsForm(page);
+        await expect(page.getByText(help, { exact: true })).toBeVisible();
     });
-    await workspace(page, false, {
-        capacityRows: [
-            {
-                ...defaultRowLayout,
-                entry: 1,
-                first_day: "2026-01-01",
-                state: "current",
-                dc_capacity_mw: 8.4,
-                export_limit_mw: 6,
-                inverter_station_count: 2,
-                stations: [station(1, 5), station(2, 1)],
-            },
-        ],
-    });
-    await openStationsForm(page);
-    await expect(
-        page.getByText("Also choose a station running at less than half.", {
-            exact: true,
-        }),
-    ).toBeVisible();
-});
 
 test("changing the effect keeps the period the operator entered", async ({
     page,

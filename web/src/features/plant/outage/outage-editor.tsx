@@ -58,11 +58,7 @@ import {
     OutageWorkflowForm,
     type OutageFormState,
 } from "./outage-workflow-form";
-import {
-    capacityOn,
-    stationsHoldAc,
-    type CapacityRow,
-} from "../workspace/capacity-rows";
+import { capacityOn, type CapacityRow } from "../workspace/capacity-rows";
 
 export { useHeldFocus } from "./outage-workflow-form";
 
@@ -228,6 +224,9 @@ function StationChoice({
                 )}
             </Notice>
         );
+    const sizesRecorded =
+        capacity.stations.filter((station) => station.ac_capacity_mw !== null)
+            .length === count;
     return (
         <fieldset
             className={styles.stations}
@@ -236,7 +235,7 @@ function StationChoice({
             <legend>{t("stationsLegend")}</legend>
             <p className="field-hint" id={help}>
                 {t("stationsHelp")}
-                {!stationsHoldAc(capacity) && ` ${t("stationsDifferHelp")}`}
+                {!sizesRecorded && ` ${t("stationsDifferHelp")}`}
             </p>
             {error && (
                 <p className="field-error" id={`${help}-error`}>
