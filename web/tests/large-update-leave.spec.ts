@@ -1,4 +1,5 @@
 import { expect, test } from "./support/test";
+import { asksBeforeLeaving } from "./support/leave";
 import {
     now,
     openPlant,
@@ -35,12 +36,6 @@ test("an outage the server asks to confirm still asks before the page is left", 
         asked.push(dialog.type());
         void dialog.dismiss();
     });
-    const asks = () =>
-        page.evaluate(() => {
-            const leaving = new Event("beforeunload", { cancelable: true });
-            window.dispatchEvent(leaving);
-            return leaving.defaultPrevented;
-        });
     await openPlant(page, "Outages");
     await page
         .getByRole("button", { name: "Report outage", exact: true })
@@ -52,7 +47,7 @@ test("an outage the server asks to confirm still asks before the page is left", 
     await editor.getByLabel("Effect").selectOption("reduced_capacity");
     await editor.getByLabel("Panel capacity still in service (MWp)").fill("4");
     await editor.getByLabel("Started on").fill("2026-10-01");
-    expect(await asks()).toBe(true);
+    expect(await asksBeforeLeaving(page)).toBe(true);
     await editor
         .locator("form")
         .getByRole("button", { name: "Save", exact: true })
@@ -63,7 +58,7 @@ test("an outage the server asks to confirm still asks before the page is left", 
     await expect(
         editor.getByLabel("Title (optional)", { exact: true }),
     ).toHaveValue("Grid fault");
-    expect.soft(await asks()).toBe(true);
+    expect.soft(await asksBeforeLeaving(page)).toBe(true);
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect.soft.poll(() => asked).toEqual(["beforeunload"]);
     await expect(

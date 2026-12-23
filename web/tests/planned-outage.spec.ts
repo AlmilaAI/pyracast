@@ -4,6 +4,7 @@ import {
     publishedForecast,
     routeHourlyForecast,
 } from "./support/forecast-series";
+import { asksBeforeLeaving } from "./support/leave";
 import { answer, paged, plant, region } from "./support/workspace";
 import {
     activeOutage,
@@ -150,7 +151,7 @@ for (const { outage, action } of [
     { outage: plannedOutage, action: "Cancel planned outage" },
     { outage: activeOutage, action: "Cancel this record" },
 ])
-    test(`"${action}" keeps the focus in its form when a large update is not confirmed`, async ({
+    test(`"${action}" stays unsaved and keeps the focus when a large update is not confirmed`, async ({
         page,
     }) => {
         await signIn(page);
@@ -172,9 +173,13 @@ for (const { outage, action } of [
         const form = page.locator("details form");
         const submit = form.getByRole("button", { name: action, exact: true });
         await submit.click();
-        await page
-            .getByRole("button", { name: "Edit date", exact: true })
-            .click();
+        const editDate = page.getByRole("button", {
+            name: "Edit date",
+            exact: true,
+        });
+        await expect(editDate).toBeVisible();
+        expect(await asksBeforeLeaving(page)).toBe(true);
+        await editDate.click();
         await expect(submit).toBeFocused();
     });
 
@@ -349,6 +354,25 @@ test("the end of a plan follows its start and stays where it was entered first",
     await start.fill("2026-11-13T10:00");
     await expect(end).toHaveValue("2026-11-13T17:00");
 });
+
+for (const day of ["2026-11-11", "2026-11-13"])
+    test(`a plan entered from its end keeps its length when moved to ${day}`, async ({
+        page,
+    }) => {
+        await signIn(page);
+        await serveOutageWrites(page, answers());
+        await openPlant(page, "Outages");
+        await planOutage(page);
+        const [start, end] = [times(page, "Start"), times(page, "End")];
+        await end.fill("2026-11-12T17:00");
+        // The first digit of an hour is already a complete time.
+        await start.fill("2026-11-12T01:00");
+        await start.fill("2026-11-12T09:00");
+        await expect(end).toHaveValue("2026-11-12T17:00");
+        await start.click();
+        await start.fill(`${day}T09:00`);
+        await expect(end).toHaveValue(`${day}T17:00`);
+    });
 
 test("a plan changed elsewhere and begun meanwhile keeps the typed end", async ({
     page,

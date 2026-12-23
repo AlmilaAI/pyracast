@@ -13,6 +13,7 @@ import {
     type FocusEventHandler,
     type FormEventHandler,
     type InputEventHandler,
+    type MouseEventHandler,
     type ReactNode,
     type Ref,
     type RefObject,
@@ -248,6 +249,7 @@ export function Field({
     minLength?: number;
     onChange?: ChangeEventHandler<HTMLInputElement>;
     onBlur?: FocusEventHandler<HTMLInputElement>;
+    onClick?: MouseEventHandler<HTMLInputElement>;
     onInvalid?: FormEventHandler<HTMLInputElement>;
     onInput?: InputEventHandler<HTMLInputElement>;
     onPaste?: ClipboardEventHandler<HTMLInputElement>;
@@ -571,7 +573,8 @@ export function ActionForm({
     const [state, setState] = useState<FormState>({ status: "idle" });
     // Whether the form as it now stands, valid and submittable, would send the owner's attempt.
     const [sendsRepeat, setSendsRepeat] = useState(false);
-    const [edited, setEdited] = useState(false);
+    // Edited, or sent and held, since the last save.
+    const [dirty, setDirty] = useState(false);
     const submitting = state.status === "pending";
     const busy = !!pending || submitting || state.status === "confirmed";
     useSubmissionGuard(guard && submitting ? state.submission : null);
@@ -581,7 +584,7 @@ export function ActionForm({
                 !!attempt ||
                 (!submitting &&
                     pending !== "confirmed" &&
-                    (edited || pending === "unanswered")) ||
+                    (dirty || pending === "unanswered")) ||
                 (state.status === "error" &&
                     state.error instanceof UnconfirmedError)),
     );
@@ -621,7 +624,7 @@ export function ActionForm({
             ref={formRef}
             className={canSubmit ? undefined : "readonly-form"}
             onChange={(event) => {
-                setEdited(true);
+                setDirty(true);
                 onEdit?.(new FormData(event.currentTarget));
                 if (state.status === "success") setState({ status: "idle" });
                 measure();
@@ -645,12 +648,13 @@ export function ActionForm({
                     try {
                         const submitted = await onSubmit(data);
                         if (submitted === "held") {
+                            setDirty(true);
                             setState({ status: "idle" });
                             return;
                         }
                         own.confirm();
                         setState({ status: "confirmed" });
-                        setEdited(false);
+                        setDirty(false);
                         await followSubmission(submitted);
                         setState({ status: "success" });
                     } catch (error) {

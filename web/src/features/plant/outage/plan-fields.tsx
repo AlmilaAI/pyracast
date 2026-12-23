@@ -14,7 +14,7 @@ import styles from "./outage-editor.module.css";
 
 type Schemas = components["schemas"];
 type Reason = Schemas["IncidentKindEnum"];
-// `length` is that of the last complete pair, in milliseconds.
+// `length`, in milliseconds, is what a move of the start keeps; it is open while the first start is still being typed.
 type Draft = { starts: string; ends: string; length: number | null };
 
 const PLANNED_REASONS = [
@@ -47,6 +47,11 @@ const drafted = (starts: string, ends: string, timezone: string): Draft => ({
     starts,
     ends,
     length: lengthOf(starts, ends, timezone),
+});
+
+const settled = (period: Draft, timezone: string): Draft => ({
+    ...period,
+    length: period.length ?? lengthOf(period.starts, period.ends, timezone),
 });
 
 function withStart(period: Draft, starts: string, timezone: string): Draft {
@@ -102,6 +107,9 @@ export function PlanFields({
                 index === changed ? next(period) : period,
             ),
         );
+    // A start is entered once its field is left, or tapped again: a phone's picker leaves the focus in it.
+    const settle = (index: number) =>
+        change(index, (current) => settled(current, timezone));
     const last = periods[periods.length - 1];
     const next = last?.ends ? hourLater(last.ends, timezone) : "";
     const reasons: readonly Reason[] =
@@ -133,6 +141,8 @@ export function PlanFields({
                         step={WHOLE_HOUR}
                         {...bounds}
                         value={period.starts}
+                        onBlur={() => settle(index)}
+                        onClick={() => settle(index)}
                         onChange={(event) => {
                             const starts = event.currentTarget.value;
                             change(index, (current) =>
