@@ -1,3 +1,4 @@
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from django.utils.translation import gettext as _
@@ -5,11 +6,11 @@ from django.utils.translation import gettext as _
 from pyracast.notifications.event_messages import plant_name
 from pyracast.notifications.links import outages_url, plant_url
 from pyracast.notifications.models import NotificationDelivery
-from pyracast.notifications.reminder_slot import edition, slot_days
+from pyracast.notifications.reminder_slot import edition, later_mail_by, slot_days
 from pyracast.notifications.rendering import (
     ForecastMail,
-    no_forecast_sentence,
     no_forecast_subject,
+    not_ready_text,
     workspace_line,
 )
 from pyracast.notifications.report_data import needs_plant_id
@@ -46,7 +47,7 @@ def forecast_mail(delivery: NotificationDelivery) -> ForecastMail:
     )
 
 
-def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
+def unavailable_text(delivery: NotificationDelivery, now: datetime) -> tuple[str, str]:
     """Subject and body of the notice sent when preparation failed, composed without templates
     so that a broken template cannot suppress it; the caller holds the delivery's language."""
     region = delivery.schedule.region
@@ -65,7 +66,7 @@ def unavailable_text(delivery: NotificationDelivery) -> tuple[str, str]:
             identity.mail_plant(),
             workspace_line(identity),
             "",
-            no_forecast_sentence(tomorrow),
+            not_ready_text(later_mail_by(delivery, now), region.timezone),
             *((late,) if late else ()),
             "",
             f"{_('Open plant in Pyracast')}:",

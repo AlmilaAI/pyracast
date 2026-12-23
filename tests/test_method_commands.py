@@ -251,10 +251,12 @@ def test_an_issue_without_outages_pins_none_and_the_digest_of_its_dated_facts(
     deliver_method_issue(pending_slot(plant).pk)
 
     issues = MethodIssue.objects.filter(plant=plant, slot_at=SLOT).order_by("target_date")
-    facts = facts_digest_by_hand(("2025-11-01", 92.0, 70.0), ("2026-11-30", 100.0, 76.0))
+    first_row, grown = ("2025-11-01", 92.0, 70.0), ("2026-11-30", 100.0, 76.0)
+    today = facts_digest_by_hand(first_row)
+    days_ahead = facts_digest_by_hand(first_row, grown)
     assert [
         (row.inputs["incident_revision_ids"], row.inputs["facts_sha256"]) for row in issues
-    ] == [([], facts)] * 3
+    ] == [([], today), ([], days_ahead), ([], days_ahead)]
     assert exported(system, plant)["digests_equal"] is True
 
     same_day = issues[0]

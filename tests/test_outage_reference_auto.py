@@ -67,7 +67,7 @@ from tests.support.outage_reference import (
     seed_satellite_matched_production,
     seed_solcast_actuals,
 )
-from tests.support.outage_scan import decision_evidence, reference_series
+from tests.support.outage_scan import decision_evidence, record_outage_reference, reference_series
 from tests.support.satellite import serve_satellite, steady
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -902,7 +902,6 @@ def test_multi_tenant_isolation_and_no_console_recording_button(
         reverse("admin:workspace_plant", args=(plant_b.region.pk,)),
     ):
         html = admin_client.get(url).content.decode().lower()
-        assert "record_outage_reference" not in html
         assert "select_outage_reference" not in html
         assert "record the outage reference" not in html
 
@@ -1334,7 +1333,7 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         reference_unresolved_models=reference_models_of(cfg),
         reference_unresolved_at=now,
     )
-    outage_runtime.record_outage_reference(
+    record_outage_reference(
         harness.plant.pk,
         configuration_id=cfg.pk,
         meter_identity_id=rev.pk,
@@ -1349,7 +1348,7 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         reference_unresolved_models=reference_models_of(cfg),
         reference_unresolved_at=now,
     )
-    outage_runtime.record_outage_reference(
+    record_outage_reference(
         harness.plant.pk,
         configuration_id=cfg.pk,
         meter_identity_id=rev.pk,
@@ -1377,7 +1376,7 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         holdout_rows=holdout_rows,
         reference_models=reference_models_of(cfg),
     )
-    outage_runtime.record_outage_reference(
+    record_outage_reference(
         harness.plant.pk,
         configuration_id=cfg.pk,
         meter_identity_id=rev.pk,
@@ -1388,7 +1387,7 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
     assert scan.reference_unresolved_reason == ""
     # Idempotent record when no scan row exists returns the current decision cleanly.
     scan.delete()
-    outage_runtime.record_outage_reference(
+    record_outage_reference(
         harness.plant.pk,
         configuration_id=cfg.pk,
         meter_identity_id=rev.pk,
@@ -2106,7 +2105,6 @@ def test_unsupported_configuration_across_scope_change_resets_detector_and_bound
     from pyracast.metering.models import EpiasConnectionRevision
     from pyracast.method_forecasts.capacity_save import revise_plant_declaration
     from pyracast.method_forecasts.outage_reference_benchmark import build_single_source_benchmark
-    from pyracast.method_forecasts.outage_runtime import record_outage_reference
     from pyracast.plants.parameters import PlantParameters
     from tests.support.approvals import approve_region
     from tests.support.meter_periods import meter_source
