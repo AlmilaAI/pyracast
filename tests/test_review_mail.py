@@ -1,5 +1,7 @@
 import re
 from collections.abc import Callable, Iterator, Sequence
+from datetime import timedelta
+from itertools import pairwise
 from typing import ClassVar, cast
 
 import pytest
@@ -15,17 +17,24 @@ from django.utils.html import escape
 from psycopg import sql
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.invitations import invite_workspace_member
+from pyracast.accounts.invitations import (
+    accept_workspace_invitation,
+    invitation_digest,
+    invite_workspace_member,
+)
 from pyracast.accounts.models import (
     Membership,
     OutboundMail,
     Tenant,
     UserLanguagePreference,
     WorkspaceAdminChange,
+    WorkspaceInvitation,
     WorkspaceRole,
 )
-from pyracast.accounts.operations import reassign_workspace_admin
+from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
+from pyracast.background.retry_policy import MAIL
 from pyracast.forecasts.validation import validate_binding
+from pyracast.mail.errors import DeliveryUncertainError, NotSentError
 from pyracast.plants.approval import ReviewDecision
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.regions.models import AuditAction, AuditEvent, Region
@@ -795,3 +804,198 @@ def test_composition_refuses_a_notice_without_its_complete_authority(missing: st
     assert compose_event_mail(notice) == (
         "recipient_unavailable" if missing == "recipient_user_id" else "subject_unavailable"
     )
+
+
+ASSIGNED, RELEASED = "workspace_admin_assigned", "workspace_admin_released"
+
+
+def move_role(platform: User, tenant: Tenant, *administrators: User) -> None:
+    """Hands the role from the first person to each next one."""
+    for current, following in pairwise(administrators):
+        assert reassign_workspace_admin(
+            platform, tenant.pk, following.pk, expected_admin_id=current.pk
+        )
+
+
+def role_mails(recorder: type[Recorder]) -> list[tuple[str, str]]:
+    return [(mail.to[0], mail.extra_headers["X-Pyracast-Mail"]) for mail in recorder.sent]
+
+
+def join(tenant: Tenant, inviter: User, person: User, role: WorkspaceRole) -> None:
+    token = f"join-{person.pk}"
+    WorkspaceInvitation.objects.create(
+        tenant=tenant,
+        email=person.email,
+        role=role,
+        created_by=inviter,
+        token_hash=invitation_digest(token),
+        expires_at=timezone.now() + timedelta(days=1),
+    )
+    accept_workspace_invitation(person, token)
+
+
+def fail_sends(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def refuse(self: Recorder, messages: object) -> int:
+        raise error
+
+    monkeypatch.setattr(Recorder, "send_messages", refuse)
+
+
+def test_a_role_mail_overtaken_by_a_third_administrator_is_not_sent(
+    recorder: type[Recorder],
+) -> None:
+    tenant, platform, former, chosen = role_system()
+    third = addressed(User.objects.create_user(username="third"), "third@example.com")
+    Membership.objects.create(tenant=tenant, user=third)
+    move_role(platform, tenant, former, chosen, third)
+
+    deliver_mail()
+
+    assert sorted(role_mails(recorder)) == [(former.email, RELEASED), (third.email, ASSIGNED)]
+    assert (
+        OutboundMail.objects.filter(
+            status="skipped", last_error="subject_unavailable", recipient=chosen.email
+        ).count()
+        == 2
+    )
+
+
+def test_nobody_hears_of_a_role_change_undone_while_the_mail_server_was_down(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, platform, former, chosen = role_system()
+    now = timezone.now()
+    move_role(platform, tenant, former, chosen)
+    fail_sends(monkeypatch, NotSentError("connection refused"))
+    deliver_mail(now + timedelta(seconds=1))
+    assert set(OutboundMail.objects.values_list("status", flat=True)) == {"retry"}
+    OutboundMail.objects.update(attempts=MAIL.max_attempts - 1)
+    move_role(platform, tenant, chosen, former)
+
+    deliver_mail(now + timedelta(days=1))
+
+    assert recorder.sent == []
+    assert set(OutboundMail.objects.values_list("status", "last_error")) == {
+        ("skipped", "subject_unavailable")
+    }
+
+
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_a_role_change_undone_after_its_mail_left_is_told(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch, uncertain: bool
+) -> None:
+    tenant, platform, former, chosen = role_system()
+    move_role(platform, tenant, former, chosen)
+    with monkeypatch.context() as unanswered:
+        if uncertain:
+            fail_sends(unanswered, DeliveryUncertainError("no answer"))
+        deliver_mail()
+    recorder.sent.clear()
+    move_role(platform, tenant, chosen, former)
+
+    deliver_mail()
+
+    assert sorted(role_mails(recorder)) == [(chosen.email, RELEASED), (former.email, ASSIGNED)]
+
+
+def test_a_role_already_told_is_not_told_again_after_an_unsent_detour(
+    recorder: type[Recorder],
+) -> None:
+    tenant, platform, former, chosen = role_system()
+    move_role(platform, tenant, former, chosen)
+    deliver_mail()
+    recorder.sent.clear()
+    move_role(platform, tenant, chosen, former, chosen)
+
+    deliver_mail()
+
+    assert recorder.sent == []
+
+
+def test_a_role_changed_three_times_before_sending_is_told_once(recorder: type[Recorder]) -> None:
+    tenant, platform, former, chosen = role_system()
+    move_role(platform, tenant, former, chosen, former, chosen)
+
+    deliver_mail()
+
+    assert sorted(role_mails(recorder)) == [(chosen.email, ASSIGNED), (former.email, RELEASED)]
+
+
+def test_a_removed_member_gets_no_role_mail_even_after_coming_back(
+    recorder: type[Recorder],
+) -> None:
+    tenant, platform, former, chosen = role_system()
+    move_role(platform, tenant, former, chosen)
+    remove_workspace_member(Member(chosen), tenant.pk, former.pk)
+    join(tenant, chosen, former, WorkspaceRole.VIEWER)
+
+    deliver_mail()
+
+    assert role_mails(recorder) == [(chosen.email, ASSIGNED)]
+
+
+def test_a_member_who_came_back_and_became_administrator_is_told(
+    recorder: type[Recorder],
+) -> None:
+    tenant, platform, former, chosen = role_system()
+    move_role(platform, tenant, former, chosen)
+    remove_workspace_member(Member(chosen), tenant.pk, former.pk)
+    join(tenant, chosen, former, WorkspaceRole.VIEWER)
+    move_role(platform, tenant, chosen, former)
+
+    deliver_mail()
+
+    assert role_mails(recorder) == [(former.email, ASSIGNED)]
+
+
+def test_an_administrator_by_invitation_is_told_when_the_role_moves_on(
+    recorder: type[Recorder],
+) -> None:
+    platform = User.objects.create_user(username="platform", is_staff=True, is_superuser=True)
+    tenant = Tenant.objects.create(name="Unadministered")
+    invited = addressed(User.objects.create_user(username="invited"), "invited@example.com")
+    chosen = addressed(User.objects.create_user(username="chosen"), "chosen@example.com")
+    Membership.objects.create(tenant=tenant, user=chosen)
+    join(tenant, platform, invited, WorkspaceRole.ADMIN)
+    move_role(platform, tenant, invited, chosen)
+
+    deliver_mail()
+
+    assert sorted(role_mails(recorder)) == [(chosen.email, ASSIGNED), (invited.email, RELEASED)]
+
+
+def test_a_role_change_in_another_workspace_overtakes_no_role_mail(
+    recorder: type[Recorder],
+) -> None:
+    tenant, platform, former, chosen = role_system()
+    other = Tenant.objects.create(name="Other workspace")
+    Membership.objects.create(tenant=other, user=chosen, role=WorkspaceRole.ADMIN)
+    Membership.objects.create(tenant=other, user=former)
+    move_role(platform, tenant, former, chosen)
+    move_role(platform, other, chosen, former)
+
+    deliver_mail()
+
+    told = {
+        (mail.to[0], mail.extra_headers["X-Pyracast-Mail"], f"/w/{tenant.pk}/" in str(mail.body))
+        for mail in recorder.sent
+    }
+    assert told == {
+        (chosen.email, ASSIGNED, True),
+        (former.email, RELEASED, True),
+        (former.email, ASSIGNED, False),
+        (chosen.email, RELEASED, False),
+    }
+
+
+def test_a_role_mail_of_a_deleted_workspace_is_not_sent(recorder: type[Recorder]) -> None:
+    tenant, platform, former, chosen = role_system()
+    move_role(platform, tenant, former, chosen)
+    WorkspaceAdminChange.objects.filter(tenant=tenant).delete()
+    tenant.delete()
+
+    assert deliver_mail() == 0
+
+    assert set(OutboundMail.objects.values_list("status", "last_error")) == {
+        ("skipped", "subject_unavailable")
+    }

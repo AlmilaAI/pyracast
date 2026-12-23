@@ -19,6 +19,8 @@ How every mail leaves the system; the code is in `src/pyracast/mail` and `src/py
   recording transmission. It requires the same active administrator and verified address, a current
   decision or deletion and the same deadline. Later decisions supersede earlier ones even at the same
   instant. A rename uses the current name. Reassigning the role never forwards a notice.
+- A role mail goes out only for the person's latest role change in the workspace, and only if it tells a role
+  the last role mail did not. After a change and its reversal neither person hears of an unsent change.
 - Purge removes identifying details without reopening an uncertain send. Account erasure follows the
   original person even if another person now holds the address.
 - A database rollback leaves sender locks in place. Even an interrupted attempt to take them needs
