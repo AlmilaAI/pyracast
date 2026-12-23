@@ -457,17 +457,14 @@ def precompute_production(
 
 
 def _missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str, str]:
-    if (plant := report_plant(delivery)) is None:
-        return {}
+    plant = report_plant(delivery)
     with translation.override(delivery.language):
-        step = missing_forecast_step(plant, slot_days(delivery)[1], now)
-        if step is None:
-            return {}
-        return {
-            "text": str(step.text),
-            "link_label": str(step.link_label),
-            "link": step.link,
-        }
+        step = missing_forecast_step(plant, slot_days(delivery)[1], now) if plant else None
+        return (
+            {"text": str(step.text), "link_label": str(step.link_label), "link": step.link}
+            if step
+            else {}
+        )
 
 
 def _limited_missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str, str]:
