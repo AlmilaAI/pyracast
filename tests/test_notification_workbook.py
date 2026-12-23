@@ -263,7 +263,7 @@ def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> No
     without_outage = [sheet.cell(row, 4).value for row in (15, 16)]
     assert without_outage == [2.0, 3.0]
     assert sheet.auto_filter.ref is None
-    assert _widths(sheet) == [9, 9, 12, 12]
+    assert _widths(sheet) == [11, 11, 10, 10]
     assert sheet.row_dimensions[14].height == 70
 
 
@@ -318,7 +318,7 @@ def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> Non
     assert sheet.sheet_view.showGridLines is False
     assert sheet.sheet_view.showRowColHeaders is False
     assert sheet.sheet_view.zoomScale == 100
-    assert _widths(sheet) == [9, 9, 24]
+    assert _widths(sheet) == [11, 11, 20]
     for header in (sheet["A6"], sheet["A12"], sheet["A13"]):
         assert header.font.b
         assert header.font.color.rgb.endswith(WHITE)
@@ -378,7 +378,7 @@ def test_a_clock_change_day_shows_each_times_utc_offset_inside_the_time_cells() 
     ]
     assert sheet.row_dimensions[18].height == 40
     assert sheet.max_column == 3
-    assert _widths(sheet) == [9, 9, 24]
+    assert _widths(sheet) == [11, 11, 20]
     assert _sheet(_report()).max_column == 3
 
 
@@ -467,7 +467,7 @@ def test_a_full_body_row_ending_in_a_space_stays_one_line_high() -> None:
     from pyracast.notifications.workbook import _row
 
     sheet = cast(Worksheet, OpenpyxlWorkbook().active)
-    _row(sheet, 1, (9, 9, 24), WHITE, [("k" * 40 + " ", 3, "")])
+    _row(sheet, 1, (11, 11, 20), WHITE, [("k" * 40 + " ", 3, "")])
     assert sheet.row_dimensions[1].height == 25
 
 
@@ -477,7 +477,7 @@ def test_a_body_row_is_measured_by_the_text_written_to_its_cell() -> None:
     from pyracast.notifications.workbook import _row
 
     sheet = cast(Worksheet, OpenpyxlWorkbook().active)
-    _row(sheet, 1, (9, 9, 24), WHITE, [("k" * 40 + "\x01" * 5, 3, "")])
+    _row(sheet, 1, (11, 11, 20), WHITE, [("k" * 40 + "\x01" * 5, 3, "")])
     assert sheet["A1"].value == "k" * 40
     assert sheet.row_dimensions[1].height == 25
 

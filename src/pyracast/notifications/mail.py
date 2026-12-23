@@ -30,7 +30,7 @@ def _headers(delivery: NotificationDelivery) -> dict[str, str]:
 def build_message(delivery: NotificationDelivery) -> EmailMultiAlternatives:
     payload = cast(dict[str, str], delivery.prepared_message)
     if payload.get("format") == PreparedMessageFormat.PLAIN:
-        return build_unavailable_message(delivery)[0]
+        return _plain_message(delivery, payload)
     return _restore_message(delivery, payload)
 
 
@@ -55,33 +55,34 @@ def render_message(
         )
 
 
+def _plain_message(
+    delivery: NotificationDelivery, payload: dict[str, str]
+) -> EmailMultiAlternatives:
+    return EmailMultiAlternatives(
+        subject=payload["subject"],
+        body=payload["body"],
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        headers=_headers(delivery),
+    )
+
+
 def build_unavailable_message(
-    delivery: NotificationDelivery,
+    delivery: NotificationDelivery, now: datetime
 ) -> tuple[EmailMultiAlternatives, dict[str, str]]:
     existing = delivery.prepared_message
     if isinstance(existing, dict) and existing.get("format") == PreparedMessageFormat.PLAIN:
         payload = existing
     else:
         with translation.override(delivery.language):
-            subject, body = unavailable_text(delivery)
+            subject, body = unavailable_text(delivery, now)
         payload = {"format": PreparedMessageFormat.PLAIN, "subject": subject, "body": body}
-    return EmailMultiAlternatives(
-        subject=payload["subject"],
-        body=payload["body"],
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        headers=_headers(delivery),
-    ), payload
+    return _plain_message(delivery, payload), payload
 
 
 def _restore_message(
     delivery: NotificationDelivery, payload: dict[str, str]
 ) -> EmailMultiAlternatives:
-    message = EmailMultiAlternatives(
-        subject=payload["subject"],
-        body=payload["body"],
-        from_email=settings.DEFAULT_FROM_EMAIL,
-        headers=_headers(delivery),
-    )
+    message = _plain_message(delivery, payload)
     message.attach_alternative(payload["html"], "text/html")
     if "attachment_base64" in payload:
         message.attach(

@@ -64,6 +64,9 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
         today = body.index(today_label, tomorrow)
         assert tomorrow < today
 
+    if updates == "today-only":
+        assert not message.attachments
+        return
     sheet = attached_sheet(message)
     hourly = next(cell.row for cell in sheet["A"] if cell.value == hourly_label)
     times = [
@@ -76,6 +79,7 @@ def test_fresh_email_and_workbook_omit_forecast_data_timestamps_and_put_tomorrow
         cell.value
         for cell in sheet["A"]
         if cell.row > hourly
+        and cell.offset(column=1).value is None
         and cell.value in (datetime.combine(TODAY, time.min), datetime.combine(TOMORROW, time.min))
     ]
     assert dates == [datetime.combine(TOMORROW, time.min), datetime.combine(TODAY, time.min)]

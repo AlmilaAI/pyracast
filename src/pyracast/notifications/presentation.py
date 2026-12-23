@@ -48,6 +48,7 @@ class ReportDay:
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
     update_status: str = ""
     update_as_of: datetime | None = None
+    daylight: tuple[tuple[datetime, datetime], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,8 @@ class ForecastReport(MailIdentity):
     stale: bool
     latest_usable_production_day: date | None = None
     update_lead: str = ""
+    previous_total: float | None = None
+    later_mail_by: datetime | None = None
     open_losses: tuple[OpenLossPrompt, ...] = ()
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
     zero_price_hours: ZeroPriceHours | None = None
@@ -250,6 +253,20 @@ def _intervals(
     return tuple(rows)
 
 
+def with_every_hour(day: ReportDay, timezone: str) -> ReportDay:
+    """Lists the whole local day: zero at night, no value where the forecast is missing."""
+    known = {item.start.astimezone(UTC): item for item in day.intervals}
+    begin, day_end = local_day_bounds(day.day, timezone)
+    hours: list[ReportInterval] = []
+    while begin < day_end:
+        end = begin + timedelta(hours=1)
+        night = not _overlaps_daylight(begin, end, day.daylight)
+        energy = 0.0 if night else None
+        hours.append(known.get(begin) or ReportInterval(begin, end, energy, energy, night, night))
+        begin = end
+    return replace(day, intervals=tuple(hours))
+
+
 def _day_interval(normal: dict[str, object] | None, fallback: int) -> int:
     if normal is not None:
         raw = normal.get("resolution_minutes")
@@ -311,6 +328,7 @@ def day_from_payloads(
         outage_unknown=UNKNOWN_IMPACT_FLAG
         in cast(list[str], (outage or {}).get("quality_flags", ())),
         resolution_minutes=day_interval,
+        daylight=_daylight_windows(normal) if normal is not None else (),
     )
 
 
@@ -360,6 +378,28 @@ def open_loss_prompts(rows: Sequence[Mapping[str, Any]]) -> tuple[OpenLossPrompt
     return tuple(_open_loss_prompt(row) for row in rows)
 
 
+def _report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:
+    return tuple(
+        _day(
+            date.fromisoformat(row["date"]),
+            row["normal"],
+            row["outage"],
+            slot_at=row["slot_at"],
+            outage_status=row.get("outage_status"),
+            report_interval=context.get("resolution_minutes", DEFAULT_FORECAST_INTERVAL_MINUTES),
+            timezone=context["timezone"],
+            update_status=row.get("update_status") or "",
+            update_as_of=row.get("update_as_of"),
+        )
+        for row in context["days"]
+    )
+
+
+def tomorrow_total(context: Mapping[str, Any]) -> float | None:
+    """The total of tomorrow an email with this context showed."""
+    return figure(_report_days(context)[-1]).value
+
+
 def present_report(
     context: dict[str, object],
     *,
@@ -369,21 +409,6 @@ def present_report(
     report_interval = cast(
         int, context.get("resolution_minutes", DEFAULT_FORECAST_INTERVAL_MINUTES)
     )
-    timezone = cast(str, context["timezone"])
-    days = [
-        _day(
-            date.fromisoformat(cast(str, row["date"])),
-            cast(dict[str, object] | None, row["normal"]),
-            cast(dict[str, object] | None, row["outage"]),
-            slot_at=cast(str | None, row["slot_at"]),
-            outage_status=cast(str | None, row.get("outage_status")),
-            report_interval=report_interval,
-            timezone=timezone,
-            update_status=cast(str, row.get("update_status") or ""),
-            update_as_of=cast(str | None, row.get("update_as_of")),
-        )
-        for row in cast(list[dict[str, object]], context["days"])
-    ]
     return ForecastReport(
         tenant_id=cast(int, context["tenant_id"]),
         workspace_name=cast(str, context["workspace_name"]),
@@ -393,13 +418,17 @@ def present_report(
         ),
         plant_name=cast(str, context["plant_name"]),
         show_plant_id=cast(bool, context["show_plant_id"]),
-        timezone=timezone,
+        timezone=cast(str, context["timezone"]),
         prepared_at=prepared_at,
         latest_usable_production_day=date.fromisoformat(latest)
         if isinstance(latest := context.get("latest_usable_production_day"), str)
         else None,
         update_lead=cast(str, context.get("update_lead", "")),
-        days=tuple(days),
+        previous_total=cast(float | None, context.get("previous_total_mwh")),
+        later_mail_by=datetime.fromisoformat(later)
+        if isinstance(later := context.get("later_mail_by"), str)
+        else None,
+        days=_report_days(context),
         display_units=DisplayUnits.from_payload(
             cast(Mapping[str, Any] | None, context.get("display_units"))
         ),
