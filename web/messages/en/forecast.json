@@ -235,7 +235,7 @@
             "gaps": "{gaps, number} missing",
             "sensors": "{readings, plural, one {# sensor reading} other {# sensor readings}} saved"
         },
-        "duplicate": "This file was already uploaded on {date}. Nothing changed.",
+        "duplicate": "Every value in this file was already saved. Nothing changed.",
         "stopped": "Plant settings changed, so this upload stopped. Upload the file again.",
         "refused": "This file could not be uploaded.",
         "cancelled": "Upload cancelled.",
@@ -251,8 +251,7 @@
         "sensors": {
             "light": "Light readings were found too: {first} to {last}{percent, select, 100 {} other {, {percent}% of values present}}.",
             "panel_temperature": "Panel temperature readings were found too: {first} to {last}{percent, select, 100 {} other {, {percent}% of values present}}.",
-            "both": "Light and panel temperature readings were found too: {first} to {last}{percent, select, 100 {} other {, {percent}% of values present}}.",
-            "saved": "The production in this file is already saved and will not change."
+            "both": "Light and panel temperature readings were found too: {first} to {last}{percent, select, 100 {} other {, {percent}% of values present}}."
         },
         "edge": "What does the time in each row mark?",
         "start": "The start of the interval",
@@ -267,7 +266,6 @@
         "wrong_meter_basis": "This file is for {fileBasis}, but the plant is set to {plantBasis}.",
         "unsupported_interval": "Each row must cover 15, 30 or 60 minutes.",
         "mixed_days": "These days do not keep one interval of 15, 30 or 60 minutes: {days}. Put the whole day on one interval, such as hourly, and upload the file again.",
-        "no_sensor_readings": "The production in this file was already uploaded, and the file has no light or panel temperature readings.",
         "no_valid_rows": "No valid values could be uploaded from this file. Download the refused rows for details.",
         "counts": {
             "writable": "Values to upload",

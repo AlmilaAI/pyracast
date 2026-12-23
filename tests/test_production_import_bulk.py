@@ -1,5 +1,4 @@
 import csv
-import hashlib
 import json
 from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
@@ -9,7 +8,6 @@ from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import django
@@ -137,7 +135,7 @@ def import_history(data: bytes, name: str, size: int) -> float:
     return rss
 
 
-def test_later_files_change_only_differences_and_finished_hash_is_final(
+def test_later_files_change_only_differences(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     screen = Screen(monkeypatch)
@@ -156,8 +154,6 @@ def test_later_files_change_only_differences_and_finished_hash_is_final(
             )
         ],
     )
-    assert screen.upload(original, status=200)["duplicate_of_existing"] is True
-    assert ProductionObservation.objects.get(starts_at=hours[0], is_current=True).energy_mwh == 12
     screen.upload(history(list(zip(hours[:4], [11, 12, 13, 10], strict=True))))
     review = screen.deliver().review
     assert (review["displaced_typed"], review["displaced_imported"]) == (1, 2)
@@ -165,17 +161,6 @@ def test_later_files_change_only_differences_and_finished_hash_is_final(
     assert screen.finish().progress["written"] == 3
     assert ProductionObservation.objects.count() == 9
     assert ProductionObservation.objects.get(starts_at=hours[-1]).energy_mwh == 10
-    legacy = history([(STAMP, 14)])
-    ProductionImport.objects.create(
-        plant=screen.plant,
-        import_key=uuid4(),
-        file_sha256=hashlib.sha256(legacy).hexdigest(),
-        unit="MWh",
-        file_name="prior.csv",
-        measurement_basis="net_export",
-        imported_by=screen.system.member,
-    )
-    assert screen.upload(legacy, status=200)["duplicate_of_existing"] is True
 
 
 def test_quarters_cannot_hide_partial_manual_or_meter_hours(
@@ -363,7 +348,6 @@ def test_an_interrupted_file_can_finish_without_repeating_days(
     screen.upload(data)
     assert screen.deliver().review["unchanged"] == count
     assert screen.finish().progress["written"] == 10 - count
-    assert screen.upload(data, status=200)["duplicate_of_existing"] is True
 
 
 def test_review_cannot_authorise_a_new_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -407,17 +391,16 @@ def test_equal_energy_can_correct_a_status_without_a_status_column(
 ) -> None:
     screen = Screen(monkeypatch)
     times = [STAMP + timedelta(hours=i) for i in range(4)]
-    write(
-        screen.system,
-        screen.plant,
-        [
-            edit(t, t.hour, quality=q)
-            for t, q in zip(times, ("invalid", "outage", "curtailed", "valid"), strict=True)
-        ],
+    marked = "Start,End,MW,Status\n" + "".join(
+        f"{t.isoformat()},{(t + timedelta(hours=1)).isoformat()},{t.hour},{q}\n"
+        for t, q in zip(times, ("Invalid", "Outage", "Curtailed", "Valid"), strict=True)
     )
+    screen.upload(marked.encode())
+    screen.deliver()
+    screen.finish()
     screen.upload(history([(t, t.hour) for t in times]))
     review = screen.deliver().review
-    assert (review["unchanged"], review["displaced_typed"]) == (1, 3)
+    assert (review["unchanged"], review["displaced_imported"]) == (1, 3)
     assert screen.finish().progress["written"] == 3
     assert ProductionObservation.objects.filter(is_current=True, quality="valid").count() == 4
 
@@ -435,7 +418,7 @@ def test_multipart_bounds_and_cleans_the_saved_filename(
 
 
 @pytest.mark.parametrize("minutes", [15, 30, 60])
-def test_import_after_a_code_switch_does_not_displace_pre_meter_values(
+def test_import_after_a_code_switch_replaces_an_earlier_entry_on_top_of_it(
     monkeypatch: pytest.MonkeyPatch, minutes: int
 ) -> None:
     from tests.support.meter_periods import OTHER_CODE, Meter, attach
@@ -448,8 +431,9 @@ def test_import_after_a_code_switch_does_not_displace_pre_meter_values(
         history([(STAMP + timedelta(minutes=i), 20) for i in range(0, 120, minutes)], minutes)
     )
     review = screen.deliver().review
-    assert review["displaced_earlier_entered"] == 0
+    assert review["displaced_earlier_entered"] == 1
     assert screen.finish().progress["written"] == 120 // minutes
+    assert ProductionObservation.objects.get(code_run=0).is_current
 
 
 def test_import_review_blocks_partial_edits_over_hidden_protected_hours_and_heals_when_complete(
