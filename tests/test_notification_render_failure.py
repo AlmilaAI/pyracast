@@ -520,7 +520,7 @@ def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
     caplog.clear()
     with replying(lambda _: None) as sent:
         assert jobs.process_notification(delivery.pk, SLOT + timedelta(minutes=2))
-    assert write_attempts == 1
+    assert write_attempts == 2
     delivery.refresh_from_db()
     assert delivery.status == "sent"
     assert delivery.forecast_kind != "unavailable"

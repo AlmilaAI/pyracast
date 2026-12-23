@@ -237,12 +237,26 @@ def read_snapshot() -> Iterator[None]:
         yield
 
 
+def _limit_statements(limit: timedelta) -> None:
+    with connection.cursor() as cursor:
+        milliseconds = str(limit // timedelta(milliseconds=1))
+        cursor.execute("SELECT set_config('statement_timeout', %s, true)", [milliseconds])
+
+
 @contextmanager
 def limited_transaction(limit: timedelta) -> Iterator[None]:
     """Run the block in a transaction of its own in which no statement, its wait for a lock
     included, takes longer than `limit`."""
     with transaction.atomic(durable=True):
-        with connection.cursor() as cursor:
-            milliseconds = str(limit // timedelta(milliseconds=1))
-            cursor.execute("SELECT set_config('statement_timeout', %s, true)", [milliseconds])
+        _limit_statements(limit)
         yield
+
+
+@contextmanager
+def limited_savepoint(limit: timedelta) -> Iterator[None]:
+    """The same limit for a read inside a transaction, which goes on when the read fails. The
+    block is always rolled back: that restores the former limit, and nothing it writes stays."""
+    with transaction.atomic():
+        _limit_statements(limit)
+        yield
+        transaction.set_rollback(True)
