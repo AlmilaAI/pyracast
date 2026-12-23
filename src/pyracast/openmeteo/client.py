@@ -199,7 +199,7 @@ def open_client(
         timeout=TIMEOUT,
         follow_redirects=False,
         transport=transport,
-        headers={"User-Agent": "pyracast/1", "Accept-Encoding": "identity"},
+        headers={"Accept-Encoding": "identity"},
         event_hooks={
             "request": [lambda _: before_send()] if before_send else [],
             "response": [_detach_redirect_target],
