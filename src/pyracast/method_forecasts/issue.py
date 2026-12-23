@@ -28,9 +28,12 @@ from pyracast.plants.models import (
     PlantConfiguration,
 )
 from pyracast.shared_correction.version import (
+    NEW_BASE_VERSIONS,
     OPEN_BLEND_V5,
+    OPEN_BLEND_V5_SHARED,
     NewBaseDiagnostics,
     open_blend_v5,
+    open_blend_v5_shared,
     record_days,
 )
 from pyracast.solar import daylight_window
@@ -43,7 +46,13 @@ from .payloads import day_diagnostics, figures
 logger = logging.getLogger(__name__)
 
 
-VERSIONS = MappingProxyType({**method.VERSIONS, OPEN_BLEND_V5: open_blend_v5})
+VERSIONS = MappingProxyType(
+    {
+        **method.VERSIONS,
+        OPEN_BLEND_V5: open_blend_v5,
+        OPEN_BLEND_V5_SHARED: open_blend_v5_shared,
+    }
+)
 choose_version = method.choose_version
 HISTORY_THRESHOLDS = HistoryThresholds(
     METER_LAG_DAYS,
@@ -53,6 +62,9 @@ HISTORY_THRESHOLDS = HistoryThresholds(
     MIN_MEMBERS,
 )
 LONG_RECORD_DAYS = 180
+# Set to the usual version, new forecasts go back to it; stored ones keep their own.
+LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
+USUAL_FORECAST = "usual_forecast"
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
 # no lower bound: standstills in a short record push a sound plant to a third.
 MAX_MEAN_LEVEL = 1.05
@@ -82,12 +94,13 @@ def compute_version(
     version: str, inputs: MethodInput, prepared: Prepared
 ) -> tuple[ComputedDay, ...]:
     """`inputs` are those of `prepared`, or a part or a variant of them."""
-    if version != OPEN_BLEND_V5:
-        return checked_output(forecast(version, inputs), version, inputs.target_days).days
-    output = checked_output(
-        open_blend_v5(inputs, prepared.inverter_ac), version, inputs.target_days
-    )
-    return refused_by_level(output)
+    if version == OPEN_BLEND_V5:
+        output = open_blend_v5(inputs, prepared.inverter_ac)
+    elif version == OPEN_BLEND_V5_SHARED:
+        output = open_blend_v5_shared(inputs, prepared.inverter_ac)
+    else:
+        output = forecast(version, inputs)
+    return refused_by_level(checked_output(output, version, inputs.target_days))
 
 
 def site_cutoff(day: date, plant: PlantFacts) -> datetime:
@@ -269,13 +282,8 @@ def recorded_day_payloads(
         site.slot,
         issued_at,
         label=label,
-        inverter_ac=prepared.inverter_ac if version == OPEN_BLEND_V5 else (),
+        inverter_ac=prepared.inverter_ac if version in NEW_BASE_VERSIONS else (),
     )
-
-
-def _short_record_days(inputs: MethodInput) -> tuple[date, ...]:
-    counted = record_days(inputs)
-    return tuple(day for day in inputs.target_days if counted[day] < LONG_RECORD_DAYS)
 
 
 @dataclass(frozen=True)
@@ -287,9 +295,12 @@ class _Issuance:
     label: datetime
     origin: MethodIssueOrigin
 
+    def computed(self, version: str, days: tuple[date, ...]) -> tuple[ComputedDay, ...]:
+        return compute_version(version, _inputs_of(self.prepared.inputs, days), self.prepared)
+
     def rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         site, prepared = self.site, self.prepared
-        computed = compute_version(version, _inputs_of(prepared.inputs, days), prepared)
+        computed = self.computed(version, days)
         issued_at = max(timezone.now(), self.label)
         capacity = capacity_rows(site.capacity)
         rows = []
@@ -342,17 +353,55 @@ class _Issuance:
             origin=self.origin,
         )
 
-    def short_record_rows(self) -> list[MethodIssue]:
-        """The days that need the version for short records; none where it fails, so the usual
-        version answers for them."""
+    def _or_none[T](self, version: str, compute: Callable[[], T]) -> T | None:
+        """None where the version fails, so that another one answers."""
         try:
-            days = _short_record_days(self.prepared.inputs)
-            return self.rows(OPEN_BLEND_V5, days) if days else []
+            return compute()
         except OperationalError:
             raise
         except Exception as error:
-            self.log_failure(OPEN_BLEND_V5, error)
+            self.log_failure(version, error)
+            return None
+
+    def days_by_record(self) -> tuple[tuple[date, ...], tuple[date, ...]]:
+        """The target days with a short and with a long record; none where the count fails."""
+        inputs = self.prepared.inputs
+        counted = self._or_none(OPEN_BLEND_V5, lambda: record_days(inputs))
+        if counted is None:
+            return (), ()
+        short = tuple(day for day in inputs.target_days if counted[day] < LONG_RECORD_DAYS)
+        return short, tuple(day for day in inputs.target_days if day not in short)
+
+    def short_record_rows(self, days: tuple[date, ...]) -> list[MethodIssue]:
+        if not days:
             return []
+        return self._or_none(OPEN_BLEND_V5, lambda: self.rows(OPEN_BLEND_V5, days)) or []
+
+    def long_record_rows(self, usual: str, days: tuple[date, ...]) -> list[MethodIssue]:
+        """The days that both versions issue; the usual one answers for the others. Its figures
+        are kept beside a live forecast, for the operators alone."""
+        version = LONG_RECORD_VERSION
+        if not days or version == usual:
+            return []
+        rows = self._or_none(version, lambda: self.rows(version, days)) or []
+        rows = [row for row in rows if row.status == MethodIssueStatus.ISSUED]
+        if not rows:
+            return []
+        issued = tuple(row.target_date for row in rows)
+        beside = self._or_none(usual, lambda: self.computed(usual, issued))
+        if beside is None:
+            return rows
+        kept = []
+        for row, day in zip(rows, beside, strict=True):
+            if day.status != "issued":
+                continue
+            if self.origin == MethodIssueOrigin.LIVE:
+                row.diagnostics[USUAL_FORECAST] = {
+                    "version": usual,
+                    "power_mw": [hour.power_mw for hour in day.hours],
+                }
+            kept.append(row)
+        return kept
 
     def usual_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         try:
@@ -374,8 +423,8 @@ def compute_rows(
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
     """The version is chosen for each target day by the record behind it; an estimate of a past
-    day always takes the usual version. A database error fails every day of the call, whichever
-    version met it, so that the whole call is tried again."""
+    day with a short record takes the usual version. A database error fails every day of the
+    call, whichever version met it, so that the whole call is tried again."""
     issuance = _Issuance(
         site, configuration, prepared, elapsed, site.slot if label is None else label, origin
     )
@@ -383,7 +432,9 @@ def compute_rows(
     usual = choose_version(prepared.inputs.plant.layouts_by_date)
     target_days = prepared.inputs.target_days
     try:
-        rows = [] if past else issuance.short_record_rows()
+        short, long = issuance.days_by_record()
+        rows = [] if past else issuance.short_record_rows(short)
+        rows += issuance.long_record_rows(usual, long)
         done = {row.target_date for row in rows}
         if days := tuple(day for day in target_days if day not in done):
             rows += issuance.usual_rows(usual, days)

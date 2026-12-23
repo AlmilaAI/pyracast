@@ -18,12 +18,14 @@ per plant for today and the following two days.
   capacity dates. Moves carry the bounded start and need fresh altitude evidence; administrators can
   correct both.
 - Fewer than seven counted days add no requests, write refusals at window end and keep catch-ups.
-  Reads show a refusal's counts only when it matches current configuration, capacity and facts.
-- `src/pyracast/method_forecasts/issue.py` picks the version of each target day by its counted days:
-  [`open-blend-v5`](../FORECAST_METHOD.md#short-records) for a short record, else `open-blend-v4`, also
-  where `open-blend-v5` fails and for past-day estimates. A level above the declared power is stored as
-  `facts_incomplete`. One customer-visible and one shadow row per plant, slot and day
-  (`methodissue_slot_day_uniq`).
+  Reads show a refusal's counts only when it matches current records.
+- `src/pyracast/method_forecasts/issue.py` picks the version of each target day
+  [by its counted days](../FORECAST_METHOD.md#by-the-record): `open-blend-v5` for a short record,
+  `open-blend-v5-shared` for a long one, `open-blend-v4` where either fails (`method_version_failed`) and for
+  past days on a short record. A short record's level above the declared power is stored as
+  `facts_incomplete`. One customer-visible and one shadow row per plant, slot and day.
+- A live long-record issue keeps the `open-blend-v4` figures in its diagnostics, for operators, and the
+  hourly errors of both over the last 21 metered days (`src/pyracast/method_forecasts/version_comparison.py`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight).
@@ -55,9 +57,8 @@ per plant for today and the following two days.
   weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
   and outage revisions known at cutoff.
   Claims and outage/capacity writers share `lock_incident_plant`.
-- The dispatcher rotates through marked plants in bounded pages, newest calls first, and resumes only
-  against unchanged evidence. The mark survives interruptions and suspension; the last verified page
-  clears it. Approval, configuration activation and restoration wake existing history. See
+- The dispatcher rotates through marked plants in bounded pages, newest calls first. The mark survives
+  interruptions; the last verified page clears it. See
   `src/pyracast/method_forecasts/forecast_update_reconcile.py`.
 - Replay assesses each call over its own evidence window outside write locks, computes days issued at
   different checks apart, and checks target, eligibility and withdrawals before writing. A moved target

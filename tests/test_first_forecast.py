@@ -49,7 +49,7 @@ from tests.support.notifications import LOCAL_MAIL, member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-SHORT, USUAL = "open-blend-v5", "open-blend-v4"
+SHORT, LONG, USUAL = "open-blend-v5", "open-blend-v5-shared", "open-blend-v4"
 SEND = datetime(2026, 12, 10, 6, 30, tzinfo=UTC)
 type Site = tuple[User, User, Plant]
 type Seed = Callable[..., Site]
@@ -133,17 +133,18 @@ def test_each_day_takes_the_version_of_its_own_record(
 
     assert _outcomes(plant) == [
         (TODAY, SHORT, "issued", 179),
-        (TOMORROW, USUAL, "issued", None),
-        (AFTER, USUAL, "issued", None),
+        (TOMORROW, LONG, "issued", 180),
+        (AFTER, LONG, "issued", 180),
     ]
     for row in _issued(plant):
         assert row.payloads is not None
         assert {payload["model_version"] for payload in row.payloads.values()} == {row.version}
 
 
-def test_a_long_record_is_stored_as_the_usual_version_alone_would(
+def test_one_constant_gives_long_records_back_to_the_usual_version_alone(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(issue, "LONG_RECORD_VERSION", USUAL)
     _, _, plant = seeded(181)
     run_morning_schedule(plant, monkeypatch)
     compared = (
@@ -231,7 +232,7 @@ def test_a_database_error_is_tried_again_and_not_answered_by_the_usual_version(
     assert {(row.version, row.status) for row in _issued(plant)} == {(SHORT, "issued")}
 
 
-@pytest.mark.parametrize("broken", [SHORT, USUAL])
+@pytest.mark.parametrize("broken", [SHORT, LONG, USUAL])
 def test_a_database_error_in_one_version_tries_the_whole_call_again(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch, broken: str
 ) -> None:
@@ -241,7 +242,7 @@ def test_a_database_error_in_one_version_tries_the_whole_call_again(
         issue, "record_days", lambda inputs: {day: days.get(day, 180) for day in inputs.target_days}
     )
     with monkeypatch.context() as fault:
-        name = "open_blend_v5" if broken == SHORT else "forecast"
+        name = {SHORT: "open_blend_v5", LONG: "open_blend_v5_shared", USUAL: "forecast"}[broken]
         fault.setattr(issue, name, _failing(OperationalError("gone")))
         job = _run_once(plant, monkeypatch)
     assert job.status == SlotStatus.RETRY
@@ -250,9 +251,9 @@ def test_a_database_error_in_one_version_tries_the_whole_call_again(
     run_morning_schedule(plant, monkeypatch)
 
     assert [(row.target_date, row.version, row.status) for row in _issued(plant)] == [
-        (TODAY, USUAL, "issued"),
+        (TODAY, LONG, "issued"),
         (TOMORROW, SHORT, "issued"),
-        (AFTER, USUAL, "issued"),
+        (AFTER, LONG, "issued"),
     ]
 
 

@@ -26,6 +26,8 @@ from .repaired_base import BaseDay
 
 OPEN_BLEND_V5 = "open-blend-v5"
 OPEN_BLEND_V5_SHARED = "open-blend-v5-shared"
+# These lower the cap in a recorded partial outage; the others take the method input alone.
+NEW_BASE_VERSIONS = frozenset({OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED})
 LONG_RECORD = "long"
 _RECENT_MISS_DAYS = 14
 _MOST_METER_SHARE = 1.05

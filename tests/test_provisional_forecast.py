@@ -342,6 +342,38 @@ def test_a_late_outage_tells_the_new_base_the_inverter_ac_in_service(
     assert today in {entry.starts_at for entry in told[0]}
 
 
+def test_a_late_outage_keeps_a_day_of_the_shared_correction_on_it_after_the_way_back(
+    mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant, state = mixed_call
+    shared = "open-blend-v5-shared"
+    rewrite(plant.issue_on(FIRST), version=shared, diagnostics={"method": {"record_days": 400}})
+    assert issue_module.LONG_RECORD_VERSION == VERSION
+    told: list[Sequence[InverterAcInService]] = []
+    method = short_record_method([], 400)
+
+    def corrected(inputs: MethodInput, inverter_ac: Sequence[InverterAcInService]) -> MethodOutput:
+        told.append(inverter_ac)
+        if len(told) == 1:
+            raise ArithmeticError("no figures")
+        return replace(method(inputs, inverter_ac), version=shared)
+
+    monkeypatch.setattr(issue_module, "open_blend_v5_shared", corrected)
+
+    deliver_forecast_update(state, bypass_admission=True)
+    assert not MethodIssueVersion.objects.filter(plant=plant.plant).exists()
+
+    ForecastUpdateState.objects.filter(pk=state).update(available_at=LIVE_SLOT)
+    deliver_forecast_update(state, bypass_admission=True)
+
+    today, _ = local_day_bounds(LIVE_SLOT.date(), plant.system.region.timezone)
+    assert today in {entry.starts_at for entry in told[-1]}
+    for day, version in ((FIRST, shared), (SECOND, VERSION)):
+        revision = MethodIssueVersion.objects.get(issue=plant.issue_on(day))
+        assert {item["model_version"] for item in revision.payloads.values()} == {version}
+    assert _mark(_forecast(plant, FIRST)) is None
+
+
 def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:

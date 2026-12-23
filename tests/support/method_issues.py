@@ -244,12 +244,13 @@ def _sample_day(
 
 
 def accept_any_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Lets a plant with few or no readings be computed, by the version for long records."""
+    """Lets a plant with few or no readings be computed, by the usual version."""
     from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
 
     monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
     monkeypatch.setattr(issue, "record_days", lambda inputs: dict.fromkeys(inputs.target_days, 365))
+    monkeypatch.setattr(issue, "LONG_RECORD_VERSION", VERSION)
 
 
 def fake_version(
