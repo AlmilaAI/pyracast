@@ -2013,6 +2013,11 @@ def advance_outage_reference(
             )
         except OpenMeteoError as error:
             now = timezone.now()
+            backoff_at, inc = _quiet_backoff_for_code(error.code, now)
+            if inc:
+                log_failure(
+                    logger, "outage_reference_satellite_unavailable", error, **error.log_fields
+                )
             if error.code in SATELLITE_ACCESS_BLOCKER_CODES:
                 _finish_refused(
                     claim,
@@ -2021,14 +2026,6 @@ def advance_outage_reference(
                     now,
                 )
                 return
-            backoff_at, inc = _quiet_backoff_for_code(error.code, now)
-            if inc:
-                log_failure(
-                    logger,
-                    "outage_reference_satellite_unavailable",
-                    error,
-                    code=error.code,
-                )
             _finish_unverified(
                 claim,
                 next_scan_at=backoff_at,

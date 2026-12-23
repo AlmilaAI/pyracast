@@ -205,7 +205,7 @@ def satellite_day(
     series: SatelliteSeries = fetch_satellite(
         request,
         access_for("fake-paid-key", production=True),
-        now=lambda: NOW,
+        now=lambda: max(NOW, request.end),
         transport=satellite_provider(answer, requests),
     )
     return comparable_day(

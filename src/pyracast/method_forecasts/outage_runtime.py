@@ -607,7 +607,7 @@ def _satellite(claim: ScanClaim, start: datetime, end: datetime) -> SatelliteSer
                 logger,
                 "outage_satellite_source_unavailable",
                 error,
-                code=error.code,
+                **error.log_fields,
             )
         if error.retryable:
             raise

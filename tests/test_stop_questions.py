@@ -1,11 +1,13 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from datetime import date, datetime
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 from django.contrib.auth.models import User
 from django.db import transaction
@@ -44,6 +46,7 @@ from pyracast.method_forecasts.stop_judgement_runtime import (
     deliver_stop_judgement,
     dispatch_stop_judgements,
 )
+from pyracast.method_forecasts.weather_requests import fetch_outage_light
 from pyracast.notifications.presentation import open_loss_prompts
 from pyracast.notifications.rendering import ForecastMail, format_open_loss_prompt
 from pyracast.notifications.report_data import serialize_open_loss_prompt
@@ -60,7 +63,7 @@ from pyracast.plants.models import Plant
 from pyracast.retention import RETENTION
 from tests.support.domain import make_system
 from tests.support.method_issues import enrol_capacity
-from tests.support.stop_questions import DAY, HOUR, ISTANBUL, LIT, StandingPlant
+from tests.support.stop_questions import ANATOLIA, DAY, HOUR, ISTANBUL, LIT, StandingPlant
 from tests.support.workspace_screens import client_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -582,6 +585,50 @@ def test_late_light_is_asked_for_again_for_three_days(site: StandingPlant) -> No
     assert site.marks() == (None, None)
 
 
+@pytest.mark.parametrize(
+    ("zone", "place", "judged_at", "last_label"),
+    [
+        (ISTANBUL, ANATOLIA, (2, 0), "2026-11-02T23:00"),
+        (ISTANBUL, ANATOLIA, (3, 30), "2026-11-03T00:00"),
+        ("Atlantic/Canary", (28.3, -16.5), (2, 0), "2026-11-03T00:00"),
+    ],
+    ids=["23:00 UTC", "00:30 UTC", "west of Greenwich"],
+)
+def test_the_night_after_a_stop_asks_for_no_hour_that_has_not_passed(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: Any,
+    zone: str,
+    place: tuple[float, float],
+    judged_at: tuple[int, int],
+    last_label: str,
+) -> None:
+    site = StandingPlant(monkeypatch, settings, zone, place)
+    site.clock(site.at(TUESDAY, *judged_at))
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert site.verdicts() == ["asked"]
+    assert site.requests[-1].url.params["end_hour"] == last_label
+    asked = len(site.requests)
+
+    # Nothing but night is missing from the day, so it is not asked for again.
+    site.clock(site.at(TUESDAY, 12))
+    site.measure(MONDAY, range(10, 14))
+    site.judge()
+    assert len(site.requests) == asked
+
+
+def test_hours_that_every_satellite_still_owes_are_asked_for_again(site: StandingPlant) -> None:
+    site.sky(lambda model, at: None if at >= site.at(MONDAY, 10) else site.clear_sky(model, at))
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert site.verdicts() == ["light_missing"]
+
+    site.sky(site.clear_sky)
+    site.clock(timezone.now() + 6 * HOUR)
+    site.judge()
+    assert site.verdicts() == ["asked"]
+
+
 def test_light_that_never_comes_ends_the_wait(site: StandingPlant) -> None:
     site.sky(lambda _model, _at: None)
     site.measure(MONDAY, range(10, 13))
@@ -679,6 +726,23 @@ def test_a_refused_weather_request_is_repeated_later(
     site.judge()
     assert site.verdicts() == []
     assert site.marks() == (site.at(MONDAY, 0), timezone.now() + HOUR)
+
+
+def test_the_log_says_why_the_light_was_refused(
+    site: StandingPlant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    refusal = httpx.Response(400, json={"error": True, "reason": "Parameter 'models' is unknown"})
+    monkeypatch.setattr(
+        stop_light,
+        "fetch_light",
+        partial(fetch_outage_light, transport=httpx.MockTransport(lambda _: refusal)),
+    )
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert (
+        f"stop_light_unavailable plant_id={site.plant.pk} code=provider_refused status=400 "
+        "reason=Parameter 'models' is unknown"
+    ) in caplog.text
 
 
 def test_a_job_out_of_time_leaves_the_light_to_the_next_one(
