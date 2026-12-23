@@ -18,7 +18,7 @@ from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.plants.outage_signals import (
     SEED_DAYS,
     DetectionHour,
-    advance_derating,
+    advance_reference,
     comparable_hour,
     daily_comparison,
     initial_checkpoint,
@@ -31,7 +31,6 @@ SINGLE_SOURCE_POLICY = "single_source_holdout_v1"
 SINGLE_SOURCE_MAX_WAPE = 0.15
 SINGLE_SOURCE_MIN_MEDIAN_DAILY_RATIO = 0.85
 SINGLE_SOURCE_MAX_MEDIAN_DAILY_RATIO = 1.15
-HORIZONTAL_QUARTER_GAP = 2
 _DAY = timedelta(days=1)
 
 
@@ -326,73 +325,6 @@ class SingleSourceWeeklyErrors:
             )
 
 
-@dataclass(frozen=True, slots=True)
-class QuarterlyScore:
-    year: int
-    quarter: int
-    hours: int
-    weeks: int
-    actual_mwh: float
-    expected_mwh: float
-    absolute_error_mwh: float
-    wape: float | None
-    median_daily_ratio: float
-    passed: bool
-
-    def __post_init__(self) -> None:
-        if (
-            type(self.year) is not int
-            or type(self.quarter) is not int
-            or not 1 <= self.quarter <= 4
-            or type(self.hours) is not int
-            or self.hours <= 0
-            or type(self.weeks) is not int
-            or self.weeks <= 0
-            or not all(
-                _valid_float(value)
-                for value in (
-                    self.actual_mwh,
-                    self.expected_mwh,
-                    self.absolute_error_mwh,
-                    self.median_daily_ratio,
-                )
-            )
-            or self.actual_mwh < 0
-            or self.expected_mwh <= 0
-            or self.absolute_error_mwh < 0
-            or self.median_daily_ratio < 0
-            or (self.wape is not None and (not _valid_float(self.wape) or self.wape < 0))
-        ):
-            raise ValidationError("Each quarterly score needs valid coverage and accuracy totals.")
-
-
-def _passing_quarter_pair(
-    quarters: Sequence[QuarterlyScore],
-) -> tuple[tuple[int, int], tuple[int, int]] | None:
-    passing = sorted((q.year, q.quarter) for q in quarters if q.passed)
-    for index, first in enumerate(passing):
-        first_ord = first[0] * 4 + first[1] - 1
-        for second in passing[index + 1 :]:
-            second_ord = second[0] * 4 + second[1] - 1
-            if second_ord - first_ord == HORIZONTAL_QUARTER_GAP:
-                return first, second
-    return None
-
-
-def _quarter_dict(score: QuarterlyScore) -> dict[str, object]:
-    return {
-        "quarter": f"{score.year}-Q{score.quarter}",
-        "hours": score.hours,
-        "weeks": score.weeks,
-        "actual_mwh": score.actual_mwh,
-        "expected_mwh": score.expected_mwh,
-        "absolute_error_mwh": score.absolute_error_mwh,
-        "wape": score.wape,
-        "median_daily_ratio": score.median_daily_ratio,
-        "passed": score.passed,
-    }
-
-
 def _single_source_week_dict(week: SingleSourceWeeklyErrors) -> dict[str, object]:
     return {
         "starts_on": week.starts_on.isoformat(),
@@ -414,10 +346,8 @@ class SingleSourceBenchmark:
     holdout_end: datetime
     fit_freeze_day: date
     frozen_factor: float
-    requires_opposite_quarters: bool
     median_daily_ratio: float
     weeks: tuple[SingleSourceWeeklyErrors, ...]
-    quarters: tuple[QuarterlyScore, ...]
     reference_models: Mapping[str, str]
 
     def refusal_reason(self) -> OutageReferenceUnresolvedReason | None:
@@ -429,8 +359,6 @@ class SingleSourceBenchmark:
             <= SINGLE_SOURCE_MAX_MEDIAN_DAILY_RATIO
         ):
             return OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED
-        if self.requires_opposite_quarters and _passing_quarter_pair(self.quarters) is None:
-            return OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED
         return None
 
     def selection(self, now: datetime) -> tuple[OutageReferenceSource, dict[str, object]]:
@@ -481,13 +409,6 @@ class SingleSourceBenchmark:
                 "The single-source holdout error or bias exceeded the acceptance threshold.",
                 code=OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED,
             )
-        quarters = sorted(self.quarters, key=lambda item: (item.year, item.quarter))
-        pair = _passing_quarter_pair(quarters)
-        if self.requires_opposite_quarters and pair is None:
-            raise ValidationError(
-                "Horizontal irradiance requires two passing calendar quarters two apart.",
-                code=OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED,
-            )
         return OutageReferenceSource.SATELLITE, {
             "origin": SINGLE_SOURCE_POLICY,
             "benchmark_id": self.identifier,
@@ -503,7 +424,6 @@ class SingleSourceBenchmark:
             "reference_models": dict(self.reference_models),
             "frozen_factor": self.frozen_factor,
             "fit_freeze_day": self.fit_freeze_day.isoformat(),
-            "requires_opposite_quarters": self.requires_opposite_quarters,
             "sources": {
                 OutageReferenceSource.SATELLITE: {
                     "mae_mwh": absolute / hours,
@@ -513,12 +433,6 @@ class SingleSourceBenchmark:
                 },
             },
             "weekly": [_single_source_week_dict(week) for week in weeks],
-            "quarters": [_quarter_dict(item) for item in quarters],
-            "passing_quarter_pair": (
-                [f"{pair[0][0]}-Q{pair[0][1]}", f"{pair[1][0]}-Q{pair[1][1]}"]
-                if pair is not None
-                else None
-            ),
         }
 
 
@@ -531,10 +445,8 @@ def single_source_evidence_digest(
     holdout_end: datetime,
     fit_freeze_day: date,
     frozen_factor: float,
-    requires_opposite_quarters: bool,
     median_daily_ratio: float,
     weeks: Sequence[SingleSourceWeeklyErrors],
-    quarters: Sequence[QuarterlyScore],
     reference_models: Mapping[str, str],
 ) -> str:
     payload: dict[str, object] = {
@@ -546,10 +458,8 @@ def single_source_evidence_digest(
         "holdout_end": holdout_end.astimezone(UTC).isoformat(),
         "fit_freeze_day": fit_freeze_day.isoformat(),
         "frozen_factor": frozen_factor,
-        "requires_opposite_quarters": requires_opposite_quarters,
         "median_daily_ratio": median_daily_ratio,
         "weekly": [_single_source_week_dict(week) for week in weeks],
-        "quarters": [_quarter_dict(item) for item in quarters],
         "reference_models": dict(reference_models),
     }
     return sha256(canonical_json(payload).encode("utf-8")).hexdigest()
@@ -564,7 +474,6 @@ def build_single_source_benchmark(
     holdout_end: datetime,
     fit_freeze_day: date,
     frozen_factor: float,
-    requires_opposite_quarters: bool,
     holdout_rows: Sequence[tuple[date, datetime, float, float]],
     reference_models: Mapping[str, str],
 ) -> SingleSourceBenchmark:
@@ -573,14 +482,9 @@ def build_single_source_benchmark(
     last = holdout_end.astimezone(UTC)
     by_week: defaultdict[date, list[tuple[float, float]]] = defaultdict(list)
     by_day: defaultdict[date, list[tuple[float, float]]] = defaultdict(list)
-    by_quarter: defaultdict[tuple[int, int], list[tuple[date, datetime, float, float]]] = (
-        defaultdict(list)
-    )
     for day, hour_start, actual, expected in sorted(holdout_rows, key=lambda row: row[1]):
         by_week[iso_week_start(hour_start)].append((actual, expected))
         by_day[day].append((actual, expected))
-        quarter_key = (day.year, (day.month - 1) // 3 + 1)
-        by_quarter[quarter_key].append((day, hour_start, actual, expected))
     weeks = tuple(
         SingleSourceWeeklyErrors(
             monday,
@@ -592,45 +496,12 @@ def build_single_source_benchmark(
         )
         for monday, entries in sorted(by_week.items())
     )
-    day_ratios = {
-        day: fsum(actual for actual, _ in entries) / fsum(expected for _, expected in entries)
-        for day, entries in by_day.items()
-    }
-    overall_median = median(day_ratios.values()) if day_ratios else 0.0
-    quarters: list[QuarterlyScore] = []
-    for (year, quarter), entries in sorted(by_quarter.items()):
-        q_hours = len(entries)
-        q_weeks = len({iso_week_start(hour_start) for _, hour_start, _, _ in entries})
-        q_actual = fsum(actual for _, _, actual, _ in entries)
-        q_expected = fsum(expected for _, _, _, expected in entries)
-        q_abs = fsum(abs(expected - actual) for _, _, actual, expected in entries)
-        q_wape = q_abs / q_actual if q_actual > 0 else None
-        q_days = sorted({day for day, _, _, _ in entries})
-        q_median = median(day_ratios[day] for day in q_days)
-        q_passed = (
-            coverage_suffices(q_hours, q_weeks, q_actual)
-            and q_wape is not None
-            and q_wape <= SINGLE_SOURCE_MAX_WAPE
-            and SINGLE_SOURCE_MIN_MEDIAN_DAILY_RATIO
-            <= q_median
-            <= SINGLE_SOURCE_MAX_MEDIAN_DAILY_RATIO
-        )
-        quarters.append(
-            QuarterlyScore(
-                year=year,
-                quarter=quarter,
-                hours=q_hours,
-                weeks=q_weeks,
-                actual_mwh=q_actual,
-                expected_mwh=q_expected,
-                absolute_error_mwh=q_abs,
-                wape=q_wape,
-                median_daily_ratio=q_median,
-                passed=q_passed,
-            )
-        )
+    day_ratios = [
+        fsum(actual for actual, _ in entries) / fsum(expected for _, expected in entries)
+        for entries in by_day.values()
+    ]
+    overall_median = median(day_ratios) if day_ratios else 0.0
     models = dict(reference_models)
-    quarter_tuple = tuple(quarters)
     digest = single_source_evidence_digest(
         benchmark_id=benchmark_id,
         scope_sha256=scope_sha256,
@@ -639,10 +510,8 @@ def build_single_source_benchmark(
         holdout_end=last,
         fit_freeze_day=fit_freeze_day,
         frozen_factor=frozen_factor,
-        requires_opposite_quarters=requires_opposite_quarters,
         median_daily_ratio=overall_median,
         weeks=weeks,
-        quarters=quarter_tuple,
         reference_models=models,
     )
     return SingleSourceBenchmark(
@@ -654,10 +523,8 @@ def build_single_source_benchmark(
         holdout_end=last,
         fit_freeze_day=fit_freeze_day,
         frozen_factor=frozen_factor,
-        requires_opposite_quarters=requires_opposite_quarters,
         median_daily_ratio=overall_median,
         weeks=weeks,
-        quarters=quarter_tuple,
         reference_models=models,
     )
 
@@ -750,7 +617,7 @@ def fit_source_history(days: Sequence[HistoryDay]) -> FitResult:
         )
         if daily is not None:
             compared += 1
-            state, _ = advance_derating(state, entry.day, daily)
+            state = advance_reference(state, entry.day, daily)
             baseline = state["baseline"]
             if baseline is not None:
                 return FitResult(compared, entry.day, baseline["factor"])
@@ -874,7 +741,6 @@ def evaluate_single_source_history(
     zone: str,
     scope_sha256: str,
     reference_models: Mapping[str, str],
-    requires_opposite_quarters: bool,
     input_fingerprint: str,
     now: datetime,
     benchmark_id: str | None = None,
@@ -924,7 +790,6 @@ def evaluate_single_source_history(
         holdout_end=holdout_end,
         fit_freeze_day=fit.freeze_day,
         frozen_factor=fit.factor,
-        requires_opposite_quarters=requires_opposite_quarters,
         holdout_rows=holdout_rows,
         reference_models=reference_models,
     )

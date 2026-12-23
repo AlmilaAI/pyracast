@@ -5,26 +5,18 @@ from math import isfinite
 from statistics import median
 from typing import Literal, TypedDict, cast
 
-SignalKind = Literal["short_stop", "persistent_derating"]
 SignalStatus = Literal["ongoing", "recovered", "stale"]
 STOP_ALGORITHM = "strong-sun-stop-v1"
-DERATING_ALGORITHM = "frozen-reference-derating-v1"
 SEED_DAYS = 14
 SEED_SPAN = timedelta(days=45)
 REANCHOR_SPAN = timedelta(days=21)
 REANCHOR_GAIN = 1.15
-DEFICIT_RATIO = 0.85
-HEALTHY_RATIO = 0.93
-ONSET_DAYS = 7
-ONSET_SPAN = timedelta(days=14)
-RECOVERY_DAYS = 3
-RECOVERY_SPAN = timedelta(days=7)
 FRESHNESS_LIMIT = timedelta(days=8)
 
 
 @dataclass(frozen=True, slots=True)
 class OutageSignal:
-    kind: SignalKind
+    kind: Literal["short_stop"]
     starts_at: datetime
     ends_at: datetime | None
     observed_through: datetime
@@ -74,7 +66,6 @@ class ObservationWindow(TypedDict):
     expected_mwh: float
     compared_hours: int
     comparison_intervals: list[list[str]]
-    deficit_intervals: list[list[str]]
     satellite_ghi: list[list[str | float]]
     reference_snapshot_ids: list[int]
     meter_sources: list[str]
@@ -87,20 +78,11 @@ class FrozenReference(TypedDict):
     windows: list[ObservationWindow]
 
 
-class OpenDerating(TypedDict):
-    start: str
-    windows: list[ObservationWindow]
-
-
 class DetectionCheckpoint(TypedDict):
     reference_source: str | None
     reference_model: str | None
     seed: list[ObservationWindow]
     baseline: FrozenReference | None
-    onset: list[ObservationWindow]
-    active: OpenDerating | None
-    recovery: list[ObservationWindow]
-    healthy_through: str | None
 
 
 def initial_checkpoint() -> DetectionCheckpoint:
@@ -109,25 +91,7 @@ def initial_checkpoint() -> DetectionCheckpoint:
         reference_model=None,
         seed=[],
         baseline=None,
-        onset=[],
-        active=None,
-        recovery=[],
-        healthy_through=None,
     )
-
-
-def _is_deficit(actual: float, expected: float) -> bool:
-    return actual < DEFICIT_RATIO * expected
-
-
-def _is_low_window(window: ObservationWindow) -> bool:
-    return bool(window["deficit_intervals"]) and _is_deficit(
-        window["actual_mwh"], window["expected_mwh"]
-    )
-
-
-def _low_windows(windows: Iterable[ObservationWindow]) -> list[ObservationWindow]:
-    return [row for row in windows if _is_low_window(row)]
 
 
 def _window(day: date, hours: Iterable[tuple[DetectionHour, float, float]]) -> ObservationWindow:
@@ -141,11 +105,6 @@ def _window(day: date, hours: Iterable[tuple[DetectionHour, float, float]]) -> O
         compared_hours=len(rows),
         comparison_intervals=_compress(
             (row.starts_at.isoformat(), row.ends_at.isoformat()) for row, _, _ in rows
-        ),
-        deficit_intervals=_compress(
-            (row.starts_at.isoformat(), row.ends_at.isoformat())
-            for row, actual, expected in rows
-            if _is_deficit(actual, expected)
         ),
         satellite_ghi=[
             [row.starts_at.isoformat(), row.satellite_ghi_wm2]
@@ -204,28 +163,17 @@ def _summarize(windows: list[ObservationWindow]) -> dict[str, object]:
     }
 
 
-def _signal(
-    kind: SignalKind,
+def _stop_signal(
     start: datetime,
     end: datetime | None,
     status: SignalStatus,
-    windows: list[ObservationWindow],
+    window: ObservationWindow,
     baseline: FrozenReference | None,
     *,
     details: dict[str, object],
 ) -> OutageSignal:
-    evidence = _summarize(windows)
-    actual = sum(window["actual_mwh"] for window in windows)
-    expected = sum(window["expected_mwh"] for window in windows)
-    evidence.update(details)
-    observed_through = windows[-1]["ends"]
-    if kind == "persistent_derating":
-        deficits = _compress(
-            (begin, end) for window in windows for begin, end in window["deficit_intervals"]
-        )
-        evidence["comparison_intervals"] = deficits
-        observed_through = deficits[-1][1]
-        evidence["last_deficit_through"] = observed_through
+    evidence = {**_summarize([window]), **details}
+    actual, expected = window["actual_mwh"], window["expected_mwh"]
     if baseline is not None:
         reference = _summarize(baseline["windows"])
         evidence.update(
@@ -235,16 +183,16 @@ def _signal(
             baseline=reference,
         )
     return OutageSignal(
-        kind,
+        "short_stop",
         start,
         end,
-        datetime.fromisoformat(observed_through),
+        datetime.fromisoformat(window["ends"]),
         max(0.0, 1 - actual / expected),
         actual,
         expected,
         status,
         evidence,
-        STOP_ALGORITHM if kind == "short_stop" else DERATING_ALGORITHM,
+        STOP_ALGORITHM,
     )
 
 
@@ -291,12 +239,11 @@ def short_stops(
         status: SignalStatus = "recovered" if recovery is not None else "stale"
         if recovery is None and as_of <= last + FRESHNESS_LIMIT:
             status = "ongoing"
-        signal = _signal(
-            "short_stop",
+        signal = _stop_signal(
             start,
             recovery,
             status,
-            [_window(day, run)],
+            _window(day, run),
             baseline,
             details={
                 "reference_source": reference_source,
@@ -446,96 +393,19 @@ def _establish_reference(
         if ratios[-3] - ratios[2] <= 0.16 * factor:
             updated["baseline"] = FrozenReference(factor=factor * prior_factor, windows=seed)
             updated["seed"] = []
-            updated["healthy_through"] = window["ends"]
     return updated
 
 
-def _persistent_signal(
-    active: OpenDerating,
-    baseline: FrozenReference,
-    *,
-    status: SignalStatus,
-    healthy_through: str | None,
-    recovery: list[ObservationWindow],
-    reference_source: str | None,
-) -> OutageSignal:
-    return _signal(
-        "persistent_derating",
-        datetime.fromisoformat(active["start"]),
-        datetime.fromisoformat(recovery[0]["begins"]) if recovery else None,
-        status,
-        active["windows"],
-        baseline,
-        details={
-            "reference_source": reference_source,
-            "snow_condition": "unknown",
-            "recovery": _summarize(recovery) if recovery else None,
-            "prior_healthy_through": healthy_through,
-        },
-    )
-
-
-def advance_derating(
-    state: DetectionCheckpoint,
-    day: date,
-    window: ObservationWindow | None,
-) -> tuple[DetectionCheckpoint, OutageSignal | None]:
-    if window is None:
-        return state, None
+def advance_reference(
+    state: DetectionCheckpoint, day: date, window: ObservationWindow
+) -> DetectionCheckpoint:
+    """Freeze the plant's level against its reference, and raise it when output stays above it."""
     baseline = state["baseline"]
     if baseline is None:
-        return _establish_reference(state, day, window), None
+        return _establish_reference(state, day, window)
     ratio = _ratio(window)
-    low = _is_low_window(window)
-    healthy = ratio >= HEALTHY_RATIO
-    active = state["active"]
-    if active is None:
-        onset = [] if healthy else _low_windows(_within(state["onset"], day, ONSET_SPAN))
-        if low:
-            onset.append(window)
-        if len(onset) == ONSET_DAYS:
-            active = OpenDerating(start=onset[0]["deficit_intervals"][0][0], windows=onset)
-            return {**state, "seed": [], "onset": [], "active": active}, None
-        updated: DetectionCheckpoint = {
-            **state,
-            "onset": onset,
-            "healthy_through": window["ends"] if healthy else state["healthy_through"],
-        }
-        if ratio >= REANCHOR_GAIN and ratio * baseline["factor"] <= 1.45:
-            return _establish_reference(
-                updated, day, window, prior_factor=baseline["factor"], span=REANCHOR_SPAN
-            ), None
-        return {**updated, "seed": []}, None
-    if low and active["windows"][-1]["day"] < window["day"]:
-        active = {**active, "windows": [*_low_windows(active["windows"]), window][-ONSET_DAYS:]}
-    recovery = [*_within(state["recovery"], day, RECOVERY_SPAN), window] if healthy else []
-    if len(recovery) == RECOVERY_DAYS:
-        signal = _persistent_signal(
-            active,
-            baseline,
-            status="recovered",
-            healthy_through=state["healthy_through"],
-            recovery=recovery,
-            reference_source=state["reference_source"],
+    if ratio >= REANCHOR_GAIN and ratio * baseline["factor"] <= 1.45:
+        return _establish_reference(
+            state, day, window, prior_factor=baseline["factor"], span=REANCHOR_SPAN
         )
-        return {**state, "active": None, "recovery": [], "healthy_through": window["ends"]}, signal
-    return {**state, "active": active, "recovery": recovery}, None
-
-
-def open_derating(state: DetectionCheckpoint, as_of: datetime) -> OutageSignal | None:
-    active, baseline = state["active"], state["baseline"]
-    if active is None or baseline is None:
-        return None
-    signal = _persistent_signal(
-        active,
-        baseline,
-        status="ongoing",
-        healthy_through=state["healthy_through"],
-        recovery=[],
-        reference_source=state["reference_source"],
-    )
-    return (
-        replace(signal, status="stale")
-        if as_of > signal.observed_through + FRESHNESS_LIMIT
-        else signal
-    )
+    return {**state, "seed": []}

@@ -2860,13 +2860,6 @@ msgstr "Çalışma alanı yöneticisi gerekiyor"
 msgid "Needs attention"
 msgstr "İşlem gerekiyor"
 
-msgid ""
-"Needs passing holdout coverage from two calendar quarters two apart. Re-"
-"checked automatically as seasons accumulate."
-msgstr ""
-"İki çeyrek aralıklı iki takvim çeyreğinde geçerli doğrulama verisi "
-"gerekiyor. Mevsimler tamamlandıkça otomatik yeniden kontrol edilir."
-
 msgid "Needs validation"
 msgstr "Doğrulama gerekiyor"
 

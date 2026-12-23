@@ -38,6 +38,7 @@ export function DailyComparison({
     scope,
     data,
     markProvisional,
+    markCalculatedAfterwards,
     caption,
     selectedDay,
     onChooseDay,
@@ -46,6 +47,7 @@ export function DailyComparison({
     scope: PlantScope;
     data: Performance;
     markProvisional: boolean;
+    markCalculatedAfterwards: boolean;
     caption: string;
     selectedDay?: string;
     onChooseDay: (day: string) => void;
@@ -267,6 +269,10 @@ export function DailyComparison({
                                         date={day.date}
                                         includeYear={includeYear}
                                         provisional={provisional}
+                                        calculatedAfterwards={
+                                            markCalculatedAfterwards &&
+                                            day.forecast_calculated_afterwards
+                                        }
                                         provisionalForecast={
                                             day.provisional_record_days != null
                                         }

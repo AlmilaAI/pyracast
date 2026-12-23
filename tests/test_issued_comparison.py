@@ -140,6 +140,12 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
     assert live["reason"] is None
     assert datetime.fromisoformat(estimated["forecast_slot_at"]) == present.slot_at
     assert datetime.fromisoformat(live["forecast_slot_at"]) == published.slot_at
+    assert [day["forecast_calculated_afterwards"] for day in automatic["days"]] == [
+        True,
+        False,
+        False,
+        False,
+    ]
     assert sum(hour["forecast_energy_mwh"] for hour in live["hours"]) == pytest.approx(30, abs=0.05)
     assert [hour["forecast_energy_mwh"] for hour in estimated["hours"]] == pytest.approx(
         [3] * len(estimated["hours"])

@@ -1,6 +1,13 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { Fragment, useEffect, useRef, useState, type Ref } from "react";
+import {
+    Fragment,
+    useEffect,
+    useImperativeHandle,
+    useRef,
+    useState,
+    type Ref,
+} from "react";
 import { displayMessage } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
 import { contactEmail } from "@/lib/public-metadata";
@@ -116,6 +123,11 @@ function InlineNumberEditor({
                         onChange={(event) =>
                             onChange(event.currentTarget.value)
                         }
+                        onKeyDown={(event) => {
+                            if (event.key !== "Enter") return;
+                            event.preventDefault();
+                            onSave();
+                        }}
                     />
                     <span className="input-unit" aria-hidden="true">
                         {unit}
@@ -151,13 +163,71 @@ function InlineNumberEditor({
     );
 }
 
-type InlineEditor =
-    | { kind: "none" }
-    | { kind: "tilt"; position: number; text: string; error?: string }
+type OpenEditor = (
+    | { kind: "tilt"; position: number; text: string }
     | { kind: "direction"; position: number; word: CompassWord }
-    | { kind: "share"; firstPercent: string; error?: string };
+    | { kind: "share"; firstPercent: string }
+) & { edited?: true; error?: string; refusals?: number };
+
+type InlineEditor = { kind: "none" } | OpenEditor;
+
+function editorRow(editor: OpenEditor): string {
+    return editor.kind === "share"
+        ? "share"
+        : `${editor.kind}:${editor.position}`;
+}
+
+function withOverride(
+    overrides: readonly DraftOverride[],
+    position: number,
+    change: Omit<DraftOverride, "position">,
+): DraftOverride[] {
+    return [
+        ...overrides.filter((item) => item.position !== position),
+        {
+            ...overrides.find((item) => item.position === position),
+            position,
+            ...change,
+        },
+    ];
+}
+
+function editedOverrides(
+    editor: OpenEditor,
+    overrides: readonly DraftOverride[],
+): DraftOverride[] | "invalidTilt" | "invalidShare" {
+    switch (editor.kind) {
+        case "tilt": {
+            const tilt = decimalValue(editor.text);
+            return tilt !== undefined && tilt >= 0 && tilt <= 90
+                ? withOverride(overrides, editor.position, { tilt })
+                : "invalidTilt";
+        }
+        case "direction":
+            return withOverride(overrides, editor.position, {
+                azimuth: COMPASS_AZIMUTH[editor.word],
+            });
+        case "share": {
+            const percent = decimalValue(editor.firstPercent);
+            if (percent === undefined || !(percent > 0 && percent < 100))
+                return "invalidShare";
+            const first = (percent / 100).toFixed(6);
+            return withOverride(
+                withOverride(overrides, 1, { dc_share: first }),
+                2,
+                { dc_share: (1 - Number(first)).toFixed(6) },
+            );
+        }
+    }
+}
+
+export type ReviewHandle = {
+    /** The overrides with the open editor's value, or null while that value is invalid. */
+    saveOpenEditor: () => DraftOverride[] | null;
+};
 
 export function ReviewSummary({
+    ref,
     preview,
     answers,
     overrides,
@@ -166,19 +236,18 @@ export function ReviewSummary({
     powerUnit,
     onRetryPreview,
     onEditStep,
-    onApplyOverride,
+    onChangeOverrides,
 }: {
+    ref: Ref<ReviewHandle>;
     preview: PreviewState;
     answers: DraftAnswers;
-    overrides: readonly DraftOverride[];
+    overrides: DraftOverride[];
     existing: boolean;
     locationDisplay: { latitude: string; longitude: string };
     powerUnit: PowerUnit;
     onRetryPreview: () => void;
     onEditStep: (step: OnboardingStep, field?: string) => void;
-    onApplyOverride: (
-        updater: (current: DraftOverride[]) => DraftOverride[],
-    ) => void;
+    onChangeOverrides: (overrides: DraftOverride[]) => void;
 }) {
     const t = useTranslations("PlantOnboarding");
     const config = useTranslations("PlantConfiguration");
@@ -208,6 +277,7 @@ export function ReviewSummary({
         editor.kind === "tilt" || editor.kind === "direction"
             ? editor.position
             : null;
+    const refusals = editor.kind === "none" ? undefined : editor.refusals;
     useEffect(() => {
         if (editor.kind === "tilt") tiltInputRef.current?.focus();
         else if (editor.kind === "direction")
@@ -216,7 +286,7 @@ export function ReviewSummary({
         else if (focusRow) {
             changeButtonRefs.current.get(focusRow.key)?.focus();
         }
-    }, [editor.kind, editorPosition, focusRow]);
+    }, [editor.kind, editorPosition, refusals, focusRow]);
 
     const mountTitle = (card: DraftAnswers["mount_card"]): string =>
         card ? t(`mountCard.${card}`) : "";
@@ -246,106 +316,46 @@ export function ReviewSummary({
             : `${text}\u00a0${unit}`;
     };
 
-    function saveTilt(position: number, text: string) {
-        const parsed = decimalValue(text);
-        if (
-            parsed === undefined ||
-            Number.isNaN(parsed) ||
-            parsed < 0 ||
-            parsed > 90
-        ) {
+    function closeEditor(rowKey: string) {
+        setFocusRow((prev) => ({ key: rowKey, seq: (prev?.seq ?? 0) + 1 }));
+        setEditor({ kind: "none" });
+    }
+
+    function saveOpenEditor(): DraftOverride[] | null {
+        if (editor.kind === "none") return overrides;
+        const edited = editedOverrides(editor, overrides);
+        if (typeof edited === "string") {
             setEditor({
-                kind: "tilt",
-                position,
-                text,
-                error: t("invalidTilt"),
+                ...editor,
+                error: t(edited),
+                refusals: (editor.refusals ?? 0) + 1,
             });
-            return;
+            return null;
         }
-        onApplyOverride((current) => {
-            const existingEntry = current.find(
-                (item) => item.position === position,
-            );
-            const updated: DraftOverride = existingEntry
-                ? { ...existingEntry, tilt: parsed }
-                : { position, tilt: parsed };
-            return [
-                ...current.filter((item) => item.position !== position),
-                updated,
-            ];
-        });
-        const rowKey = `tilt:${position}`;
+        const rowKey = editorRow(editor);
+        onChangeOverrides(edited);
         setLastEditedRow(rowKey);
-        setFocusRow((prev) => ({ key: rowKey, seq: (prev?.seq ?? 0) + 1 }));
-        setEditor({ kind: "none" });
+        closeEditor(rowKey);
+        return edited;
     }
 
-    function saveDirection(position: number, word: CompassWord) {
-        const azimuth = COMPASS_AZIMUTH[word];
-        onApplyOverride((current) => {
-            const existingEntry = current.find(
-                (item) => item.position === position,
-            );
-            const updated: DraftOverride = existingEntry
-                ? { ...existingEntry, azimuth }
-                : { position, azimuth };
-            return [
-                ...current.filter((item) => item.position !== position),
-                updated,
-            ];
-        });
-        const rowKey = `direction:${position}`;
-        setLastEditedRow(rowKey);
-        setFocusRow((prev) => ({ key: rowKey, seq: (prev?.seq ?? 0) + 1 }));
-        setEditor({ kind: "none" });
-    }
+    useImperativeHandle(ref, () => ({ saveOpenEditor }));
 
-    function saveShare(firstPercentText: string) {
-        const parsed = decimalValue(firstPercentText);
-        if (
-            parsed === undefined ||
-            Number.isNaN(parsed) ||
-            parsed <= 0 ||
-            parsed >= 100
-        ) {
-            setEditor({
-                kind: "share",
-                firstPercent: firstPercentText,
-                error: t("invalidShare"),
-            });
-            return;
-        }
-        const first = Number((parsed / 100).toFixed(6));
-        const second = Number((1 - first).toFixed(6));
-        onApplyOverride((current) => {
-            const byPos = new Map(current.map((item) => [item.position, item]));
-            const firstEntry: DraftOverride = {
-                ...(byPos.get(1) ?? { position: 1 }),
-                dc_share: first.toFixed(6),
-            };
-            const secondEntry: DraftOverride = {
-                ...(byPos.get(2) ?? { position: 2 }),
-                dc_share: second.toFixed(6),
-            };
-            return [firstEntry, secondEntry];
-        });
-        setLastEditedRow("share");
-        setFocusRow((prev) => ({ key: "share", seq: (prev?.seq ?? 0) + 1 }));
-        setEditor({ kind: "none" });
-    }
-
-    function cancelEditor(rowKey: string) {
-        setFocusRow((prev) => ({ key: rowKey, seq: (prev?.seq ?? 0) + 1 }));
-        setEditor({ kind: "none" });
+    function openEditor(next: OpenEditor): boolean {
+        const edited = editor.kind !== "none" && editor.edited;
+        if (edited && !saveOpenEditor()) return false;
+        setEditor(next);
+        return true;
     }
 
     const openDirectionFromNotice = (array: PreviewArray) => {
         const pendingAz = pendingOverrideFor(array.position)?.azimuth;
-        setEditor({
+        const opened = openEditor({
             kind: "direction",
             position: array.position,
             word: azimuthToCompassWord(pendingAz ?? array.azimuth),
         });
+        if (!opened) return;
         directionRowRef.current?.scrollIntoView({
             behavior: "smooth",
             block: "center",
@@ -451,6 +461,7 @@ export function ReviewSummary({
                             kind: "direction",
                             position,
                             word: event.currentTarget.value as CompassWord,
+                            edited: true,
                         })
                     }
                 >
@@ -465,7 +476,7 @@ export function ReviewSummary({
                 <button
                     type="button"
                     className="button secondary"
-                    onClick={() => saveDirection(position, word)}
+                    onClick={saveOpenEditor}
                 >
                     {t("save")}
                 </button>
@@ -476,7 +487,7 @@ export function ReviewSummary({
                         action: t("cancel"),
                         subject,
                     })}
-                    onClick={() => cancelEditor(`direction:${position}`)}
+                    onClick={() => closeEditor(`direction:${position}`)}
                 >
                     {t("cancel")}
                 </button>
@@ -733,17 +744,13 @@ export function ReviewSummary({
                                                     setEditor({
                                                         ...editor,
                                                         text,
+                                                        edited: true,
                                                         error: undefined,
                                                     })
                                                 }
-                                                onSave={() =>
-                                                    saveTilt(
-                                                        array.position,
-                                                        editor.text,
-                                                    )
-                                                }
+                                                onSave={saveOpenEditor}
                                                 onCancel={() =>
-                                                    cancelEditor(
+                                                    closeEditor(
                                                         `tilt:${array.position}`,
                                                     )
                                                 }
@@ -773,7 +780,7 @@ export function ReviewSummary({
                                                 {renderChangeButton(
                                                     tiltSubject,
                                                     () =>
-                                                        setEditor({
+                                                        openEditor({
                                                             kind: "tilt",
                                                             position:
                                                                 array.position,
@@ -823,7 +830,7 @@ export function ReviewSummary({
                                                 {renderChangeButton(
                                                     dirSubject,
                                                     () =>
-                                                        setEditor({
+                                                        openEditor({
                                                             kind: "direction",
                                                             position:
                                                                 array.position,
@@ -887,14 +894,13 @@ export function ReviewSummary({
                                                 setEditor({
                                                     ...editor,
                                                     firstPercent,
+                                                    edited: true,
                                                     error: undefined,
                                                 })
                                             }
-                                            onSave={() =>
-                                                saveShare(editor.firstPercent)
-                                            }
+                                            onSave={saveOpenEditor}
                                             onCancel={() =>
-                                                cancelEditor("share")
+                                                closeEditor("share")
                                             }
                                         />
                                     ) : (
@@ -921,7 +927,7 @@ export function ReviewSummary({
                                             {renderChangeButton(
                                                 rowLabels.east_west_share,
                                                 () =>
-                                                    setEditor({
+                                                    openEditor({
                                                         kind: "share",
                                                         firstPercent: String(
                                                             Math.round(
@@ -1007,7 +1013,7 @@ export function ReviewSummary({
                                     {renderChangeButton(
                                         dirSubject,
                                         () =>
-                                            setEditor({
+                                            openEditor({
                                                 kind: "direction",
                                                 position: undeclared.position,
                                                 word: azimuthToCompassWord(

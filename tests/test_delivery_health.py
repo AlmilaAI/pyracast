@@ -705,7 +705,7 @@ def test_outage_reference_unresolved_keeps_internal_workspaces_separate_and_advi
         configuration=configuration,
         next_scan_at=NOW,
         data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
-        reference_unresolved_reason=OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED,
+        reference_unresolved_reason=OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED,
         reference_unresolved_configuration=configuration,
         reference_unresolved_models=reference_models_of(configuration),
         reference_unresolved_at=NOW,

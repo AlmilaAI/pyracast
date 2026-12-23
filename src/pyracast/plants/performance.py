@@ -64,6 +64,7 @@ from pyracast.plants.plan_comparison import (
     lower_error_hour,
     lower_error_summary,
     match_plan_to_forecast,
+    shown_difference,
 )
 from pyracast.plants.plan_source import (
     PLAN_GATE_DEADLINE,
@@ -105,6 +106,7 @@ class ComparedDay:
     date: date
     reason: DayReason | None
     forecast_slot_at: datetime | None
+    forecast_calculated_afterwards: bool
     provisional_production: ProvisionalProduction
     provisional_record_days: int | None
     plan_state: PlanComparisonState
@@ -189,6 +191,7 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                 "date": day.date,
                 "reason": day.reason,
                 "forecast_slot_at": day.forecast_slot_at,
+                "forecast_calculated_afterwards": day.forecast_calculated_afterwards,
                 "provisional_production": day.provisional_production,
                 "provisional_record_days": day.provisional_record_days,
                 "plan_state": day.plan_state,
@@ -865,25 +868,21 @@ def _build_compared_day(
         for k in daylight_keys
     )
     hours: list[ComparedInterval] = []
+    forecast_misses: list[Decimal] = []
+    plan_misses: list[Decimal] = []
     if has_any_value:
         for key in daylight_keys:
             actual, provisional, is_outage = actual_map[key]
             forecast_val = forecast_map.get(key)
             planned_val = plan_map.get(key) if plan_state in {"paired", "missing"} else None
             scored = (key in scored_keys) and (forecast_val is not None)
-            fc_err = (
-                (forecast_val - actual)
-                if scored and actual is not None and forecast_val is not None
-                else None
-            )
-            pl_err = (
-                (planned_val - actual)
-                if scored
-                and plan_state == "paired"
-                and actual is not None
-                and planned_val is not None
-                else None
-            )
+            fc_err = pl_err = None
+            if scored and actual is not None and forecast_val is not None:
+                forecast_misses.append(abs(forecast_val - actual))
+                fc_err = shown_difference(forecast_val, actual, quantum=hourly_quantum)
+                if plan_state == "paired" and planned_val is not None:
+                    plan_misses.append(abs(planned_val - actual))
+                    pl_err = shown_difference(planned_val, actual, quantum=hourly_quantum)
             hours.append(
                 ComparedInterval(
                     start=key[0],
@@ -894,7 +893,7 @@ def _build_compared_day(
                     forecast_error_mwh=fc_err,
                     plan_error_mwh=pl_err,
                     lower_error=(
-                        lower_error_hour(fc_err, pl_err, quantum=hourly_quantum)
+                        lower_error_hour(fc_err, pl_err)
                         if plan_state == "paired" and not same_as_compared
                         else None
                     ),
@@ -907,10 +906,7 @@ def _build_compared_day(
     scored_hours = [h for h in hours if h.scored]
     compared_intervals = len(scored_hours)
     if compared_intervals > 0:
-        day_fc_total = sum(
-            (abs(h.forecast_error_mwh) for h in scored_hours if h.forecast_error_mwh is not None),
-            Decimal(0),
-        )
+        day_fc_total = sum(forecast_misses, Decimal(0))
         fc_total: Decimal | None = day_fc_total
         fc_avg: Decimal | None = day_fc_total / Decimal(compared_intervals)
         if plan_state == "none":
@@ -922,10 +918,7 @@ def _build_compared_day(
         else:
             fc_share = None
         if plan_state == "paired":
-            day_pl_total = sum(
-                (abs(h.plan_error_mwh) for h in scored_hours if h.plan_error_mwh is not None),
-                Decimal(0),
-            )
+            day_pl_total = sum(plan_misses, Decimal(0))
             pl_total: Decimal | None = day_pl_total
             pl_avg: Decimal | None = day_pl_total / Decimal(compared_intervals)
             day_lower = (
@@ -974,6 +967,7 @@ def _build_compared_day(
         date=production.date,
         reason=reason,
         forecast_slot_at=figure.forecast_slot_at if figure is not None else None,
+        forecast_calculated_afterwards=figure is not None and figure.calculated_afterwards,
         provisional_production=production.provisional_production,
         provisional_record_days=figure.provisional_record_days if figure is not None else None,
         plan_state=plan_state,

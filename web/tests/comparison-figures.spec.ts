@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
+    calculatedAfterwardsRange,
     comparedQuarterHours,
     provisionalRange,
     type ComparisonDayData,
@@ -66,6 +67,47 @@ test("provisional production in the middle, on every day or nowhere names no fir
     ).toEqual({ kind: "all" });
     expect(
         provisionalRange([produced(first, "none"), waiting(second)]),
+    ).toEqual({ kind: "none" });
+});
+
+test("days calculated afterwards are said once up to the last of them", () => {
+    const forecast = (
+        date: string,
+        calculatedAfterwards: boolean,
+    ): ComparisonDayData => ({
+        ...base,
+        date,
+        forecast_slot_at: `${date}T05:40:00Z`,
+        forecast_calculated_afterwards: calculatedAfterwards,
+    });
+    const [first, second, third] = ["2026-11-08", "2026-11-09", "2026-11-10"];
+    const withoutForecast = missingPerformanceDay(
+        "2026-11-11",
+        "forecast_not_available",
+    );
+    expect(
+        calculatedAfterwardsRange([
+            forecast(first, true),
+            forecast(second, true),
+            forecast(third, false),
+        ]),
+    ).toEqual({ kind: "until", date: second });
+    expect(
+        calculatedAfterwardsRange([
+            forecast(first, true),
+            forecast(second, true),
+            withoutForecast,
+        ]),
+    ).toEqual({ kind: "all" });
+    expect(
+        calculatedAfterwardsRange([
+            forecast(first, true),
+            forecast(second, false),
+            forecast(third, true),
+        ]),
+    ).toEqual({ kind: "scattered" });
+    expect(
+        calculatedAfterwardsRange([forecast(first, false), withoutForecast]),
     ).toEqual({ kind: "none" });
 });
 
