@@ -25,8 +25,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - An email proven unsent is tried again, at most ten minutes apart, until its window closes, also when
   the sender account is refused or our own data is unreadable. A refused message or eight workers in a row
   that die on it end it. An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
-- If outages cannot be read by 09:45, the stored forecast leaves as issued and says since when they
-  are unchecked.
+- If outages cannot be read by 09:45, tomorrow's forecast leaves as issued, without today, saying
+  since when they are unchecked.
 - A late email says when it was due. Slots from before a database restore
   ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.
 

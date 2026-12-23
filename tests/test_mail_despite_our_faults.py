@@ -25,11 +25,11 @@ from pyracast.plants.method_outlook import overlay_method_figure
 from pyracast.plants.models import MethodIssue, Plant
 from tests.support.deferrals import reset_deferrals
 from tests.support.invariants import stored_again
-from tests.support.method_email import TODAY, TOMORROW
+from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, attached_sheet
-from tests.support.updated_forecast_mail import MINUTE, Morning
+from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version
 from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -54,13 +54,17 @@ def at(clock: str) -> datetime:
     return datetime(TODAY.year, TODAY.month, TODAY.day, hour, minute, tzinfo=ISTANBUL)
 
 
+REFUSED = "SELECT 1 / 0"
+TOO_SLOW = "SET LOCAL statement_timeout = '50ms'; SELECT pg_sleep(5)"
+
+
 @contextmanager
-def _refused(tables: str) -> Iterator[None]:
-    """PostgreSQL itself refuses every statement that reads the tables."""
+def _refused(tables: str, answer: str = REFUSED) -> Iterator[None]:
+    """PostgreSQL itself fails every statement that reads the tables."""
 
     def run(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
         if tables in sql:
-            return execute("SELECT 1 / 0", None, many, context)
+            return execute(answer, None, many, context)
         return execute(sql, params, many, context)
 
     with connection.execute_wrapper(run):
@@ -159,6 +163,73 @@ def test_a_stop_the_forecast_was_issued_with_stays_in_the_figure(morning: Mornin
     assert "Includes the recorded full outage. Without it: 100.00 MWh." in body
     row = Delivery.objects.get()
     assert row.tomorrow_overlay_revision_ids == [IncidentRevision.objects.get(incident=stop).pk]
+
+
+def test_the_unchecked_email_leaves_out_today_and_dates_its_line_by_tomorrows_forecast(
+    morning: Morning,
+) -> None:
+    m = morning
+    issue(m.facts, TODAY, ISSUED - timedelta(days=1), 30)
+    lowered_version(_publish(m), at("09:00"))
+    compose = preparation.compose
+    composed: list[datetime] = []
+
+    def recorded(delivery: Delivery, now: datetime, **options: Any) -> Any:
+        prepared = compose(delivery, now, **options)
+        composed.append(now)
+        return prepared
+
+    m.patch.setattr(preparation, "compose", recorded)
+    with _refused(OUTAGES):
+        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:45"]
+    assert composed == [at("09:45")]
+    assert _dispatch(m, at("10:01"), at("12:30"), 5 * MINUTE) == []
+
+    (message,) = mail.outbox
+    body = str(message.body)
+    assert UNCHECKED["en"] in body
+    assert "90.00 MWh" in body
+    assert "Today" not in body
+    assert "60.00" not in body
+    assert not any("60.00" in str(cell.value) for cell in attached_sheet(message)["A"])
+    assert Delivery.objects.get().today_issue_id is None
+
+
+def test_outages_that_are_read_too_slowly_do_not_hold_the_email(morning: Morning) -> None:
+    m = morning
+    _publish(m)
+    with _refused(OUTAGES, TOO_SLOW):
+        assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == ["09:45"]
+    assert UNCHECKED["en"] in str(mail.outbox[0].body)
+
+
+def test_one_failed_read_alone_never_sends_the_unchecked_email(morning: Morning) -> None:
+    m = morning
+    _publish(m)
+    with _refused(OUTAGES):
+        assert _dispatch(m, at("09:45"), at("09:45")) == []
+    assert len(_dispatch(m, at("09:46"), at("09:50"))) == 1
+    assert UNCHECKED["en"] not in str(mail.outbox[0].body)
+
+
+def test_the_alarm_for_a_failed_preparation_stands_while_it_is_tried_again(
+    morning: Morning,
+) -> None:
+    m = morning
+    _publish(m)
+    counted: list[int] = []
+
+    def fails(_: Delivery, now: datetime, *__: object) -> None:
+        counted.append(_failed_mails(now))
+        raise DatabaseError
+
+    with m.patch.context() as fault:
+        fault.setattr(jobs, "precompute_production", fails)
+        assert _dispatch(m, SLOT, at("09:40")) == []
+    assert len(counted) > 2
+    assert counted == [0, *[1] * (len(counted) - 1)]
+    assert len(_dispatch(m, at("09:41"), at("10:00"))) == 1
+    assert _failed_mails(at("10:00")) == 0
 
 
 def test_a_damaged_outage_record_does_not_hide_the_stored_forecast(morning: Morning) -> None:

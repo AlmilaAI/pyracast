@@ -2,7 +2,7 @@ import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, cast
 
 from django.db import DatabaseError, close_old_connections
@@ -309,7 +309,7 @@ def delivery_matches_live(
     if plant is None:
         return delivery.method_issue_id is None and delivery.today_issue_id is None
     today, tomorrow = slot_days(delivery)
-    days = published_days(delivery, plant.pk, now)
+    days = _mailed_days(published_days(delivery, plant.pk, now), today, outages_read=outages_read)
     update_statuses = safe_forecast_update_statuses(delivery, plant, days, now)
     tomorrow_sel = days.get(tomorrow)
     today_sel = days.get(today)
@@ -418,6 +418,14 @@ class ProductionDays:
 NOTHING_READ = ProductionDays({})
 
 
+def _mailed_days(
+    days: Mapping[date, Chosen], today: date, *, outages_read: bool
+) -> Mapping[date, Chosen]:
+    """A forecast is issued without the stops of its day that were already over, so today's
+    figure is wrong while the outages cannot be read."""
+    return days if outages_read else {day: days[day] for day in days if day != today}
+
+
 def _outages_read(production: ProductionDays | None) -> bool:
     return production is None or production.outages_read
 
@@ -518,7 +526,8 @@ def compose(
     plant = plant if plant is not None else report_plant(delivery)
     requested = plant_forecast_interval(plant, resolution_minutes)
     page_days = days_on_page(delivery, plant.pk, now) if plant is not None else {}
-    days = without_provisional(page_days)
+    settled_days = without_provisional(page_days)
+    days = _mailed_days(settled_days, today, outages_read=outages_read)
     update_statuses = safe_forecast_update_statuses(delivery, plant, days, now)
     selection = days.get(tomorrow)
     issue = selection.issue if selection is not None else None
@@ -535,9 +544,8 @@ def compose(
         update_statuses=update_statuses,
         outages_read=outages_read,
     )
-    issued_with = [day.issue.reference_at for day in days.values() if day.issue]
-    if not outages_read and issued_with:
-        context[OUTAGES_UNCHECKED_SINCE] = min(issued_with).isoformat()
+    if issue and not outages_read:
+        context[OUTAGES_UNCHECKED_SINCE] = issue.reference_at.isoformat()
     latest_day = _latest_production_day(issue, issue_version, production) if issue else None
     record = production.record if production else delivery_record(delivery, now)
     if production:
@@ -546,7 +554,7 @@ def compose(
         state = limited_assumed_state(issue, issue_version) if issue else None
     if record.source is not RecordSource.UPLOAD and latest_day:
         context["latest_usable_production_day"] = latest_day
-    if today in page_days and today not in days:
+    if today in page_days and today not in settled_days:
         context["today_provisional"] = True
     if record.old_day:
         context["old_production_day"] = record.old_day.isoformat()

@@ -76,8 +76,10 @@ class ForecastReport(MailIdentity):
 
     @property
     def mailed_days(self) -> tuple[ReportDay, ...]:
-        """An email carries no provisional forecast, and must not say that today has none."""
-        return self.days[1:] if self.today_provisional else self.days
+        """An email carries no provisional forecast and no today with unchecked outages, and must
+        not say that today has none."""
+        left_out = self.today_provisional or self.outages_unchecked_since is not None
+        return self.days[1:] if left_out else self.days
 
     @property
     def unit(self) -> str:
