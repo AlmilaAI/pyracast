@@ -12,7 +12,12 @@ from pyracast.incidents.operations import finish_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue_basis
 from pyracast.method_forecasts.production_record import old_production_day
-from pyracast.plants.models import Plant, ProductionObservation
+from pyracast.plants.models import (
+    MeasurementBasis,
+    Plant,
+    PlantConfiguration,
+    ProductionObservation,
+)
 from tests.support.domain import NOW
 from tests.support.forecast_replay import HOUR
 from tests.support.method_email import TODAY, TOMORROW
@@ -113,6 +118,17 @@ def test_a_plant_with_an_automatic_meter_is_never_asked(morning: Morning) -> Non
     assert old_production_day(_plant(morning), SLOT) is None
     connection.reconnect_required = False
     connection.save()
+    assert old_production_day(_plant(morning), SLOT) == TODAY - 30 * DAY
+
+
+def test_a_market_connection_does_not_count_for_production_measured_at_the_inverters(
+    morning: Morning,
+) -> None:
+    PlantConfiguration.objects.filter(plant_id=morning.facts.plant_id).update(
+        measurement_basis=MeasurementBasis.AC_GENERATION
+    )
+    _upload(morning, TODAY - 30 * DAY)
+    provider(morning.system, _plant(morning))
     assert old_production_day(_plant(morning), SLOT) == TODAY - 30 * DAY
 
 
