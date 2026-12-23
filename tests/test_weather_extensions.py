@@ -2058,12 +2058,17 @@ def _stop_extensions(weather: WeatherScenario) -> None:
 def test_earlier_histories_that_stopped_together_start_again_a_minute_apart(
     weather: WeatherScenario,
 ) -> None:
+    feeds = []
     for n in range(3):
         plant = weather.plant(f"Plant {n}", latitude=37 + n)
-        _ready(plant)
+        feeds.append(_ready(plant))
         _facts(weather, plant)
     _verified(weather)
     weather.reconcile()
+    weather.answer = lambda _: httpx.Response(503)
+    for feed in feeds:
+        weather.slice(feed.pk)
+    assert WeatherPointSpend.objects.filter(extension_failures=1).count() == 3
     _stop_extensions(weather)
     weather.clock.advance(60 * SECOND)
     elsewhere = weather.plant("Elsewhere", latitude=36.5, approved=False)

@@ -98,7 +98,8 @@ def test_ten_points_that_stopped_together_start_again_a_minute_apart(
 def test_an_answer_without_data_ends_the_trial_of_a_stopped_point(
     weather: WeatherScenario,
 ) -> None:
-    load = weather_feed(_plant_missing_one_run(weather), "stopped", failures=6)
+    keys = {WeatherKey(Model.ICON_GLOBAL, midnight(JUNE + n * DAY)) for n in range(21)}
+    load = weather_feed(missing_keys(weather, keys), "stopped", failures=6)
     weather.answer = missing_weather
     weather.clock.advance(4 * HOUR)
     weather.reconcile()
@@ -106,7 +107,7 @@ def test_an_answer_without_data_ends_the_trial_of_a_stopped_point(
         weather.deliver(message.args[0])
     assert weather.requests
     load.refresh_from_db()
-    assert (load.status, load.failures) == ("active", 0)
+    assert (load.status, load.failures, load.entry_complete_at) == ("active", 0, None)
     assert not attention_points(weather.clock.now, "weather_history_stopped").exists()
 
 
