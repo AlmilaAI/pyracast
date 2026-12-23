@@ -4,7 +4,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
 from django.db import DatabaseError, transaction
-from django.db.models import F, Q
+from django.db.models import BooleanField, ExpressionWrapper, F, Q
 from psycopg.errors import DeadlockDetected, LockNotAvailable
 
 from pyracast.accounts.models import Tenant
@@ -12,10 +12,10 @@ from pyracast.background.failures import Deferrals, isolate
 from pyracast.background.retry_policy import FORECAST_MAIL
 from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE, GateWindow, MarketGate, gate_window
-from pyracast.regions.models import Region, approved_at_current_revision
+from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 from . import update_assessment
-from .delivery_ends import MAY_HAVE_ARRIVED, holds_gate, latest_update
+from .delivery_ends import MAY_HAVE_ARRIVED, holds_gate, latest_update, outages_unchecked
 from .models import (
     NotificationDelivery as Delivery,
 )
@@ -26,6 +26,7 @@ from .models import (
     ReminderSchedule,
 )
 from .operations import recipient_limit
+from .preparation import settle_unchecked_outages
 from .send_window import RECHECK, delivery_closed, last_safe_dispatch_at
 from .update_assessment import (
     Assessment,
@@ -222,7 +223,8 @@ def enqueue_updates(
         Q(cutoff_at__lt=now)
         | (~Q(schedule__region__timezone=MARKET_ZONE.key) & Q(target_date__lte=day))
     )
-    query = expired
+    unchecked = active_region("schedule__region__") & outages_unchecked(now)
+    query = expired | unchecked
     if candidates and active_windows:
         query |= (
             approved_at_current_revision("schedule__region__")
@@ -241,9 +243,11 @@ def enqueue_updates(
         )
     rows = list(
         Delivery.objects.filter(query)
+        .annotate(unchecked=ExpressionWrapper(unchecked, output_field=BooleanField()))
         .select_related("schedule__region")
         .only(
             "pk",
+            "method_issue_id",
             "gate",
             "status",
             "cutoff_at",
@@ -257,13 +261,20 @@ def enqueue_updates(
         .order_by("pk")
     )
     _close_expired_rows([row for row in rows if row.status in WAITING], now)
-    eligible_ids = {row.schedule_id for row in rows if row.status not in WAITING}
-    if not eligible_ids:
+    eligible = {
+        row.schedule_id: candidates[row.schedule_id]
+        for row in rows
+        if active_windows and row.status not in WAITING and row.schedule_id in candidates
+    }
+    unsettled: dict[int, list[Delivery]] = defaultdict(list)
+    for row in rows:
+        if row.unchecked and row.schedule_id not in excluded:
+            unsettled[row.schedule_id].append(row)
+    if not (eligible or unsettled):
         return []
-    eligible = [candidates[pk] for pk in sorted(eligible_ids)]
     updates: dict[tuple[int, str], list[Delivery]] = defaultdict(list)
     stale_open: set[tuple[int, str]] = set()
-    for r in Delivery.objects.filter(schedule__in=eligible, target_date=day).only(
+    for r in Delivery.objects.filter(schedule__in=eligible.values(), target_date=day).only(
         "schedule_id", "region_revision", "status", "gate", "source_changed_at"
     ):
         if r.region_revision == candidates[r.schedule_id].region.approved_revision:
@@ -272,8 +283,10 @@ def enqueue_updates(
             stale_open.add((r.schedule_id, r.gate))
 
     def reconcile(schedule: ReminderSchedule) -> list[int]:
-        due = []
-        for window in active_windows:
+        for row in unsettled.get(schedule.pk, ()):
+            settle_unchecked_outages(row, now)
+        due: list[int] = []
+        for window in active_windows if schedule.pk in eligible else ():
             gate_key = (schedule.pk, window.gate)
             pk = _reconcile_gate(
                 schedule,
@@ -287,8 +300,9 @@ def enqueue_updates(
                 due.append(pk)
         return due
 
+    schedules_by_id = {pk: found[0].schedule for pk, found in unsettled.items()} | eligible
     groups = isolate(
-        eligible,
+        [schedules_by_id[pk] for pk in sorted(schedules_by_id)],
         reconcile,
         logger=logger,
         event="notification_update_schedule_failed",
