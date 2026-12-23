@@ -1,18 +1,29 @@
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Container, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pyracast.plants.compared_hours import energy_difference, rounded_mean, rounded_sum
+
+if TYPE_CHECKING:
+    from _typeshed import DataclassInstance
 
 type Series = Literal["forecast", "meter", "plan"]
 type Meter = Literal["settlement", "provisional"]
 type PlanSource = Literal["epias_first_kgup"]
+type LeftOutReason = Literal["outage", "curtailed", "false_zero"]
+type LeftOutCounts = Mapping[str, Mapping[LeftOutReason, int]]
 
 _TENTH = Decimal("0.1")
 _PLAN_SOURCE_NAMES: dict[PlanSource, str] = {"epias_first_kgup": "First KGÜP"}
+_LEFT_OUT_NAMES: dict[LeftOutReason, str] = {
+    "outage": "outage",
+    "curtailed": "curtailed",
+    "false_zero": "false zero",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +52,33 @@ VARIANTS = (
 )
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MeteredHours:
+    """Hourly MWh keyed by UTC hour start; an absent hour is missing, never zero."""
+
+    scored_hours: tuple[datetime, ...]
+    outage_hours: Mapping[Meter, frozenset[datetime]]
+    curtailed_hours: frozenset[datetime] = frozenset()
+    false_zero_hours: Mapping[Meter, frozenset[datetime]] = field(default_factory=dict)
+    provisional: Mapping[datetime, float]
+    settlement: Mapping[datetime, float]
+
+    def meter(self, variant: Variant) -> Mapping[datetime, float]:
+        return self.settlement if variant.meter == "settlement" else self.provisional
+
+    def hours(self, variant: Variant) -> tuple[datetime, ...]:
+        return tuple(hour for hour in self.scored_hours if self.left_out_as(hour, variant) is None)
+
+    def left_out_as(self, hour: datetime, variant: Variant) -> LeftOutReason | None:
+        if not variant.without_outages:
+            return None
+        if hour in self.outage_hours[variant.meter]:
+            return "outage"
+        if hour in self.curtailed_hours:
+            return "curtailed"
+        return "false_zero" if hour in self.false_zero_hours.get(variant.meter, ()) else None
+
+
 @dataclass(frozen=True, slots=True)
 class CountedIssue:
     id: int
@@ -48,27 +86,12 @@ class CountedIssue:
     issued_at: datetime
 
 
-@dataclass(frozen=True, slots=True)
-class DayEvidence:
-    """Hourly MWh keyed by UTC hour start; an absent hour is missing, never zero."""
-
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DayEvidence(MeteredHours):
     day: date
     issue: CountedIssue | None
-    scored_hours: tuple[datetime, ...]
-    outage_hours: Mapping[Meter, frozenset[datetime]]
     forecast: Mapping[datetime, float]
-    provisional: Mapping[datetime, float]
-    settlement: Mapping[datetime, float]
     plan: Mapping[datetime, float] | None
-
-    def meter(self, variant: Variant) -> Mapping[datetime, float]:
-        return self.settlement if variant.meter == "settlement" else self.provisional
-
-    def hours(self, variant: Variant) -> tuple[datetime, ...]:
-        if not variant.without_outages:
-            return self.scored_hours
-        outages = self.outage_hours[variant.meter]
-        return tuple(hour for hour in self.scored_hours if hour not in outages)
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +151,40 @@ class AsIssuedReport:
     missed_count: int
     days: tuple[DayScore, ...]
     summary: Mapping[str, VariantSummary]
+    hours_left_out: LeftOutCounts
+
+
+def count_left_out(evidence: Sequence[tuple[MeteredHours, Container[datetime]]]) -> LeftOutCounts:
+    """The hours with a reading and a forecast that each variant leaves out, by their reason; a
+    variant that leaves none out is absent."""
+    counts = {
+        variant.key: Counter(
+            reason
+            for item, forecast_hours in evidence
+            for hour in item.scored_hours
+            if hour in forecast_hours
+            and hour in item.meter(variant)
+            and (reason := item.left_out_as(hour, variant)) is not None
+        )
+        for variant in VARIANTS
+    }
+    return {key: dict(reasons) for key, reasons in counts.items() if reasons}
+
+
+def left_out_lines(counts: LeftOutCounts, variant: Variant) -> list[str]:
+    if (reasons := counts.get(variant.key)) is None:
+        return []
+    named = ", ".join(
+        f"{reasons[reason]} {name}" for reason, name in _LEFT_OUT_NAMES.items() if reason in reasons
+    )
+    return [f"Hours left out: {named}"]
+
+
+def report_fields(report: DataclassInstance) -> dict[str, Any]:
+    fields = asdict(report)
+    if not fields["hours_left_out"]:
+        del fields["hours_left_out"]
+    return fields
 
 
 def energy_over(hours: Sequence[datetime], values: Mapping[datetime, float]) -> float | None:
@@ -250,6 +307,7 @@ def span_report(
         missed_count=len(missed),
         days=days,
         summary=summarise(days),
+        hours_left_out=count_left_out([(day, day.forecast) for day in evidence]),
     )
 
 
@@ -351,6 +409,7 @@ def _section(report: AsIssuedReport, variant: Variant) -> list[str]:
         _row([name for name, _ in _COLUMNS]),
         *(_day_row(day, day.variants[variant.key]) for day in report.days),
         *_summary_lines(report.summary[variant.key]),
+        *left_out_lines(report.hours_left_out, variant),
     ]
 
 

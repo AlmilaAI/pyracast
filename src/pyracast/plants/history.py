@@ -12,6 +12,7 @@ from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault, stored_data
 from pyracast.forecasts.selection import RequestedMode
+from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.day_overlays import Overlays, past_day_overlays
 from pyracast.plants.forecasting import require_resolution, with_latest_known_configuration
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
@@ -147,7 +148,9 @@ def plant_outlook(
         today = now.astimezone(ZoneInfo(region.timezone)).date()
         plants: QuerySet[Plant] = Plant.objects.filter(pk=plant_id, region=region)
         if target_date < today:
-            plants = with_latest_regime(plants.select_related("current_configuration"))
+            plants = with_latest_regime(
+                with_latest_capacity(plants.select_related("current_configuration"))
+            )
         plant = plants.get()
         plant.region = region
         regime_rows = (

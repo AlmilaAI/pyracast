@@ -1,23 +1,15 @@
 """Hours at zero that a plant's forecast does not learn from."""
 
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from pyracast.incidents.stop_decisions import DAY, FalseZeros, ProvenStop, proven_stops
+from pyracast.incidents.stop_decisions import DAY, ProvenStop, proven_stops
 from pyracast.openmeteo.satellite import HOUR
 from pyracast.outage_engine.stops import Span
-from pyracast.plants.capacity import Row, covering, in_force, local_day
+from pyracast.plants.capacity import Row, in_force, local_day
+from pyracast.plants.false_zeros import ExplainedZeros, producing_hours, without_whole_hours
 from pyracast.plants.measurements import Measurement
-from pyracast.plants.standing import produced
-
-
-@dataclass(frozen=True, slots=True)
-class ExplainedZeros:
-    """The hours of one answered question, and those left out because the plant was running."""
-
-    asked: Span
-    left_out: tuple[Span, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,20 +24,6 @@ class LeftOut:
     @property
     def asked(self) -> tuple[Span, ...]:
         return tuple(zeros.asked for zeros in self.false_zeros)
-
-
-def explained_zeros(
-    zeros: FalseZeros, installations: Sequence[Row], zone: str, meter: Sequence[Measurement]
-) -> ExplainedZeros:
-    """What the run leaves out, whether the plant has produced since or not."""
-    producing = _producing(installations, zone, meter)
-    left_out = list(_without_whole_hours((zeros.asked[0], zeros.until), producing))
-    if zeros.going_on and meter:
-        back = next((hour for hour in producing if hour >= zeros.until), None)
-        end = meter[-1].starts_at + HOUR if back is None else back
-        if zeros.until < end:
-            left_out.append((zeros.until, end))
-    return ExplainedZeros(zeros.asked, tuple(left_out))
 
 
 def stood_hours(
@@ -65,7 +43,9 @@ def stood_hours(
     ]
     if not stops:
         return ()
-    producing = _producing(installations, zone, meter)
+    producing = producing_hours(
+        installations, zone, {hour.starts_at: hour.energy_mwh for hour in meter}
+    )
     since = producing[-1] if producing else None
     if _stands_since(since, stops, meter):
         # Without the older zeros too, a plant that stands for days is forecast far too high.
@@ -76,23 +56,13 @@ def stood_hours(
         part
         for stop in stops
         if stop.decided_at <= known_at
-        for part in _without_whole_hours(stop.span, corrected)
+        for part in without_whole_hours(stop.span, corrected)
     )
 
 
 def without_hours(meter: Sequence[Measurement], stops: Iterable[Span]) -> list[Measurement]:
     standing = _hours_touched(stops)
     return [hour for hour in meter if hour.starts_at not in standing]
-
-
-def _producing(
-    installations: Sequence[Row], zone: str, meter: Iterable[Measurement]
-) -> list[datetime]:
-    return [
-        hour.starts_at
-        for hour in meter
-        if produced(hour.energy_mwh, covering(installations, local_day(hour.starts_at, zone)))
-    ]
 
 
 def _stands_since(
@@ -115,18 +85,6 @@ def _fed_by_panels_alone(installations: Sequence[Row], span: Span, zone: str) ->
             return False
         day += DAY
     return True
-
-
-def _without_whole_hours(span: Span, hours: Iterable[datetime]) -> Iterator[Span]:
-    """The parts of the span beside those of the hours, in time order, that lie wholly in it."""
-    start, end = span
-    for hour in hours:
-        if start <= hour and hour + HOUR <= end:
-            if start < hour:
-                yield start, hour
-            start = hour + HOUR
-    if start < end:
-        yield start, end
 
 
 def _hour_of(moment: datetime) -> datetime:

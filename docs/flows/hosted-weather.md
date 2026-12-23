@@ -11,26 +11,26 @@
   keeps site-scoped minimization). Free usage has rolling minute, hour and day limits.
 
 ## Which weather is held
-- Derive the zone at six decimals and the request point at hundredths. Round ties away from zero
-  and discard zero signs.
+- Derive the zone at six decimals and the request point at hundredths, ties away from zero,
+  without zero signs.
 - Reuse requires the same point, mode and versioned contract pinning product, model, domains,
   endpoint, lead or cycle, interval, fields, units, timing, grid, height and processing.
   Multi-domain replies omit per-hour domains.
-- Immutable runs keep numerical digests; separate immutable evidence binds cell, height, receipt and contract
-  to that digest. Altitude comes from the first compatible run in the configured mode with valid metadata and
+- Immutable runs keep numerical digests; separate evidence binds cell, height, receipt and contract to
+  them. Altitude comes from the first compatible run in the configured mode with valid metadata and
   a daylight hour holding all required values (any such hour in polar night).
 - Readers record availability after commit, no earlier than receipt. Dispatch recovers missing publications.
   Unpublished or late answers prevent duplicate purchases without qualifying at cutoff. Platform
   administrators may withdraw an observation after reviewing affected forecasts and mail; issued forecasts,
   frozen mail and replay survive. Dependent automatic altitudes recheck before reuse. Named gaps allow one
   budgeted repair; other withdrawals preserve rechecks; repeated withdrawn values and fixed leads stay gaps.
-- For each named run and local day, choose the newest available version covering every daylight hour with all
+- For each named run and local day, choose the newest available version covering every daylight hour with
   three radiation components and temperature; never join versions. Zero counts; the rest is optional. Repairs
   use the request point and returned height; forecasts use the actual site and altitude, keeping extra gaps.
   Fixed leads keep partial hours in private history.
 - Within a point, mode, contract, model, kind and UTC cycle, inserts compare adjacent initialisations
   and versions under a series lock. Only valid cells and heights with matching stored requests qualify.
-  Each movement or height change commits with the run. Reviews never affect pairing or spending.
+  Each change commits with the run. Reviews never affect pairing or spending.
 
 ## Shared purchases
 - [Lock order](../ARCHITECTURE.md#tenancy-and-authorization). One claim per item; history skips busy items,
@@ -59,13 +59,14 @@
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
   negatives get one recheck. Invalid metadata cannot authorize spending.
 - [Bad answers](weather-extensions.md#bad-answers) hold up only their own span.
-- Twenty first misses trigger hourly trials. Account refusals need dated evidence in Settings.
-  Buyers share the rate limit deadline, at most a day away.
+- Twenty first misses trigger hourly trials. A refused key is retried hourly and twice before
+  the last pre-mail check; changed keys and other incidents need dated evidence in Settings.
+  Buyers share the rate limit, at most a day.
   A refused diagnostic, scan or backfill blocks only that endpoint use.
 
 ## Release and recovery
 - Drain workers, sweep claims and run `rehearse_weather_feeds --username USER` on a migrated copy.
   Resolve shortfalls and incidents first; restore before traffic or repair forward after.
 - Rotate outside morning checks: `attest_weather_credential --username USER` with `--pause`, wait via
-  `--status`, deploy everywhere, run `--attest --deployment-ref ID`, verify status. `--resume` cancels with
-  the original key; resolve authentication incidents separately.
+  `--status`, deploy, run `--attest --deployment-ref ID`. `--resume` cancels with
+  the original key.
