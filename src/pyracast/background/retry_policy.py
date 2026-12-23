@@ -13,7 +13,7 @@ class RetryPolicy:
 
 
 @dataclass(frozen=True)
-class BackoffPolicy(RetryPolicy):
+class Backoff:
     longest_delay: timedelta
 
     def delay(self, attempts: int, *, jitter_seconds: int) -> timedelta:
@@ -23,6 +23,11 @@ class BackoffPolicy(RetryPolicy):
         return timedelta(seconds=doubled + jitter)
 
 
+@dataclass(frozen=True)
+class BackoffPolicy(Backoff, RetryPolicy):
+    pass
+
+
 # Collection and EPIAS jobs take their delays from the provider's answer and their windows.
 PROVIDER_JOB = RetryPolicy(max_attempts=3)
 CALIBRATION = RetryPolicy(max_attempts=3)
@@ -30,3 +35,5 @@ METHOD_ISSUE = RetryPolicy(max_attempts=5)
 PRODUCTION_IMPORT = RetryPolicy(max_attempts=5)
 RETROSPECTIVE_UNIT = RetryPolicy(max_attempts=3)
 MAIL = BackoffPolicy(max_attempts=8, longest_delay=timedelta(minutes=30))
+# Tried until its delivery window closes, often enough to leave before the next market gate.
+FORECAST_MAIL = Backoff(longest_delay=timedelta(minutes=10))

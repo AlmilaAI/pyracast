@@ -12,9 +12,9 @@ A plant can have one open request.
   complete, no confirmed production file is still being saved, no market reading older than the two-day
   meter lag is owed, and 60 days with production the calculation can use lie before the day
   (`missing_work` in `src/pyracast/method_forecasts/retrospective.py`). A day with an estimate from any
-  morning time is not missing. Days that older production qualifies later follow by themselves. Missing
-  days of internal workspaces, and of plants whose newest details rest on withdrawn weather, are left to
-  the administrator.
+  morning time is not missing; unless it is stale, the console leaves it off both ends of its proposal.
+  Days that older production qualifies later follow by themselves. Missing days of internal workspaces,
+  and of plants whose newest details rest on withdrawn weather, are left to the administrator.
 - An estimate is out of date when a person's upload, edit or withdrawal changed production in the days it
   learnt from, or corrected the plant's meter point, after it was calculated
   (`src/pyracast/method_forecasts/retrospective_freshness.py`). Such days follow the missing ones, newest

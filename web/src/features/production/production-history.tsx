@@ -208,7 +208,7 @@ export function ProductionHistory({
         (history !== reconciled?.history || reading.updatedAt !== reconciled.at)
     ) {
         setReconciled({ history, at: reading.updatedAt });
-        apply({ type: "rowsLoaded", day: date, history });
+        apply({ type: "rowsLoaded", day: date, history, locale });
     }
     if (lastUnitKey !== unitKey) {
         setLastUnitKey(unitKey);
@@ -461,7 +461,7 @@ export function ProductionHistory({
             const updated = await reading.reload();
             if (updated.configuration_id !== expected)
                 throw new Error(t("update_failed"));
-            apply({ type: "rowsLoaded", day: date, history: updated });
+            apply({ type: "rowsLoaded", day: date, history: updated, locale });
         } catch (error) {
             apply({ type: "reloadFailed", key, error });
         }

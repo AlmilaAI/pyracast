@@ -1,3 +1,4 @@
+import socket
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -22,7 +23,6 @@ def isolated_outage_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "check_open_stops", MagicMock())
     monkeypatch.setattr(command, "dispatch_stop_judgements", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_outage_detection", MagicMock(return_value=0))
-    monkeypatch.setattr(command, "dispatch_outage_shadow", MagicMock(return_value=0))
 
 
 def test_dispatcher_touches_its_heartbeat_before_every_cycle_even_after_a_failed_phase(
@@ -111,3 +111,25 @@ def test_the_heartbeat_is_renewed_only_after_the_broker_answers(
     )
 
     assert renewed == [True, True, False, False, True]
+
+
+def test_a_broker_whose_name_does_not_resolve_ages_the_heartbeat_and_keeps_the_phases_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unresolved(*_args: object, **_kwargs: object) -> None:
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(socket, "getaddrinfo", unresolved)
+    monkeypatch.setattr(
+        command,
+        "make_broker",
+        lambda: RabbitmqBroker(url="amqp://rabbitmq/?connection_attempts=1", confirm_delivery=True),
+    )
+    cycles: list[object] = []
+    monkeypatch.setattr(command, "_cycle", lambda *_args, **_kwargs: cycles.append(None))
+    heartbeat = tmp_path / "dispatcher-heartbeat"
+
+    call_command("dispatch", loop=False, heartbeat_file=heartbeat)
+
+    assert len(cycles) == 1
+    assert not heartbeat.exists()

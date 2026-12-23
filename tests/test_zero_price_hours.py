@@ -1,7 +1,7 @@
-from collections.abc import Callable, Collection
+import re
+from collections.abc import Callable
 from dataclasses import replace
-from datetime import datetime, time, timedelta
-from decimal import Decimal
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -17,18 +17,15 @@ from pyracast.accounts.models import Membership, OutboundMail, Tenant, Workspace
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident, withdraw_request
 from pyracast.change_requests.zero_price_hours import ZeroPriceHours, zero_price_hours
-from pyracast.epias import TIMEZONE
 from pyracast.errors import DomainError
 from pyracast.forecasts.models import RestoreHold
-from pyracast.incidents.models import PlantIncident
-from pyracast.incidents.operations import create_incidents
-from pyracast.irradiance import local_day_bounds
 from pyracast.mail.errors import NotSentError
-from pyracast.metering.models import MarketPrice, PriceSeries
+from pyracast.metering.models import MarketPrice
 from pyracast.notifications import jobs, outbox, zero_price_schedule
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.runtime import dispatch_notifications
+from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import QUIET_PERIOD
 from pyracast.notifications.zero_price_question import asked_plants
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
@@ -45,50 +42,24 @@ from pyracast.plants.regime import plant_regime, record_regime
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.domain import NOW as REGISTERED
 from tests.support.invariants import stored_again
-from tests.support.method_email import TODAY, TOMORROW, issue
+from tests.support.method_email import TOMORROW
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT
 from tests.support.outbox import deliver_mail
 from tests.support.updated_forecast_mail import ALICE, BOB, Morning
 from tests.support.updated_forecast_mail import morning as morning
+from tests.support.zero_price import (
+    HOUR,
+    LUNCH_PAID,
+    MIDNIGHT,
+    PRODUCING,
+    at,
+    plan_stop,
+    publish_forecast,
+    publish_prices,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-
-HOUR = timedelta(hours=1)
-MIDNIGHT = local_day_bounds(TOMORROW, "Europe/Istanbul")[0]
-PRODUCING = range(7, 18)
-LUNCH_PAID = frozenset({9, 10, 11, 13, 14, 15, 16, 17})
-
-
-def at(clock: str) -> datetime:
-    return datetime.combine(TODAY, time.fromisoformat(clock), TIMEZONE)
-
-
-def publish_prices(
-    zero_priced: Collection[int], *, publication: int = 1, other: int = 2500
-) -> None:
-    MarketPrice.objects.bulk_create(
-        MarketPrice(
-            series=PriceSeries.DAY_AHEAD,
-            starts_at=MIDNIGHT + hour * HOUR,
-            publication=publication,
-            price=Decimal(0 if hour in zero_priced else other),
-            first_seen_at=at("14:02"),
-        )
-        for hour in range(24)
-    )
-
-
-def publish_forecast(morning: Morning, moment: datetime, power: float = 50) -> MethodIssue:
-    row = issue(morning.facts, TOMORROW, moment, power, continuous_daylight=True)
-    assert row.payloads
-    assert row.steps
-    payload = row.payloads["60"]
-    for hour in set(range(24)) - set(PRODUCING):
-        payload["intervals"][hour]["energy_mwh"] = 0.0
-        row.steps[hour]["power_mw"] = 0.0
-    payload["energy_mwh"] = payload["daylight"]["energy_mwh"] = power * len(PRODUCING)
-    return stored_again(row)
 
 
 @pytest.fixture
@@ -108,25 +79,6 @@ def ask(plant: Morning, clock: str) -> int:
 def question(plant: Morning, clock: str) -> ZeroPriceHours | None:
     row = asked_plants().get(pk=plant.facts.plant_id)
     return zero_price_hours(row, at(clock))
-
-
-def plan_stop(
-    plant: Morning, clock: str, *periods: tuple[int, int], kind: str = "price"
-) -> list[PlantIncident]:
-    plant.at(at(clock))
-    return create_incidents(
-        Member(plant.system.member),
-        plant.system.tenant.pk,
-        plant.system.region.pk,
-        plant.facts.plant_id,
-        periods=[(MIDNIGHT + first * HOUR, MIDNIGHT + last * HOUR) for first, last in periods],
-        kind=kind,
-        title="",
-        notes="",
-        effect="plant_stopped",
-        stations_out=[],
-        available_dc_mw=None,
-    )
 
 
 def viewer(plant: Morning) -> User:
@@ -170,23 +122,24 @@ def propose_stop(
             "en",
             [
                 "Site: The price is zero in 8 hours tomorrow",
-                "Hours: 09:00\u201312:00, 13:00\u201318:00",
-                "Expected in these hours: 400.00 MWh",
-                "Tomorrow's total: 550.00 MWh",
-                "Total without these hours: 150.00 MWh",
-                "Enter stop hours: ",
+                (
+                    "The price is zero tomorrow 09:00\u201312:00, 13:00\u201318:00; 400.00 MWh is "
+                    "expected. If the plant will stop, add a planned outage; otherwise the "
+                    "forecast stays the same."
+                ),
+                "Add planned outage: ",
             ],
         ),
         (
             "tr",
             [
                 "Site: Yarın 8 saatte fiyat sıfır",  # noqa: RUF001 -- Turkish copy.
-                "Saatler: 09:00\u201312:00, 13:00\u201318:00",
-                "Bu saatlerde beklenen: 400,00 MWh",
-                "Yarın toplam: 550,00 MWh",  # noqa: RUF001 -- Turkish copy.
-                "Bu saatler olmadan toplam: 150,00 MWh",
-                "Santral duracaksa saatleri girin. Girmezseniz tahmin değişmez.",
-                "Duruş saatlerini gir: ",
+                (
+                    "Yarın 09:00\u201312:00, 13:00\u201318:00 saatlerinde fiyat sıfır; "  # noqa: RUF001 -- Turkish copy.
+                    "400,00 MWh bekleniyor. Santral duracaksa planlı kesinti ekleyin; "  # noqa: RUF001 -- Turkish copy.
+                    "eklemezseniz tahmin değişmez."
+                ),
+                "Planlı kesinti ekle: ",  # noqa: RUF001 -- Turkish copy.
             ],
         ),
     ],
@@ -212,6 +165,51 @@ def test_each_recipient_of_the_forecast_is_asked_once(
     address = f"/app/w/{region.tenant_id}/plants/{region.pk}/outages/#stop-hours-{TOMORROW}"
     assert address in message.body
     assert address in str(message.alternatives[0][0])
+
+
+def asked_energy(body: str) -> float:
+    asked = re.search(r"The price is zero tomorrow .+; ([\d.]+) MWh is expected\.", body)
+    assert asked is not None
+    return float(asked[1])
+
+
+def listed_hours(body: str) -> dict[int, float]:
+    return {
+        int(hour): float(energy)
+        for hour, energy in re.findall(r"^(\d\d):00  ([\d.]+)$", body, re.MULTILINE)
+    }
+
+
+def test_the_question_states_the_energy_of_the_forecast_in_force_when_it_leaves(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publish_prices(LUNCH_PAID)
+
+    def unreachable(*_args: Any, **_kwargs: Any) -> None:
+        raise NotSentError
+
+    with monkeypatch.context() as down:
+        down.setattr(outbox, "send", unreachable)
+        assert ask(plant, "14:05") == 0
+    publish_forecast(plant, at("14:10"), 60, hourly_rise=1)
+    plant.at(at("14:20"))
+    assert deliver_mail(at("14:20")) == 1
+    assert asked_energy(str(mail.outbox[-1].body)) == sum(60 + hour for hour in LUNCH_PAID)
+
+
+def test_a_regular_email_after_the_question_lists_the_new_forecast_and_no_older_energy(
+    plant: Morning,
+) -> None:
+    regular = plant.regular()
+    publish_prices(LUNCH_PAID)
+    assert ask(plant, "14:05") == 1
+    assert asked_energy(str(mail.outbox[-1].body)) == 400
+    publish_forecast(plant, at("14:10"), 60, hourly_rise=1)
+    plant.at(at("14:12"))
+    assert process_notification(regular.pk, at("14:12"))
+    body = str(mail.outbox[-1].body)
+    assert listed_hours(body) == {hour: 60 + hour for hour in PRODUCING}
+    assert "price is zero" not in body
 
 
 def seven_hours_at_night(plant: Morning) -> None:
@@ -503,9 +501,9 @@ def test_an_updated_forecast_due_within_a_quarter_of_an_hour_asks_too(
     message = mail.outbox[-1]
     assert isinstance(message, EmailMultiAlternatives)
     wanted = (
-        ["The price is zero in 8 hours tomorrow", "480.00 MWh", "Enter stop hours:"]
+        ["The price is zero tomorrow 09:00", "480.00 MWh is expected.", "Add planned outage:"]
         if language == "en"
-        else ["Yarın 8 saatte fiyat sıfır", "480,00 MWh", "Duruş saatlerini gir:"]  # noqa: RUF001 -- Turkish copy.
+        else ["saatlerinde fiyat sıfır; 480,00 MWh", "Planlı kesinti ekle:"]  # noqa: RUF001 -- Turkish copy.
     )
     for text in wanted:
         assert text in message.body
@@ -536,6 +534,55 @@ def update_with_the_question_not_sent(
     assert update.prepared_message is not None
     assert update.prepared_message["report_context"]["zero_price_hours"]["energy_mwh"] == 480
     return update
+
+
+def test_an_update_the_mail_service_refused_still_asks_itself(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update = update_with_the_question_not_sent(plant, monkeypatch, "14:30")
+    assert ask(plant, "14:30") == 0
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    assert "stop-hours" in mail.outbox[-1].body
+
+
+def test_an_update_that_cannot_be_prepared_leaves_the_question_its_own_email(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant.sent()
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    update = plant.update(at("14:00"), "plan")
+
+    def damaged(*_: object) -> None:
+        raise ValueError
+
+    plant.at(at("14:15"))
+    with monkeypatch.context() as fault:
+        fault.setattr(jobs, "prepare_delivery", damaged)
+        assert not process_notification(update.pk, at("14:15"))
+    assert ask(plant, "14:15") == 1
+    assert "zero" in mail.outbox[-1].subject
+
+    update.refresh_from_db()
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    assert "stop-hours" not in mail.outbox[-1].body
+
+
+def test_an_updated_forecast_asks_about_the_energy_of_the_hours_it_lists(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiting = update_with_the_question_not_sent(plant, monkeypatch, "14:30")
+    publish_forecast(plant, at("14:31"), 70, hourly_rise=1)
+    update = plant.update(at("14:31"), "plan")
+    assert update.pk == waiting.pk
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    body = str(mail.outbox[-1].body)
+    listed = listed_hours(body)
+    assert listed == {hour: 70 + hour for hour in PRODUCING}
+    assert asked_energy(body) == sum(listed[hour] for hour in LUNCH_PAID)
 
 
 def test_an_updated_forecast_sent_after_three_no_longer_asks(
@@ -636,6 +683,28 @@ def test_an_updated_forecast_after_the_question_does_not_repeat_it(plant: Mornin
     assert "stop-hours" not in mail.outbox[-1].body
 
 
+def test_a_further_update_does_not_repeat_the_question_of_the_first(plant: Morning) -> None:
+    plant.sent()
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    first = plant.update(at("14:02"), "plan")
+    plant.at(first.available_at)
+    assert process_notification(first.pk, first.available_at)
+    assert "stop-hours" in mail.outbox[-1].body
+    plan_stop(plant, "14:20", (12, 13), kind="maintenance")
+    plant.at(at("14:21"))
+    enqueue_due(at("14:21"))
+    second = NotificationDelivery.objects.latest("pk")
+    assert second.predecessor_id == first.pk
+    plant.at(second.available_at)
+    enqueue_due(second.available_at)
+
+    assert process_notification(second.pk, second.available_at)
+
+    assert second.available_at < at("15:00")
+    assert "stop-hours" not in mail.outbox[-1].body
+
+
 def test_a_saved_answer_gives_the_announced_total_and_closes_the_question(
     plant: Morning,
 ) -> None:
@@ -669,7 +738,7 @@ def test_a_saved_answer_gives_the_announced_total_and_closes_the_question(
     assert "zero_price_hours" not in client.get(f"{root}/outages/").json()
     forecast = client.get(f"{root}/forecast/", {"date": TOMORROW.isoformat()}).json()
     total = forecast["outage_scenario"]["result"]["energy_mwh"]
-    assert total == pytest.approx(offered.total_without_mwh)
+    assert total == pytest.approx(offered.total_mwh - offered.energy_mwh)
     with pytest.raises(DomainError, match="already covers"):
         plan_stop(plant, "14:11", (9, 12), (13, 18))
 

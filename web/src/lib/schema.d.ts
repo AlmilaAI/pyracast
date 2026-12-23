@@ -1378,6 +1378,12 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            incident_kind:
+                | (
+                      | components["schemas"]["IncidentKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             incident_title: string | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
@@ -1427,6 +1433,12 @@ export interface components {
             incident_action:
                 | (
                       | components["schemas"]["IncidentChangeActionEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            incident_kind:
+                | (
+                      | components["schemas"]["IncidentKindEnum"]
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
@@ -2970,6 +2982,7 @@ export interface components {
                 | null;
             /** Format: date-time */
             forecast_slot_at: string | null;
+            forecast_calculated_afterwards: boolean;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
             provisional_record_days: number | null;
             plan_state: components["schemas"]["PlanComparisonStateEnum"];

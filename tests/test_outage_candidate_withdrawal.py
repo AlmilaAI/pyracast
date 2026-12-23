@@ -30,17 +30,12 @@ from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
 from pyracast.method_forecasts.outage_runtime import (
     RECHECK,
     deliver_outage_detection,
-    record_outage_reference,
 )
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.outage_signals import (
-    DetectionCheckpoint,
-    FrozenReference,
-    ObservationWindow,
-    OpenDerating,
     OutageSignal,
+    SignalStatus,
     initial_checkpoint,
-    open_derating,
 )
 from tests.support.concurrency import behind_open_transaction
 from tests.support.historical_production_identity import record_identity
@@ -53,6 +48,7 @@ from tests.support.outage_scan import (
     STOP_AT_END,
     benchmark,
     configuration_of,
+    record_outage_reference,
     reference_models_of,
     reference_series,
     restart,
@@ -69,8 +65,8 @@ SATELLITE = OutageReferenceSource.SATELLITE
 SOLCAST = OutageReferenceSource.SOLCAST
 CLAIM_AT = datetime(2026, 12, 10, 12, tzinfo=UTC)
 DETECTED = datetime(2026, 12, 8, 6, tzinfo=UTC)
-RECENT_DAYS = tuple(date(2026, 12, 1) + offset * DAY for offset in range(7))
-OLD_DAYS = tuple(date(2026, 9, 29) + offset * DAY for offset in range(7))
+RECENT_DAY = date(2026, 12, 7)
+OLD_DAY = date(2026, 10, 5)
 STOP_DAYS = tuple(date(2026, 11, 2) + offset * DAY for offset in range(7))
 REVIEWED_DAY = date(2026, 11, 12)
 PARTLY_BACK = [(60.0, 25.0)] * 5
@@ -107,52 +103,26 @@ def old_satellite(configuration: PlantConfiguration, meter: int | None = None) -
     return scope(configuration, SATELLITE, EARLIER_SATELLITE_MODEL, meter)
 
 
-def window(day: date, ratio: float, sources: tuple[str, ...]) -> ObservationWindow:
-    begins, ends = at(day, 9).isoformat(), at(day, 12).isoformat()
-    return ObservationWindow(
-        day=day.isoformat(),
-        begins=begins,
-        ends=ends,
-        actual_mwh=30 * ratio,
-        expected_mwh=30,
-        compared_hours=3,
-        comparison_intervals=[[begins, ends]],
-        deficit_intervals=[[begins, ends]] if ratio < 0.85 else [],
-        satellite_ghi=[],
-        reference_snapshot_ids=[],
-        meter_sources=list(sources),
-        meter_observation_ids=[],
-        meter_snapshot_ids=[],
-    )
-
-
-def open_derating_state(days: tuple[date, ...], sources: tuple[str, ...]) -> DetectionCheckpoint:
-    """A detector state holding a derating open over the days, against a healthy baseline."""
-    return initial_checkpoint() | {
-        "baseline": FrozenReference(factor=1.0, windows=[window(days[0] - 20 * DAY, 1.0, sources)]),
-        "active": OpenDerating(
-            start=at(days[0], 9).isoformat(),
-            windows=[window(day, 0.6, sources) for day in days],
-        ),
-    }
-
-
-def derating_state(
-    configuration: PlantConfiguration, source: str, *, sources: tuple[str, ...] = ("manual",)
-) -> DetectionCheckpoint:
-    return open_derating_state(RECENT_DAYS, sources) | {
-        "reference_source": source,
-        "reference_model": reference_models_of(configuration)[source],
-    }
-
-
-def derating(
-    evidence_scope: dict[str, object], *, days: tuple[date, ...] = RECENT_DAYS
+def open_stop(
+    evidence_scope: dict[str, object], *, day: date = RECENT_DAY, status: SignalStatus = "ongoing"
 ) -> OutageSignal:
-    """The derating the detector reports at DETECTED over the days, in a scope."""
-    signal = open_derating(open_derating_state(days, ("manual",)), DETECTED)
-    assert signal is not None
-    return replace(signal, evidence=signal.evidence | evidence_scope)
+    start, end = at(day, 9), at(day, 11)
+    return OutageSignal(
+        "short_stop",
+        start,
+        None,
+        end,
+        1,
+        0,
+        40,
+        status,
+        {
+            **evidence_scope,
+            "meter_sources": ["manual"],
+            "comparison_intervals": [[start.isoformat(), end.isoformat()]],
+        },
+        "fixture-v1",
+    )
 
 
 def recovered_stop(evidence_scope: dict[str, object], day: date) -> OutageSignal:
@@ -205,7 +175,6 @@ def steering_scan(
     *,
     source: str = SOLCAST,
     models: dict[str, str] | None = None,
-    state: DetectionCheckpoint | None = None,
 ) -> OutageDetectionScan:
     """A scan caught up through yesterday under a decision for the current configuration and
     meter; the decision steers while its models are the current ones."""
@@ -224,7 +193,7 @@ def steering_scan(
         processed_through=local_yesterday(configuration),
         data_status=DetectionDataStatus.AVAILABLE,
         checkpoint={
-            "detector": state or initial_checkpoint() | reference_series(configuration, source),
+            "detector": initial_checkpoint() | reference_series(configuration, source),
             "meter_identity": meter,
         },
     )
@@ -376,24 +345,24 @@ def support_of(row: OutageCandidate) -> list[tuple[int, object]]:
 @dataclass(frozen=True)
 class ProductionShaped:
     renamed_series: list[OutageCandidate]
-    open_derating: OutageCandidate
+    open_stop: OutageCandidate
     rejected: OutageCandidate
     scan: OutageDetectionScan
 
 
 def production_shaped(site: CapacitySite) -> ProductionShaped:
-    """An earlier configuration's seven recovered stops and stale derating of the renamed
-    satellite series, its open Solcast derating, and a rejected stop of the renamed series; the
+    """An earlier configuration's seven recovered stops and stale stop of the renamed
+    satellite series, its open Solcast stop, and a rejected stop of the renamed series; the
     current configuration waits for a recorded reference."""
     earlier = configuration_of(site)
     renamed = old_satellite(earlier)
     renamed_series = record(
         site,
         *(recovered_stop(renamed, day) for day in STOP_DAYS),
-        derating(renamed, days=OLD_DAYS),
+        open_stop(renamed, day=OLD_DAY, status="stale"),
     )
     assert renamed_series[-1].status == "stale"
-    [open_one] = record(site, derating(built(earlier, SOLCAST)))
+    [open_one] = record(site, open_stop(built(earlier, SOLCAST)))
     assert open_one.status == "ongoing"
     [rejected] = record(site, recovered_stop(renamed, REVIEWED_DAY))
     rejected = decide(site, rejected, "reject")
@@ -401,23 +370,23 @@ def production_shaped(site: CapacitySite) -> ProductionShaped:
     return ProductionShaped(renamed_series, open_one, rejected, waiting_scan(site))
 
 
-def test_a_waiting_plants_scan_retires_the_renamed_series_and_marks_the_open_derating_out_of_date(
+def test_a_waiting_plants_scan_retires_the_renamed_series_and_marks_the_open_stop_out_of_date(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     site = capacity_site
     shaped = production_shaped(site)
-    before = {row.pk: stored(row) for row in (*shaped.renamed_series, shaped.open_derating)}
+    before = {row.pk: stored(row) for row in (*shaped.renamed_series, shaped.open_stop)}
     rejected = stored(shaped.rejected)
     viewer = viewer_of(site)
 
     claim(monkeypatch, shaped.scan, CLAIM_AT)
 
     [listed] = pending_listed(viewer, site)
-    derating_row = shaped.open_derating
-    assert (listed["id"], listed["status"]) == (derating_row.pk, "stale")
-    assert listed["revision"] == derating_row.revision + 1
-    assert without(stored(derating_row), "status", "revision") == without(
-        before[derating_row.pk], "status", "revision"
+    stop_row = shaped.open_stop
+    assert (listed["id"], listed["status"]) == (stop_row.pk, "stale")
+    assert listed["revision"] == stop_row.revision + 1
+    assert without(stored(stop_row), "status", "revision") == without(
+        before[stop_row.pk], "status", "revision"
     )
     for row in shaped.renamed_series:
         assert stored(row) == before[row.pk] | {"retired_at": CLAIM_AT}
@@ -439,7 +408,7 @@ def test_a_waiting_plants_scan_retires_the_renamed_series_and_marks_the_open_der
     } == after_first
 
 
-def test_a_scan_waiting_for_its_meter_retires_the_renamed_series_and_keeps_its_open_derating(
+def test_a_scan_waiting_for_its_meter_retires_the_renamed_series_and_keeps_its_open_stop(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     site = capacity_site
@@ -451,7 +420,7 @@ def test_a_scan_waiting_for_its_meter_retires_the_renamed_series_and_keeps_its_o
     [renamed, open_one] = record(
         site,
         recovered_stop(old_satellite(configuration, meter), STOP_DAYS[0]),
-        derating(built(configuration, SOLCAST, meter)),
+        open_stop(built(configuration, SOLCAST, meter)),
     )
     detach(monkeypatch, site.plant, site.system.admin, CLAIM_AT - HOUR)
     waited = OutageDetectionScan.objects.get(pk=scan.pk)
@@ -480,8 +449,8 @@ def test_recording_a_reference_retires_the_renamed_series_before_any_scan(
     restart("reference", site, now=CLAIM_AT)
 
     [listed] = pending_listed(viewer, site)
-    assert (listed["id"], listed["status"]) == (shaped.open_derating.pk, "stale")
-    assert listed["revision"] == shaped.open_derating.revision + 1
+    assert (listed["id"], listed["status"]) == (shaped.open_stop.pk, "stale")
+    assert listed["revision"] == shaped.open_stop.revision + 1
     for row in shaped.renamed_series:
         row.refresh_from_db()
         assert row.retired_at == CLAIM_AT
@@ -504,17 +473,17 @@ def test_recording_the_identical_reference_again_retires_the_renamed_series(
     assert renamed.retired_at == CLAIM_AT
 
 
-def unevaluated_derating(
+def unevaluated_stop(
     site: CapacitySite, monkeypatch: pytest.MonkeyPatch, why: str
 ) -> tuple[OutageCandidate, OutageDetectionScan]:
     if why == "earlier_configuration":
-        [row] = record(site, derating(built(configuration_of(site), SOLCAST)))
+        [row] = record(site, open_stop(built(configuration_of(site), SOLCAST)))
         reconfigure(site)
         return row, steering_scan(site)
     if why == "earlier_meter":
         connection = connect(site.plant, site.system.admin)
         configuration = configuration_of(site)
-        [row] = record(site, derating(built(configuration, SOLCAST, meter_of(configuration))))
+        [row] = record(site, open_stop(built(configuration, SOLCAST, meter_of(configuration))))
         connection.revision += 1
         connection.provider_plant_id += 1
         connection.eic = "40X000000000002P"
@@ -523,17 +492,17 @@ def unevaluated_derating(
         return row, steering_scan(site)
     configuration = configuration_of(site)
     if why == "void_decision":
-        [row] = record(site, derating(built(configuration, SOLCAST)))
+        [row] = record(site, open_stop(built(configuration, SOLCAST)))
         void = reference_models_of(configuration) | {SATELLITE: EARLIER_SATELLITE_MODEL}
         return row, steering_scan(site, models=void)
     if why == "unnamed_meter":
         unnamed = built(configuration, SOLCAST)
         del unnamed["meter_identity_revision_id"]
-        [row] = record(site, derating(unnamed))
+        [row] = record(site, open_stop(unnamed))
         assert "meter_identity_revision_id" not in row.evidence
         return row, steering_scan(site)
     assert why == "other_source"
-    [row] = record(site, derating(built(configuration, SATELLITE)))
+    [row] = record(site, open_stop(built(configuration, SATELLITE)))
     return row, steering_scan(site, source=SOLCAST)
 
 
@@ -541,11 +510,11 @@ def unevaluated_derating(
     "why",
     ["earlier_configuration", "earlier_meter", "void_decision", "other_source", "unnamed_meter"],
 )
-def test_an_open_derating_no_scan_evaluates_reads_out_of_date_and_stays_reviewable(
+def test_an_open_stop_no_scan_evaluates_reads_out_of_date_and_stays_reviewable(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, why: str
 ) -> None:
     site = capacity_site
-    row, scan = unevaluated_derating(site, monkeypatch, why)
+    row, scan = unevaluated_stop(site, monkeypatch, why)
     before, support = model_to_dict(row), support_of(row)
     viewer = viewer_of(site)
 
@@ -570,27 +539,6 @@ def test_an_open_derating_no_scan_evaluates_reads_out_of_date_and_stays_reviewab
     assert PlantIncident.objects.filter(plant=site.plant).count() == 1
 
 
-@pytest.mark.parametrize(
-    "sources", [("manual",), ("realtime_generation",)], ids=["manual", "unpinned_provider"]
-)
-def test_the_scan_continues_its_own_open_derating_on_the_same_row(
-    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch, sources: tuple[str, ...]
-) -> None:
-    site = capacity_site
-    configuration = configuration_of(site)
-    scan = steering_scan(site, state=derating_state(configuration, SOLCAST, sources=sources))
-    claim(monkeypatch, scan, CLAIM_AT)
-    [row] = OutageCandidate.objects.filter(plant=site.plant)
-    assert (row.status, row.evidence["meter_identity_revision_id"]) == ("ongoing", None)
-    assert row.evidence["meter_sources"] == list(sources)
-
-    claim(monkeypatch, scan, CLAIM_AT + RECHECK)
-    claim(monkeypatch, scan, CLAIM_AT + 2 * RECHECK)
-
-    [continued] = OutageCandidate.objects.filter(plant=site.plant)
-    assert (continued.pk, continued.status, continued.revision) == (row.pk, "ongoing", row.revision)
-
-
 def test_ended_candidates_of_a_built_series_and_reviewed_ones_are_untouched(
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -599,7 +547,7 @@ def test_ended_candidates_of_a_built_series_and_reviewed_ones_are_untouched(
     ended = record(
         site,
         recovered_stop(built(earlier, SOLCAST), STOP_DAYS[0]),
-        derating(built(earlier, SATELLITE), days=OLD_DAYS),
+        open_stop(built(earlier, SATELLITE), day=OLD_DAY, status="stale"),
     )
     assert [row.status for row in ended] == ["recovered", "stale"]
     renamed = old_satellite(earlier)
@@ -620,36 +568,6 @@ def test_ended_candidates_of_a_built_series_and_reviewed_ones_are_untouched(
     claim(monkeypatch, scan, CLAIM_AT + RECHECK)
 
     assert [stored(row) for row in rows] == kept
-
-
-def test_a_wait_marks_the_open_derating_out_of_date_and_the_detector_resumes_it(
-    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    site = capacity_site
-    configuration = configuration_of(site)
-    current = reference_models_of(configuration)
-    yesterday = local_yesterday(configuration)
-    scan = steering_scan(
-        site,
-        models=current | {SATELLITE: EARLIER_SATELLITE_MODEL},
-        state=derating_state(configuration, SOLCAST),
-    )
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(processed_through=yesterday - DAY)
-    [row] = record(site, derating(built(configuration, SOLCAST)), evidence_end=DETECTED)
-    assert row.evidence_end > row.observed_through
-    scan_days(monkeypatch, {yesterday: [(60.0, 36.0)] * 5})
-
-    claim(monkeypatch, scan, CLAIM_AT)
-
-    row.refresh_from_db()
-    assert (row.status, row.retired_at) == ("stale", None)
-    clock(monkeypatch, CLAIM_AT + HOUR)
-    record_reference(site, SOLCAST, CLAIM_AT + HOUR)
-    claim(monkeypatch, scan, CLAIM_AT + 2 * HOUR)
-
-    [resumed] = OutageCandidate.objects.filter(plant=site.plant)
-    assert (resumed.pk, resumed.status, resumed.retired_at) == (row.pk, "ongoing", None)
-    assert resumed.observed_through > row.observed_through
 
 
 @pytest.mark.parametrize("missing", ["reference_model", "configuration_id"])
@@ -705,7 +623,7 @@ def test_a_confirm_waiting_behind_a_scan_that_marks_the_candidate_out_of_date_is
     capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     site = capacity_site
-    [open_one] = record(site, derating(built(configuration_of(site), SOLCAST)))
+    [open_one] = record(site, open_stop(built(configuration_of(site), SOLCAST)))
     scan = waiting_scan(site)
     clock(monkeypatch, CLAIM_AT)
 

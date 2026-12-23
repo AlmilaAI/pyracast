@@ -55,6 +55,7 @@ from pyracast.plants.plan_comparison import (
     lower_error_summary,
     match_plan_to_forecast,
     rounded_decimal,
+    shown_difference,
 )
 from pyracast.plants.plan_source import plan_submission_deadline
 from tests.support.domain import NOW
@@ -272,6 +273,7 @@ def test_plan_results_only_carry_slim_customer_fields_and_ignore_company_plans(
         "date",
         "reason",
         "forecast_slot_at",
+        "forecast_calculated_afterwards",
         "provisional_production",
         "provisional_record_days",
         "plan_state",
@@ -545,12 +547,16 @@ def test_lower_error_hour_and_summary_shown_value_tie_rule() -> None:
     assert rounded_decimal(Decimal("-0.0001"), quantum=q_hour) == Decimal("0.000")
     assert rounded_decimal(Decimal("1e20"), quantum=q_sum) == Decimal("1e20")
 
-    # Per hour: tie at displayed value returns None even when raw differs
-    assert lower_error_hour(None, Decimal("1"), quantum=q_hour) is None
-    assert lower_error_hour(Decimal("1"), None, quantum=q_hour) is None
-    assert lower_error_hour(Decimal("10.0004"), Decimal("-9.9996"), quantum=q_hour) is None
-    assert lower_error_hour(Decimal("0.002"), Decimal("-0.003"), quantum=q_hour) == "forecast"
-    assert lower_error_hour(Decimal("-0.004"), Decimal("0.003"), quantum=q_hour) == "plan"
+    # Per hour: the difference is that of the two shown figures, and a tie of it returns None.
+    actual = Decimal("77.6")
+    assert shown_difference(Decimal("76.5"), actual, quantum=Decimal(1)) == Decimal(-1)
+    over = shown_difference(Decimal("10.0004"), Decimal(0), quantum=q_hour)
+    under = shown_difference(Decimal("-9.9996"), Decimal(0), quantum=q_hour)
+    assert lower_error_hour(over, under) is None
+    assert lower_error_hour(None, Decimal("1")) is None
+    assert lower_error_hour(Decimal("1"), None) is None
+    assert lower_error_hour(Decimal("0.002"), Decimal("-0.003")) == "forecast"
+    assert lower_error_hour(Decimal("-0.004"), Decimal("0.003")) == "plan"
 
     # Per card/summary: ordered pair (rounded_total, rounded_avg)
     assert (
@@ -628,11 +634,10 @@ def test_paired_overflow_keeps_average_finite_and_handles_unrepresentable_total(
     def _forbid_non_finite(token: str) -> NoReturn:
         raise ValueError(f"Non-finite JSON constant: {token}")
 
-    q_hour = Decimal("0.001")
     q_sum = Decimal("0.01")
     assert rounded_decimal(Decimal("1e308"), quantum=q_sum) == Decimal("1e308")
     assert rounded_decimal(Decimal("2e308"), quantum=q_sum) == Decimal("2e308")
-    assert lower_error_hour(Decimal("1e308"), Decimal("10"), quantum=q_hour) == "plan"
+    assert lower_error_hour(Decimal("1e308"), Decimal("10")) == "plan"
     assert (
         lower_error_summary(
             Decimal("2e308"), Decimal("1e308"), Decimal("20"), Decimal("1"), quantum=q_sum

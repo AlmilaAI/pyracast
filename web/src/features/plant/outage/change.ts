@@ -5,7 +5,6 @@ import type { OutageChange, OutageRow } from "./model";
 export function contentOf(change: OutageChange) {
     return {
         action: change.action,
-        reason: serverTrim(change.reason),
         ...(change.action === "create"
             ? {}
             : { incident_id: change.outage.id }),
@@ -16,6 +15,10 @@ export function contentOf(change: OutageChange) {
             ? { further_periods: change.further }
             : {}),
         ...(change.action === "resolve" ? { ends_at: change.ends_at } : {}),
+        // The server strips the reason before it compares a proposal with an earlier one.
+        ...(change.action === "cancel"
+            ? { reason: serverTrim(change.reason) }
+            : {}),
     };
 }
 

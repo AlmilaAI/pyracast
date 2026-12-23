@@ -37,6 +37,7 @@ from pyracast.metering.models import (
 from pyracast.metering.periods import publish_meter_edition, store_answer
 from pyracast.method_forecasts import outage_runtime, outage_sources
 from pyracast.method_forecasts.outage_runtime import (
+    RECHECK,
     deliver_outage_detection,
     dispatch_outage_detection,
     request_outage_rescan,
@@ -45,21 +46,16 @@ from pyracast.openmeteo.satellite import HOUR
 from pyracast.orchestration.kinds import OUTAGE_DETECTION
 from pyracast.plants import measurements
 from pyracast.plants.capacity import (
-    CapacityArray,
     Row,
     assumed_array_for_mounting,
     current_capacity,
     record_capacity,
 )
 from pyracast.plants.models import (
-    ArrayPlacement,
     CapacityOrigin,
     MountingType,
-    MountKind,
-    ObservationQuality,
     ProductionImportJob,
     ProductionImportJobStatus,
-    ProductionObservation,
 )
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -81,10 +77,6 @@ from tests.support.satellite import serve_satellite, steady
 pytestmark = pytest.mark.django_db(transaction=True)
 
 DAY = timedelta(days=1)
-MULTI_FACE_ARRAYS = (
-    CapacityArray(Decimal("0.5"), ArrayPlacement.ROOF, MountKind.FIXED, tilt=15.0, azimuth=180.0),
-    CapacityArray(Decimal("0.5"), ArrayPlacement.ROOF, MountKind.FIXED, tilt=15.0, azimuth=90.0),
-)
 
 
 class _PlantListClient(FixtureClient):
@@ -1054,67 +1046,60 @@ def test_open_epias_collection_job_trims_upper_bound_until_filled(
 def test_renamed_reference_model_voids_prior_decision_and_records_new_model(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
+    from tests.support.outage_scan import decision_evidence
+
     approved_at = midday(date(2026, 6, 1))
-    now = midday(date(2026, 10, 21))
+    now = midday(date(2026, 7, 11))
     harness = make_unbound_plant(
         monkeypatch,
         approved_at=approved_at,
         first_day=date(2026, 6, 1),
-        mounting_type=MountingType.TRACKING,
+        mounting_type=MountingType.FIXED,
         label="fence-model",
     )
-    q2 = day_range(date(2026, 6, 1), date(2026, 6, 30))
-    q4 = day_range(date(2026, 10, 1), date(2026, 10, 20))
-    seed_satellite_matched_production(
-        harness, [*q2, *q4], ghi_wm2=400.0, ratio_for_day=0.80, recorded_at=approved_at
+    first_decision = OutageReferenceDecision.objects.create(
+        configuration=harness.configuration,
+        source=OutageReferenceSource.SATELLITE,
+        evidence=decision_evidence(harness.configuration),
     )
-    serve_satellite(monkeypatch, settings, steady(400.0, 400.0))
-
-    _, after_first = cycle_outage_until(
-        monkeypatch,
-        now,
-        lambda: OutageReferenceDecision.objects.filter(configuration__plant=harness.plant).exists(),
-        max_cycles=25,
-    )
-    first_decision = OutageReferenceDecision.objects.get(configuration__plant=harness.plant)
     assert first_decision.evidence["reference_models"] == {
-        OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1"
+        OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4/horizontal-irradiance-v1"
     }
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0))
+    drain_outage_queue(monkeypatch, now)
+    scan = OutageDetectionScan.objects.get(plant=harness.plant)
+    assert scan.checkpoint["detector"]["reference_model"] == (
+        "dwd_sis_europe_africa_v4/horizontal-irradiance-v1"
+    )
 
-    # Switch layout tracking -> multi-face fixed (renames satellite reference model).
-    # Record revision 2 observations matching horizontal irradiance across Q2 + Q4.
+    # The layout is corrected from fixed panels to a tracker, which renames the satellite model.
     record_capacity(
         harness.plant,
-        rows=(Row(1, date(2026, 6, 1), 100.0, 100.0, arrays=MULTI_FACE_ARRAYS),),
+        rows=(
+            Row(
+                1,
+                date(2026, 6, 1),
+                100.0,
+                100.0,
+                arrays=(assumed_array_for_mounting(MountingType.TRACKING),),
+            ),
+        ),
         origin=CapacityOrigin.WORKSPACE,
         revision=current_capacity(harness.plant.pk).revision + 1,
-        recorded_at=after_first + timedelta(minutes=1),
+        recorded_at=now + timedelta(minutes=1),
         actor=harness.member,
     )
-    old_obs = list(ProductionObservation.objects.filter(plant=harness.plant, is_current=True))
-    ProductionObservation.objects.filter(pk__in=[o.pk for o in old_obs]).update(is_current=False)
-    revised_obs = [
-        ProductionObservation(
-            plant=obs.plant,
-            configuration=obs.configuration,
-            measurement_basis=obs.measurement_basis,
-            code_run=obs.code_run,
-            starts_at=obs.starts_at,
-            ends_at=obs.ends_at,
-            energy_mwh=32.0,
-            quality=ObservationQuality.VALID,
-            recorded_by=harness.member,
-            source="tenant-entered",
-            supersedes=obs,
-            created_at=after_first + timedelta(minutes=2),
-        )
-        for obs in old_obs
-    ]
-    ProductionObservation.objects.bulk_create(revised_obs)
+    seed_satellite_matched_production(
+        harness,
+        day_range(date(2026, 6, 1), date(2026, 7, 10)),
+        ghi_wm2=400.0,
+        ratio_for_day=0.80,
+        recorded_at=approved_at,
+    )
 
     cycle_outage_until(
         monkeypatch,
-        after_first + timedelta(minutes=5),
+        now + RECHECK,
         lambda: (
             OutageReferenceDecision.objects.filter(configuration__plant=harness.plant).count() == 2
         ),
@@ -1123,7 +1108,7 @@ def test_renamed_reference_model_voids_prior_decision_and_records_new_model(
     latest = OutageReferenceDecision.objects.filter(configuration__plant=harness.plant).latest("pk")
     assert latest.pk != first_decision.pk
     assert latest.evidence["reference_models"] == {
-        OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4/horizontal-irradiance-v1"
+        OutageReferenceSource.SATELLITE: "dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1"
     }
 
 

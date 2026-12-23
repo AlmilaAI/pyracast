@@ -1,12 +1,12 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { OutageApproval } from "./outage-approval";
 import type { ApprovalLink } from "./loss-placement";
 import { DisplayError } from "@/lib/api/errors";
 import { toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { CheckboxField, formText, type Submitted } from "@/ui/form";
+import { TextAreaField, formText, type Submitted } from "@/ui/form";
 import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
@@ -23,7 +23,6 @@ import {
 import styles from "./outage-editor.module.css";
 import {
     OutageWorkflowForm,
-    useHeldFocus,
     type OutageFormState,
 } from "./outage-workflow-form";
 
@@ -40,29 +39,31 @@ function OutagePeriod({
     const t = useTranslations("Outages");
     const format = useFormat();
     const label = useLabel();
-    const kind = label("IncidentKind", outage.kind);
-    const partial = isPartial(outage.effect);
-    const time = (value: string) =>
-        partial ? format.date(value, timezone) : format.time(value, timezone);
-    return (
-        <p>
-            {partial
-                ? t("firstDayLine", { kind, day: time(outage.starts_at) })
-                : outage.title
-                  ? t("started", { kind, time: time(outage.starts_at) })
-                  : t("startLine", { time: time(outage.starts_at) })}
-            {outage.status !== "cancelled" && outage.ends_at
-                ? partial
-                    ? t("backInServiceLine", { day: time(outage.ends_at) })
-                    : t(
-                          outage.ended_from_production
-                              ? "resolvedFromProduction"
-                              : "resolved",
-                          { time: time(outage.ends_at) },
-                      )
-                : null}
-        </p>
-    );
+    const { starts_at, status } = outage;
+    const ends_at = status === "cancelled" ? null : outage.ends_at;
+    const lines = [];
+    // The heading of a record without a title names its kind.
+    if (outage.title) lines.push(label("IncidentKind", outage.kind));
+    if (isPartial(outage.effect)) {
+        const day = format.date(starts_at, timezone);
+        lines.push(
+            t(status === "active" ? "sinceLine" : "startedOnLine", { day }),
+        );
+        if (ends_at)
+            lines.push(
+                t("backInServiceLine", { day: format.date(ends_at, timezone) }),
+            );
+    } else if (ends_at) {
+        const period = format.period(starts_at, ends_at, timezone);
+        lines.push(
+            outage.ended_from_production
+                ? t("endedFromProduction", { period })
+                : period,
+        );
+    } else {
+        lines.push(t("startLine", { time: format.time(starts_at, timezone) }));
+    }
+    return <p>{lines.join(" · ")}</p>;
 }
 
 function OutageEffect({ outage }: { outage: Outage }) {
@@ -131,13 +132,10 @@ export function OutageCard({
     onDiscard: () => void;
     onSubmit: Submit;
 }) {
-    const { timezone, direct, controls, hold } = form;
+    const { timezone, controls } = form;
     const t = useTranslations("Outages");
-    const proposals = useTranslations("ChangeRequests");
     const format = useFormat();
     const title = useOutageTitle()(outage);
-    const cancellation = useRef<HTMLDetailsElement>(null);
-    const summary = useRef<HTMLElement>(null);
     const lossSlotRef = useCallback(
         (node: HTMLDivElement | null) => {
             onLossSlot?.(outage.id, node);
@@ -146,7 +144,6 @@ export function OutageCard({
     );
     const resolving = workflow?.kind === "resolve" ? workflow : null;
     const cancelling = workflow?.kind === "cancel" ? workflow : null;
-    useHeldFocus(cancelling && hold, cancellation, summary);
     return (
         <article
             className="provenance"
@@ -195,7 +192,7 @@ export function OutageCard({
                         disabled={!controls.acts}
                         onClick={() => onOpen("update")}
                     >
-                        {direct ? t("editReport") : proposals("proposeUpdate")}
+                        {t("editReport")}
                     </button>
                     {showResolveAction && (
                         <button
@@ -219,10 +216,9 @@ export function OutageCard({
                 />
             )}
             {(offered || cancelling) && (
-                <details ref={cancellation} open={!!cancelling}>
+                <details open={!!cancelling}>
                     {/* The screen decides whether the cancellation is open, so the summary asks it instead of toggling. */}
                     <summary
-                        ref={summary}
                         data-opens="cancel"
                         data-outage={outage.id}
                         aria-disabled={!controls.acts || undefined}
@@ -233,11 +229,11 @@ export function OutageCard({
                             } else if (controls.acts) onOpen("cancel");
                         }}
                     >
-                        {outage.status === "planned"
-                            ? t(direct ? "cancelPlan" : "proposePlanCancel")
-                            : direct
-                              ? t("cancelAnIncorrectEntry")
-                              : proposals("proposeCancellation")}
+                        {t(
+                            outage.status === "planned"
+                                ? "cancelPlan"
+                                : "cancelOutage",
+                        )}
                     </summary>
                     {cancelling && (
                         <CancelOutageForm
@@ -245,6 +241,7 @@ export function OutageCard({
                             workflow={cancelling}
                             {...form}
                             onSubmit={onSubmit}
+                            onClose={onClose}
                             onDiscard={onDiscard}
                         />
                     )}
@@ -285,14 +282,13 @@ function ResolveOutageForm({
             action: "resolve",
             outage,
             ends_at: ends,
-            reason: formText(data, "reason"),
         };
     };
     return (
         <OutageWorkflowForm
             {...form}
             stale={stale}
-            saveLabel={t("saveResolution")}
+            saveLabel={t("save")}
             dismissFocus='input[name="ends_at"]'
             changeOf={changeOf}
             onSubmit={(data) => onSubmit(changeOf(data))}
@@ -326,10 +322,12 @@ function ResolveOutageForm({
 function CancelOutageForm({
     workflow: { outage, stale },
     onSubmit,
+    onClose,
     onDiscard,
     ...form
-}: FormProps & { onDiscard: () => void }) {
+}: FormProps & { onClose: () => void; onDiscard: () => void }) {
     const t = useTranslations("Outages");
+    const proposals = useTranslations("ChangeRequests");
     const planned = outage.status === "planned";
     const changeOf = (data: FormData): OutageChange => ({
         action: "cancel",
@@ -345,9 +343,14 @@ function CancelOutageForm({
             changeOf={changeOf}
             onSubmit={(data) => onSubmit(changeOf(data))}
             onDiscard={onDiscard}
+            close={{ label: t("closeForm"), onClose }}
         >
-            {!planned && (
-                <CheckboxField label={t("confirmationIncorrect")} required />
+            {!form.direct && !planned && (
+                <TextAreaField
+                    label={proposals("optionalReason")}
+                    name="reason"
+                    maxLength={500}
+                />
             )}
         </OutageWorkflowForm>
     );

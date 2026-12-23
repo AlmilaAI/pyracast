@@ -3280,6 +3280,11 @@ details details {
 .inbox-filters {
     margin-bottom: var(--space-5);
 }
+.inbox-filters .button[aria-pressed="true"] {
+    border-color: var(--green-267);
+    background: var(--teal-65);
+    color: var(--teal-824);
+}
 .inbox-card,
 .inbox-detail,
 .proposal-comparison,
@@ -3362,9 +3367,6 @@ details details {
     display: grid;
     gap: var(--space-4);
     margin-top: var(--space-4);
-}
-.inbox-decisions > button {
-    justify-self: start;
 }
 .submission-reason {
     white-space: pre-wrap;

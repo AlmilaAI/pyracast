@@ -15,10 +15,11 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
     ReminderSchedule,
 )
-from pyracast.notifications.send_window import may_wait, wait_cutoff
+from pyracast.notifications.send_window import last_safe_dispatch_at, may_wait, wait_cutoff
 from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
 from pyracast.plants.method_outlook import provisional_record_days
+from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.update_clock import morning_of
 
 _ENDED_UNSENT = Q(
@@ -58,6 +59,14 @@ def slot_days(delivery: NotificationDelivery) -> tuple[date, date]:
         return delivery.target_date - timedelta(days=1), delivery.target_date
     today = delivery.scheduled_for.astimezone(ZoneInfo(delivery.schedule.region.timezone)).date()
     return today, today + timedelta(days=1)
+
+
+def later_mail_by(delivery: NotificationDelivery, moment: datetime) -> datetime | None:
+    """By when an updated forecast may still follow a regular email that leaves at `moment`."""
+    if delivery.is_update:
+        return None
+    window = gate_window(MarketGate.PLAN, slot_days(delivery)[1])
+    return window.cutoff_at if moment < last_safe_dispatch_at(window) else None
 
 
 def days_on_page(

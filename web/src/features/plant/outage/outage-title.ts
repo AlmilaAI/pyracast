@@ -1,9 +1,9 @@
 import { useLabel } from "@/ui/vocabulary";
-import type { Outage } from "./model";
+import type { NamedOutage } from "./model";
 
-// A planned outage carries a reason and no title of its own.
+// An outage without a title is called by its kind.
 export function useOutageTitle() {
     const label = useLabel();
-    return ({ title, kind }: Pick<Outage, "title" | "kind">) =>
+    return ({ title, kind }: NamedOutage) =>
         title || label("IncidentKind", kind);
 }

@@ -39,7 +39,6 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedules import confirm_official_schedule_basis
 from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
-from pyracast.method_forecasts.outage_runtime import record_outage_reference
 from pyracast.orchestration.delivery_health import (
     DISPATCH_LAG,
     Window,
@@ -80,7 +79,12 @@ from tests.support.meter_periods import seed_activation
 from tests.support.metering import disconnect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
-from tests.support.outage_scan import benchmark, legacy_state, reference_models_of
+from tests.support.outage_scan import (
+    benchmark,
+    legacy_state,
+    record_outage_reference,
+    reference_models_of,
+)
 from tests.support.plant_operations import make_plant
 from tests.support.satellite import serve_satellite, steady
 from tests.support.stop_questions import RUNNING, asked_stop
@@ -789,7 +793,7 @@ def test_outage_reference_advisory_vs_actionable_split_and_prompt_clearing(
         monkeypatch,
         approved_at=approved_at,
         first_day=date(2026, 6, 1),
-        mounting_type=MountingType.FIXED,
+        mounting_type=MountingType.TRACKING,
         label="area-out",
     )
     PlantConfiguration.objects.filter(pk=out_of_area.configuration.pk).update(
@@ -849,11 +853,17 @@ def test_outage_reference_advisory_vs_actionable_split_and_prompt_clearing(
         monkeypatch,
         approved_at=approved_at,
         first_day=date(2026, 6, 1),
-        mounting_type=MountingType.FIXED,
+        mounting_type=MountingType.TRACKING,
         label="sat-override",
     )
-    seed_satellite_matched_production(refused, days, ghi_wm2=600.0, recorded_at=approved_at)
-    serve_satellite(monkeypatch, settings, steady(600.0, 600.0))
+    seed_satellite_matched_production(
+        refused,
+        days,
+        ghi_wm2=400.0,
+        ratio_for_day=lambda d, _i: 0.80 if d <= date(2026, 6, 14) else 0.50,
+        recorded_at=approved_at,
+    )
+    serve_satellite(monkeypatch, settings, steady(400.0, 400.0))
     _, after_refusal = cycle_outage_until(
         monkeypatch,
         now,
@@ -869,12 +879,14 @@ def test_outage_reference_advisory_vs_actionable_split_and_prompt_clearing(
     ref_scan = OutageDetectionScan.objects.get(plant=refused.plant)
     assert (
         ref_scan.reference_unresolved_reason
-        == OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED
+        == OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED
     )
     # Add a new day so gathering is needed, and clear unverified_opening_weight so the
     # actionable blocker overwrites the rule refusal.
     next_day = date(2026, 7, 11)
-    seed_satellite_matched_production(refused, [next_day], ghi_wm2=600.0, recorded_at=after_refusal)
+    seed_satellite_matched_production(
+        refused, [next_day], ghi_wm2=400.0, ratio_for_day=0.50, recorded_at=after_refusal
+    )
     paid = WeatherService.objects.get(mode=Mode.PAID)
     WeatherService.objects.filter(pk=paid.pk).update(unverified_opening_weight=None)
     t_block = midday(date(2026, 7, 12))
@@ -906,7 +918,7 @@ def test_outage_reference_advisory_vs_actionable_split_and_prompt_clearing(
         t_block + timedelta(minutes=1)
     ).get(refused.region.pk, ())
 
-    # Next UTC day gathers the missing day and recomputes the standing seasonal rule refusal!
+    # Next UTC day gathers the missing day and recomputes the standing rule refusal!
     t_next = midday(date(2026, 7, 13))
     cycle_outage_until(
         monkeypatch,
@@ -917,7 +929,7 @@ def test_outage_reference_advisory_vs_actionable_split_and_prompt_clearing(
     ref_scan.refresh_from_db()
     assert (
         ref_scan.reference_unresolved_reason
-        == OutageReferenceUnresolvedReason.SINGLE_SOURCE_SEASONAL_REFUSED
+        == OutageReferenceUnresolvedReason.SINGLE_SOURCE_ACCURACY_REFUSED
     )
 
 

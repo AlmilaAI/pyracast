@@ -23,7 +23,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.subscriptions import expected_meter_delivery_days
 from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
-from pyracast.plants.layout import method_serves_rows
+from pyracast.plants.layout import forecast_rows, method_serves_rows
 from pyracast.plants.measurements import (
     meter_configuration_snapshot,
     select_configuration_meter,
@@ -128,20 +128,20 @@ def _period(
     plant: Plant, now: datetime, facts: PlantMethodFacts, capacity: PlantCapacity
 ) -> Period | None:
     configuration = plant.current_configuration
+    region = plant.region
+    zone = ZoneInfo(region.timezone)
+    today = now.astimezone(zone).date()
     if configuration is None or not method_serves_rows(
-        capacity_rows(capacity), configuration.measurement_basis
+        forecast_rows(capacity_rows(capacity), today), configuration.measurement_basis
     ):
         return None
-    region = plant.region
     if update_start(region) is None:
         return None
 
-    zone = ZoneInfo(region.timezone)
     first = max(SINGLE_RUNS_FROM.date() + 2 * DAY, first_day_with_history(facts, capacity))
     first_job = first_morning_at(plant)
     boundary = facts.recorded_at if first_job is None else first_job
     first_issue = first_live_issue_day(plant)
-    today = now.astimezone(zone).date()
     last = min(today - DAY, boundary.astimezone(zone).date() + DAY)
     if first_issue is not None:
         last = min(last, first_issue - DAY)
@@ -481,14 +481,28 @@ def _period_slots(period: Period) -> tuple[Slot, ...]:
     return tuple(day_ahead_slot(period.first + offset * DAY) for offset in range(days))
 
 
+def _estimated_days(selection: Selection, period: Period) -> set[date]:
+    """The days with an estimate from any morning time."""
+    return set(
+        MethodIssue.objects.filter(
+            plant=selection.plant,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            target_date__range=(period.first, period.last),
+        ).values_list("target_date", flat=True)
+    )
+
+
 def _default_days(selection: Selection, period: Period) -> tuple[date, date] | None:
-    slots = _period_slots(period)
-    days = len(slots)
-    missing = [item.slot.target_date for item in _work(selection, slots)]
+    estimated = _estimated_days(selection, period)
+    missing = [
+        item.slot.target_date
+        for item in _work(selection, _period_slots(period))
+        if item.state != SlotState.ABSENT or item.slot.target_date not in estimated
+    ]
     if not missing:
         return None
-    last = period.last if days <= MAX_UNITS else max(missing)
-    return max(period.first, last - (MAX_UNITS - 1) * DAY), last
+    last = max(missing)
+    return max(min(missing), last - (MAX_UNITS - 1) * DAY), last
 
 
 def selection_plant(region_id: int) -> Plant | None:
@@ -570,14 +584,7 @@ def corrected_work(
 
 
 def _missing_days(selection: Selection, period: Period) -> list[SlotAssessment]:
-    # An estimate at any morning time counts: a new morning time does not calculate the past again.
-    estimated = set(
-        MethodIssue.objects.filter(
-            plant=selection.plant,
-            origin=MethodIssueOrigin.RETROSPECTIVE,
-            target_date__range=(period.first, period.last),
-        ).values_list("target_date", flat=True)
-    )
+    estimated = _estimated_days(selection, period)
     slots = tuple(
         slot for slot in reversed(_period_slots(period)) if slot.target_date not in estimated
     )

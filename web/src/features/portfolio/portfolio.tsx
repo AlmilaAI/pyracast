@@ -14,6 +14,7 @@ import { PlantList } from "./plant-list";
 import { matchesSearch } from "./portfolio-search";
 import {
     clearDraft,
+    holdsDraft,
     readDraft,
     writeDraft,
     type DraftPolicy,
@@ -200,7 +201,11 @@ export function Portfolio() {
                             className="button secondary"
                             onClick={() => {
                                 setDiscardedDraft(savedDraft);
-                                if (draftScope) clearDraft(draftScope);
+                                if (
+                                    draftScope &&
+                                    holdsDraft(draftScope, savedDraft)
+                                )
+                                    clearDraft(draftScope);
                                 setDraftVersion((n) => n + 1);
                             }}
                         >

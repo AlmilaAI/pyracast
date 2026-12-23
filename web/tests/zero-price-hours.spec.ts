@@ -112,7 +112,7 @@ test("a viewer proposes one period and is told of the others", async ({
         "2026-11-11T09:00",
     );
     await expect(
-        page.getByText("Propose these hours separately: 13:00\u201318:00."),
+        page.getByText("Send these hours separately: 13:00\u201318:00."),
     ).toBeVisible();
 });
 

@@ -449,7 +449,7 @@ def test_a_restarted_reminder_waits_for_a_catch_up_issue_and_reports_it_whole(
     finish(job, local("10:55"))
     assert process_notification(delivery_id, local("10:56"))
     message = assert_sent(delivery_id, issue_id=catch_up.pk, kind="current", late=True, stale=False)
-    assert "Tomorrow (Wed 11 Nov 2026): 0.00 MWh" in message.body
+    assert "Tomorrow · Wed 11 Nov 2026: 0.00 MWh" in message.body
     assert "Includes the recorded full outage. Without it: 140.00 MWh." in message.body
     sheet = attached_sheet(message)
     row = next(cell.row for cell in sheet["A"] if cell.value == datetime(2026, 11, 11))
@@ -534,6 +534,27 @@ def test_a_failed_recomposition_sends_the_plain_notice_with_its_due_time(
     assert not message.attachments
 
 
+@pytest.mark.parametrize("plain", [False, True], ids=["mail", "plain notice"])
+def test_a_retry_after_the_last_update_promises_no_other_email(
+    site: Site, monkeypatch: pytest.MonkeyPatch, plain: bool
+) -> None:
+    finish(morning_job(site, SlotStatus.PENDING), local("09:20"))
+    if plain:
+        monkeypatch.setattr(jobs, "prepare_delivery", refuse)
+    delivery_id = reminder(local("15:20"))
+    with recording(reply=refuse):
+        assert not process_notification(delivery_id, local("15:20"))
+    refused = stored(delivery_id).prepared_message
+    assert refused is not None
+    with recording() as sent:
+        assert process_notification(delivery_id, local("15:26"))
+    (after,) = sent
+    promise = "If it becomes ready, we will email you again by 15:25."
+    assert promise in refused["body"]
+    assert promise not in after.body
+    assert "Tomorrow's forecast is not ready yet." in after.body
+
+
 @pytest.mark.parametrize("missing", ["tomorrow", "today"])
 def test_a_late_reminder_with_one_day_missing_says_when_it_was_due(
     site: Site, missing: str
@@ -548,7 +569,8 @@ def test_a_late_reminder_with_one_day_missing_says_when_it_was_due(
     message = only_mail()
     assert due_line() in message.body
     assert due_line() in html(message)
-    assert "No forecast data for this day." in message.body
+    gap = "Tomorrow's forecast is not ready yet." if missing == "tomorrow" else "No forecast data"
+    assert gap in message.body
     assert ("140.00 MWh" in message.body) is (missing == "today")
 
 
@@ -779,9 +801,10 @@ def test_mail_turned_off_after_an_interrupted_send_cancels_its_late_refusal(
     assert (len(sent), resent) == (0 if refused else 1, [])
 
 
-def outcome_update(sql: str) -> bool:
-    return sql.startswith('UPDATE "notifications_notificationdelivery"') and (
-        '"lease_token" = ' in sql.partition(" WHERE ")[2]
+def outcome_lock(sql: str) -> bool:
+    """The recording of an outcome locks its delivery by the lease it was sent under."""
+    return sql.endswith("FOR NO KEY UPDATE") and (
+        '"notifications_notificationdelivery"."lease_token" = ' in sql.partition(" WHERE ")[2]
     )
 
 
@@ -809,7 +832,7 @@ def test_a_refusal_committed_during_a_settings_save_leaves_nothing_to_retry(
     later = SLOT + LEASE_DURATION + 2 * SECOND
     with recording(action=action, reply=reply) as sent:
         behind_held_statement(
-            outcome_update,
+            outcome_lock,
             lambda: process_notification(delivery_id, SLOT),
             lambda: save_mail(system, later, enabled=False),
         )
@@ -834,7 +857,7 @@ def test_a_refusal_committed_during_a_trash_leaves_nothing_to_send_after_a_resto
     access = (Member(system.member), system.tenant.pk, system.region.pk)
     with recording(action=action, reply=reply) as sent:
         behind_held_statement(
-            outcome_update,
+            outcome_lock,
             lambda: process_notification(delivery_id, SLOT),
             lambda: trash_region(*access),
         )

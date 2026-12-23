@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from html import unescape
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -65,12 +66,14 @@ def test_schedule_pins_explicit_language_for_every_recipient_and_defaults_to_eng
         (
             "en",
             "no forecast for Wed 11 Nov",
-            "The forecast for Wednesday 11 November 2026 could not be prepared.",
+            "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again "
+            "by 15:25.",
         ),
         (
             "tr",
-            "11 Kas\u0131m Çarşamba tahmini haz\u0131rlanamad\u0131",
-            "11 Kas\u0131m 2026 Çarşamba için üretim tahmini haz\u0131rlanamad\u0131.",
+            "11 Kas\u0131m Çarşamba tahmini henüz yok",
+            "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
+            "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz.",
         ),
     ],
 )
@@ -88,7 +91,7 @@ def test_missing_saved_data_is_reported_in_the_pinned_language_without_inventing
     assert isinstance(message, EmailMultiAlternatives)
     assert message.subject == f"Site: {subject} · Tenant"
     assert missing in message.body
-    assert missing in str(message.alternatives[0][0])
+    assert missing in unescape(str(message.alternatives[0][0]))
     assert "kWh/m²" not in message.body
     assert not message.attachments
     assert message.extra_headers["Content-Language"] == language
@@ -110,7 +113,7 @@ def test_mail_rendering_restores_the_caller_language_and_preserves_typed_workboo
         message = build_message(delivery)
         assert translation.get_language() == "en"
     assert "\u00fcretim tahmini" in message.body
-    assert "Yar\u0131n (11 Kas\u0131m 2026 \u00c7ar\u015famba): 150,00 MWh" in message.body
+    assert "Yar\u0131n · 11 Kas\u0131m 2026 \u00c7ar\u015famba: 150,00 MWh" in message.body
     sheet = attached_sheet(message)
     assert sheet.title == "Tahmin"
     assert sheet["A7"].value == datetime(2026, 11, 11)

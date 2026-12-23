@@ -16,15 +16,20 @@ from pyracast.method_forecasts.weather_history_progress import weather_history_p
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.openmeteo.series import Model
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration import waiting_steps
+from pyracast.orchestration.delivery_health import CHECKS, delivery_health
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.models import Plant
+from pyracast.platform_admin import read_models
+from pyracast.platform_admin.health import action_url
 from pyracast.platform_admin.read_models import (
+    PLANT_SCOPES,
     operations_context,
     plant_list_context,
     recent_work_context,
 )
+from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
 from tests.support.delivery_health import NOW, recent_forecast, weather_issue
 from tests.support.domain import make_system
@@ -193,6 +198,52 @@ def test_weather_key_alarm_links_to_the_affected_plant(
     filtered = client.get(url, headers={"Accept-Language": language})
     assert [row.id for row in filtered.context["plants"]] == [system.region.pk]
     assert reason in filtered.content.decode()
+
+
+PLANT_ALARMS = [item.key for item in CHECKS if item.alarm and item.scope in PLANT_SCOPES]
+
+
+@pytest.mark.parametrize("issue", PLANT_ALARMS)
+def test_the_page_behind_every_plant_alarm_opens_and_says_why_a_plant_is_listed(
+    monkeypatch: pytest.MonkeyPatch, issue: str
+) -> None:
+    system, _ = make_plant(monkeypatch)
+    region = system.region
+    monkeypatch.setattr(read_models, "listed", lambda *_: Region.objects.filter(pk=region.pk))
+    if issue == waiting_steps.CHECK_KEY:
+        Region.objects.filter(pk=region.pk).update(status=RegionStatus.PENDING)
+    client, _ = verified_admin()
+
+    page = client.get(action_url(issue))
+
+    assert page.status_code == 200
+    assert page.context["health_filter"].key == issue
+    [plant] = page.context["plants"]
+    assert plant.id == region.pk
+    assert plant.issue_reasons or plant.issue_actions
+
+
+@pytest.mark.parametrize(
+    ("language", "issue", "reason"),
+    [
+        ("en", "overdue_forecast_updates", "has waited past its target time"),
+        ("tr", "overdue_forecast_updates", "tahmin güncellemesi hedef süreyi aşt\u0131"),
+        ("en", "failed_forecast_updates", "The update is tried again every hour"),
+        ("tr", "failed_forecast_updates", "Güncelleme her saat yeniden denenir"),
+    ],
+)
+def test_a_late_or_failed_forecast_update_is_explained_at_its_plant(
+    monkeypatch: pytest.MonkeyPatch, language: str, issue: str, reason: str
+) -> None:
+    system, _ = make_plant(monkeypatch)
+    region = system.region
+    monkeypatch.setattr(read_models, "listed", lambda *_: Region.objects.filter(pk=region.pk))
+    client, _ = verified_admin()
+
+    page = client.get(action_url(issue), headers={"Accept-Language": language})
+
+    [plant] = page.context["plants"]
+    assert reason in plant.issue_reasons[0]
 
 
 def method_job_of(plant: Plant, key: str) -> None:

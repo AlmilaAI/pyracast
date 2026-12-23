@@ -10,13 +10,7 @@ import {
 } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
-import {
-    ActionForm,
-    formText,
-    Select,
-    TextAreaField,
-    type Submitted,
-} from "@/ui/form";
+import { ActionForm, formText, Select, type Submitted } from "@/ui/form";
 import {
     LargeUpdateConfirmNotice,
     largeUpdateConfirmation,
@@ -35,6 +29,10 @@ import {
 } from "./outage-editor";
 
 type Candidate = components["schemas"]["OutageCandidate"];
+// The list still holds answered suggestions of partial losses; no screen shows them.
+export type AskedCandidate = Candidate & {
+    kind: Exclude<Candidate["kind"], "persistent_derating">;
+};
 export type CandidateDecision = "confirm" | "link" | "reject";
 // A full stop is refused by saying that the plant was running.
 export function decisionText(
@@ -52,7 +50,7 @@ type Change =
           >;
       }
     | { decision: "link"; incident_id: number }
-    | { decision: "reject"; reason: string };
+    | { decision: "reject" };
 
 function sendDecision(scope: PlantScope, candidate: Candidate, change: Change) {
     const path = { ...scope, candidate_id: candidate.id };
@@ -77,7 +75,7 @@ function sendDecision(scope: PlantScope, candidate: Candidate, change: Change) {
         case "reject":
             return api.post(
                 "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/{candidate_id}/reject/",
-                { path, body: { expected_revision, reason: change.reason } },
+                { path, body: { expected_revision } },
             );
     }
 }
@@ -130,7 +128,7 @@ export function CandidateReview({
     onReload,
     onSaved,
 }: {
-    candidate: Candidate;
+    candidate: AskedCandidate;
     decision: CandidateDecision;
     scope: PlantScope;
     timezone: string;
@@ -243,7 +241,7 @@ export function CandidateReview({
                 break;
             }
             case "reject":
-                change = { decision, reason: formText(data, "reason").trim() };
+                change = { decision };
                 break;
         }
         setBusy(true);
@@ -417,14 +415,8 @@ export function CandidateReview({
                                 ))}
                             </Select>
                         )
-                    ) : stopped ? (
-                        <p>{t("runningEffect")}</p>
                     ) : (
-                        <TextAreaField
-                            label={t("reasonOptional")}
-                            name="reason"
-                            maxLength={2000}
-                        />
+                        stopped && <p>{t("runningEffect")}</p>
                     )}
                 </ActionForm>
             </div>

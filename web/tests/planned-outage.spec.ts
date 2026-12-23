@@ -148,7 +148,7 @@ test("a planned outage is changed and cancelled in one step each", async ({
 
 for (const { outage, action } of [
     { outage: plannedOutage, action: "Cancel planned outage" },
-    { outage: activeOutage, action: "Mark as entered in error" },
+    { outage: activeOutage, action: "Cancel this record" },
 ])
     test(`"${action}" keeps the focus in its form when a large update is not confirmed`, async ({
         page,
@@ -171,15 +171,11 @@ for (const { outage, action } of [
         await page.getByText(action, { exact: true }).click();
         const form = page.locator("details form");
         const submit = form.getByRole("button", { name: action, exact: true });
-        const mistaken = form.getByRole("checkbox");
-        if (outage.status === "active") await mistaken.check();
         await submit.click();
         await page
             .getByRole("button", { name: "Edit date", exact: true })
             .click();
-        await expect(
-            outage.status === "active" ? mistaken : submit,
-        ).toBeFocused();
+        await expect(submit).toBeFocused();
     });
 
 test("a planned outage keeps its second repeated hour when only its note changes", async ({
@@ -240,7 +236,7 @@ test("a viewer proposes one planned interval", async ({ page }) => {
     const proposals = await serveOutageProposals(page, answers());
     await openPlant(page, "Outages");
     await page
-        .getByRole("button", { name: "Propose a planned outage", exact: true })
+        .getByRole("button", { name: "Plan an outage", exact: true })
         .click();
     await times(page, "Start").fill("2026-11-11T10:00");
     await expect(

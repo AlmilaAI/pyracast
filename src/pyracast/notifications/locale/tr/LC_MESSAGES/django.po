@@ -30,10 +30,6 @@ msgstr "%(date)s: tahmin verisi yok."
 msgid "%(date)s: the recorded outage is not included."
 msgstr "%(date)s: kayıtlı kesinti dahil değildir."
 
-#, python-format
-msgid "%(panels)s of panel capacity in service"
-msgstr "%(panels)s panel gücü devrede"
-
 msgid "%(plant)s is approved"
 msgstr "%(plant)s onaylandı"
 
@@ -60,18 +56,36 @@ msgstr "%(plant)s: üretim tahmini"
 
 #, python-format
 msgid "%(plant)s: no forecast for %(date)s · %(workspace)s"
-msgstr "%(plant)s: %(date)s tahmini hazırlanamadı · %(workspace)s"
+msgstr "%(plant)s: %(date)s tahmini henüz yok · %(workspace)s"
 
 #, python-format
 msgctxt "forecast mail update subject"
 msgid "%(plant)s: updated forecast for %(date)s · %(workspace)s"
 msgstr "%(plant)s: %(date)s için güncellenmiş tahmin · %(workspace)s"
 
+#, python-format
+msgid "%(state)s since %(day)s. Still out?"
+msgstr "%(day)s tarihinden beri %(state)s. Hâlâ devre dışı mı?"
+
+#, python-format
+msgid "%(state)s since %(day)s. Still so?"
+msgstr "%(day)s tarihinden beri %(state)s. Hâlâ böyle mi?"
+
+#, python-format
+msgid ""
+"%(state)s since %(day)s; expected return %(expected_day)s. Back to normal?"
+msgstr ""
+"%(day)s tarihinden beri %(state)s; beklenen dönüş %(expected_day)s. Normale "
+"döndü mü?"
+
 msgid "15-minute values"
 msgstr "15 dakikalık değerler"
 
 msgid "A supported reminder language is required."
 msgstr "Desteklenen bir hatırlatıcı dili seçilmelidir."
+
+msgid "Add planned outage"
+msgstr "Planlı kesinti ekle"
 
 msgid "An outage of unknown effect is not included."
 msgstr "Etkisi bilinmeyen kesinti dahil değildir."
@@ -135,14 +149,8 @@ msgstr "Silindiği zaman"
 msgid "Deleted permanently at"
 msgstr "Kalıcı olarak silineceği zaman"
 
-msgid "Enter stop hours"
-msgstr "Duruş saatlerini gir"
-
 msgid "Estimated actuals"
 msgstr "Gerçekleşen tahmini"
-
-msgid "Expected in these hours"
-msgstr "Bu saatlerde beklenen"
 
 msgctxt "workbook sheet"
 msgid "Forecast"
@@ -150,9 +158,6 @@ msgstr "Tahmin"
 
 msgid "Forecast (%(unit)s)"
 msgstr "Tahmin (%(unit)s)"
-
-msgid "Forecast could not be prepared"
-msgstr "Tahmin hazırlanamadı"
 
 msgid "Forecasts and forecast emails for the plant are stopped."
 msgstr "Santralin tahminleri ve tahmin e-postaları durduruldu."
@@ -172,13 +177,17 @@ msgstr "Saat"
 msgid "Hourly values"
 msgstr "Saatlik değerler"
 
-msgid "Hours"
-msgstr "Saatler"
+#, python-format
+msgid "If it becomes ready, we will email you again by %(time)s."
+msgstr "Hazır olursa en geç %(time)s'te yeniden e-posta göndeririz."
 
-msgid ""
-"If the plant will stop, enter the hours. If you do nothing, the forecast "
-"stays."
-msgstr "Santral duracaksa saatleri girin. Girmezseniz tahmin değişmez."
+#, python-format
+msgid "If it is completed, a new email follows by %(time)s."
+msgstr "Tamamlanırsa %(time)s'e kadar yeni e-posta gelir."
+
+#, python-format
+msgid "In the previous email: %(energy)s"
+msgstr "Önceki e-postada: %(energy)s"
 
 #, python-format
 msgid "Includes the planned full outage. Without it: %(energy)s."
@@ -199,6 +208,10 @@ msgstr "Son kullanılabilir üretim: %(day)s"
 
 msgid "No forecast data for this day."
 msgstr "Bu gün için tahmin verisi yok."
+
+#, python-format
+msgid "Only %(panels)s of panel capacity in service"
+msgstr "yalnızca %(panels)s panel gücü devrede"
 
 msgid "Open forecast in Pyracast"
 msgstr "Tahmini Pyracast'te aç"
@@ -248,18 +261,6 @@ msgstr "Geç gönderildi (planlanan saat %(time)s)."
 msgid "Set up the forecast email"
 msgstr "Tahmin e-postasını ayarla"
 
-#, python-format
-msgid ""
-"Since %(day)s, %(state)s counted. %(expected_day)s was given as the expected"
-" return. Is it back in service?"
-msgstr ""
-"%(day)s itibarıyla %(state)s sayılıyor. %(expected_day)s dönüş günü olarak "
-"girilmişti. Yeniden devrede mi?"
-
-#, python-format
-msgid "Since %(day)s, %(state)s counted. Still so?"
-msgstr "%(day)s itibarıyla %(state)s sayılıyor. Hâlâ böyle mi?"
-
 msgid "Suppressed after database recovery"
 msgstr "Veritabanı kurtarması sonrası bastırıldı"
 
@@ -273,17 +274,21 @@ msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."
 
 #, python-format
-msgid "The forecast for %(date)s could not be prepared."
-msgstr "%(date)s için üretim tahmini hazırlanamadı."
+msgctxt "forecast mail update lead"
+msgid ""
+"The forecast for %(day)s was updated and replaces the %(previous_time)s "
+"email."
+msgstr ""
+"%(day)s tahmini güncellendi; %(previous_time)s e-postasının yerine geçer."
 
 #, python-format
 msgctxt "forecast mail update lead"
 msgid ""
-"The forecast for %(day)s was updated at %(time)s and replaces the "
-"%(previous_time)s email."
+"The forecast for %(day)s was updated. If you received the %(previous_time)s "
+"email, use this one instead."
 msgstr ""
-"%(day)s tahmini %(time)s itibarıyla güncellendi; %(previous_time)s "
-"e-postasının yerine geçer."
+"%(day)s tahmini güncellendi. %(previous_time)s e-postası size ulaştıysa onun"
+" yerine bunu kullanın."
 
 #, python-format
 msgid ""
@@ -314,6 +319,14 @@ msgstr ""
 msgid "The price is zero in %(count)d hours tomorrow"
 msgstr "Yarın %(count)d saatte fiyat sıfır"
 
+#, python-format
+msgid ""
+"The price is zero tomorrow %(hours)s; %(energy)s is expected. If the plant "
+"will stop, add a planned outage; otherwise the forecast stays the same."
+msgstr ""
+"Yarın %(hours)s saatlerinde fiyat sıfır; %(energy)s bekleniyor. Santral "
+"duracaksa planlı kesinti ekleyin; eklemezseniz tahmin değişmez."
+
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 
@@ -327,8 +340,8 @@ msgstr "Saatler %(offset)s"
 msgid "To"
 msgstr "Bitiş"
 
-msgid "Today"
-msgstr "Bugün"
+msgid "Today's forecast"
+msgstr "Bugünün tahmini"
 
 msgid "Tomorrow"
 msgstr "Yarın"
@@ -336,15 +349,15 @@ msgstr "Yarın"
 msgid "Tomorrow's forecast is incomplete"
 msgstr "Yarının tahmini eksik"
 
-msgid "Tomorrow's total"
-msgstr "Yarın toplam"
+msgid "Tomorrow's forecast is not ready yet."
+msgstr "Yarının tahmini henüz hazır değil."
 
 #, python-format
 msgid "Tomorrow: %(value)s %(unit)s"
 msgstr "Yarın: %(value)s %(unit)s"
 
-msgid "Total without these hours"
-msgstr "Bu saatler olmadan toplam"
+msgid "Türkiye time"
+msgstr "Türkiye saatiyle"
 
 msgid ""
 "Until new production data arrives, the forecast cannot be corrected by the "

@@ -55,7 +55,6 @@ from pyracast.method_forecasts.outage_runtime import (
     _publish,
     deliver_outage_detection,
     evaluate_claim,
-    record_outage_reference,
     request_outage_rescan,
 )
 from pyracast.method_forecasts.weather_history_eligibility import HistorySite, meter_evidence
@@ -114,6 +113,7 @@ from tests.support.outage_scan import (
     history_limit,
     listed,
     new_scan,
+    record_outage_reference,
     reference_models_of,
     reference_series,
     restart,

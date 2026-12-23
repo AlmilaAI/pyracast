@@ -14,8 +14,8 @@ from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.db import violated_constraint
 from pyracast.forecasts.timing import update_start
 from pyracast.incidents.models import IncidentRevision
-from pyracast.plants.capacity import capacity_rows
-from pyracast.plants.layout import method_serves_rows
+from pyracast.plants.capacity import capacity_rows, local_day
+from pyracast.plants.layout import forecast_rows, method_serves_rows
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -242,7 +242,8 @@ def _plan(plant: Plant, now: datetime, is_quiet: QuietCheck) -> None:
     if inputs is None or configuration is None:
         return
     default_facts, capacity = inputs
-    if not method_serves_rows(capacity_rows(capacity), configuration.measurement_basis):
+    rows = forecast_rows(capacity_rows(capacity), local_day(now, plant.region.timezone))
+    if not method_serves_rows(rows, configuration.measurement_basis):
         return
     planned = _next_work(plant, default_facts, capacity, now)
     if planned is None or not is_quiet(max(now, timezone.now())):

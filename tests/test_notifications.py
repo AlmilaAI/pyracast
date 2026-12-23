@@ -95,8 +95,14 @@ def test_saved_delivery_pins_vintage_recipient_and_never_fetches(
     assert isinstance(message, EmailMultiAlternatives)
     assert message.bcc == ["default@example.com"]
     assert "generation forecast" in message.body
-    assert "Today (Tue 10 Nov 2026): Data is missing for part of the day" in message.body
-    assert "Tomorrow (Wed 11 Nov 2026): Data is missing for part of the day" in message.body
+    assert (
+        "Today's forecast · Tuesday 10 November 2026: Data is missing for part of the day"
+        in message.body
+    )
+    assert (
+        "Tomorrow · Wed 11 Nov 2026: Data is missing for part of the day, so no daily total is "
+        "given. If it is completed, a new email follows by 15:25."
+    ) in message.body
     assert message.subject == "Site: forecast for Wed 11 Nov is incomplete · Tenant"
     sheet = attached_sheet(message)
     for day in (10, 11):
@@ -333,14 +339,20 @@ def test_delivery_failure_and_retry_policy(mode: str, monkeypatch: pytest.Monkey
             assert pending_notification_ids(delivery.available_at) == [delivery.pk]
             retried = process_notification(delivery.pk, delivery.available_at)
             assert not retried
-            for attempt in range(3, 9):
+            for attempt in range(3, 12):
                 delivery.refresh_from_db()
-                delivered = process_notification(delivery.pk, delivery.available_at)
+                retried_at = delivery.available_at
+                delivered = process_notification(delivery.pk, retried_at)
                 assert not delivered
                 delivery.refresh_from_db()
-                assert delivery.attempts == attempt
+                assert (delivery.status, delivery.attempts) == ("retry", attempt)
+                assert delivery.available_at - retried_at <= timedelta(minutes=10)
+            assert not process_notification(
+                delivery.pk,
+                local_day_bounds(SLOT.date(), "Europe/Istanbul")[1] - timedelta(seconds=1),
+            )
+            delivery.refresh_from_db()
             assert delivery.status == "failed"
-            assert delivery.attempts == 8
     assert accepted == []
 
 

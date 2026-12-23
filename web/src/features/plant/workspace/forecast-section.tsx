@@ -188,10 +188,7 @@ export function ForecastSection({
                     onSelect={(next) =>
                         show({
                             date: next,
-                            forecast:
-                                next && next < today && best
-                                    ? "best"
-                                    : undefined,
+                            forecast: next < today && best ? "best" : undefined,
                         })
                     }
                 />

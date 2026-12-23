@@ -8,6 +8,7 @@ from django.db import InterfaceError, connection, transaction
 from django.db.models import Q
 
 from pyracast.background.failures import log_failure
+from pyracast.background.lease import held
 from pyracast.method_forecasts import forecast_update_scope
 from pyracast.method_forecasts.forecast_update_scope import (
     FORECAST_UPDATE_MAX_ATTEMPTS,
@@ -79,6 +80,11 @@ def _classify_state_row(
     now: datetime,
     effective_deadline: datetime | None,
 ) -> _CallState:
+    # The hourly attempts after the limit never hold a mail back until one is under way.
+    if row.attempts >= FORECAST_UPDATE_MAX_ATTEMPTS and not held(
+        row, ForecastUpdateStatus.RUNNING, now
+    ):
+        return _CallState(ForecastMailUpdateStatus.FAILED, waits=False)
     if row.status == ForecastUpdateStatus.PENDING:
         pending_waits = (
             effective_deadline is not None
@@ -87,11 +93,6 @@ def _classify_state_row(
         )
         return _CallState(ForecastMailUpdateStatus.UPDATING, waits=pending_waits)
     if row.status == ForecastUpdateStatus.RUNNING:
-        exhausted = row.attempts >= FORECAST_UPDATE_MAX_ATTEMPTS and (
-            row.lease_expires_at is None or row.lease_expires_at <= now
-        )
-        if exhausted:
-            return _CallState(ForecastMailUpdateStatus.FAILED, waits=False)
         return _CallState(
             ForecastMailUpdateStatus.UPDATING,
             waits=effective_deadline is not None and now < effective_deadline,

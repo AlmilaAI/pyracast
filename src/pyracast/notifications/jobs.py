@@ -6,7 +6,7 @@ from datetime import datetime
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, transaction
-from django.db.models import Case, F, Q, Value, When
+from django.db.models import Q
 from django.utils import timezone
 
 from pyracast import provider_retry
@@ -25,16 +25,16 @@ from pyracast.background.lease import (
     release,
     take,
 )
-from pyracast.background.retry_policy import MAIL
+from pyracast.background.retry_policy import FORECAST_MAIL, MAIL
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
     NotSentError,
-    PermanentlyNotSentError,
     SendCancelledError,
 )
 from pyracast.mail.send import send
 from pyracast.notifications.cancellation import CANCELLING_REASONS
+from pyracast.notifications.delivery_ends import superseded
 from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.mail import build_message, build_unavailable_message
 from pyracast.notifications.mail_queue import reminders
@@ -77,6 +77,7 @@ from pyracast.notifications.send_window import (
     delivery_closed,
     is_late,
     overdue,
+    wait_cutoff,
 )
 from pyracast.notifications.transmitting import sender_at_work
 from pyracast.notifications.update_assessment import (
@@ -153,10 +154,12 @@ def _recover_interrupted(delivery: NotificationDelivery, now: datetime) -> None:
             NotificationDeliveryError.INTERRUPTED_SEND,
         )
     else:
+        # A mail that kills every worker must not go on doing so until the window closes.
+        delivery.interrupted_attempts += 1
         delivery.status = (
-            NotificationDeliveryStatus.RETRY
-            if not MAIL.exhausted(delivery.attempts) and not delivery_closed(delivery, now)
-            else NotificationDeliveryStatus.FAILED
+            NotificationDeliveryStatus.FAILED
+            if MAIL.exhausted(delivery.interrupted_attempts) or delivery_closed(delivery, now)
+            else NotificationDeliveryStatus.RETRY
         )
         delivery.last_error = NotificationDeliveryError.INTERRUPTED_CONNECTION
         delivery.available_at = now
@@ -294,7 +297,7 @@ def _mark_transmit(
                 return _skip(delivery, NotificationDeliveryError.PROVISIONAL_FORECAST)
             _revalidate_message(delivery, check_now, message, production)
         except FigureChangedError:
-            defer_before_marker(delivery, check_now)
+            _defer_changed(delivery, check_now)
             return False
         addresses = resolved.addresses
         placed = placements(delivery.schedule, resolved.members, addresses)
@@ -356,7 +359,7 @@ def _freeze_unavailable(
     delivery: NotificationDelivery, now: datetime, *, frozen: bool
 ) -> EmailMultiAlternatives:
     """Freezes the plain notice; a delivery prepared before keeps its day-ahead link and time."""
-    message, payload = build_unavailable_message(delivery)
+    message, payload = build_unavailable_message(delivery, now)
     kept = (delivery.snapshot_id, delivery.method_issue_id) if frozen else (None, None)
     prepared_at = (delivery.prepared_at or delivery.scheduled_for) if frozen else now
     fields = discard_freeze(delivery)
@@ -492,11 +495,10 @@ def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | Non
                 message = _prepared_message(delivery, now, claim.readiness, production)
             except FigureChangedError:
                 if attempt:
-                    defer_before_marker(delivery, now)
+                    _defer_changed(delivery, now)
                 continue
             if message is None:
-                delivery.last_error = MailFailure.PREPARATION_FAILED
-                defer_before_marker(delivery, _retry_at(delivery, clock.now()))
+                _defer_unprepared(delivery, clock.now())
                 return None
             message.bcc = claim.addresses
             return message
@@ -504,7 +506,25 @@ def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | Non
 
 
 def _retry_at(delivery: NotificationDelivery, now: datetime) -> datetime:
-    return now + MAIL.delay(delivery.attempts, jitter_seconds=provider_retry.draw_jitter_seconds())
+    """The last retry falls on the last moment a send may start, not past it."""
+    retry_at = now + FORECAST_MAIL.delay(
+        delivery.attempts, jitter_seconds=provider_retry.draw_jitter_seconds()
+    )
+    last_start = wait_cutoff(delivery)
+    return min(retry_at, last_start) if now < last_start else retry_at
+
+
+def _defer_unprepared(delivery: NotificationDelivery, now: datetime) -> None:
+    delivery.last_error = MailFailure.PREPARATION_FAILED
+    defer_before_marker(delivery, _retry_at(delivery, now))
+
+
+def _defer_changed(delivery: NotificationDelivery, now: datetime) -> None:
+    """Figures that still differ after many attempts are a fault, not news: slow down, tell."""
+    if MAIL.exhausted(delivery.attempts):
+        _defer_unprepared(delivery, now)
+    else:
+        defer_before_marker(delivery, now)
 
 
 def process_notification(delivery_id: int, now: datetime) -> bool:
@@ -524,9 +544,9 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
 
     def retry_or_fail() -> tuple[NotificationDeliveryStatus, datetime]:
         retry_at = _retry_at(delivery, clock.now())
-        if not MAIL.exhausted(delivery.attempts) and not delivery_closed(delivery, retry_at):
-            return NotificationDeliveryStatus.RETRY, retry_at
-        return NotificationDeliveryStatus.FAILED, now
+        if delivery_closed(delivery, retry_at):
+            return NotificationDeliveryStatus.FAILED, now
+        return NotificationDeliveryStatus.RETRY, retry_at
 
     with sender_at_work(delivery_id=delivery_id) as at_work:
 
@@ -550,10 +570,12 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
             send(message, before_send=before_send)
         except SendCancelledError:
             return False
-        except PermanentlyNotSentError as error:
-            status, error_code = NotificationDeliveryStatus.FAILED, error.code
         except NotSentError as error:
-            (status, available_at), error_code = retry_or_fail(), error.code
+            error_code = error.code
+            if error.refuses_message:
+                status = NotificationDeliveryStatus.FAILED
+            else:
+                status, available_at = retry_or_fail()
         except DeliveryUncertainError:
             status, error_code = NotificationDeliveryStatus.UNCERTAIN, MailFailure.OUTCOME_UNCERTAIN
             logger.warning("notification_delivery_uncertain delivery_id=%s", delivery_id)
@@ -584,32 +606,30 @@ def _record_outcome(
     error_code: str,
     available_at: datetime,
 ) -> bool:
-    cancelled = Q(last_error__in=CANCELLING_REASONS)
-    stored_status: Case | NotificationDeliveryStatus = status
-    stored_error: Case | str = error_code
-    if status in (NotificationDeliveryStatus.RETRY, NotificationDeliveryStatus.FAILED):
-        # Decided on the row version this update locks, so a cancellation committed meanwhile wins.
-        stored_status = Case(
-            When(cancelled, then=Value(NotificationDeliveryStatus.CANCELLED)), default=Value(status)
-        )
-        stored_error = Case(When(cancelled, then=F("last_error")), default=Value(error_code))
-    updated = NotificationDelivery.objects.filter(
+    rows = NotificationDelivery.objects.filter(
         pk=delivery_id,
         lease_token=token,
         status__in=(NotificationDeliveryStatus.SENDING, NotificationDeliveryStatus.UNCERTAIN),
-    ).update(
-        status=stored_status,
-        transmit_started_at=Case(
-            When(~Q(gate=""), then=Value(None)), default=F("transmit_started_at")
-        )
-        if status == NotificationDeliveryStatus.RETRY
-        else F("transmit_started_at"),
-        last_error=stored_error,
-        sent_at=timezone.now() if status == NotificationDeliveryStatus.SENT else None,
-        available_at=available_at,
-        **RELEASED,
     )
-    return status == NotificationDeliveryStatus.SENT and bool(updated)
+    with transaction.atomic():
+        # Decided on the locked row: a cancellation or an update committed meanwhile wins.
+        delivery = rows.select_for_update(no_key=True).defer("prepared_message").first()
+        if delivery is None:
+            return False
+        unsent = status in (NotificationDeliveryStatus.RETRY, NotificationDeliveryStatus.FAILED)
+        if unsent and delivery.last_error in CANCELLING_REASONS:
+            status, error_code = NotificationDeliveryStatus.CANCELLED, delivery.last_error
+        elif status == NotificationDeliveryStatus.RETRY and superseded(delivery):
+            status = NotificationDeliveryStatus.FAILED
+        delivery.status, delivery.last_error = status, error_code
+        delivery.available_at = available_at
+        delivery.interrupted_attempts = 0
+        delivery.sent_at = timezone.now() if status == NotificationDeliveryStatus.SENT else None
+        if delivery.is_update and status == NotificationDeliveryStatus.RETRY:
+            delivery.transmit_started_at = None
+        release(delivery)
+        delivery.save()
+    return status == NotificationDeliveryStatus.SENT
 
 
 def pending_notification_ids(now: datetime, limit: int = 100) -> list[int]:

@@ -21,9 +21,13 @@ from pyracast.forecast_method.contract import (
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import forecast_update_reconcile as reconcile_mod
+from pyracast.method_forecasts import forecast_update_runtime as runtime_mod
 from pyracast.method_forecasts import issue as issue_mod
 from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
-from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+from pyracast.method_forecasts.forecast_update_reconcile import (
+    overdue_forecast_update_region_ids,
+    reconcile_forecast_updates,
+)
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.forecast_update_scope import (
     CallKey,
@@ -452,6 +456,33 @@ def test_discovery_resumes_across_a_year_without_crossing_the_page_limit(
     assert rows.count() == 367
     assert rows.filter(call_scope="ahead", slot_at=LIVE_SLOT).count() == 1
     assert not rows.exclude(due_since=later).exists()
+
+
+def test_a_long_correction_is_discovered_while_its_first_updates_are_published(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    _populate_history(rp, extra_days=100, versions_per_issue=0)
+    saved_at = LIVE_SLOT + 4 * HOUR
+    start, _ = local_day_bounds(LIVE_SLOT.date() - timedelta(days=100), ZONE)
+    rp.outage(start, None, recorded_at=saved_at, effect="reduced_capacity", panels_mw=60)
+    # The copied history shares one recorded call's weather.
+    monkeypatch.setattr(runtime_mod, "recorded_weather_inputs_match", lambda *_: True)
+    versions = MethodIssueVersion.objects.filter(plant=rp.plant)
+
+    with without_reconcile_time_budget():
+        for visit in range(1, 6):
+            now = saved_at + visit * timedelta(minutes=1)
+            rp.at(now)
+            reconcile_forecast_updates(now)
+            update = ForecastUpdateState.objects.filter(plant=rp.plant).latest("focus_date")
+            deliver_forecast_update(update.pk, bypass_admission=True)
+            assert versions.filter(committed_at=now).exists()
+
+    rp.plant.refresh_from_db()
+    assert rp.plant.forecast_updates_dirty_since is None
+    assert overdue_forecast_update_region_ids(saved_at + timedelta(minutes=32)) == []
 
 
 def test_a_year_of_forecasts_resumes_after_an_interruption_and_settles(

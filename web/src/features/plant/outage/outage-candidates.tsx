@@ -17,9 +17,10 @@ import {
     CandidateReview,
     decisionText,
     linkable,
+    type AskedCandidate,
     type CandidateDecision,
 } from "./candidate-review";
-import type { OutageRow } from "./model";
+import type { FoundStop, OutageRow } from "./model";
 import type { Ceilings } from "./outage-editor";
 
 type Candidate = components["schemas"]["OutageCandidate"];
@@ -58,10 +59,11 @@ function CandidateCard({
     outagesLoaded,
     hasCeilings,
     onChoose,
+    onReport,
     onTakeBack,
     review,
 }: {
-    candidate: Candidate;
+    candidate: AskedCandidate;
     timezone: string;
     canDecide: boolean;
     disabled: boolean;
@@ -69,6 +71,7 @@ function CandidateCard({
     outagesLoaded: boolean;
     hasCeilings: boolean;
     onChoose: (decision: CandidateDecision) => void;
+    onReport?: () => void;
     onTakeBack?: () => Promise<void>;
     review?: ReactNode;
 }) {
@@ -97,6 +100,8 @@ function CandidateCard({
     }, [hasLink, canDecide, review]);
     const time = (value: string) => format.time(value, timezone);
     const stopped = candidate.kind === "full_stop";
+    const pending = candidate.review_status === "pending";
+    const endedStop = stopped && pending && candidate.ends_at;
     const drop = stopped
         ? null
         : dropPercent(candidate.actual_mwh, candidate.expected_mwh);
@@ -113,7 +118,15 @@ function CandidateCard({
                         tabIndex={-1}
                         data-candidate-heading={candidate.id}
                     >
-                        {t(`kinds.${candidate.kind}`)}
+                        {endedStop
+                            ? t("stopNoticeEnded", {
+                                  period: format.period(
+                                      candidate.starts_at,
+                                      endedStop,
+                                      timezone,
+                                  ),
+                              })
+                            : t(`kinds.${candidate.kind}`)}
                     </h4>
                     {!stopped && (
                         <div className="tags">
@@ -139,30 +152,32 @@ function CandidateCard({
                     )}
                 </div>
             </div>
-            <dl className="candidate-facts">
-                <div>
-                    <dt>{t("start")}</dt>
-                    <dd>{time(candidate.starts_at)}</dd>
-                </div>
-                {stopped && !candidate.ends_at ? (
+            {!endedStop && (
+                <dl className="candidate-facts">
                     <div>
-                        <dt>{t("endAtLeast")}</dt>
-                        <dd>{time(candidate.observed_through)}</dd>
+                        <dt>{t("start")}</dt>
+                        <dd>{time(candidate.starts_at)}</dd>
                     </div>
-                ) : (
-                    candidate.status !== "ongoing" && (
+                    {stopped && !candidate.ends_at ? (
                         <div>
-                            <dt>{t("end")}</dt>
-                            <dd>
-                                {candidate.ends_at
-                                    ? time(candidate.ends_at)
-                                    : t("endUnknown")}
-                            </dd>
+                            <dt>{t("endAtLeast")}</dt>
+                            <dd>{time(candidate.observed_through)}</dd>
                         </div>
-                    )
-                )}
-            </dl>
-            {stopped && !saidRunning(candidate) && <p>{t("stopQuestion")}</p>}
+                    ) : (
+                        candidate.status !== "ongoing" && (
+                            <div>
+                                <dt>{t("end")}</dt>
+                                <dd>
+                                    {candidate.ends_at
+                                        ? time(candidate.ends_at)
+                                        : t("endUnknown")}
+                                </dd>
+                            </div>
+                        )
+                    )}
+                </dl>
+            )}
+            {stopped && pending && !endedStop && <p>{t("stopQuestion")}</p>}
             {saidRunning(candidate) && !review && (
                 <>
                     <p>
@@ -219,6 +234,18 @@ function CandidateCard({
                     )}
                 </>
             )}
+            {onReport && (
+                <button
+                    className="button secondary"
+                    type="button"
+                    data-opens="found-stop"
+                    data-outage={candidate.id}
+                    disabled={disabled}
+                    onClick={onReport}
+                >
+                    {outagesText("reportOutage")}
+                </button>
+            )}
             {review}
         </article>
     );
@@ -233,6 +260,7 @@ export function OutageCandidates({
     ceilings,
     reviewId,
     onReview,
+    onReport,
     onChanged,
     onOutagesReload,
     onVisibleChange,
@@ -245,12 +273,13 @@ export function OutageCandidates({
     ceilings?: Ceilings;
     reviewId: number | null;
     onReview: (id: number | null) => void;
+    // Opens the outage form with a full stop, for a member who may propose one.
+    onReport?: (stop: FoundStop) => void;
     onChanged: () => Promise<unknown>;
     onOutagesReload: () => Promise<unknown>;
     onVisibleChange?: (shown: boolean) => void;
 }) {
     const t = useTranslations("OutageCandidates");
-    const outagesText = useTranslations("Outages");
     const announce = useAnnounce();
     const title = useId();
     const section = useRef<HTMLElement>(null);
@@ -271,10 +300,11 @@ export function OutageCandidates({
     );
     const page = resource.data;
     const visible = page?.results.filter(
-        (row) =>
-            row.review_status === "pending" ||
-            row.id === reviewId ||
-            answeredRecently(row, timezone),
+        (row): row is AskedCandidate =>
+            row.kind !== "persistent_derating" &&
+            (row.review_status === "pending" ||
+                row.id === reviewId ||
+                answeredRecently(row, timezone)),
     );
     const canHide =
         reviewId === null &&
@@ -323,6 +353,11 @@ export function OutageCandidates({
             if (document.activeElement === target) return;
         }
     }, [reviewId, reviewDecision, receipt]);
+
+    const reportable = (candidate: Candidate) =>
+        !!onReport &&
+        candidate.kind === "full_stop" &&
+        candidate.review_status === "pending";
 
     function closeReview() {
         setReviewDecision(null);
@@ -413,7 +448,7 @@ export function OutageCandidates({
                             type="button"
                             onClick={closeReview}
                         >
-                            {outagesText("closeEditor")}
+                            {t("closeUnavailable")}
                         </button>
                     </>
                 )}
@@ -436,7 +471,9 @@ export function OutageCandidates({
                         )}
                         {!direct &&
                             visible?.some(
-                                (row) => row.review_status === "pending",
+                                (row) =>
+                                    row.review_status === "pending" &&
+                                    !reportable(row),
                             ) && (
                                 <p className="fine">
                                     {t("administratorAnswers")}
@@ -465,6 +502,11 @@ export function OutageCandidates({
                                     setReviewDecision(decision);
                                     onReview(candidate.id);
                                 }}
+                                onReport={
+                                    onReport && reportable(candidate)
+                                        ? () => onReport(candidate)
+                                        : undefined
+                                }
                                 onTakeBack={
                                     direct
                                         ? () => takeBack(candidate)
