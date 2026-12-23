@@ -16,8 +16,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 
 ## The daily email
 - While tomorrow's forecast lacks a late run, the email waits for the next
-  [look](forecast-issuance.md#when-a-morning-runs). No wait lasts beyond 09:57, so a second attempt still
-  leaves by 10:00. One held up longer leaves as soon as possible until midnight.
+  [look](forecast-issuance.md#when-a-morning-runs). No wait lasts beyond 09:55, which leaves
+  five minutes for a second attempt. One held up longer leaves as soon as possible until midnight.
 - Without this morning's forecast it carries the saved one with a note. Without a total for tomorrow it
   says what the plant lacks, else by when an update can follow; without figures it has no file.
 - A [provisional](forecast-and-comparison.md) day is in no email; for today the block is left out. While
@@ -26,7 +26,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - An email proven unsent is tried again, at most ten minutes apart, until its window closes, also when
   the sender account is refused or our own data is unreadable. A refused message or eight workers in a row
   that die on it end it. An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
-- If outages cannot be read by 09:57, tomorrow's forecast leaves as issued, without today, saying
+- If outages cannot be read by 09:55, tomorrow's forecast leaves as issued, without today, saying
   since when they are unchecked; once they are read, updates follow as usual.
 - A late email says when it was due. Slots from before a database restore
   ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.

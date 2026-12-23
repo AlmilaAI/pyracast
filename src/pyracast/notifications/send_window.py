@@ -8,9 +8,9 @@ from pyracast.plants.plan_source import GateWindow
 
 # After the 09:25 look for late weather runs; three hours before bids close.
 REGULAR_SEND_TIME = time(9, 30)
-# The email must be out by 10:00, also when its first attempt fails and the second follows up to
-# two minutes later; the 09:55 look needs up to two minutes to become a forecast.
-REGULAR_WAIT = timedelta(minutes=27)
+# The email must be out by 10:00, also when its first attempt fails: the second starts up to two
+# and a half minutes after this wait, later still when the mail server is slow to refuse the first.
+REGULAR_WAIT = timedelta(minutes=25)
 
 QUIET_PERIOD = timedelta(minutes=15)
 LAST_SAFE_DISPATCH_LEAD = timedelta(minutes=1)

@@ -75,7 +75,7 @@ def test_a_later_check_keeps_the_sent_email(morning: Morning) -> None:
     morning.hold_previous()
     morning_version(morning)
     morning.transport(arrival(morning, LATER))
-    for check in (*WINDOW, *CATCH_UP[:7]):
+    for check in (*WINDOW, *CATCH_UP[:6]):
         morning.cycle(check + TICK)
     morning.cycle(LATEST)
     first = send(morning, SEND)
@@ -105,7 +105,7 @@ def test_service_outage_keeps_tomorrows_held_forecast_current(morning: Morning) 
     morning_version(morning)
     morning.hold_previous()
     morning.transport(lambda _: httpx.Response(503))
-    for check in (*WINDOW, *CATCH_UP[:7]):
+    for check in (*WINDOW, *CATCH_UP[:6]):
         morning.cycle(check + TICK)
     morning.cycle(LATEST)
     assert_current(send(morning, SEND), REFERENCE)

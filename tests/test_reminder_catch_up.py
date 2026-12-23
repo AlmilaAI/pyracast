@@ -342,7 +342,7 @@ def test_a_reminder_composed_after_its_slot_uses_the_issue_published_by_then(
 def test_without_todays_issue_yesterdays_figure_is_never_labelled_current(site: Site) -> None:
     older = yesterdays(site)
     delivery_id = reminder()
-    assert process_notification(delivery_id, local("10:01"))
+    assert process_notification(delivery_id, local("09:59"))
     assert_sent(delivery_id, issue_id=older.pk, kind="saved_complete", late=False, stale=True)
 
 
@@ -404,12 +404,12 @@ def test_an_on_time_reminder_deferred_to_its_deadline_keeps_it(site: Site) -> No
     older = yesterdays(site)
     morning_job(site, SlotStatus.PENDING)
     delivery_id = reminder()
-    assert not process_notification(delivery_id, local("09:56:50"))
-    assert stored(delivery_id).available_at == local("09:57")
-    assert process_notification(delivery_id, local("10:01"))
+    assert not process_notification(delivery_id, local("09:54:50"))
+    assert stored(delivery_id).available_at == local("09:55")
+    assert process_notification(delivery_id, local("09:59"))
     assert_sent(delivery_id, issue_id=older.pk, kind="saved_complete", late=False, stale=True)
     delivery = stored(delivery_id)
-    assert (delivery.preparation_deadline, delivery.prepared_at) == (local("09:57"), local("10:01"))
+    assert (delivery.preparation_deadline, delivery.prepared_at) == (local("09:55"), local("09:59"))
 
 
 def test_an_outage_recorded_before_a_late_composition_is_in_its_figures(

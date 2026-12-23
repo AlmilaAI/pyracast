@@ -112,9 +112,10 @@ def quiet(moment: datetime) -> None:
     [
         ("08:40", "09:30", True),
         ("09:31", "09:35", True),
-        ("09:51", "09:55", True),
-        ("09:59", "09:55", False),
-        (NEVER, "09:55", False),
+        ("09:46", "09:50", True),
+        ("09:51", "09:50", False),
+        ("09:59", "09:50", False),
+        (NEVER, "09:50", False),
     ],
 )
 def test_the_one_email_leaves_with_the_late_run_or_after_the_last_look_for_it(
@@ -129,7 +130,7 @@ def test_the_one_email_leaves_with_the_late_run_or_after_the_last_look_for_it(
     assert (runs_of_the_email()[ICON] == GATE_ICON.isoformat()) is carried
     later = morning.received[asked:]
     assert all(is_gate(request, ICON) for request in later)
-    assert len(later) == {"08:40": 0, "09:31": 2, "09:51": 6}.get(arrival, 6)
+    assert len(later) == {"08:40": 0, "09:31": 2, "09:46": 5}.get(arrival, 6)
     assert "Sent late" not in str(mail.outbox[0].body)
 
 
@@ -140,7 +141,7 @@ def test_a_run_without_the_daylight_of_tomorrow_is_still_awaited(morning: Mornin
         lambda request: weather(request, missing=noon_tomorrow if is_gate(request, ICON) else None)
     )
 
-    assert dispatch(morning, "09:30", "10:00") == ["09:55"]
+    assert dispatch(morning, "09:30", "10:00") == ["09:50"]
 
     assert runs_of_the_email()[ICON] != GATE_ICON.isoformat()
 
@@ -148,7 +149,7 @@ def test_a_run_without_the_daylight_of_tomorrow_is_still_awaited(morning: Mornin
 def test_one_of_two_late_runs_is_carried_while_the_other_is_awaited(morning: Morning) -> None:
     before_the_email(morning, {ICON: "09:33", GFS: NEVER})
 
-    assert dispatch(morning, "09:30", "10:00") == ["09:55"]
+    assert dispatch(morning, "09:30", "10:00") == ["09:50"]
 
     runs = runs_of_the_email()
     assert runs[ICON] == GATE_ICON.isoformat()
@@ -183,14 +184,15 @@ def test_a_lost_worker_and_a_restart_cost_neither_the_wait_nor_the_email(
 
 def test_a_worker_lost_at_the_end_of_the_wait_leaves_the_email_in_time(morning: Morning) -> None:
     before_the_email(morning, {ICON: NEVER})
-    assert dispatch(morning, "09:30", "09:49") == []
+    assert dispatch(morning, "09:30", "09:44") == []
     morning.transport(stop)
     with pytest.raises(SystemExit):
-        morning.cycle(at("09:50"))
+        morning.cycle(at("09:45"))
     with pytest.raises(SystemExit):
-        morning.cycle(at("09:55"))
+        morning.cycle(at("09:50"))
+    arriving(morning, {ICON: NEVER})
 
-    assert dispatch(morning, "09:56", "09:59") == ["09:57"]
+    assert dispatch(morning, "09:51", "09:59") == ["09:55"]
 
 
 def test_an_outage_saved_during_the_wait_is_in_the_email(morning: Morning) -> None:
@@ -204,7 +206,7 @@ def test_an_outage_saved_during_the_wait_is_in_the_email(morning: Morning) -> No
         for pk in ForecastUpdateState.objects.values_list("pk", flat=True):
             deliver_forecast_update(pk, bypass_admission=True)
 
-    assert dispatch(morning, "09:41", "10:00", each=recompute) == ["09:55"]
+    assert dispatch(morning, "09:41", "10:00", each=recompute) == ["09:50"]
 
     assert "Includes the planned full outage." in str(mail.outbox[0].body)
 
@@ -224,7 +226,7 @@ def test_the_email_of_a_morning_that_brings_no_forecast_leaves_in_time_with_the_
 
     (left,) = dispatch(morning, "09:30", "10:00")
 
-    assert left <= "09:57"
+    assert left <= "09:55"
     assert NotificationDelivery.objects.get(status="sent").forecast_kind == "saved_complete"
 
 
@@ -262,5 +264,5 @@ def test_what_no_late_run_can_better_does_not_wait(morning: Morning, kind: str) 
 def test_the_email_of_a_plant_abroad_waits_until_the_same_local_time(day: date) -> None:
     berlin = ZoneInfo("Europe/Berlin")
     limit = regular_deadline(regular_slot(day, "Europe/Berlin")).astimezone(berlin)
-    assert (limit.date(), limit.time().isoformat("minutes")) == (day, "09:57")
-    assert limit + timedelta(minutes=3) == datetime(day.year, day.month, day.day, 10, tzinfo=berlin)
+    assert (limit.date(), limit.time().isoformat("minutes")) == (day, "09:55")
+    assert limit + timedelta(minutes=5) == datetime(day.year, day.month, day.day, 10, tzinfo=berlin)
