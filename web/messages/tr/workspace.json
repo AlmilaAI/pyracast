@@ -410,6 +410,7 @@
         "titleOptional": "Başlık (isteğe bağlı)",
         "capacityImpact": "Etki",
         "chooseEffect": "Seçin",
+        "effectRequired": "Etkiyi seçin.",
         "totalOutage": "Tam kesinti",
         "stationsOut": "İnverter istasyonları devre dışı",
         "reducedPanels": "Panellerin bir kısmı devre dışı",

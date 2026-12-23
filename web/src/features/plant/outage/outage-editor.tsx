@@ -136,7 +136,7 @@ export function outageValues(
     scale: UnitScale = 1,
 ): components["schemas"]["IncidentInput"] {
     const effect = EFFECTS.find((value) => value === data.get("effect"));
-    if (!effect) throw new DisplayError(t("chooseAValidOutageType"));
+    if (!effect) throw new DisplayError(t("effectRequired"));
     const partial = isPartial(effect);
     const planning = { ahead: effect === "plant_stopped" };
     const starts = partial

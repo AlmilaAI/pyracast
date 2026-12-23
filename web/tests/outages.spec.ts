@@ -456,6 +456,13 @@ test("a report asks for its effect first and is named by its type without a titl
             (select: HTMLSelectElement) => select.validity.valueMissing,
         ),
     ).toBe(true);
+    await effect.evaluate((select: HTMLSelectElement) => {
+        select.form!.noValidate = true;
+    });
+    await form.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        form.getByText("Choose the effect.", { exact: true }),
+    ).toBeVisible();
     expect(state.incident()).toBeNull();
 
     await effect.selectOption("plant_stopped");
