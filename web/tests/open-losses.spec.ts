@@ -3069,10 +3069,12 @@ for (const fails of [false, true])
     }) => {
         const data = await site(page);
         data.fullStop = true;
+        let issuedReads = 0;
         await page.route("**/plants/21/forecast/**", async (route) => {
             const url = new URL(route.request().url());
             const date = url.searchParams.get("date")!;
             const asIssued = url.searchParams.get("as_issued") === "true";
+            if (asIssued) issuedReads++;
             if (asIssued && fails)
                 return route.fulfill({
                     status: 503,
@@ -3097,31 +3099,43 @@ for (const fails of [false, true])
         await stop.getByRole("button", { name: "Production resumed" }).click();
         const time = stop.getByLabel("Day and time production resumed");
         await time.fill("2026-12-14T09:30");
-        await page
-            .getByRole("button", { name: /^Show the .* forecast$/ })
-            .click();
+        const showIssued = page.getByRole("button", {
+            name: /^Show the .* forecast$/,
+        });
+        await showIssued.click();
         await expect(
             fails
                 ? page.getByRole("button", { name: "Try again" })
                 : page.getByRole("button", { name: "Show current forecast" }),
         ).toBeVisible();
+        if (fails) {
+            await showIssued.click();
+            await expect.poll(() => issuedReads).toBe(2);
+        }
         await expect(stop).toBeVisible();
         await expect(time).toHaveValue("2026-12-14T09:30");
     });
 
-test("one line stands between the question of an outage and its open cancel form", async ({
-    page,
-}) => {
-    await site(page);
-    await page.goto(outages);
-    const record = page.locator("article.provenance").first();
-    await record.getByText("Cancel this record").click();
-    const form = record.locator("details[open]");
-    await expect(form.getByRole("button", { name: "Close" })).toBeVisible();
-    expect(
-        await form.evaluate((details) => [
-            getComputedStyle(details.previousElementSibling!).borderBottomWidth,
-            getComputedStyle(details).borderTopWidth,
-        ]),
-    ).toEqual(["1px", "0px"]);
-});
+for (const resting of [false, true])
+    test(`one line stands above the open cancel form ${resting ? "without" : "after"} a question`, async ({
+        page,
+    }) => {
+        const data = await site(page);
+        data.resting = resting;
+        await page.goto(outages);
+        const record = page.locator("article.provenance").first();
+        await record.getByText("Cancel this record").click();
+        const form = record.locator("details[open]");
+        await expect(form.getByRole("button", { name: "Close" })).toBeVisible();
+        const line = await form.evaluate((details) => {
+            const above = details.previousElementSibling!;
+            const width = (value: string) => parseFloat(value);
+            return (
+                width(getComputedStyle(details).borderTopWidth) +
+                (above.checkVisibility()
+                    ? width(getComputedStyle(above).borderBottomWidth)
+                    : 0)
+            );
+        });
+        expect(line).toBe(1);
+    });
