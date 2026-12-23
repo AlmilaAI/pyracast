@@ -79,7 +79,7 @@ export function ForecastSection({
     const query: ForecastQuery = { ...read, forecastId, best };
     const current = useForecastRead(query, inRange && !asIssued);
     const issued = useForecastRead(
-        { ...query, asIssued: true },
+        { ...query, asIssued: true, issueKey: asIssuedTarget?.issueKey },
         inRange && asIssued,
     );
     const shown = !asIssued
@@ -178,6 +178,15 @@ export function ForecastSection({
             label: format.updateTime(optionTime(option), timezone, today),
         })),
     ];
+    function toggleAsIssued() {
+        if (asIssued && shown !== issued) issued.retry();
+        else
+            setAsIssuedTarget(
+                asIssued || !displayedIssueKey
+                    ? null
+                    : { viewKey, issueKey: displayedIssueKey },
+            );
+    }
     function chooseTime(value: string) {
         const next =
             value === "best" ? value : value ? Number(value) : undefined;
@@ -231,15 +240,7 @@ export function ForecastSection({
                     timezone={timezone}
                     productionFromFiles={productionFromFiles}
                     onChanged={onChanged}
-                    onToggleAsIssued={() =>
-                        setAsIssuedTarget((current) =>
-                            current?.viewKey === viewKey
-                                ? null
-                                : displayedIssueKey
-                                  ? { viewKey, issueKey: displayedIssueKey }
-                                  : null,
-                        )
-                    }
+                    onToggleAsIssued={toggleAsIssued}
                     key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
                     resource={
                         refused && navigationPending
