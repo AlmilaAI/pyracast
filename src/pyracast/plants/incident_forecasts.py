@@ -9,6 +9,9 @@ from pyracast.incidents.evidence import (
     IncidentEvidence as IncidentEvidence,
 )
 from pyracast.incidents.evidence import (
+    decode_scenario_incident as decode_scenario_incident,
+)
+from pyracast.incidents.evidence import (
     has_incident_revisions as has_incident_revisions,
 )
 from pyracast.incidents.evidence import select_incidents

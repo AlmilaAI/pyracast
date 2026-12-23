@@ -103,29 +103,56 @@ def decode_recorded(revision: IncidentRevision) -> dict[str, Any]:
 
 def _evidence(revision: IncidentRevision) -> IncidentEvidence:
     with decoding("incident_revision", revision.pk):
-        data = decode_recorded(revision)
-        effect = decode_effect(data["effect"])
-        return IncidentEvidence(
+        return _decode_evidence(
+            decode_recorded(revision),
             incident_id=revision.incident_id,
             revision_id=revision.pk,
             revision=revision.revision,
             recorded_at=revision.created_at,
-            kind=_text(data["kind"]),
-            title=_text(data["title"]),
-            notes=_text(data["notes"]),
-            starts_at=decode_instant(data["starts_at"]),
-            ends_at=decode_moment(data["ends_at"]),
-            effect=effect,
-            stations_out=decode_stations(data["stations_out"]),
-            # Snapshots recorded before effects keep their old figures, which no effect reads.
-            available_dc_mw=decode_panels(data["available_dc_mw"])
-            if effect == OutageEffect.REDUCED_CAPACITY
-            else None,
-            declared_configuration_id=_identifier(data["declared_configuration_id"]),
-            cancelled_at=decode_moment(data["cancelled_at"]),
-            # Snapshots recorded before planned stops hold only observations.
-            planned=_flag(data.get("planned", False)),
         )
+
+
+def decode_scenario_incident(stored: Mapping[str, Any]) -> IncidentEvidence:
+    """An outage as the outage scenario of an issued forecast holds it."""
+    return _decode_evidence(
+        stored,
+        incident_id=_identifier(stored["incident_id"]),
+        revision_id=_identifier(stored["revision_id"]),
+        revision=_identifier(stored["revision"]),
+        recorded_at=decode_instant(stored["recorded_at"]),
+    )
+
+
+def _decode_evidence(
+    data: Mapping[str, Any],
+    *,
+    incident_id: int,
+    revision_id: int,
+    revision: int,
+    recorded_at: datetime,
+) -> IncidentEvidence:
+    effect = decode_effect(data["effect"])
+    return IncidentEvidence(
+        incident_id=incident_id,
+        revision_id=revision_id,
+        revision=revision,
+        recorded_at=recorded_at,
+        kind=_text(data["kind"]),
+        title=_text(data["title"]),
+        notes=_text(data["notes"]),
+        starts_at=decode_instant(data["starts_at"]),
+        ends_at=decode_moment(data["ends_at"]),
+        effect=effect,
+        stations_out=decode_stations(data["stations_out"]),
+        # Snapshots recorded before effects keep their old figures, which no effect reads.
+        available_dc_mw=decode_panels(data["available_dc_mw"])
+        if effect == OutageEffect.REDUCED_CAPACITY
+        else None,
+        declared_configuration_id=_identifier(data["declared_configuration_id"]),
+        cancelled_at=decode_moment(data["cancelled_at"]),
+        # Snapshots recorded before planned stops hold only observations.
+        planned=_flag(data.get("planned", False)),
+    )
 
 
 @dataclass(frozen=True, slots=True)
