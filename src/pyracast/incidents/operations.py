@@ -196,7 +196,7 @@ def _check_expected_return_on(
     if expected <= local_day(values["starts_at"], plant.region.timezone):
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
-            _("Choose a day after the first day out."),
+            _("Choose a day after the day it started."),
             field="expected_return_on",
         )
     if row is None or previous_revision is None or previous_expected is None:
@@ -272,10 +272,7 @@ def _validate_text(values: dict[str, Any]) -> None:
     if values["kind"] not in IncidentKind.values:
         raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="kind")
     title, notes = values["title"], values["notes"]
-    named_by_its_reason = (
-        values["effect"] == OutageEffect.PLANT_STOPPED and values["ends_at"] is not None
-    )
-    if not isinstance(title, str) or len(title) > 200 or not (title.strip() or named_by_its_reason):
+    if not isinstance(title, str) or len(title) > 200:
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
             _("Enter a title of at most 200 characters."),

@@ -80,10 +80,8 @@ export function PlantList({
                                 <strong>{siteName(site)}</strong>{" "}
                                 {current && site.plant && (
                                     <span className="fine">
-                                        {format.recordedQuantityScaled(
+                                        {format.plantSize(
                                             current.dc_capacity_mw,
-                                            site.plant.display_units.dc_power,
-                                            site.plant.display_units.scale,
                                         )}
                                     </span>
                                 )}

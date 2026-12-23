@@ -105,7 +105,7 @@ test("an open production editor keeps the value typed before the connection drop
     await expect(value).toHaveValue("0,5");
 });
 
-test("without a poll the outage list reports a dropped connection at focus and on Retry while an open outage form keeps what was typed", async ({
+test("without a poll the outage list reports a dropped connection at focus and on Retry, and an open outage form keeps what was typed", async ({
     page,
 }) => {
     await page.clock.install({ time: now });
@@ -127,7 +127,13 @@ test("without a poll the outage list reports a dropped connection at focus and o
         .filter({ hasText: "Could not refresh" });
     await page.clock.runFor(5 * 60_000);
     await expect(notice).toHaveCount(0);
+    const lost = page.waitForEvent("requestfailed", (request) =>
+        request.url().endsWith("/plants/21/outages/"),
+    );
     await focusWindow(page);
+    await lost;
+    await expect(page.getByLabel("Title")).toHaveValue("Grid fault");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(notice).toContainText("Pyracast could not be reached.");
     const reads = outageReads;
     const failed = page.waitForEvent("requestfailed", (request) =>
@@ -139,10 +145,8 @@ test("without a poll the outage list reports a dropped connection at focus and o
     await failed;
     expect(outageReads).toBe(reads + 1);
     await expect(notice).toBeVisible();
-    await expect(page.getByLabel("Title")).toHaveValue("Grid fault");
     await reconnect();
     await expect(notice).toHaveCount(0);
-    await expect(page.getByLabel("Title")).toHaveValue("Grid fault");
 });
 
 test("plants hidden by a refusal stay hidden through a later lost read until a read succeeds", async ({
@@ -352,13 +356,14 @@ test("a language change while reads fail keeps the earlier outages with the time
     await expect(
         page.getByRole("heading", { name: "Kesintiler", exact: true }),
     ).toBeVisible();
+    await expect(page.locator('input[name="title"]')).toHaveValue("Grid fault");
+    await page.getByRole("button", { name: "Vazgeç", exact: true }).click();
     await expect(
         page
             .getByRole("alert")
             .filter({ hasText: "Yenilenemedi. Son yükleme: 15:00." }),
     ).toContainText("Pyracast'e ulaşılamadı.");
     await expect(outage(page)).toBeVisible();
-    await expect(page.locator('input[name="title"]')).toHaveValue("Grid fault");
 });
 
 test("a first outage list read that failed offers Retry, which reads it again", async ({

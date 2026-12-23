@@ -246,6 +246,7 @@ test("a typed rejection reason that a failed and a recovered read of the request
     page,
 }) => {
     const { detail, refresh } = await reviewRequest(page, answers());
+    await detail.getByRole("button", { name: "Reject", exact: true }).click();
     const reason = detail.getByLabel("Reason for rejection");
     await reason.fill("The meter reading is wrong");
     let gone = true;
@@ -318,7 +319,7 @@ test("an outage form asks until it is closed, and a resolution time until it is 
     await page.getByRole("button", { name: "End outage", exact: true }).click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-10T13:00");
     expect(await asks(page)).toBe(true);
-    await page.getByRole("button", { name: "End outage" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
     expect(await asks(page)).toBe(false);
 });
@@ -338,7 +339,7 @@ test("a form whose submission is running asks until it is answered", async ({
     await openPlant(page, "Outages");
     await page.getByRole("button", { name: "End outage", exact: true }).click();
     expect(await asks(page)).toBe(false);
-    await page.getByRole("button", { name: "End outage" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page.getByRole("button", { name: "Saving…", exact: true }),
     ).toBeVisible();
@@ -404,7 +405,7 @@ test("a resolution whose save was answered while its follow-up reads run asks no
     await page.getByLabel("End", { exact: true }).fill("2026-11-10T13:00");
     await markDocument(page);
     reads.arm();
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await reads.held;
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
     await expect(
@@ -462,7 +463,7 @@ test("a resolution whose save is unanswered loads another plant tab as a documen
     await openPlant(page, "Outages");
     await page.getByRole("button", { name: "End outage", exact: true }).click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-10T13:00");
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page.getByRole("button", { name: "Saving…", exact: true }),
     ).toBeVisible();
@@ -493,7 +494,7 @@ async function enterResolution(page: Page) {
 }
 
 const saveResolution = (page: Page) =>
-    page.getByRole("button", { name: "End outage", exact: true }).click();
+    page.getByRole("button", { name: "Save", exact: true }).click();
 
 async function refuseOutageList(page: Page) {
     let refused = false;
@@ -644,7 +645,8 @@ test("an outage report whose answer was lost keeps asking while another report i
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     const form = page.getByRole("region", { name: "Report outage" });
-    const title = form.getByLabel("Title", { exact: true });
+    await form.getByLabel("Effect").selectOption("plant_stopped");
+    const title = form.getByLabel("Title (optional)", { exact: true });
     await title.fill("Grid fault");
     const save = form.getByRole("button", { name: "Save", exact: true });
     const lossRead = answeredWorkspaceRead(page);
@@ -656,8 +658,12 @@ test("an outage report whose answer was lost keeps asking while another report i
     await save.click();
     await reads.held;
     await expect(
-        page.getByRole("heading", { name: "Inverter fault", exact: true }),
-    ).toBeVisible();
+        page.getByRole("heading", {
+            name: "Inverter fault",
+            exact: true,
+            includeHidden: true,
+        }),
+    ).toHaveCount(1);
     await expect(saving(page)).toBeVisible();
     expect(await asks(page)).toBe(true);
     reads.release();

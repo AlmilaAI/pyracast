@@ -9,7 +9,6 @@ import {
 } from "@/ui/forecast-update-feedback";
 import { Notice } from "@/ui/ui";
 import type { OutageChange, OutageControls, Stale } from "./model";
-import { ProposalReason } from "./proposal-reason";
 import { StaleChanges } from "./stale-changes";
 
 type Repeats = (change: OutageChange) => boolean;
@@ -140,7 +139,6 @@ export function OutageWorkflowForm({
                 actions={closeAction}
             >
                 {children}
-                {!direct && <ProposalReason />}
             </ActionForm>
             {!controls.editable && closeAction && (
                 <div className="button-group">{closeAction}</div>

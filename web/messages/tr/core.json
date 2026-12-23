@@ -486,7 +486,7 @@
         "OutageEffect": {
             "plant_stopped": "Tam kesinti",
             "stations_out": "İnverter istasyonları devre dışı",
-            "reduced_capacity": "Devrede daha az panel gücü",
+            "reduced_capacity": "Panellerin bir kısmı devre dışı",
             "unknown": "Etkisi bilinmiyor"
         },
         "SiteAttention": {

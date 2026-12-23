@@ -3,8 +3,9 @@
 Recorded outages and detected candidate review (`src/pyracast/incidents/`); detection itself is in
 [outage-detection.md](outage-detection.md).
 
-- Every outage states one effect: full outage, inverter stations out (within the station count), less panel
-  capacity in service (stored in MWp; shown and entered in `dc_power`), or effect unknown. Periods are
+- Every outage states one effect: full outage, inverter stations out (within the station count), some panels
+  out (the rest stored in MWp, entered in `dc_power`), or effect unknown. A title is optional; the type names
+  an outage without one. Periods are
   half-open, from the production start date on; open outages have no end. Full and unknown-effect outages cannot
   overlap each other, except a plan and a recorded one; partial ones cover whole plant days and may overlap
   anything.
@@ -28,25 +29,25 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
 - An open outage is asked about until its return is recorded: a full outage by day and hour, a partial loss from
   the day after its start in plant time, and one starting today first ends tomorrow. While the question rests,
   the return can still be recorded.
-- For administrators (or editing support visits), “Still so”, “Still stopped” and “Not yet” append an
-  `OpenLossAnswer` (`POST .../still-open/`) without a revision or forecast change. The question rests seven
+- For administrators (or editing support visits), “Still so” or “Still out”, “Still stopped” and “Not yet”
+  append an `OpenLossAnswer` (`POST .../still-open/`) without a revision or forecast change. The question rests seven
   plant days (or until an earlier expected return day), returning at plant midnight. The hold follows the
   recorded loss state (`loss_state_key`): a change of it, a return, a cancellation or a reopen ends the hold
   without reviving earlier answers. Read-only support visits get one refusal (`403 support_read_only`) at the
   support-strip editing switch.
-- An open partial outage (or its create/edit proposal) may carry an optional expected return day after its
-  start day; closed, full and unknown-effect records hold none, and return or cancellation clears it.
-  Forecasts ignore it and it closes nothing. On that day both screens ask if it is back, prefill the return
-  form and offer administrators “Not yet”, which consumes the day (stale edits or proposals carrying it fail).
-- Viewers only propose a return; it replaces the question with a receipt and approval link. Pending open edits
-  or cancellations block new proposals and show their approval link.
+- An open partial outage may carry an expected return day after its start day; the form asks for it when a
+  record is edited. Closed, full and unknown-effect records hold none. Forecasts ignore it and it closes
+  nothing. On that day both screens ask if it is back, prefill the return form and offer administrators
+  “Not yet”, which consumes the day (stale edits or proposals carrying it fail).
+- Viewers read the state without the question and only propose a return; a receipt with an approval link
+  replaces it. Pending open edits or cancellations block new proposals and show their approval link.
 - Outage and capacity changes mark affected approved plants for [replay](forecast-issuance.md). Admin writes
   and approvals return `forecast_update`. Writes or proposals affecting over 31 eligible live forecast days
   require atomic confirmation (`409 outage_update_confirmation_required`, retried with
   `confirm_large_update=true` on the same idempotency key); pending proposals show `forecast_update_impact`.
 - Detection only proposes. An administrator answers each card: a new outage, one already recorded or no outage;
-  a reviewed candidate never changes. A [full stop](full-stops.md) asks its own question, and only its answer
-  `The plant was running` can be taken back.
+  a reviewed candidate never changes. A [full stop](full-stops.md) asks its own question, which a member
+  answers by proposing the outage; only `The plant was running` can be taken back.
 - A candidate confirmed as or linked to a partial outage does not cover a further stop on those days; a
   pending candidate takes later figures and recovery before a reviewed one.
 - A partial-outage write changing scanned-day detection inputs owes a restart. Until it runs, replaced
