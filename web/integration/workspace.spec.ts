@@ -241,6 +241,7 @@ test("a customer manages one plant site through the real API", async ({
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     await page.getByLabel("Effect").selectOption("plant_stopped");
+    await page.getByLabel("Type", { exact: true }).selectOption("inverter");
     await page
         .getByLabel("Title (optional)", { exact: true })
         .fill("Browser inverter outage");

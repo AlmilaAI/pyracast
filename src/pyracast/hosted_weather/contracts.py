@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import FIXED_PARAMS, FORECAST_PATH, HOSTS, Endpoint
-from pyracast.openmeteo.series import HOUR, VARIABLES, Model
+from pyracast.openmeteo.series import HOUR, VARIABLES, Model, Variable
 
 from .plan import (
     FIXED_PURCHASE_KINDS,
@@ -45,7 +45,14 @@ CONTRACT_META_KEYS = frozenset(
     }
 )
 PROCESSING_GENERATION = "openmeteo_hourly_v1"
-VALUE_ARRAYS = ("ghi", "dni", "dhi", "temperature_2m", "wind_speed_10m")
+STORED_COLUMNS = {
+    Variable.SHORTWAVE_RADIATION: "ghi",
+    Variable.DIRECT_NORMAL_IRRADIANCE: "dni",
+    Variable.DIFFUSE_RADIATION: "dhi",
+    Variable.TEMPERATURE_2M: "temperature_2m",
+    Variable.WIND_SPEED_10M: "wind_speed_10m",
+}
+VALUE_ARRAYS = tuple(STORED_COLUMNS.values())
 
 
 def contract_digest(value: object) -> str:

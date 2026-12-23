@@ -28,6 +28,7 @@ from pyracast.incidents.stop_decisions import (
     stop_waiting_for_light,
 )
 from pyracast.irradiance import local_day_bounds
+from pyracast.metering.subscriptions import readings_are_returning
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.satellite import HOUR, LIGHT_MODELS
 from pyracast.outage_engine.stops import Output, Reading
@@ -47,6 +48,7 @@ logger = logging.getLogger(__name__)
 DISPATCH_LIMIT = 12
 ASK_LIGHT_AGAIN = timedelta(hours=6)
 PROVIDER_RETRY = timedelta(hours=1)
+LOOK_FOR_READINGS_AGAIN = timedelta(minutes=5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,9 +142,15 @@ def _claim(plant_id: int, now: datetime) -> _Claim | None:
     )
     if plant is None or plant.stops_unjudged_since is None:
         return None
+    configuration = cast(PlantConfiguration, plant.current_configuration)
+    # Judged on a part of them, an open question would be asked again and an answer would spread.
+    if readings_are_returning(plant, configuration, (now - LIGHT_KEPT).date(), now):
+        Plant.objects.filter(pk=plant_id).update(
+            stop_judgement_due_at=now + LOOK_FOR_READINGS_AGAIN
+        )
+        return None
     held_until = now + LEASE
     Plant.objects.filter(pk=plant_id).update(stop_judgement_due_at=held_until)
-    configuration = cast(PlantConfiguration, plant.current_configuration)
     return _Claim(plant, configuration, plant.stops_unjudged_since, held_until)
 
 
@@ -197,10 +205,13 @@ def _plant_readings(
 ) -> tuple[PlantReadings, bool]:
     """The days as an unbroken row of readings, and whether today's have begun to arrive."""
     rows: defaultdict[date, list[Measurement]] = defaultdict(list)
-    for row in select_production_measurements(
+    measured = select_production_measurements(
         claim.plant, claim.configuration, claim.start_of(days[0]), now, now
-    ).selection.effective:
+    )
+    for row in measured.selection.effective:
         rows[claim.day_of(row.starts_at)].append(row)
+    known = [(row.starts_at, row.ends_at) for row in measured.selection.effective]
+    known += [(head.starts_at, head.ends_at) for head in measured.heads if head.is_reverted]
     installations = capacity_rows(capacity)
     readings: list[Reading] = []
     energy: dict[datetime, tuple[float, float]] = {}
@@ -225,7 +236,7 @@ def _plant_readings(
             )
             readings.append(reading)
             energy[start] = (measured_mwh or 0.0, _possible_mwh(reading, installed))
-    return PlantReadings(readings, energy, frozenset(shared)), claim.day_of(now) in rows
+    return PlantReadings(readings, energy, frozenset(shared), known), claim.day_of(now) in rows
 
 
 def _slots(

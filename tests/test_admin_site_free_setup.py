@@ -1,6 +1,7 @@
 import re
 from datetime import date, timedelta
 from html import unescape
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.db import connection
@@ -96,26 +97,22 @@ def steps(html: str) -> list[str]:
     return re.findall(r'<span class="step-name">([^<]+)</span>', html)
 
 
-def assert_approve_ends_plant_panel(html: str, label: str) -> None:
-    details = re.search(
-        r'<section [^>]*aria-labelledby="details-title"[^>]*>(.*?)</section>', html, re.S
-    )
-    assert details is not None
-    panel = details[1]
-    assert re.search(rf'<button [^>]*value="approve"[^>]*>{label}</button>', panel)
-    assert " disabled" not in panel[panel.index('value="approve"') :]
-    assert re.search(rf">{label}</button>\s*(?:</div>\s*)?</form>\s*$", panel)
-    assert 'id="approval-title"' not in html
+def assert_decision_panel_approves(html: str, title: str, label: str) -> None:
+    panels = re.findall(r"<section .*?</section>", html, re.S)
+    assert html.count('value="approve"') == 1
+    assert f'<h2 id="decision-title">{title}</h2>' in panels[-1]
+    button = re.search(rf'<button [^>]*value="approve"[^>]*>{label}</button>', panels[-1])
+    assert button is not None
+    assert " disabled" not in button[0]
 
 
 @pytest.mark.parametrize(
-    ("language", "connection", "submission", "approved", "approve", "history", "collection"),
+    ("language", "connection", "decision", "approve", "history", "collection"),
     [
         (
             "en",
             "Connection",
-            "Plant sent for approval",
-            "Plant approved",
+            "Decision",
             "Approve plant",
             "Forecast email history",
             "Data collection",
@@ -123,8 +120,7 @@ def assert_approve_ends_plant_panel(html: str, label: str) -> None:
         (
             "tr",
             "Bağlant\u0131",
-            "Santral onaya gönderildi",
-            "Santral onayland\u0131",
+            "Karar",
             "Santrali onayla",
             "Tahmin e-postas\u0131 geçmişi",
             "Veri toplama",
@@ -135,8 +131,7 @@ def test_pending_plant_without_a_site_shows_only_plant_review_actions(
     site_free: SiteFree,
     language: str,
     connection: str,
-    submission: str,
-    approved: str,
+    decision: str,
     approve: str,
     history: str,
     collection: str,
@@ -149,8 +144,9 @@ def test_pending_plant_without_a_site_shows_only_plant_review_actions(
     assert 'value="validate"' not in html
     assert f"<h3>{collection}</h3>" not in html
     assert f"<h3>{history}</h3>" in html
-    assert steps(html) == [submission, approved]
-    assert_approve_ends_plant_panel(html, approve)
+    assert steps(html) == []
+    assert_decision_panel_approves(html, decision, approve)
+    assert html.index('value="approve"') < html.index('value="reject"')
     assert form_fields(html.encode(), "approve")["binding_id"] == ""
 
 
@@ -248,7 +244,9 @@ def test_approved_plant_without_a_site_shows_its_first_issue(
     monkeypatch.setattr(timezone, "now", lambda: MORNING)
     client = operator_session(site_free.operator)
     saved = issue(facts, MORNING.date() + timedelta(days=1), MORNING, 50)
-    timestamp = f'datetime="{saved.issued_at.isoformat()}"'
+    timestamp = (
+        f'datetime="{timezone.localtime(saved.issued_at, ZoneInfo("Europe/Istanbul")).isoformat()}"'
+    )
     html = get_html(client, url, language)
     assert empty not in html
     assert missing not in html
@@ -336,6 +334,12 @@ def test_approved_provider_plant_keeps_validation_and_uses_the_short_approval_me
     client, _ = verified_admin()
     url = plant_url(system.region)
     page = client.get(url)
+    assert steps(page.content.decode()) == [
+        "Plant sent for approval",
+        "Private connection saved",
+        "Connection validated",
+        "Plant approved",
+    ]
     response = client.post(
         url, {**form_fields(page.content, "approve"), "action": "approve"}, follow=True
     )
@@ -344,12 +348,8 @@ def test_approved_provider_plant_keeps_validation_and_uses_the_short_approval_me
 
     assert 'value="validate"' in html
     assert 'value="approve"' not in html
-    assert steps(html) == [
-        "Plant sent for approval",
-        "Private connection saved",
-        "Connection validated",
-        "Plant approved",
-    ]
+    assert steps(html) == []
+    assert html.index('id="outcomes-title"') < html.index('id="details-title"')
     assert re.search(r'role="status">Plant approved\.</p>', html)
     assert "<dt>Latest forecast</dt>" in html
 
@@ -378,8 +378,8 @@ def test_moved_provider_plant_keeps_history_without_an_unusable_validation_actio
     assert "<dt>Connection</dt>" in html
     assert "<h3>Data collection</h3>" in html
     assert 'value="validate"' not in html
-    assert steps(html) == ["Plant sent for approval", "Plant approved"]
-    assert_approve_ends_plant_panel(html, "Approve plant")
+    assert steps(html) == []
+    assert_decision_panel_approves(html, "Decision", "Approve plant")
 
 
 def assert_stale_approval_refused(

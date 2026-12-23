@@ -24,7 +24,7 @@ class MeterOutages:
 
     def answered_by(self, readings: Iterable[Reading]) -> tuple[IncidentEvidence, ...]:
         """The outages with each planned stop cut to the plant hours that did not produce. An hour
-        without a reading keeps the plan."""
+        without a reading wholly inside the plan keeps the plan."""
         if not self._planned:
             return self.incidents
         known = tuple(
@@ -51,7 +51,7 @@ class MeterOutages:
         self, plan: IncidentEvidence, readings: Sequence[Reading]
     ) -> Iterator[IncidentEvidence]:
         plan_end = cast(datetime, plan.ends_at)
-        near = [row for row in readings if plan.overlaps(row[0], row[1])]
+        near = [row for row in readings if plan.starts_at <= row[0] and row[1] <= plan_end]
         still_from = start = plan.starts_at.astimezone(UTC)
         while start < plan_end:
             end = min(self._next_hour(start), plan_end)

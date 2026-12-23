@@ -95,7 +95,7 @@ from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
 from .retrospective_throttle import live_work_open
-from .slots import WAITING, due_slot_jobs, issuable
+from .slots import WAITING, due_slot_jobs, issuable, refusal_cleared
 
 logger = logging.getLogger(__name__)
 
@@ -311,6 +311,7 @@ def _wait_until(job: MethodSlotJob, at: datetime, *, error: str) -> None:
             "lease_expires_at",
             "attempts",
             "check_retry",
+            "key_refused",
         )
     )
 
@@ -325,6 +326,14 @@ def _schedule_check(job: MethodSlotJob, at: datetime, phase: SlotPhase) -> None:
         job.check_retry = None
     job.phase = phase
     _wait_until(job, at, error="")
+
+
+def _conclude(job: MethodSlotJob, status: SlotStatus, now: datetime, error: str = "") -> None:
+    if job.key_refused and refusal_cleared(job.slot_at, now):
+        job.key_refused = False
+        _schedule_check(job, catch_up_checks(job.slot_at)[0], SlotPhase.CATCH_UP)
+    else:
+        _end(job, status, now, error)
 
 
 @dataclass(frozen=True)
@@ -374,7 +383,7 @@ def _exhaust(
         else None
     )
     if following is None:
-        _end(job, SlotStatus.FAILED, now, error)
+        _conclude(job, SlotStatus.FAILED, now, error)
     else:
         _schedule_check(job, following, SlotPhase.CATCH_UP)
 
@@ -747,7 +756,7 @@ def _finish(
             phase, at = following
             _schedule_check(job, at, phase)
         else:
-            _end(job, SlotStatus.SUCCEEDED, now)
+            _conclude(job, SlotStatus.SUCCEEDED, now)
 
 
 def _record_missing(
@@ -796,7 +805,7 @@ def _fail(
                 job, site, lease.configuration, status, outcomes, writable.label, missing
             )
             job.attempts -= 1
-            _end(job, SlotStatus.FAILED, now, error)
+            _conclude(job, SlotStatus.FAILED, now, error)
         elif METHOD_ISSUE.exhausted(job.attempts):
             unwritten = progress.unwritten(writable.days)
             _exhaust(

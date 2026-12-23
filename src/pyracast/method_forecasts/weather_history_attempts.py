@@ -16,6 +16,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.rechecks import (
     ABSENCE,
+    MAX_FAILURES,
     DeliveryOutcome,
     apply_history_response,
     grace_end,
@@ -25,7 +26,11 @@ from pyracast.hosted_weather.withdrawals import coverage_without
 
 from .weather_history_state import PENDING_FIELDS, clear_pending, point_fields
 
-MAX_FAILURES = 6
+UNANSWERED = (
+    AttemptOutcome.MALFORMED_RESPONSE,
+    AttemptOutcome.RATE_LIMITED,
+    AttemptOutcome.TRANSIENT_FAILURE,
+)
 RETRY_MINUTES = (1, 5, 15, 60)
 
 
@@ -53,6 +58,12 @@ class FailedAttempt:
 
 def failed_attempt(failures: int, *, reset: bool = False) -> FailedAttempt:
     return FailedAttempt(0 if reset else failures + 1)
+
+
+def unanswered_reason(outcome: str) -> WeatherHistoryStop:
+    if outcome == AttemptOutcome.MALFORMED_RESPONSE:
+        return WeatherHistoryStop.UNREADABLE_RESPONSE
+    return WeatherHistoryStop.PROVIDER_UNAVAILABLE
 
 
 def pending_attempt(feed: WeatherFeed) -> WeatherPurchaseAttempt | None:
@@ -109,18 +120,10 @@ def _extension_response(
     now = attempt.settled_at
     if not now:
         return DeliveryOutcome.NEUTRAL
-    if result in (AttemptOutcome.UNSUPPORTED_REQUEST, AttemptOutcome.MALFORMED_RESPONSE):
-        stop_extension(
-            spend,
-            WeatherHistoryStop.REQUEST_REFUSED
-            if result == AttemptOutcome.UNSUPPORTED_REQUEST
-            else WeatherHistoryStop.UNREADABLE_RESPONSE,
-            now,
-        )
-    elif result in (AttemptOutcome.TRANSIENT_FAILURE, AttemptOutcome.RATE_LIMITED):
-        fail_extension(
-            spend, WeatherHistoryStop.PROVIDER_UNAVAILABLE, now, attempt.retry_after_until
-        )
+    if result == AttemptOutcome.UNSUPPORTED_REQUEST:
+        stop_extension(spend, WeatherHistoryStop.REQUEST_REFUSED, now)
+    elif result in UNANSWERED:
+        fail_extension(spend, unanswered_reason(result), now, attempt.retry_after_until)
     elif result == AttemptOutcome.STORED_USABLE or (
         result == AttemptOutcome.REUSED_EQUAL
         and attempt.stored_run

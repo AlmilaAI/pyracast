@@ -385,13 +385,13 @@ def test_late_weather_counts_distinct_recent_mornings_without_an_alarm(
             "en",
             "Missing forecasts",
             "The morning update has not saved the next day's forecast 20 minutes after its time.",
-            "No new forecast for 4 Dec. Morning update: 3 Dec 2026, 08:40 +03",
+            "No new forecast for 4 Dec. Morning update: 3 Dec 2026, 08:40",
         ),
         (
             "tr",
             "Eksik tahminler",
             "Sabah güncellemesi, saatinden 20 dakika sonra ertesi günün tahminini hâlâ kaydetmedi.",
-            "4 Ara için yeni tahmin yok. Sabah güncellemesi: 3 Ara 2026, 08:40 +03",
+            "4 Ara için yeni tahmin yok. Sabah güncellemesi: 3 Ara 2026, 08:40",
         ),
     ],
 )
@@ -843,9 +843,15 @@ def test_a_height_only_change_names_the_event_in_turkish(monkeypatch: pytest.Mon
     ],
 )
 def test_the_grid_advisory_has_no_lookback_on_overview(
-    grid_reversal: System, language: str, heading: str, help_text: str, recent: str
+    monkeypatch: pytest.MonkeyPatch,
+    grid_reversal: System,
+    language: str,
+    heading: str,
+    help_text: str,
+    recent: str,
 ) -> None:
     healthy_at(grid_reversal, REFERENCE)
+    answering_broker(monkeypatch)
     client, admin = verified_admin()
     UserLanguagePreference.objects.create(user=admin, language=language)
 

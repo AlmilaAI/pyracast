@@ -16,7 +16,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts.models import Tenant
 from pyracast.background.failures import BACK_OFF, ItemsFailedError
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecasts.models import (
@@ -65,7 +65,6 @@ from pyracast.plants.capacity import (
 from pyracast.plants.models import (
     ArrayPlacement,
     CapacityOrigin,
-    MeasurementBasis,
     MountingType,
     MountKind,
     Plant,
@@ -82,7 +81,6 @@ from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import (
     approve_location_change,
     request_location_change,
-    submit_region,
 )
 from pyracast.trash import restore_region, trash_region
 from tests.support.admin_setup import form_fields
@@ -98,7 +96,8 @@ from tests.support.concurrency import (
 )
 from tests.support.delivery_health import answering_broker
 from tests.support.domain import FakeAdapter, System, make_system, provider_key
-from tests.support.hosted_weather import seed_hosted_run, seed_hosted_runs
+from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.method_facts import CELL_A, QUIET_NOW, START, make_site, seed_run
 from tests.support.method_issues import capacity_of
 from tests.support.production_files import import_file
 from tests.support.weather_accounts import seed_services
@@ -107,9 +106,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
-QUIET_NOW = datetime(2026, 12, 10, 10, 0, tzinfo=UTC)
-START = date(2025, 10, 23)
-CELL_A = (39.0, 35.0)
 CELL_B = (39.9334, 32.8597)
 
 
@@ -153,115 +149,6 @@ def _mark_healthy_dispatcher(now: datetime) -> None:
         )
 
 
-def _seed_run(
-    latitude: float,
-    longitude: float,
-    *,
-    elevation_m: float = 812.0,
-    fetched_at: datetime = QUIET_NOW - HOUR,
-    mode: str = "paid",
-    first_hour: datetime = datetime(2026, 12, 9, 0, 0, tzinfo=UTC),
-    model: str = "icon_global",
-    version: int = 1,
-    legacy: bool = False,
-) -> HostedRun:
-    lat = coordinate_decimal(latitude)
-    lon = coordinate_decimal(longitude)
-    return seed_hosted_run(
-        legacy=legacy,
-        model=model,
-        kind="fixed_24h",
-        first_hour=first_hour,
-        hour_count=24,
-        latitude=lat,
-        longitude=lon,
-        mode=mode,
-        cell_latitude=float(lat),
-        cell_longitude=float(lon),
-        elevation_m=elevation_m,
-        ghi=[200.0] * 24,
-        dni=[200.0] * 24,
-        dhi=[50.0] * 24,
-        temperature_2m=[18.0] * 24,
-        wind_speed_10m=[2.0] * 24,
-        request={},
-        fetched_at=fetched_at,
-        sha256="a" * 64,
-        version=version,
-    )
-
-
-def _make_site(
-    *,
-    latitude: float = CELL_A[0],
-    longitude: float = CELL_A[1],
-    first_day: date = START,
-    capacity_start: date | None = None,
-    mounting_type: str = MountingType.TRACKING,
-    fixed_declared: bool = False,
-    approved: bool = True,
-    approved_at: datetime = QUIET_NOW - 2 * DAY,
-    label: str = "plant",
-) -> tuple[User, User, Tenant, Region, Plant]:
-    member = User.objects.create(username=f"member-{label}")
-    admin = User.objects.create(username=f"admin-{label}", is_staff=True, is_superuser=True)
-    tenant = Tenant.objects.create(name=f"Tenant {label}")
-    Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
-    region = submit_region(
-        WorkspaceMember(member),
-        tenant.pk,
-        name=f"Site {label}",
-        latitude=latitude,
-        longitude=longitude,
-    )
-    plant = create_plant(
-        WorkspaceMember(member),
-        tenant.pk,
-        region.pk,
-        PlantParameters(production_start=first_day, name=f"Plant {label}"),
-        Values(80, 100, capacity_start or first_day, mounting_type=mounting_type),
-    )
-    if approved:
-        approve_region(admin, region.pk, None, approved_at, verified_market_code=False)
-        region.refresh_from_db()
-        plant.refresh_from_db()
-    if fixed_declared:
-        assert plant.current_configuration_id is not None
-        PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
-            measurement_basis=MeasurementBasis.AC_GENERATION
-        )
-        plant.refresh_from_db()
-        roof = (
-            CapacityArray(
-                dc_share=Decimal("1.000000"),
-                placement=ArrayPlacement.ROOF,
-                mount=MountKind.FIXED,
-                tilt=15.0,
-                azimuth=180.0,
-                gamma_pdc=-0.0035,
-                thermal_class=ThermalClass.SEMI_INTEGRATED,
-            ),
-        )
-        record_capacity(
-            plant,
-            (
-                Row(
-                    entry=1,
-                    first_day=first_day,
-                    export_limit_mw=None,
-                    dc_capacity_mw=14.0,
-                    inverter_capacity_mw=14.0,
-                    arrays=roof,
-                ),
-            ),
-            actor=admin,
-            origin=CapacityOrigin.PLATFORM,
-            recorded_at=approved_at,
-            revision=capacity_of(plant).revision + 1,
-        )
-    return member, admin, tenant, region, plant
-
-
 def _move_and_reapprove(
     member: User,
     admin: User,
@@ -295,22 +182,22 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
     )
 
     # The earlier free run must not supply paid facts.
-    _, _, _, tracker_region, tracker = _make_site(
+    _, _, _, tracker_region, tracker = make_site(
         latitude=39.004,
         longitude=35.004,
         first_day=date(2025, 1, 1),
         approved_at=now,
         label="tracker",
     )
-    _seed_run(39.00, 35.00, elevation_m=812.0, fetched_at=now - 2 * HOUR, mode="free")
-    earliest = _seed_run(39.00, 35.00, elevation_m=850.0, fetched_at=now - HOUR, mode="paid")
+    seed_run(39.00, 35.00, elevation_m=812.0, fetched_at=now - 2 * HOUR, mode="free")
+    earliest = seed_run(39.00, 35.00, elevation_m=850.0, fetched_at=now - HOUR, mode="paid")
 
     assert (
         proposed_facts(tracker, now.date(), as_of=now, mode=Mode.PAID).source_run_id == earliest.pk
     )
 
     # Declared fixed roof at .005 boundary -> cell (39.01, 35.01), fetched_at tie broken by pk.
-    _, _, _, roof_region, roof = _make_site(
+    _, _, _, roof_region, roof = make_site(
         latitude=39.005,
         longitude=35.005,
         first_day=date(2026, 6, 1),
@@ -318,14 +205,14 @@ def test_reconcile_writes_initial_system_facts_from_earliest_held_run_and_opens_
         fixed_declared=True,
         label="roof",
     )
-    tied_first = _seed_run(
+    tied_first = seed_run(
         39.01,
         35.01,
         elevation_m=710.0,
         fetched_at=now - HOUR,
         model="icon_global",
     )
-    _seed_run(
+    seed_run(
         39.01,
         35.01,
         elevation_m=799.0,
@@ -387,14 +274,14 @@ def test_reconcile_uses_plant_local_date_rollover_for_initial_history_from(
         weather_history_reconcile, "_admissions", weather_history_reconcile._Rotation()
     )
 
-    _, _, _, _, plant = _make_site(
+    _, _, _, _, plant = make_site(
         latitude=38.5,
         longitude=34.5,
         first_day=date(2024, 1, 1),
         approved_at=rollover,
         label="rollover",
     )
-    _seed_run(38.5, 34.5, elevation_m=900.0, fetched_at=rollover - HOUR)
+    seed_run(38.5, 34.5, elevation_m=900.0, fetched_at=rollover - HOUR)
 
     _run_phase("reconcile", rollover)
 
@@ -412,8 +299,8 @@ def test_missing_source_waits_quietly_under_not_forecast_yet_until_cell_run_arri
     )
     answering_broker(monkeypatch)
 
-    _, _, _, region, plant = _make_site(latitude=39.0, longitude=35.0, label="waiting")
-    _seed_run(37.0, 31.0, elevation_m=500.0, fetched_at=now - HOUR)
+    _, _, _, region, plant = make_site(latitude=39.0, longitude=35.0, label="waiting")
+    seed_run(37.0, 31.0, elevation_m=500.0, fetched_at=now - HOUR)
 
     _run_phase("reconcile", now)
     _dispatch_with_held_weather(now)
@@ -431,7 +318,7 @@ def test_missing_source_waits_quietly_under_not_forecast_yet_until_cell_run_arri
         "Waiting for weather data.",
     )
 
-    arrived = _seed_run(39.0, 35.0, elevation_m=812.0, fetched_at=now + timedelta(minutes=1))
+    arrived = seed_run(39.0, 35.0, elevation_m=812.0, fetched_at=now + timedelta(minutes=1))
     now = now + timedelta(minutes=2)
     _run_phase("reconcile", now)
 
@@ -450,21 +337,21 @@ def test_reconcile_enforces_eligibility_unqualified_zone_isolation_live_priority
     )
     answering_broker(monkeypatch)
 
-    _seed_run(39.0, 35.0, elevation_m=812.0, fetched_at=now - HOUR)
-    _seed_run(52.52, 13.40, elevation_m=45.0, fetched_at=now - HOUR)
+    seed_run(39.0, 35.0, elevation_m=812.0, fetched_at=now - HOUR)
+    seed_run(52.52, 13.40, elevation_m=45.0, fetched_at=now - HOUR)
 
     # Ineligible plants at the same held cell.
-    _, _, _, _, pending = _make_site(approved=False, label="pending")
-    _, _, _, rejected_region, rejected = _make_site(label="rejected")
+    _, _, _, _, pending = make_site(approved=False, label="pending")
+    _, _, _, rejected_region, rejected = make_site(label="rejected")
     Region.objects.filter(pk=rejected_region.pk).update(status=RegionStatus.REJECTED)
-    _, _, _, suspended_region, suspended = _make_site(label="suspended")
+    _, _, _, suspended_region, suspended = make_site(label="suspended")
     Region.objects.filter(pk=suspended_region.pk).update(status=RegionStatus.SUSPENDED)
-    _, _, _, stale_region, stale = _make_site(label="stale")
+    _, _, _, stale_region, stale = make_site(label="stale")
     Region.objects.filter(pk=stale_region.pk).update(revision=2, approved_revision=2)
-    _, _, _, trashed_region, trashed = _make_site(label="trashed")
+    _, _, _, trashed_region, trashed = make_site(label="trashed")
     Region.objects.filter(pk=trashed_region.pk).update(deleted_at=now - HOUR)
 
-    _, _, _, berlin_region, berlin = _make_site(label="berlin")
+    _, _, _, berlin_region, berlin = make_site(label="berlin")
     Region.objects.filter(pk=berlin_region.pk).update(
         latitude=52.52, longitude=13.40, timezone="Europe/Berlin"
     )
@@ -473,8 +360,8 @@ def test_reconcile_enforces_eligibility_unqualified_zone_isolation_live_priority
     )
     berlin_region.refresh_from_db()
     assert berlin_region.timezone == "Europe/Berlin"
-    _, _, _, _, fixed_assumed = _make_site(mounting_type=MountingType.FIXED, label="fixed-assumed")
-    _, dual_admin, dual_tenant, dual_region, dual_axis = _make_site(label="dual-axis")
+    _, _, _, _, fixed_assumed = make_site(mounting_type=MountingType.FIXED, label="fixed-assumed")
+    _, dual_admin, dual_tenant, dual_region, dual_axis = make_site(label="dual-axis")
     save_capacity(
         Platform(dual_admin),
         dual_tenant.pk,
@@ -501,7 +388,7 @@ def test_reconcile_enforces_eligibility_unqualified_zone_isolation_live_priority
             other_generation=OtherGenerationSpec(),
         ),
     )
-    _, storage_admin, storage_tenant, storage_region, storage_plant = _make_site(label="storage")
+    _, storage_admin, storage_tenant, storage_region, storage_plant = make_site(label="storage")
     save_capacity(
         Platform(storage_admin),
         storage_tenant.pk,
@@ -520,7 +407,7 @@ def test_reconcile_enforces_eligibility_unqualified_zone_isolation_live_priority
     )
 
     # Tenant B eligible control plant at the same held cell.
-    _, _, _, _, eligible_b = _make_site(label="tenant-b")
+    _, _, _, _, eligible_b = make_site(label="tenant-b")
 
     # Live priority (update_windows(now, LEASE)): writes nothing and executes 0 HostedRun queries.
     now = datetime(2026, 12, 10, 5, 31, tzinfo=UTC)
@@ -572,7 +459,7 @@ def test_reconcile_idle_statement_count_is_scale_invariant(
         nonlocal counter
         for _ in range(count):
             counter += 1
-            _make_site(
+            make_site(
                 latitude=38.0 + (counter % 5) * 0.1,
                 longitude=34.0 + (counter // 5) * 0.1,
                 label=f"idle-{counter}",
@@ -601,8 +488,8 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     )
 
     # (a) Two concurrent reconcile passes synchronized with Barrier(2) create exactly one rev 1.
-    _, _, _, _, plant_a = _make_site(latitude=39.0, longitude=35.0, label="conc-a")
-    _seed_run(39.0, 35.0, elevation_m=812.0, fetched_at=now - HOUR)
+    _, _, _, _, plant_a = make_site(latitude=39.0, longitude=35.0, label="conc-a")
+    seed_run(39.0, 35.0, elevation_m=812.0, fetched_at=now - HOUR)
     barrier = Barrier(2)
 
     def run_concurrent() -> None:
@@ -642,11 +529,11 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert PlantMethodFacts.objects.filter(plant=plant_a).count() == 2
 
     # (b) Reconcile racing person save on a moved plant (both orders).
-    m_b1, a_b1, t_b1, r_b1, plant_b1 = _make_site(latitude=39.0, longitude=35.0, label="race-1")
+    m_b1, a_b1, t_b1, r_b1, plant_b1 = make_site(latitude=39.0, longitude=35.0, label="race-1")
     _run_phase("reconcile", now)
     assert PlantMethodFacts.objects.filter(plant=plant_b1).count() == 1
     _move_and_reapprove(m_b1, a_b1, t_b1, r_b1, CELL_B[0], CELL_B[1], at=now)
-    moved_run = _seed_run(
+    moved_run = seed_run(
         CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=10)
     )
 
@@ -684,7 +571,7 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert (automatic.altitude_m, automatic.history_from) == (640, date(2025, 12, 10))
 
     # Order 2: person holds and writes rev 2; reconcile racing writes nothing.
-    m_b2, a_b2, t_b2, r_b2, plant_b2 = _make_site(latitude=39.0, longitude=35.0, label="race-2")
+    m_b2, a_b2, t_b2, r_b2, plant_b2 = make_site(latitude=39.0, longitude=35.0, label="race-2")
     _run_phase("reconcile", now)
     _move_and_reapprove(m_b2, a_b2, t_b2, r_b2, CELL_B[0], CELL_B[1], at=now)
     behind_open_transaction(
@@ -711,7 +598,7 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     assert (person.altitude_m, person.history_from) == (655, START)
 
     # (d) Busy Tenant lock skips without ItemsFailedError or back-off; next pass writes rev 1.
-    _, _, tenant_d, _, plant_d = _make_site(latitude=39.0, longitude=35.0, label="busy-lock")
+    _, _, tenant_d, _, plant_d = make_site(latitude=39.0, longitude=35.0, label="busy-lock")
     with row_locked_elsewhere(Tenant, tenant_d.pk):
         _run_phase("reconcile", now)
     assert not PlantMethodFacts.objects.filter(plant=plant_d).exists()
@@ -723,8 +610,8 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
     WeatherHistorySettings.objects.get_or_create(
         pk=1, defaults={"calls_per_point_entry": 2500, "calls_per_month": 10000}
     )
-    _, _, _, _, bad_plant = _make_site(latitude=37.5, longitude=30.5, label="transient")
-    _seed_run(37.5, 30.5, elevation_m=750.0, fetched_at=now - HOUR)
+    _, _, _, _, bad_plant = make_site(latitude=37.5, longitude=30.5, label="transient")
+    seed_run(37.5, 30.5, elevation_m=750.0, fetched_at=now - HOUR)
     write = operator._record_candidate_facts
     failed = False
 
@@ -736,7 +623,7 @@ def test_reconcile_concurrency_person_race_preservation_busy_lock_and_isolation(
         return write(candidate, now)
 
     monkeypatch.setattr(operator, "_record_candidate_facts", fail_once)
-    _, _, _, _, good_plant = _make_site(latitude=39.0, longitude=35.0, label="good-peer")
+    _, _, _, _, good_plant = make_site(latitude=39.0, longitude=35.0, label="good-peer")
     history_calls = 0
     real_reconcile_history = weather_history_reconcile.reconcile_weather_feeds
 
@@ -771,10 +658,10 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_site(
     )
     answering_broker(monkeypatch)
 
-    member, admin, tenant, region, plant = _make_site(
+    member, admin, tenant, region, plant = make_site(
         latitude=CELL_A[0], longitude=CELL_A[1], first_day=date(2025, 1, 1), label="mover"
     )
-    _seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
+    seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
     _run_phase("reconcile", now)
     rev1 = PlantMethodFacts.objects.get(plant=plant, revision=1)
     h1 = rev1.history_from
@@ -808,9 +695,7 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_site(
 
     # Cell B run arrives -> rev 3 (640, never 830, H2 carried); next morning claims rev 3.
     now = datetime(2026, 12, 11, 10, 0, tzinfo=UTC)
-    b_run = _seed_run(
-        CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=5)
-    )
+    b_run = seed_run(CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=5))
     _run_phase("reconcile", now)
     rev3 = PlantMethodFacts.objects.get(plant=plant, revision=3)
     assert (rev3.altitude_m, rev3.history_from, rev3.origin, rev3.source_run_id) == (
@@ -906,7 +791,7 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_site(
 
     # Second move case: production_start moved forward past carried history_from -> clamped on move.
     now = day1
-    cm, ca, ct, cr, clamp_plant = _make_site(
+    cm, ca, ct, cr, clamp_plant = make_site(
         latitude=CELL_A[0],
         longitude=CELL_A[1],
         first_day=date(2025, 1, 1),
@@ -941,7 +826,7 @@ def test_move_return_clamped_history_and_midday_correction_apply_facts_by_site(
         clamp_plant.pk,
         PlantParameters(name=clamp_plant.name, production_start=later_start),
     )
-    _seed_run(*CELL_B, elevation_m=640.0, fetched_at=now, first_hour=now.replace(hour=0, minute=0))
+    seed_run(*CELL_B, elevation_m=640.0, fetched_at=now, first_hour=now.replace(hour=0, minute=0))
     _move_and_reapprove(cm, ca, ct, cr, CELL_B[0], CELL_B[1], at=now + timedelta(minutes=2))
     _run_phase("reconcile", now + timedelta(minutes=5))
     clamped = PlantMethodFacts.objects.get(plant=clamp_plant, revision=2)
@@ -954,10 +839,10 @@ def test_proposed_facts_keeps_values_and_expected_revision_from_one_snapshot(
 ) -> None:
     now = QUIET_NOW
     monkeypatch.setattr(timezone, "now", lambda: now)
-    member, admin, tenant, region, plant = _make_site(
+    member, admin, tenant, region, plant = make_site(
         latitude=CELL_A[0], longitude=CELL_A[1], label="r1-snap"
     )
-    _seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
+    seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
     _run_phase("reconcile", now)
     store_facts(
         admin,
@@ -1025,7 +910,7 @@ def test_proposed_facts_keeps_values_and_expected_revision_from_one_snapshot(
     _move_and_reapprove(
         member, admin, tenant, region, CELL_B[0], CELL_B[1], at=now + timedelta(minutes=1)
     )
-    _seed_run(CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=10))
+    seed_run(CELL_B[0], CELL_B[1], elevation_m=640.0, fetched_at=now - timedelta(minutes=10))
     _run_phase("reconcile", now + timedelta(minutes=2))
     assert PlantMethodFacts.objects.get(plant=plant, revision=4).altitude_m == 640.0
     _move_and_reapprove(
@@ -1061,10 +946,10 @@ def test_busy_tenant_lock_skips_reconcile_without_failure_or_deferral_for_sole_p
     monkeypatch.setattr(timezone, "now", lambda: now)
     planner = weather_history_reconcile._Rotation()
     monkeypatch.setattr(weather_history_reconcile, "_admissions", planner)
-    _, _, tenant, _, plant = _make_site(latitude=CELL_A[0], longitude=CELL_A[1], label="sole-busy")
+    _, _, tenant, _, plant = make_site(latitude=CELL_A[0], longitude=CELL_A[1], label="sole-busy")
     WeatherFeed.objects.all().delete()
     assert weather_history_reconcile._eligible_plants().filter(pk=plant.pk).exists()
-    _seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
+    seed_run(CELL_A[0], CELL_A[1], elevation_m=812.0, fetched_at=now - HOUR)
 
     with row_locked_elsewhere(Tenant, tenant.pk), short_lock_timeout():
         _run_phase("reconcile", now)
@@ -1086,8 +971,8 @@ def test_unavailable_access_cannot_supply_automatic_altitude(
     from django.test import override_settings
 
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
-    *_, plant = _make_site()
-    _seed_run(*CELL_A, elevation_m=812, fetched_at=QUIET_NOW - HOUR)
+    *_, plant = make_site()
+    seed_run(*CELL_A, elevation_m=812, fetched_at=QUIET_NOW - HOUR)
     with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""):
         assert (
             proposed_facts(
@@ -1105,9 +990,9 @@ def test_free_access_uses_free_weather_for_proposal_and_reconciliation(
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
     settings.DEBUG = True
     settings.PYRACAST_OPENMETEO_API_KEY = ""
-    *_, plant = _make_site()
-    _seed_run(*CELL_A, elevation_m=850, fetched_at=QUIET_NOW - 2 * HOUR)
-    free = _seed_run(*CELL_A, elevation_m=812, mode="free")
+    *_, plant = make_site()
+    seed_run(*CELL_A, elevation_m=850, fetched_at=QUIET_NOW - 2 * HOUR)
+    free = seed_run(*CELL_A, elevation_m=812, mode="free")
     assert (
         proposed_facts(
             plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=operator.configured_facts_mode()
@@ -1138,7 +1023,7 @@ def test_reconciliation_has_constant_cost_with_saved_or_queued_estimates(
         nonlocal total
         for _ in range(count):
             total += 1
-            _, admin, _, region, plant = _make_site(label=f"saved-{total}")
+            _, admin, _, region, plant = make_site(label=f"saved-{total}")
             facts = PlantMethodFacts.objects.create(
                 plant=plant,
                 revision=1,
@@ -1234,11 +1119,11 @@ def test_midnight_arrivals_keep_the_same_training_hours_and_first_past_day(
             call_command("flush", verbosity=0, interactive=False)
             seed_services()
         now = APPROVAL
-        _, _, _, _, plant = _make_site(
+        _, _, _, _, plant = make_site(
             first_day=PRODUCTION, capacity_start=date(2025, 1, 1), approved_at=now
         )
         now = datetime(2027, 7, 2, 20, tzinfo=UTC) + timedelta(minutes=minute)
-        source = _seed_run(*CELL_A, fetched_at=now)
+        source = seed_run(*CELL_A, fetched_at=now)
         (facts,) = operator.reconcile_method_facts(now)
         assert facts.source_run_id == source.pk
         assert facts.recorded_at == source.availability.available_at == now
@@ -1263,15 +1148,15 @@ def test_first_morning_waits_for_actual_recording_at_each_point(
 ) -> None:
     now = APPROVAL
     monkeypatch.setattr(timezone, "now", lambda: now)
-    *_, early = _make_site(approved_at=now, label="early")
-    *_, late = _make_site(approved_at=now, label="late", latitude=CELL_B[0], longitude=CELL_B[1])
+    *_, early = make_site(approved_at=now, label="early")
+    *_, late = make_site(approved_at=now, label="late", latitude=CELL_B[0], longitude=CELL_B[1])
     slot = datetime(2027, 7, 2, 5, 40, tzinfo=UTC)
     now = slot - timedelta(minutes=25)
-    _seed_run(*CELL_A, fetched_at=now - timedelta(minutes=1))
+    seed_run(*CELL_A, fetched_at=now - timedelta(minutes=1))
     (first,) = operator.reconcile_method_facts(now)
     assert (first.plant_id, first.recorded_at) == (early.pk, now)
     now = slot + timedelta(minutes=35)
-    _seed_run(*CELL_B, fetched_at=now)
+    seed_run(*CELL_B, fetched_at=now)
     (second,) = operator.reconcile_method_facts(now)
     assert (second.plant_id, second.recorded_at) == (late.pk, now)
     assert plant_morning_to_open(early.pk, now) == slot
@@ -1320,7 +1205,7 @@ def test_empty_location_uses_plant_creation_despite_a_later_edit(
     assert plant.current_configuration is not None
     assert plant.current_configuration.created_at == now
     now += 5 * DAY
-    _seed_run(40, 29, fetched_at=now)
+    seed_run(40, 29, fetched_at=now)
     (facts,) = operator.reconcile_method_facts(now)
     assert facts.history_from == FIRST_DAY
 
@@ -1330,7 +1215,7 @@ def test_reapproval_and_restore_keep_the_original_approval_day(
 ) -> None:
     now = APPROVAL - 11 * DAY
     monkeypatch.setattr(timezone, "now", lambda: now)
-    member, admin, tenant, region, plant = _make_site(approved=False, first_day=PRODUCTION)
+    member, admin, tenant, region, plant = make_site(approved=False, first_day=PRODUCTION)
     now = APPROVAL
     approve_region(admin, region.pk, None, now, verified_market_code=False)
     now += 3 * DAY
@@ -1343,7 +1228,7 @@ def test_reapproval_and_restore_keep_the_original_approval_day(
     assert region.approved_at == APPROVAL
     assert plant.created_at < APPROVAL
     now += 4 * DAY
-    _seed_run(*CELL_A, fetched_at=now)
+    seed_run(*CELL_A, fetched_at=now)
     (facts,) = operator.reconcile_method_facts(now)
     assert facts.history_from == FIRST_DAY
 
@@ -1351,9 +1236,9 @@ def test_reapproval_and_restore_keep_the_original_approval_day(
 def test_leap_day_approval_counts_back_exactly_365_days(monkeypatch: pytest.MonkeyPatch) -> None:
     now = datetime(2028, 2, 29, 9, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    _make_site(first_day=PRODUCTION, approved_at=now)
+    make_site(first_day=PRODUCTION, approved_at=now)
     now += 5 * DAY
-    _seed_run(*CELL_A, fetched_at=now)
+    seed_run(*CELL_A, fetched_at=now)
     (facts,) = operator.reconcile_method_facts(now)
     assert facts.history_from == date(2027, 3, 1)
 
@@ -1363,7 +1248,7 @@ def test_three_year_archive_respects_each_plants_first_capacity_and_recorded_sta
 ) -> None:
     now = APPROVAL - 400 * DAY
     monkeypatch.setattr(timezone, "now", lambda: now)
-    _, admin, _, region, established = _make_site(
+    _, admin, _, region, established = make_site(
         label="established", first_day=PRODUCTION, approved_at=now
     )
     saved = store_facts(
@@ -1376,11 +1261,11 @@ def test_three_year_archive_respects_each_plants_first_capacity_and_recorded_sta
         region_revision=region.revision,
     )
     now = APPROVAL
-    *_, early = _make_site(
+    *_, early = make_site(
         label="early", first_day=PRODUCTION, capacity_start=date(2024, 6, 1), approved_at=now
     )
     later = date(2026, 10, 15)
-    member, _, tenant, _, late = _make_site(
+    member, _, tenant, _, late = make_site(
         label="late", first_day=PRODUCTION, capacity_start=later, approved_at=now
     )
     now += 4 * DAY
@@ -1408,15 +1293,15 @@ def test_altitude_waits_for_daylight_with_all_required_values(
 ) -> None:
     now = QUIET_NOW
     monkeypatch.setattr(timezone, "now", lambda: now)
-    *_, plant = _make_site()
-    _, admin, _, region, corrected = _make_site(label="corrected")
+    *_, plant = make_site()
+    _, admin, _, region, corrected = make_site(label="corrected")
     manual = store_facts(
         admin, corrected, 825, START, "Survey", expected_revision=0, region_revision=region.revision
     )
     client, _ = verified_admin()
     day = now.replace(hour=0) - 10 * DAY
-    _seed_run(*CELL_A, mode="free", elevation_m=640, fetched_at=now - 3 * HOUR)
-    _seed_run(*CELL_A, elevation_m=50000, legacy=True, fetched_at=now - 2 * HOUR)
+    seed_run(*CELL_A, mode="free", elevation_m=640, fetched_at=now - 3 * HOUR)
+    seed_run(*CELL_A, elevation_m=50000, legacy=True, fetched_at=now - 2 * HOUR)
     empty = _weather_day(day, now - HOUR)
     wind = _weather_day(day + DAY, now - HOUR, 820)
     for row in (empty, wind):
@@ -1510,8 +1395,8 @@ def test_training_starts_at_private_midnight_and_preserves_missing_weather(
 def test_first_record_rechecks_capacity_after_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     now = APPROVAL
     monkeypatch.setattr(timezone, "now", lambda: now)
-    member, _, tenant, region, plant = _make_site(first_day=PRODUCTION, approved_at=now)
-    source = _seed_run(*CELL_A, fetched_at=now)
+    member, _, tenant, region, plant = make_site(first_day=PRODUCTION, approved_at=now)
+    source = seed_run(*CELL_A, fetched_at=now)
     later = date(2026, 11, 1)
 
     def edit() -> Plant:
@@ -1578,8 +1463,8 @@ def test_ready_weather_alone_cannot_qualify_an_undeclared_array_direction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
-    *_, plant = _make_site(mounting_type=MountingType.FIXED)
-    _seed_run(*CELL_A)
+    *_, plant = make_site(mounting_type=MountingType.FIXED)
+    seed_run(*CELL_A)
     proposal = proposed_facts(plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=Mode.PAID)
     assert proposal.history_from is None
     assert not proposal.pending_recording
@@ -1597,7 +1482,7 @@ def test_same_cell_move_requires_fresh_facts_while_rebinding_keeps_them(
     member, admin, tenant, region = system.member, system.admin, system.tenant, system.region
     facts = enroll(system, plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
-    _seed_run(39, 35)
+    seed_run(39, 35)
     binding = configure_binding(
         admin,
         region.pk,
@@ -1637,11 +1522,11 @@ def test_return_move_to_previous_cell_does_not_revive_earlier_facts(
     from pyracast.hosted_weather.models import WeatherPurchaseAttempt
 
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
-    member, admin, tenant, region, plant = _make_site()
+    member, admin, tenant, region, plant = make_site()
     old = store_facts(
         admin, plant, 951, START, "Survey", expected_revision=0, region_revision=region.revision
     )
-    run = _seed_run(*CELL_A)
+    run = seed_run(*CELL_A)
     for point in (CELL_B, CELL_A):
         _move_and_reapprove(member, admin, tenant, region, *point, at=QUIET_NOW)
     plant.refresh_from_db()
@@ -1665,11 +1550,11 @@ def test_location_change_and_meter_replacement_stay_independent_in_both_orders(
     from pyracast.incidents.detection_state import current_outage_meter_revisions
     from tests.support.meter_periods import Meter, attach, detach, revision_rows
 
-    member, admin, tenant, region, plant = _make_site(approved_at=QUIET_NOW - 6 * DAY)
+    member, admin, tenant, region, plant = make_site(approved_at=QUIET_NOW - 6 * DAY)
     clock = QUIET_NOW - 4 * DAY
     monkeypatch.setattr(timezone, "now", lambda: clock)
     first = attach(monkeypatch, plant, admin, clock)
-    _seed_run(*CELL_A, fetched_at=clock - HOUR)
+    seed_run(*CELL_A, fetched_at=clock - HOUR)
     (initial,) = operator.reconcile_method_facts(clock)
     plant.refresh_from_db()
     capacity = capacity_of(plant)

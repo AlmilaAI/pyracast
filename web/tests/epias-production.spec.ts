@@ -47,7 +47,7 @@ async function productionApi(page: Page, viewer = false) {
         saved,
         heads,
         writes,
-        conflict: false,
+        conflict: false as false | "valid" | "outage",
         implausible: false,
         earlier: new Map<number, Record<string, unknown>[]>(),
         preMeter: new Map<number, number>(),
@@ -206,12 +206,13 @@ async function productionApi(page: Page, viewer = false) {
             return;
         }
         if (state.conflict) {
+            const quality = state.conflict;
             state.conflict = false;
             heads.set(8, 99);
             saved.set(8, {
                 id: 99,
                 energy: 4,
-                quality: "valid",
+                quality,
                 source: "meter",
             });
             await route.fulfill({
@@ -507,7 +508,7 @@ test("conflicting edits preserve attempted energy and require current values to 
     page,
 }) => {
     const state = await productionApi(page);
-    state.conflict = true;
+    state.conflict = "valid";
     await openProduction(page);
     await page
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
@@ -536,7 +537,7 @@ test("a conflicting status edit takes the corrected energy nobody typed over", a
     page,
 }) => {
     const state = await productionApi(page);
-    state.conflict = true;
+    state.conflict = "valid";
     await openProduction(page);
     await page
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
@@ -557,6 +558,35 @@ test("a conflicting status edit takes the corrected energy nobody typed over", a
         changes: [{ expected_revision_id: 99, energy: 4, quality: "outage" }],
     });
 });
+
+for (const chosen of [null, "curtailed"] as const)
+    test(`a conflicting energy edit saves ${chosen ? "the status chosen with it" : "the status another person set meanwhile"}`, async ({
+        page,
+    }) => {
+        const state = await productionApi(page);
+        state.conflict = "outage";
+        await openProduction(page);
+        await page
+            .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+            .click();
+        await page
+            .getByLabel("Actual production for 08:00–09:00 (MWh)")
+            .fill("2.5");
+        const status = page.getByLabel("Status");
+        if (chosen) await status.selectOption(chosen);
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await page
+            .getByRole("button", { name: "Reload current values" })
+            .click();
+        await expect(page.getByText(/Current values loaded/)).toBeVisible();
+        const quality = chosen ?? "outage";
+        await expect(status).toHaveValue(quality);
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+        expect(state.writes[1]).toMatchObject({
+            changes: [{ expected_revision_id: 99, energy: 2.5, quality }],
+        });
+    });
 
 test("an implausible value is saved only after the administrator confirms it", async ({
     page,
@@ -683,7 +713,7 @@ test("reloading a conflict preserves the draft when the native interval disappea
     page,
 }) => {
     const state = await productionApi(page);
-    state.conflict = true;
+    state.conflict = "valid";
     await openProduction(page);
     await page
         .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
@@ -810,7 +840,7 @@ test("a failed import refresh preserves the draft and releases an invalidated pe
     page,
 }) => {
     const state = await productionApi(page);
-    state.conflict = true;
+    state.conflict = "valid";
     let failRefresh = false;
     let holdReload = false;
     let release!: () => void;

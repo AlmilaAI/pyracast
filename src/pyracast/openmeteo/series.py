@@ -79,6 +79,13 @@ _VARIABLE_METADATA: dict[Variable, tuple[str, VariableKind]] = {
 
 
 VARIABLES = tuple(Variable)
+# The forecast method and the outage check read these and the wind, whose absence they allow.
+REQUIRED_VARIABLES = (
+    Variable.SHORTWAVE_RADIATION,
+    Variable.DIRECT_NORMAL_IRRADIANCE,
+    Variable.DIFFUSE_RADIATION,
+    Variable.TEMPERATURE_2M,
+)
 
 
 def _coordinates_in_range(latitude: float, longitude: float) -> bool:
@@ -187,6 +194,15 @@ def _number(value: object) -> float:
     return number
 
 
+def _absent(unit: object, values: object, count: int) -> bool:
+    return values is None or (
+        unit in (None, "undefined")
+        and isinstance(values, list)
+        and len(values) == count
+        and all(value is None for value in values)
+    )
+
+
 def _column(
     hourly: dict[str, object],
     units: dict[str, object],
@@ -196,6 +212,8 @@ def _column(
 ) -> tuple[float | None, ...]:
     name = f"{variable}{suffix}"
     values = hourly.get(name)
+    if variable not in REQUIRED_VARIABLES and _absent(units.get(name), values, count):
+        return (None,) * count
     if units.get(name) != variable.unit or not isinstance(values, list) or len(values) != count:
         raise _invalid_schema()
     return tuple(None if value is None else _number(value) for value in values)

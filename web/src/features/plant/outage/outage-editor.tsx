@@ -85,6 +85,12 @@ const EFFECTS = [
     "unknown",
 ] as const satisfies readonly Effect[];
 
+// The type a report starts with; the other effects do not tell the cause, so the person is asked.
+const USUAL_KIND: Partial<Record<Effect, Outage["kind"]>> = {
+    stations_out: "inverter",
+    reduced_capacity: "panels",
+};
+
 const EFFECT_LABELS = {
     plant_stopped: "totalOutage",
     stations_out: "stationsOut",
@@ -278,36 +284,57 @@ export function OutageFields({
     const t = useTranslations("Outages");
     const format = useFormat();
     const label = useLabel();
-    const [effect, setEffect] = useState<Effect | "">(
-        outage?.effect ?? candidate?.effect ?? "",
-    );
+    // The version a record was opened in stands; the evidence of a found stop may still be renewed.
+    const [opened] = useState(() => ({
+        starts_at: outage?.starts_at ?? startOfCurrentMinute(),
+        ends_at: outage?.ends_at,
+        effect: outage?.effect,
+        kind: outage?.kind,
+    }));
+    const facts = candidate ?? opened;
+    const [chosenEffect, setChosenEffect] = useState<Effect>();
+    const effect = chosenEffect ?? facts.effect ?? "";
+    const [chosenKind, setChosenKind] = useState(opened.kind);
+    const kind =
+        chosenKind ??
+        (candidate ? "other" : effect && USUAL_KIND[effect]) ??
+        "";
     const initialPanels = format.editableDecimal(
         outage?.available_dc_mw == null
             ? null
             : scaleDecimal(outage.available_dc_mw, inputUnits.scale),
     );
     const [panelsText, setPanelsText] = useState(initialPanels);
-    const [period, setPeriod] = useState(() => ({
-        starts: instant(
-            outage?.starts_at ?? candidate?.starts_at ?? startOfCurrentMinute(),
-        )?.toISOString(),
-        ends: instant(outage?.ends_at ?? candidate?.ends_at)?.toISOString(),
-    }));
+    // `openedWith` keeps an edited field mounted when the evidence behind it is renewed; an unedited one is filled again.
+    const [edited, setEdited] = useState<
+        Partial<Record<OutageTimeName, { openedWith: string; value: string }>>
+    >({});
+    const found = {
+        starts_at: instant(facts.starts_at)?.toISOString() ?? "",
+        ends_at: instant(facts.ends_at)?.toISOString() ?? "",
+    };
+    const starts = edited.starts_at?.value ?? found.starts_at;
+    const ends = edited.ends_at?.value ?? found.ends_at;
     const [expectedReturnOn, setExpectedReturnOn] = useState(
         outage?.expected_return_on ?? "",
     );
     const partial = isPartial(effect);
     // The fields of the other effect are mounted again from this draft, so a change of effect keeps the entered period.
-    const edit = (end: keyof typeof period) => (value: string) => {
+    const edit = (name: OutageTimeName) => (value: string) => {
         const at = partial
             ? fromPlantDay(value, timezone)
             : fromPlantInput(value, timezone);
-        setPeriod((draft) => ({
-            ...draft,
-            [end]: value ? (at ?? draft[end]) : undefined,
+        setEdited((current) => ({
+            ...current,
+            [name]: {
+                openedWith: current[name]?.openedWith ?? found[name],
+                value: value ? (at ?? current[name]?.value ?? found[name]) : "",
+            },
         }));
     };
-    const startDay = toPlantInput(period.starts, timezone).slice(0, 10);
+    const fieldKey = (name: OutageTimeName) =>
+        `${name} ${edited[name]?.openedWith ?? found[name]}`;
+    const startDay = toPlantInput(starts, timezone).slice(0, 10);
     const capacity =
         startDay && ceilings ? capacityOn(ceilings.rows, startDay) : undefined;
     return (
@@ -317,14 +344,13 @@ export function OutageFields({
                 name="effect"
                 value={effect}
                 onChange={(event) =>
-                    setEffect(
-                        EFFECTS.find((value) => value === event.target.value) ??
-                            "",
+                    setChosenEffect(
+                        EFFECTS.find((value) => value === event.target.value),
                     )
                 }
                 required
             >
-                {!effect && <option value="">{t("chooseEffect")}</option>}
+                {!effect && <option value="">{t("choose")}</option>}
                 {EFFECTS.map((value) => (
                     <option key={value} value={value}>
                         {t(EFFECT_LABELS[value])}
@@ -335,24 +361,26 @@ export function OutageFields({
                 <>
                     <div className="form-grid">
                         <OutageDayField
+                            key={fieldKey("starts_at")}
                             label={t("firstDayOut")}
                             name="starts_at"
                             timezone={timezone}
-                            filledFrom={period.starts}
+                            filledFrom={starts}
                             min={ceilings?.rows.at(-1)?.first_day}
                             hint={!candidate ? t("backdateHelp") : undefined}
-                            onEdit={edit("starts")}
+                            onEdit={edit("starts_at")}
                             required
                         />
                         <OutageDayField
+                            key={fieldKey("ends_at")}
                             label={t("backInServiceOptional")}
                             name="ends_at"
                             timezone={timezone}
-                            filledFrom={period.ends}
-                            onEdit={edit("ends")}
+                            filledFrom={ends}
+                            onEdit={edit("ends_at")}
                         />
                     </div>
-                    {outage && !period.ends && (
+                    {outage && !ends && (
                         <Field
                             label={t("expectedBackOn")}
                             name="expected_return_on"
@@ -369,19 +397,21 @@ export function OutageFields({
             ) : (
                 <div className="form-grid">
                     <OutageTimeField
+                        key={fieldKey("starts_at")}
                         label={t("startedAt")}
                         name="starts_at"
                         timezone={timezone}
-                        filledFrom={period.starts}
-                        onEdit={edit("starts")}
+                        filledFrom={starts}
+                        onEdit={edit("starts_at")}
                         required
                     />
                     <OutageTimeField
+                        key={fieldKey("ends_at")}
                         label={t("resolvedAtOptional")}
                         name="ends_at"
                         timezone={timezone}
-                        filledFrom={period.ends}
-                        onEdit={edit("ends")}
+                        filledFrom={ends}
+                        onEdit={edit("ends_at")}
                     />
                 </div>
             )}
@@ -445,11 +475,17 @@ export function OutageFields({
                 <Select
                     label={t("outageType")}
                     name="kind"
-                    defaultValue={
-                        outage?.kind ?? (candidate ? "other" : "inverter")
+                    value={kind}
+                    onChange={(event) =>
+                        setChosenKind(
+                            INCIDENT_KINDS.find(
+                                (value) => value === event.target.value,
+                            ),
+                        )
                     }
                     required
                 >
+                    {!kind && <option value="">{t("choose")}</option>}
                     {INCIDENT_KINDS.map((kind) => (
                         <option key={kind} value={kind}>
                             {label("IncidentKind", kind)}

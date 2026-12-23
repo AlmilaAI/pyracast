@@ -13,6 +13,8 @@ export type ForecastQuery = {
     forecastId?: number;
     best?: boolean;
     asIssued?: boolean;
+    // Keeps the answers for different issues of one day apart.
+    issueKey?: string;
     poll: number | false;
 };
 
@@ -24,6 +26,7 @@ export function useForecastRead(
         forecastId,
         best,
         asIssued,
+        issueKey,
         poll,
     }: ForecastQuery,
     enabled = true,
@@ -39,7 +42,7 @@ export function useForecastRead(
                 as_issued: asIssued ? true : undefined,
             },
         },
-        { poll, enabled, cacheKey: [forecastInterval] },
+        { poll, enabled, cacheKey: [forecastInterval, issueKey] },
     );
 }
 

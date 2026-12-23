@@ -23,6 +23,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.rechecks import set_aside_items
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.approval import Declarations
 from pyracast.plants.models import Plant
@@ -39,9 +40,12 @@ from .weather_feeds import (
     qualifying_feed_site,
     technically_qualifying_feed_site,
 )
+from .weather_history_attempts import unanswered_reason
 from .weather_history_planning import quote_weather_history
 from .weather_history_spending import allowance_used, month_start, next_month_start
+from .weather_resumption import probing
 
+SET_ASIDE_SHOWN = 20
 ACCESS_REFUSED = "provider_access_denied"
 
 
@@ -96,7 +100,7 @@ def weather_counts(conditions: dict[str, Q]) -> dict[str, int]:
 
 def attention_conditions(now: datetime) -> dict[str, Q]:
     return {
-        "weather_history_stopped": Q(status=WeatherFeedStatus.STOPPED),
+        "weather_history_stopped": Q(status=WeatherFeedStatus.STOPPED) | probing(now),
         "weather_history_no_data": Q(
             no_data_count=HISTORY_NO_DATA_THRESHOLD, next_trial_at__isnull=False
         ),
@@ -279,6 +283,19 @@ def extension_progress_groups(
     return attention, waiting
 
 
+def _set_aside(now: datetime, issue: str) -> dict[str, object]:
+    if issue:
+        return {}
+    items = set_aside_items(now)
+    shown = items[:SET_ASIDE_SHOWN]
+    return {
+        "set_aside_items": [
+            {"item": item, "stop": unanswered_reason(item.last_validated_outcome)} for item in shown
+        ],
+        "set_aside_count": items.count(),
+    }
+
+
 def attention_context(now: datetime, issue: str) -> dict[str, object]:
     attention, waiting = extension_progress_groups(now) if not issue else ([], [])
     return {
@@ -290,4 +307,5 @@ def attention_context(now: datetime, issue: str) -> dict[str, object]:
         "extension_attention": attention,
         "extension_waiting": waiting,
         "weather_month": month_start(now),
+        **_set_aside(now, issue),
     }

@@ -1,13 +1,13 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n l10n %}
+{% load i18n l10n tz %}
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block content %}
   <section class="panel">
     <div class="panel-head"><h2>#{{ run.pk|unlocalize }} · {{ run.model }}</h2></div>
-    <p class="row-meta">{{ run.latitude }}°, {{ run.longitude }}° · {{ run.kind }} · {{ run.first_hour|date:"j M Y, H:i T" }} · v{{ run.version }} · {{ run.mode }}</p>
+    <p class="row-meta">{{ run.latitude }}°, {{ run.longitude }}° · {{ run.kind }} · {{ run.first_hour|utc|date:"j M Y, H:i" }} UTC · v{{ run.version }} · {{ run.mode }}</p>
     {% if run.withdrawal %}
-      <p>{{ run.withdrawal.withdrawn_at|date:"j M Y, H:i T" }} · {{ run.withdrawal.actor }}</p>
+      <p>{{ run.withdrawal.withdrawn_at|date:"j M Y, H:i" }} · {{ run.withdrawal.actor }}</p>
       <p>{{ run.withdrawal.reason }}</p>
     {% endif %}
     <div class="callout callout--warn"><p>{{ state }}</p></div>

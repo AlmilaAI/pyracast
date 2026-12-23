@@ -1,11 +1,11 @@
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import Max
+from django.db.models import Max, Min
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
@@ -13,6 +13,7 @@ from django.utils.translation import gettext, gettext_lazy
 from pyracast.accounts.authorization import ActedBy, Platform, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.connections.currency import binding_is_current, connection_is_authorized
+from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import (
     NO_NEW_FORECAST_DATA,
     TECHNICAL_DETAILS_CHANGED,
@@ -20,6 +21,7 @@ from pyracast.errors import (
     DomainError,
     ErrorCode,
 )
+from pyracast.irradiance import local_day_bounds
 from pyracast.plants.calibration_runs import (
     OPEN_STATUSES,
     SupersedeReason,
@@ -65,6 +67,7 @@ from pyracast.plants.regime import (
     regime_origin,
     with_latest_regime,
 )
+from pyracast.plants.stop_checks import stop_evidence_changed
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, RegionStatus, approved_at_current_revision
 
@@ -184,6 +187,11 @@ def activate_configuration(
     plant.current_configuration = configuration
     plant.save(update_fields=("current_configuration",))
     now = timezone.now()
+    if previous is not None and (previous.latitude, previous.longitude) != (
+        configuration.latitude,
+        configuration.longitude,
+    ):
+        judge_stops_from_the_first_reading(plant.pk, now)
     supersede_open_runs([plant.pk], SupersedeReason.CONFIGURATION_CHANGED, now)
     wake_forecast_updates(region.pk, now)
     recorded_actor = actor if isinstance(event_actor, _Unset) else event_actor
@@ -197,6 +205,27 @@ def activate_configuration(
         },
     )
     return configuration
+
+
+def judge_stops_from_the_first_reading(plant_id: int, now: datetime) -> None:
+    if (first := _first_reading(plant_id)) is not None:
+        stop_evidence_changed(plant_id, first, now)
+
+
+def _first_reading(plant_id: int) -> datetime | None:
+    from pyracast.metering.models import EpiasSnapshot, carries_reading
+
+    metered = (
+        EpiasSnapshot.objects.filter(carries_reading(), connection__plant_id=plant_id)
+        .order_by("target_date")
+        .values_list("target_date", flat=True)
+        .first()
+    )
+    entered = ProductionObservation.objects.filter(plant_id=plant_id).aggregate(
+        first=Min("starts_at")
+    )["first"]
+    starts = [entered, local_day_bounds(metered, MARKET_ZONE.key)[0] if metered else None]
+    return min((start for start in starts if start is not None), default=None)
 
 
 def _enqueue_initial_metering(plant: Plant, previous_configuration: int | None) -> None:

@@ -1068,6 +1068,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "has_declaration": has_declaration,
             "can_approve": can_approve,
             "approvable": approvable,
+            "approves_here": approvable and has_declaration and not binding and not stale_review,
             "approval_blockers": [BLOCKER_MESSAGES[blocker] for blocker in blockers],
             "regime_rows": regime_view_rows,
             "regime_evidences": regime_evidences,

@@ -559,6 +559,53 @@ def test_a_planned_hour_that_produced_during_a_partial_loss_is_scored(
     assert outages == [start + 10 * HOUR]
 
 
+@pytest.mark.parametrize("recorded", ["running", "planned", "afterwards"])
+def test_a_stop_with_corrected_times_leaves_out_its_partly_stopped_hours(
+    series_reads: SeriesReads, at: Clock, recorded: str
+) -> None:
+    """The plant runs at 60 MW, stands still from 10:20 (or 10:00) to 13:40 and runs again."""
+    read = series_reads
+    day = day_start(read, -1)
+    trip, back = day + 10 * HOUR, day + 13 * HOUR + 40 * MINUTE
+    if recorded != "planned":
+        trip += 20 * MINUTE
+    if recorded == "afterwards":
+        at(back + 5 * MINUTE)
+        answer = send(read, planned(trip, back))
+        assert answer.status_code == 201, answer.json()
+    else:
+        at(trip + 20 * MINUTE if recorded == "running" else day - 6 * HOUR)
+        answer = send(read, planned(trip, day + 14 * HOUR))
+        assert answer.status_code == 201, answer.json()
+        at(back + 5 * MINUTE)
+        corrected = send(
+            read, planned(trip, back, expected_revision=1), f"outages/{answer.json()['id']}", "put"
+        )
+        assert corrected.status_code == 200, corrected.json()
+        assert corrected.json()["status"] == "resolved"
+    at(NOW)
+    before_the_trip = (trip - day - 10 * HOUR) / HOUR * 60
+    read.meter(-1, by_hour={10: before_the_trip, 11: 0, 12: 0, 13: 20}, energy_mwh=60)
+    read.issue(-1, issued_at=day - 5 * HOUR, power_mw=60)
+
+    [compared] = read.compare(-1, -1)
+    hours, _dropped = select_plant_meter(read.plant, day, day + 24 * HOUR, NOW)
+
+    marked = {
+        int((datetime.fromisoformat(row["start"]) - day) / HOUR)
+        for row in compared["hours"]
+        if row["outage"]
+    }
+    errors = {
+        int((datetime.fromisoformat(row["start"]) - day) / HOUR): row["forecast_error_mwh"]
+        for row in compared["hours"]
+        if row["scored"] and row["forecast_error_mwh"]
+    }
+    trained = {int((row.starts_at - day) / HOUR) for row in hours}
+    left_out = set(range(24)) - trained
+    assert (marked, errors, left_out) == ({10, 11, 12, 13}, {}, {10, 11, 12, 13})
+
+
 def planned_evidence(read: SeriesReads, start: datetime, end: datetime) -> IncidentEvidence:
     [row] = plan(read, (start, end))
     return incident_evidence(row.revisions.get())
