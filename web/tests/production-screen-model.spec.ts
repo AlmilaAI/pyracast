@@ -945,6 +945,7 @@ test("a staged change keeps the revision its editor opened on", () => {
                 action: "set",
                 energy: 0.5,
                 quality: "valid",
+                qualityUntouched: true,
             },
         ],
     });
