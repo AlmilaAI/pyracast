@@ -93,6 +93,7 @@ def dispatch_access_probe(actor: Actor[[int], None], *, now: datetime) -> int:
         (service.rate_limited_until and service.rate_limited_until > now)
         or account_refusal(service, passing=[row.pk for row in refusals])
         or not _due(service, now)
+        or _newest_held_run(now) is None
         or queue_full(actor, logger)
     ):
         return 0

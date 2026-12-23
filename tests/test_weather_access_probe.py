@@ -87,16 +87,22 @@ def _refuse_morning(morning: Morning, status: int = 403) -> None:
     morning.cycle(REFERENCE + TICK)
 
 
+def _published(at: datetime) -> list[int]:
+    broker = StubBroker()
+    actor = WEATHER_ACCESS.make_actor(broker)
+    count = dispatch_access_probe(actor, now=at)
+    queue = broker.queues[WEATHER_ACCESS.queue]
+    services = [Message.decode(queue.get_nowait()).args[0] for _ in range(count)]
+    broker.close()
+    return services
+
+
 def _probe(morning: Morning, at: datetime) -> int:
     """One dispatcher turn for the probe alone, delivered at once; returns the requests sent."""
     morning.now = at
     before = len(morning.received)
-    broker = StubBroker()
-    actor = WEATHER_ACCESS.make_actor(broker)
-    if dispatch_access_probe(actor, now=at):
-        message = Message.decode(broker.queues[WEATHER_ACCESS.queue].get_nowait())
-        deliver_access_probe(message.args[0])
-    broker.close()
+    for service_id in _published(at):
+        deliver_access_probe(service_id)
     return len(morning.received) - before
 
 
@@ -264,6 +270,7 @@ def test_nothing_is_asked_without_a_held_run_or_the_paid_key(
     else:
         refuse_account(morning.now)
     morning.transport()
+    assert _published(morning.now) == []
     deliver_access_probe(WeatherService.objects.get(mode="paid").pk)
     assert not morning.received
     assert _open() == ["unknown_denial"]
