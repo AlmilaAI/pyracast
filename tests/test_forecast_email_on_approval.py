@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Any
 
 import pytest
@@ -120,9 +121,12 @@ def test_a_saved_schedule_stays_as_it_is() -> None:
     assert not ReminderRecipient.objects.exists()
 
 
-@pytest.mark.parametrize("case", ["departed", "unverified", "inactive"])
+@pytest.mark.parametrize("case", ["departed", "unverified", "inactive", "not_plain"])
 def test_nobody_else_receives_the_email_when_its_creator_cannot(case: str) -> None:
-    system = registered(verified=case != "unverified")
+    system = registered(
+        address="g\u00fcne\u015f@example.com" if case == "not_plain" else CREATOR,
+        verified=case != "unverified",
+    )
     if case == "departed":
         Membership.objects.filter(user=system.member).delete()
     if case == "inactive":
@@ -215,6 +219,24 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
             "forecast/",
         ),
         ((), "en", "There is nothing for you to do.", "Open plant", "forecast/"),
+        (
+            (ForecastReason(ForecastWaitCode.EXPORT_LIMIT_NOT_KNOWN, ASKED, date(2026, 1, 1)),),
+            "en",
+            "Check the technical details; the forecast is waiting for them.",
+            "Open technical details",
+            CODE_PAGE,
+        ),
+        (
+            (
+                ForecastReason(ForecastWaitCode.EXPORT_LIMIT_ZERO, first_day=date(2026, 1, 1)),
+                no_production(ProductionDataRemedy.PRODUCTION_FILE),
+            ),
+            "tr",
+            "Bu santral için henüz tahmin yap\u0131lam\u0131yor; nedeni santral sayfas\u0131nda "
+            "yaz\u0131yor.",
+            "Santrali aç",
+            "forecast/",
+        ),
     ],
 )
 @override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
