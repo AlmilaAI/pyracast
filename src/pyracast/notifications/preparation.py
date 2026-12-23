@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
-from django.db import DatabaseError, close_old_connections
+from django.db import DatabaseError, close_old_connections, transaction
 from django.db.models import Q
 from django.utils import translation
 from django.utils.translation import pgettext
@@ -775,7 +775,8 @@ def _drop_questions_just_answered(delivery: NotificationDelivery, now: datetime)
     delivery.refresh_from_db(fields=("prepared_message",))
     frozen = cast(dict[str, Any], delivery.prepared_message)
     try:
-        _refresh_open_losses(delivery, frozen, now, limited_read(READ_LIMIT))
+        with transaction.atomic():
+            _refresh_open_losses(delivery, frozen, now, limited_read(READ_LIMIT))
     except DatabaseError as error:
         log_failure(logger, "notification_open_loss_refresh_failed", error, delivery_id=delivery.pk)
     return delivery.prepared_message is not frozen

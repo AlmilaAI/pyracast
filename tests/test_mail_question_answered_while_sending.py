@@ -1,7 +1,8 @@
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from datetime import date, datetime, timedelta
+from functools import partial
 from html import unescape
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -29,6 +30,8 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.notification_transmission import OpeningBackend, replying
 from tests.support.notifications import SLOT
 from tests.support.pinned_losses import pinned
+from tests.support.refused_tables import application_role as application_role
+from tests.support.refused_tables import locked, revoked
 from tests.support.stop_questions import asked_stop
 from tests.support.updated_forecast_mail import CHANGE, DUE, Morning
 from tests.support.updated_forecast_mail import morning as morning
@@ -36,6 +39,9 @@ from tests.support.zero_price import LUNCH_PAID, at, plan_stop, publish_forecast
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+type Fault = Callable[[], AbstractContextManager[None]]
+
+ANSWERS = "incidents_openlossanswer"
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
 PUBLISHED = SLOT - HOUR
@@ -354,45 +360,54 @@ def test_an_answer_while_the_first_one_is_worked_in_waits_until_the_email_is_on_
 
 
 @contextmanager
-def _answers_read(run_instead: str) -> Iterator[list[str]]:
-    """The database itself runs another statement for every read of the answers."""
-    reads: list[str] = []
+def _rewrite_refused() -> Iterator[None]:
+    """The database refuses to store an email that no longer asks about the stations."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "ALTER TABLE notifications_notificationdelivery ADD CONSTRAINT question_kept "
+            "CHECK (strpos(prepared_message ->> 'body', 'Still out?') > 0) NOT VALID"
+        )
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "ALTER TABLE notifications_notificationdelivery DROP CONSTRAINT question_kept"
+            )
 
-    def run(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
-        if 'FROM "incidents_openlossanswer"' in sql:
-            reads.append(sql)
-            return execute(run_instead, None, many, context)
-        return execute(sql, params, many, context)
 
-    with connection.execute_wrapper(run):
-        yield reads
-
-
-@pytest.mark.parametrize("fault", ["SELECT 1 / 0", "SELECT pg_sleep(30)"])
-def test_a_check_that_fails_or_is_slow_sends_the_email_as_composed(
-    morning: Morning, caplog: pytest.LogCaptureFixture, fault: str
-) -> None:
-    m = morning
+def _assert_sent_as_composed(m: Morning, fault: Fault, caplog: pytest.LogCaptureFixture) -> None:
     m.at(PUBLISHED - 12 * HOUR)
     loss = _stations(m)
     _publish(m, loss)
     m.patch.setattr(preparation, "READ_LIMIT", timedelta(milliseconds=200))
-    faulty = _answers_read(fault)
-    reads: list[list[str]] = []
 
-    def act() -> None:
-        _answer(m, loss)
-        reads.append(faulty.__enter__())
+    with ExitStack() as faults:
 
-    try:
+        def act() -> None:
+            _answer(m, loss)
+            faults.enter_context(fault())
+
         composed, message = _sent_after(m.regular(), SLOT, act)
-    finally:
-        faulty.__exit__(None, None, None)
 
-    assert len(reads[0]) == 1
+    assert STATIONS_QUESTION in composed["body"]
     assert message.body == composed["body"]
     assert message.alternatives[0][0] == composed["html"]
     assert caplog.text.count("notification_open_loss_refresh_failed") == 1
+
+
+@pytest.mark.usefixtures("application_role")
+def test_answers_that_may_not_be_read_send_the_email_as_composed(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
+    _assert_sent_as_composed(morning, partial(revoked, ANSWERS), caplog)
+
+
+@pytest.mark.parametrize("fault", [partial(locked, ANSWERS), _rewrite_refused])
+def test_a_check_that_waits_or_cannot_be_stored_sends_the_email_as_composed(
+    morning: Morning, caplog: pytest.LogCaptureFixture, fault: Fault
+) -> None:
+    _assert_sent_as_composed(morning, fault, caplog)
 
 
 def test_an_unanswered_question_leaves_the_email_as_composed(morning: Morning) -> None:
