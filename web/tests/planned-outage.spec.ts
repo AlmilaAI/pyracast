@@ -39,6 +39,12 @@ async function planOutage(page: Page) {
 const times = (page: Page, name: "Start" | "End") =>
     page.getByLabel(name, { exact: true });
 
+const wholePlant = "The whole plant stops in these hours.";
+const wholePlantOrReport = `${wholePlant} If only some stations will be out, report the outage on the day it starts.`;
+
+const hint = (page: Page, text: string) =>
+    page.getByText(text, { exact: true });
+
 test("an administrator plans two intervals of tomorrow and sees them in plant time", async ({
     page,
 }) => {
@@ -48,6 +54,7 @@ test("an administrator plans two intervals of tomorrow and sees them in plant ti
     await openPlant(page, "Outages");
     await planOutage(page);
     await expect(page.getByLabel("Title")).toHaveCount(0);
+    await expect(hint(page, wholePlantOrReport)).toBeVisible();
     await expect(times(page, "Start")).toHaveAttribute(
         "min",
         "2026-11-10T15:00",
@@ -72,6 +79,11 @@ test("an administrator plans two intervals of tomorrow and sees them in plant ti
     await expect(
         page.getByText("Planned full outage", { exact: true }),
     ).toHaveCount(2);
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .first()
+        .click();
+    await expect(hint(page, wholePlant)).toBeVisible();
     expect(server.writes).toHaveLength(1);
     expect(server.writes[0]!.body).toMatchObject({
         kind: "price",
@@ -122,6 +134,7 @@ test("a planned outage is changed and cancelled in one step each", async ({
     await expect(
         page.getByRole("button", { name: "Add another time" }),
     ).toHaveCount(0);
+    await expect(hint(page, wholePlantOrReport)).toBeVisible();
     await times(page, "End").fill("2026-11-11T09:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
@@ -243,6 +256,7 @@ test("a viewer proposes one planned interval", async ({ page }) => {
     await page
         .getByRole("button", { name: "Plan an outage", exact: true })
         .click();
+    await expect(hint(page, wholePlantOrReport)).toBeVisible();
     await times(page, "Start").fill("2026-11-11T10:00");
     await expect(
         page.getByRole("button", { name: "Add another time" }),

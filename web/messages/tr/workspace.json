@@ -481,6 +481,8 @@
         "recordedOutages": "Kayıtlı kesintiler",
         "cancelledOutages": "{count, plural, one {# iptal edilen kayıt} other {# iptal edilen kayıt}}",
         "planOutage": "Planlı kesinti ekle",
+        "planStopsPlant": "Santralin tamamı bu saatlerde durur.",
+        "planPartialInstead": "Yalnızca bazı istasyonlar duracaksa kesintiyi başladığı gün bildirin.",
         "editPlan": "Planlı kesintiyi düzenle",
         "plannedReason": "Neden",
         "addPeriod": "Başka saat ekle",
