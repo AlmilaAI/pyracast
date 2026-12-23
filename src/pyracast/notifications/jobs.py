@@ -535,9 +535,11 @@ def _prepare(
 
 
 def _leaves_as_issued(delivery: NotificationDelivery, now: datetime) -> bool:
-    """The day's email waits its fixed time for the outages, not longer."""
+    """The day's email waits its fixed time for the outages, not longer; one failed read alone
+    is tried again."""
     return (
         not delivery.is_update
+        and delivery.attempts > 1
         and now >= delivery.preparation_deadline
         and not outages_readable(delivery, now)
     )
