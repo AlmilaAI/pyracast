@@ -37,15 +37,21 @@ ORIGIN = "https://pyracast.example"
 CREATOR = "creator@example.com"
 
 
-def registered(*, address: str = CREATOR, verified: bool = True, language: str = "tr") -> System:
-    system = admin_system()
-    submitted_plant(system)
+def with_address(
+    system: System, *, address: str = CREATOR, verified: bool = True, language: str = "en"
+) -> System:
     system.member.email = address
     system.member.save(update_fields=["email"])
     EmailAddress.objects.create(user=system.member, email=address, verified=verified, primary=True)
     UserLanguagePreference.objects.create(user=system.member, language=language)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
     return system
+
+
+def registered(*, address: str = CREATOR, verified: bool = True, language: str = "tr") -> System:
+    system = admin_system()
+    submitted_plant(system)
+    return with_address(system, address=address, verified=verified, language=language)
 
 
 def approve(system: System, client: Client | None = None) -> int:
@@ -264,3 +270,16 @@ def test_the_approval_mail_says_the_one_next_step(
     assert message.body.endswith(f"\n\n{text}\n\n{label}: {link}")
     assert message.body.count("https://") == 1
     assert switched_on in message.body
+
+
+@override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
+def test_the_approval_mail_of_a_place_without_a_plant_only_opens_it() -> None:
+    system = with_address(admin_system())
+    assert approve(system) == 302
+
+    message = compose_event_mail(OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED))
+
+    assert isinstance(message, EmailMultiAlternatives)
+    link = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/forecast/"
+    assert message.body.endswith(f"\n\nOpen plant: {link}")
+    assert not ReminderSchedule.objects.exists()
