@@ -192,17 +192,24 @@ def _failing(error: Exception) -> Callable[..., MethodOutput]:
 
 
 @pytest.mark.parametrize(
-    ("days", "status"), [(60, "issued"), (10, "short_analog_history")], ids=["long", "short"]
+    ("broken", "days", "status"),
+    [
+        ("open_blend_v5", 60, "issued"),
+        ("open_blend_v5", 10, "short_analog_history"),
+        ("record_days", 60, "issued"),
+    ],
+    ids=["enough-for-the-usual", "too-short-for-it", "uncounted-record"],
 )
 def test_a_failed_new_base_leaves_the_day_to_the_usual_version(
     seeded: Seed,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    broken: str,
     days: int,
     status: str,
 ) -> None:
     _, _, plant = seeded(days)
-    monkeypatch.setattr(issue, "open_blend_v5", _failing(ArithmeticError("no base")))
+    monkeypatch.setattr(issue, broken, _failing(ArithmeticError("no base")))
 
     with caplog.at_level(logging.ERROR):
         _run_once(plant, monkeypatch)
@@ -332,6 +339,20 @@ def test_readings_withdrawn_later_leave_the_stored_days(
     assert _forecast(member, plant, TOMORROW)["provisional_record_days"] == 8
 
 
+def test_a_plant_that_loses_its_long_record_returns_to_the_short_one(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, plant = seeded(181)
+    run_morning_schedule(plant, monkeypatch)
+    assert {row.version for row in _issued(plant)} == {LONG}
+    ProductionObservation.objects.filter(plant=plant, starts_at__lt=REFERENCE - 178 * DAY).delete()
+
+    run_morning_schedule(plant, monkeypatch, reference=REFERENCE + DAY)
+
+    later = [row for row in _issued(plant) if row.reference_at != REFERENCE]
+    assert {(row.version, row.status) for row in later} == {(SHORT, "issued")}
+
+
 def _forecast(member: User, plant: Plant, day: date) -> dict[str, Any]:
     client = Client()
     client.force_login(member)
@@ -447,13 +468,16 @@ def test_a_refused_day_shows_its_reason_beside_a_later_day_that_is_issued(
     assert "Production is above what the declared power gives: level 1.06." in page
 
 
-@pytest.mark.parametrize(("days", "sent"), [(13, False), (14, True)])
+@pytest.mark.parametrize(
+    ("days", "sent", "version"), [(13, False, SHORT), (14, True, SHORT), (181, True, LONG)]
+)
 def test_the_first_email_goes_when_tomorrow_is_no_longer_provisional(
     seeded: Seed,
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
     days: int,
     sent: bool,
+    version: str,
 ) -> None:
     settings.MAILERS = LOCAL_MAIL
     member, _, plant = seeded(days)
@@ -475,6 +499,7 @@ def test_the_first_email_goes_when_tomorrow_is_no_longer_provisional(
     monkeypatch.setattr(timezone, "now", lambda: SEND)
     today, tomorrow, _after = _issued(plant)
     assert (today.status, tomorrow.status) == ("issued", "issued")
+    assert tomorrow.version == version
 
     enqueue_due(SEND)
     delivery = NotificationDelivery.objects.get(scheduled_for=SEND)
@@ -488,7 +513,9 @@ def test_the_first_email_goes_when_tomorrow_is_no_longer_provisional(
         assert NotificationDelivery.objects.count() == 1
         return
     assert (delivery.status, delivery.forecast_kind) == ("sent", "current")
-    assert (delivery.method_issue_id, delivery.today_issue_id) == (tomorrow.pk, None)
+    shown_today = today.pk if version == LONG else None
+    assert (delivery.method_issue_id, delivery.today_issue_id) == (tomorrow.pk, shown_today)
     assert delivery.prepared_message is not None
     first, second = delivery.prepared_message["report_context"]["days"]
-    assert (first["issue_id"], second["issue_id"]) == (None, tomorrow.pk)
+    assert (first["issue_id"], second["issue_id"]) == (shown_today, tomorrow.pk)
+    assert "open-blend" not in str(mail.outbox[0].message())
