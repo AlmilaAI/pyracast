@@ -481,7 +481,9 @@ def _claim_assessed(
         return ReminderClaim(delivery, token, now, resolved.addresses, readiness)
 
 
-def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | None:
+def _prepare(
+    claim: ReminderClaim, clock: Clock
+) -> tuple[EmailMultiAlternatives, ProductionDays] | None:
     for attempt in range(2):
         production = precompute_production(claim.delivery, clock.now())
         with transaction.atomic():
@@ -501,7 +503,7 @@ def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | Non
                 _defer_unprepared(delivery, clock.now())
                 return None
             message.bcc = claim.addresses
-            return message
+            return message, production
     return None
 
 
@@ -534,9 +536,10 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
     )
     if claim is None:
         return False
-    message = _prepare(claim, clock)
-    if message is None:
+    prepared = _prepare(claim, clock)
+    if prepared is None:
         return False
+    message, prepared_production = prepared
     delivery, token, now = claim.delivery, claim.token, claim.now
     available_at = now
     error_code: str
@@ -558,7 +561,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
                 .get(pk=delivery_id)
             )
             assessment = assess_delivery(frozen, clock.now()) if frozen.is_update else None
-            production = precompute_production(frozen, clock.now())
+            production = precompute_production(frozen, clock.now(), prepared=prepared_production)
             with transaction.atomic():
                 at_work.take()
                 transmitting = _mark_transmit(

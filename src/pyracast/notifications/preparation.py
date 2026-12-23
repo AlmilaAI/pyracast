@@ -392,7 +392,10 @@ class FigureChangedError(Exception):
     pass
 
 
-def precompute_production(delivery: NotificationDelivery, now: datetime) -> ProductionDays:
+def precompute_production(
+    delivery: NotificationDelivery, now: datetime, *, prepared: ProductionDays | None = None
+) -> ProductionDays:
+    """`prepared` holds the days this attempt read already; the same forecast is not read again."""
     _, day = slot_days(delivery)
     plant_id = (
         Plant.objects.filter(region_id=delivery.schedule.region_id)
@@ -405,6 +408,8 @@ def precompute_production(delivery: NotificationDelivery, now: datetime) -> Prod
     if selected is None:
         return {}
     key = selected.key
+    if prepared is not None and key in prepared:
+        return prepared
     if key == (delivery.method_issue_id, delivery.method_issue_version_id):
         stored = (
             NotificationDelivery.objects.filter(pk=delivery.pk)
