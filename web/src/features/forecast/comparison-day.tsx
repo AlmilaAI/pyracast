@@ -4,7 +4,7 @@ import { StopNotice } from "@/features/plant/stop-notice";
 import type { PlantScope } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
 import { DayArrows } from "@/ui/day-nav";
-import { Notice } from "@/ui/ui";
+import { Notice, Tag } from "@/ui/ui";
 import { useCodeLabel } from "@/ui/vocabulary";
 import type { ComparisonDayData } from "./comparison-figures";
 import { ErrorCard } from "./comparison-scores";
@@ -83,15 +83,19 @@ export function ComparisonDay({
                 {day.provisional_production !== "none" && (
                     <span className="fine">{t("provisional_production")}</span>
                 )}
-                {day.forecast_slot_at && (
-                    <time className="fine" dateTime={day.forecast_slot_at}>
-                        {t("forecast_time_value", {
-                            reference: format.time(
-                                day.forecast_slot_at,
-                                timezone,
-                            ),
-                        })}
-                    </time>
+                {day.forecast_calculated_afterwards ? (
+                    <Tag>{t("calculated_afterwards")}</Tag>
+                ) : (
+                    day.forecast_slot_at && (
+                        <time className="fine" dateTime={day.forecast_slot_at}>
+                            {t("forecast_time_value", {
+                                reference: format.time(
+                                    day.forecast_slot_at,
+                                    timezone,
+                                ),
+                            })}
+                        </time>
+                    )
                 )}
             </div>
             <ProvisionalForecastNotice

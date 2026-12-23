@@ -482,14 +482,28 @@ def _period_slots(period: Period) -> tuple[Slot, ...]:
     return tuple(day_ahead_slot(period.first + offset * DAY) for offset in range(days))
 
 
+def _estimated_days(selection: Selection, period: Period) -> set[date]:
+    """The days with an estimate from any morning time."""
+    return set(
+        MethodIssue.objects.filter(
+            plant=selection.plant,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            target_date__range=(period.first, period.last),
+        ).values_list("target_date", flat=True)
+    )
+
+
 def _default_days(selection: Selection, period: Period) -> tuple[date, date] | None:
-    slots = _period_slots(period)
-    days = len(slots)
-    missing = [item.slot.target_date for item in _work(selection, slots)]
+    estimated = _estimated_days(selection, period)
+    missing = [
+        item.slot.target_date
+        for item in _work(selection, _period_slots(period))
+        if item.state != SlotState.ABSENT or item.slot.target_date not in estimated
+    ]
     if not missing:
         return None
-    last = period.last if days <= MAX_UNITS else max(missing)
-    return max(period.first, last - (MAX_UNITS - 1) * DAY), last
+    last = max(missing)
+    return max(min(missing), last - (MAX_UNITS - 1) * DAY), last
 
 
 def selection_plant(region_id: int) -> Plant | None:
@@ -564,15 +578,7 @@ def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
 
 
 def _missing_days(selection: Selection, period: Period) -> list[SlotAssessment]:
-    # Comparison shows the closest of a day's estimates: a second one, at another morning time,
-    # would improve the past by hindsight.
-    estimated = set(
-        MethodIssue.objects.filter(
-            plant=selection.plant,
-            origin=MethodIssueOrigin.RETROSPECTIVE,
-            target_date__range=(period.first, period.last),
-        ).values_list("target_date", flat=True)
-    )
+    estimated = _estimated_days(selection, period)
     slots = tuple(
         slot for slot in reversed(_period_slots(period)) if slot.target_date not in estimated
     )

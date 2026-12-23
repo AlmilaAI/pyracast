@@ -158,10 +158,10 @@ def one_day(plant: Plant) -> None:
     pending_slot(plant, slot)
 
 
-def hold_first_day(facts: PlantMethodFacts, clock: str) -> None:
-    slot = local_slot(FIRST - timedelta(days=1), clock, ZoneInfo(facts.plant.region.timezone))
+def hold_day(facts: PlantMethodFacts, day: date, clock: str) -> None:
+    slot = local_slot(day - timedelta(days=1), clock, ZoneInfo(facts.plant.region.timezone))
     assert slot is not None
-    held_issue(facts, day=FIRST, slot=slot)
+    held_issue(facts, day=day, slot=slot)
 
 
 @pytest.mark.parametrize(
@@ -293,7 +293,7 @@ def test_the_form_is_available_until_every_day_is_saved(
     url = page_url(system.region.pk)
     one_day(plant)
     if case == "all_held":
-        hold_first_day(facts, TIMES[0])
+        hold_day(facts, FIRST, TIMES[0])
     elif case != "unsettled":
         request = start(system, facts, FIRST, FIRST)
         finish(
@@ -1198,13 +1198,14 @@ def test_one_hidden_failure_range_uses_the_singular_label(
     assert f">{label}</a>" in html
 
 
-def test_the_capped_default_ends_on_the_newest_day_with_work(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("later", [timedelta(0), timedelta(hours=1, minutes=10)])
+def test_the_capped_default_ends_on_the_newest_day_without_an_estimate(
+    monkeypatch: pytest.MonkeyPatch, later: timedelta
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     latest_slot = local_slot(LAST - timedelta(days=1), TIMES[0], ZoneInfo(system.region.timezone))
     assert latest_slot is not None
-    held_issue(facts, day=LAST, slot=latest_slot)
+    held_issue(facts, day=LAST, slot=latest_slot + later)
     monkeypatch.setattr(retrospective_reads, "MAX_UNITS", 100)
     client, _ = verified_admin()
     url = page_url(system.region.pk)
@@ -1215,6 +1216,33 @@ def test_the_capped_default_ends_on_the_newest_day_with_work(
     assert "Whole period (" not in html
     selection = {"first_day": str(FIRST), "last_day": str(LAST)}
     assert "Choose up to 100 days." in client.get(url, selection).content.decode()
+
+
+def test_the_default_leaves_out_outer_days_estimated_at_another_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, _, facts = retrospective_plant(monkeypatch)
+    for day in (FIRST, LAST - timedelta(days=1), LAST):
+        hold_day(facts, day, "09:50")
+    client, _ = verified_admin()
+    html = client.get(page_url(system.region.pk)).content.decode()
+    fields = Controls(html).inputs
+    assert fields["first_day"][0]["value"] == "2026-04-05"
+    assert fields["last_day"][0]["value"] == "2026-11-28"
+    assert "To calculate: 238 " in html
+    assert "Whole period (4 Apr 2026 \u2013 30 Nov 2026)" in html
+
+
+def test_nothing_is_offered_when_every_day_is_estimated_at_another_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, facts = retrospective_plant(monkeypatch)
+    one_day(plant)
+    hold_day(facts, FIRST, "09:50")
+    client, _ = verified_admin()
+    html = client.get(page_url(system.region.pk)).content.decode()
+    assert "No days left to calculate." in html
+    assert "Start calculation" not in html
 
 
 def test_a_pinned_finished_calculation_links_to_the_running_calculation(
@@ -1280,7 +1308,7 @@ def test_stale_estimates_keep_the_form_open_and_count_as_work(
 
     system, plant, facts = retrospective_plant(monkeypatch)
     one_day(plant)
-    hold_first_day(facts, TIMES[0])
+    hold_day(facts, FIRST, TIMES[0])
     count_stations(plant, system.admin, NOW)
     client, _ = verified_admin()
     url = page_url(system.region.pk)

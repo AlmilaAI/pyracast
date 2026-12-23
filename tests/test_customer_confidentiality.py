@@ -299,6 +299,7 @@ CUSTOMER_FIELDS = {
     "first_date",
     "first_day",
     "forecast",
+    "forecast_calculated_afterwards",
     "forecast_complete",
     "forecast_energy_mwh",
     "forecast_error_average_mwh",
