@@ -195,6 +195,23 @@ def test_a_changed_meter_point_says_why_and_alarms_until_its_record_is_long_enou
     assert served.health() == (0, 0)
 
 
+def test_a_full_record_at_the_new_meter_point_is_not_asked_for_more_days(
+    served: ForecastPlant,
+) -> None:
+    served.revise(measurement_basis=MeasurementBasis.AC_GENERATION)
+    seed_meter_days(served.plant, served.member, FIRST_DAY, TODAY)
+
+    delivery, body = served.daily_email(TOMORROW)
+    assert (delivery.status, body) == ("pending", "")
+    served.at(delivery.preparation_deadline)
+    process_notification(delivery.pk, delivery.preparation_deadline)
+    body = str(mail.outbox[0].body)
+
+    assert served.reasons(TOMORROW + DAY) == ["gathering_history"]
+    assert "Tomorrow's forecast is not ready yet. If it becomes ready" in body
+    assert "days of production" not in body
+
+
 def test_a_new_configuration_at_the_same_meter_point_stops_nothing(
     served: ForecastPlant,
 ) -> None:

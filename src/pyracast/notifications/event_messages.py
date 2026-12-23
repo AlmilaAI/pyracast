@@ -22,7 +22,6 @@ from pyracast.accounts.models import (
     WorkspaceRole,
 )
 from pyracast.change_requests.zero_price_hours import zero_price_hours
-from pyracast.forecast_method.levels import MIN_METER_DAYS
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
     ForecastReasonActor,
@@ -236,22 +235,15 @@ WEATHER_WAITS: dict[ForecastWaitCode, StrPromise] = {
 
 
 def _collecting(reason: ForecastReason) -> str:
-    if reason.code != ForecastWaitCode.GATHERING_HISTORY:
+    if (progress := reason.progress) is None:
         return str(WEATHER_WAITS.get(reason.code, ""))
+    returning = _("Forecasts return after %(required)s days of production (%(days)s so far).") % {
+        "required": progress.required_meter_days,
+        "days": min(progress.meter_days, progress.required_meter_days),
+    }
     settled = _("This email carries them again after %(days)s days.") % {
         "days": SETTLED_RECORD_DAYS
     }
-    if (progress := reason.progress) is None:
-        returning = _("Forecasts return after %(required)s days of production.") % {
-            "required": MIN_METER_DAYS
-        }
-    else:
-        returning = _(
-            "Forecasts return after %(required)s days of production (%(days)s so far)."
-        ) % {
-            "required": progress.required_meter_days,
-            "days": min(progress.meter_days, progress.required_meter_days),
-        }
     return f"{returning} {settled}"
 
 
