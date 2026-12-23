@@ -42,12 +42,11 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.hosted_weather.roads import open_roads
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.hosted_weather.store import publish_availability
-from pyracast.openmeteo.access import Access, Mode, Road
-from pyracast.openmeteo.client import Endpoint, OpenMeteoError, RequestNotSentError
+from pyracast.openmeteo.access import ROADS, Access, Mode, Road
+from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HourWindow, Model, Point
@@ -252,7 +251,7 @@ class Fetches:
     may_answer_later: bool = False
 
     def __post_init__(self) -> None:
-        self.roads = [*open_roads(self.access.mode, Endpoint.SINGLE_RUNS)]
+        self.roads = [*ROADS[self.access.mode]]
         self.road = self.access.by(self.roads[0])
 
     def _buyable(self, held: HeldItem) -> bool:

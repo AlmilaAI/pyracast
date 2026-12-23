@@ -528,10 +528,6 @@
         "stopNotCountedIfRecorded": "If recorded as an outage, these hours do not count as error.",
         "answerInOutages": "Answer in Outages",
         "viewInOutages": "View in Outages",
-        "dataStatus": {
-            "missing_production": "We need recent production data to find possible outages."
-        },
-        "addProductionData": "Add production data",
         "administratorAnswers": "A workspace administrator answers these.",
         "actions": {
             "confirm": "Record as outage",

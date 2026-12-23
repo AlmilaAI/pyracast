@@ -1,7 +1,7 @@
 # Outages
 
-Recorded outages and detected candidate review (`src/pyracast/incidents/`); detection itself is in
-[outage-detection.md](outage-detection.md).
+Recorded outages and the review of possible ones (`src/pyracast/incidents/`); how a stop of the whole plant is
+found is in [full-stops.md](full-stops.md).
 
 - Every outage states one effect: full outage, inverter stations out (within the station count), some panels out
   (the rest stored in MWp, entered in `dc_power`), or effect unknown. A title is optional; the type names an
@@ -45,11 +45,6 @@ Recorded outages and detected candidate review (`src/pyracast/incidents/`); dete
   and approvals return `forecast_update`. Writes or proposals affecting over 31 eligible live forecast days
   require atomic confirmation (`409 outage_update_confirmation_required`, retried with
   `confirm_large_update=true` on the same idempotency key); pending proposals show `forecast_update_impact`.
-- Detection only proposes. An administrator answers each card: a new outage, one already recorded or no outage;
-  a reviewed candidate never changes. A [full stop](full-stops.md) asks its own question, which a member
-  answers by proposing the outage; only `The plant was running` can be taken back.
-- A candidate confirmed as or linked to a partial outage does not cover a further stop on those days; a
-  pending candidate takes later figures and recovery before a reviewed one.
-- A partial-outage write changing scanned-day detection inputs owes a restart. Until it runs, replaced
-  candidates stay unlisted and reviewing one returns not found; detection reads pending with no reviews
-  taken, also after a configuration change or meter disconnect.
+- An administrator answers each short-stop card left from earlier checks, which open no new one: a new outage,
+  one already recorded or no outage; an answered card never changes. A full stop asks its own question, which a
+  member answers by proposing the outage; only `The plant was running` can be taken back.

@@ -11,12 +11,10 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F, Q, QuerySet
 from django.utils import timezone
-from dramatiq import Actor
 
 from pyracast.accounts.authorization import Platform, require_platform_admin
-from pyracast.accounts.fairness import preferred
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
-from pyracast.background.failures import log_failure, queue_full
+from pyracast.background.failures import log_failure
 from pyracast.hosted_weather.models import Usage
 from pyracast.incidents.candidate_retirement import CandidateScope
 from pyracast.incidents.candidates import sync_signals
@@ -26,7 +24,6 @@ from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
-    has_scanned,
 )
 from pyracast.incidents.evidence import current_incident_revision_ids, pinned_incidents
 from pyracast.incidents.models import OutageCandidate, OutageCandidateKind, OutageReviewStatus
@@ -49,7 +46,6 @@ from pyracast.method_forecasts.outage_reference_runtime import (
     cap_supported,
     clear_unresolved_fields,
     debit_satellite_attempt,
-    evidence_floor,
     historical_limit,
     meter_identity,
     prune_cached_batches,
@@ -125,7 +121,6 @@ _historical_limit = historical_limit
 _meter_identity = meter_identity
 
 logger = logging.getLogger(__name__)
-DISPATCH_LIMIT = 12
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,42 +141,6 @@ def _due_scans(now: datetime) -> QuerySet[OutageDetectionScan]:
         plant__current_configuration__region_revision=F("plant__region__approved_revision"),
         next_scan_at__lte=now,
     ).filter(Q(claimed_until__isnull=True) | Q(claimed_until__lte=now))
-
-
-def dispatch_outage_detection(actor: Actor[[int], None], *, now: datetime) -> int:
-    if morning_forecast_active(now, LEASE) or queue_full(actor, logger):
-        return 0
-    new = (
-        _eligible_plants()
-        .filter(outagedetectionscan__isnull=True)
-        .order_by("pk")
-        .values_list("pk", "current_configuration_id")[:DISPATCH_LIMIT]
-    )
-    OutageDetectionScan.objects.bulk_create(
-        [
-            OutageDetectionScan(
-                plant_id=plant_id,
-                configuration_id=configuration_id,
-                next_scan_at=now,
-                data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
-            )
-            for plant_id, configuration_id in new
-        ],
-        ignore_conflicts=True,
-    )
-    due = preferred(_due_scans(now), "plant__region__tenant__is_internal")
-    with transaction.atomic():
-        reserved = list(
-            due.select_for_update(of=("self",), skip_locked=True)
-            .order_by("next_scan_at", "pk")
-            .values_list("pk", flat=True)[:DISPATCH_LIMIT]
-        )
-        OutageDetectionScan.objects.filter(pk__in=reserved).update(
-            next_scan_at=now + DISPATCH_RESERVATION
-        )
-    for pk in reserved:
-        actor.send(pk)
-    return len(reserved)
 
 
 def _checkpoint_meter(
@@ -336,105 +295,6 @@ def request_outage_rescan(access: Platform, plant_id: int, *, reason: str, now: 
         details={"first_day": first.isoformat(), "reason": reason.strip()},
     )
     return first
-
-
-def recheck_capacity_history(
-    plant: Plant,
-    first_day: date | None,
-    now: datetime,
-    *,
-    models_changed: bool = False,
-) -> None:
-    scan = OutageDetectionScan.objects.select_for_update().filter(plant=plant).first()
-    configuration = plant.current_configuration
-    if configuration is None or (scan is None and not models_changed):
-        return
-    meter_info = _meter_identity(configuration)
-    rows = capacity_rows(current_capacity(plant.pk))
-    meter = (
-        _checkpoint_meter(scan, configuration, meter_info)
-        if scan is not None
-        else meter_info.identity
-    )
-    decision = _steering_decision(configuration, meter, rows)
-    if models_changed:
-        _reconcile_candidates(configuration, decision, rows, now)
-    if scan is None:
-        return
-    if first_day is not None and has_scanned(scan, configuration.pk, first_day):
-        _restart_scan(scan, configuration, meter, rows, now, actor_id=None)
-        return
-    today = now.astimezone(ZoneInfo(configuration.timezone)).date()
-    if models_changed:
-        if scan.restart_owed_from is not None:
-            clear_unresolved_fields(scan)
-            scan.data_status = DetectionDataStatus.PENDING
-            scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
-            scan.claimed_until = None
-            scan.next_scan_at = now
-            scan.save()
-            return
-        if decision is not None:
-            _restart_scan(scan, configuration, meter, rows, now, actor_id=None)
-            return
-        clear_unresolved_fields(scan)
-        cap_first = evidence_floor(
-            configuration, today, meter_info.replacement_starts_at, rows=rows
-        )
-        supported = cap_supported(configuration, rows, today, cap_first, today - DAY)
-        scan.configuration = configuration
-        scan.processed_through = None
-        scan.scanned_from = None
-        scan.last_usable_at = None
-        scan.evaluated_at = None
-        scan.data_status = (
-            DetectionDataStatus.REFERENCE_UNVERIFIED
-            if supported
-            else DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-        )
-        scan.checkpoint = StoredCheckpoint(
-            detector=_series_state(configuration, None, rows),
-            meter_identity=meter,
-            generation=uuid4().hex,
-            requested_by_id=None,
-        )
-        work = dict(scan.reference_work)
-        work.pop("replay_open", None)
-        scan.reference_work = work
-        scan.claimed_until = None
-        scan.next_scan_at = now
-        scan.save()
-        return
-    if scan.data_status == DetectionDataStatus.UNSUPPORTED_CONFIGURATION:
-        cap_first = (
-            evidence_floor(configuration, today, meter_info.replacement_starts_at, rows=rows)
-            if decision is None
-            else historical_limit(configuration, today, meter_info.replacement_starts_at, rows=rows)
-        )
-        if scan.restart_owed_from is None and cap_supported(
-            configuration, rows, today, cap_first, today - DAY
-        ):
-            scan.data_status = (
-                DetectionDataStatus.PENDING
-                if decision is not None
-                else DetectionDataStatus.REFERENCE_UNVERIFIED
-            )
-            scan.evaluated_at = None
-            scan.checkpoint = {**scan.checkpoint, "generation": uuid4().hex}
-            if decision is not None and cap_first < today:
-                scan.reference_work = {**scan.reference_work, "replay_open": True}
-            scan.claimed_until = None
-            scan.next_scan_at = now
-            scan.save()
-            return
-        scan.next_scan_at = now
-        scan.save(update_fields=("next_scan_at",))
-        return
-    if scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED or bool(
-        scan.reference_unresolved_reason
-    ):
-        scan.next_scan_at = now
-        scan.save(update_fields=("next_scan_at",))
 
 
 @transaction.atomic

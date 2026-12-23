@@ -15,13 +15,8 @@ def _closed(road: Road, endpoint: Endpoint) -> str:
         endpoint == Endpoint.SATELLITE and refused_satellites(road).exists()
     ):
         return "request_refused"
-    return account_refusal(WeatherService.objects.get(mode=road))
-
-
-def open_roads(mode: Mode, endpoint: Endpoint) -> tuple[Road, ...]:
-    """The roads that weather may come by now; the first one when a refusal closes them all."""
-    roads = tuple(road for road in ROADS[mode] if not _closed(road, endpoint))
-    return roads or ROADS[mode][:1]
+    service = WeatherService.objects.filter(mode=road).first()
+    return account_refusal(service) if service else "no_safe_capacity_bound"
 
 
 def next_open_road(mode: Mode, road: Road, endpoint: Endpoint) -> Road | None:
@@ -30,7 +25,11 @@ def next_open_road(mode: Mode, road: Road, endpoint: Endpoint) -> Road | None:
 
 
 def open_road(mode: Mode, endpoint: Endpoint) -> Road:
-    return open_roads(mode, endpoint)[0]
+    """The road that weather comes by now; the first one when a refusal closes them all."""
+    first = ROADS[mode][0]
+    if not _closed(first, endpoint):
+        return first
+    return next_open_road(mode, first, endpoint) or first
 
 
 def weather_refusal(mode: Mode) -> str:

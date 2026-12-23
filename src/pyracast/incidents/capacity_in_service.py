@@ -4,7 +4,6 @@ from datetime import date, datetime
 from decimal import Decimal
 from itertools import groupby
 from math import isfinite
-from operator import attrgetter
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
@@ -15,7 +14,6 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecast_method.contract import DatedFacts
 from pyracast.incidents.capacity_timeline import (
     CapacityInServiceError,
-    CapacityTimeline,
     PartialOutage,
     Span,
     capacity_timeline,
@@ -24,7 +22,7 @@ from pyracast.incidents.capacity_timeline import (
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import Row, covering, first_difference, local_day
+from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.display_units import DisplayUnits, display_units_for
 from pyracast.plants.incident_policy import hides_detection_hours
 from pyracast.plants.layout import method_cap_mw
@@ -69,22 +67,6 @@ def capacity_in_service(
     )
 
 
-def first_capacity_change(
-    before: Sequence[Row], after: Sequence[Row], outages: Sequence[PartialOutage], zone: str
-) -> date | None:
-    """The first day whose limits or panels in service differ: while stations are out, a change
-    of their own powers alone moves the panels."""
-    days = (
-        first_difference(before, after),
-        first_difference(
-            capacity_in_service(before, outages, zone),
-            capacity_in_service(after, outages, zone),
-            key=attrgetter("dc_mw"),
-        ),
-    )
-    return min((day for day in days if day is not None), default=None)
-
-
 def dated_facts_in_service(
     rows: Sequence[Row],
     outages: Sequence[PartialOutage],
@@ -125,37 +107,6 @@ def detection_inputs(evidence: Iterable[IncidentEvidence]) -> DetectionInputs:
     return DetectionInputs(
         partial_outages(rows),
         merged_spans((row.starts_at, row.ends_at) for row in rows if hides_detection_hours(row)),
-    )
-
-
-def first_detection_change(
-    rows: Sequence[Row],
-    before: DetectionInputs,
-    after: DetectionInputs,
-    zone: str,
-    *,
-    since: date | None,
-) -> date | None:
-    """The first local day from `since` whose capacity in service or hidden hours differ."""
-    old, new = (
-        capacity_timeline(rows, inputs.partial, zone, inputs.hidden) for inputs in (before, after)
-    )
-    changes = {period.starts_at for period in (*old.periods, *new.periods)}
-    if since is not None:
-        floor = max(local_day_bounds(since, zone)[0], old.periods[0].starts_at)
-        changes = {moment for moment in changes if moment > floor} | {floor}
-
-    def read(timeline: CapacityTimeline, moment: datetime) -> tuple[float, bool]:
-        period = timeline.at(moment)
-        return period.capacity.dc_mw, period.whole_plant_out
-
-    return next(
-        (
-            local_day(moment, zone)
-            for moment in sorted(changes)
-            if read(old, moment) != read(new, moment)
-        ),
-        None,
     )
 
 

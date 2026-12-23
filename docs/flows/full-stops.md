@@ -2,8 +2,7 @@
 
 Asks a person about hours in which the whole plant stood in daylight and nobody recorded it. Code:
 `src/pyracast/outage_engine/stops.py`, `src/pyracast/method_forecasts/stop_judgement_runtime.py`,
-`src/pyracast/incidents/stop_decisions.py`. Shorter stops stay with
-[outage detection](outage-detection.md).
+`src/pyracast/incidents/stop_decisions.py`. No other rule looks for stops.
 
 - A stop is proven by the meter and by satellites, never by forecast weather: mean power not above the
   producing limit (`produced` in `src/pyracast/plants/standing.py`) while every satellite product present sees
@@ -41,5 +40,4 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
   recompute the forecasts and the past days, by the path that an outage record uses.
 - The hours of every other proven stop are left out of what the forecast learns from once the plant
   produces again, whatever its reason, unless a battery or second source feeds the meter.
-- Detection of short stops opens no card on hours that this rule asked about or explained.
 - The one regular daily email asks about a plant that stood until yesterday's dusk; an update never does.
