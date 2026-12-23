@@ -35,6 +35,10 @@ import {
 } from "./outage-editor";
 
 type Candidate = components["schemas"]["OutageCandidate"];
+// The list still holds answered suggestions of partial losses; no screen shows them.
+export type AskedCandidate = Candidate & {
+    kind: Exclude<Candidate["kind"], "persistent_derating">;
+};
 export type CandidateDecision = "confirm" | "link" | "reject";
 // A full stop is refused by saying that the plant was running.
 export function decisionText(
@@ -130,7 +134,7 @@ export function CandidateReview({
     onReload,
     onSaved,
 }: {
-    candidate: Candidate;
+    candidate: AskedCandidate;
     decision: CandidateDecision;
     scope: PlantScope;
     timezone: string;

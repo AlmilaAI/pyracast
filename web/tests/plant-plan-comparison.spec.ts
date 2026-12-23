@@ -802,3 +802,36 @@ test("the days table marks the smaller shown average and neither when both show 
     ]);
     await expect(rows.nth(1).locator("strong")).toHaveCount(1);
 });
+
+test("each step between days counts while the last one is still being shown", async ({
+    page,
+}) => {
+    const days = ["2026-11-30", "2026-12-01", previousDate, date];
+    await mockHourlyComparison(page, "en", "viewer", () => ({
+        ...hourlyComparison(),
+        start_date: days[0]!,
+        end_date: date,
+        requested_days: 4,
+        compared_days: 4,
+        days: days.map((day) => ({ ...scoredPlanDay, date: day })),
+    }));
+    await page.clock.setFixedTime(new Date("2026-12-04T12:00:00Z"));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${comparison}&start=${days[0]}&end=${date}&day=${date}`);
+    const shownDay = page.locator(".comparison-day-heading time").first();
+    await expect(shownDay).toHaveAttribute("datetime", date);
+    const browser = await page.context().newCDPSession(page);
+    await browser.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+
+    await page.getByRole("button", { name: "Previous day" }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(shownDay).toHaveAttribute("datetime", days[1]!);
+    await expect(page).toHaveURL(new RegExp(`day=${days[1]}`));
+
+    await page.getByRole("button", { name: "Next day" }).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await expect(shownDay).toHaveAttribute("datetime", date);
+    await expect(page).toHaveURL(new RegExp(`day=${date}`));
+});

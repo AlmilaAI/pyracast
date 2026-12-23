@@ -16,7 +16,6 @@ from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.incidents.candidates import (
     RejectCandidate,
-    pending_intervals_as_of,
     review_candidate,
     sync_signals,
 )
@@ -37,7 +36,6 @@ from pyracast.method_forecasts.outage_runtime import (
     _historical_limit,
     _publish,
     evaluate_claim,
-    record_outage_reference,
     request_outage_rescan,
 )
 from pyracast.plants.models import Plant, PlantConfiguration
@@ -59,6 +57,8 @@ from tests.support.outage_scan import (
     decision_evidence,
     legacy_state,
     readings,
+    record_outage_reference,
+    recorded_support,
     reference_models_of,
     reference_series,
 )
@@ -483,10 +483,6 @@ def test_switch_rescans_and_isolates_older_source_evidence(
     assert scan.evaluated_at is None
     assert scan.checkpoint["detector"]["reference_source"] == next_source
     assert scan.processed_through == _historical_limit(configuration, NOW.date()) - DAY
-    assert pending_intervals_as_of(plant.pk, known_by=earlier, first=begin, last=begin + DAY) == (
-        (begin, begin + 3 * HOUR),
-    )
-    assert pending_intervals_as_of(plant.pk, known_by=NOW, first=begin, last=begin + DAY) == ()
 
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     sync_signals(
@@ -500,11 +496,10 @@ def test_switch_rescans_and_isolates_older_source_evidence(
     assert prior.evidence["reference_source"] == old_source
     assert prior.retired_at == revised
     assert OutageCandidateEvidence.objects.filter(candidate=prior).count() == 1
-    assert OutageCandidate.objects.filter(starts_at=begin).count() == 2
+    current = OutageCandidate.objects.get(starts_at=begin, retired_at__isnull=True)
+    assert recorded_support(prior) == ((begin, begin + 3 * HOUR),)
+    assert recorded_support(current) == ((begin, begin + 2 * HOUR),)
     assert OutageCandidate.objects.filter(starts_at=begin + DAY).count() == 1
-    assert pending_intervals_as_of(plant.pk, known_by=NOW, first=begin, last=begin + DAY) == (
-        (begin, begin + 2 * HOUR),
-    )
     revision = reviewed.revision
     reviewed.refresh_from_db()
     assert reviewed.revision == revision
@@ -599,7 +594,6 @@ def test_a_detector_state_of_other_series_is_never_applied_to_the_current_one(
         "expected_mwh": 78.0,
         "compared_hours": 1,
         "comparison_intervals": [[seed_start.isoformat(), (seed_start + HOUR).isoformat()]],
-        "deficit_intervals": [],
         "satellite_gti": [[seed_start.isoformat(), 600.0]],
         "reference_snapshot_ids": [],
         "meter_sources": ["manual"],

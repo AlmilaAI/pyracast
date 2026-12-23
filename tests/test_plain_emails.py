@@ -40,7 +40,12 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.reminder_notice import due_line, reminder_footer
-from pyracast.notifications.rendering import ForecastMail, render_forecast, render_no_forecast
+from pyracast.notifications.rendering import (
+    ForecastMail,
+    not_ready_text,
+    render_forecast,
+    render_no_forecast,
+)
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.display_units import display_units_for, plant_display_units
 from pyracast.plants.models import (
@@ -269,7 +274,7 @@ def test_forecast_email_presentation_is_plain_and_carries_tomorrow_hours_and_pre
     values = [list(row) for row in sheet.iter_rows(values_only=True)]
     assert values[0][0] == "Bor GES · Hayat Kimya"
     assert values[1][0] == ("Generation forecast" if language == "en" else "Üretim tahmini")
-    assert values[2][0] == ("Times in UTC+3" if language == "en" else "Saatler UTC+3")
+    assert values[2][0] == ("Türkiye time" if language == "en" else "Türkiye saatiyle")
     flat_text = " ".join(str(cell) for row in values for cell in row if cell is not None)
     for forbidden in (
         "(#3)",
@@ -341,17 +346,18 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
             MailIdentity(3, "Hayat Kimya", 3, "Bor GES", show_plant_id=False),
             date(2026, 12, 22),
             ForecastMail(footer="Footer", plant_url=f"{ORIGIN}/app/w/3/plants/3/forecast/"),
+            not_ready=not_ready_text(datetime(2026, 12, 21, 12, 25, tzinfo=UTC), TZ),
             units=display_units_for(100.0, "licensed"),
         )
 
     body = rendered["body"]
     html = unescape(rendered["html"]).replace("\xa0", " ")
     expected_question = (
-        "Since 18 Dec 2026, 2 inverter stations out counted. Still so?"
+        "2 inverter stations out since 18 Dec 2026. Still out?"
         if language == "en"
         else (
-            "18 Aral\u0131k 2026 itibar\u0131yla 2 inverter istasyonu "
-            "devre d\u0131ş\u0131 say\u0131l\u0131yor. Hâlâ böyle mi?"
+            "18 Aral\u0131k 2026 tarihinden beri 2 inverter istasyonu "
+            "devre d\u0131ş\u0131. Hâlâ devre d\u0131ş\u0131 m\u0131?"
         )
     )
     expected_link_label = "Update outages" if language == "en" else "Kesintileri güncelle"
@@ -406,15 +412,19 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
 
     # Shortened no-forecast sentence and preheader.
     expected_no_data = (
-        "The forecast for Tuesday 22 December 2026 could not be prepared."
+        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
+        "15:25."
         if language == "en"
-        else "22 Aral\u0131k 2026 Sal\u0131 için üretim tahmini haz\u0131rlanamad\u0131."
+        else "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil. "
+        "Haz\u0131r olursa en geç 15:25'te yeniden e-posta göndeririz."
     )
     assert expected_no_data in no_data["body"]
     assert "no figures" not in no_data["body"]
     assert "rakam yoktur" not in no_data["body"]
     no_data_preheader = (
-        "Forecast could not be prepared" if language == "en" else "Tahmin haz\u0131rlanamad\u0131"
+        "Tomorrow&#x27;s forecast is not ready yet."
+        if language == "en"
+        else "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil."
     )
     assert f">{no_data_preheader}</div>" in no_data["html"]
 
@@ -610,7 +620,9 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
     if case == "full_stop_overlay":
         assert positive_rows == []
         assert page_by_hour["09:00"] == page_by_hour["10:00"] == 0
-        assert _workbook_tomorrow_hours(message, TOMORROW) == {"09:00": 0, "10:00": 0}
+        assert _workbook_tomorrow_hours(message, TOMORROW) == {
+            f"{hour:02}:00": 0 for hour in range(24)
+        }
         stopped = "0.000" if language == "en" else "0,000"
         expected_rows = [("09:00", stopped), ("10:00", stopped)]
         zero = "0.00" if language == "en" else "0,00"
@@ -728,13 +740,14 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
     hourly_idx = next(
         i for i, row in enumerate(rows) if row[0] in ("Hourly values", "Saatlik değerler")
     )
-    # Tomorrow block: day header (+2), column titles (+3), 08:00 (+4), 09:00 (+5), 10:00 (+6).
-    assert sheet.cell(hourly_idx + 6, 3).value == 25.617
-    assert sheet.cell(hourly_idx + 6, 4).value == 51.235
-    assert sheet.cell(hourly_idx + 6, 3).number_format == "#,##0.000"
-    assert sheet.cell(hourly_idx + 7, 3).value == 84.567
-    assert sheet.cell(hourly_idx + 7, 4).value == 84.567
-    assert sheet.cell(hourly_idx + 7, 3).number_format == "#,##0.000"
+    # Tomorrow's block opens with its day and column titles, then lists the day from 00:00.
+    nine = hourly_idx + 5 + 9
+    assert sheet.cell(nine, 3).value == 25.617
+    assert sheet.cell(nine, 4).value == 51.235
+    assert sheet.cell(nine, 3).number_format == "#,##0.000"
+    assert sheet.cell(nine + 1, 3).value == 84.567
+    assert sheet.cell(nine + 1, 4).value == 84.567
+    assert sheet.cell(nine + 1, 3).number_format == "#,##0.000"
 
 
 @pytest.mark.django_db(transaction=True)

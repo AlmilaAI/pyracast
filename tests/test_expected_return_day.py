@@ -364,7 +364,7 @@ def test_expected_return_day_validation_entry_paths_and_db_checks(
         plant.pk,
         signals=(
             OutageSignal(
-                kind="persistent_derating",
+                kind="short_stop",
                 status="ongoing",
                 starts_at=support_start,
                 ends_at=None,
@@ -1024,16 +1024,15 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
     # base mail byte-for-byte in both text and HTML (proving only the expected day was added).
     still_tail, expected_tail, expected_tail_html = {
         "en": (
-            "Still so?",
-            "16 Dec 2026 was given as the expected return. Is it back in service?",
-            "16\xa0Dec\xa02026 was given as the expected return. Is it back in service?",
+            ". Still so?",
+            "; expected return 16 Dec 2026. Back to normal?",
+            "; expected return 16\xa0Dec\xa02026. Back to normal?",
         ),
         "tr": (
-            "H\u00e2l\u00e2 b\u00f6yle mi?",
-            "16 Aral\u0131k 2026 d\u00f6n\u00fc\u015f g\u00fcn\u00fc olarak "
-            "girilmi\u015fti. Yeniden devrede mi?",
-            "16\xa0Aral\u0131k\xa02026 d\u00f6n\u00fc\u015f g\u00fcn\u00fc olarak "
-            "girilmi\u015fti. Yeniden devrede mi?",
+            ". H\u00e2l\u00e2 b\u00f6yle mi?",
+            "; beklenen d\u00f6n\u00fc\u015f 16 Aral\u0131k 2026. Normale d\u00f6nd\u00fc m\u00fc?",
+            "; beklenen d\u00f6n\u00fc\u015f 16\xa0Aral\u0131k\xa02026. Normale "
+            "d\u00f6nd\u00fc m\u00fc?",
         ),
     }[language]
     assert str(msg_asked.body).replace(expected_tail, still_tail) == str(msg_still_so_on_16.body)
@@ -1043,31 +1042,31 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
 
     expected_station, expected_panel, expected_panel_html = {
         "en": (
-            "Since 1 Dec 2026, 1 inverter station out counted. Still so?",
+            "1 inverter station out since 1 Dec 2026. Still out?",
             (
-                "Since 7 Dec 2026, 122 MWp of panel capacity in service counted. "
-                "16 Dec 2026 was given as the expected return. Is it back in service?"
+                "Only 122 MWp of panel capacity in service since 7 Dec 2026"
+                "; expected return 16 Dec 2026. Back to normal?"
             ),
             (
-                "Since 7\xa0Dec\xa02026, 122\xa0MWp of panel capacity in service counted. "
-                "16\xa0Dec\xa02026 was given as the expected return. Is it back in service?"
+                "Only 122\xa0MWp of panel capacity in service since 7\xa0Dec\xa02026"
+                "; expected return 16\xa0Dec\xa02026. Back to normal?"
             ),
         ),
         "tr": (
             (
-                "1 Aral\u0131k 2026 itibar\u0131yla 1 inverter istasyonu "
-                "devre d\u0131\u015f\u0131 say\u0131l\u0131yor. H\u00e2l\u00e2 b\u00f6yle mi?"
+                "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu "
+                "devre d\u0131\u015f\u0131. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
             ),
             (
-                "7 Aral\u0131k 2026 itibar\u0131yla 122 MWp panel g\u00fcc\u00fc "
-                "devrede say\u0131l\u0131yor. "
-                "16 Aral\u0131k 2026 d\u00f6n\u00fc\u015f g\u00fcn\u00fc olarak girilmi\u015fti. "
-                "Yeniden devrede mi?"
+                "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel g\u00fcc\u00fc "
+                "devrede; beklenen d\u00f6n\u00fc\u015f 16 Aral\u0131k 2026. Normale "
+                "d\u00f6nd\u00fc m\u00fc?"
             ),
             (
-                "7\xa0Aral\u0131k\xa02026 itibar\u0131yla 122\xa0MWp panel g\u00fcc\u00fc "
-                "devrede say\u0131l\u0131yor. 16\xa0Aral\u0131k\xa02026 d\u00f6n\u00fc\u015f "
-                "g\u00fcn\u00fc olarak girilmi\u015fti. Yeniden devrede mi?"
+                "7\xa0Aral\u0131k\xa02026 tarihinden beri yaln\u0131zca 122\xa0MWp panel "
+                "g\u00fcc\u00fc "
+                "devrede; beklenen d\u00f6n\u00fc\u015f 16\xa0Aral\u0131k\xa02026. Normale "
+                "d\u00f6nd\u00fc m\u00fc?"
             ),
         ),
     }[language]
@@ -1098,14 +1097,12 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
     )
     expected_station_exp = {
         "en": (
-            "Since 1 Dec 2026, 1 inverter station out counted. "
-            "16 Dec 2026 was given as the expected return. Is it back in service?"
+            "1 inverter station out since 1 Dec 2026; expected return 16 Dec 2026. Back to normal?"
         ),
         "tr": (
-            "1 Aral\u0131k 2026 itibar\u0131yla 1 inverter istasyonu "
-            "devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
-            "16 Aral\u0131k 2026 d\u00f6n\u00fc\u015f g\u00fcn\u00fc olarak "
-            "girilmi\u015fti. Yeniden devrede mi?"
+            "1 Aral\u0131k 2026 tarihinden beri 1 inverter istasyonu "
+            "devre d\u0131\u015f\u0131; beklenen d\u00f6n\u00fc\u015f 16 Aral\u0131k 2026. "
+            "Normale d\u00f6nd\u00fc m\u00fc?"
         ),
     }[language]
     assert expected_station_exp in str(msg_station_exp.body)
@@ -1129,24 +1126,25 @@ def test_mail_expected_return_wording_privacy_byte_identity_and_not_yet_rest(
     expected_panel_kwp, expected_panel_kwp_html = {
         "en": (
             (
-                "Since 7 Dec 2026, 450.5 kWp of panel capacity in service counted. "
-                "16 Dec 2026 was given as the expected return. Is it back in service?"
+                "Only 450.5 kWp of panel capacity in service since 7 Dec 2026"
+                "; expected return 16 Dec 2026. Back to normal?"
             ),
             (
-                "Since 7\xa0Dec\xa02026, 450.5\xa0kWp of panel capacity in service counted. "
-                "16\xa0Dec\xa02026 was given as the expected return. Is it back in service?"
+                "Only 450.5\xa0kWp of panel capacity in service since 7\xa0Dec\xa02026"
+                "; expected return 16\xa0Dec\xa02026. Back to normal?"
             ),
         ),
         "tr": (
             (
-                "7 Aral\u0131k 2026 itibar\u0131yla 450,5 kWp panel g\u00fcc\u00fc devrede "
-                "say\u0131l\u0131yor. 16 Aral\u0131k 2026 d\u00f6n\u00fc\u015f g\u00fcn\u00fc "
-                "olarak girilmi\u015fti. Yeniden devrede mi?"
+                "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 450,5 kWp panel "
+                "g\u00fcc\u00fc devrede; beklenen d\u00f6n\u00fc\u015f 16 Aral\u0131k 2026. "
+                "Normale d\u00f6nd\u00fc m\u00fc?"
             ),
             (
-                "7\xa0Aral\u0131k\xa02026 itibar\u0131yla 450,5\xa0kWp panel g\u00fcc\u00fc "
-                "devrede say\u0131l\u0131yor. 16\xa0Aral\u0131k\xa02026 d\u00f6n\u00fc\u015f "
-                "g\u00fcn\u00fc olarak girilmi\u015fti. Yeniden devrede mi?"
+                "7\xa0Aral\u0131k\xa02026 tarihinden beri yaln\u0131zca 450,5\xa0kWp panel "
+                "g\u00fcc\u00fc "
+                "devrede; beklenen d\u00f6n\u00fc\u015f 16\xa0Aral\u0131k\xa02026. Normale "
+                "d\u00f6nd\u00fc m\u00fc?"
             ),
         ),
     }[language]
@@ -1249,7 +1247,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     frozen = delivery.prepared_message
     assert frozen is not None
     assert len(frozen["report_context"]["open_losses"]) == 2
-    assert "was given as the expected return. Is it back in service?" in frozen["body"]
+    assert "Back to normal?" in frozen["body"]
     frozen_subject = frozen["subject"]
     frozen_attachment = frozen["attachment_base64"]
 
@@ -1270,8 +1268,8 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     assert seen[0].subject == frozen_subject
     assert delivery.prepared_message is not None
     assert delivery.prepared_message["attachment_base64"] == frozen_attachment
-    assert "was given as the expected return" not in str(seen[0].body)
-    assert "1 inverter station out counted." in str(seen[0].body)
+    assert "expected return" not in str(seen[0].body)
+    assert "1 inverter station out since" in str(seen[0].body)
 
     # Rescheduling expected_return_on into the future after a freeze drops the outdated expected
     # prompt without adding still_so (removal-only).
@@ -1317,7 +1315,7 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     second_delivery.refresh_from_db()
     assert second_delivery.prepared_message is not None
     assert "110 MWp" not in second_delivery.prepared_message["body"]
-    assert "1 inverter station out counted." in second_delivery.prepared_message["body"]
+    assert "1 inverter station out since" in second_delivery.prepared_message["body"]
 
     # Changing ONLY expected_return_on between two dates that are BOTH due (same loss state and
     # same question kind expected_return) drops the obsolete expected-day line on retry, adds no
@@ -1347,13 +1345,8 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
         old_due_label = assumed_day(old_due_day)
         new_due_label = assumed_day(TODAY)
         since_label = assumed_day(TODAY - timedelta(days=5))
-    assert (
-        f"Since {since_label}, 95 MWp of panel capacity in service counted." in frozen_third["body"]
-    )
-    assert (
-        f"{old_due_label} was given as the expected return. Is it back in service?"
-        in frozen_third["body"]
-    )
+    assert f"Only 95 MWp of panel capacity in service since {since_label};" in frozen_third["body"]
+    assert f"; expected return {old_due_label}. Back to normal?" in frozen_third["body"]
     set_clock(monkeypatch, third_slot + timedelta(minutes=2))
     save_incident(
         *scope,
@@ -1378,11 +1371,11 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
     assert len(seen_corrected) == 1
     sent_body = str(seen_corrected[0].body)
     sent_html = unescape(str(seen_corrected[0].alternatives[0][0]))
-    assert f"{old_due_label} was given as the expected return" not in sent_body
-    assert f"{new_due_label} was given as the expected return" not in sent_body
+    assert f"expected return {old_due_label}" not in sent_body
+    assert f"expected return {new_due_label}" not in sent_body
     assert "95 MWp" not in sent_body
     assert "95\xa0MWp" not in sent_html
-    assert "1 inverter station out counted." in sent_body
+    assert "1 inverter station out since" in sent_body
     assert refreshed_third["body"] == sent_body
     assert refreshed_third["html"] == str(seen_corrected[0].alternatives[0][0])
     assert [item["effect"] for item in refreshed_third["report_context"]["open_losses"]] == [
@@ -1403,14 +1396,13 @@ def test_frozen_delivery_drops_answered_or_rescheduled_expected_return_and_handl
                 == frozen_third["report_context"][ctx_key]
             )
     removed_line = (
-        f"Since {since_label}, 95 MWp of panel capacity in service counted. "
-        f"{old_due_label} was given as the expected return. Is it back in service?"
+        f"Only 95 MWp of panel capacity in service since {since_label}"
+        f"; expected return {old_due_label}. Back to normal?"
     )
     assert frozen_third["body"].replace(f"{removed_line}\n", "") == sent_body
     removed_line_html = (
-        f"Since {since_label.replace(' ', '\xa0')}, 95\xa0MWp of panel capacity in service "
-        f"counted. {old_due_label.replace(' ', '\xa0')} was given as the expected return. "
-        "Is it back in service?"
+        f"Only 95\xa0MWp of panel capacity in service since {since_label.replace(' ', '\xa0')}; "
+        f"expected return {old_due_label.replace(' ', '\xa0')}. Back to normal?"
     )
     assert (
         unescape(frozen_third["html"]).replace(

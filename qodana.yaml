@@ -25,7 +25,6 @@ exclude:
       # The mypy plugin resolves the two parameters of the documented WithAnnotations alias.
       - src/pyracast/metering/official_schedule_status.py
       - src/pyracast/method_forecasts/background_candidates.py
-      - src/pyracast/method_forecasts/outage_shadow.py
       - src/pyracast/method_forecasts/retrospective.py
       - src/pyracast/method_forecasts/weather_history_progress.py
       - src/pyracast/orchestration/waiting_steps.py
@@ -121,7 +120,6 @@ exclude:
       - src/pyracast/calculation.py
       - src/pyracast/notifications/preparation.py
       # Forecast completions require the actual boolean True in the result dictionary.
-      - src/pyracast/method_forecasts/outage_shadow.py
       - src/pyracast/method_forecasts/payloads.py
   - name: PyMethodOverridingInspection
     paths:
@@ -155,10 +153,6 @@ exclude:
       - src/pyracast/plants/production_plan_import.py
       # A deleted region has no purge start time until the first purge attempt.
       - src/pyracast/trash.py
-  # Specializing both parameters of WithAnnotations leaves no traditional type variable.
-  - name: PyNewStyleGenericSyntaxInspection
-    paths:
-      - src/pyracast/method_forecasts/outage_shadow.py
   - name: PyBroadExceptionInspection
     paths:
       # A backend can fail after accepting mail; retain the uncertain delivery outcome.

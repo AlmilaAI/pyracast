@@ -19,7 +19,7 @@ import {
 } from "@/features/portfolio/registration-summary-rows";
 import { ContactText } from "@/ui/contact-email";
 import { ForecastNoticeLine } from "./forecast-notice-line";
-import { formatForecastReason } from "./forecast-notice";
+import { formatForecastReason, sufficientFileRequest } from "./forecast-notice";
 import { formatLayoutDirection } from "./workspace/layout-direction";
 
 export function PendingPlantSummary({
@@ -51,6 +51,7 @@ export function PendingPlantSummary({
         params?.forecast_reasons.filter(
             (reason) => reason.code !== "in_review",
         ) ?? [];
+    const fileRequest = sufficientFileRequest(reasons, canWrite);
     const inReview = params?.forecast_reasons.some(
         (reason) => reason.code === "in_review",
     );
@@ -369,6 +370,13 @@ export function PendingPlantSummary({
                         ) : (
                             <Fragment key={item.code}>
                                 <ForecastNoticeLine reason={item} text={text} />
+                                {item === fileRequest && (
+                                    <p className="fine">
+                                        {config(
+                                            "forecastNotice.production_file_length",
+                                        )}
+                                    </p>
+                                )}
                                 {item.code === "undeclared_array_direction" &&
                                     canWrite && (
                                         <p>

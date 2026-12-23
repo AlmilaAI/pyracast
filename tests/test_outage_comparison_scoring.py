@@ -427,6 +427,26 @@ def test_settled_outage_updates_stay_batched_as_days_grow(
         )
 
 
+def test_an_outage_hour_does_not_decide_which_forecast_is_closest(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    day = local_day(-1)
+    start, _ = local_day_bounds(day, read.system.region.timezone)
+    read.meter(-1, 0.0, by_hour={11: 10.0})
+    # With the outage hour counted, the later forecast would be closer: 2 MWh against 5 MWh.
+    closest = read.issue(
+        -1, issued_at=start - timedelta(hours=16), power_mw=0.0, by_hour={10: 5.0, 11: 10.0}
+    )
+    read.issue(-1, issued_at=start - timedelta(hours=15), power_mw=0.0, by_hour={11: 12.0})
+    _save_stop(read, start + 10 * HOUR, start + 11 * HOUR, effect="unknown")
+
+    [compared] = read.compare(-1, -1)
+    assert datetime.fromisoformat(compared["forecast_slot_at"]) == closest.slot_at
+    assert compared["forecast_error_total_mwh"] == pytest.approx(0.0)
+    assert chosen_days(read.plant, day, day, now=NOW)[day].issue == closest
+
+
 def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_workbook(
     series_reads: SeriesReads,
 ) -> None:
@@ -441,8 +461,6 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
         plant=read.plant, starts_at__gte=retro_start, starts_at__lt=retro_start + 24 * HOUR
     ).exclude(starts_at__in=[retro_start + 10 * HOUR, retro_start + 11 * HOUR]).delete()
 
-    # Forecast A (08:50): 10:00=0, 11:00=12 -> if stop ignored err=2; if stop excluded err=2.
-    # Forecast B (09:50): 10:00=5, 11:00=10 -> if stop ignored err=5; if stop excluded err=0 (wins).
     def _set_hours(values: dict[int, float]) -> Callable[[dict[str, object]], None]:
         def _edit(result: dict[str, object]) -> None:
             intervals = result["intervals"]
@@ -460,17 +478,14 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
 
         return _edit
 
-    read.retrospective(
-        -2, time(8, 50), power_mw=0.0, edit_hourly_result=_set_hours({10: 0.0, 11: 12.0})
-    )
-    retro_b = read.retrospective(
+    estimate = read.retrospective(
         -2, time(9, 50), power_mw=0.0, edit_hourly_result=_set_hours({10: 5.0, 11: 10.0})
     )
     _save_stop(read, retro_start + 10 * HOUR, retro_start + 11 * HOUR, effect="plant_stopped")
 
-    # Solo retrospective range excludes the stop, picks B (err 0), and keeps stored value 5.
+    # The stopped hour keeps its stored 5 MWh and is not scored: the day's error is 0, not 5.
     [solo] = read.compare(-2, -2)
-    assert datetime.fromisoformat(solo["forecast_slot_at"]) == retro_b.slot_at
+    assert datetime.fromisoformat(solo["forecast_slot_at"]) == estimate.slot_at
     assert solo["compared_intervals"] == 1
     assert solo["forecast_error_total_mwh"] == pytest.approx(0.0)
     solo_by_hour = {
@@ -483,7 +498,7 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
     assert solo_by_hour[11]["scored"] is True
     assert solo_by_hour[11]["forecast_error_mwh"] == pytest.approx(0.0)
 
-    # Forecast online picks the same retrospective forecast B.
+    # The Forecast page shows the same estimate.
     online = read.forecast(-2)
     assert online["retrospective"] is not None
     assert online["retrospective"]["energy_mwh"] == pytest.approx(15.0)
@@ -526,15 +541,12 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
     ProductionObservation.objects.filter(
         plant=read.plant, starts_at__gte=unk_start, starts_at__lt=unk_start + 24 * HOUR
     ).exclude(starts_at__in=[unk_start + 10 * HOUR, unk_start + 11 * HOUR]).delete()
-    read.retrospective(
-        -3, time(8, 50), power_mw=0.0, edit_hourly_result=_set_hours({10: 0.0, 11: 12.0})
-    )
-    unk_b = read.retrospective(
+    unk_estimate = read.retrospective(
         -3, time(9, 50), power_mw=0.0, edit_hourly_result=_set_hours({10: 5.0, 11: 10.0})
     )
     _save_stop(read, unk_start + 10 * HOUR, unk_start + 11 * HOUR, effect="unknown")
     [unk_solo] = read.compare(-3, -3)
-    assert datetime.fromisoformat(unk_solo["forecast_slot_at"]) == unk_b.slot_at
+    assert datetime.fromisoformat(unk_solo["forecast_slot_at"]) == unk_estimate.slot_at
     assert unk_solo["compared_intervals"] == 1
     assert unk_solo["forecast_error_total_mwh"] == pytest.approx(0.0)
 

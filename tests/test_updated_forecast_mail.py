@@ -441,6 +441,7 @@ def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
         assert first.forecast_complete
     elif anchor == "partial":
         assert first.forecast_complete is False
+        assert "a new email follows by 15:25." in str(mail.outbox[-1].body)
     else:
         assert first.forecast_kind == "unavailable"
         assert first.prepared_message
@@ -454,7 +455,28 @@ def test_first_complete_day_after_notice_and_no_replacement_with_gaps(
     row.refresh_from_db()
     assert row.method_issue_id == candidate.pk
     assert mail.outbox[-1].attachments
-    assert "replaces the 09:30 email." in str(mail.outbox[-1].body)
+    body = str(mail.outbox[-1].body)
+    assert "replaces the 09:30 email." in body
+    assert ("In the previous email: 50.00 MWh" in body) is (anchor == "complete")
+    assert ("In the previous email" in body) is (anchor == "complete")
+
+
+def test_an_update_leaves_without_the_previous_total_when_the_replaced_mail_is_damaged(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
+    row = morning.change()
+    replaced = row.predecessor
+    assert replaced
+    assert replaced.prepared_message
+    del replaced.prepared_message["report_context"]["days"]
+    Delivery.objects.filter(pk=replaced.pk).update(prepared_message=replaced.prepared_message)
+
+    assert process_notification(row.pk, DUE)
+
+    body = str(mail.outbox[-1].body)
+    assert "replaces the 09:30 email." in body
+    assert "In the previous email" not in body
+    assert f"notification_previous_total_failed delivery_id={row.pk}" in caplog.text
 
 
 def _fail(*args: Any, **kwargs: Any) -> None:
@@ -866,13 +888,10 @@ def test_replacement_identifies_the_prior_mail_and_preserves_the_lead_when_a_pro
         short, day = subject_day(TOMORROW), assumed_day(TOMORROW)
     if language == "en":
         subject = f"Site: updated forecast for {short} · Tenant"
-        lead = f"The forecast for {day} was updated at 10:15 and replaces the 09:30 email."
+        lead = f"The forecast for {day} was updated and replaces the 09:30 email."
     else:
         subject = f"Site: {short} için güncellenmiş tahmin · Tenant"
-        lead = (
-            f"{day} tahmini 10:15 itibar\u0131yla güncellendi; "
-            "09:30 e-postas\u0131n\u0131n yerine geçer."
-        )
+        lead = f"{day} tahmini güncellendi; 09:30 e-postas\u0131n\u0131n yerine geçer."
     assert row.prepared_message["body"].startswith(lead)
     s = m.system
     m.at(row.available_at)

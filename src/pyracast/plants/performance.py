@@ -21,6 +21,7 @@ from pyracast.forecasts.selection import (
     IntervalEnergies,
     IntervalKey,
     timed_selection,
+    update_time,
     update_times,
 )
 from pyracast.irradiance import local_day_bounds
@@ -43,10 +44,9 @@ from pyracast.plants.incident_forecasts import (
 )
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import (
-    choose,
+    day_ahead_options,
     day_selection_resolution,
-    eligible_selection_pool,
-    options_at_resolution,
+    pick_past_day,
     scored_day_actuals,
 )
 from pyracast.plants.issued_forecasts import (
@@ -64,6 +64,7 @@ from pyracast.plants.plan_comparison import (
     lower_error_hour,
     lower_error_summary,
     match_plan_to_forecast,
+    shown_difference,
 )
 from pyracast.plants.plan_source import (
     PLAN_GATE_DEADLINE,
@@ -105,6 +106,7 @@ class ComparedDay:
     date: date
     reason: DayReason | None
     forecast_slot_at: datetime | None
+    forecast_calculated_afterwards: bool
     provisional_production: ProvisionalProduction
     provisional_record_days: int | None
     plan_state: PlanComparisonState
@@ -189,6 +191,7 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                 "date": day.date,
                 "reason": day.reason,
                 "forecast_slot_at": day.forecast_slot_at,
+                "forecast_calculated_afterwards": day.forecast_calculated_afterwards,
                 "provisional_production": day.provisional_production,
                 "provisional_record_days": day.provisional_record_days,
                 "plan_state": day.plan_state,
@@ -393,43 +396,30 @@ def production_comparison(
         plan_day = day in plan_days
         linked_day = day in linked_days
         raw_pool = pre_deadline.get(day, ()) if (plan_day and not is_late_request) else all_opts
-        pool = eligible_selection_pool(
-            raw_pool, day="past", forecast_id=None, at=forecast_time, zone=zone
+        pool = (
+            day_ahead_options(raw_pool)
+            if forecast_time is None
+            else tuple(opt for opt in raw_pool if update_time(opt, zone) == forecast_time)
         )
         pools_by_day[day] = pool
-        excluded_spans = tuple((row.starts_at, row.ends_at) for row in overlays.get(day, ()))
-        sel_res = day_selection_resolution(
-            requested, prod_day, pool, quarter_intervals, plan_day=plan_day
-        )
-        selected_resolutions[day] = sel_res
-        if forecast_time is not None:
-            picked_id = choose(
+        if forecast_time is None:
+            pick = pick_past_day(
                 pool,
-                day="past",
-                mode="auto",
-                forecast_id=None,
-                scored_actuals=None,
-                at=forecast_time,
-                zone=zone,
-            ).forecast_id
-        else:
-            scored_actuals = scored_day_actuals(
                 prod_day,
-                excluded_spans,
                 zone_name=zone_name,
-                resolution_minutes=sel_res,
+                plant_interval_minutes=requested,
+                quarter_intervals=quarter_intervals,
+                excluded_spans=tuple((row.starts_at, row.ends_at) for row in overlays.get(day, ())),
+                plan_day=plan_day,
                 compatible_plan_intervals=plan_hours_by_day.get(day) if linked_day else None,
             )
-            scoring_pool = options_at_resolution(pool, sel_res, quarter_intervals)
-            picked_id = choose(
-                scoring_pool,
-                day="past",
-                mode="auto",
-                forecast_id=None,
-                scored_actuals=scored_actuals,
-                at=None,
-                zone=zone,
-            ).forecast_id
+            selected_resolutions[day] = pick.resolution_minutes
+            picked_id = pick.selection.forecast_id
+        else:
+            selected_resolutions[day] = day_selection_resolution(
+                requested, prod_day, pool, quarter_intervals, plan_day=plan_day
+            )
+            picked_id = timed_selection(pool, forecast_time, zone).forecast_id
         if picked_id is not None:
             selected_options[day] = next(opt for opt in pool if opt.forecast_id == picked_id)
 
@@ -759,7 +749,7 @@ def _day_is_quarter(
     return (
         figure is not None
         and figure.resolution_minutes == 15
-        and common_interval_minutes(15, production.slots) == 15
+        and common_interval_minutes(production.slots) == 15
         and bool(day.hours)
         and all(hour.end - hour.start == timedelta(minutes=15) for hour in day.hours)
     )
@@ -878,25 +868,21 @@ def _build_compared_day(
         for k in daylight_keys
     )
     hours: list[ComparedInterval] = []
+    forecast_misses: list[Decimal] = []
+    plan_misses: list[Decimal] = []
     if has_any_value:
         for key in daylight_keys:
             actual, provisional, is_outage = actual_map[key]
             forecast_val = forecast_map.get(key)
             planned_val = plan_map.get(key) if plan_state in {"paired", "missing"} else None
             scored = (key in scored_keys) and (forecast_val is not None)
-            fc_err = (
-                (forecast_val - actual)
-                if scored and actual is not None and forecast_val is not None
-                else None
-            )
-            pl_err = (
-                (planned_val - actual)
-                if scored
-                and plan_state == "paired"
-                and actual is not None
-                and planned_val is not None
-                else None
-            )
+            fc_err = pl_err = None
+            if scored and actual is not None and forecast_val is not None:
+                forecast_misses.append(abs(forecast_val - actual))
+                fc_err = shown_difference(forecast_val, actual, quantum=hourly_quantum)
+                if plan_state == "paired" and planned_val is not None:
+                    plan_misses.append(abs(planned_val - actual))
+                    pl_err = shown_difference(planned_val, actual, quantum=hourly_quantum)
             hours.append(
                 ComparedInterval(
                     start=key[0],
@@ -907,7 +893,7 @@ def _build_compared_day(
                     forecast_error_mwh=fc_err,
                     plan_error_mwh=pl_err,
                     lower_error=(
-                        lower_error_hour(fc_err, pl_err, quantum=hourly_quantum)
+                        lower_error_hour(fc_err, pl_err)
                         if plan_state == "paired" and not same_as_compared
                         else None
                     ),
@@ -920,10 +906,7 @@ def _build_compared_day(
     scored_hours = [h for h in hours if h.scored]
     compared_intervals = len(scored_hours)
     if compared_intervals > 0:
-        day_fc_total = sum(
-            (abs(h.forecast_error_mwh) for h in scored_hours if h.forecast_error_mwh is not None),
-            Decimal(0),
-        )
+        day_fc_total = sum(forecast_misses, Decimal(0))
         fc_total: Decimal | None = day_fc_total
         fc_avg: Decimal | None = day_fc_total / Decimal(compared_intervals)
         if plan_state == "none":
@@ -935,10 +918,7 @@ def _build_compared_day(
         else:
             fc_share = None
         if plan_state == "paired":
-            day_pl_total = sum(
-                (abs(h.plan_error_mwh) for h in scored_hours if h.plan_error_mwh is not None),
-                Decimal(0),
-            )
+            day_pl_total = sum(plan_misses, Decimal(0))
             pl_total: Decimal | None = day_pl_total
             pl_avg: Decimal | None = day_pl_total / Decimal(compared_intervals)
             day_lower = (
@@ -987,6 +967,7 @@ def _build_compared_day(
         date=production.date,
         reason=reason,
         forecast_slot_at=figure.forecast_slot_at if figure is not None else None,
+        forecast_calculated_afterwards=figure is not None and figure.calculated_afterwards,
         provisional_production=production.provisional_production,
         provisional_record_days=figure.provisional_record_days if figure is not None else None,
         plan_state=plan_state,

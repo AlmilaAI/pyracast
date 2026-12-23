@@ -132,7 +132,7 @@ export type ScreenEvent =
     | { type: "previewFailed"; signature: string; error: unknown }
     | { type: "reloadPreview" }
     | { type: "dayShown"; day: string }
-    | { type: "rowsLoaded"; day: string; history: History }
+    | { type: "rowsLoaded"; day: string; history: History; locale?: string }
     | { type: "accessChanged"; access: Access }
     | { type: "fullDay"; on: boolean };
 
@@ -340,6 +340,26 @@ export function repeatsOrphan(screen: Screen) {
     );
 }
 
+function untouchedEnergy(
+    row: Interval,
+    unit: EnergyUnit,
+    decimals: number,
+    locale = "en",
+): Pick<Draft, "energy" | "energyDirty" | "preservedEnergyMwh"> {
+    if (row.effective == null) return { energy: "", energyDirty: false };
+    const { energy_mwh } = row.effective;
+    return {
+        energy: formatEditableStored(
+            locale,
+            energy_mwh,
+            unit === "kWh" ? 1000 : 1,
+            decimals,
+        ),
+        energyDirty: false,
+        preservedEnergyMwh: energy_mwh,
+    };
+}
+
 function opened(
     row: Interval,
     item: StagedChange | undefined,
@@ -347,63 +367,50 @@ function opened(
     decimals: number,
     locale?: string,
 ): Draft {
-    const scale = unit === "kWh" ? 1000 : 1;
-    const activeLocale = locale ?? "en";
-    let initialEnergy: string;
-    let energyDirty: boolean;
-    let preservedEnergyMwh: number | undefined;
-    if (item?.action === "set") {
-        if (item.preservedEnergyMwh !== undefined) {
-            initialEnergy = formatEditableStored(
-                activeLocale,
-                item.preservedEnergyMwh,
-                scale,
-                decimals,
-            );
-            energyDirty = false;
-            preservedEnergyMwh = item.preservedEnergyMwh;
-        } else {
-            initialEnergy = formatEditableStored(
-                activeLocale,
-                item.energy,
-                1,
-                decimals,
-                storageEnergyDecimals(scale),
-            );
-            energyDirty = true;
-            preservedEnergyMwh = undefined;
-        }
-    } else if (row.effective != null) {
-        initialEnergy = formatEditableStored(
-            activeLocale,
-            row.effective.energy_mwh,
-            scale,
-            decimals,
-        );
-        energyDirty = false;
-        preservedEnergyMwh = row.effective.energy_mwh;
-    } else {
-        initialEnergy = "";
-        energyDirty = false;
-        preservedEnergyMwh = undefined;
-    }
-    const values = {
-        energy: initialEnergy,
-        quality:
-            item?.action === "set"
-                ? item.quality
-                : qualityOf(row.observation?.quality),
-    };
+    const typed =
+        item?.action === "set" && item.preservedEnergyMwh === undefined
+            ? {
+                  energy: formatEditableStored(
+                      locale ?? "en",
+                      item.energy,
+                      1,
+                      decimals,
+                      storageEnergyDecimals(unit === "kWh" ? 1000 : 1),
+                  ),
+                  energyDirty: true,
+              }
+            : undefined;
+    const energy = typed ?? untouchedEnergy(row, unit, decimals, locale);
+    const quality =
+        item?.action === "set"
+            ? item.quality
+            : qualityOf(row.observation?.quality);
     return {
         key: intervalKey(row),
         unit,
         decimals,
-        ...values,
-        energyDirty,
-        ...(preservedEnergyMwh !== undefined && { preservedEnergyMwh }),
-        opened: values,
+        ...energy,
+        quality,
+        opened: { energy: energy.energy, quality },
         expectedRevision: row.revision_id,
         revertEffective: row.revert_effective,
+    };
+}
+
+// Energy nobody typed follows the stored row; an attempt still to be repeated keeps its content.
+function onCurrentRow(draft: Draft, row: Interval, locale?: string): Draft {
+    const current: Draft = {
+        ...draft,
+        expectedRevision: row.revision_id,
+        revertEffective: row.revert_effective,
+    };
+    if (draft.energyDirty || draft.attempt) return current;
+    const stored = untouchedEnergy(row, draft.unit, draft.decimals, locale);
+    delete current.preservedEnergyMwh;
+    return {
+        ...current,
+        ...stored,
+        opened: { ...draft.opened, energy: stored.energy },
     };
 }
 
@@ -527,6 +534,7 @@ export function reconcileEditor(
     editor: Editor,
     history: History,
     access: Access,
+    locale?: string,
 ): Editor {
     if (editor.status === "closed" || editor.status === "orphaned")
         return editor;
@@ -557,9 +565,7 @@ export function reconcileEditor(
         return { ...values(editor), status: "editing" };
     if (editor.status !== "reloading") return editor;
     return {
-        ...values(editor),
-        expectedRevision: row.revision_id,
-        revertEffective: row.revert_effective,
+        ...onCurrentRow(values(editor), row, locale),
         status: "editing",
         reloaded: true,
     };
@@ -1109,7 +1115,12 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
             };
         case "rowsLoaded": {
             if (event.day !== screen.day) return screen;
-            const next = reconcileEditor(editor, event.history, screen.access);
+            const next = reconcileEditor(
+                editor,
+                event.history,
+                screen.access,
+                event.locale,
+            );
             return next === editor ? screen : { ...screen, editor: next };
         }
         case "accessChanged":

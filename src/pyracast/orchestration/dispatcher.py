@@ -50,7 +50,6 @@ from pyracast.method_forecasts.background_admission import (
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
 from pyracast.method_forecasts.outage_runtime import dispatch_outage_detection
-from pyracast.method_forecasts.outage_shadow_runtime import dispatch_outage_shadow
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
 from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judgements
@@ -71,7 +70,6 @@ from pyracast.orchestration.kinds import (
     METHOD_ISSUE,
     MORNING_WEATHER,
     OUTAGE_DETECTION,
-    OUTAGE_SHADOW,
     OUTBOUND_MAIL,
     PRODUCTION_IMPORT,
     REMINDER,
@@ -244,7 +242,6 @@ def dispatch_epias(
 def _outages(
     judge: Actor[[int], None],
     detector: Actor[[int], None],
-    shadow: Actor[[int], None],
     now: datetime,
 ) -> PhaseOutcome:
     published = 0
@@ -258,7 +255,6 @@ def _outages(
     for dispatch, actor in (
         (dispatch_stop_judgements, judge),
         (dispatch_outage_detection, detector),
-        (dispatch_outage_shadow, shadow),
     ):
         try:
             published += dispatch(actor, now=now)
@@ -343,7 +339,6 @@ def phases(
                 _outages,
                 actors[STOP_JUDGEMENT.actor],
                 actors[OUTAGE_DETECTION.actor],
-                actors[OUTAGE_SHADOW.actor],
                 now,
             ),
         ),

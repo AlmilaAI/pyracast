@@ -35,6 +35,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.compared_hours import decimal_interval_values
 from pyracast.plants.forecasting import stored_figure
+from pyracast.update_clock import MORNING_UTC
 
 from .models import (
     METHOD_SERIES,
@@ -800,11 +801,23 @@ def _retrospective_issues(
         .order_by("target_date")
         .values("target_date")[:1]
     )
-    return paid_issues.filter(
+    estimates = paid_issues.filter(
         origin=MethodIssueOrigin.RETROSPECTIVE,
         target_date__range=(first, min(last, today - timedelta(days=1))),
         target_date__lt=Coalesce(Subquery(first_live_day), Value(today)),
-    ).order_by("target_date", "-slot_at", "-issued_at", "-pk")
+    )
+    return MethodIssue.objects.customer_visible().filter(
+        plant_id=plant_id, pk__in=_one_estimate_per_day(estimates).values("pk")
+    )
+
+
+def _one_estimate_per_day(estimates: QuerySet[MethodIssue]) -> QuerySet[MethodIssue]:
+    # Never the one closest to the production: that would improve the past by hindsight.
+    return (
+        estimates.alias(at_present_morning=Q(slot_at__time=MORNING_UTC.replace(tzinfo=None)))
+        .order_by("target_date", "-at_present_morning", "-issued_at", "-slot_at", "-pk")
+        .distinct("target_date")
+    )
 
 
 def issue_is_stale(issue: MethodIssue, now: datetime) -> bool:

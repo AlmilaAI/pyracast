@@ -1,6 +1,13 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+    startTransition,
+    useEffect,
+    useEffectEvent,
+    useOptimistic,
+    useRef,
+    useState,
+} from "react";
 import type { PlantScope } from "@/lib/api";
 import { useApiQuery, useRefresh, type Loaded } from "@/lib/api/query";
 import { plantDay, shiftDay } from "@/lib/format/time";
@@ -18,8 +25,10 @@ import { useShownDays } from "@/features/plant/shown-days";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import { ComparisonExport } from "./comparison-export";
 import {
+    calculatedAfterwardsRange,
     provisionalRange,
     type ComparisonDayData,
+    type MarkedRange,
     type Performance,
 } from "./comparison-figures";
 import { ComparisonPeriod } from "./comparison-period";
@@ -59,6 +68,8 @@ export function ForecastPerformance({
     const periodPicker = useRef<HTMLSelectElement>(null);
     const timePicker = useRef<HTMLDivElement>(null);
     const { start: first, end: last, time } = address;
+    // The address reaches the screen a render later; the next step starts from the day already chosen.
+    const [selectedDay, setSelectedDay] = useOptimistic(address.day);
     const latest = shiftDay(plantDay(timezone), -1);
     const period = first && last ? { start: first, end: last } : undefined;
     const resource = useApiQuery(
@@ -149,6 +160,12 @@ export function ForecastPerformance({
             time: next || undefined,
         });
     }
+    function showDay(day?: string) {
+        startTransition(() => {
+            setSelectedDay(day);
+            keep({ day });
+        });
+    }
     const timeControl = (period || data) &&
         (times.length > 1 || time !== undefined) && (
             <div className="comparison-time" ref={timePicker}>
@@ -204,9 +221,9 @@ export function ForecastPerformance({
                         attempt: (recovery?.attempt ?? 0) + 1,
                     })
                 }
-                selectedDay={address.day}
-                onChooseDay={(day) => keep({ day })}
-                onCloseDay={() => keep({ day: undefined })}
+                selectedDay={selectedDay}
+                onChooseDay={showDay}
+                onCloseDay={() => showDay(undefined)}
             />
         </section>
     );
@@ -353,15 +370,24 @@ function ComparisonResults({
                   hours: data.compared_intervals,
               });
     const provisional = provisionalRange(days);
-    const coverageText =
-        provisional.kind === "all"
-            ? t("coverage_provisional", { coverage: baseCoverage })
-            : provisional.kind === "since"
-              ? t("coverage_provisional_since", {
-                    coverage: baseCoverage,
-                    date: format.day(provisional.date),
-                })
-              : baseCoverage;
+    const calculatedAfterwards = calculatedAfterwardsRange(days);
+    const markEachDay = (range: MarkedRange) =>
+        data.compared_days === 0 || range.kind === "scattered";
+    const coverageText = [
+        baseCoverage,
+        calculatedAfterwards.kind === "all" && t("calculated_afterwards"),
+        calculatedAfterwards.kind === "until" &&
+            t("calculated_afterwards_until", {
+                date: format.day(calculatedAfterwards.date),
+            }),
+        provisional.kind === "all" && t("provisional_production"),
+        provisional.kind === "since" &&
+            t("provisional_production_since", {
+                date: format.day(provisional.date),
+            }),
+    ]
+        .filter(Boolean)
+        .join(" · ");
 
     return (
         <div
@@ -389,9 +415,8 @@ function ComparisonResults({
             <DailyComparison
                 scope={scope}
                 data={data}
-                markProvisional={
-                    data.compared_days === 0 || provisional.kind === "scattered"
-                }
+                markProvisional={markEachDay(provisional)}
+                markCalculatedAfterwards={markEachDay(calculatedAfterwards)}
                 caption={dates}
                 selectedDay={selectedDay}
                 onChooseDay={onChooseDay}

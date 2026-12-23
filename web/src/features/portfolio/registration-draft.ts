@@ -208,6 +208,26 @@ export function readDraft(
     }
 }
 
+function storedText(payload: DraftPayload): string {
+    return JSON.stringify({
+        ...payload,
+        version: DRAFT_VERSION,
+    } satisfies StoredDraft);
+}
+
+/** Whether the browser still holds exactly this draft; another tab can replace or remove it. */
+export function holdsDraft(
+    scope: DraftScope,
+    payload: DraftPayload,
+    storage: StorageLike | null = browserStorage(),
+): boolean {
+    try {
+        return storage?.getItem(draftKey(scope)) === storedText(payload);
+    } catch {
+        return false;
+    }
+}
+
 export function writeDraft(
     scope: DraftScope,
     payload: DraftPayload,
@@ -225,9 +245,8 @@ export function writeDraft(
         safeRemove(storage, key);
         return false;
     }
-    const stored: StoredDraft = { ...payload, version: DRAFT_VERSION };
     try {
-        storage.setItem(key, JSON.stringify(stored));
+        storage.setItem(key, storedText(payload));
         return true;
     } catch {
         return false;

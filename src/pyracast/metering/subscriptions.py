@@ -1206,16 +1206,8 @@ def batched_expected_meter_delivery_days(
             days[connection_id].add(current)
             current += DAY
 
-    private = EpiasCollectionJob.objects.filter(
-        admitted_requirement("requirement__") | Q(requirement__isnull=True, receipt__isnull=False),
-        subscription_id__in=bounds,
-        configuration_id=F("plant__current_configuration_id"),
-        connection_id=F("subscription__connection_id"),
-        connection_revision=F("connection__revision"),
-        status__in=OPEN,
-    ).values_list("subscription__pk", "target_date", "period_end_day")
-    for sub_id, target, end in private:
-        include(sub_id, target, end or target)
+    # A shared reading that ends between the two reads becomes a private delivery, so it is read
+    # first; the other order would miss it in both.
     public = MeterRequirement.objects.filter(
         period__collection_id__in=feeds,
         period__collection__status=CollectionState.ACTIVE,
@@ -1226,6 +1218,16 @@ def batched_expected_meter_delivery_days(
     for feed_id, start, finish in public:
         for identifier in feeds[feed_id]:
             include(identifier, start, finish)
+    private = EpiasCollectionJob.objects.filter(
+        admitted_requirement("requirement__") | Q(requirement__isnull=True, receipt__isnull=False),
+        subscription_id__in=bounds,
+        configuration_id=F("plant__current_configuration_id"),
+        connection_id=F("subscription__connection_id"),
+        connection_revision=F("connection__revision"),
+        status__in=OPEN,
+    ).values_list("subscription__pk", "target_date", "period_end_day")
+    for sub_id, target, end in private:
+        include(sub_id, target, end or target)
     return days
 
 

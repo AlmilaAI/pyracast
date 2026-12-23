@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants import performance
@@ -122,8 +123,8 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
     read = series_reads
     for offset in range(-4, 0):
         _meter_day(read, offset, 24)
-    early = read.retrospective(-4, time(8, 40), power_mw=6)
-    late = read.retrospective(-4, time(9, 40), power_mw=3)
+    present = read.retrospective(-4, time(8, 40), power_mw=3)
+    read.retrospective(-4, time(9, 40), power_mw=1)
     read.retrospective(-4, time(10, 40), calculated_at=NOW + timedelta(minutes=1))
     read.retrospective(-3, time(9, 40), damage=True)
     read.retrospective(-2, time(8, 40))
@@ -137,8 +138,14 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
     assert automatic["compared_intervals"] == len(estimated["hours"]) + len(live["hours"])
     assert estimated["reason"] is None
     assert live["reason"] is None
-    assert datetime.fromisoformat(estimated["forecast_slot_at"]) == late.slot_at
+    assert datetime.fromisoformat(estimated["forecast_slot_at"]) == present.slot_at
     assert datetime.fromisoformat(live["forecast_slot_at"]) == published.slot_at
+    assert [day["forecast_calculated_afterwards"] for day in automatic["days"]] == [
+        True,
+        False,
+        False,
+        False,
+    ]
     assert sum(hour["forecast_energy_mwh"] for hour in live["hours"]) == pytest.approx(30, abs=0.05)
     assert [hour["forecast_energy_mwh"] for hour in estimated["hours"]] == pytest.approx(
         [3] * len(estimated["hours"])
@@ -150,19 +157,15 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
     assert estimated.keys() == live.keys()
     assert all("rule" not in day and "issue" not in day for day in automatic["days"])
 
-    by_time = _comparison(read, first=-4, forecast_time="09:40")
-    assert by_time["forecast_time"] == "09:40"
+    by_time = _comparison(read, first=-4, forecast_time="08:40")
+    assert by_time["forecast_time"] == "08:40"
     assert by_time["compared_days"] == 1
     assert by_time["days"][0] == estimated
     assert by_time["days"][2]["reason"] == "no_forecast_at_time"
 
-    earlier_slot = _comparison(read, first=-4, forecast_time="08:40")
-    assert earlier_slot["compared_days"] == 1
-    earlier_day = earlier_slot["days"][0]
-    assert datetime.fromisoformat(earlier_day["forecast_slot_at"]) == early.slot_at
-    assert [hour["forecast_energy_mwh"] for hour in earlier_day["hours"]] == pytest.approx(
-        [6] * len(earlier_day["hours"])
-    )
+    other_time = _comparison(read, first=-4, forecast_time="09:40")
+    assert other_time["compared_days"] == 0
+    assert other_time["days"][0]["reason"] == "no_forecast_at_time"
 
 
 def test_comparison_keeps_an_estimate_for_an_unmeasured_day(series_reads: SeriesReads) -> None:
@@ -606,20 +609,31 @@ def test_automatic_comparison_scores_daily_and_hourly_figures_from_each_days_pic
     assert datetime.fromisoformat(partial_day["forecast_slot_at"]) == _slot(-2, 8)
 
 
-def test_automatic_comparison_scores_the_closest_estimate_and_matches_forecast_read(
+@pytest.mark.parametrize(
+    ("chosen_clock", "closer_calculated_at"),
+    [
+        pytest.param(time(8, 40), NOW + timedelta(seconds=1), id="present-morning-time"),
+        pytest.param(time(8, 50), NOW - timedelta(hours=1), id="newest-of-the-older-times"),
+    ],
+)
+def test_a_past_day_keeps_one_estimate_even_when_another_is_closer_to_production(
     series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    chosen_clock: time,
+    closer_calculated_at: datetime,
 ) -> None:
     read = series_reads
+    monkeypatch.setattr(timezone, "now", lambda: NOW + timedelta(minutes=1))
     _meter_day(read, -2, 24)
-    closer = read.retrospective(-2, time(8, 40), power_mw=2)
-    read.retrospective(-2, time(9, 40), power_mw=5)
+    chosen = read.retrospective(-2, chosen_clock, power_mw=5)
+    read.retrospective(-2, time(9, 40), calculated_at=closer_calculated_at, power_mw=2)
     read.issue(-1)
 
     [day] = read.compare(-2, -2)
     assert "issue" not in day
     assert "rule" not in day
-    assert datetime.fromisoformat(day["forecast_slot_at"]) == closer.slot_at
-    assert sum(hour["forecast_energy_mwh"] for hour in day["hours"]) == 22
+    assert datetime.fromisoformat(day["forecast_slot_at"]) == chosen.slot_at
+    assert sum(hour["forecast_energy_mwh"] for hour in day["hours"]) == 55
     forecast = read.forecast(-2)
     assert (
         sum(hour["forecast_energy_mwh"] for hour in day["hours"])
