@@ -161,6 +161,7 @@
     "PlantConfiguration": {
         "plantName": "Plant name",
         "measurementPoint": "Meter point",
+        "meterPointChangeHint": "With fewer than 7 days of production at this meter point, forecasts stop until there are 7; the forecast email needs 14.",
         "netExport": "Energy delivered to the grid",
         "mountingType": "Panel mounting",
         "fixed": "On the ground, fixed",

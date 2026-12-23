@@ -48,6 +48,7 @@ from pyracast.plants.events import record_plant_event
 from pyracast.plants.layout import simple_assumed_mounting
 from pyracast.plants.models import (
     CapacityOrigin,
+    MeasurementBasis,
     MountingType,
     Plant,
     PlantCapacity,
@@ -74,6 +75,10 @@ from pyracast.regions.models import Region
 UNSET: object = object()
 PLATFORM_MANAGED_LAYOUT = _(
     "This plant's layout is managed on the platform record and cannot be replaced from this form."
+)
+
+INVERTER_CAPACITY_REQUIRED = _(
+    "Enter the inverter capacity; forecasts of the inverter output need it."
 )
 
 
@@ -259,6 +264,13 @@ def _technical_details(rows: Sequence[Row], today: date) -> tuple[float | None, 
     return (in_force(rows, today) or rows[-1]).inverter_capacity_mw, simple_assumed_mounting(rows)
 
 
+def _lacks_inverter_capacity(measurement_basis: str, rows: Sequence[Row], today: date) -> bool:
+    return (
+        measurement_basis == MeasurementBasis.AC_GENERATION
+        and (in_force(rows, today) or rows[-1]).inverter_capacity_mw is None
+    )
+
+
 def revise_plant_declaration(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -346,6 +358,10 @@ def revise_plant_declaration(
                 collapsed_rows.append(row)
         updated_rows = collapsed_rows
 
+        record = declaration(plant)
+        lacked_inverter_capacity = record is not None and _lacks_inverter_capacity(
+            record.measurement_basis, before_rows, today
+        )
         layout_changed = tuple(updated_rows) != before_rows
         if layout_changed and expected_revision not in (None, plant.parameters_revision):
             raise StaleParametersError(plant)
@@ -358,6 +374,12 @@ def revise_plant_declaration(
             expected_revision,
             earliest_day=before_rows[0].first_day,
         )
+        if not lacked_inverter_capacity and _lacks_inverter_capacity(
+            parameters.measurement_basis, updated_rows, today
+        ):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST, INVERTER_CAPACITY_REQUIRED, field="inverter_capacity_mw"
+            )
         if layout_changed:
             check_rows(updated_rows, today, parameters.production_start)
             if plant.parameters_revision == before_revision:

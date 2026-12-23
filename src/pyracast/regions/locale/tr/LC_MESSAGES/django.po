@@ -2063,6 +2063,9 @@ msgstr ""
 msgid "Forecasts are not yet available for plants at this location."
 msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
 
+msgid "Forecasts stopped after a change"
+msgstr "Değişiklikten sonra duran tahminler"
+
 msgid "Formula cell"
 msgstr "Formül hücresi"
 
@@ -5425,6 +5428,13 @@ msgstr "Alınamayan planlar yeniden denenirken santral bilgileri değişti."
 
 msgid "The plant changed while rechecking was requested."
 msgstr "Yeniden doğrulama istenirken santral bilgileri değişti."
+
+msgid ""
+"The plant had forecasts, but none since its location or meter point changed."
+" The list says what is missing."
+msgstr ""
+"Santralin tahminleri vardı; konumu veya ölçüm noktası değiştiğinden beri "
+"yok. Eksik olan listede yazar."
 
 msgid "The plant has no approved connection to normalize onto."
 msgstr "Santralin ölçeklenecek onaylı bir bağlantısı yok."

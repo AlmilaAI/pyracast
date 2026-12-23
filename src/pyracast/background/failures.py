@@ -16,6 +16,7 @@ from pika.exceptions import (  # type: ignore[import-untyped]
 )
 
 from pyracast.background.deadlines import QUEUE_DEPTH_LIMIT
+from pyracast.db import limited_transaction
 
 _PACKAGE = Path(__file__).resolve().parents[1]
 BACK_OFF = timedelta(minutes=15)
@@ -90,6 +91,24 @@ def log_failure(logger: logging.Logger, event: str, error: BaseException, **fiel
         type(error).__name__,
         failure_origin(error),
     )
+
+
+def limited_read[T](
+    read: Callable[[], T],
+    fallback: T,
+    *,
+    limit: timedelta,
+    logger: logging.Logger,
+    event: str,
+    **fields: object,
+) -> T:
+    """Call it outside a transaction: a read that fails or takes too long gives `fallback`."""
+    try:
+        with limited_transaction(limit):
+            return read()
+    except Exception as error:
+        log_failure(logger, event, error, **fields)
+        return fallback
 
 
 def isolate[T, R](

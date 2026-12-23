@@ -334,6 +334,22 @@ test("a select reports its field error like every other control", async ({
     );
 });
 
+test("a changed meter point says before saving when forecasts stop", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.goto("/app/w/1/plants/11/settings/?view=configuration");
+    const point = page.getByLabel("Meter point", { exact: true });
+    await expect(point).toHaveValue("net_export");
+    await expect(point).toHaveAccessibleDescription("");
+    await point.selectOption("ac_generation");
+    await expect(point).toHaveAccessibleDescription(
+        "With fewer than 7 days of production at this meter point, forecasts stop until there are 7; the forecast email needs 14.",
+    );
+    await point.selectOption("net_export");
+    await expect(point).toHaveAccessibleDescription("");
+});
+
 test("the member list keeps its rows with a retry when a refresh fails", async ({
     page,
 }) => {

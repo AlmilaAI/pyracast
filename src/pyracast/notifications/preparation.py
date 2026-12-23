@@ -10,7 +10,7 @@ from django.db.models import Q
 from django.utils import translation
 from django.utils.translation import pgettext
 
-from pyracast.background.failures import log_failure
+from pyracast.background.failures import limited_read, log_failure
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
@@ -20,11 +20,13 @@ from pyracast.method_forecasts.assumed_state import AssumedState, limited_assume
 from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
 from pyracast.method_forecasts.issued_days import forward_identity, pinned_days
 from pyracast.method_forecasts.production_record import (
+    READ_LIMIT,
     UNREAD,
     ProductionRecord,
     RecordSource,
     production_record,
 )
+from pyracast.notifications.event_messages import missing_forecast_step
 from pyracast.notifications.forecast_updates import (
     safe_forecast_update_statuses,
     safe_forecast_update_waiting,
@@ -401,6 +403,8 @@ class ProductionDays:
 
     latest_usable: Mapping[IssueKey, str | None]
     record: ProductionRecord = UNREAD
+    # None until it is read; empty where there is no reason to give.
+    missing_forecast: Mapping[str, str] | None = None
     assumed_state: AssumedState | None = None
 
 
@@ -414,7 +418,8 @@ class FigureChangedError(Exception):
 def precompute_production(
     delivery: NotificationDelivery, now: datetime, known: ProductionDays = NOTHING_READ
 ) -> ProductionDays:
-    """Adds what tomorrow's issue counts on to what this attempt knows; nothing is read twice."""
+    """Adds what tomorrow's issue counts on, or why there is none, to what this attempt knows;
+    nothing is read twice."""
     _, day = slot_days(delivery)
     plant_id = (
         Plant.objects.filter(region_id=delivery.schedule.region_id)
@@ -425,7 +430,9 @@ def precompute_production(
         return known
     selected = forward_identity(plant_id, day, now)
     if selected is None:
-        return known
+        if known.missing_forecast is not None:
+            return known
+        return replace(known, missing_forecast=_limited_missing_forecast(delivery, now))
     key = selected.key
     if key in known.latest_usable:
         return known
@@ -446,6 +453,28 @@ def precompute_production(
         known,
         latest_usable={key: latest.isoformat() if latest else None},
         assumed_state=limited_assumed_state(pinned.issue, pinned.version),
+    )
+
+
+def _missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str, str]:
+    plant = report_plant(delivery)
+    with translation.override(delivery.language):
+        step = missing_forecast_step(plant, slot_days(delivery)[1], now) if plant else None
+        return (
+            {"text": str(step.text), "link_label": str(step.link_label), "link": step.link}
+            if step
+            else {}
+        )
+
+
+def _limited_missing_forecast(delivery: NotificationDelivery, now: datetime) -> dict[str, str]:
+    return limited_read(
+        lambda: _missing_forecast(delivery, now),
+        {},
+        limit=READ_LIMIT,
+        logger=logger,
+        event="missing_forecast_read_failed",
+        delivery_id=delivery.pk,
     )
 
 
@@ -514,6 +543,12 @@ def compose(
         context["old_production_day"] = record.old_day.isoformat()
     if plant is not None and (question := question_for_update(delivery, plant, now)):
         context["zero_price_hours"] = question.as_dict()
+    if issue is None:
+        missing = (
+            production.missing_forecast if production else _limited_missing_forecast(delivery, now)
+        )
+        if missing:
+            context["missing_forecast"] = missing
     today_row, tomorrow_row = cast(list[dict[str, object]], context["days"])
     tomorrow_payload = cast(dict[str, object] | None, tomorrow_row["normal"])
     tomorrow_figures = report_summary(tomorrow_payload)

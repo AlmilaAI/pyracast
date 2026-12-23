@@ -79,7 +79,7 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
         values
         | {
             "mounting_type": "tracking",
-            "inverter_capacity_mw": None,
+            "inverter_capacity_mw": 90,
             "measurement_basis": "ac_generation",
         },
         content_type="application/json",
@@ -89,7 +89,7 @@ def test_the_plant_declaration_is_validated_and_versioned_in_api() -> None:
     tracking = tracking_body["current_configuration"]
     assert tracking_body["parameters"]["mounting_type"] == "tracking"
     assert tracking_body["capacity"]["rows"][0]["arrays"][0]["mount"] == "single_axis"
-    assert tracking_body["parameters"]["inverter_capacity_mw"] is None
+    assert tracking_body["parameters"]["inverter_capacity_mw"] == 90
     assert tracking["measurement_basis"] == "ac_generation"
     assert tracking["revision"] == fixed["revision"] + 1
     assert tracking_body["capacity"]["revision"] == fixed_body["capacity"]["revision"] + 1

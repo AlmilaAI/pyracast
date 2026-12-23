@@ -5,8 +5,7 @@ from enum import Enum
 from itertools import groupby
 from zoneinfo import ZoneInfo
 
-from pyracast.background.failures import log_failure
-from pyracast.db import limited_transaction
+from pyracast.background.failures import limited_read
 from pyracast.incidents.evidence import select_incidents
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
@@ -50,12 +49,14 @@ UNREAD = ProductionRecord(RecordSource.UNREAD)
 
 def production_record(plant: Plant, now: datetime) -> ProductionRecord:
     """Call it outside a transaction: a read that fails or takes too long gives `UNREAD`."""
-    try:
-        with limited_transaction(READ_LIMIT):
-            return _read_record(plant, now)
-    except Exception as error:
-        log_failure(logger, "old_production_read_failed", error, plant_id=plant.pk)
-        return UNREAD
+    return limited_read(
+        lambda: _read_record(plant, now),
+        UNREAD,
+        limit=READ_LIMIT,
+        logger=logger,
+        event="old_production_read_failed",
+        plant_id=plant.pk,
+    )
 
 
 def production_record_payload(plant: Plant, now: datetime) -> dict[str, object]:
