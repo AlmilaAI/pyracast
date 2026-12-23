@@ -1,5 +1,6 @@
 from typing import Any
 
+from django.core.validators import MinLengthValidator
 from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema
 from rest_framework import serializers
 from rest_framework.generics import GenericAPIView
@@ -17,6 +18,7 @@ from pyracast.metering.directory_search import (
     MOST_RESULTS,
     RegisteredPlant,
     RegisteredPlants,
+    folded,
     plants_named,
 )
 from pyracast.metering.plant_codes import (
@@ -210,6 +212,10 @@ class PlantCodeView(ScopedView[Plant]):
 
 class RegisteredPlantsQuery(InputSerializer):
     name = serializers.CharField(min_length=MINIMUM_LETTERS, max_length=100)
+
+    def validate_name(self, name: str) -> str:
+        MinLengthValidator(MINIMUM_LETTERS)(folded(name))
+        return name
 
 
 class RegisteredPlantOutput(serializers.Serializer[RegisteredPlant]):

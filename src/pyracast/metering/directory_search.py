@@ -25,7 +25,7 @@ class RegisteredPlants:
     list_held: bool = True
 
 
-def _folded(text: str) -> str:
+def folded(text: str) -> str:
     """The text without case, accents and doubled spaces; the Turkish i without a dot is an i."""
     letters = _COMBINING_MARKS.sub("", unicodedata.normalize("NFKD", text))
     return " ".join(letters.casefold().replace("\u0131", "i").split())
@@ -46,12 +46,12 @@ def _by_closeness(content_id: int, wanted: str) -> Iterator[RegisteredPlant]:
         distances = [
             distance
             for text in (name, short_name)
-            if (distance := _distance(_folded(text), wanted)) is not None
+            if (distance := _distance(folded(text), wanted)) is not None
         ]
         if distances:
             plant = RegisteredPlant(name.strip() or short_name.strip(), code)
             found[plant] = min(*distances, found.get(plant, 2))
-    yield from sorted(found, key=lambda plant: (found[plant], _folded(plant.name), plant.code))
+    yield from sorted(found, key=lambda plant: (found[plant], folded(plant.name), plant.code))
 
 
 def plants_named(text: str) -> RegisteredPlants:
@@ -65,7 +65,7 @@ def plants_named(text: str) -> RegisteredPlants:
         return RegisteredPlants((), more=False, list_held=False)
     usable = (
         plant
-        for plant in _by_closeness(content_id, _folded(text))
+        for plant in _by_closeness(content_id, folded(text))
         if check_eic(plant.code) == AcceptedEic(plant.code)
     )
     plants = tuple(islice(usable, MOST_RESULTS + 1))

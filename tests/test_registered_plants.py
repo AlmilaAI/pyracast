@@ -126,7 +126,7 @@ def test_a_plant_whose_code_would_be_refused_is_left_out() -> None:
     assert search(make_system(), "ova").json()["plants"] == [{"name": "Ova Good", "code": good}]
 
 
-@pytest.mark.parametrize("name", ["", "ov", "  ov  ", "o" * 101])
+@pytest.mark.parametrize("name", ["", "ov", "  ov  ", "o\u0308z", "\u0300\u0301\u0302", "o" * 101])
 def test_a_name_of_under_three_letters_or_an_overlong_one_is_refused(name: str) -> None:
     hold_directory([("Ova", "S", code(1))])
     response = search(make_system(), name)
