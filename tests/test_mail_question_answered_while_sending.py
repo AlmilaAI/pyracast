@@ -334,8 +334,8 @@ def test_an_answer_while_the_first_one_is_worked_in_waits_until_the_email_is_on_
             with connection.cursor() as cursor:
                 for _ in range(200):
                     cursor.execute(
-                        "SELECT count(*) FROM pg_stat_activity, pg_sleep(0.02) "
-                        "WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                        "SELECT count(*) FROM pg_sleep(0.02), pg_locks "
+                        "WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
                     )
                     if cursor.fetchone()[0]:
                         drawn.append(
