@@ -4,9 +4,9 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
-from pyracast.method_forecasts.inputs import prepare_recorded_issue
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.capacity import CapacityStation, Row
+from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.method_issues import HISTORY_FROM, enrol_capacity, fake_version
 from tests.support.morning import DAY, HOUR, REFERENCE, TICK, TODAY, TOMORROW, Morning
 from tests.support.morning import morning as morning
