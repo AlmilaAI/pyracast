@@ -69,6 +69,7 @@ from pyracast.metering.requirements import open_meter_incidents
 from pyracast.metering.status import (
     regions_with_capacity_refused_official_schedules,
     regions_with_changed_market_responses,
+    regions_with_silent_meters,
 )
 from pyracast.method_forecasts.background_admission import (
     PRODUCTION_IMPORT_WAITING,
@@ -92,6 +93,7 @@ from pyracast.method_forecasts.scheduler import (
 from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
 from pyracast.method_forecasts.slots import due_slot_jobs, issuable
 from pyracast.method_forecasts.status import regions_with_weather_key_refusal
+from pyracast.method_forecasts.stop_judgement_runtime import regions_with_stops_unjudged
 from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import (
     attention_conditions,
@@ -108,6 +110,8 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.operations import invalid_recipient_region_ids
+from pyracast.notifications.scheduler import regions_missing_regular_mail
+from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.notifications.update_delivery import PARKED
 from pyracast.notifications.update_delivery import WAITING as REMINDER_WAITING
 from pyracast.orchestration import waiting_steps as waiting
@@ -173,6 +177,10 @@ class Window:
     @cached_property
     def unresolved_references(self) -> Mapping[int, OutageReferenceUnresolvedReason]:
         return current_unresolved_references()
+
+    @cached_property
+    def restore_hold(self) -> RestoreHold | None:
+        return standing_hold()
 
 
 @dataclass(frozen=True)
@@ -269,6 +277,13 @@ class _InBigIntArray(Expression):
 
 def _regions(ids: Collection[int]) -> Q:
     return Q(_InBigIntArray(F("pk"), ids))
+
+
+def _regular_mail_not_planned(window: Window) -> Q:
+    # Nothing is planned during a hold, which has its own alarm.
+    if window.restore_hold is not None:
+        return _regions(())
+    return _regions(regions_missing_regular_mail(window.now - PREPARATION_GRACE))
 
 
 def _steps_waiting(window: Window) -> Q:
@@ -412,6 +427,21 @@ CHECKS: tuple[Check, ...] = (
         "forecasts_stopped",
         "plants",
         lambda window: Q(pk__in=regions_with_stopped_forecasts(window.now)),
+    ),
+    Check(
+        "regular_mail_not_planned",
+        "plants",
+        _regular_mail_not_planned,
+    ),
+    Check(
+        "full_stops_not_checked",
+        "plants",
+        lambda window: Q(pk__in=regions_with_stops_unjudged(window.now)),
+    ),
+    Check(
+        "meter_days_missing",
+        "plants",
+        lambda window: Q(pk__in=regions_with_silent_meters(window.now)),
     ),
     Check("overdue_method_jobs", "plants", _overdue_method_jobs),
     Check("interrupted_method_jobs", "plants", _interrupted_method_jobs),
@@ -1084,5 +1114,5 @@ def delivery_health(
         internal_counts=internal,
         requests=_requests(window),
         broker=broker,
-        restore_hold=standing_hold(),
+        restore_hold=window.restore_hold,
     )

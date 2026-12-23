@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -240,6 +240,39 @@ def test_a_confirmed_import_has_a_day_from_its_confirmation(
     monkeypatch.setattr(runtime, "commit_chunk", commit_a_minute_later)
     deliver()
     assert (job.status, ProductionObservation.objects.count()) == ("succeeded", 28)
+
+
+def test_an_import_has_stops_judged_from_the_first_hour_it_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    scope = (Member(system.member), system.tenant.pk, plant.region_id, plant.pk)
+
+    def judged_from_after_importing(*days: int) -> datetime | None:
+        payload = b"Start,End,MW\n" + b"".join(
+            b"2026-10-%02d 12:00,2026-10-%02d 13:00,10\n" % (day, day) for day in days
+        )
+        Plant.objects.filter(pk=plant.pk).update(
+            stops_unjudged_since=None, stop_judgement_due_at=None, stop_evidence_changed_since=None
+        )
+        job, _ = upload(*scope, SimpleUploadedFile("history.csv", payload))
+        for _ in range(2):
+            runtime.deliver_production_import(
+                job.pk, admit_background=lambda *_: True, mark_served=lambda *_: None
+            )
+            job.refresh_from_db()
+            if job.status == "review":
+                review_action(*scope, job.pk, "confirm", {"review_version": job.review_version})
+        assert job.status == "succeeded"
+        plant.refresh_from_db()
+        return plant.stops_unjudged_since
+
+    first, second = (
+        local_day_bounds(date(2026, 10, day), plant.region.timezone)[0] + timedelta(hours=12)
+        for day in (1, 2)
+    )
+    assert judged_from_after_importing(1) == first
+    assert judged_from_after_importing(1, 2) == second
 
 
 def test_days_saved_before_a_deletion_are_judged_after_the_restoration(

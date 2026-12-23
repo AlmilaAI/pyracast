@@ -42,6 +42,9 @@ from pyracast.plants.transfer import (
 SOLCAST_SOURCE = "solcast_estimated_actuals"
 HALF_HOUR = HOUR / 2
 MIN_ELEVATION_DEGREES = 15
+# The part of the earth that the satellites behind the light see.
+SOUTH, NORTH = -38, 65
+WEST, EAST = -20, 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,7 +237,18 @@ def _measurement_evidence(hour: datetime, rows: list[Measurement]) -> PowerEvide
 
 
 def satellite_area_supported(latitude: float, longitude: float) -> bool:
-    return -38 <= latitude <= 65 and -20 <= longitude < 60
+    return SOUTH <= latitude <= NORTH and WEST <= longitude < EAST
+
+
+def in_satellite_area(configuration: str) -> Q:
+    """The same area for rows that reach a plant configuration through `configuration`."""
+    return Q(
+        **{
+            f"{configuration}__latitude__range": (SOUTH, NORTH),
+            f"{configuration}__longitude__gte": WEST,
+            f"{configuration}__longitude__lt": EAST,
+        }
+    )
 
 
 def satellite_request(

@@ -102,6 +102,38 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         recent=False,
     ),
+    "regular_mail_not_planned": Presentation(
+        gettext_lazy("Daily email not planned"),
+        gettext_lazy(
+            "The daily email was due at 09:30, but none was planned. Look first at the "
+            "dispatcher's log on the server."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
+    "full_stops_not_checked": Presentation(
+        gettext_lazy("Full stops not checked"),
+        gettext_lazy(
+            "Production has waited more than two days for the check for full stops. Look first "
+            "at weather access in Settings, then at the worker's log on the server. If both are "
+            "fine, the satellites gave no light for a stop; the alarm then ends by itself three "
+            "days after that stop."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
+    "meter_days_missing": Presentation(
+        gettext_lazy("No production from the meter"),
+        gettext_lazy(
+            "EPİAŞ has given no complete day for at least three days. Look first whether EPİAŞ "
+            "still publishes the plant's production, then at its market code."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
     "overdue_method_jobs": Presentation(
         gettext_lazy("Delayed morning updates"),
         gettext_lazy(

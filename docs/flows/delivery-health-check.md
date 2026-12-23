@@ -1,6 +1,6 @@
 # Delivery health
 
-Internal workspace counters are separate from ordinary alarms; shared spending and personal mail stay visible.
+Internal workspaces are counted apart from ordinary alarms; shared spending and personal mail stay visible.
 
 One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog,
 `check_delivery_health` and the read-only console ([platform-console.md](platform-console.md)).
@@ -10,34 +10,35 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   missing phase row or failed items make a phase unhealthy; advisory and informational checks never change
   the verdict.
 - `official_schedule_incidents` alarms on unresolved catalogue and active unit failures.
-  Only a validated receipt for the same scope resolves one. Stopping moves unresolved incidents
-  to `stopped_official_schedule_incidents` without alarm; reopening restores it. `official_schedule_capacity_refused` counts
-  affected plants under their current configuration and capacity until a successful projection
-  for that day or a later one.
+  Only a validated receipt for the same scope resolves one. Stopping moves them
+  to `stopped_official_schedule_incidents` without alarm; reopening restores it. `official_schedule_capacity_refused`
+  counts plants until a successful projection for that day or a later one.
 - Each check in `pyracast.orchestration.delivery_health.CHECKS` shares one condition for count and
-  console list, reads the time only from its window and alarms only when operators must act
-  (an empty or over-limit customer recipient list never pages).
+  console list, reads the time only from its window and alarms only when operators must act.
+- Three alarms ask for the result, whatever stopped it: `regular_mail_not_planned` (no delivery 15 minutes after
+  a due daily email, outside a restore hold), `full_stops_not_checked` (the first day waiting for
+  [its check](full-stops.md) last changed two days ago; an older day reopened during
+  the morning forecasts raises it until they end) and `meter_days_missing` (a connected meter gave no
+  complete day among the last three due).
 - Production file imports count exhausted attempts of the last 24 hours, expired leases and unstarted waits
   past the quiet-and-lease window plus lag.
-- Weather checks stay active even with no plants. Each stopped point, open paid incident and paused or
-  mismatched credential adds one to `weather_history_stopped`; so do three refusals that closed by
-  themselves within 24 hours. Repeated empty replies raise `weather_history_no_data`. Advisory `weather_history_load_limit` counts points blocked by entry or
-  repair limits.
+- Weather checks stay active without plants. Each stopped point, open paid incident and paused or
+  mismatched credential adds one to `weather_history_stopped`; so do three refusals closed
+  within 24 hours by themselves. Repeated empty replies raise `weather_history_no_data`. Advisory
+  `weather_history_load_limit` counts points blocked by entry or repair limits.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
-  console's first item ([backups](host-supervision-and-alerting.md#backups)). It follows the 20-minute rule
-  below. A delivery recorded as skipped after a
-  restore raises no alarm; one whose send a restore interrupted counts in `failed_notifications`.
-- `weather_grid_cell_changed` counts open occurrences once each and never pages.
+  console's first item ([backups](host-supervision-and-alerting.md#backups)). A delivery skipped after a
+  restore raises no alarm; one interrupted by it counts in `failed_notifications`.
 - `unchecked_outage_notifications` counts the day's emails that left with unreadable outages,
   until those are read.
-- The printed report goes to Cloud Logging: counts and names only, never tenant data, addresses or keys.
+- The printed report goes to Cloud Logging: counts and names, never tenant data, addresses or keys.
 - Overdue checks compare due times with lag; designed waits move their due time without exemption. Morning
-  updates share overdue, interrupted and failed checks, listed by plant; morning method alarms exclude shadow
+  updates share overdue, interrupted and failed checks; morning method alarms exclude shadow
   slots, and `failed_method_jobs` excludes `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping
   `no_configuration`, `facts_incomplete` and runtime faults alarming. `overdue_forecast_updates` leaves
   internal workspaces out and alarms on active, approved, configured plants with forward work or dirty history
-  over 30 minutes, or a background update past 24 hours; targets keep their age across retries, suspension,
-  restoration and requeue. `delayed_shadow_updates` (`alarm=False`) surfaces a missing or unfinished shadow
+  over 30 minutes, or a background update past 24 hours; no retry, suspension, restoration or requeue renews
+  a target's age. `delayed_shadow_updates` (`alarm=False`) surfaces a missing or unfinished shadow
   slot after `SHADOW_DUE_AFTER`. `tomorrow_missing` alarms only for enrolled plants with a computable layout
   and a live paid issue at their current location and meter point; `forecasts_stopped` for those with such
   issues only from an earlier one. Before the first there, `plants_not_forecast_yet` (`alarm=False`) lists
@@ -49,21 +50,19 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   these rows out.
 - `meter_identity_contradictions` counts active approved plants with unresolved settlement evidence.
   Only a recorded resolution clears it.
-- Unresolved plant codes require a local check problem on that plant; another plant's connection never raises
-  one, and confirmed matches awaiting automatic connection need no action.
 - `outage_reference_unresolved` (`alarm=False`, internal apart) lists approved plants whose
   automatic outage reference is refused, out of area or blocked, with its reason. Only
   `paired_reference_unavailable` and `satellite_access_unavailable` add `outage_reference_missing`
   to `steps_waiting_for_platform_admin`.
-- A new step waiting for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its
-  console link to `STEP_ACTIONS` (`src/pyracast/platform_admin/read_models.py`).
+- A new step for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its
+  console link to `STEP_ACTIONS` in `src/pyracast/platform_admin/read_models.py`.
 - After 20 minutes the watchdog reports waiting steps as a warning and everything else as delivery unhealthy
   ([DEPLOYMENT.md](../DEPLOYMENT.md#alert-events)). Inspect missing, late or failed forecasts with
   `pyracast forecast_method_status` ([forecast-issuance.md](forecast-issuance.md)).
 
 ## Shared meter collection
-- An unresolved market incident stays visible until a valid answer for its scope. Stopped feeds retain their incidents in a separate
-  informational count until reopening. Valid publication gaps alone never trigger an alarm.
+- An unresolved market incident stays visible until a valid answer for its scope; stopped feeds have
+  their own informational count. Valid publication gaps alone raise only `meter_days_missing`.
 - Delayed and interrupted checks count public work once per requirement. A night's read is overdue only when
   the market account started no request within the lag or the queue no longer fits before the night ends.
   Answers of days before yesterday wait for these reads: `overdue_metering` counts them when the account

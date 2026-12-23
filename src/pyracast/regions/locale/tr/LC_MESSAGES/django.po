@@ -1330,6 +1330,9 @@ msgstr "DC kapasitesi belirtilmemiş"
 msgid "DC share"
 msgstr "DC payı"
 
+msgid "Daily email not planned"
+msgstr "Günlük e-posta planlanmadı"
+
 msgid "Data"
 msgstr "Veri"
 
@@ -1533,6 +1536,13 @@ msgstr "EPİAŞ bağlantısı güncellendi."
 
 msgid "EPİAŞ did not publish a complete plan: %(days)s"
 msgstr "EPİAŞ eksiksiz bir plan yayımlamadı: %(days)s"
+
+msgid ""
+"EPİAŞ has given no complete day for at least three days. Look first whether "
+"EPİAŞ still publishes the plant's production, then at its market code."
+msgstr ""
+"EPİAŞ en az üç gündür tam bir gün vermedi. Önce EPİAŞ'ın santralin üretimini"
+" hâlâ yayımlayıp yayımlamadığına, sonra piyasa koduna bakın."
 
 msgid "EPİAŞ is currently unavailable. Try connecting again later."
 msgstr "EPİAŞ şu anda kullanılamıyor. Daha sonra yeniden bağlanmayı deneyin."
@@ -2094,6 +2104,9 @@ msgstr "%(first)s tarihinden itibaren · %(basis)s"
 
 msgid "From weather data"
 msgstr "Hava verilerinden"
+
+msgid "Full stops not checked"
+msgstr "Tam duruşlar denetlenmiyor"
 
 #, python-format
 msgid ""
@@ -3081,6 +3094,9 @@ msgstr "Henüz üretim verisi yok (bağlı sayaç verileri bekleniyor)."
 msgid "No production data yet."
 msgstr "Henüz üretim verisi yok."
 
+msgid "No production from the meter"
+msgstr "Sayaçtan üretim gelmiyor"
+
 msgid "No production imports match this view."
 msgstr "Bu görünümle eşleşen üretim içe aktarması yok."
 
@@ -3831,6 +3847,17 @@ msgstr "Üretim dosyası bilgileri güncellendi"
 
 msgid "Production file uploaded"
 msgstr "Üretim dosyası yüklendi"
+
+msgid ""
+"Production has waited more than two days for the check for full stops. Look "
+"first at weather access in Settings, then at the worker's log on the server."
+" If both are fine, the satellites gave no light for a stop; the alarm then "
+"ends by itself three days after that stop."
+msgstr ""
+"Üretim verisi iki günden uzun süredir tam duruş denetimini bekliyor. Önce "
+"Ayarlar'da hava verisi erişimine, sonra sunucuda worker kayıtlarına bakın. "
+"İkisi de sağlamsa uydular bir duruş için ışık verisi vermemiştir; uyarı o "
+"duruştan üç gün sonra kendiliğinden kalkar."
 
 msgid "Production history"
 msgstr "Üretim geçmişi"
@@ -5242,6 +5269,13 @@ msgstr "Bağlantılar kapasite dışında da farklı: %(field)s."
 msgid ""
 "The current provider connection is validated. The plant can now be approved."
 msgstr "Güncel sağlayıcı bağlantısı doğrulandı. Santral artık onaylanabilir."
+
+msgid ""
+"The daily email was due at 09:30, but none was planned. Look first at the "
+"dispatcher's log on the server."
+msgstr ""
+"Günlük e-postanın saati 09:30'du, ama e-posta planlanmadı. Önce sunucuda "
+"dispatcher kayıtlarına bakın."
 
 msgid ""
 "The dates overlap another verified mapping. Choose a new effective date or "

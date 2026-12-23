@@ -500,9 +500,11 @@ def overdue_forecast_update_region_ids(now: datetime) -> list[int]:
         .filter(Exists(has_live))
     )
 
-    region_ids = set(overdue_states.values_list("plant__region_id", flat=True))
-    region_ids.update(overdue_dirty.values_list("region_id", flat=True))
-    return sorted(region_ids)
+    return sorted(
+        overdue_states.values_list("plant__region_id", flat=True).union(
+            overdue_dirty.values_list("region_id", flat=True)
+        )
+    )
 
 
 def forecast_update_summary(now: datetime) -> dict[str, Any]:
