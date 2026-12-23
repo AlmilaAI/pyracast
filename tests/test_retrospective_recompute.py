@@ -42,10 +42,12 @@ from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.capacity import StorageSpec, capacity_rows
 from pyracast.plants.comparison_workbook import comparison_workbook
+from pyracast.plants.issued_forecasts import issue_at_current_basis
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
+    PlantConfiguration,
     PlantMethodFacts,
 )
 from pyracast.plants.performance import ComparedDay, ComparisonResult, plant_production_comparison
@@ -65,6 +67,11 @@ from tests.support.method_issues import (
 )
 from tests.support.morning import DAY as STEP
 from tests.support.morning import HOUR, Morning
+from tests.support.past_days import (
+    correct,
+    correct_meter_point,
+    inverters_at_the_export_limit,
+)
 from tests.support.retrospective import (
     DAY,
     NOW,
@@ -838,3 +845,43 @@ def test_retrospective_request_and_unit_constraints_reject_invalid_shapes(
         with pytest.raises(IntegrityError) as error, transaction.atomic():
             rows.update(**changes)
         assert violated_constraint(error.value) == constraint
+
+
+def test_corrected_production_changes_the_estimate_as_if_calculated_now(site: Morning) -> None:
+    training(site, DAY - 75 * STEP, DAY)
+    old = save_estimate(site, DAY)
+    site.now += STEP
+    for offset in range(1, 76):
+        correct(site, DAY - offset * STEP, 6)
+    [right] = compute_retrospective(
+        site.plant, site.facts, capacity_of(site.plant), old.slot_at, site.now, lambda: 0
+    ).rows
+    energies = [row.payloads["60"]["energy_mwh"] for row in (old, right) if row.payloads]
+    assert energies[1] < 0.8 * energies[0]
+    site.now += HOUR
+    replace_all(queue(site))
+    renewed = MethodIssue.objects.get(origin="retrospective").payloads
+    assert renewed is not None
+    assert renewed["60"]["energy_mwh"] == pytest.approx(energies[1])
+    reconcile(site.now)
+    assert RetrospectiveRequest.objects.count() == 1
+    assert mail.outbox == []
+
+
+@pytest.mark.parametrize("registered_later", [False, True])
+def test_a_missing_day_is_estimated_at_the_corrected_meter_point(
+    site: Morning, registered_later: bool
+) -> None:
+    inverters_at_the_export_limit(site)
+    if registered_later:
+        PlantConfiguration.objects.filter(plant=site.plant).update(created_at=NOW)
+    training(site, DAY - 75 * STEP, DAY)
+    correct_meter_point(site)
+    for offset in range(76):
+        site.meter_day(DAY - offset * STEP)
+    site.now += HOUR
+    unit = manual(site).units.get()
+    deliver_retrospective_unit(unit.pk)
+    unit.refresh_from_db()
+    assert (unit.outcome, unit.reason) == ("computed", "")
+    assert MethodIssue.objects.filter(issue_at_current_basis(), origin="retrospective").exists()
