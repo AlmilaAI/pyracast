@@ -213,7 +213,7 @@ def test_both_roads_refused_forecast_from_held_weather_and_raise_a_second_alarm(
     held = _tomorrows_icon_run(morning, REFERENCE + DAY)
     assert held == GATE_ICON.isoformat()
     text = client.get(f"{page}?issue=weather_without_access").content.decode()
-    assert "No weather access left" in text
+    assert "Paid and free weather access refused" in text
 
     morning.transport(_by_road(lambda _: key_refusal(401)))
     morning.now += 2 * HOUR

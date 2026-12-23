@@ -10,8 +10,10 @@ from pyracast.hosted_weather.models import (
     HostedRun,
     HostedRunRecheck,
     MorningOpportunity,
+    Usage,
     WeatherIncident,
     WeatherReceipt,
+    WeatherService,
     WeatherUsage,
 )
 from pyracast.openmeteo import fetch
@@ -203,6 +205,22 @@ def test_a_paid_service_that_asks_for_an_hour_does_not_stop_the_next_check(
 
 def _lacks_icon_verified(request: httpx.Request) -> httpx.Response:
     return verified_absence(request) if is_gate(request, ICON) else weather(request)
+
+
+def test_a_paid_allowance_that_is_used_up_does_not_stop_the_morning(morning: Morning) -> None:
+    morning_version(morning)
+    WeatherUsage.objects.create(
+        service=WeatherService.objects.get(mode="paid"),
+        utc_date=REFERENCE.date(),
+        usage_class=Usage.MORNING,
+        calls=1,
+        billed_weight=5_000_000,
+    )
+    _roads(morning, weather, paid=_never, free=_never)
+    morning.cycle(REFERENCE + TICK)
+
+    assert [road for road, _ in _asked(morning)] == ["store"] * len(Model)
+    assert _icon_run(morning) == GATE_ICON.isoformat()
 
 
 def test_a_lost_store_is_left_out_of_the_rest_of_the_check(morning: Morning) -> None:
