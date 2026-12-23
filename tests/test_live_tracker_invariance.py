@@ -1,7 +1,7 @@
 import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from django.core import mail
@@ -13,12 +13,9 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DatedFacts, DatedLayout, Member, Site
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v2, open_blend_v3
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.incidents.candidates import sync_signals
-from pyracast.incidents.detection_state import OutageReferenceDecision, OutageReferenceSource
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
-from pyracast.method_forecasts.outage_shadow import evaluate_outage_shadow
 from pyracast.method_forecasts.outage_sources import current_reference_series
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
@@ -28,7 +25,6 @@ from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.models import MethodIssue, PlantMethodFacts
-from pyracast.plants.outage_signals import OutageSignal
 from pyracast.plants.transfer import transfer_model
 from tests.support.method_issues import HISTORY_FROM, fake_version
 from tests.support.morning import (
@@ -45,7 +41,6 @@ from tests.support.morning import (
 from tests.support.morning import morning as morning
 from tests.support.notifications import attached_sheet
 from tests.support.open_blend import fixed_weather_inputs
-from tests.support.outage_scan import decision_evidence
 from tests.support.plant_operations import snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -227,52 +222,6 @@ def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
     morning.cycle(email_at)
     email = _sent_email(email_at, morning.system.region.pk)
 
-    # Seed target-day production and a pending outage candidate to pin outage_shadow replay.
-    morning.now = REFERENCE - HOUR
-    OutageReferenceDecision.objects.create(
-        configuration=configuration,
-        source=OutageReferenceSource.SOLCAST,
-        evidence=decision_evidence(configuration),
-    )
-    signal_day_start, _ = local_day_bounds(TODAY - 2 * DAY, configuration.timezone)
-    starts = (signal_day_start + 9 * HOUR, signal_day_start + 10 * HOUR)
-    signal = OutageSignal(
-        kind="short_stop",
-        starts_at=starts[0],
-        ends_at=None,
-        observed_through=starts[-1] + HOUR,
-        severity=0.6,
-        actual_mwh=4.0,
-        expected_mwh=10.0,
-        status="ongoing",
-        evidence={
-            "configuration_id": configuration.pk,
-            "measurement_basis": configuration.measurement_basis,
-            "meter_identity_revision_id": None,
-            "reference_source": OutageReferenceSource.SOLCAST,
-            "meter_sources": [],
-            "comparison_intervals": [
-                [begin.isoformat(), (begin + HOUR).isoformat()] for begin in starts
-            ],
-        },
-        algorithm_version="trial-detector",
-    )
-    sync_signals(
-        morning.plant.pk,
-        signals=(signal,),
-        evaluated_at=REFERENCE - HOUR,
-        evidence_start=starts[0],
-        evidence_end=REFERENCE - HOUR,
-    )
-    shadow_at = REFERENCE + 4 * DAY
-    morning.now = shadow_at
-    morning.meter_day(TOMORROW, 20.0)
-    shadow = evaluate_outage_shadow(morning.plant, TOMORROW, TOMORROW, shadow_at)
-    shadow["plant_id"] = 1
-    for item in cast(list[dict[str, Any]], shadow["days"]):
-        if item["issue_id"] is not None:
-            item["issue_id"] = 1
-
     ref_series = sorted(
         (entry.reference_source, entry.reference_model)
         for entry in current_reference_series(morning.plant.pk)
@@ -304,7 +253,6 @@ def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
         },
         "issues": [_normalized_issue(row, weather_ranks) for row in issued_rows],
         "email": email,
-        "outage_shadow": shadow,
         "reference_series": ref_series,
         "reference_payload": reference_payload,
     }

@@ -43,7 +43,7 @@ test("partial generation explains hidden missing hours", async ({ page }) => {
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(page.getByRole("main").getByRole("status")).toHaveText(
         "Data is missing for some hours.",
@@ -101,7 +101,7 @@ for (const width of [320, 390]) {
         );
         await page.goto("/app/");
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .click();
         await expect(
             page.getByText("Prepared 11 Nov, 08:15", {
@@ -149,7 +149,7 @@ test("the outage file writes both scenarios per interval without provenance", as
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     const downloadPromise = page.waitForEvent("download");
     await page
@@ -203,7 +203,7 @@ test("the forecast shows its figure without a production shortfall notice on a p
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
 
     await expect(

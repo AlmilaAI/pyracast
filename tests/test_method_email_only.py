@@ -45,7 +45,7 @@ from tests.support.series_reads import SeriesReads, local_day
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NO_FIGURES = "could not be prepared."
+NO_FIGURES = "Tomorrow's forecast is not ready yet."
 
 
 @pytest.fixture
@@ -158,7 +158,7 @@ def test_provider_data_cannot_supply_figures_without_an_issue(
     assert delivery.forecast_kind == "unavailable"
     expected = {
         "en": NO_FIGURES,
-        "tr": "üretim tahmini haz\u0131rlanamad\u0131.",
+        "tr": "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil.",
     }
     assert expected[language] in frozen["body"]
     assert "attachment_base64" not in frozen

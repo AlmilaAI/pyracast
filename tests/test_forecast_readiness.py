@@ -808,3 +808,74 @@ def test_only_published_admissible_days_supply_history(
     )
     evidence = batched_meter_evidence({plant.pk: window}, NOW, {plant.pk: plant})
     assert evidence[plant.pk].expected == frozenset()
+
+
+@pytest.mark.parametrize("issued_before", [False, True])
+def test_a_plant_back_below_the_minimum_record_says_so(
+    monkeypatch: pytest.MonkeyPatch, issued_before: bool
+) -> None:
+    from pyracast.plants.models import MethodIssueOrigin
+    from tests.support.retrospective import held_issue
+
+    system, plant = neutral_plant(monkeypatch)
+    now = NOW + timedelta(days=5)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    facts = enroll(system, plant, monkeypatch, at=NOW)
+    client = Client()
+    client.force_login(system.member)
+    _complete_entry(plant)
+    assert plant.current_configuration is not None
+    ProductionObservation.objects.create(
+        plant=plant,
+        configuration=plant.current_configuration,
+        measurement_basis="net_export",
+        starts_at=now - timedelta(days=2),
+        ends_at=now - timedelta(days=2, hours=-1),
+        energy_mwh=2,
+        quality="valid",
+        source="manual",
+        recorded_by=system.member,
+        is_current=True,
+    )
+    today = now.date()
+    if issued_before:
+        # The last issued morning: three days before today, for that day and the two after it.
+        morning = now - timedelta(days=3)
+        for offset in range(3):
+            held_issue(
+                facts,
+                day=morning.date() + timedelta(days=offset),
+                slot=morning,
+                issued_at=morning,
+                origin=MethodIssueOrigin.LIVE,
+            )
+    slot = now - timedelta(minutes=10)
+    for offset in range(3):
+        MethodIssue.objects.create(
+            plant=plant,
+            capacity=capacity_of(plant),
+            facts=facts,
+            configuration=plant.current_configuration,
+            version="open-blend-v5",
+            slot_at=slot,
+            issued_at=slot,
+            reference_at=slot,
+            target_date=today + timedelta(days=offset),
+            cutoff_at=now + timedelta(hours=1),
+            mode="paid",
+            status="short_meter_history",
+            diagnostics={
+                "history_progress": {
+                    "stage": "short_meter_history",
+                    "member_meter_counts": [[5, 45]] * 4,
+                }
+            },
+        )
+    for day in (today, today + timedelta(days=1)):
+        reasons = _forecast(client, plant, day)
+        assert [(r["code"], r["progress"]) for r in reasons] == [
+            (
+                "gathering_history",
+                {"basis": "measured", "meter_days": 5, "required_meter_days": 7},
+            )
+        ]

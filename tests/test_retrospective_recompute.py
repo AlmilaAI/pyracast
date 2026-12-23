@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from threading import Barrier
@@ -39,6 +40,7 @@ from pyracast.method_forecasts.retrospective_runtime import (
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.api import OFFICIAL_PLAN_READ
+from pyracast.plants.capacity import StorageSpec, capacity_rows
 from pyracast.plants.comparison_workbook import comparison_workbook
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -55,6 +57,7 @@ from tests.support.method_issues import (
     VERSION,
     capacity_of,
     count_stations,
+    enrol_capacity,
     enroll,
     fake_version,
     neutral_plant,
@@ -553,6 +556,22 @@ def test_corrupt_outage_during_preparation_has_a_distinct_reason(site: Morning) 
         site.plant, site.facts, capacity_of(site.plant), SLOT, site.now, lambda: 0
     )
     assert result.reason == "invalid_evidence"
+
+
+@pytest.mark.parametrize(("days_later", "computed"), [(1, True), (0, False)])
+def test_a_past_day_is_judged_by_the_capacity_rows_begun_by_then(
+    site: Morning, days_later: int, computed: bool
+) -> None:
+    rows = capacity_rows(capacity_of(site.plant))
+    first_day = DAY + timedelta(days=days_later)
+    battery = replace(rows[-1], entry=99, first_day=first_day, storage=StorageSpec(present=True))
+    held = [row for row in rows if row.first_day < first_day]
+    enrol_capacity(site.plant, site.system.admin, site.now, (*held, battery))
+    fake_version(site.monkeypatch)
+    result = compute_retrospective(
+        site.plant, site.facts, capacity_of(site.plant), SLOT, site.now, lambda: 0
+    )
+    assert result.reason == (None if computed else "unsupported_site_equipment")
 
 
 def test_terminal_refusals_do_not_starve_older_slots(site: Morning) -> None:

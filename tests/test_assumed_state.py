@@ -209,11 +209,11 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
     for language, prompt in (
         (
             "en",
-            "Since 7 Dec 2026, 122 MWp of panel capacity in service counted. Still so?",
+            "Only 122 MWp of panel capacity in service since 7 Dec 2026. Still so?",
         ),
         (
             "tr",
-            "7 Aral\u0131k 2026 itibar\u0131yla 122 MWp panel gücü devrede say\u0131l\u0131yor. "
+            "7 Aral\u0131k 2026 tarihinden beri yaln\u0131zca 122 MWp panel gücü devrede. "
             "Hâlâ böyle mi?",
         ),
     ):
@@ -332,12 +332,12 @@ def test_one_open_station_loss_dates_the_forecast_and_both_mails(
     for language, prompt in (
         (
             "en",
-            "Since 3 Jan 2027, 1 inverter station out counted. Still so?",
+            "1 inverter station out since 3 Jan 2027. Still out?",
         ),
         (
             "tr",
-            "3 Ocak 2027 itibar\u0131yla 1 inverter istasyonu devre d\u0131ş\u0131 "
-            "say\u0131l\u0131yor. Hâlâ böyle mi?",
+            "3 Ocak 2027 tarihinden beri 1 inverter istasyonu devre d\u0131ş\u0131."
+            " Hâlâ devre d\u0131ş\u0131 m\u0131?",
         ),
     ):
         delivery.language = language

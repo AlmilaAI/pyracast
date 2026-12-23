@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import date, timedelta
 from io import StringIO
 from math import copysign
@@ -17,7 +18,10 @@ from django.test import Client
 from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecasts.validation import validate_binding
-from pyracast.method_forecasts.capacity_save import revise_plant_declaration
+from pyracast.method_forecasts.capacity_save import (
+    revise_pending_declaration,
+    revise_plant_declaration,
+)
 from pyracast.plants.approval import decide_review, fingerprint_of, resubmit_region
 from pyracast.plants.capacity import (
     Values,
@@ -45,6 +49,7 @@ from pyracast.regions.operations import configure_binding
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
+from tests.support.method_issues import capacity_of
 from tests.support.plant_api import layout_codes
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -1393,3 +1398,52 @@ def test_configure_plant_and_fixture_demo_take_optional_regime_flags(
         plant=demo_plant, reference="fixture-development-only"
     ).exists()
     assert demo_plant.region.status == "approved"
+
+
+def test_a_pending_plants_open_form_keeps_the_inverter_power_support_corrected() -> None:
+    system, plant = declared_plant(approved=False)
+    client = session(system.member)
+    seen = listed(client, system)["parameters_revision"]
+    stored = capacity_of(plant)
+    rows = capacity_rows(stored)
+    with transaction.atomic():
+        assert revise_pending_declaration(
+            system.member,
+            plant,
+            system.region,
+            PlantParameters(**PARAM_VALUES),
+            (stored.revision, rows),
+            replace(rows[0], inverter_capacity_mw=140),
+        )
+    r = save(client, system, plant, name="Renamed", expected_revision=seen)
+    assert (r.status_code, capacity_of(plant).rows.get().inverter_capacity_mw) == (409, 140)
+
+
+def test_a_form_that_waits_for_supports_correction_is_refused() -> None:
+    system, plant = declared_plant(approved=False)
+    client = session(system.member)
+    seen = listed(client, system)["parameters_revision"]
+    stored = capacity_of(plant)
+    rows = capacity_rows(stored)
+
+    def support_corrects() -> None:
+        region = Region.objects.select_for_update().get(pk=system.region.pk)
+        locked = Plant.objects.select_for_update().get(pk=plant.pk)
+        revise_pending_declaration(
+            system.member,
+            locked,
+            region,
+            PlantParameters(**PARAM_VALUES),
+            (stored.revision, rows),
+            replace(rows[0], inverter_capacity_mw=140),
+        )
+
+    _, refused = behind_open_transaction(
+        support_corrects,
+        lambda: save(client, system, plant, name="Renamed", expected_revision=seen),
+        expect_waiter="blocks",
+    )
+
+    assert (refused.status_code, capacity_of(plant).rows.get().inverter_capacity_mw) == (409, 140)
+    plant.refresh_from_db()
+    assert plant.parameters_revision == seen + 1

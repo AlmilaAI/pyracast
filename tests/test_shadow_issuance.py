@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from threading import Barrier, Event
 from uuid import uuid4
@@ -31,6 +31,7 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
 from pyracast.orchestration.weather_withdrawal import preview_run_withdrawal, withdraw_hosted_run
+from pyracast.plants.capacity import StorageSpec, capacity_rows
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -44,6 +45,8 @@ from tests.support.domain import System
 from tests.support.method_email import issue as seed_issue
 from tests.support.method_issues import (
     accept_any_record,
+    capacity_of,
+    enrol_capacity,
     enroll,
     fake_version,
     neutral_plant,
@@ -631,3 +634,24 @@ def test_shadow_downtime_withdrawal_of_only_newer_run_ends_no_new_run(
         plant=scenario.plant, origin=MethodIssueOrigin.SHADOW
     ).exists()
     assert HostedRun.objects.filter(pk=aifs_id).exists()
+
+
+def test_an_internal_update_skips_only_the_day_that_cannot_be_computed(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    scenario = _build_scenario(monkeypatch, settings)
+    scenario.run_morning()
+    rows = capacity_rows(capacity_of(scenario.plant))
+    battery = replace(rows[-1], entry=3, first_day=DAY_AFTER, storage=StorageSpec(present=True))
+    enrol_capacity(scenario.plant, scenario.system.admin, MORNING_REF, (*rows, battery))
+    scenario.forbid_http()
+    scenario.set_clock(SHADOW_SLOT)
+    _seed_00z_ecmwf(SHADOW_SLOT - 5 * MINUTE)
+    (job_id,) = _dispatch_method_only(SHADOW_SLOT)
+    deliver_method_issue(job_id)
+
+    assert MethodSlotJob.objects.get(pk=job_id).status == SlotStatus.SUCCEEDED
+    internal = MethodIssue.objects.filter(origin=MethodIssueOrigin.SHADOW)
+    assert {row.target_date: row.status for row in internal} == dict.fromkeys(
+        (TODAY, TOMORROW), "issued"
+    )

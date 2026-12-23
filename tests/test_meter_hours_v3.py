@@ -157,12 +157,9 @@ def test_editing_one_quarter_updates_all_hourly_consumers_and_invalid_or_gap_dro
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from decimal import Decimal
-    from types import SimpleNamespace
-    from typing import Any, cast
 
-    from pyracast.method_forecasts.outage_shadow import Trial, _score
     from pyracast.method_forecasts.outage_sources import measured_hours
-    from pyracast.plants.compared_hours import compared_hours
+    from pyracast.plants.compared_hours import actual_interval_decimal
     from pyracast.plants.measurements import select_measurements
     from tests.support.production_changes import revert_token, write
 
@@ -232,35 +229,10 @@ def test_editing_one_quarter_updates_all_hourly_consumers_and_invalid_or_gap_dro
     assert evidence[h11].value_mwh is None
     assert evidence[h12].value_mwh is None
 
-    # 3. compared_hours
-    day_rows = native_production_days(plant, DAY, DAY, NOW).days[0]
-    forecast_slots = [
-        {
-            "start": hour.isoformat(),
-            "end": (hour + timedelta(hours=1)).isoformat(),
-            "energy_mwh": 1.0,
-        }
-        for hour in (h10, h11, h12)
-    ]
+    # 3. actual_interval_decimal (the hour a forecast is compared with)
+    slots = native_production_days(plant, DAY, DAY, NOW).days[0].slots
     compared = {
-        row.start: row for row in compared_hours(forecast_slots, day_rows, daylight_only=False)
+        hour: actual_interval_decimal(slots, hour, hour + timedelta(hours=1))[0]
+        for hour in (h10, h11, h12)
     }
-    assert compared[h10].measured_energy_mwh == 1.25
-    assert compared[h11].measured_energy_mwh is None
-    assert compared[h12].measured_energy_mwh is None
-
-    # 4. outage_shadow._score
-    fake_issue = cast(
-        Any,
-        SimpleNamespace(plant=plant, target_date=DAY, configuration=config),
-    )
-    report = _score(
-        Trial(date=DAY, status="pending", issue_id=1),
-        fake_issue,
-        forecast_slots,
-        forecast_slots,
-        NOW,
-    )
-    # Only h10 has a valid complete 4-quarter hour; |1.0 - 1.25| == 0.25.
-    assert report.status == "paired"
-    assert report.errors == ((0.25, 0.25),)
+    assert compared == {h10: Decimal("1.25"), h11: None, h12: None}

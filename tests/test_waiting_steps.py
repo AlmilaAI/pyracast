@@ -39,7 +39,6 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedules import confirm_official_schedule_basis
 from pyracast.method_forecasts import outage_runtime
 from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
-from pyracast.method_forecasts.outage_runtime import record_outage_reference
 from pyracast.orchestration.delivery_health import (
     DISPATCH_LAG,
     Window,
@@ -80,7 +79,12 @@ from tests.support.meter_periods import seed_activation
 from tests.support.metering import disconnect
 from tests.support.official_schedule import automatic_mapping, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
-from tests.support.outage_scan import benchmark, legacy_state, reference_models_of
+from tests.support.outage_scan import (
+    benchmark,
+    legacy_state,
+    record_outage_reference,
+    reference_models_of,
+)
 from tests.support.plant_operations import make_plant
 from tests.support.satellite import serve_satellite, steady
 from tests.support.stop_questions import RUNNING, asked_stop

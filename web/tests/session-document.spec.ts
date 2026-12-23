@@ -208,9 +208,7 @@ test("a first load that is signed in stays the document it loaded as", async ({
     await serveSession(page, await mockApi(page));
     await page.goto(address);
     await expect(plants(page)).toBeVisible();
-    await expect(
-        page.getByRole("button", { name: /East array/ }),
-    ).toBeVisible();
+    await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     expect(await navigationType(page)).toBe("navigate");
 });
 
@@ -282,7 +280,7 @@ async function stagedCorrection(page: Page) {
         });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await page.getByRole("button", { name: "Edit 08:00" }).click();
     const editor = page.locator(".production-row-editor");
