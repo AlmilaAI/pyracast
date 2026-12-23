@@ -66,7 +66,7 @@ export function OutageWorkflowForm({
     attempt,
     stale,
     saveLabel,
-    dismissFocus,
+    dateField,
     changeOf,
     onSubmit,
     onDiscard,
@@ -75,8 +75,8 @@ export function OutageWorkflowForm({
 }: OutageFormState & {
     stale: Stale | null;
     saveLabel: string;
-    // Selects the control of the form that takes the focus once the large-update confirmation is dismissed.
-    dismissFocus: string;
+    // Selects the date that a large update may ask to correct; a form without one leaves it out.
+    dateField?: string;
     changeOf: (data: FormData) => OutageChange;
     onSubmit: (data: FormData) => Promise<Submitted>;
     onDiscard: () => void;
@@ -117,13 +117,17 @@ export function OutageWorkflowForm({
                     submitLabel={submitLabel}
                     pending={!!controls.pending}
                     onConfirm={onConfirmLarge}
-                    onEditDate={() => {
-                        flushSync(onDismissConfirm);
-                        container.current
-                            ?.querySelector("form")
-                            ?.querySelector<HTMLElement>(dismissFocus)
-                            ?.focus();
-                    }}
+                    onEditDate={
+                        dateField
+                            ? () => {
+                                  flushSync(onDismissConfirm);
+                                  container.current
+                                      ?.querySelector("form")
+                                      ?.querySelector<HTMLElement>(dateField)
+                                      ?.focus();
+                              }
+                            : undefined
+                    }
                 />
             )}
             <ActionForm

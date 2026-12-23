@@ -928,6 +928,52 @@ def test_a_console_coordinate_that_is_not_one_plain_number_in_range_is_refused(
     assert form.errors[axis] == [message]
 
 
+@pytest.mark.parametrize(
+    ("typed", "advice"),
+    [
+        ("1,200", "Write 1200 or 1,2."),
+        ("1.200", "Write 1200 or 1.2."),
+        ("12.345", "Write 12345 or 12.3450."),
+        ("2.000", "Write 2000 or 2."),
+    ],
+)
+@pytest.mark.parametrize("field", ["dc_capacity_mw", "export_limit_mw"])
+def test_a_console_power_that_can_mean_two_numbers_is_refused(
+    field: str, typed: str, advice: str
+) -> None:
+    form = SiteForm(data=_site_form_values(**{field: typed}))
+    assert not form.is_valid()
+    assert form.errors[field] == [f"{typed} can mean two numbers. {advice}"]
+
+
+@pytest.mark.parametrize(
+    ("typed", "value"),
+    [("1200", 1200), ("1,2", 1.2), ("12.3450", 12.345), ("0.250", 0.25), ("1234.567", 1234.567)],
+)
+def test_a_console_power_with_one_reading_is_accepted(typed: str, value: float) -> None:
+    form = SiteForm(data=_site_form_values(dc_capacity_mw=typed))
+    assert form.is_valid(), form.errors
+    assert form.cleaned_data["dc_capacity_mw"] == value
+
+
+def test_a_stored_power_with_three_decimals_is_shown_so_that_it_saves_back_unchanged() -> None:
+    system = make_system()
+    create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=plant_today(), name="Plant"),
+        Values(100.125, 130, inverter_capacity_mw=1.234),
+    )
+    client, _ = verified_admin()
+    url = f"/admin/plants/{system.region.pk}/details/"
+    form = shown_form(client.get(url).content.decode())
+    assert (form["export_limit_mw"], form["inverter_capacity_mw"]) == ("100.1250", "1.2340")
+    unchanged = client.post(url, form)
+    assert unchanged.status_code == 302
+    assert "Nothing changed." in client.get(unchanged["Location"]).content.decode()
+
+
 def test_coordinates_with_decimal_commas_are_saved_as_numbers_on_both_console_forms() -> None:
     tenant = Tenant.objects.create(name="Console customer")
     client, _ = verified_admin()

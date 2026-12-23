@@ -8,6 +8,8 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - Mounting and inverter AC live on each dated capacity row. While one assumed fixed or tracking array spans all
   rows, workspace admins can switch mounting and edit total AC; once platform staff declare a layout, Technical
   details omits mounting and refuses overrides while keeping name, meter point, production start and AC editable.
+- For inverter output, a row without an inverter AC takes its stations' total or its neighbour's as `derived`,
+  shown under Capacity; panels or an export limit below it refuse a new AC until platform staff declare the row.
 - Before approval, edits stay on the submission and apply at approval. New configurations start uncalibrated and
   supersede open calibrations and prior meter jobs ([calibration](calibration.md)).
 - EPİAŞ EIC codes live in Settings ([epias-collection](epias-collection.md)), unseen while an unlicensed plant has
@@ -45,7 +47,7 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
   (`first_day`, `licence_kind`, `seller`/`seller_other`, `grid_level`, unlicensed
   `feeds_consumer_at_connection_point`, read-only 10-year phase), and the add form starts from the row in
   force on `first_day` so untouched fields never send `null`; models, API and console keep all fields,
-  redacting commercial terms and warnings for viewers. Existing plants stay undeclared until saved.
+  redacting commercial terms and warnings for viewers.
 - Omitted API fields inherit from the corrected revision (or row in force on `first_day` for adds, 409 if that
   row changed); explicit `null` clears, and a sent `consumption_sites` list replaces the stored list whole.
   A change also clears omitted fields that no longer apply (`src/pyracast/plants/regime.py`); a declared grid
@@ -53,7 +55,7 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - Unlicensed grid level defaults to `distribution` (`assumed`); only platform staff change it. The 10-year phase
   derives from `purchase_start` for `unlicensed_purchase`; warnings compute on read.
 - Each workspace holds one `MarketParticipant` and non-overlapping `BalanceGroupMembership` periods, edited by
-  admins on **Licence and sales** of a licensed plant. Multi-company workspaces are a later change.
+  admins on **Licence and sales** of a licensed plant.
 
 ## Display units
 - `src/pyracast/plants/display_units.py` derives units from today's licence row (`unlicensed` →
@@ -62,9 +64,8 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - API figures stay in MW/MWh and carry `display_units`. Open editors bind unit and decimals and guard
   ambiguous thousands separators.
 - Interval displays, mails and Excel exports use fixed `hourly_decimals`; totals use fixed `summary_decimals`
-  (summed unrounded and rounded once, so totals may differ from shown rows without note). Browser downloads
-  show 15-minute mean power with `summary_decimals`, omit it for whole hours, and show recorded capacities as
-  entered. All surfaces round half away from zero from shifted decimal text.
+  (rounded once; shown rows may differ). Browser downloads
+  show 15-minute mean power with `summary_decimals`, not for whole hours, and recorded capacities as entered. All surfaces round half away from zero from shifted decimal text.
 
 ## Location
 - Service continues during a proposed move; approval moves the site and requires renewed review. Never-approved

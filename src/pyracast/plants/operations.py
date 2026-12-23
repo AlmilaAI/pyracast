@@ -31,10 +31,10 @@ from pyracast.plants.calibration_runs import (
     supersede_open_runs,
 )
 from pyracast.plants.capacity import (
-    EARLIER_DAY,
     Values,
     capacity_origin,
     capacity_rows,
+    check_production_start,
     current_capacity,
     declare_capacity,
     first_capacity_day,
@@ -420,8 +420,10 @@ def save_locked_plant_parameters(
         return False
     if current != parameters and expected_revision not in (None, plant.parameters_revision):
         raise StaleParametersError(plant)
-    if parameters.production_start > local_day(timezone.now(), region.timezone):
-        raise DomainError(ErrorCode.INVALID_REQUEST, EARLIER_DAY, field="production_start")
+    if current is None or parameters.production_start != current.production_start:
+        check_production_start(
+            parameters.production_start, local_day(timezone.now(), region.timezone)
+        )
     if earliest_day is not None and parameters.production_start > earliest_day:
         raise DomainError(
             ErrorCode.INVALID_REQUEST,

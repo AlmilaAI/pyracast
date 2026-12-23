@@ -296,7 +296,7 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
                 initial={
                     "expected_revision": proposal.revision,
                     "region_revision": region.revision,
-                    "altitude_m": format_plain_decimal_value(proposal.altitude_m) or None,
+                    "altitude_m": proposal.altitude_m,
                     "history_from": proposal.history_from,
                 },
             )

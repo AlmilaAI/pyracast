@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, datetime
+from decimal import Decimal
 from math import isfinite
 from typing import cast
 
@@ -8,6 +9,7 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.acting import ActingRole
@@ -79,6 +81,10 @@ PLATFORM_MANAGED_LAYOUT = _(
 
 INVERTER_CAPACITY_REQUIRED = _(
     "Enter the inverter capacity; forecasts of the inverter output need it."
+)
+OTHER_INVERTER_CAPACITY_UNKNOWN = _(
+    "The panel power or export limit from %(date)s is below this inverter capacity. "
+    "Write to us so that we can record the inverter capacity of that time."
 )
 
 
@@ -271,6 +277,75 @@ def _lacks_inverter_capacity(measurement_basis: str, rows: Sequence[Row], today:
     )
 
 
+def _with_inverter_capacity_in_every_row(
+    rows: Sequence[Row], today: date, measurement_basis: str, *, restated: bool
+) -> list[Row]:
+    """Inverter output is forecast from every row, but the form asks for one inverter capacity.
+    A row that was given none takes that of its neighbour towards the present one, marked derived.
+    A derived one is only taken anew when the capacity or the meter point is restated."""
+    present = in_force(rows, today) or rows[-1]
+    position = rows.index(present)
+    earlier, later = rows[:position][::-1], rows[position + 1 :]
+    if measurement_basis != MeasurementBasis.AC_GENERATION:
+        return [
+            row
+            if row == present or not _has_derived_inverter_capacity(row)
+            else _without_inverter_capacity(row)
+            for row in rows
+        ]
+    power = present.inverter_capacity_mw
+    return [
+        *reversed(_filled_outwards(earlier, power, restated=restated)),
+        present,
+        *_filled_outwards(later, power, restated=restated),
+    ]
+
+
+def _filled_outwards(rows: Sequence[Row], power: float | None, *, restated: bool) -> list[Row]:
+    filled = []
+    for row in rows:
+        if row.inverter_capacity_mw is None or (restated and _has_derived_inverter_capacity(row)):
+            row = _with_derived_inverter_capacity(row, power)
+        power = row.inverter_capacity_mw or power
+        filled.append(row)
+    return filled
+
+
+def _has_derived_inverter_capacity(row: Row) -> bool:
+    return row.provenance.get("inverter_capacity_mw") == "derived"
+
+
+def _without_inverter_capacity(row: Row) -> Row:
+    provenance = {k: v for k, v in row.provenance.items() if k != "inverter_capacity_mw"}
+    return replace(row, inverter_capacity_mw=None, provenance=provenance)
+
+
+def _with_derived_inverter_capacity(row: Row, neighbour_power: float | None) -> Row:
+    """The recorded powers of all its stations say more about a period than its neighbour does."""
+    power = _station_total(row) or neighbour_power
+    limits = (row.dc_capacity_mw, row.export_limit_mw)
+    if power is None or any(limit is not None and limit < power for limit in limits):
+        return _without_inverter_capacity(row)
+    return replace(
+        row,
+        inverter_capacity_mw=power,
+        provenance={**row.provenance, "inverter_capacity_mw": "derived"},
+    )
+
+
+def _station_total(row: Row) -> float | None:
+    powers = [station.ac_capacity_mw for station in row.stations]
+    if any(power is None for power in powers):
+        return None
+    return float(sum(Decimal(str(power)) for power in powers))
+
+
+def _row_lacking_inverter_capacity(measurement_basis: str, rows: Sequence[Row]) -> Row | None:
+    if measurement_basis != MeasurementBasis.AC_GENERATION:
+        return None
+    return next((row for row in rows if row.inverter_capacity_mw is None), None)
+
+
 def revise_plant_declaration(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -332,11 +407,14 @@ def revise_plant_declaration(
             replacement = (assumed_array_for_mounting(cast(str, mounting_type)),)
             updated_rows = [replace(row, arrays=replacement) for row in updated_rows]
 
+        record = declaration(plant)
+        restated = record is None or record.measurement_basis != parameters.measurement_basis
         if inverter_capacity_mw is not UNSET:
             new_ac = without_negative_zero(cast(float | None, inverter_capacity_mw))
             current_row = in_force(before_rows, today) or before_rows[-1]
             previous_ac = current_row.inverter_capacity_mw
             if new_ac != previous_ac:
+                restated = True
                 updated_rows = [
                     replace(
                         row,
@@ -352,13 +430,16 @@ def revise_plant_declaration(
                     for row in updated_rows
                 ]
 
+        updated_rows = _with_inverter_capacity_in_every_row(
+            updated_rows, today, parameters.measurement_basis, restated=restated
+        )
+
         collapsed_rows: list[Row] = []
         for row in updated_rows:
             if not collapsed_rows or collapsed_rows[-1].values != row.values:
                 collapsed_rows.append(row)
         updated_rows = collapsed_rows
 
-        record = declaration(plant)
         lacked_inverter_capacity = record is not None and _lacks_inverter_capacity(
             record.measurement_basis, before_rows, today
         )
@@ -379,6 +460,13 @@ def revise_plant_declaration(
         ):
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, INVERTER_CAPACITY_REQUIRED, field="inverter_capacity_mw"
+            )
+        lacking = _row_lacking_inverter_capacity(parameters.measurement_basis, updated_rows)
+        if lacking is not None and restated:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                OTHER_INVERTER_CAPACITY_UNKNOWN % {"date": date_format(lacking.first_day, "j F Y")},
+                field="inverter_capacity_mw",
             )
         if layout_changed:
             check_rows(updated_rows, today, parameters.production_start)

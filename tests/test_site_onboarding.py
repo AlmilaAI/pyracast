@@ -217,21 +217,22 @@ def test_site_declaration_records_capacity_from_the_plant_local_day(
 
 
 @pytest.mark.parametrize(
-    ("field", "message"),
+    ("field", "value", "message"),
     [
-        ("production_start", "Choose today or an earlier day."),
-        ("permitted_power_mw", "Enter a value above 0."),
+        ("production_start", "2026-12-11", "Choose today or an earlier day."),
+        ("production_start", "0226-03-08", "Choose 1 January 2000 or a later day."),
+        ("permitted_power_mw", 0, "Enter a value above 0."),
     ],
 )
 def test_site_declarations_require_a_current_capacity_pair(
-    monkeypatch: pytest.MonkeyPatch, field: str, message: str
+    monkeypatch: pytest.MonkeyPatch, field: str, value: object, message: str
 ) -> None:
     system = make_system()
     monkeypatch.setattr(timezone, "now", lambda: datetime(2026, 12, 10, 5, 40, tzinfo=UTC))
     client = Client()
     client.force_login(system.member)
     values = site_values()
-    values[field] = "2026-12-11" if field == "production_start" else 0
+    values[field] = value
     response = client.post(
         f"/api/tenants/{system.tenant.pk}/sites/",
         values,

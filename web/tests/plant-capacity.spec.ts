@@ -195,6 +195,26 @@ test("the capacity row is current and Add uses the plant day across midnight", a
     expect(await form.date.getAttribute("max")).toBeNull();
 });
 
+test("an earlier period says that its inverter capacity was filled in", async ({
+    page,
+}) => {
+    await mockCapacity(page, {
+        rows: [
+            { ...current, inverter_capacity_mw: 90, field_sources: {} },
+            {
+                ...past,
+                inverter_capacity_mw: 90,
+                field_sources: { inverter_capacity_mw: "derived" },
+            },
+        ],
+    });
+    const form = await openCapacity(page);
+    await expect(form.row(/23 October 2025/)).toContainText(
+        "Inverter capacity 90 MW AC (filled in automatically)",
+    );
+    await expect(form.row(/Since 8 March 2026/)).not.toContainText("Inverter");
+});
+
 test("capacity rows show stored figures and fit phone and desktop widths", async ({
     page,
 }) => {

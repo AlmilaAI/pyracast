@@ -21,12 +21,8 @@ import { thousandsDotText } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import type { OutageRow } from "./model";
 import { useOutageTitle } from "./outage-title";
-import {
-    OutageFields,
-    outageValues,
-    useHeldFocus,
-    type Ceilings,
-} from "./outage-editor";
+import { OutageFields, outageValues, type Ceilings } from "./outage-editor";
+import { useHeldFocus } from "./outage-workflow-form";
 
 type Candidate = components["schemas"]["OutageCandidate"];
 // The list still holds answered suggestions of partial losses; no screen shows them.

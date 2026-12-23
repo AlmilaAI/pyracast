@@ -169,6 +169,11 @@ msgstr "%(total)s kaydın %(ready)s tanesi hazır"
 msgid "%(remaining)s calls are left this month; the rest loads from %(date)s."
 msgstr "Bu ay %(remaining)s çağrı kaldı; kalanı %(date)s itibarıyla yüklenir."
 
+msgid "%(typed)s can mean two numbers. Write %(whole)s or %(decimal)s."
+msgstr ""
+"%(typed)s iki farklı sayı olarak okunabilir. %(whole)s veya %(decimal)s "
+"yazın."
+
 #, python-format
 msgid ""
 "%(usable)s of %(wanted)s days usable · %(held)s already held · %(bought)s "

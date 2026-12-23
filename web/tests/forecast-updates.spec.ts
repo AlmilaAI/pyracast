@@ -1324,7 +1324,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             pastReceipt.getByRole("link", { name: "View forecast" }),
         ).toHaveAttribute("href", `${plantPath}/forecast/?date=2026-10-25`);
 
-        // 2. OutageCard ResolveOutageForm and CancelOutageForm >31-day confirmation + dismiss on Edit date.
+        // 2. OutageCard ResolveOutageForm >31-day confirmation + dismiss on Edit date.
         const gridCard = page
             .locator("article.provenance")
             .filter({ hasText: "Grid fault" });
@@ -1362,11 +1362,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         });
         await expect(cancelConfirm).toBeFocused();
         await expect(cancelSubmit).toBeDisabled();
-        await cancelConfirm
-            .getByRole("button", { name: "Edit date", exact: true })
-            .click();
-        await expect(cancelSubmit).toBeEnabled();
-        await cancelSubmit.click();
+        await expect(cancelConfirm.getByRole("button")).toHaveCount(1);
         await cancelConfirm
             .getByRole("button", {
                 name: "Cancel this record",

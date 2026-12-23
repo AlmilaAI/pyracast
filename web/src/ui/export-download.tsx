@@ -11,8 +11,6 @@ import {
 import { saveFile } from "@/lib/save-file";
 import { useLabel } from "./vocabulary";
 
-export { saveFile };
-
 function useExportTexts(): ExportTexts {
     const t = useTranslations("ExportFile");
     const label = useLabel();

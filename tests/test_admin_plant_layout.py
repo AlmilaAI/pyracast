@@ -6,6 +6,7 @@ import pytest
 from django.apps import apps
 from django.test import Client
 from django.urls import reverse
+from django.utils import translation
 
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import DomainError
@@ -27,6 +28,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.layout import method_serves_plant
 from pyracast.plants.models import MethodIssueStatus, Plant, PlantCapacity
+from pyracast.platform_admin.layout_forms import ArrayPowerField
 from tests.support.admin_setup import admin_system, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.delivery_health import dispatched, recent_forecast
@@ -602,6 +604,64 @@ def test_pending_plant_details_preserves_custom_layout_and_zero_or_unknown_expor
     assert row.dc_capacity_mw == 140.0
     assert len(row.arrays) == 2
     assert [a.azimuth for a in row.arrays] == [90.0, 270.0]
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_layout_powers_that_can_mean_two_numbers_are_refused_once_in_both_languages(
+    monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    admin_client, _ = verified_admin()
+    response = admin_client.post(
+        reverse("admin:workspace_plant_layout", args=(system.region.pk, 1)),
+        _layout_payload(
+            expected_revision=1,
+            export_limit_mw="1.200",
+            inverter_capacity_mw="1,200",
+            arrays=[
+                {
+                    "array_dc_mw": "130.000",
+                    "placement": "ground",
+                    "mount": "fixed",
+                    "tilt": "30",
+                    "azimuth": "180",
+                }
+            ],
+            stations=[{"number": "1", "ac_capacity_mw": "1.250"}],
+        ),
+    )
+    assert response.status_code == 400
+    context = response.context
+    errors = [
+        context["form"].errors["export_limit_mw"],
+        context["form"].errors["inverter_capacity_mw"],
+        context["array_formset"].forms[0].errors["array_dc_mw"],
+        context["station_formset"].forms[0].errors["ac_capacity_mw"],
+    ]
+    values = (
+        ("1.200", "1200", "1.2"),
+        ("1,200", "1200", "1,2"),
+        ("130.000", "130000", "130"),
+        (
+            "1.250",
+            "1250",
+            "1.25",
+        ),
+    )
+    sentence = {
+        "en": "{} can mean two numbers. Write {} or {}.",
+        "tr": "{} iki farkl\u0131 say\u0131 olarak okunabilir. {} veya {} yaz\u0131n.",
+    }[language]
+    with translation.override(language):
+        assert errors == [[sentence.format(*value)] for value in values]
+    assert PlantCapacity.objects.filter(plant=plant).count() == 1
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("typed", ["1.2", "1,2"])
+def test_an_array_power_is_read_with_either_decimal_separator(language: str, typed: str) -> None:
+    with translation.override(language):
+        assert ArrayPowerField().clean(typed) == Decimal("1.2")
 
 
 def test_console_rejects_sub_ppm_array_power_that_rounds_to_zero_share(

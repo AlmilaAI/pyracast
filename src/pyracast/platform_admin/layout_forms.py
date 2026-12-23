@@ -33,7 +33,11 @@ from pyracast.plants.models import (
     ThermalClass,
 )
 from pyracast.plants.parameters import without_negative_zero
-from pyracast.platform_admin.plants import format_plain_decimal_value
+from pyracast.platform_admin.plants import (
+    QuantityField,
+    format_plain_decimal_value,
+    refuse_two_readings,
+)
 
 CHOOSE_YES_OR_NO = _("Choose yes or no.")
 SHARE_OR_POWER_ONLY = _("Enter either DC share for every array or DC power for every array.")
@@ -150,8 +154,10 @@ class LayoutRowForm(forms.Form):
         choices=EXPORT_LIMIT_MODES,
         widget=forms.RadioSelect,
     )
-    export_limit_mw = _number(_("Grid export limit (MW)"), required=False)
-    inverter_capacity_mw = _number(_("Inverter capacity (MW AC, optional)"), required=False)
+    export_limit_mw = QuantityField(label=_("Grid export limit (MW)"), required=False)
+    inverter_capacity_mw = QuantityField(
+        label=_("Inverter capacity (MW AC, optional)"), required=False
+    )
 
     storage_present = forms.ChoiceField(
         label=_("Storage on site"),
@@ -159,8 +165,8 @@ class LayoutRowForm(forms.Form):
         required=True,
         error_messages={"required": CHOOSE_YES_OR_NO, "invalid_choice": CHOOSE_YES_OR_NO},
     )
-    storage_power_mw = _number(_("Power (MW)"), required=False)
-    storage_energy_mwh = _number(_("Energy (MWh)"), required=False)
+    storage_power_mw = QuantityField(label=_("Power (MW)"), required=False)
+    storage_energy_mwh = QuantityField(label=_("Energy (MWh)"), required=False)
     storage_coupling = forms.ChoiceField(
         label=_("Coupling"),
         choices=[("", _("Not known")), ("ac", _("AC")), ("dc", _("DC"))],
@@ -179,7 +185,7 @@ class LayoutRowForm(forms.Form):
     other_generation_kind = forms.CharField(
         label=_("Generation type"), max_length=120, required=False
     )
-    other_generation_power_mw = _number(_("Power (MW AC)"), required=False)
+    other_generation_power_mw = QuantityField(label=_("Power (MW AC)"), required=False)
     other_generation_in_licence = _tristate_bool(_("Inside licence"))
     other_generation_in_market_unit = _tristate_bool(_("Inside market unit"))
 
@@ -190,11 +196,9 @@ class LayoutRowForm(forms.Form):
         data = super().clean() or {}
         mode = data.get("export_limit_mode")
         if mode == "value":
-            limit = data.get("export_limit_mw")
-            if limit is None or isinstance(limit, bool) or not isfinite(limit) or limit <= 0:
+            if data.get("export_limit_mw") is None and "export_limit_mw" not in self.errors:
                 self.add_error("export_limit_mw", POSITIVE_CAPACITY)
-            else:
-                data["resolved_export_limit_mw"] = float(without_negative_zero(limit))
+            data["resolved_export_limit_mw"] = _check_positive(self, data, "export_limit_mw")
         elif mode == "zero":
             data["resolved_export_limit_mw"] = 0.0
         elif mode == "unknown":
@@ -292,6 +296,15 @@ class LayoutRowForm(forms.Form):
         return not_on_form | _marks_of_unchanged(data, unchanged)
 
 
+class ArrayPowerField(forms.DecimalField):
+    """Exact, for the DC shares, and read with either decimal separator like the other powers."""
+
+    def to_python(self, value: Any) -> Decimal | None:  # type: ignore[override]
+        text = str(value or "").strip()
+        refuse_two_readings(text)
+        return super().to_python(text.replace(",", "."))
+
+
 class ArrayForm(forms.Form):
     dc_share = forms.DecimalField(
         label=_("DC share"),
@@ -301,12 +314,11 @@ class ArrayForm(forms.Form):
         localize=True,
         widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}),
     )
-    array_dc_mw = forms.DecimalField(
+    array_dc_mw = ArrayPowerField(
         label=_("Array DC power (MWp)"),
         required=False,
         max_digits=12,
         decimal_places=6,
-        localize=True,
         widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}),
     )
     placement = forms.ChoiceField(label=_("Placement"), choices=ArrayPlacement.choices)
@@ -528,7 +540,7 @@ class StationForm(forms.Form):
         max_value=MOST_INVERTER_STATIONS,
     )
     name = forms.CharField(label=_("Name (optional)"), max_length=120, required=False)
-    ac_capacity_mw = _number(_("AC power (MW, optional)"), required=False)
+    ac_capacity_mw = QuantityField(label=_("AC power (MW, optional)"), required=False)
     inverter_make = forms.CharField(
         label=_("Inverter make (optional)"), max_length=120, required=False
     )
@@ -599,30 +611,29 @@ StationFormSet: type[BaseStationFormSet] = cast(
 
 
 def initial_row_data(revision: int, row: Row) -> dict[str, Any]:
+    limit_value: float | None = None
     if row.export_limit_mw is None:
         mode = "unknown"
-        limit_value = ""
     elif row.export_limit_mw == 0:
         mode = "zero"
-        limit_value = ""
     else:
         mode = "value"
-        limit_value = format_plain_decimal_value(row.export_limit_mw)
+        limit_value = row.export_limit_mw
     return {
         "expected_revision": revision,
         "export_limit_mode": mode,
         "export_limit_mw": limit_value,
-        "inverter_capacity_mw": format_plain_decimal_value(row.inverter_capacity_mw),
+        "inverter_capacity_mw": row.inverter_capacity_mw,
         "storage_present": _format_tristate(row.storage.present),
-        "storage_power_mw": format_plain_decimal_value(row.storage.power_mw),
-        "storage_energy_mwh": format_plain_decimal_value(row.storage.energy_mwh),
+        "storage_power_mw": row.storage.power_mw,
+        "storage_energy_mwh": row.storage.energy_mwh,
         "storage_coupling": row.storage.coupling or "",
         "storage_charges_from_grid": _format_tristate(row.storage.charges_from_grid),
         "storage_in_licence": _format_tristate(row.storage.in_licence),
         "storage_in_market_unit": _format_tristate(row.storage.in_market_unit),
         "other_generation_present": _format_tristate(row.other_generation.present),
         "other_generation_kind": row.other_generation.kind,
-        "other_generation_power_mw": format_plain_decimal_value(row.other_generation.power_mw),
+        "other_generation_power_mw": row.other_generation.power_mw,
         "other_generation_in_licence": _format_tristate(row.other_generation.in_licence),
         "other_generation_in_market_unit": _format_tristate(row.other_generation.in_market_unit),
         **_mark_fields(row.provenance),
@@ -658,7 +669,7 @@ def initial_stations_data(row: Row) -> list[dict[str, Any]]:
         {
             "number": station.number,
             "name": station.name,
-            "ac_capacity_mw": format_plain_decimal_value(station.ac_capacity_mw),
+            "ac_capacity_mw": station.ac_capacity_mw,
             "inverter_make": station.inverter_make,
             **_mark_fields(station.provenance),
         }
