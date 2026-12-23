@@ -90,6 +90,13 @@ class CallKey:
 
 
 @dataclass(frozen=True, slots=True)
+class CallOrder:
+    lane: ForecastUpdateLane
+    priority_band: int
+    focus_date: date
+
+
+@dataclass(frozen=True, slots=True)
 class DueCall:
     call_key: CallKey
     lane: str
@@ -954,6 +961,20 @@ def _validate_call_evidence(call_issues: Sequence[MethodIssue]) -> tuple[Recorde
     return tuple(validated)
 
 
+def _call_order(call_issues: Sequence[MethodIssue], today: date) -> CallOrder:
+    newest_forward_days = {
+        row.target_date
+        for row in call_issues
+        if getattr(row, "is_newest_forward", row.target_date >= today)
+    }
+    for day in (today + timedelta(days=1), today):
+        if day in newest_forward_days:
+            return CallOrder(ForecastUpdateLane.FORWARD, 0, day)
+    if newest_forward_days:
+        return CallOrder(ForecastUpdateLane.FORWARD, 1, max(newest_forward_days))
+    return CallOrder(ForecastUpdateLane.BACKGROUND, 2, max(row.target_date for row in call_issues))
+
+
 def _safe_refused_call(
     key: CallKey,
     call_issues: Sequence[MethodIssue],
@@ -997,35 +1018,13 @@ def _safe_refused_call(
         layouts_series=current_layouts,
         facts_series=current_facts,
     )
-    active_days = tuple(sorted({row.target_date for row in call_issues}))
-    newest_forward_days = tuple(
-        sorted(
-            {
-                row.target_date
-                for row in call_issues
-                if getattr(row, "is_newest_forward", row.target_date >= today)
-            }
-        )
-    )
-    tomorrow = today + timedelta(days=1)
-    if any(day in (today, tomorrow) for day in newest_forward_days):
-        lane = ForecastUpdateLane.FORWARD
-        priority_band = 0
-        focus_date = tomorrow if tomorrow in newest_forward_days else today
-    elif newest_forward_days:
-        lane = ForecastUpdateLane.FORWARD
-        priority_band = 1
-        focus_date = max(newest_forward_days)
-    else:
-        lane = ForecastUpdateLane.BACKGROUND
-        priority_band = 2
-        focus_date = max(active_days)
+    order = _call_order(call_issues, today)
     auto_candidate = any(_is_automatic_candidate(row, zone) for row in call_issues)
     return RefusedCall(
         call_key=key,
-        lane=lane,
-        priority_band=priority_band,
-        focus_date=focus_date,
+        lane=order.lane,
+        priority_band=order.priority_band,
+        focus_date=order.focus_date,
         directly_covered=True,
         automatic_candidate=auto_candidate,
         target_call_fingerprint=target_fp,
@@ -1346,41 +1345,16 @@ def _evaluate_call(
     changed_spans = [*layout_spans, *fact_spans, *excl_spans]
 
     active_days = tuple(sorted({row.target_date for row in call_issues}))
-    newest_forward_days = tuple(
-        sorted(
-            {
-                row.target_date
-                for row in call_issues
-                if getattr(row, "is_newest_forward", row.target_date >= today)
-            }
-        )
-    )
-    tomorrow = today + timedelta(days=1)
-    auto_candidate = any(_is_automatic_candidate(row, zone) for row in call_issues)
+    order = _call_order(call_issues, today)
     is_direct = any(day in direct_changed_days for day in active_days)
-    if any(day in (today, tomorrow) for day in newest_forward_days):
-        lane = ForecastUpdateLane.FORWARD
-        priority_band = 0
-        focus_date = tomorrow if tomorrow in newest_forward_days else today
-        directly_covered = is_direct
-    elif newest_forward_days:
-        lane = ForecastUpdateLane.FORWARD
-        priority_band = 1
-        focus_date = max(newest_forward_days)
-        directly_covered = is_direct
-    else:
-        lane = ForecastUpdateLane.BACKGROUND
-        if max(active_days) < today:
-            is_tail = (not is_direct) and any(
-                span_start < day <= span_end + timedelta(days=PAST_TRAINING_TAIL_DAYS)
-                for day in active_days
-                for span_start, span_end in changed_spans
-            )
-            if not is_direct and not is_tail:
-                return None, None, None
-        priority_band = 2
-        focus_date = max(active_days)
-        directly_covered = is_direct
+    if order.lane == ForecastUpdateLane.BACKGROUND and max(active_days) < today and not is_direct:
+        is_tail = any(
+            span_start < day <= span_end + timedelta(days=PAST_TRAINING_TAIL_DAYS)
+            for day in active_days
+            for span_start, span_end in changed_spans
+        )
+        if not is_tail:
+            return None, None, None
 
     cap_only_facts = bool(
         _series_changed_spans(
@@ -1448,11 +1422,11 @@ def _evaluate_call(
     return (
         DueCall(
             call_key=key,
-            lane=lane,
-            priority_band=priority_band,
-            focus_date=focus_date,
-            directly_covered=directly_covered,
-            automatic_candidate=auto_candidate,
+            lane=order.lane,
+            priority_band=order.priority_band,
+            focus_date=order.focus_date,
+            directly_covered=is_direct,
+            automatic_candidate=any(_is_automatic_candidate(row, zone) for row in call_issues),
             target_call_fingerprint=target_fp,
             reason=reason,
             target_days=target_days,

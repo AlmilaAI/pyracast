@@ -18,7 +18,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue, weather_history_reconcile
 from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
-from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
+from pyracast.method_forecasts.inputs import recorded_inputs_match
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.openmeteo.series import Model
@@ -32,6 +32,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from tests.support.delivery_health import answering_broker
+from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.morning_history import (
     AFTER,
     CATCH_UP,

@@ -81,35 +81,28 @@ def test_the_worker_arms_each_actor_time_limit(monkeypatch: pytest.MonkeyPatch) 
     assert interrupted.is_set()
 
 
-def test_a_message_of_a_removed_job_is_dropped_and_the_next_one_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+def test_the_worker_records_a_running_job_in_its_liveness_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     broker = StubBroker()
-    ran = threading.Event()
+    recorded: list[str] = []
 
     def register(target: Broker) -> None:
-        detector = dramatiq.actor(
-            broker=target, actor_name="detect_outages", queue_name="outages", max_retries=0
-        )(lambda _scan_id: ran.set())
-        queued = detector.message(1).copy(actor_name="evaluate_outage_shadow")
-        broker.enqueue(queued)
-        broker.enqueue(queued.copy(args=(), kwargs={"unknown": 1}))
-        detector.send(1)
-
-    monkeypatch.setattr(command, "make_broker", lambda: broker)
-    stub_actors(monkeypatch, detect_outages=register)
+        dramatiq.actor(broker=target, actor_name="detect_outages", queue_name="outages")(
+            lambda: recorded.extend(path.name for path in tmp_path.iterdir())
+        ).send()
 
     def drained(_self: ShutdownRequest, _timeout: float | None = None) -> bool:
         broker.join("outages", timeout=3000)
         return True
 
+    monkeypatch.setattr(command, "make_broker", lambda: broker)
+    stub_actors(monkeypatch, detect_outages=register)
     monkeypatch.setattr(ShutdownRequest, "wait", drained)
 
     call_command("worker", threads=1, liveness_dir=tmp_path)
 
-    assert ran.is_set()
-    assert broker.dead_letters == []
-    assert [entry for entry in caplog.records if entry.levelno >= logging.ERROR] == []
+    assert len(recorded) == 1
     assert list(tmp_path.iterdir()) == []
 
 

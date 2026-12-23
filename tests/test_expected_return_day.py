@@ -52,7 +52,6 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.assumed_state import AssumedState, assumed_state_for_issue
 from pyracast.method_forecasts.gate import gate_run
-from pyracast.method_forecasts.inputs import prepare_recorded_issue
 from pyracast.method_forecasts.models import SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.formats import assumed_day
@@ -74,6 +73,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.outage_signals import OutageSignal
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import System, make_system
+from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, finished_morning, issue

@@ -1337,9 +1337,10 @@ def test_layout_digest_pins_layout_while_pre_migration_issues_replay_equal(
 ) -> None:
     from django.urls import reverse
 
-    from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
+    from pyracast.method_forecasts.inputs import recorded_inputs_match
     from pyracast.plants.capacity import current_capacity
     from tests.support.api import verified_admin
+    from tests.support.forecast_replay import prepare_recorded_issue
 
     recorded_morning(replay)
     issue = replay.issue_on(FIRST)

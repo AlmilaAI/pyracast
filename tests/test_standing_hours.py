@@ -21,7 +21,6 @@ from pyracast.method_forecasts.inputs import (
     WeatherSite,
     history_refusal,
     prepare,
-    prepare_recorded_issue,
     recorded_inputs_match,
     undated_plant_facts,
 )
@@ -41,6 +40,7 @@ from tests.support.forecast_replay import (
     fixed_history,
     history_hours,
     local_hour,
+    prepare_recorded_issue,
     replay_plant,
     rewrite,
     without,
