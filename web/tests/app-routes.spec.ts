@@ -503,7 +503,7 @@ for (const anonymous of [false, true])
         if (anonymous) {
             await expect(
                 page.getByRole("button", {
-                    name: "Withdraw invitation",
+                    name: "Not now",
                     exact: true,
                 }),
             ).toBeVisible();

@@ -42,6 +42,7 @@ from tests.support.morning import DAY, REFERENCE, TICK, Morning, morning_version
 from tests.support.morning import morning as morning
 from tests.support.outage_scan import decision_evidence, readings, reference_series
 from tests.support.plant_operations import make_plant
+from tests.support.weather_accounts import UNKNOWN_KEY
 from tests.support.weather_acquisitions import FIXED, purchase
 from tests.support.weather_loads import AS_OF, WeatherScenario, charged, weather_feed
 from tests.support.weather_loads import weather as weather
@@ -134,6 +135,8 @@ def test_error_classification_scope_429_503_and_held_issuance_across_midnight(
         (401, {}, "provider_authentication_failed"),
         (403, {}, "provider_access_denied"),
         (400, QUOTA, "provider_refused"),
+        (400, UNKNOWN_KEY, "provider_authentication_failed"),
+        (400, UNKNOWN_KEY | {"error": False}, "provider_refused"),
         (429, {}, "provider_request_failed"),
         (503, {}, "provider_request_failed"),
     ):

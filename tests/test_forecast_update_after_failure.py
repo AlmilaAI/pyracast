@@ -10,14 +10,14 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Tenant
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue as issue_module
+from pyracast.method_forecasts.background_admission import ready_forecast_updates
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import (
     MAX_ATTEMPTS,
     deliver_forecast_update,
-    ready_forward_forecast_updates,
 )
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
+from pyracast.plants.models import ForecastUpdateLane, ForecastUpdateState, MethodIssueVersion
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.forecast_replay import (
@@ -47,7 +47,11 @@ class FailingPlant:
     def cycle(self, now: datetime) -> None:
         self.replay.at(now)
         reconcile_forecast_updates(now)
-        if row := ready_forward_forecast_updates(now).order_by("available_at", "pk").first():
+        if (
+            row := ready_forecast_updates(now, ForecastUpdateLane.FORWARD)
+            .order_by("available_at", "pk")
+            .first()
+        ):
             deliver_forecast_update(row.pk, bypass_admission=True)
 
     def alarms(self, now: datetime) -> tuple[int, int]:

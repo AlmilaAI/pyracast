@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import date, datetime, time, timedelta
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from django.db import close_old_connections, connection, connections
@@ -15,15 +16,17 @@ from pyracast.epias import (
     EpiasError,
     EpiasPlant,
 )
+from pyracast.metering import scheduler as metering_scheduler
 from pyracast.metering.acquisition import Claim as EpiasLease
 from pyracast.metering.acquisition import expire_requirements
 from pyracast.metering.directory_models import DirectoryRefresh
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot, MeterRequirement
-from pyracast.metering.scheduler import enqueue_due_epias_jobs
+from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
+from pyracast.metering.subscriptions import reconcile_projections
 from pyracast.plants.models import CalibrationRun
-from pyracast.plants.production import native_production_days, production_total
+from pyracast.plants.production import native_production_days
 from tests.support.job_states import complete_meter_requirements
 from tests.support.meter_acquisition import Fetcher, ProductionAdmission
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
@@ -34,6 +37,7 @@ from tests.support.metering import (
     connect,
     connected,
     day_data,
+    production_total,
     run_admitted_epias_job,
     unconnected,
 )
@@ -226,6 +230,24 @@ def test_initial_yesterday_partial_data_can_recover_after_three_attempts(
         MeterRequirement.objects.filter(period=current_check(job).period, attempts=1).count() == 5
     )
     assert snapshots_complete(job) == [False, False, False, False, True]
+
+
+def test_the_checks_of_a_night_reach_their_plants_before_the_sweep_turn_of_their_feed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, link = connected(monkeypatch)
+    feed_id = link.metersubscription_set.get(active=True).collection_id
+    other_turn = (feed_id + 1) % SWEEP_TURNS
+    reconciled = Mock(wraps=reconcile_projections)
+    monkeypatch.setattr(metering_scheduler, "reconcile_projections", reconciled)
+    midnight = NEXT_NIGHT - timedelta(hours=3)
+
+    assert enqueue_due_epias_jobs(now=midnight - timedelta(minutes=1), turn=other_turn) == []
+    reconciled.assert_not_called()
+    identifiers = enqueue_due_epias_jobs(now=midnight, turn=other_turn)
+    assert len(identifiers) == 7
+    assert enqueue_due_epias_jobs(now=midnight + SECOND, turn=other_turn) == identifiers
+    reconciled.assert_called_once_with(feed_id, midnight)
 
 
 def test_midnight_slot_and_nine_am_deadline_are_independent_of_forecasts(

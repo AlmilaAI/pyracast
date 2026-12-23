@@ -130,8 +130,8 @@ for (const language of ["en", "tr"] as const) {
         await page.locator(".comparison-date-button").first().click();
         await expect(notice).toHaveText(
             tr
-                ? "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı. Kayıt uzadıkça iyileşir."
-                : "Provisional forecast, based on 9 days of the plant's production. It improves as the record grows.",
+                ? "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı."
+                : "Provisional forecast, based on 9 days of the plant's production.",
         );
 
         await page

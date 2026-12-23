@@ -41,6 +41,7 @@ from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
     may_claim_background,
+    ready_forecast_updates,
 )
 from pyracast.method_forecasts.background_candidates import (
     ranked_background_candidates,
@@ -1037,9 +1038,9 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     )
     with patch.object(
         bg_mod,
-        "ready_forward_forecast_updates",
+        "ready_forecast_updates",
         side_effect=[
-            runtime_mod.ready_forward_forecast_updates(now),
+            ready_forecast_updates(now, ForecastUpdateLane.FORWARD),
             ForecastUpdateState.objects.none(),
         ],
     ):

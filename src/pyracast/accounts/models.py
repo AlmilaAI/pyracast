@@ -401,10 +401,13 @@ PLANT_NOTICE_MAIL = (
     OutboundMailKind.PLANT_SUSPENDED,
     OutboundMailKind.PURGE_WARNING,
 )
-EVENT_MAIL = (
-    *PLANT_NOTICE_MAIL,
+ROLE_MAIL = (
     OutboundMailKind.WORKSPACE_ADMIN_ASSIGNED,
     OutboundMailKind.WORKSPACE_ADMIN_RELEASED,
+)
+EVENT_MAIL = (
+    *PLANT_NOTICE_MAIL,
+    *ROLE_MAIL,
     OutboundMailKind.ZERO_PRICE_HOURS,
 )
 CODED_MAIL = (

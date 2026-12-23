@@ -31,6 +31,7 @@ from pyracast.plants.compared_hours import (
     aggregate_decimal_intervals,
     as_decimal,
     common_interval_minutes,
+    curtailed_hours,
     rounded_mwh,
 )
 from pyracast.plants.comparison_figure import Figure, comparison_figure
@@ -51,6 +52,7 @@ from pyracast.plants.issue_choice import (
 )
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
+    first_forecast_day,
     issue_options,
 )
 from pyracast.plants.models import MethodIssueVersion, Plant, PlantConfiguration
@@ -87,6 +89,18 @@ DEFAULT_WINDOW_DAYS = 7
 
 
 @dataclass(frozen=True, slots=True)
+class _Actual:
+    energy_mwh: Decimal | None
+    provisional: bool
+    outage: bool
+    curtailed: bool
+
+    @property
+    def comparable(self) -> bool:
+        return self.energy_mwh is not None and not (self.outage or self.curtailed)
+
+
+@dataclass(frozen=True, slots=True)
 class ComparedInterval:
     start: datetime
     end: datetime
@@ -98,6 +112,7 @@ class ComparedInterval:
     lower_error: ComparisonSide | None
     provisional_production: bool
     outage: bool
+    curtailed: bool
     scored: bool
 
 
@@ -132,6 +147,7 @@ class ComparisonResult:
     timezone: str
     start_date: date
     end_date: date
+    first_forecast_date: date | None
     evaluated_at: datetime
     forecast_times: tuple[str, ...]
     forecast_time: str | None
@@ -164,6 +180,7 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
         "timezone": result.timezone,
         "start_date": result.start_date,
         "end_date": result.end_date,
+        "first_forecast_date": result.first_forecast_date,
         "evaluated_at": result.evaluated_at,
         "forecast_times": list(result.forecast_times),
         "forecast_time": result.forecast_time,
@@ -240,6 +257,7 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
                         "lower_error": hour.lower_error,
                         "provisional_production": hour.provisional_production,
                         "outage": hour.outage,
+                        "curtailed": hour.curtailed,
                         "scored": hour.scored,
                     }
                     for hour in day.hours
@@ -621,6 +639,7 @@ def production_comparison(
         timezone=production.timezone,
         start_date=first,
         end_date=last,
+        first_forecast_date=first_forecast_day(plant.pk, today, known_by=now),
         evaluated_at=now,
         forecast_times=tuple(clock.isoformat(timespec="minutes") for clock in times),
         forecast_time=forecast_time.isoformat(timespec="minutes")
@@ -798,7 +817,8 @@ def _build_compared_day(
     day_start, day_end = local_day_bounds(production.date, zone_name)
     step = timedelta(minutes=comparison_interval_minutes)
     daylight_keys: list[IntervalKey] = []
-    actual_map: dict[IntervalKey, tuple[Decimal | None, bool, bool]] = {}
+    curtailed_spans = curtailed_hours(norm_slots, day_start)
+    actual_map: dict[IntervalKey, _Actual] = {}
     cursor = day_start.astimezone(UTC)
     end_utc = day_end.astimezone(UTC)
     while cursor < end_utc:
@@ -807,8 +827,12 @@ def _build_compared_day(
             key = (cursor, next_step)
             daylight_keys.append(key)
             actual, provisional = actual_interval_decimal(norm_slots, cursor, next_step)
-            is_outage = _overlaps_any(cursor, next_step, norm_spans) if norm_spans else False
-            actual_map[key] = (actual, provisional, is_outage)
+            actual_map[key] = _Actual(
+                actual,
+                provisional,
+                outage=_overlaps_any(cursor, next_step, norm_spans),
+                curtailed=_overlaps_any(cursor, next_step, curtailed_spans),
+            )
         cursor = next_step
 
     plan_map: Mapping[IntervalKey, Decimal] = (
@@ -825,10 +849,7 @@ def _build_compared_day(
     elif is_late_request:
         plan_state = "late"
     elif any(
-        not actual_map[k][2]
-        and actual_map[k][0] is not None
-        and forecast_map.get(k) is not None
-        and k in plan_map
+        actual_map[k].comparable and forecast_map.get(k) is not None and k in plan_map
         for k in daylight_keys
     ):
         plan_state = "paired"
@@ -862,7 +883,7 @@ def _build_compared_day(
     same_as_compared = plan_match is not None and plan_match.kind == "compared"
 
     has_any_value = any(
-        actual_map[k][0] is not None
+        actual_map[k].energy_mwh is not None
         or forecast_map.get(k) is not None
         or (plan_state in {"paired", "missing"} and k in plan_map)
         for k in daylight_keys
@@ -872,7 +893,8 @@ def _build_compared_day(
     plan_misses: list[Decimal] = []
     if has_any_value:
         for key in daylight_keys:
-            actual, provisional, is_outage = actual_map[key]
+            measured = actual_map[key]
+            actual = measured.energy_mwh
             forecast_val = forecast_map.get(key)
             planned_val = plan_map.get(key) if plan_state in {"paired", "missing"} else None
             scored = (key in scored_keys) and (forecast_val is not None)
@@ -897,8 +919,9 @@ def _build_compared_day(
                         if plan_state == "paired" and not same_as_compared
                         else None
                     ),
-                    provisional_production=provisional,
-                    outage=is_outage,
+                    provisional_production=measured.provisional,
+                    outage=measured.outage,
+                    curtailed=measured.curtailed,
                     scored=scored,
                 )
             )
@@ -987,7 +1010,7 @@ def _uncompared_reason(
     day: date,
     *,
     daylight_keys: Sequence[IntervalKey],
-    actual_map: Mapping[IntervalKey, tuple[Decimal | None, bool, bool]],
+    actual_map: Mapping[IntervalKey, _Actual],
     day_overlays: Overlays,
     waiting: set[date],
     plan_day: bool,
@@ -998,23 +1021,22 @@ def _uncompared_reason(
     picked_option: ForecastOption | None,
     zone: ZoneInfo,
 ) -> DayReason:
-    usable_actual_keys = [k for k in daylight_keys if actual_map[k][0] is not None]
+    usable_actual_keys = [k for k in daylight_keys if actual_map[k].energy_mwh is not None]
     if not usable_actual_keys:
         if day in waiting:
             return DayReason.PRODUCTION_NOT_IN_YET
         return DayReason.INCOMPLETE_OR_INVALID_DAY
-    non_outage_actual_keys = [k for k in usable_actual_keys if not actual_map[k][2]]
-    if not non_outage_actual_keys:
+    if not any(actual_map[k].comparable for k in usable_actual_keys):
         unknown_spans = tuple(
             (row.starts_at.astimezone(UTC), row.ends_at.astimezone(UTC) if row.ends_at else None)
             for row in day_overlays
             if row.effect_unknown
         )
-        if unknown_spans and any(
-            _overlaps_any(k[0], k[1], unknown_spans) for k in usable_actual_keys
-        ):
+        if any(_overlaps_any(k[0], k[1], unknown_spans) for k in usable_actual_keys):
             return DayReason.OUTAGE_IMPACT_UNKNOWN
-        return DayReason.FULL_OUTAGE
+        if all(actual_map[k].outage for k in usable_actual_keys):
+            return DayReason.FULL_OUTAGE
+        return DayReason.CURTAILED
     if forecast_time is not None:
         if picked_option is None:
             if (

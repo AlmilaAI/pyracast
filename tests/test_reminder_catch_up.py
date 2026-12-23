@@ -49,6 +49,7 @@ from tests.support.method_email import (
     MORNING,
     TODAY,
     TOMORROW,
+    earlier_forecast,
     enroll_reminder,
     finished_morning,
     issue,
@@ -538,6 +539,7 @@ def test_a_failed_recomposition_sends_the_plain_notice_with_its_due_time(
 def test_a_retry_after_the_last_update_promises_no_other_email(
     site: Site, monkeypatch: pytest.MonkeyPatch, plain: bool
 ) -> None:
+    earlier_forecast(site.facts)
     finish(morning_job(site, SlotStatus.PENDING), local("09:20"))
     if plain:
         monkeypatch.setattr(jobs, "prepare_delivery", refuse)
@@ -1309,6 +1311,7 @@ def test_a_late_email_says_when_it_was_due_in_its_language_and_not_in_its_workbo
     site: Site, language: str, data: str
 ) -> None:
     ReminderSchedule.objects.filter(pk=site.schedule.pk).update(language=language)
+    earlier_forecast(site.facts)
     if data == "saved":
         yesterdays(site)
     finish(morning_job(site, SlotStatus.PENDING), local("10:20"))

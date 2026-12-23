@@ -1,11 +1,13 @@
 import socket
 import sys
+from datetime import timedelta
 
 import psycopg
 import pytest
-from django.db import connection, connections, transaction
+from django.db import OperationalError, connection, connections, transaction
 
 from pyracast.background import deadlines
+from pyracast.db import limited_transaction
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -45,6 +47,18 @@ def test_postgresql_cancels_a_blocked_operation_and_the_session_can_continue() -
         with pytest.raises(psycopg.errors.QueryCanceled):
             contender.execute("SELECT pg_sleep(1)")
         assert contender.execute("SELECT 1").fetchone() == (1,)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_limited_transaction_ends_a_slow_statement_and_leaves_the_session_as_it_was() -> None:
+    limit = timedelta(milliseconds=100)
+    with connection.cursor() as cursor:
+        with pytest.raises(OperationalError, match="statement timeout"), limited_transaction(limit):
+            cursor.execute("SELECT pg_sleep(5)")
+        with limited_transaction(limit):
+            cursor.execute("SELECT 1")
+        cursor.execute("SELECT current_setting('statement_timeout')::interval")
+        assert cursor.fetchone() == (timedelta(seconds=60),)
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="reads Linux TCP socket options")

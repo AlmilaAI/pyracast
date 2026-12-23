@@ -17,6 +17,7 @@ from pyracast.notifications.formats import (
     energy_number,
     file_name,
     long_day,
+    recorded_day,
     subject_day,
     utc_offset,
 )
@@ -33,6 +34,7 @@ from pyracast.notifications.presentation import (
 )
 from pyracast.notifications.report_notes import (
     NBSP,
+    assumed_state_line,
     panels_text,
     since_day_text,
     stale_notice,
@@ -54,6 +56,7 @@ class ForecastMail:
     edition: str | None = None
     due_line: str = ""
     outages_url: str = ""
+    production_upload_url: str = ""
 
 
 def text_heading(plant: str) -> str:
@@ -281,6 +284,7 @@ def _day(
     later_mail_by: datetime | None = None,
     previous_total: float | None = None,
     include_hours: bool = False,
+    assumed_state: str = "",
 ) -> dict[str, object]:
     shown = figure(day)
     gap = {
@@ -292,10 +296,10 @@ def _day(
         _previous_total(previous_total, shown, units, space) + _notes(shown, units, space)
         for space in (NBSP, " ")
     )
-    status_line = update_status_line(day, timezone=timezone, today=today)
-    if status_line:
-        notes.append(status_line)
-        text_notes.append(status_line.replace(NBSP, " "))
+    for line in (assumed_state, update_status_line(day, timezone=timezone, today=today)):
+        if line:
+            notes.append(line)
+            text_notes.append(line.replace(NBSP, " "))
     return {
         "heading": heading,
         "value": ""
@@ -353,6 +357,38 @@ def render_no_forecast(
     }
 
 
+def _production_warning(report: ForecastReport, mail: ForecastMail) -> dict[str, object]:
+    today, tomorrow = (day.day for day in report.days)
+    if old := report.old_production_day:
+        return {
+            "production_warning": _(
+                "The last production record is from %(day)s. Upload a new file to keep the "
+                "forecast close."
+            )
+            % {"day": recorded_day(old, today)},
+            "production_upload_label": _("Upload production file"),
+            "production_upload_url": mail.production_upload_url,
+        }
+    latest = report.latest_usable_production_day
+    if latest is None or not latest_usable_production_is_behind(tomorrow, latest):
+        return {}
+    line = pgettext("forecast mail latest production", "Latest usable production: %(day)s") % {
+        "day": assumed_day(latest)
+    }
+    explanation = _(
+        "The forecast is corrected with production up to that day. "
+        "Until newer data arrives, it can become less accurate."
+    )
+    return {"production_warning": f"{line}. {explanation}"}
+
+
+def _unasked_state_line(report: ForecastReport) -> str:
+    state = report.assumed_state
+    if state is None or state.asked_about_in_full(report.open_losses):
+        return ""
+    return assumed_state_line(state, report.display_units, today=report.days[0].day)
+
+
 def _render_report_bodies(
     report: ForecastReport,
     *,
@@ -386,16 +422,20 @@ def _render_report_bodies(
             later_mail_by=report.later_mail_by,
             previous_total=report.previous_total,
             include_hours=True,
-        ),
-        _day(
-            today,
-            f"{_("Today's forecast")} · {long_day(today.day)}",
-            report.display_units,
-            timezone=report.timezone,
-            today=today.day,
-            missing=_("No forecast data for this day."),
-        ),
+            assumed_state=_unasked_state_line(report),
+        )
     ]
+    if today in report.mailed_days:
+        days.append(
+            _day(
+                today,
+                f"{_("Today's forecast")} · {long_day(today.day)}",
+                report.display_units,
+                timezone=report.timezone,
+                today=today.day,
+                missing=_("No forecast data for this day."),
+            )
+        )
     stale, stale_time = stale_notice(report)
     label = report.mail_plant()
     resolved_loss_prompt = (
@@ -403,22 +443,11 @@ def _render_report_bodies(
         if loss_prompt is None
         else loss_prompt
     )
-    warning = ""
-    latest = report.latest_usable_production_day
-    if latest and latest_usable_production_is_behind(tomorrow.day, latest):
-        line = pgettext("forecast mail latest production", "Latest usable production: %(day)s") % {
-            "day": assumed_day(latest)
-        }
-        explanation = _(
-            "Until new production data arrives, the forecast cannot be corrected "
-            "by the plant's own data."
-        )
-        warning = f"{line}. {explanation}"
     template_context = {
         **resolved_loss_prompt,
         **_zero_price_question(report, mail),
         "update_lead": report.update_lead,
-        "production_warning": warning,
+        **_production_warning(report, mail),
         "subject": resolved_subject,
         "preheader": _preheader(tomorrow_shown, str(days[0]["value"]), report.unit),
         "heading": text_heading(label),

@@ -19,6 +19,7 @@ export type PlantAddress = {
     forecast?: "best" | number;
     start?: string;
     end?: string;
+    whole?: boolean;
     time?: string;
     day?: string;
 };
@@ -48,7 +49,16 @@ export const routes = {
         tenant: number,
         site: number,
         section: PlantSection = "forecast",
-        { date, view, forecast, start, end, time, day }: PlantAddress = {},
+        {
+            date,
+            view,
+            forecast,
+            start,
+            end,
+            whole,
+            time,
+            day,
+        }: PlantAddress = {},
     ) {
         const query = new URLSearchParams();
         const comparison = section === "production" && view === "comparison";
@@ -69,12 +79,15 @@ export const routes = {
         ) {
             query.set("start", start);
             query.set("end", end);
+            if (whole) query.set("whole", "1");
             if (time !== undefined) query.set("time", time);
         }
         if (comparison && day && isDay(day)) query.set("day", day);
         const search = query.toString();
         return `${workspace(tenant)}plants/${site}/${section}/${search ? `?${search}` : ""}`;
     },
+    productionImport: (tenant: number, site: number): string =>
+        `${routes.plant(tenant, site, "production")}#production-import`,
 };
 
 export type Screen =
@@ -145,6 +158,7 @@ export function plantAddress(
             ...comparison,
             start,
             end,
+            ...(params.has("whole") ? { whole: true } : {}),
             time: params.get("time") ?? undefined,
         };
     }

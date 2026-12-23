@@ -3,24 +3,25 @@
 Who gets the daily forecast, when, and what it says (`src/pyracast/notifications/`).
 
 ## Settings
-- Every plant with forecast email on gets one regular email a day at 09:30 local time
-  (`REGULAR_SEND_TIME` in `send_window.py`), and an updated forecast only when the figures change.
-- Only plants approved at their current location send. A save carries the revision and member set it was
-  opened at, so a stale form cannot restore a removed member. A visible list needs its To and Cc
-  reviewed first. In `addressing.py` any Bcc choice or conflict means Bcc.
-- Turning email on sends no past slot; turning it off cancels every open email.
+- A plant with forecast email on gets one regular email a day at 09:30 local time (`send_window.py`),
+  and an updated forecast only when the figures change.
+- The first approval switches it on for whoever added the plant, unless settings are saved.
+- Only plants approved at their current location send. A stale form cannot restore a removed member. A
+  visible list needs its To and Cc reviewed first. In `addressing.py` any Bcc choice or conflict means Bcc.
+- Turning email on sends no past slot; off cancels every open email.
+- `pyracast preview_forecast_email` mails a preview to the administrator only.
 - Approval, recipients and the [console](platform-console.md) limit are checked again before sending, and
   can only shorten the list. A plant over the limit skips until its list fits. Internal recipients need an
   active platform administrator account with a unique verified primary address.
 
 ## The daily email
-- A local day gets one regular email. One that could not leave at 09:30 leaves as soon as it can the same
-  day; after local midnight it is recorded as missed.
-- It waits up to 15 minutes for the morning forecast job. When that ends without a forecast, the email
-  carries the saved forecast with a note. Without a total for tomorrow it says by when an update can
-  still follow; without any figure it has no file.
-- A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, the regular email
-  is skipped as `provisional_forecast`; the same one leaves if tomorrow settles by 15:25.
+- An email not sent at 09:30 leaves as soon as possible that day; after local midnight it is missed.
+- It waits up to 15 minutes for the morning forecast job; without it, it carries the saved forecast
+  with a note. Without a total for tomorrow it says by when an update can follow; without any figure it
+  has no file.
+- A [provisional](forecast-and-comparison.md) day is in no email; for today the block is left out. While
+  tomorrow is one, or the plant never had a settled forecast, the email is skipped as
+  `provisional_forecast`; it leaves if tomorrow settles by 15:25.
 - An email proven unsent is tried again, at most ten minutes apart, until its window closes, also when the
   sender account is refused. A refused message ends it, and so do eight workers in a row that die on it.
   An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
@@ -30,35 +31,33 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 ## Updated forecasts
 - The current forecast is compared with the last email that left or may have left. A change counts from 3%
   of the day's total or over 8% of any shared daylight hour; an hour under only an unknown effect counts in
-  the total alone. A record that moves no figure sends nothing. A complete forecast always replaces an
-  incomplete one or a notice, never the reverse.
+  the total alone. A complete forecast always replaces an incomplete one or a notice, never the reverse.
 - Two market gates take updates, before bids close and before the plan is due, in Turkish market time
   (`src/pyracast/plants/plan_source.py`): the last start is 12:25 and 15:25. Each takes one for the weather
   and a further one whenever tomorrow's outage records change. The hidden `10:15 UTC` forecast never counts.
 - An open or skipped update holds its gate; one that failed, was cancelled or had no usable recipients
   gives way to a newer change (`delivery_ends.py`).
-- An update waits 15 minutes after the last change, but never past the last minute before its cutoff. If
-  the figures return, nothing goes out. A change after 12:25 waits for the plan gate; one
-  after 15:25 is not mailed.
+- An update waits 15 minutes after the last change, at most until a minute before its cutoff. If
+  the figures return, nothing goes out.
 - It goes only to recipients of the email it replaces who may still receive it, names that email and its
   total, repeats the whole forecast and is never a plain notice. After an uncertain send it does not claim
   the earlier one arrived.
-- Customer history leaves out updates that were not needed; only a genuine miss raises an alarm.
+- Only a genuine miss raises an alarm.
 
 ## Contents
-- Use Forecast's live issued figures at the current location and basis, committed versions and
-  known overlays. Keep names, [display units](plant-details.md#display-units) and half-away-from-zero
-  rounding consistent across formats. Show tomorrow first, stopped hours as zero and incomplete hours
-  as "—", naming a stop that has not begun as planned. The body leaves out the night; the workbook lists
-  every hour of tomorrow, zero at night and empty where the forecast is missing. Name an unknown effect
-  beside a full stop. Body tables stay hourly when workbooks carry quarters.
+- Use Forecast's issued figures and overlays, with the same names,
+  [display units](plant-details.md#display-units) and rounding in every format. Show tomorrow first,
+  stopped hours as zero, incomplete hours as "—" and a stop not yet begun as planned. The body leaves
+  out the night; the workbook lists every hour of tomorrow, empty where the forecast is missing. Name
+  unknown effects beside a full stop. Body tables stay hourly.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
-  production is behind, both emails repeat Forecast's latest usable production warning without an
-  import link; a failed production read logs a fault and omits only the warning.
-  Open partial losses and full outages prompt a recorded-state question with an Outages link and
+  production is behind, both emails repeat Forecast's one warning. A plant fed by files gets it only
+  from the age in `src/pyracast/method_forecasts/production_record.py`, with a link, or as a metered
+  plant when that cannot be read in time.
+- Open partial losses and full outages prompt a question with an Outages link and
   expected return day when reached, without titles, notes or station numbers; omit damaged prompts.
+- One line names what is in service while tomorrow's total counts on less than the whole plant; in the
+  body, questions about every counted loss replace it.
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop
   answered prompts. Changed figures or status rebuild with the frozen interval and `Message-ID`; an
-  overdue retry, or one that crosses the last update time, composes again. Address
-  mismatches stop transmission.
-- `pyracast preview_forecast_email` emails the administrator's verified primary address and writes nothing.
+  overdue retry, or one past the last update time, composes again. Address mismatches stop transmission.

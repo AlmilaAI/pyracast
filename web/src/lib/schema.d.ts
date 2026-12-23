@@ -980,6 +980,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/registered-plants/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_registered_plants_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/sites/": {
         parameters: {
             query?: never;
@@ -3016,6 +3032,7 @@ export interface components {
          *     * `production_not_in_yet` - Production Not In Yet
          *     * `outage_impact_unknown` - Outage Impact Unknown
          *     * `full_outage` - Full Outage
+         *     * `curtailed` - Curtailed
          * @enum {string}
          */
         PerformanceDayReasonEnum:
@@ -3026,7 +3043,8 @@ export interface components {
             | "incomplete_or_invalid_day"
             | "production_not_in_yet"
             | "outage_impact_unknown"
-            | "full_outage";
+            | "full_outage"
+            | "curtailed";
         PerformanceHour: {
             /** Format: date-time */
             start: string;
@@ -3050,6 +3068,7 @@ export interface components {
                 | null;
             provisional_production: boolean;
             outage: boolean;
+            curtailed: boolean;
             scored: boolean;
         };
         PerformanceOutput: {
@@ -3063,6 +3082,8 @@ export interface components {
             start_date: string;
             /** Format: date */
             end_date: string;
+            /** Format: date */
+            first_forecast_date: string | null;
             /** Format: date-time */
             evaluated_at: string;
             forecast_times: string[];
@@ -3246,6 +3267,10 @@ export interface components {
                 components["schemas"]["ForecastDayBasisOutput"] | null;
             assumed_state?: components["schemas"]["AssumedStateOutput"] | null;
             provisional_record_days?: number | null;
+            /** @default false */
+            production_by_upload?: boolean;
+            /** Format: date */
+            old_production_day?: string | null;
             forecast_update: components["schemas"]["ForecastUpdateOutput"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
@@ -3935,6 +3960,17 @@ export interface components {
          * @enum {string}
          */
         RegionStatusEnum: "pending" | "approved" | "suspended" | "rejected";
+        RegisteredPlantOutput: {
+            readonly name: string;
+            readonly code: string;
+        };
+        RegisteredPlantsOutput: {
+            /** @description The closest names first, at most 8. */
+            readonly plants: components["schemas"]["RegisteredPlantOutput"][];
+            /** @description Further plants have this name too. */
+            readonly more: boolean;
+            readonly list_held: boolean;
+        };
         /**
          * @description * `licensed` - Licensed
          *     * `unlicensed_own_site` - Unlicensed, its own site uses the energy first
@@ -9812,6 +9848,74 @@ export interface operations {
             };
             /** @description Use the content type specified for this request. */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_registered_plants_retrieve: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path: {
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredPlantsOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

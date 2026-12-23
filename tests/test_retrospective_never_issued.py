@@ -74,7 +74,7 @@ def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_e
             answer = _api_answer(
                 read,
                 "performance",
-                issue_queries=2,
+                issue_queries=3,
                 start_date=local_day(-period).isoformat(),
                 end_date=local_day(-1).isoformat(),
                 **({"forecast_time": chosen} if chosen else {}),

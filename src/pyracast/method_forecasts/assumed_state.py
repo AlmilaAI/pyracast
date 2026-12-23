@@ -1,7 +1,13 @@
+import logging
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import date
+from typing import Any, Self
 from zoneinfo import ZoneInfo
 
+from pyracast.background.failures import log_failure
+from pyracast.db import limited_transaction
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.capacity_timeline import (
@@ -12,12 +18,31 @@ from pyracast.incidents.capacity_timeline import (
 )
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.open_losses import OpenLossPrompt, decode_optional_day
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.inputs import pinned_ids, pins_reads, recorded_capacity_until
+from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.plants.capacity import begun_by, local_day
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued, capacity_rows_for_source
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class CountedLoss:
+    """A partial loss in the words of the mail's question about it."""
+
+    since: date
+    stations_out_count: int | None
+    panels_mwp: float | None
+
+    @classmethod
+    def from_outage(cls, outage: PartialOutage, zone: str) -> Self:
+        return cls(
+            local_day(outage.starts_at, zone), len(outage.stations) or None, outage.panels_mw
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,9 +52,34 @@ class AssumedState:
     panels_mwp: float
     whole_plant: bool
     since: date | None = None
+    losses: tuple[CountedLoss, ...] = ()
 
     def as_dict(self) -> dict[str, object]:
-        return {**asdict(self), "since": self.since.isoformat() if self.since else None}
+        return {
+            **asdict(self),
+            "since": self.since.isoformat() if self.since else None,
+            "losses": [{**asdict(loss), "since": loss.since.isoformat()} for loss in self.losses],
+        }
+
+    @classmethod
+    def from_dict(cls, stored: Mapping[str, Any]) -> Self:
+        return cls(
+            **{
+                **stored,
+                "since": decode_optional_day(stored["since"]),
+                "losses": tuple(
+                    CountedLoss(**{**loss, "since": date.fromisoformat(loss["since"])})
+                    for loss in stored["losses"]
+                ),
+            }
+        )
+
+    def asked_about_in_full(self, prompts: Iterable[OpenLossPrompt]) -> bool:
+        asked = Counter(
+            CountedLoss(prompt.since, prompt.stations_out_count, prompt.panels_mwp)
+            for prompt in prompts
+        )
+        return Counter(self.losses) <= asked
 
 
 def _partial(plant_id: int, ids: list[int]) -> tuple[PartialOutage, ...]:
@@ -110,13 +160,17 @@ def assumed_state_for_issue(
         if facts_digest(facts) != stored["facts_sha256"]:
             raise ValueError("Recorded capacity in service does not match the forecast.")
         timeline = capacity_timeline(rows, losses, zone)
-        state = _uninterrupted_state(timeline, start, issue.target_date)
+        in_force = timeline.on(issue.target_date).losses
+        state = replace(
+            _uninterrupted_state(timeline, start, issue.target_date),
+            losses=tuple(CountedLoss.from_outage(loss, zone) for loss in in_force),
+        )
         if (
             not state.whole_plant
             and state.since
             and any(
                 local_day(loss.starts_at, zone) != state.since
-                for loss in timeline.on(issue.target_date).losses
+                for loss in in_force
                 if loss.back_at is None
             )
         ):
@@ -131,6 +185,18 @@ def safe_assumed_state(
         return assumed_state_for_issue(issue, version=version)
     except DamagedStoredDataError as damage:
         log_fault("plant", issue.plant_id, issue.target_date, "assumed_state", damage)
+        return None
+
+
+def limited_assumed_state(
+    issue: MethodIssue, version: MethodIssueVersion | None
+) -> AssumedState | None:
+    """Call it outside a transaction: a read that fails or takes too long gives no state."""
+    try:
+        with limited_transaction(READ_LIMIT):
+            return safe_assumed_state(issue, version=version)
+    except Exception as error:
+        log_failure(logger, "assumed_state_read_failed", error, plant_id=issue.plant_id)
         return None
 
 

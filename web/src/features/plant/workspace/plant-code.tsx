@@ -11,7 +11,7 @@ import { cadence, useApiQuery, useOwner, type Stored } from "@/lib/api/query";
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { normalizeEic } from "@/features/portfolio/eic";
-import { EicField } from "@/features/portfolio/plant-configuration-fields";
+import { PlantCodeEntry } from "@/features/portfolio/plant-code-entry";
 import {
     FieldErrors,
     formText,
@@ -209,6 +209,7 @@ export function PlantCode({
             (target && find(`[data-focus="${target}"]`)) ??
             (waiting ? heading : null) ??
             find('[data-focus="correct"],[data-focus="change"]') ??
+            codeInputRef.current ??
             find(":is(button,input):enabled") ??
             heading
         )?.focus();
@@ -300,12 +301,13 @@ export function PlantCode({
                 >
                     <fieldset disabled={submitting}>
                         <div className={styles.codeField}>
-                            <EicField
+                            <PlantCodeEntry
                                 key={initial}
+                                tenant={scope.tenant_id}
                                 name="code"
                                 initial={initial}
                                 required
-                                inputRef={cancelable ? codeInputRef : undefined}
+                                inputRef={codeInputRef}
                             />
                         </div>
                         <div className="form-footer">

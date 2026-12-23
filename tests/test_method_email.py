@@ -22,6 +22,7 @@ from tests.support.method_email import (
     TODAY,
     TOMORROW,
     UPDATE_LEAD,
+    earlier_forecast,
     finished_morning,
     issue,
 )
@@ -116,6 +117,7 @@ def test_failed_and_free_issues_leave_method_days_missing(
     today_available: bool,
 ) -> None:
     _, _, delivery, facts = method_email
+    earlier_forecast(facts)
     issue(facts, TOMORROW, SLOT - timedelta(hours=2), 60, status="too_few_members")
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 70, mode="free")
     if today_available:
@@ -288,11 +290,10 @@ def test_email_shows_the_figure_and_names_the_missing_day(
 
 
 def test_email_without_either_day_has_no_figures_or_workbook(
-    monkeypatch: pytest.MonkeyPatch,
+    method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    from tests.support.notification_report_data import report_delivery
-
-    _, _, delivery = report_delivery(monkeypatch, with_snapshot=False)
+    _, _, delivery, facts = method_email
+    earlier_forecast(facts)
     delivered = process_notification(delivery.pk, SLOT)
     assert delivered
     delivery.refresh_from_db()
@@ -1196,9 +1197,15 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
     ]
 
     asked_body = str(asked_sent.body)
-    control_body = str(control_sent.body)
     asked_html = str(asked_sent.alternatives[0][0])
-    control_html = str(control_sent.alternatives[0][0])
+    # Without questions the assumed plant state stands in their place, a note under the total.
+    label = "In service: " if language == "en" else "Devrede: "
+    assert label not in asked_body
+    assert label not in asked_html
+    control_body, control_html = (
+        "".join(row for row in text.splitlines(keepends=True) if label not in row)
+        for text in (str(control_sent.body), str(control_sent.alternatives[0][0]))
+    )
     assert "\xa0" not in asked_body
     assert "Assumes:" not in asked_body
     assert "Varsay\u0131m:" not in asked_body

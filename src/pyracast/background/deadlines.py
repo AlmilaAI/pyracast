@@ -58,6 +58,7 @@ class ActorBound:
 ACTORS: dict[str, ActorBound] = {
     "collect_forecast": ActorBound(LEASE, TIME_LIMIT),
     "collect_morning_weather": ActorBound(LEASE, TIME_LIMIT),
+    "check_weather_access": ActorBound(LEASE, TIME_LIMIT),
     "issue_method_forecast": ActorBound(LEASE, TIME_LIMIT),
     "update_forecast_forward": ActorBound(LEASE, TIME_LIMIT),
     "update_forecast_background": ActorBound(LEASE, TIME_LIMIT),

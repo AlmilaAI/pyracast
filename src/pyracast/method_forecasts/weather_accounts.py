@@ -1,3 +1,5 @@
+import logging
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import partial
@@ -6,7 +8,7 @@ from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -15,6 +17,7 @@ from pyracast.hosted_weather.capacity import (
     capacity,
     fingerprints,
     lock_service,
+    refused_access,
     reset_after,
     weather_credential_condition,
 )
@@ -30,16 +33,23 @@ from pyracast.hosted_weather.models import (
     WeatherTerms,
     WeatherUsage,
 )
-from pyracast.openmeteo.access import configured_access
+from pyracast.openmeteo.access import Access, configured_access
 from pyracast.openmeteo.client import ExchangeKind
 
 from .slots import reopen_refused_morning
 from .weather_history_operations import _locked_platform
 
+logger = logging.getLogger(__name__)
+REQUEST_ACCEPTED = "request_accepted"
 
-def _audit(actor: Platform, service: WeatherService, message: str) -> None:
+
+def _revise(service: WeatherService, *changed: str) -> None:
     service.revision += 1
-    service.save()
+    service.save(update_fields=["revision", *changed])
+
+
+def _audit(actor: Platform, service: WeatherService, message: str, *changed: str) -> None:
+    _revise(service, *changed)
     LogEntry.objects.create(
         user=actor.user,
         content_type=ContentType.objects.get_for_model(service),
@@ -85,6 +95,7 @@ def set_weather_unverified_exposure(
         actor,
         service,
         f"Unverified exposure set to {unverified_opening_weight}. Reference {reference}.",
+        "unverified_opening_weight",
     )
 
 
@@ -149,7 +160,7 @@ def update_weather_terms(
         effective_from=now,
         recorded_at=now,
     )
-    _audit(actor, service, f"Verified weather terms {expected_version + 1}.")
+    _audit(actor, service, f"Verified weather terms {expected_version + 1}.", "active_terms")
 
 
 @transaction.atomic
@@ -263,6 +274,26 @@ def _proof(
     return kind == "endpoint_fixed"
 
 
+def _close(
+    incidents: Iterable[WeatherIncident],
+    now: datetime,
+    *,
+    evidence_kind: str,
+    evidence_at: datetime,
+    evidence_reference: str,
+    remedy_note: str = "",
+) -> None:
+    for incident in incidents:
+        incident.status = "resolved"
+        incident.resolution_evidence_at = evidence_at
+        incident.resolution_reference = evidence_reference
+        incident.resolution_evidence_kind = evidence_kind
+        incident.remedy_note = remedy_note
+        incident.resolved_at = now
+        incident.save()
+    transaction.on_commit(partial(reopen_refused_morning, now))
+
+
 @transaction.atomic
 def resolve_weather_incident(
     access: WorkspaceAccess,
@@ -301,19 +332,52 @@ def resolve_weather_incident(
         or not _proof(service, incident, evidence_kind, remedy_note, current)
     ):
         raise ValidationError(_("Provide dated evidence matching this incident."))
-    incident.status = "resolved"
-    incident.resolution_evidence_at = evidence_at
-    incident.resolution_reference = evidence_reference
-    incident.resolution_evidence_kind = evidence_kind
-    incident.remedy_note = remedy_note
-    incident.resolved_at = current
-    incident.save()
+    _close(
+        [incident],
+        current,
+        evidence_kind=evidence_kind,
+        evidence_at=evidence_at,
+        evidence_reference=evidence_reference,
+        remedy_note=remedy_note,
+    )
     _audit(
         actor,
         service,
         f"Resolved weather incident {incident.pk}, generation {expected_generation}.",
     )
-    transaction.on_commit(partial(reopen_refused_morning, current))
+    return True
+
+
+@transaction.atomic(durable=True)
+def reopen_accepted_access(
+    access: Access, receipt: WeatherReceipt, answered: Mapping[int, datetime], now: datetime
+) -> bool:
+    """Close the refusals an accepted request was sent for, unless anything happened to them since.
+
+    `answered` holds each refusal open when the request was sent and when it was last observed.
+    """
+    service = lock_service(access.mode, access)
+    refusals = list(refused_access(service.mode).select_for_update(of=("self",)).order_by("pk"))
+    if (
+        not receipt.settled_at
+        or receipt.credential_generation != service.credential_generation
+        or weather_credential_condition(service, access)
+        or {row.pk: row.last_observed_at for row in refusals} != answered
+    ):
+        return False
+    _close(
+        refusals,
+        now,
+        evidence_kind=REQUEST_ACCEPTED,
+        evidence_at=receipt.settled_at,
+        evidence_reference=str(receipt.token),
+    )
+    _revise(service)
+    logger.info(
+        "weather_access_reopened incidents=%s receipt=%s",
+        ",".join(str(row.pk) for row in refusals),
+        receipt.token,
+    )
     return True
 
 
@@ -322,6 +386,7 @@ def change_weather_credential(access: WorkspaceAccess, action: str, deployment_r
     actor = _locked_platform(access)
     current = configured_access()
     service = lock_service("paid", current if action == "pause" and current.key else None)
+    changed = ["admission_paused"]
     if action == "pause":
         service.admission_paused = True
     elif action == "resume":
@@ -346,8 +411,17 @@ def change_weather_credential(access: WorkspaceAccess, action: str, deployment_r
         service.credential_deployment_ref = deployment_ref
         service.credential_attested_at = timezone.now()
         service.admission_paused = False
+        changed += [
+            "credential_generation",
+            "credential_fingerprint",
+            "credential_deployment_ref",
+            "credential_attested_at",
+        ]
     _audit(
-        actor, service, f"Credential action {action} at generation {service.credential_generation}."
+        actor,
+        service,
+        f"Credential action {action} at generation {service.credential_generation}.",
+        *changed,
     )
 
 
@@ -408,5 +482,8 @@ def weather_account(now: datetime) -> dict[str, object]:
         incidents=list(
             WeatherIncident.objects.filter(status="open").select_related("service").order_by("pk")
         ),
+        reopened_at=WeatherIncident.objects.filter(
+            service=service, resolution_evidence_kind=REQUEST_ACCEPTED
+        ).aggregate(at=Max("resolved_at"))["at"],
         pending=WeatherReceipt.objects.filter(service=service, status__in=ACTIVE_CLAIMS).count(),
     )

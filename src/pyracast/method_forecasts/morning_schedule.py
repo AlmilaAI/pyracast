@@ -8,7 +8,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 from pyracast.background.deadlines import PUBLISH_BATCH
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError, isolate
 from pyracast.background.lease import claimable
-from pyracast.hosted_weather.capacity import provider_denial
+from pyracast.hosted_weather.capacity import open_denials, provider_denial
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import MorningOpportunity, WeatherFeed
 from pyracast.hosted_weather.models import (
@@ -161,7 +161,7 @@ def schedule_morning_opportunities(now: datetime) -> None:
             )
             pending.filter(pk__in=ids).update(status=Status.SUPERSEDED)
     check = due_check(reference, SlotPhase.WINDOW, now)
-    if check is None or provider_denial(Mode.PAID):
+    if check is None:
         return
     covered = MorningOpportunity.objects.filter(
         Q(all_gates_settled=True) | Q(check_at=check),
@@ -173,6 +173,7 @@ def schedule_morning_opportunities(now: datetime) -> None:
     )
     feeds = (
         _profiles(reference, check)
+        .exclude(Exists(open_denials(Mode.PAID)))
         .exclude(Exists(covered))
         .exclude(pk__in=DEFERRED.active(now))
         .order_by("pk")

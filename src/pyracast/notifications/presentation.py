@@ -14,6 +14,7 @@ from pyracast.incidents.open_losses import (
     decode_optional_day,
 )
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, FORECAST_INTERVAL_MINUTES
@@ -59,12 +60,20 @@ class ForecastReport(MailIdentity):
     display_units: DisplayUnits
     stale: bool
     latest_usable_production_day: date | None = None
+    old_production_day: date | None = None
+    assumed_state: AssumedState | None = None
     update_lead: str = ""
     previous_total: float | None = None
     later_mail_by: datetime | None = None
     open_losses: tuple[OpenLossPrompt, ...] = ()
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
     zero_price_hours: ZeroPriceHours | None = None
+    today_provisional: bool = False
+
+    @property
+    def mailed_days(self) -> tuple[ReportDay, ...]:
+        """An email carries no provisional forecast, and must not say that today has none."""
+        return self.days[1:] if self.today_provisional else self.days
 
     @property
     def unit(self) -> str:
@@ -423,6 +432,10 @@ def present_report(
         latest_usable_production_day=date.fromisoformat(latest)
         if isinstance(latest := context.get("latest_usable_production_day"), str)
         else None,
+        old_production_day=decode_optional_day(context.get("old_production_day")),
+        assumed_state=AssumedState.from_dict(state)
+        if isinstance(state := context.get("assumed_state"), Mapping)
+        else None,
         update_lead=cast(str, context.get("update_lead", "")),
         previous_total=cast(float | None, context.get("previous_total_mwh")),
         later_mail_by=datetime.fromisoformat(later)
@@ -437,4 +450,5 @@ def present_report(
         zero_price_hours=ZeroPriceHours.from_dict(question)
         if isinstance(question := context.get("zero_price_hours"), Mapping)
         else None,
+        today_provisional=context.get("today_provisional") is True,
     )

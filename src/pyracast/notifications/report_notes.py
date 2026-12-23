@@ -4,10 +4,12 @@ from zoneinfo import ZoneInfo
 from django.utils.translation import gettext as _
 from django.utils.translation import pgettext
 
+from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.notifications.formats import (
     assumed_day,
     moment_text,
     panel_power_number,
+    recorded_day,
     update_moment_text,
 )
 from pyracast.notifications.models import ForecastMailUpdateStatus
@@ -28,6 +30,22 @@ def panels_text(panels_mwp: float, units: DisplayUnits) -> str:
 
 def since_day_text(day: date) -> str:
     return assumed_day(day).replace(" ", NBSP)
+
+
+def assumed_state_line(state: AssumedState, units: DisplayUnits, *, today: date) -> str:
+    in_service = panels_text(state.panels_mwp, units)
+    if state.stations_in_service != state.station_count:
+        in_service = _("%(working)d/%(count)d stations, %(panels)s") % {
+            "working": state.stations_in_service,
+            "count": state.station_count,
+            "panels": in_service,
+        }
+    if state.since is None:
+        return _("In service: %(state)s") % {"state": in_service}
+    return _("In service: %(state)s (since %(day)s)") % {
+        "state": in_service,
+        "day": recorded_day(state.since, today).replace(" ", NBSP),
+    }
 
 
 def stale_notice(report: ForecastReport) -> tuple[str, str]:

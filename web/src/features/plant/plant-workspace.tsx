@@ -29,6 +29,7 @@ import { ExportPlant } from "@/ui/export-plant";
 import { useAnnounce } from "@/ui/live-region";
 import { usePageTitle } from "@/ui/page-title";
 import { PlantUnits } from "@/ui/plant-units";
+import { Notice } from "@/ui/ui";
 import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
@@ -145,7 +146,8 @@ export function PlantWorkspace({
     const portfolio = routes.portfolio(tenantId);
     const changed = () => refresh.workspace(tenantId);
     const isPending = status === "pending";
-    const awaitsFirstApproval = isPending && !configuration;
+    const neverApproved =
+        (isPending || status === "rejected") && !configuration;
     const [comparisonDays, setComparisonDays] = useState<PlantDays>();
     const tomorrow = plantDay(timezone, 1);
     const forecastDate = date ?? tomorrow;
@@ -155,7 +157,7 @@ export function PlantWorkspace({
     const shownDays: PlantDays | undefined =
         tab === "forecast"
             ? [forecastDate, forecastDate]
-            : tab !== "production"
+            : tab !== "production" || neverApproved
               ? undefined
               : productionView === "comparison"
                 ? comparisonDays
@@ -220,7 +222,14 @@ export function PlantWorkspace({
                     </p>
                 )}
                 <PlantConnectionNotice />
-                <ReviewNotice region={region} scope={scope} />
+                <ReviewNotice
+                    region={region}
+                    scope={scope}
+                    correcting={
+                        tab === "settings" &&
+                        plantView("settings", address) === "configuration"
+                    }
+                />
                 <ViewNav
                     tabs
                     label={t("plantSections")}
@@ -238,7 +247,7 @@ export function PlantWorkspace({
                         fallback={<p role="status">{t("loadingSection")}</p>}
                     >
                         {tab === "forecast" ? (
-                            awaitsFirstApproval ? (
+                            neverApproved ? (
                                 <PendingPlantSummary
                                     plant={currentPlant}
                                     region={region}
@@ -296,6 +305,8 @@ export function PlantWorkspace({
                                     navigate(portfolio);
                                 }}
                             />
+                        ) : neverApproved ? (
+                            <Notice>{t("productionAfterApproval")}</Notice>
                         ) : (
                             <ProductionSection
                                 scope={scope}

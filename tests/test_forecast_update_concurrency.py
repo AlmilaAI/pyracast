@@ -29,7 +29,7 @@ from pyracast.method_forecasts.forecast_update_runtime import (
     _clear_state,
     deliver_forecast_update,
 )
-from pyracast.method_forecasts.forecast_update_scope import assess_plant_due_calls
+from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -330,7 +330,7 @@ def test_concurrent_stop_changing_sibling_day_fingerprint_discards_publish_and_r
     # Next delivery commits with the updated day_fingerprint for FIRST + 1.
     deliver_forecast_update(state.pk, bypass_admission=True)
     day2 = FIRST + timedelta(days=1)
-    due_after = assess_plant_due_calls(rp.plant, run_at + timedelta(minutes=1))
+    due_after = assess_plant_calls(rp.plant, run_at + timedelta(minutes=1)).due
     assert not due_after
     ver_day2 = MethodIssueVersion.objects.get(issue=rp.issue_on(day2), version_number=1)
     assert ver_day2.call_fingerprint == call_fp_before

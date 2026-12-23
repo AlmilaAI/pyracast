@@ -414,7 +414,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         };
         await expect(page.getByText("Updated 11:42")).toBeVisible();
         expect(await fileName()).toContain(
-            "-2026-11-12-20261111T0840-20261111T1142-generation",
+            "-2026-11-12-20261111T1142-generation",
         );
         await page
             .getByRole("button", { name: "Show the 08:40 forecast" })

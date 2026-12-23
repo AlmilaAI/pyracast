@@ -1330,6 +1330,27 @@ def select_configuration_provider_hours(
     )
 
 
+def latest_provider_day(plant: Plant, after: date, cutoff: datetime) -> date | None:
+    """The newest day after `after` with a meter reading that forecasts still learn from: also one
+    of a held connection or of a plant restored from the recycle bin."""
+    configurations = meter_configurations_at(plant, cutoff)
+    zone = plant.region.timezone
+    _, first = local_day_bounds(after, zone)
+    market_days = (
+        _current_meter_snapshots(configurations, cutoff, MEASUREMENT_POLICY, through_hold=True)
+        .filter(target_date__gte=first.astimezone(TIMEZONE).date())
+        .order_by("-target_date")
+        .distinct("target_date")
+        .values_list("target_date", flat=True)[:CADENCE_PROVIDER_DAY_LOOKBACK]
+    )
+    for market_day in market_days:
+        start, end = local_day_bounds(market_day, str(TIMEZONE))
+        rows = select_configuration_provider_hours(configurations, max(start, first), end, cutoff)
+        if rows:
+            return rows[-1].starts_at.astimezone(ZoneInfo(zone)).date()
+    return None
+
+
 def effective_connection_snapshots(
     connection: EpiasConnection, configuration: PlantConfiguration, cutoff: datetime
 ) -> list[EpiasSnapshot]:

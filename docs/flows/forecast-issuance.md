@@ -46,8 +46,8 @@ per plant for today and the following two days.
   horizons, and keep original cutoffs on replay. Repairs use request-point daylight; plan comparisons
   and calculation use site daylight. Permanent model gaps
   (`src/pyracast/hosted_weather/completeness.py`) never trigger waits.
-- Buyers share leases and rate limits; account refusals last until resolved in Settings and stop
-  history work, not morning fallbacks.
+- Buyers share leases and rate limits; [account refusals](hosted-weather.md#point-feeds) stop history
+  work, not morning fallbacks.
 - Live issues (`origin='live'`) stay immutable for mail and as-issued evaluation readers; later outage or
   capacity changes append `MethodIssueVersion` rows (or `MethodIssueRefusal` rows on permanent refusal) from
   each live call's recorded weather and pre-exclusion meter inputs without calling weather providers, while

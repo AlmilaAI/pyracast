@@ -22,9 +22,9 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import recipient_limit, recipient_refusal
 from pyracast.notifications.recipients import effective_recipients, freeze_recipients
 from pyracast.notifications.reminder_slot import (
+    record_too_short,
     regular_deliveries,
     slot_days,
-    tomorrow_provisional,
 )
 from pyracast.notifications.report_data import report_plant
 from pyracast.notifications.send_window import PREPARATION_GRACE, regular_slot, slot_closed
@@ -200,7 +200,7 @@ def _reopen_settled(
 def _reopen(delivery: NotificationDelivery, now: datetime) -> int | None:
     schedule = delivery.schedule
     plant = report_plant(delivery)
-    if plant is None or tomorrow_provisional(delivery, plant.pk, now):
+    if plant is None or record_too_short(delivery, plant.pk, now):
         return None
     with transaction.atomic():
         Tenant.objects.select_for_update().get(pk=schedule.region.tenant_id)

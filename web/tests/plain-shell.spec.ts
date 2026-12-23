@@ -743,16 +743,22 @@ test("public home start text and sign-up heading omit workspace wording and dupl
 }) => {
     await page.goto("/");
     await expect(
-        page.getByText("Create an account and add your plant.", {
-            exact: true,
-        }),
+        page.getByText(
+            "Add your plant. The last 14 days of hourly production are enough for a forecast.",
+            {
+                exact: true,
+            },
+        ),
     ).toBeVisible();
 
     await page.goto("/tr/");
     await expect(
-        page.getByText("Hesabınızı oluşturun ve santralinizi ekleyin.", {
-            exact: true,
-        }),
+        page.getByText(
+            "Santralinizi ekleyin. Son 14 günün saatlik üretimi tahmin için yeter.",
+            {
+                exact: true,
+            },
+        ),
     ).toBeVisible();
 
     await page.route("**/api/session/", (route) =>

@@ -6,6 +6,7 @@ import { api } from "@/lib/api/client";
 import { ApiError, displayMessage } from "@/lib/api/errors";
 import { useRefresh } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
+import { unknownPowerText } from "@/features/plant/forecast-notice";
 import { useTrash } from "@/features/trash/bin";
 import { useFormat } from "@/lib/format/use-format";
 import {
@@ -45,7 +46,7 @@ import {
     refusalTarget,
     unplacedFields,
 } from "./onboarding-steps";
-import { EicField } from "./plant-configuration-fields";
+import { PlantCodeEntry } from "./plant-code-entry";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
 import {
     clearCreatedPlantArrivalFor,
@@ -1129,6 +1130,11 @@ export function PlantOnboarding({
                                         }
                                     />
                                 )}
+                                {answers.mount_card === "other" && (
+                                    <Notice>
+                                        {t("otherMountForecastNotice")}
+                                    </Notice>
+                                )}
                                 {(answers.mount_card === "roof" ||
                                     answers.mount_card === "ground_fixed") && (
                                     <ChoiceCards
@@ -1208,8 +1214,9 @@ export function PlantOnboarding({
                                                 }
                                             />
                                         )}
-                                        <EicField
+                                        <PlantCodeEntry
                                             key={eicResetKey}
+                                            tenant={tenant}
                                             initial={answers.eic}
                                             label={t("marketCodeLabel")}
                                             hint={t("marketCodeHint")}
@@ -1277,6 +1284,31 @@ export function PlantOnboarding({
                                         powerUnit,
                                     )}
                                 />
+                                {answers.permitted_power_mode ===
+                                    "not_sure" && (
+                                    <Notice>
+                                        {unknownPowerText(
+                                            t,
+                                            {
+                                                code:
+                                                    answers.licence_choice ===
+                                                    "unlicensed_own_site"
+                                                        ? "missing_inverter_capacity"
+                                                        : "export_limit_not_known",
+                                                missing_field:
+                                                    answers.licence_choice ===
+                                                    "licensed"
+                                                        ? "licence_power"
+                                                        : "agreement_power",
+                                            },
+                                            {
+                                                locale,
+                                                surface: "registration",
+                                                canWrite: true,
+                                            },
+                                        )}
+                                    </Notice>
+                                )}
                                 {answers.licence_choice ===
                                     "unlicensed_own_site" && (
                                     <ChoiceCards
@@ -1296,6 +1328,11 @@ export function PlantOnboarding({
                                             }),
                                         )}
                                     />
+                                )}
+                                {answers.surplus_to_grid === "no" && (
+                                    <Notice>
+                                        {t("zeroExportLimitForecastNotice")}
+                                    </Notice>
                                 )}
                                 <Field
                                     type="date"

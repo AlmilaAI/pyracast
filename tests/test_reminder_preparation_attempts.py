@@ -37,6 +37,7 @@ from tests.support.method_email import (
     MORNING,
     TODAY,
     TOMORROW,
+    earlier_forecast,
     enroll_reminder,
     finished_morning,
     issue,
@@ -487,7 +488,8 @@ def test_a_failed_readiness_check_spends_an_attempt_and_sends_the_plain_notice(
     caplog: pytest.LogCaptureFixture,
     failure: str,
 ) -> None:
-    plant, delivery, _, now = waiting_delivery(monkeypatch)
+    plant, delivery, facts, now = waiting_delivery(monkeypatch)
+    earlier_forecast(facts)
     assert method_waiting(delivery, plant.pk, now)
     sentinel = now + timedelta(days=1)
     checks: list[int] = []

@@ -346,6 +346,52 @@ test("an unlicensed plant keeps the EIC code in sight while a proposal is open a
     await expect(heading).toBeVisible();
 });
 
+test("a plant found by its name is proposed by its code and confirmed by its name", async ({
+    page,
+}) => {
+    const found = codeState("v2", undefined, {
+        state: "found",
+        id: 10,
+        code: CODE_A,
+        registered_name: NAME_A,
+    });
+    const mock = await setupAdminSettings(page, {
+        initialState: codeState("v1"),
+        onPost: () => ({ status: 200, json: found }),
+    });
+    await page.route("**/api/tenants/1/registered-plants/?*", (route) =>
+        route.fulfill({
+            json: {
+                plants: [{ name: NAME_A, code: CODE_A }],
+                more: false,
+                list_held: true,
+            },
+        }),
+    );
+    await page.goto(SETTINGS_URL);
+    await page
+        .getByRole("searchbox", { name: "Find your plant by name" })
+        .fill("alpha");
+    await page
+        .getByRole("button", { name: `${NAME_A} ${CODE_A}`, exact: true })
+        .click();
+    await expect(codeField(page, TEXT.en.eicLabel)).toHaveValue(CODE_A);
+    expect(mock.posts).toEqual([]);
+    await page.getByRole("button", { name: TEXT.en.checkCode }).click();
+    await expect(
+        page.getByText(TEXT.en.firstFound(NAME_A, CODE_A)),
+    ).toBeVisible();
+    await page
+        .getByRole("button", { name: TEXT.en.connect, exact: true })
+        .click();
+    await expect
+        .poll(() => mock.posts)
+        .toEqual([
+            { operation: "propose", expected_version: "v1", code: CODE_A },
+            { operation: "connect", expected_version: "v2", proposal_id: 10 },
+        ]);
+});
+
 test("technical details carry no EIC code field and save in one tap", async ({
     page,
 }) => {
@@ -1375,7 +1421,7 @@ test("accepting a pending code refreshes Forecast before polling", async ({
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
         page.getByText(
-            "After approval, forecasts wait for enough production and weather history.",
+            "The first forecast needs at least 7 days of market meter readings; past days count too.",
         ),
     ).toBeVisible();
     await expect(
@@ -1718,7 +1764,7 @@ test("only Withdraw code gives up a confirmed match", async ({ page }) => {
 });
 
 for (const language of ["en", "tr"] as const) {
-    test(`Settings keeps a single visible code label and a compact input (${language})`, async ({
+    test(`Settings names the code field beside the name search and keeps it compact (${language})`, async ({
         page,
     }) => {
         const t = TEXT[language];
@@ -1739,7 +1785,7 @@ for (const language of ["en", "tr"] as const) {
                 width: element.getBoundingClientRect().width,
                 pageWidth: document.documentElement.scrollWidth,
             }));
-            expect(field.label).toBeLessThanOrEqual(1);
+            expect(field.label).toBeGreaterThan(1);
             expect(field.font).toContain("monospace");
             expect(field.width).toBeLessThan(300);
             expect(field.pageWidth).toBeLessThanOrEqual(width);

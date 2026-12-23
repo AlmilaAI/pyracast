@@ -316,14 +316,12 @@ export function forecastExport(
     {
         scenario,
         file,
-        fetchedAt,
-        updatedAt,
+        madeAt,
         resolutionMinutes,
     }: {
         scenario: ScenarioStatus | null;
         file: string;
-        fetchedAt?: string;
-        updatedAt?: string;
+        madeAt?: string;
         resolutionMinutes?: number | null;
     },
 ): ExportFile {
@@ -333,8 +331,7 @@ export function forecastExport(
             plant,
             file,
             date ?? "",
-            fileTime(fetchedAt, plant.timezone),
-            fileTime(updatedAt, plant.timezone),
+            fileTime(madeAt, plant.timezone),
         ),
         [
             ...timeColumns<ForecastRow>(

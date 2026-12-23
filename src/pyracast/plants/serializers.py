@@ -857,6 +857,7 @@ class PerformanceHour(serializers.Serializer[dict[str, Any]]):
     lower_error = serializers.ChoiceField(choices=COMPARISON_SIDES, allow_null=True)
     provisional_production = serializers.BooleanField()
     outage = serializers.BooleanField()
+    curtailed = serializers.BooleanField()
     scored = serializers.BooleanField()
 
 
@@ -921,6 +922,7 @@ class PerformanceOutput(serializers.Serializer[dict[str, Any]]):
     timezone = serializers.CharField()
     start_date = serializers.DateField()
     end_date = serializers.DateField()
+    first_forecast_date = serializers.DateField(allow_null=True)
     evaluated_at = serializers.DateTimeField()
     forecast_times = serializers.ListField(child=serializers.RegexField(FORECAST_TIME_PATTERN))
     forecast_time = serializers.RegexField(FORECAST_TIME_PATTERN, allow_null=True)
@@ -1242,6 +1244,8 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     forecast_basis = ForecastDayBasisOutput(allow_null=True)
     assumed_state = AssumedStateOutput(allow_null=True, default=None)
     provisional_record_days = serializers.IntegerField(allow_null=True, default=None)
+    production_by_upload = serializers.BooleanField(default=False)
+    old_production_day = serializers.DateField(allow_null=True, default=None)
     forecast_update = ForecastUpdateOutput()
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()

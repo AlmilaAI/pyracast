@@ -765,21 +765,15 @@ test("readiness maps server actions without deriving them from capacity", () => 
             ).toBe("forecastNotice." + (canWrite ? writer : viewer));
         }
     }
-    for (const remedy of [
-        "market_code",
-        "market_code_connect",
-        "market_code_correct",
-        "market_code_held",
-        "production_file",
-        "production_file_or_market_code",
+    for (const [remedy, writer, viewer] of [
+        ["market_code", "", "_market_code"],
+        ["market_code_connect", "_market_code_connect", "_market_code_connect"],
+        ["market_code_correct", "_market_code_correct", "_market_code_correct"],
+        ["market_code_held", "_market_code_held", "_market_code_held"],
+        ["production_file", "", "_file"],
+        ["production_file_or_market_code", "", "_either"],
     ] as const) {
         const reason = reasonFor("no_production_data", null, { remedy });
-        const suffix =
-            remedy === "production_file"
-                ? "file"
-                : remedy === "production_file_or_market_code"
-                  ? "either"
-                  : remedy;
         for (const canWrite of [true, false]) {
             expect(
                 formatForecastReason(translate, translate, reason, {
@@ -788,7 +782,7 @@ test("readiness maps server actions without deriving them from capacity", () => 
                     canWrite,
                 }),
             ).toBe(
-                `forecastNotice.no_production_data_${suffix}${canWrite ? "" : "_readonly"}`,
+                `forecastNotice.no_production_data${canWrite ? writer : `${viewer}_readonly`}`,
             );
         }
     }

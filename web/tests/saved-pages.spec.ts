@@ -1119,6 +1119,31 @@ if (workerState === "figures")
                     }
                 });
 
+            for (const [language, without, planned] of [
+                ["en", "Without full outage", "With planned full outage"],
+                ["tr", "Tam kesinti olmadan", "Planlı tam kesinti dahil"],
+            ] as const)
+                test(`names a planned full outage as the live screen does in ${language}`, async () => {
+                    const body = await savedPage(
+                        plantAddress("forecast", "2026-11-11"),
+                        copy({
+                            holder: holder({ language }),
+                            days: [
+                                forecastDay("2026-11-11", {
+                                    affected: {
+                                        status: "planned",
+                                        total_mwh: 1,
+                                        partial: false,
+                                    },
+                                }),
+                            ],
+                        }),
+                    );
+                    expect.soft(body).not.toContain(">planned<");
+                    expect(body).toContain(without);
+                    expect(body).toContain(planned);
+                });
+
             test("keeps an unknown outage status and the general stale notice", async () => {
                 const body = await savedPage(
                     plantAddress("forecast", "2026-11-11"),

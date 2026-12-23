@@ -1421,6 +1421,11 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         NO_CONTENT,
         NO_CONTENT,
     ),
+    (TENANT + "registered-plants/", "GET"): read(
+        TENANT_SLOTS,
+        OK,
+        build=query(lambda _pair, _values: {"name": "solar"}),
+    ),
     (TENANT + "sites/", "GET"): read(
         TENANT_SLOTS,
         listing(lambda objects: objects.region_ids() - {objects.screens.trash.pk}),
@@ -1990,6 +1995,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     (CHANGE_REQUESTS + "<int:request_id>/approve/", "POST", "body:/review_fingerprint"): VERSION,
     (CHANGE_REQUESTS + "<int:request_id>/reject/", "POST", "body:/reason"): TEXT,
     (INVITATIONS, "POST", "body:/email"): INVITEE,
+    (TENANT + "registered-plants/", "GET", "query:name"): TEXT,
     **_noted(TENANT + "sites/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
     **_noted(TENANT + "sites/preview/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
     **_noted(REGION + "plants/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),

@@ -1,4 +1,5 @@
 import { reasonFor } from "./support/workspace";
+import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { expect, test, type Page } from "./support/test";
 import { accountWith, mockApi, sessionIdentity } from "./support/workspace";
@@ -17,7 +18,7 @@ const words = {
         south: /^South$/,
         licensed: /^Licensed/,
         selfSeller: "The plant's own company",
-        panels: "Total panel power (DC)",
+        panels: "Panel power (DC)",
         enterPowerMw: "Enter power (MW)",
         start: "When did the plant start producing?",
         submit: "Send for approval",
@@ -37,7 +38,7 @@ const words = {
         south: /^Güney$/,
         licensed: /^Lisanslı/,
         selfSeller: "Santralin kendi şirketi",
-        panels: "Panellerin toplam gücü (DC)",
+        panels: "Panel gücü (DC)",
         enterPowerMw: "Güç girin (MW)",
         start: "Santral ne zaman üretime başladı?",
         submit: "Onaya gönder",
@@ -292,7 +293,7 @@ for (const language of ["en", "tr"] as const) {
 const codeTexts = {
     en: {
         label: "EIC code",
-        hint: "Needed for meter readings; if you do not have it, add it later in Settings → Technical details.",
+        hint: "With this code we fetch your production from the market meter ourselves. It starts with 40W; if you do not know it, you can add it later.",
         length: "Enter 16 characters.",
         mistyped:
             "This code looks mistyped. Check each character. If it matches your documents, write to Pyracast: info@pyracast.app",
@@ -301,7 +302,7 @@ const codeTexts = {
     },
     tr: {
         label: "EIC kodu",
-        hint: "Sayaç verileri için gerekir; elinizde yoksa sonra Ayarlar → Teknik bilgiler bölümünden ekleyebilirsiniz.",
+        hint: "Üretiminizi bu kodla piyasa sayacınızdan kendimiz alırız. 40W ile başlar; bilmiyorsanız sonra ekleyebilirsiniz.",
         length: "16 karakter girin.",
         mistyped:
             "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin. Belgelerinizdekiyle aynıysa Pyracast'e yazın: info@pyracast.app",
@@ -433,4 +434,160 @@ test("the plant code field speaks Turkish", async ({ page }) => {
     await expect(page.getByText(texts.length, { exact: true })).toBeVisible();
     await eic.fill("40X000000000001R");
     await expect(page.getByText(texts.outside, { exact: true })).toBeVisible();
+});
+
+const ISIK = { name: "IŞIK GES", code: "40W0000000000014" };
+const ISIKLAR = { name: "IŞIKLAR GES", code: "40W000000000123R" };
+const SEARCH = "**/api/tenants/1/registered-plants/?*";
+
+function askedName(url: string) {
+    return new URL(url).searchParams.get("name");
+}
+
+test("a licensed plant is chosen by its registered name with the keyboard and its code is sent", async ({
+    page,
+}) => {
+    const form = await startRegistration(page, "tr");
+    const asked: (string | null)[] = [];
+    await page.route(SEARCH, (route) => {
+        asked.push(askedName(route.request().url()));
+        return route.fulfill({
+            json: { plants: [ISIK, ISIKLAR], more: false, list_held: true },
+        });
+    });
+    await form.chooseMount("tracker");
+    const search = page.getByRole("searchbox", {
+        name: "Santralinizi adıyla bulun",
+    });
+    await expect(search).toHaveCount(0);
+    await form.chooseLicensedSelf();
+    await search.pressSequentially("ış");
+    await search.press("Enter");
+    await search.pressSequentially("ık");
+    await search.press("Enter");
+    const results = page.getByRole("list", { name: "Bulunan santraller" });
+    await expect(results.getByRole("button")).toHaveCount(2);
+    await expect(
+        page.getByText("2 santral bulundu. Sizinkini seçin."),
+    ).toHaveRole("status");
+    expect(asked).toEqual(["ışık"]);
+    expect(await accessibilityViolations(page)).toEqual([]);
+
+    await search.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(
+        results.getByRole("button", {
+            name: `${ISIKLAR.name} ${ISIKLAR.code}`,
+        }),
+    ).toBeFocused();
+    await page.keyboard.press("Enter");
+    const chosen = page.getByText(`Seçilen santral: ${ISIKLAR.name}`);
+    await expect(chosen).toBeFocused();
+    await expect(results).toHaveCount(0);
+    const eic = page.getByLabel(codeTexts.tr.label);
+    await expect(eic).toHaveValue(ISIKLAR.code);
+
+    await eic.fill(ISIK.code);
+    await expect(chosen).toHaveCount(0);
+    await search.fill("ışıklar");
+    await results.getByRole("button").nth(1).click();
+    await expect(eic).toHaveValue(ISIKLAR.code);
+
+    await form.continueStep();
+    await form.panels.fill("50");
+    await form.enterPower.check();
+    await form.permittedInput.fill("40");
+    await form.start.fill("2025-10-01");
+    await form.continueStep();
+    await form.send.click();
+    await expect
+        .poll(() => form.bodies[0])
+        .toMatchObject({ licence_choice: "licensed", eic: ISIKLAR.code });
+});
+
+test("an answer is shown only under the name it was asked for", async ({
+    page,
+}) => {
+    const form = await startRegistration(page);
+    let answerFirst = () => {};
+    const first = new Promise<void>((resolve) => (answerFirst = resolve));
+    await page.route(SEARCH, async (route) => {
+        const old = askedName(route.request().url()) === "ışık";
+        if (old) await first;
+        await route.fulfill({
+            json: {
+                plants: [old ? ISIK : ISIKLAR],
+                more: false,
+                list_held: true,
+            },
+        });
+    });
+    await form.chooseMount("tracker");
+    await form.chooseLicensedSelf();
+    const search = page.getByRole("searchbox");
+    const sent = page.waitForRequest(SEARCH);
+    await search.fill("ışık");
+    await sent;
+    await expect(page.getByText("Searching…")).toBeVisible();
+    await search.fill("ışıklar");
+    const results = page.getByRole("list", { name: "Plants found" });
+    await expect(results).toContainText(ISIKLAR.name);
+    const late = page.waitForResponse(
+        (response) => askedName(response.url()) === "ışık",
+    );
+    answerFirst();
+    await late;
+    await expect(results.getByRole("button")).toHaveText([
+        `${ISIKLAR.name} ${ISIKLAR.code}`,
+    ]);
+
+    await search.fill("ova");
+    expect(await results.count()).toBe(0);
+});
+
+test("a search without a plant to choose says what to do and holds nothing up", async ({
+    page,
+}) => {
+    const form = await startRegistration(page);
+    const empty = { plants: [], more: false, list_held: true };
+    let answer: { status?: number; json: object } = { json: empty };
+    await page.route(SEARCH, (route) => route.fulfill(answer));
+    await form.chooseMount("tracker");
+    await form.chooseLicensedSelf();
+    const search = page.getByRole("searchbox");
+    const status = page.getByRole("status").filter({ hasText: /EIC code/ });
+    await search.fill("nowhere");
+    await expect(status).toHaveText(
+        "No plant found with this name. Check the spelling, type the EIC code, or add it later.",
+    );
+    answer = { json: { ...empty, list_held: false } };
+    await search.fill("nowhere else");
+    await expect(status).toHaveText(
+        "The plant list is not ready yet. You can type the EIC code or add it later.",
+    );
+    answer = {
+        status: 429,
+        json: errorBody("throttled", "Too many attempts. Wait a moment."),
+    };
+    await search.fill("somewhere");
+    await expect(status).toHaveText(
+        "Too many attempts. Wait a moment. You can type the EIC code or add it later.",
+    );
+    const eight = Array.from({ length: 8 }, (_, index) => ({
+        ...ISIK,
+        name: `Ova ${index + 1}`,
+    }));
+    answer = { json: { ...empty, plants: eight, more: true } };
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(
+        page.getByText(
+            "The closest 8 plants are shown. If yours is missing, type more of its name.",
+        ),
+    ).toBeVisible();
+    await search.fill("ov");
+    await expect(page.getByRole("list", { name: "Plants found" })).toHaveCount(
+        0,
+    );
+    await form.continueStep();
+    await expect(form.panels).toBeVisible();
 });

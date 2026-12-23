@@ -645,7 +645,9 @@ test("network and throttle refusals during the location check can be tried again
     });
     await openWizard(page);
     const next = page.getByRole("button", { name: "Continue", exact: true });
-    const failure = page.getByText("The location could not be checked.");
+    const failure = page.getByText(
+        "The location could not be checked right now. Try again shortly.",
+    );
     await next.click();
     await expect(failure).toBeVisible();
     await next.click();
@@ -733,9 +735,12 @@ for (const result of ["binned", "unavailable"] as const) {
             ).toBeVisible();
         else
             await expect(
-                page.getByText("The location could not be checked.", {
-                    exact: true,
-                }),
+                page.getByText(
+                    "The location could not be checked right now. Try again shortly.",
+                    {
+                        exact: true,
+                    },
+                ),
             ).toBeVisible();
         expect(checks).toBe(0);
     });
@@ -822,7 +827,7 @@ test("pasting a coordinate pair into latitude fills both fields", async ({
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
     await expect(
         page.getByText(
-            "The middle of the panels; paste a pair such as 41.0082, 28.9784 into either field.",
+            "In a map app, press and hold the middle of the panels, then copy the two numbers and paste them here.",
         ),
     ).toBeVisible();
     const latitude = page.getByLabel("Latitude (°)");
@@ -1047,7 +1052,7 @@ async function fillDeclaration(root: Page | Locator) {
     await root.getByLabel(/^Licensed/).check();
     await root.getByLabel(/The plant's own company/).check();
     await root.getByRole("button", { name: "Continue", exact: true }).click();
-    await root.getByLabel("Total panel power (DC)").fill("5");
+    await root.getByLabel("Panel power (DC)").fill("5");
     await root.getByLabel("Enter power (MW)").check();
     await root.locator('input[name="permitted_power_text"]').fill("4");
     await root
@@ -1363,7 +1368,7 @@ const labels = {
         continue: "Continue",
         licensed: /^Licensed/,
         selfSeller: "The plant's own company",
-        capacity: "Total panel power (DC)",
+        capacity: "Panel power (DC)",
         enterPower: "Enter power (MW)",
         submit: "Send for approval",
         mounting: /On land, sun-tracking/,
@@ -1379,7 +1384,7 @@ const labels = {
         continue: "Devam et",
         licensed: /^Lisanslı/,
         selfSeller: "Santralin kendi şirketi",
-        capacity: "Panellerin toplam gücü (DC)",
+        capacity: "Panel gücü (DC)",
         enterPower: "Güç girin (MW)",
         submit: "Onaya gönder",
         mounting: /Arazide, güneşi izleyen/,

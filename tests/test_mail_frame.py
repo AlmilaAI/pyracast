@@ -40,9 +40,7 @@ MAILS: dict[str, dict[str, Any]] = {
         "title": "Plant removed",
         "sentence": "A plant was removed.",
         "details": (("Reason", "Closed"),),
-        "next_step": "Restore it.",
-        "action_url": URL,
-        "action_label": "Open workspace",
+        "steps": ({"text": "Restore it.", "link": URL, "link_label": "Open workspace"},),
     },
     "notifications/forecast.html": {
         "subject": "Plant: forecast for Thu 26 Nov",

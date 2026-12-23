@@ -6,7 +6,6 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 ## Adding a site
 - A location is the workspace plus coordinates rounded half away from zero to six decimals; plants in the
   recycle bin do not hold it. Another plant's pending move blocks only another move there, not a new site.
-- Site creation has no idempotency key: a retry after a lost answer fails as a duplicate location.
 - Registration follows a five-screen flow (`where` → `mount` → `licence` → `size` → `review`; a stored site
   without a plant starts on `mount` with `name` first). Server rules (`src/pyracast/plants/registration_rules.py`)
   derive panel arrays, tilt/azimuth defaults, measurement basis, export/inverter capacities, unlicensed seller
@@ -21,15 +20,18 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   licensed EIC code is proposed in the same transaction without connecting until accepted
   ([epias-collection](epias-collection.md)). Points outside `src/pyracast/regions/zone_outlines/` are refused,
   and the server derives the time zone.
-- While a newly submitted plant awaits first approval, the Forecast tab shows a read-only summary of the
-  submitted record in the plant's server `display_units` (while the registration Review step keeps the unit the
-  customer typed) and any forecast-eligibility or missing-export-limit notice (with a direct Settings link for
-  workspace administrators).
+- Registration and Settings find that code by the plant's registered name
+  (`src/pyracast/metering/directory_search.py`). A search reads only the held real-time list, where a proposal is
+  matched; it asks the market nothing and stores nothing.
+- Until a plant is first approved, also after a refusal, the Forecast tab shows the submitted record in the
+  plant's `display_units` with what a forecast still needs, and Production only says when it opens.
 
 ## Review
 - A plant or location change in review is a step waiting for the platform administrator, listed with the
   time it was sent; the steps' alert is the only notice of a submission.
-- Only the console decides; the customer can only resubmit a rejected plant, which returns it to review.
+- Only the console decides. The customer corrects a rejected plant in Settings, its location by a change
+  request, and sends it for approval again.
+- The first approval also switches the [forecast email](forecast-email.md) on.
 - A changed Solcast site or a moved location returns an approved plant to review; changed technical details
   take effect at once ([plant-details](plant-details.md)). Settings lets the administrator confirm, correct or
   withdraw a code before or after approval. Cancelling a correction keeps the proposal and any confirmation.
@@ -38,8 +40,6 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 - One snapshot supplies the review page, declarations (including consumption sites) and market identity.
   Approval rechecks them under lock, with or without a site. A change refuses the submission and presents
   the current evidence for review. The approval event records that market identity or its absence.
-- If someone moves a plant to the recycle bin while its review page loads, the page finishes loading
-  from the same snapshot. Reopening the review while the plant is in the bin returns 404.
 - A live connection takes precedence. A separate pending replacement remains outside that approval.
   Approval leaves open EIC proposals untouched.
 - A licence-and-sales declaration requires documentary evidence or a live market connection. For first
@@ -60,6 +60,5 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
   and private evidence pins code, name and IDs. Withdrawal ends consent; changed or lost matches
   replace offers; equivalent checks, delayed refreshes, administrator changes and learned settlement
   IDs keep it. Pending retries pause activation; manual refusal alone keeps matching offers.
-- Plant review displays Licence and sales rows, regulatory warnings, derived 10-year unlicensed
-  phase, consumption sites and workspace market participant details; platform administrators record
-  documentary regime evidence and correct unlicensed grid levels there.
+- Plant review displays Licence and sales with regulatory warnings and the workspace's market participant;
+  platform administrators record documentary regime evidence and correct unlicensed grid levels there.

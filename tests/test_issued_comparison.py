@@ -1,5 +1,5 @@
 import logging
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -10,11 +10,16 @@ from django.utils import timezone
 
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants import performance
-from pyracast.plants.models import MethodIssue, ProductionObservation
+from pyracast.plants.models import (
+    MethodIssue,
+    MethodIssueStatus,
+    ProductionObservation,
+)
 from pyracast.plants.performance import ComparisonResult, production_comparison
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
+from tests.support.meter_periods import second_plant
 from tests.support.series_reads import SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -168,6 +173,70 @@ def test_comparison_scores_historical_estimates_and_live_issues_in_one_range(
     assert other_time["days"][0]["reason"] == "no_forecast_at_time"
 
 
+def _first_forecast_date(read: SeriesReads) -> str | None:
+    latest = read.read("performance")
+    week = _comparison(read, first=-7)
+    assert latest["first_forecast_date"] == week["first_forecast_date"]
+    first: str | None = latest["first_forecast_date"]
+    return first
+
+
+def test_the_record_begins_on_the_first_estimated_day(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.retrospective(-220, time(8, 40))
+    read.retrospective(-219, time(8, 40))
+    read.issue(-3)
+    assert _first_forecast_date(read) == local_day(-220).isoformat()
+
+
+def test_the_record_of_live_forecasts_begins_on_the_first_usable_day(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    after_first_light = _slot(-6, 12)
+    read.issue(-6, slot_at=after_first_light, issued_at=after_first_light)
+    read.issue(-5, status=MethodIssueStatus.MISSING_HOURS)
+    read.issue(-4)
+    read.issue(-2)
+    read.retrospective(-1, time(8, 40))
+    assert _first_forecast_date(read) == local_day(-4).isoformat()
+
+
+def test_a_plant_without_past_forecasts_has_no_record(series_reads: SeriesReads) -> None:
+    read = series_reads
+    _meter_day(read, -1, 24)
+    read.issue(0)
+    read.issue(1)
+    assert _first_forecast_date(read) is None
+
+
+def test_the_record_of_another_plant_never_counts(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    read.retrospective(-30, time(8, 40))
+    read.issue(-20)
+    other = second_plant(read.system, monkeypatch)
+    assert production_comparison(other).first_forecast_date is None
+
+
+@pytest.mark.parametrize(
+    ("today", "first"),
+    [
+        (date(2026, 11, 12), date(2025, 11, 12)),
+        (date(2028, 2, 29), date(2027, 3, 1)),
+        (date(2028, 11, 12), date(2027, 11, 12)),
+    ],
+)
+def test_the_year_the_page_asks_for_is_accepted(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch, today: date, first: date
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: datetime.combine(today, time(12), UTC))
+    yesterday = today - timedelta(days=1)
+    result = production_comparison(series_reads.plant, start_date=first, end_date=yesterday)
+    assert (result.start_date, result.end_date) == (first, yesterday)
+
+
 def test_comparison_keeps_an_estimate_for_an_unmeasured_day(series_reads: SeriesReads) -> None:
     series_reads.retrospective(-1, time(8, 40), power_mw=1)
 
@@ -288,7 +357,7 @@ def test_comparison_fetches_issued_options_and_picks_once_per_range(
             and 'FROM "plants_plantproductionplan"' not in query["sql"]
             for query in queries
         )
-        == 2
+        == 3
     )
     assert len(comparison_queries) <= 8
     assert compared_intervals > 0

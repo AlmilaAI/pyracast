@@ -2040,11 +2040,13 @@ msgid "Forecast updates"
 msgstr "Tahmin güncellemeleri"
 
 msgid ""
-"Forecast updates continue from the weather data already stored. Ask the "
-"deployment operator to replace the weather data key."
+"Forecast updates continue from the weather data already stored. Check the "
+"payment or the key; access opens by itself once the service accepts the same"
+" key. Confirm a changed key or a renewed quota in Settings."
 msgstr ""
-"Tahmin güncellemeleri kayıtlı hava verisiyle sürüyor. Hava verisi anahtarını"
-" sistem sorumlusu değiştirmelidir."
+"Tahmin güncellemeleri kayıtlı hava verisiyle sürüyor. Ödemeyi veya anahtarı "
+"kontrol edin; servis aynı anahtarı kabul edince erişim kendiliğinden açılır."
+" Değişen anahtarı veya yenilenen kotayı Ayarlar sayfasında onaylayın."
 
 msgid ""
 "Forecasts and emails continue at the current location until you approve this"
@@ -2461,6 +2463,9 @@ msgstr "Son istek"
 
 msgid "Last review decision"
 msgstr "Son inceleme kararı"
+
+msgid "Last seen"
+msgstr "Son görülme"
 
 msgid "Last sign-in"
 msgstr "Son oturum açma"
@@ -3330,13 +3335,6 @@ msgid "Open Settings to review the point entry or monthly repair limit."
 msgstr ""
 "Nokta başlangıç veya aylık onarım sınırını incelemek için Ayarlar'ı açın."
 
-msgid ""
-"Open Settings to review the stopped point, credential status or open weather"
-" incident and record recovery evidence."
-msgstr ""
-"Duran noktayı, kimlik bilgisi durumunu veya açık hava verisi olayını "
-"inceleyip kurtarma kanıtını kaydetmek için Ayarlar'ı açın."
-
 msgid "Open incidents"
 msgstr "Açık olaylar"
 
@@ -3643,6 +3641,9 @@ msgstr "Santral çöp kutusuna taşındı"
 
 msgid "Plant name"
 msgstr "Santral adı"
+
+msgid "Plant name search"
+msgstr "Santral adı araması"
 
 msgid "Plant not approved"
 msgstr "Santral onaylanmadı"
@@ -4808,6 +4809,16 @@ msgstr "%(date)s tarihinde %(actor)s tarafından girildi"
 
 msgid "Settings"
 msgstr "Ayarlar"
+
+msgid ""
+"Settings shows what stopped it. If the key was refused, check the payment or"
+" the key; access opens by itself once the service accepts the same key. "
+"Confirm a changed key or any other incident in Settings."
+msgstr ""
+"Neyin durdurduğu Ayarlar sayfasında yazar. Anahtar reddedildiyse ödemeyi "
+"veya anahtarı kontrol edin; servis aynı anahtarı kabul edince erişim "
+"kendiliğinden açılır. Değişen anahtarı veya diğer olayları Ayarlar "
+"sayfasında onaylayın."
 
 msgid "Settings verification reference"
 msgstr "Ayar doğrulama referansı"
@@ -6354,6 +6365,9 @@ msgstr "Yeniden deneme bekleniyor."
 
 msgid "Warnings"
 msgstr "Uyarılar"
+
+msgid "Weather access opened again by itself on %(when)s."
+msgstr "Hava verisi erişimi %(when)s tarihinde kendiliğinden yeniden açıldı."
 
 msgid "Weather access refused (cause unconfirmed)"
 msgstr "Hava verisi erişimi reddedildi (neden doğrulanmadı)"

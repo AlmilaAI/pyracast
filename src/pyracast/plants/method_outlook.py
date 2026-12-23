@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
+from django.db.models import F, OuterRef, Subquery
+from django.db.models.functions import Coalesce
+
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, finite_numbers, log_fault
 from pyracast.forecasts.selection import ForecastSelection, day_total
 from pyracast.plants.capacity import Row
@@ -27,7 +30,11 @@ from pyracast.plants.intervals import (
     plant_forecast_interval,
     select_interval_payload,
 )
-from pyracast.plants.issued_forecasts import capacity_for_source, issue_is_stale
+from pyracast.plants.issued_forecasts import (
+    _eligible_issues,
+    capacity_for_source,
+    issue_is_stale,
+)
 from pyracast.plants.models import (
     ForecastSeries,
     MethodIssue,
@@ -105,6 +112,26 @@ def provisional_record_days(
         log_fault("plant", issue.plant_id, issue.target_date, "record_days", damage)
         return None
     return days if days < SETTLED_RECORD_DAYS else None
+
+
+def has_settled_forecast(plant_id: int, known_by: datetime) -> bool:
+    """Whether a live forecast, as last updated, rests on enough of the plant's own production."""
+    updated = (
+        MethodIssueVersion.objects.filter(
+            plant_id=plant_id, issue_id=OuterRef("pk"), committed_at__lte=known_by
+        )
+        .order_by("-version_number")
+        .values("diagnostics")[:1]
+    )
+    return (
+        _eligible_issues(plant_id, known_by, current_basis_only=False)
+        .annotate(shown_diagnostics=Coalesce(Subquery(updated), F("diagnostics")))
+        .exclude(
+            version=ForecastSeries.OPEN_BLEND_V5,
+            shown_diagnostics__method__record_days__lt=SETTLED_RECORD_DAYS,
+        )
+        .exists()
+    )
 
 
 def display_changed(

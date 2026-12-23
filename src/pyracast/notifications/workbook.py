@@ -19,7 +19,12 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pyracast.irradiance import local_day_bounds
 from pyracast.notifications.formats import day_text, utc_offset
 from pyracast.notifications.presentation import Figure, figure, interval_value
-from pyracast.notifications.report_notes import stale_notice, update_status_line
+from pyracast.notifications.report_notes import (
+    NBSP,
+    assumed_state_line,
+    stale_notice,
+    update_status_line,
+)
 from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.plan_source import MARKET_ZONE
 from pyracast.plants.report_identity import workbook_heading
@@ -136,7 +141,10 @@ def _notes(
             notes.append(_("%(date)s: an outage of unknown effect is not included.") % values)
         elif shown.outage in ("excluded", "unknown"):
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
-    today = report.days[0].day
+    today, tomorrow = report.days[0].day, report.days[-1].day
+    if state := report.assumed_state:
+        line = assumed_state_line(state, report.display_units, today=today)
+        notes.append(f"{day_text(tomorrow)}: {line.replace(NBSP, ' ')}")
     updates = [update_status_line(day, timezone=report.timezone, today=today) for day in days]
     if any(updates):
         if len(set(updates)) == 1:
@@ -273,7 +281,7 @@ def _interval_section(
 
 def build_workbook(report: ForecastReport) -> bytes:
     require_forecast_interval(report.resolution_minutes)
-    ordered_days = tuple(reversed(report.days))
+    ordered_days = tuple(reversed(report.mailed_days))
     figures = [figure(day) for day in ordered_days]
     outage = any(shown.outage == "included" for shown in figures)
     widths = (11, 11, 10, 10) if outage else (11, 11, 20)

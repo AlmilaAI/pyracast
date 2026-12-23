@@ -13,6 +13,7 @@ from django.db.models import (
     Exists,
     F,
     JSONField,
+    Min,
     OuterRef,
     Q,
     QuerySet,
@@ -467,7 +468,7 @@ def issue_options(
     else:
         candidates = _eligible_issues(plant_id, known_by).filter(
             (Q(target_date__gte=today) & issue_at_current_location())
-            | Q(target_date__lt=today, issued_at__lt=F("cutoff_at")),
+            | _issued_before_past_daylight(today),
             version__in=METHOD_SERIES,
         )
         if include_retrospective:
@@ -785,10 +786,26 @@ def plan_replay_issues(plant_id: int, ids: Collection[int]) -> QuerySet[MethodIs
     )
 
 
-def _retrospective_issues(
-    plant_id: int, first: date, last: date, today: date, *, known_by: datetime
-) -> QuerySet[MethodIssue]:
-    paid_issues = MethodIssue.objects.customer_visible().filter(
+def _issued_before_past_daylight(today: date) -> Q:
+    return Q(target_date__lt=today, issued_at__lt=F("cutoff_at"))
+
+
+def first_forecast_day(plant_id: int, today: date, *, known_by: datetime) -> date | None:
+    # An estimate from the first live day on is not shown, but it cannot be the earliest day either.
+    first: date | None = (
+        _paid_issues(plant_id, known_by)
+        .filter(
+            Q(origin=MethodIssueOrigin.RETROSPECTIVE)
+            | Q(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at")),
+            target_date__lt=today,
+        )
+        .aggregate(first=Min("target_date"))["first"]
+    )
+    return first
+
+
+def _paid_issues(plant_id: int, known_by: datetime) -> QuerySet[MethodIssue]:
+    return MethodIssue.objects.customer_visible().filter(
         issue_at_current_basis(),
         plant_id=plant_id,
         status=MethodIssueStatus.ISSUED,
@@ -796,6 +813,12 @@ def _retrospective_issues(
         version__in=METHOD_SERIES,
         issued_at__lte=known_by,
     )
+
+
+def _retrospective_issues(
+    plant_id: int, first: date, last: date, today: date, *, known_by: datetime
+) -> QuerySet[MethodIssue]:
+    paid_issues = _paid_issues(plant_id, known_by)
     first_live_day = (
         paid_issues.filter(origin=MethodIssueOrigin.LIVE, issued_at__lt=F("cutoff_at"))
         .order_by("target_date")

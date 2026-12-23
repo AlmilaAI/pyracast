@@ -166,6 +166,29 @@ test("Comparison keeps a time only with an ordered pair of valid dates", () => {
     }
 });
 
+test("Comparison keeps the choice of the whole record with its dates", () => {
+    const address = {
+        view: "comparison",
+        start: "2026-04-04",
+        end: "2026-11-11",
+        whole: true,
+    };
+    const href = routes.plant(5, 11, "production", address);
+    expect(href).toMatch(/&start=2026-04-04&end=2026-11-11&whole=1$/);
+    expect(
+        plantAddress(
+            "production",
+            new URL(href, "https://example.test").searchParams,
+        ),
+    ).toEqual(address);
+    expect(
+        plantAddress(
+            "production",
+            new URLSearchParams("view=comparison&whole=1"),
+        ),
+    ).toEqual({ view: "comparison" });
+});
+
 test("only Comparison keeps a valid hourly day in its address", () => {
     const day = "2026-11-18";
     const start = "2026-11-16";

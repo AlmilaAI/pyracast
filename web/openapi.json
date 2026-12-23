@@ -7475,6 +7475,99 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/registered-plants/": {
+            "get": {
+                "operationId": "tenants_registered_plants_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "name",
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 100,
+                            "minLength": 3
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RegisteredPlantsOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/sites/": {
             "get": {
                 "operationId": "tenants_sites_list",
@@ -12037,10 +12130,11 @@
                     "incomplete_or_invalid_day",
                     "production_not_in_yet",
                     "outage_impact_unknown",
-                    "full_outage"
+                    "full_outage",
+                    "curtailed"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `outage_impact_unknown` - Outage Impact Unknown\n* `full_outage` - Full Outage"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `outage_impact_unknown` - Outage Impact Unknown\n* `full_outage` - Full Outage\n* `curtailed` - Curtailed"
             },
             "PerformanceHour": {
                 "type": "object",
@@ -12095,12 +12189,16 @@
                     "outage": {
                         "type": "boolean"
                     },
+                    "curtailed": {
+                        "type": "boolean"
+                    },
                     "scored": {
                         "type": "boolean"
                     }
                 },
                 "required": [
                     "actual_energy_mwh",
+                    "curtailed",
                     "end",
                     "forecast_energy_mwh",
                     "forecast_error_mwh",
@@ -12142,6 +12240,11 @@
                     "end_date": {
                         "type": "string",
                         "format": "date"
+                    },
+                    "first_forecast_date": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
                     },
                     "evaluated_at": {
                         "type": "string",
@@ -12233,6 +12336,7 @@
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "first_forecast_date",
                     "forecast_error_average_mwh",
                     "forecast_error_share",
                     "forecast_error_total_mwh",
@@ -12577,6 +12681,15 @@
                     },
                     "provisional_record_days": {
                         "type": "integer",
+                        "nullable": true
+                    },
+                    "production_by_upload": {
+                        "type": "boolean",
+                        "default": false
+                    },
+                    "old_production_day": {
+                        "type": "string",
+                        "format": "date",
                         "nullable": true
                     },
                     "forecast_update": {
@@ -14581,6 +14694,43 @@
                 "enum": ["pending", "approved", "suspended", "rejected"],
                 "type": "string",
                 "description": "* `pending` - In review\n* `approved` - Approved\n* `suspended` - Suspended\n* `rejected` - Not approved"
+            },
+            "RegisteredPlantOutput": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "code": {
+                        "type": "string",
+                        "readOnly": true
+                    }
+                },
+                "required": ["code", "name"]
+            },
+            "RegisteredPlantsOutput": {
+                "type": "object",
+                "properties": {
+                    "plants": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RegisteredPlantOutput"
+                        },
+                        "readOnly": true,
+                        "description": "The closest names first, at most 8."
+                    },
+                    "more": {
+                        "type": "boolean",
+                        "readOnly": true,
+                        "description": "Further plants have this name too."
+                    },
+                    "list_held": {
+                        "type": "boolean",
+                        "readOnly": true
+                    }
+                },
+                "required": ["list_held", "more", "plants"]
             },
             "RegistrationLicenceChoiceEnum": {
                 "enum": [

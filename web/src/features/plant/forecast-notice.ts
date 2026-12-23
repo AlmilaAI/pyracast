@@ -24,9 +24,9 @@ function progressText(
     });
 }
 
-function powerText(
+export function unknownPowerText(
     onboarding: Translator,
-    reason: ForecastReason,
+    reason: Pick<ForecastReason, "code" | "missing_field">,
     { locale, inverterLabel, surface, canWrite }: Options,
 ) {
     const field = reason.missing_field;
@@ -77,34 +77,26 @@ function reasonText(
             const remedy = reason.remedy;
             switch (remedy) {
                 case "production_file":
-                    if (!canWrite)
-                        return config(
-                            "forecastNotice.no_production_data_file_readonly",
-                        );
                     return config(
-                        reason.after_approval
-                            ? "forecastNotice.no_production_data_file_after_approval"
-                            : "forecastNotice.no_production_data_file",
+                        !canWrite
+                            ? "forecastNotice.no_production_data_file_readonly"
+                            : reason.after_approval
+                              ? "forecastNotice.no_production_data_file_after_approval"
+                              : "forecastNotice.no_production_data",
                     );
                 case "production_file_or_market_code":
                 case null:
                 case "market_code":
+                    if (!canWrite || registration)
+                        return config(
+                            `forecastNotice.no_production_data_${remedy === "market_code" ? remedy : "either"}${canWrite ? "_direct" : "_readonly"}`,
+                        );
+                    return config("forecastNotice.no_production_data");
                 case "market_code_connect":
-                case "market_code_correct": {
-                    const base =
-                        remedy === "production_file_or_market_code" ||
-                        remedy === null
-                            ? "either"
-                            : remedy;
-                    const suffix = !canWrite
-                        ? "_readonly"
-                        : registration
-                          ? "_direct"
-                          : "";
+                case "market_code_correct":
                     return config(
-                        `forecastNotice.no_production_data_${base}${suffix}`,
+                        `forecastNotice.no_production_data_${remedy}${!canWrite ? "_readonly" : registration ? "_direct" : ""}`,
                     );
-                }
                 case "market_code_held":
                     return config(
                         `forecastNotice.no_production_data_${remedy}${canWrite ? "" : "_readonly"}`,
@@ -117,7 +109,7 @@ function reasonText(
         }
         case "missing_inverter_capacity":
             return registration && reason.missing_field !== "inverter_capacity"
-                ? powerText(onboarding, reason, options)
+                ? unknownPowerText(onboarding, reason, options)
                 : config(
                       canWrite
                           ? "forecastNotice.missing_inverter_capacity"
@@ -125,7 +117,7 @@ function reasonText(
                   );
         case "export_limit_not_known":
             return registration
-                ? powerText(onboarding, reason, options)
+                ? unknownPowerText(onboarding, reason, options)
                 : config(
                       canWrite
                           ? "forecastNotice.unknown_export_limit_settings"
@@ -143,16 +135,53 @@ function reasonText(
     return config(`forecastNotice.${reason.code}`);
 }
 
+export const asksForFile = ({ code, remedy }: ForecastReason) =>
+    code === "no_production_data" &&
+    (remedy === "production_file" ||
+        remedy === "production_file_or_market_code");
+
 export function sufficientFileRequest(
     reasons: readonly ForecastReason[],
     canWrite: boolean,
 ) {
     if (!canWrite || reasons.some((reason) => reason.first_day)) return;
-    return reasons.find(
-        (reason) =>
-            reason.code === "no_production_data" &&
-            reason.remedy === "production_file",
-    );
+    return reasons.find(asksForFile);
+}
+
+type ProductionAction =
+    "add_code" | "confirm_code" | "check_code" | "upload_file";
+
+const productionActions: Partial<
+    Record<NonNullable<ForecastReason["remedy"]>, readonly ProductionAction[]>
+> = {
+    market_code: ["add_code"],
+    market_code_connect: ["confirm_code"],
+    market_code_correct: ["check_code"],
+    production_file: ["upload_file"],
+    production_file_or_market_code: ["add_code", "upload_file"],
+};
+
+/** What the administrator of an approved plant can do about its missing production. */
+export function productionActionsFor({
+    code,
+    remedy,
+    after_approval,
+}: ForecastReason): readonly ProductionAction[] {
+    return code === "no_production_data" && !after_approval
+        ? (productionActions[remedy ?? "production_file_or_market_code"] ?? [])
+        : [];
+}
+
+const weatherReasons: readonly ForecastReason["code"][] = [
+    "waiting_for_weather_data",
+    "downloading_weather_history",
+];
+
+/** Weather that is still on its way is no news while the reader is asked for something. */
+export function reasonsToShow(reasons: readonly ForecastReason[]) {
+    return reasons.some((reason) => reason.actor === "workspace_admin")
+        ? reasons.filter((reason) => !weatherReasons.includes(reason.code))
+        : reasons;
 }
 
 export function formatForecastReason(
