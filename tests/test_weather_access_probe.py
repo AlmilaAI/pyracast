@@ -254,6 +254,21 @@ def test_an_answer_that_is_not_the_run_closes_nothing_and_counts_as_the_hours_pr
     assert _open() == []
 
 
+@pytest.mark.parametrize("missing", ["held_run", "paid_key"])
+def test_nothing_is_asked_without_a_held_run_or_the_paid_key(
+    morning: Morning, settings: LazySettings, missing: str
+) -> None:
+    if missing == "paid_key":
+        _refuse_morning(morning)
+        settings.PYRACAST_OPENMETEO_API_KEY = ""
+    else:
+        refuse_account(morning.now)
+    morning.transport()
+    deliver_access_probe(WeatherService.objects.get(mode="paid").pk)
+    assert not morning.received
+    assert _open() == ["unknown_denial"]
+
+
 def test_two_workers_at_once_send_one_probe(morning: Morning) -> None:
     _refuse_morning(morning)
     morning.now = REFERENCE + 2 * HOUR

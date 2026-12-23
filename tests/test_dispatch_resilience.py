@@ -55,7 +55,13 @@ def isolated_monitoring(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
 @pytest.mark.parametrize(
     "failed_phase",
-    ["purge_expired", "dispatch_collections", "dispatch_calibrations", "dispatch_epias"],
+    [
+        "purge_expired",
+        "dispatch_access_probe",
+        "dispatch_collections",
+        "dispatch_calibrations",
+        "dispatch_epias",
+    ],
 )
 def test_dispatch_failure_does_not_suppress_email_and_one_shot_reports_failure(
     failed_phase: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -68,6 +74,7 @@ def test_dispatch_failure_does_not_suppress_email_and_one_shot_reports_failure(
     operations = {}
     for name in (
         "purge_expired",
+        "dispatch_access_probe",
         "dispatch_collections",
         "dispatch_calibrations",
         "dispatch_notifications",
@@ -75,6 +82,7 @@ def test_dispatch_failure_does_not_suppress_email_and_one_shot_reports_failure(
     ):
         operations[name] = MagicMock()
         monkeypatch.setattr(command, name, operations[name])
+    operations["dispatch_access_probe"].return_value = 0
     operations["dispatch_collections"].return_value = PhaseOutcome()
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
     operations[failed_phase].side_effect = RuntimeError("private-provider-response")
