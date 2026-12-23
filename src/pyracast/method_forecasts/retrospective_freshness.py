@@ -1,11 +1,15 @@
+from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import StrEnum
 from hashlib import sha256
-from typing import Any
+from itertools import accumulate
+from typing import Any, cast
+from zoneinfo import ZoneInfo
 
-from django.db.models import F, Q
+from django.db.models import F, Max, Q
+from django.db.models.functions import TruncDate
 
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.incidents.evidence import (
@@ -24,7 +28,9 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     Plant,
     PlantCapacity,
+    PlantConfiguration,
     PlantMethodFacts,
+    ProductionObservation,
 )
 
 from .assemble import canonical_json, slot_day
@@ -54,6 +60,8 @@ class SlotAssessment:
     source_mode: str | None = None
     replacement_key: str = ""
     current_incident_ids: tuple[int, ...] = ()
+    # When a person last corrected production or the meter point, whatever else is stale.
+    corrected_at: datetime | None = None
 
     @property
     def saved(self) -> bool:
@@ -82,13 +90,18 @@ class _Stored:
     meter_cutoff: object
     incident_ids: object
     false_zeros: Any
+    measurement_basis: str
+
+    @property
+    def meter_known_by(self) -> datetime | None:
+        return _instant(self.meter_cutoff if self.has_meter_cutoff else self.as_of)
 
     def reads(
         self, facts: PlantMethodFacts, capacity: PlantCapacity
     ) -> datetime | tuple[int, ...] | None:
         if self.capacity_id != capacity.pk or self.facts_id != facts.pk:
             return None
-        cutoff = _instant(self.meter_cutoff if self.has_meter_cutoff else self.as_of)
+        cutoff = self.meter_known_by
         if not self.pinned:
             return cutoff
         ids = self.incident_ids
@@ -136,6 +149,7 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> tuple[set[Slot], dict[Slot, 
             "meter_cutoff",
             "incidents",
             "zeros",
+            "configuration__measurement_basis",
         )
     )
     live_days = set()
@@ -151,6 +165,57 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> tuple[set[Slot], dict[Slot, 
             stored[slot] = _Stored(*pins)
     live_slots.update(slot for slot in slots if slot.target_date in live_days)
     return live_slots, {slot: row for slot, row in stored.items() if slot not in live_slots}
+
+
+@dataclass(frozen=True, slots=True)
+class _Corrections:
+    """What people changed in the plant's record. Market readings are stored apart from it."""
+
+    measurement_basis: str
+    meter_point_at: datetime
+    days: tuple[date, ...]
+    latest: tuple[datetime, ...]
+
+    def made_after(self, row: _Stored, learnt_before: date) -> datetime | None:
+        moments = []
+        if row.measurement_basis != self.measurement_basis:
+            moments.append(self.meter_point_at)
+        known_by, index = row.meter_known_by, bisect_left(self.days, learnt_before)
+        if known_by is not None and index and self.latest[index - 1] > known_by:
+            moments.append(self.latest[index - 1])
+        return max(moments, default=None)
+
+
+def _corrections(
+    plant: Plant, stored: dict[Slot, _Stored], start: datetime, now: datetime
+) -> _Corrections:
+    configuration = cast(PlantConfiguration, plant.current_configuration)
+    zone = plant.region.timezone
+    known = [moment for row in stored.values() if (moment := row.meter_known_by) is not None]
+    end, _ = local_day_bounds(max(slot_day(slot.slot_at, zone) for slot in stored), zone)
+    changed = (
+        ProductionObservation.objects.filter(
+            plant=plant,
+            measurement_basis=configuration.measurement_basis,
+            is_current=True,
+            starts_at__gte=start,
+            starts_at__lt=end,
+            created_at__gt=min(known, default=now),
+            created_at__lte=now,
+        )
+        .annotate(day=TruncDate("starts_at", tzinfo=ZoneInfo(zone)))
+        .values("day")
+        .annotate(latest=Max("created_at"))
+        .order_by("day")
+        .values_list("day", "latest")
+    )
+    days, latest = zip(*changed, strict=True) if changed else ((), ())
+    return _Corrections(
+        configuration.measurement_basis,
+        configuration.created_at,
+        days,
+        tuple(accumulate(latest, max)),
+    )
 
 
 def _overlap(
@@ -204,9 +269,11 @@ def _classify_estimates(
         invalid = {"invalid_evidence": latest}
         intervals = ()
     answered = [zeros.asked for zeros in false_zeros(plant.pk, start, now, now)]
+    corrections = _corrections(plant, stored, start, now)
     results = {}
     for slot, row in stored.items():
-        slot_start, _ = local_day_bounds(slot_day(slot.slot_at, zone), zone)
+        learnt_before = slot_day(slot.slot_at, zone)
+        slot_start, _ = local_day_bounds(learnt_before, zone)
         _, target_end = local_day_bounds(slot.target_date, zone)
         end = max(slot_start, target_end)
         current = _overlap(intervals, start, end)
@@ -216,7 +283,8 @@ def _classify_estimates(
             previous = None if past is None else _overlap(past, start, end)
         explained = tuple(asked for asked in answered if asked[0] < slot_start)
         fresh = previous == current and row.answered == explained
-        state = SlotState.CURRENT if fresh else SlotState.STALE
+        corrected_at = corrections.made_after(row, learnt_before)
+        state = SlotState.CURRENT if fresh and corrected_at is None else SlotState.STALE
         identity: dict[str, object] = {
             "source_issue_id": row.pk,
             "facts_id": facts.pk,
@@ -229,6 +297,8 @@ def _classify_estimates(
             identity["answered_zeros"] = [
                 [first.isoformat(), last.isoformat()] for first, last in explained
             ]
+        if corrected_at is not None:
+            identity["corrected_at"] = corrected_at.isoformat()
         results[slot] = SlotAssessment(
             slot,
             SlotState.INVALID_EVIDENCE if invalid else state,
@@ -236,6 +306,7 @@ def _classify_estimates(
             row.mode,
             sha256(canonical_json(identity).encode()).hexdigest(),
             current,
+            corrected_at,
         )
     return results
 
