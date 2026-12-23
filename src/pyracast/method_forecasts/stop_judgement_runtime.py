@@ -98,7 +98,15 @@ def regions_with_stops_unjudged(now: datetime) -> QuerySet[Plant, int]:
         starts_at__lt=OuterRef("stops_unjudged_since") + DAY,
         created_at__gt=judged_by_now,
     )
+    # A day that the market leaves partial is stored again at every read, mostly unchanged.
+    known_before = EpiasSnapshot.objects.filter(
+        connection_id=OuterRef("connection_id"),
+        target_date=OuterRef("target_date"),
+        readings=OuterRef("readings"),
+        available_at__lte=judged_by_now,
+    )
     metered_since = EpiasSnapshot.objects.filter(
+        ~Exists(known_before),
         connection__plant_id=OuterRef("pk"),
         target_date=OuterRef("unjudged_day"),
         available_at__gt=judged_by_now,

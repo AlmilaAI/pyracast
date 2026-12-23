@@ -116,7 +116,9 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Full stops not checked"),
         gettext_lazy(
             "Production has waited more than two days for the check for full stops. Look first "
-            "at weather access in Settings, then at the worker's log on the server."
+            "at weather access in Settings, then at the worker's log on the server. If both are "
+            "fine, the satellites gave no light for a stop; the alarm then ends by itself three "
+            "days after that stop."
         ),
         PLANTS,
         "action",

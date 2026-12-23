@@ -32,6 +32,8 @@ from tests.support.domain import NOW
 from tests.support.meter_periods import job_for, snapshot_of
 from tests.support.metering import connected, disconnect
 from tests.support.notifications import SLOT, configured
+from tests.support.provisional_measurements import hourly_readings
+from tests.support.restore_hold import hold
 from tests.support.stop_questions import DAY, HOUR, StandingPlant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -96,6 +98,16 @@ def test_a_daily_email_that_was_rightly_not_sent_raises_nothing(reason: str) -> 
     [delivery] = enqueue_due(SLOT)
     NotificationDelivery.objects.filter(pk=delivery).update(status="skipped", last_error=reason)
     assert alarms(MAIL_ALARM) == {}
+
+
+def test_a_restore_hold_raises_its_own_alarm_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    configured()
+    assert alarms(MAIL_ALARM) == {"regular_mail_not_planned": 1}
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    hold()
+    raised = delivery_health(MAIL_ALARM).alarms
+    assert "restore_hold" in raised
+    assert "regular_mail_not_planned" not in raised
 
 
 @pytest.fixture
@@ -200,11 +212,26 @@ def test_metered_days_wait_from_the_moment_they_were_stored(
     assert alarms(NOW + 2 * DAY) == {"full_stops_not_checked": 1}
 
 
-def metered(linked: EpiasConnection, day: date, *, at: datetime, complete: bool = True) -> None:
+@pytest.mark.parametrize(("hours", "raised"), [(22, {"full_stops_not_checked": 1}), (23, {})])
+def test_a_partial_metered_day_waits_from_its_last_change(
+    monkeypatch: pytest.MonkeyPatch, hours: int, raised: dict[str, int]
+) -> None:
+    _, plant, linked = connected(monkeypatch)
+    day = NOW.date() - 10 * DAY
+    metered(linked, day, at=NOW, hours=22)
+    metered(linked, day, at=NOW + DAY, hours=hours)
+    Plant.objects.filter(pk=plant.pk).update(
+        stops_unjudged_since=datetime.combine(day, time.min, TIMEZONE), stop_judgement_due_at=NOW
+    )
+    assert alarms(NOW + 2 * DAY) == raised
+
+
+def metered(linked: EpiasConnection, day: date, *, at: datetime, hours: int = 24) -> None:
     configuration = linked.plant.current_configuration
     assert configuration is not None
     job = job_for(linked, configuration, "realtime_generation", day, at, status="succeeded")
-    snapshot_of(job, day, at, complete=complete)
+    readings = hourly_readings(["1"] * hours, day)
+    snapshot_of(job, day, at, complete=hours == 24, readings=readings)
 
 
 def on(day: date, hour: int, minute: int = 0) -> datetime:
@@ -217,7 +244,7 @@ def test_a_meter_without_a_complete_day_raises_an_alarm_once_three_days_are_due(
     _, plant, linked = connected(monkeypatch)
     connected_on = NOW.date()
     for offset in range(1, 4):
-        metered(linked, connected_on + offset * DAY, at=NOW, complete=False)
+        metered(linked, connected_on + offset * DAY, at=NOW, hours=0)
 
     fourth = connected_on + 4 * DAY
     assert alarms(on(fourth, 8, 59)) == {}

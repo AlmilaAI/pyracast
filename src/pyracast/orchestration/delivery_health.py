@@ -178,6 +178,10 @@ class Window:
     def unresolved_references(self) -> Mapping[int, OutageReferenceUnresolvedReason]:
         return current_unresolved_references()
 
+    @cached_property
+    def restore_hold(self) -> RestoreHold | None:
+        return standing_hold()
+
 
 @dataclass(frozen=True)
 class Check:
@@ -273,6 +277,13 @@ class _InBigIntArray(Expression):
 
 def _regions(ids: Collection[int]) -> Q:
     return Q(_InBigIntArray(F("pk"), ids))
+
+
+def _regular_mail_not_planned(window: Window) -> Q:
+    # Nothing is planned during a hold, which has its own alarm.
+    if window.restore_hold is not None:
+        return _regions(())
+    return _regions(regions_missing_regular_mail(window.now - PREPARATION_GRACE))
 
 
 def _steps_waiting(window: Window) -> Q:
@@ -420,7 +431,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "regular_mail_not_planned",
         "plants",
-        lambda window: _regions(regions_missing_regular_mail(window.now - PREPARATION_GRACE)),
+        _regular_mail_not_planned,
     ),
     Check(
         "full_stops_not_checked",
@@ -1103,5 +1114,5 @@ def delivery_health(
         internal_counts=internal,
         requests=_requests(window),
         broker=broker,
-        restore_hold=standing_hold(),
+        restore_hold=window.restore_hold,
     )
