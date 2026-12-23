@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from pyracast.incidents.evidence import select_incidents
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
-from pyracast.plants.measurements import unbound_observation_floor
+from pyracast.plants.measurements import manual_heads_in_use
 from pyracast.plants.models import (
     MeasurementBasis,
     ObservationQuality,
@@ -12,7 +12,6 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
-from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.production import plant_today
 
 # From this age the forecast is measurably weaker; the summer months lose it sooner.
@@ -43,18 +42,8 @@ def _newest_uploaded_day(
     plant: Plant, configuration: PlantConfiguration, now: datetime
 ) -> date | None:
     newest = (
-        ProductionObservation.objects.filter(
-            manual_observation_scope(
-                plant.pk,
-                configuration.measurement_basis,
-                configuration.code_run,
-                unbound_floor=unbound_observation_floor(plant.pk, now)
-                if configuration.code_run
-                else None,
-            ),
-            is_current=True,
-            is_reverted=False,
-            ends_at__lte=now,
+        manual_heads_in_use(
+            configuration, ProductionObservation.objects.filter(is_current=True), now
         )
         .exclude(quality=ObservationQuality.INVALID)
         .order_by("-starts_at")

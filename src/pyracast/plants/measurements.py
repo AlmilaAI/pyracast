@@ -391,6 +391,34 @@ def latest_measurement_day(
     return manual_day
 
 
+def manual_heads_in_use(
+    configuration: PlantConfiguration, heads: QuerySet[ProductionObservation], now: datetime
+) -> QuerySet[ProductionObservation]:
+    """The entered readings among `heads` that count: one of the current meter run, whatever its
+    quality, hides the older readings it overlaps."""
+    run = configuration.code_run
+    floor = unbound_observation_floor(configuration.plant_id, now) if run else None
+    scope = manual_observation_scope(
+        configuration.plant_id,
+        configuration.measurement_basis,
+        run,
+        unbound_floor=floor,
+    )
+    in_use = heads.filter(scope, ends_at__lte=now, is_reverted=False)
+    if run == 0:
+        return in_use
+    run_heads = heads.filter(
+        plant_id=configuration.plant_id,
+        measurement_basis=configuration.measurement_basis,
+        code_run=run,
+        is_reverted=False,
+        ends_at__lte=now,
+        starts_at__lt=OuterRef("ends_at"),
+        ends_at__gt=OuterRef("starts_at"),
+    )
+    return in_use.exclude(Q(code_run=0) & Exists(run_heads))
+
+
 # Bound empty-day cadence lookup to the newest snapshot days so a plant whose recent snapshots
 # yield no effective rows (for example, withdrawn publications or readings outside the delivery
 # window) never walks its full snapshot history during one production read.
@@ -400,27 +428,7 @@ CADENCE_PROVIDER_DAY_LOOKBACK = 7
 def latest_stored_interval_minutes(configuration: PlantConfiguration | None, now: datetime) -> int:
     if configuration is None:
         return 60
-    run = configuration.code_run
-    floor = unbound_observation_floor(configuration.plant_id, now) if run else None
-    heads = observation_heads(cutoff=now)
-    scope = manual_observation_scope(
-        configuration.plant_id,
-        configuration.measurement_basis,
-        run,
-        unbound_floor=floor,
-    )
-    manual_heads = heads.filter(scope, ends_at__lte=now, is_reverted=False)
-    if run > 0:
-        run_heads = heads.filter(
-            plant_id=configuration.plant_id,
-            measurement_basis=configuration.measurement_basis,
-            code_run=run,
-            is_reverted=False,
-            ends_at__lte=now,
-            starts_at__lt=OuterRef("ends_at"),
-            ends_at__gt=OuterRef("starts_at"),
-        )
-        manual_heads = manual_heads.exclude(Q(code_run=0) & Exists(run_heads))
+    manual_heads = manual_heads_in_use(configuration, observation_heads(cutoff=now), now)
     latest_manual = (
         manual_heads.order_by("-ends_at", "-pk").values_list("starts_at", "ends_at").first()
     )

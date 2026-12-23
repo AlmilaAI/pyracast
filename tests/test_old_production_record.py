@@ -44,7 +44,9 @@ def _plant(morning: Morning) -> Plant:
     )
 
 
-def _upload(morning: Morning, day: date, *, quality: str = "valid") -> None:
+def _upload(
+    morning: Morning, day: date, *, quality: str = "valid", code_run: int | None = None
+) -> None:
     plant = _plant(morning)
     configuration = plant.current_configuration
     assert configuration is not None
@@ -52,7 +54,7 @@ def _upload(morning: Morning, day: date, *, quality: str = "valid") -> None:
     ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,
-        code_run=configuration.code_run,
+        code_run=configuration.code_run if code_run is None else code_run,
         measurement_basis=configuration.measurement_basis,
         starts_at=noon,
         ends_at=noon + HOUR,
@@ -119,6 +121,17 @@ def test_a_plant_with_an_automatic_meter_is_never_asked(morning: Morning) -> Non
     connection.reconnect_required = False
     connection.save()
     assert old_production_day(_plant(morning), SLOT) == TODAY - 30 * DAY
+
+
+def test_a_reading_marked_invalid_hides_the_one_from_before_the_meter(morning: Morning) -> None:
+    newest = TODAY - 20 * DAY
+    _upload(morning, newest)
+    _upload(morning, TODAY - 2 * DAY)
+    PlantConfiguration.objects.filter(plant_id=morning.facts.plant_id).update(
+        code_run=1, eic="40X000000000001R"
+    )
+    _upload(morning, TODAY - 2 * DAY, quality="invalid", code_run=1)
+    assert old_production_day(_plant(morning), SLOT) == newest
 
 
 def test_a_market_connection_does_not_count_for_production_measured_at_the_inverters(
