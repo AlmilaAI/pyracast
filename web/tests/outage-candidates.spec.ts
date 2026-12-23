@@ -2367,3 +2367,78 @@ test("an answer about a stop leaves the list after a week", async ({
     await readsApplied(page, candidatesPath);
     await expect(article(page, "The plant produced nothing")).toHaveCount(0);
 });
+
+for (const [name, entered, starts_at] of [
+    ["the start and end that nobody edited", null, "2026-11-09T12:00:00.000Z"],
+    [
+        "the end but not the start a person entered",
+        "2026-11-09T13:00",
+        "2026-11-09T10:00:00.000Z",
+    ],
+] as const)
+    test(`updated evidence moves ${name}`, async ({ page }) => {
+        await signIn(page);
+        await page.clock.setFixedTime(now);
+        await serveOutages(page, []);
+        let row = stopped;
+        await serveCandidates(page, () => candidatePage([row]));
+        const sent: Schemas["OutageCandidateConfirm"][] = [];
+        await page.route(
+            "**/plants/21/outage-candidates/3/confirm/",
+            (route) => {
+                const body = route
+                    .request()
+                    .postDataJSON() as Schemas["OutageCandidateConfirm"];
+                sent.push(body);
+                if (body.expected_revision === 1) {
+                    // The judgement of later readings moved the stop and found its end.
+                    row = {
+                        ...stopped,
+                        revision: 2,
+                        status: "recovered",
+                        starts_at: "2026-11-09T12:00:00Z",
+                        ends_at: "2026-11-09T17:00:00Z",
+                        observed_through: "2026-11-09T17:00:00Z",
+                    };
+                    return route.fulfill({
+                        status: 409,
+                        json: answer("OutageCandidateConflict", {
+                            ...errorBody(
+                                "outage_candidate_changed",
+                                "This candidate changed.",
+                            ),
+                            current: row,
+                        }),
+                    });
+                }
+                return route.fulfill({
+                    json: answer("OutageCandidate", {
+                        ...row,
+                        revision: 3,
+                        review_status: "confirmed",
+                        incident_id: activeOutage.id,
+                        reviewed_at: now.toISOString(),
+                    }),
+                });
+            },
+        );
+        await openPlant(page, "Outages");
+        const card = article(page, "The plant produced nothing");
+        await card
+            .getByRole("button", { name: "Record as outage", exact: true })
+            .click();
+        const form = page.getByRole("region", { name: "Record as outage" });
+        if (entered)
+            await form.getByLabel("Start", { exact: true }).fill(entered);
+        await form.getByRole("button", { name: "Save" }).click();
+        await form
+            .getByRole("button", { name: "Use updated evidence" })
+            .click();
+        await form.getByRole("button", { name: "Save" }).click();
+        await expect.poll(() => sent.length).toBe(2);
+        expect(sent[1]).toMatchObject({
+            expected_revision: 2,
+            starts_at,
+            ends_at: "2026-11-09T17:00:00.000Z",
+        });
+    });

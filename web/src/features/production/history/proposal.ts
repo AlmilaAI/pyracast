@@ -29,7 +29,7 @@ export type StagedChange = {
     ends_at: string;
     expectedRevision: number | null;
 } & (
-    | ({ action: "set"; quality: Quality } & (
+    | ({ action: "set"; quality: Quality; qualityUntouched?: true } & (
           | { energy: number; preservedEnergyMwh?: undefined }
           | { preservedEnergyMwh: number; energy?: undefined }
       ))

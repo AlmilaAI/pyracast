@@ -257,6 +257,7 @@ async function reportOutage(page: Page, language: Language = "en") {
     await page.getByRole("button", { name: said.report, exact: true }).click();
     const form = page.getByRole("region", { name: said.report });
     await form.locator('[name="effect"]').selectOption("plant_stopped");
+    await form.locator('[name="kind"]').selectOption("grid");
     await form.getByLabel(said.title).fill("Grid fault");
     return {
         form,
@@ -1008,6 +1009,7 @@ async function proposeOutage(page: Page) {
         .click();
     const form = page.getByRole("region", { name: "Report outage" });
     await form.getByLabel("Effect").selectOption("plant_stopped");
+    await form.getByLabel("Type", { exact: true }).selectOption("grid");
     await form.getByLabel("Title").fill("Grid fault");
     return {
         form,

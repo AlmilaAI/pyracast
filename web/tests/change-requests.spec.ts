@@ -651,6 +651,7 @@ test("member outage reports remain proposals and use explicit action envelopes",
     });
     await editor.getByLabel("Title").fill("New outage");
     await editor.getByLabel("Effect").selectOption("unknown");
+    await editor.getByLabel("Type", { exact: true }).selectOption("inverter");
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({
         path: testInfo.outputPath("outage-proposal-320.png"),

@@ -35,6 +35,7 @@ import {
     ActionForm,
     Field,
     WriteFailure,
+    followSubmission,
     formText,
     useWriteErrorMessage,
     type Submitted,
@@ -141,7 +142,7 @@ function ReturnForm({
                 const impact = largeUpdateConfirmation(error);
                 if (impact) {
                     setPendingConfirm({ impact, change, key, value });
-                    return;
+                    return "held";
                 }
             }
             setPendingConfirm(null);
@@ -184,13 +185,9 @@ function ReturnForm({
         const target = pendingConfirm;
         setConfirming(true);
         try {
-            const follow = await sendReturn(
-                target.change,
-                target.key,
-                target.value,
-                true,
+            await followSubmission(
+                await sendReturn(target.change, target.key, target.value, true),
             );
-            await follow?.();
         } catch (error) {
             setConfirmError(error);
         } finally {

@@ -169,7 +169,7 @@ type OpenEditor = (
     | { kind: "share"; firstPercent: string }
 ) & { edited?: true; error?: string; refusals?: number };
 
-type InlineEditor = { kind: "none" } | OpenEditor;
+export type ReviewEditor = { kind: "none" } | OpenEditor;
 
 function editorRow(editor: OpenEditor): string {
     return editor.kind === "share"
@@ -231,6 +231,8 @@ export function ReviewSummary({
     preview,
     answers,
     overrides,
+    editor,
+    setEditor,
     existing,
     locationDisplay,
     powerUnit,
@@ -242,6 +244,8 @@ export function ReviewSummary({
     preview: PreviewState;
     answers: DraftAnswers;
     overrides: DraftOverride[];
+    editor: ReviewEditor;
+    setEditor: (editor: ReviewEditor) => void;
     existing: boolean;
     locationDisplay: { latitude: string; longitude: string };
     powerUnit: PowerUnit;
@@ -255,7 +259,6 @@ export function ReviewSummary({
     const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
-    const [editor, setEditor] = useState<InlineEditor>({ kind: "none" });
     const [lastEditedRow, setLastEditedRow] = useState<string | null>(null);
     const [focusRow, setFocusRow] = useState<{
         key: string;

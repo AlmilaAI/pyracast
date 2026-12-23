@@ -224,6 +224,7 @@ function withAttempt(draft: Draft, attempt: Write | null | undefined): Draft {
         energyDirty,
         preservedEnergyMwh,
         quality,
+        qualityDirty,
         opened,
         confirmedDecimal,
         expectedRevision,
@@ -237,6 +238,7 @@ function withAttempt(draft: Draft, attempt: Write | null | undefined): Draft {
         energyDirty,
         ...(preservedEnergyMwh !== undefined && { preservedEnergyMwh }),
         quality,
+        qualityDirty,
         opened,
         ...(confirmedDecimal !== undefined && { confirmedDecimal }),
         expectedRevision,
@@ -381,36 +383,42 @@ function opened(
               }
             : undefined;
     const energy = typed ?? untouchedEnergy(row, unit, decimals, locale);
-    const quality =
-        item?.action === "set"
-            ? item.quality
-            : qualityOf(row.observation?.quality);
+    const qualityDirty = item?.action === "set" && !item.qualityUntouched;
+    const quality = qualityDirty
+        ? item.quality
+        : qualityOf(row.observation?.quality);
     return {
         key: intervalKey(row),
         unit,
         decimals,
         ...energy,
         quality,
+        qualityDirty,
         opened: { energy: energy.energy, quality },
         expectedRevision: row.revision_id,
         revertEffective: row.revert_effective,
     };
 }
 
-// Energy nobody typed follows the stored row; an attempt still to be repeated keeps its content.
+// A value nobody edited follows the stored row; an attempt still to be repeated keeps its content.
 function onCurrentRow(draft: Draft, row: Interval, locale?: string): Draft {
     const current: Draft = {
         ...draft,
         expectedRevision: row.revision_id,
         revertEffective: row.revert_effective,
     };
-    if (draft.energyDirty || draft.attempt) return current;
+    if (draft.attempt) return current;
+    if (!draft.qualityDirty) {
+        current.quality = qualityOf(row.observation?.quality);
+        current.opened = { ...current.opened, quality: current.quality };
+    }
+    if (draft.energyDirty) return current;
     const stored = untouchedEnergy(row, draft.unit, draft.decimals, locale);
     delete current.preservedEnergyMwh;
     return {
         ...current,
         ...stored,
-        opened: { ...draft.opened, energy: stored.energy },
+        opened: { ...current.opened, energy: stored.energy },
     };
 }
 
@@ -620,7 +628,11 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
             const changed: Draft = {
                 ...base,
                 energy: nextEnergy,
-                ...(event.quality !== undefined && { quality: event.quality }),
+                ...(event.quality !== undefined && {
+                    quality: event.quality,
+                    qualityDirty:
+                        base.qualityDirty || event.quality !== base.quality,
+                }),
             };
             if (energyChanged) {
                 changed.energyDirty = true;
@@ -694,6 +706,7 @@ export function reduceScreen(screen: Screen, event: ScreenEvent): Screen {
                     ...bounds,
                     action: "set",
                     quality: open.quality,
+                    ...(!open.qualityDirty && { qualityUntouched: true }),
                     ...(energyUntouched(open)
                         ? { preservedEnergyMwh: open.preservedEnergyMwh }
                         : { energy: energyValue(open.energy)! }),

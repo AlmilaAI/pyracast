@@ -409,7 +409,7 @@
         "incidentTitle": "Title",
         "titleOptional": "Title (optional)",
         "capacityImpact": "Effect",
-        "chooseEffect": "Choose",
+        "choose": "Choose",
         "effectRequired": "Choose the effect.",
         "totalOutage": "Full outage",
         "stationsOut": "Inverter stations out",
