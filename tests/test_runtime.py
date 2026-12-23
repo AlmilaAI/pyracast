@@ -47,9 +47,6 @@ def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "pyracast.orchestration.dispatcher.dispatch_stop_judgements", MagicMock(return_value=0)
     )
-    monkeypatch.setattr(
-        "pyracast.orchestration.dispatcher.dispatch_outage_detection", MagicMock(return_value=0)
-    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -169,8 +166,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     outage_actor, publish_outages = MagicMock(), MagicMock(return_value=0)
     check_stops = MagicMock()
     monkeypatch.setattr(command, "check_open_stops", check_stops)
-    monkeypatch.setattr(command, "dispatch_stop_judgements", MagicMock(return_value=0))
-    monkeypatch.setattr(command, "dispatch_outage_detection", publish_outages)
+    monkeypatch.setattr(command, "dispatch_stop_judgements", publish_outages)
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
@@ -187,8 +183,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         deliver_weather_feed=lambda _: weather_actor,
         update_forecast_forward=lambda _: forward_update_actor,
         update_forecast_background=lambda _: background_update_actor,
-        judge_stops=lambda _: MagicMock(),
-        detect_outages=lambda _: outage_actor,
+        judge_stops=lambda _: outage_actor,
     )
     call_command("dispatch")
     purge.assert_called_once_with(moment)
@@ -276,8 +271,7 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         compute_retrospective_unit=retrospective_registration,
         import_production_history=MagicMock(),
         deliver_weather_feed=weather_registration,
-        judge_stops=MagicMock(),
-        detect_outages=outages_registration,
+        judge_stops=outages_registration,
     )
     create_worker = MagicMock(return_value=worker)
     monkeypatch.setattr(command, "Worker", create_worker)

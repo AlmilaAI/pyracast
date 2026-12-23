@@ -6,15 +6,14 @@ from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from math import fsum, isfinite
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Literal, NotRequired, Protocol, TypedDict, cast
+from typing import Any, Literal, NotRequired, Protocol, TypedDict, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from astral import Observer
 from astral.sun import elevation
 from django.db import connection, transaction
-from django.db.models import Case, CharField, F, Max, OuterRef, Q, QuerySet, Subquery, Value, When
-from django.db.models.functions import Cast, Coalesce, JSONObject
+from django.db.models import F, Max, OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
@@ -32,7 +31,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.incidents.candidate_retirement import (
     CandidateScope,
-    pay_owed_restart,
+    clear_owed_restart,
     retire_scan_results,
     withdraw_unbacked_candidates,
 )
@@ -54,7 +53,6 @@ from pyracast.incidents.detection_state import (
 )
 from pyracast.incidents.evidence import current_incident_revision_ids, pinned_incidents
 from pyracast.irradiance import local_day_bounds
-from pyracast.metering.meter_periods import current_meter_period_start
 from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision
 from pyracast.metering.subscriptions import expected_meter_delivery_days
 from pyracast.method_forecasts import outage_sources
@@ -106,13 +104,10 @@ from pyracast.openmeteo.satellite import (
 )
 from pyracast.plants import measurements
 from pyracast.plants.capacity import (
-    CapacityRowJSON,
     Row,
     capacity_rows,
-    capacity_rows_subquery,
     covering,
     current_capacity,
-    decode_capacity_rows,
     first_capacity_day,
     in_force,
     latest_capacity,
@@ -122,9 +117,7 @@ from pyracast.plants.forecasting import power_limit
 from pyracast.plants.incident_policy import hides_detection_hours
 from pyracast.plants.models import (
     CONFIRMED_IMPORT_STATUSES,
-    MeasurementBasis,
     Plant,
-    PlantCapacity,
     PlantConfiguration,
     ProductionImportJob,
     ProductionObservation,
@@ -139,9 +132,6 @@ from pyracast.plants.outage_signals import (
 )
 from pyracast.plants.transfer import HORIZONTAL_IRRADIANCE_MODEL, satellite_transfer_model
 from pyracast.regions.models import Region, approved_at_current_revision
-
-if TYPE_CHECKING:
-    from django_stubs_ext import WithAnnotations
 
 logger = logging.getLogger(__name__)
 
@@ -511,8 +501,7 @@ def restart_scan(
         starts_at = replacement_starts_at(revision, connected_at)
     first = historical_limit(configuration, today, starts_at, rows=tuple(rows))
     retired_at = timezone.now()
-    # Every restart pays an owed one: the cards it hid go with it, whichever scope is seeded.
-    pay_owed_restart(scan, retired_at)
+    clear_owed_restart(scan)
     # Read after the plant lock: a publication committed while the caller waited precedes it.
     retire_scan_results(
         scan.plant_id,
@@ -557,82 +546,6 @@ def restart_scan(
         requested_by_id=actor_id,
     )
     scan.save()
-
-
-class _UnresolvedAnnotations(TypedDict):
-    active_meter_id: int | None
-    latest_capacity_payload: dict[str, list[CapacityRowJSON]]
-    latest_decision_evidence: dict[str, object] | None
-
-
-def current_unresolved_references() -> dict[int, OutageReferenceUnresolvedReason]:
-    """Map region_id to the current scoped unresolved reason for active approved plants."""
-    active_meter = EpiasConnectionRevision.objects.filter(
-        connection__plant_id=OuterRef("plant_id"),
-        connection__enabled=True,
-        revision=current_meter_period_start(),
-    ).values("pk")[:1]
-    latest_capacity_json = (
-        PlantCapacity.objects.filter(plant_id=OuterRef("plant_id"))
-        .order_by("-revision")
-        .values(item=JSONObject(rows=capacity_rows_subquery(OuterRef("pk"))))[:1]
-    )
-    latest_decision = (
-        OutageReferenceDecision.objects.filter(
-            configuration_id=OuterRef("reference_unresolved_configuration_id"),
-        )
-        .alias(decision_meter=Coalesce(Cast("meter_identity_id", CharField()), Value("")))
-        .filter(
-            decision_meter=Coalesce(
-                Cast(OuterRef("reference_unresolved_meter_id"), CharField()), Value("")
-            )
-        )
-        .order_by("-pk")
-        .values("evidence")[:1]
-    )
-    candidates: QuerySet[WithAnnotations[OutageDetectionScan, _UnresolvedAnnotations]] = (
-        OutageDetectionScan.objects.filter(
-            plant__in=eligible_plants(),
-            reference_unresolved_configuration_id=F("plant__current_configuration_id"),
-        )
-        .exclude(reference_unresolved_reason="")
-        .select_related(
-            "plant",
-            "plant__current_configuration",
-            "plant__current_configuration__binding",
-        )
-        .defer("reference_work", "checkpoint")
-        .annotate(
-            active_meter_id=Case(
-                When(
-                    plant__current_configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
-                    then=Subquery(active_meter),
-                )
-            ),
-            latest_capacity_payload=Subquery(latest_capacity_json),
-            latest_decision_evidence=Subquery(latest_decision),
-        )
-        .order_by("pk")
-    )
-    result: dict[int, OutageReferenceUnresolvedReason] = {}
-    for scan in candidates:
-        configuration = cast(PlantConfiguration, scan.plant.current_configuration)
-        if scan.reference_unresolved_meter_id != scan.active_meter_id:
-            continue
-        rows = decode_capacity_rows(scan.latest_capacity_payload["rows"])
-        current_models = current_reference_models(configuration, rows)
-        if scan.reference_unresolved_models != current_models:
-            continue
-        decision_evidence = scan.latest_decision_evidence
-        if (
-            isinstance(decision_evidence, Mapping)
-            and decision_evidence.get("reference_models") == current_models
-        ):
-            continue
-        result[scan.plant.region_id] = OutageReferenceUnresolvedReason(
-            scan.reference_unresolved_reason
-        )
-    return result
 
 
 # ---------------------------------------------------------------------------

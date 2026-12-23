@@ -20,7 +20,6 @@ from pyracast.incidents.detection_state import (
     OutageReferenceDecision,
     OutageReferenceSource,
     OutageReferenceUnresolvedReason,
-    detection_status,
 )
 from pyracast.incidents.models import OutageCandidate
 from pyracast.incidents.operations import create_incident
@@ -30,16 +29,12 @@ from pyracast.method_forecasts.outage_reference_benchmark import (
     paired_evidence_digest,
     scope_digest,
 )
-from pyracast.method_forecasts.outage_reference_runtime import current_unresolved_references
 from pyracast.method_forecasts.outage_runtime import (
     RECHECK,
-    recheck_capacity_history,
     request_outage_rescan,
 )
 from pyracast.method_forecasts.outage_sources import current_reference_models
 from pyracast.openmeteo.satellite import HOUR
-from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.capacity import (
     CapacityArray,
     Row,
@@ -330,28 +325,6 @@ def test_customer_status_stays_reference_unverified_across_rescan_layout_rename_
     assert _candidates_response(unsupported.client, unsupported.candidates_url)["data_status"] == (
         DetectionDataStatus.UNSUPPORTED_CONFIGURATION
     )
-    from django.db import transaction
-
-    record_capacity(
-        unsupported.plant,
-        rows=(
-            Row(
-                1, date(2026, 6, 1), 100.0, 100.0, inverter_capacity_mw=100.0, arrays=tracker_arrays
-            ),
-        ),
-        origin=CapacityOrigin.WORKSPACE,
-        revision=current_capacity(unsupported.plant.pk).revision + 1,
-        recorded_at=now + timedelta(minutes=1),
-        actor=unsupported.member,
-    )
-    with transaction.atomic():
-        recheck_capacity_history(unsupported.plant, date(2026, 6, 1), now + timedelta(minutes=1))
-    drain_outage_queue(monkeypatch, now + timedelta(minutes=2))
-    assert _candidates_response(unsupported.client, unsupported.candidates_url)["data_status"] == (
-        DetectionDataStatus.REFERENCE_UNVERIFIED
-    )
-    corrected_scan = OutageDetectionScan.objects.get(plant=unsupported.plant)
-    assert corrected_scan.reference_work["input_fingerprint"]
 
 
 def test_bound_plant_automatic_paired_decision_and_solcast_precheck(
@@ -463,7 +436,6 @@ def test_bound_plant_automatic_paired_decision_and_solcast_precheck(
     drain_outage_queue(monkeypatch, now)
     assert broken_requests == []
     assert not OutageReferenceDecision.objects.filter(configuration__plant=broken.plant).exists()
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING in waiting_steps(now).get(broken.region.pk, ())
 
     # Healthy bound plant with 5 days of Solcast actuals waits quietly (0 calls, 0 alarm).
     young = make_bound_plant(
@@ -486,10 +458,8 @@ def test_bound_plant_automatic_paired_decision_and_solcast_precheck(
     drain_outage_queue(monkeypatch, now)
     assert young_requests == []
     assert not OutageReferenceDecision.objects.filter(configuration__plant=young.plant).exists()
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(now).get(young.region.pk, ())
     young_scan = OutageDetectionScan.objects.get(plant=young.plant)
     assert young_scan.reference_unresolved_reason == ""
-    assert young.region.pk not in current_unresolved_references()
 
     # Tied paired holdout refuses without falling back to single-source or paging admin.
     tied = make_bound_plant(
@@ -509,7 +479,7 @@ def test_bound_plant_automatic_paired_decision_and_solcast_precheck(
         collected_at=now - timedelta(hours=1),
     )
     serve_satellite(monkeypatch, settings, steady(600.0, 600.0))
-    _, after_tied = cycle_outage_until(
+    cycle_outage_until(
         monkeypatch,
         now,
         lambda: OutageDetectionScan.objects.filter(
@@ -524,17 +494,6 @@ def test_bound_plant_automatic_paired_decision_and_solcast_precheck(
         == OutageReferenceUnresolvedReason.PAIRED_INCONSISTENT_WEEKS
     )
     assert not OutageReferenceDecision.objects.filter(configuration__plant=tied.plant).exists()
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(after_tied).get(
-        tied.region.pk, ()
-    )
-    unresolved_map = current_unresolved_references()
-    assert unresolved_map.get(tied.region.pk) == (
-        OutageReferenceUnresolvedReason.PAIRED_INCONSISTENT_WEEKS
-    )
-    assert young.region.pk not in unresolved_map
-    report = delivery_health(after_tied)
-    assert report.counts["outage_reference_unresolved"] == 2
-    assert report.counts["steps_waiting_for_platform_admin"] == 1
 
 
 def test_rule_refusal_persists_skips_unchanged_rechecks_and_clears_on_fix(
@@ -574,8 +533,6 @@ def test_rule_refusal_persists_skips_unchanged_rechecks_and_clears_on_fix(
         max_cycles=15,
     )
     assert len(requests) >= 1
-    report = delivery_health(after_refusal)
-    assert report.counts["outage_reference_unresolved"] == 1
     scan = OutageDetectionScan.objects.get(plant=harness.plant)
     assert scan.reference_unresolved_reason == "single_source_accuracy_refused"
     calls_before = len(requests)
@@ -604,15 +561,10 @@ def test_rule_refusal_persists_skips_unchanged_rechecks_and_clears_on_fix(
         stations_out=[],
         available_dc_mw=None,
     )
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=after_refusal + RECHECK)
     drain_outage_queue(monkeypatch, after_refusal + RECHECK + timedelta(minutes=5))
     scan.refresh_from_db()
     assert scan.reference_unresolved_reason == ""
-    assert (
-        delivery_health(after_refusal + RECHECK + timedelta(minutes=5)).counts[
-            "outage_reference_unresolved"
-        ]
-        == 0
-    )
 
 
 def test_rule_refusal_survives_transient_503_expired_lease_and_resolves_with_cached_ghi(
@@ -708,7 +660,7 @@ def test_rule_refusal_survives_transient_503_expired_lease_and_resolves_with_cac
     )
     calls_cached = len(requests)
 
-    # Recording a full outage covering the 5 bad days nudges next_scan_at and decides with 0 calls.
+    # Recording a full outage covering the 5 bad days lets the next scan decide with 0 calls.
     fix_at = refresh_at + timedelta(minutes=10)
     monkeypatch.setattr(timezone, "now", lambda: fix_at)
     create_incident(
@@ -725,8 +677,7 @@ def test_rule_refusal_survives_transient_503_expired_lease_and_resolves_with_cac
         stations_out=[],
         available_dc_mw=None,
     )
-    scan.refresh_from_db()
-    assert scan.next_scan_at <= fix_at
+    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=fix_at)
     drain_outage_queue(monkeypatch, fix_at)
     assert len(requests) == calls_cached
     assert OutageReferenceDecision.objects.filter(configuration__plant=harness.plant).count() == 1
@@ -772,8 +723,6 @@ def test_fit_not_established_refusal_persists_and_clears_on_capacity_or_outage_f
     )
     scan = OutageDetectionScan.objects.get(plant=harness.plant)
     assert scan.reference_unresolved_reason == OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED
-    assert delivery_health(now).counts["steps_waiting_for_platform_admin"] == 0
-    assert delivery_health(now).counts["outage_reference_unresolved"] == 1
 
 
 def test_per_plant_daily_cap_does_not_block_another_workspace_at_same_coordinates(
@@ -885,9 +834,6 @@ def test_multi_tenant_isolation_and_no_console_recording_button(
     )
     assert OutageReferenceDecision.objects.filter(configuration__plant=plant_a.plant).count() == 1
     assert OutageReferenceDecision.objects.filter(configuration__plant=plant_b.plant).count() == 0
-    report = delivery_health(now)
-    assert report.counts["outage_reference_unresolved"] == 1
-    assert report.counts["steps_waiting_for_platform_admin"] == 0
 
     for client in (plant_b.client, viewer_client):
         body = _candidates_response(client, plant_b.candidates_url)
@@ -1031,13 +977,6 @@ def test_existing_bound_tracker_decision_untouched_and_unrecorded_decides_by_pai
         list(OutageCandidate.objects.filter(plant=existing.plant).order_by("pk").values())
         == candidates_before
     )
-    assert WaitingStep.OUTAGE_REFERENCE_MISSING not in waiting_steps(now).get(
-        existing.region.pk, ()
-    )
-    assert existing.region.pk not in current_unresolved_references()
-    existing_health = delivery_health(now)
-    assert existing_health.counts["steps_waiting_for_platform_admin"] == 0
-    assert existing_health.counts["outage_reference_unresolved"] == 0
 
     # (2) Unrecorded bound tracker on synthetic paired series records 1 paired_holdout_v1 decision.
     unrecorded = make_bound_plant(
@@ -1116,7 +1055,6 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
     from pyracast.plants.models import CapacityOrigin, PlantConfiguration
     from tests.support.meter_periods import seed_activation
     from tests.support.outage_scan import (
-        decision_evidence,
         reference_models_of,
     )
 
@@ -1231,7 +1169,6 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         is None
     )
 
-    # (2) current_unresolved_references filters stale meter, stale models, and decided scans.
     scan = OutageDetectionScan.objects.create(
         plant=harness.plant,
         configuration=cfg,
@@ -1242,15 +1179,6 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         reference_unresolved_models=reference_models_of(cfg),
         reference_unresolved_at=now,
     )
-    assert ref_rt.current_unresolved_references() == {
-        harness.region.pk: OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED
-    }
-    # Stale models -> filtered out.
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(
-        reference_unresolved_models={OutageReferenceSource.SATELLITE: "old-model"}
-    )
-    assert ref_rt.current_unresolved_references() == {}
-    # Stale meter -> filtered out.
     conn = EpiasConnection.objects.create(
         plant=harness.plant,
         provider_plant_id=9901,
@@ -1259,24 +1187,8 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         connected_by=harness.admin,
     )
     rev = seed_activation(conn, approved_at, code_run_start=1)
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(
-        reference_unresolved_models=reference_models_of(cfg),
-        reference_unresolved_meter=None,
-    )
-    assert ref_rt.current_unresolved_references() == {}
-    # Decided plant with stale unresolved fields -> filtered out.
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(reference_unresolved_meter=rev)
-    OutageReferenceDecision.objects.create(
-        configuration=cfg,
-        meter_identity=rev,
-        source=OutageReferenceSource.SATELLITE,
-        evidence=decision_evidence(cfg),
-    )
-    assert ref_rt.current_unresolved_references() == {}
-    # Clean up decision (keep meter revision for step 5 below).
-    OutageReferenceDecision.objects.filter(configuration=cfg).delete()
 
-    # (3) _satellite_access_probe handles invalid_api_key and free mode.
+    # (2) _satellite_access_probe handles invalid_api_key and free mode.
     settings.PYRACAST_OPENMETEO_API_KEY = "bad key with spaces"
     assert ref_rt._satellite_access_probe(now) == ("invalid_api_key", None)
     settings.PYRACAST_OPENMETEO_API_KEY = ""
@@ -1647,18 +1559,6 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         apply_decision=outage_runtime._apply_recorded_decision,
     )
 
-    # Verify recheck_capacity_history on a PENDING unscanned scan keeps next_scan_at untouched.
-    OutageDetectionScan.objects.filter(pk=s6_scan.pk).update(
-        data_status=DetectionDataStatus.PENDING,
-        processed_through=None,
-        next_scan_at=now + RECHECK,
-    )
-    from django.db import transaction
-
-    with transaction.atomic():
-        outage_runtime.recheck_capacity_history(step6.plant, date(2026, 6, 1), now)
-    s6_scan.refresh_from_db()
-    assert s6_scan.next_scan_at == now + RECHECK
     record_capacity(
         step6.plant,
         rows=(
@@ -1675,555 +1575,3 @@ def test_reference_runtime_edge_cases_and_cache_boundaries(
         recorded_at=now,
         actor=step6.member,
     )
-
-
-def test_capacity_edit_changing_reference_models_or_fixing_unsupported_invalidates_immediately(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
-) -> None:
-    from pyracast.accounts.authorization import Member
-    from pyracast.method_forecasts.capacity_save import revise_plant_declaration
-    from pyracast.plants.parameters import PlantParameters
-
-    approved_at = midday(date(2026, 6, 1))
-    now = midday(date(2026, 7, 11))
-    future = now + timedelta(hours=2)
-
-    # (a) Decided tracking plant edited to fixed mounting WITHOUT changing numeric limits.
-    decided = make_unbound_plant(
-        monkeypatch,
-        approved_at=approved_at,
-        first_day=date(2026, 6, 1),
-        mounting_type=MountingType.TRACKING,
-        label="r1-decided",
-    )
-    cfg = decided.configuration
-    OutageReferenceDecision.objects.create(
-        configuration=cfg,
-        source=OutageReferenceSource.SATELLITE,
-        evidence=decision_evidence(cfg),
-    )
-    scan = OutageDetectionScan.objects.create(
-        plant=decided.plant,
-        configuration=cfg,
-        next_scan_at=future,
-        processed_through=date(2026, 7, 10),
-        last_usable_at=now - timedelta(hours=1),
-        evaluated_at=now - timedelta(hours=1),
-        data_status=DetectionDataStatus.AVAILABLE,
-        checkpoint={
-            "detector": initial_checkpoint()
-            | reference_series(cfg, OutageReferenceSource.SATELLITE),
-            "meter_identity": None,
-        },
-    )
-    stop_start = datetime(2026, 7, 5, 9, tzinfo=UTC)
-    sync_signals(
-        decided.plant.pk,
-        signals=(
-            OutageSignal(
-                "short_stop",
-                stop_start,
-                stop_start + 2 * HOUR,
-                stop_start + 2 * HOUR,
-                1.0,
-                0.0,
-                40.0,
-                "recovered",
-                {
-                    "configuration_id": cfg.pk,
-                    "measurement_basis": cfg.measurement_basis,
-                    "meter_identity_revision_id": None,
-                    **reference_series(cfg, OutageReferenceSource.SATELLITE),
-                    "comparison_intervals": [
-                        [stop_start.isoformat(), (stop_start + 2 * HOUR).isoformat()]
-                    ],
-                },
-                "strong-sun-stop-v1",
-            ),
-        ),
-        evaluated_at=now - timedelta(hours=1),
-        evidence_start=stop_start,
-        evidence_end=stop_start + 2 * HOUR,
-    )
-    candidate = OutageCandidate.objects.get(plant=decided.plant)
-
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    revise_plant_declaration(
-        Member(decided.member),
-        decided.tenant.pk,
-        decided.region.pk,
-        decided.plant.pk,
-        PlantParameters(
-            name=decided.plant.name,
-            production_start=date(2026, 6, 1),
-            measurement_basis=cfg.measurement_basis,
-        ),
-        mounting_type=MountingType.FIXED,
-    )
-
-    # Immediately (WITHOUT draining the queue): status invalidated, candidate gone, confirm refused.
-    page = _candidates_response(decided.client, decided.candidates_url)
-    assert page["data_status"] == DetectionDataStatus.REFERENCE_UNVERIFIED
-    assert page["results"] == []
-    assert page["processed_through"] is None
-    assert "last_usable_at" not in page
-    assert detection_status(decided.plant)["last_usable_at"] is None
-    confirm_response = decided.client.post(
-        f"{decided.candidates_url}{candidate.pk}/confirm/",
-        {
-            "expected_revision": candidate.revision,
-            "kind": "inverter",
-            "title": "Should be refused",
-            "starts_at": stop_start.isoformat(),
-            "ends_at": (stop_start + 2 * HOUR).isoformat(),
-            "effect": "plant_stopped",
-            "notes": "",
-        },
-        content_type="application/json",
-    )
-    assert confirm_response.status_code == 404
-    candidate.refresh_from_db()
-    assert candidate.retired_at is not None
-    scan.refresh_from_db()
-    assert scan.next_scan_at <= now
-
-    # (b) Owed restart is preserved when effective reference models change.
-    owed_plant = make_unbound_plant(
-        monkeypatch,
-        approved_at=approved_at,
-        first_day=date(2026, 6, 1),
-        mounting_type=MountingType.TRACKING,
-        label="r1-owed",
-        admin=decided.admin,
-    )
-    o_cfg = owed_plant.configuration
-    OutageReferenceDecision.objects.create(
-        configuration=o_cfg,
-        source=OutageReferenceSource.SATELLITE,
-        evidence=decision_evidence(o_cfg),
-    )
-    owed_scan = OutageDetectionScan.objects.create(
-        plant=owed_plant.plant,
-        configuration=o_cfg,
-        next_scan_at=future,
-        processed_through=date(2026, 7, 10),
-        data_status=DetectionDataStatus.PENDING,
-        restart_owed_from=date(2026, 7, 1),
-        restart_owed_configuration=o_cfg,
-        checkpoint={
-            "detector": initial_checkpoint()
-            | reference_series(o_cfg, OutageReferenceSource.SATELLITE),
-            "meter_identity": None,
-        },
-    )
-    sync_signals(
-        owed_plant.plant.pk,
-        signals=(
-            OutageSignal(
-                "short_stop",
-                stop_start,
-                stop_start + 2 * HOUR,
-                stop_start + 2 * HOUR,
-                1.0,
-                0.0,
-                40.0,
-                "recovered",
-                {
-                    "configuration_id": o_cfg.pk,
-                    "measurement_basis": o_cfg.measurement_basis,
-                    "meter_identity_revision_id": None,
-                    **reference_series(o_cfg, OutageReferenceSource.SATELLITE),
-                    "comparison_intervals": [
-                        [stop_start.isoformat(), (stop_start + 2 * HOUR).isoformat()]
-                    ],
-                },
-                "strong-sun-stop-v1",
-            ),
-        ),
-        evaluated_at=now - timedelta(hours=1),
-        evidence_start=stop_start,
-        evidence_end=stop_start + 2 * HOUR,
-    )
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    revise_plant_declaration(
-        Member(owed_plant.member),
-        owed_plant.tenant.pk,
-        owed_plant.region.pk,
-        owed_plant.plant.pk,
-        PlantParameters(
-            name=owed_plant.plant.name,
-            production_start=date(2026, 6, 1),
-            measurement_basis=o_cfg.measurement_basis,
-        ),
-        mounting_type=MountingType.FIXED,
-    )
-    owed_scan.refresh_from_db()
-    assert owed_scan.restart_owed_from == date(2026, 7, 1)
-    assert owed_scan.data_status == DetectionDataStatus.PENDING
-    assert owed_scan.next_scan_at <= now
-    assert OutageCandidate.objects.get(plant=owed_plant.plant).retired_at is not None
-
-    # (c) Unsupported plant corrected to a positive inverter cap invalidates immediately.
-    unsupported = make_unbound_plant(
-        monkeypatch,
-        approved_at=approved_at,
-        first_day=date(2026, 6, 1),
-        mounting_type=MountingType.FIXED,
-        label="r1-unsupported",
-        admin=decided.admin,
-    )
-    PlantConfiguration.objects.filter(pk=unsupported.configuration.pk).update(
-        measurement_basis="ac_generation"
-    )
-    record_capacity(
-        unsupported.plant,
-        rows=(
-            Row(
-                1,
-                date(2026, 6, 1),
-                100.0,
-                100.0,
-                inverter_capacity_mw=None,
-                arrays=(assumed_array_for_mounting(MountingType.FIXED),),
-            ),
-        ),
-        origin=CapacityOrigin.WORKSPACE,
-        revision=current_capacity(unsupported.plant.pk).revision + 1,
-        recorded_at=approved_at,
-        actor=unsupported.member,
-    )
-    drain_outage_queue(monkeypatch, now - timedelta(minutes=10))
-    u_scan = OutageDetectionScan.objects.get(plant=unsupported.plant)
-    assert u_scan.data_status == DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-    assert u_scan.next_scan_at > now
-
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    revise_plant_declaration(
-        Member(unsupported.member),
-        unsupported.tenant.pk,
-        unsupported.region.pk,
-        unsupported.plant.pk,
-        PlantParameters(
-            name=unsupported.plant.name,
-            production_start=date(2026, 6, 1),
-            measurement_basis="ac_generation",
-        ),
-        inverter_capacity_mw=100.0,
-    )
-
-    # Immediately (WITHOUT draining the queue): status no longer unsupported, scan scheduled now.
-    u_page = _candidates_response(unsupported.client, unsupported.candidates_url)
-    assert u_page["data_status"] == DetectionDataStatus.REFERENCE_UNVERIFIED
-    u_scan.refresh_from_db()
-    assert u_scan.next_scan_at <= now
-
-    # Numeric capacity edit on an unscanned REFERENCE_UNVERIFIED plant wakes immediately.
-    from pyracast.method_forecasts.capacity_save import save_capacity
-    from pyracast.plants.capacity import Correct
-
-    OutageDetectionScan.objects.filter(pk=u_scan.pk).update(next_scan_at=future)
-    save_capacity(
-        Member(unsupported.member),
-        unsupported.tenant.pk,
-        unsupported.region.pk,
-        unsupported.plant.pk,
-        current_capacity(unsupported.plant.pk).revision,
-        Correct(Row(1, date(2026, 6, 1), 100.0, 110.0, inverter_capacity_mw=100.0)),
-    )
-    u_scan.refresh_from_db()
-    assert u_scan.next_scan_at <= now
-
-    # (d) Switching back to a model with an existing decision restarts cleanly to PENDING,
-    # and editing a plant with no scan yet or still-unsupported capacity covers both edge paths.
-    revise_plant_declaration(
-        Member(decided.member),
-        decided.tenant.pk,
-        decided.region.pk,
-        decided.plant.pk,
-        PlantParameters(
-            name=decided.plant.name,
-            production_start=date(2026, 6, 1),
-            measurement_basis=cfg.measurement_basis,
-        ),
-        mounting_type=MountingType.TRACKING,
-    )
-    scan.refresh_from_db()
-    assert scan.data_status == DetectionDataStatus.PENDING
-    assert scan.reference_work.get("replay_open") is True
-    assert scan.next_scan_at <= now
-
-    # Still-unsupported capacity edit nudges next_scan_at while keeping UNSUPPORTED_CONFIGURATION.
-    still_unsup = make_unbound_plant(
-        monkeypatch,
-        approved_at=approved_at,
-        first_day=date(2026, 6, 1),
-        mounting_type=MountingType.FIXED,
-        label="r1-still-unsup",
-        admin=decided.admin,
-    )
-    PlantConfiguration.objects.filter(pk=still_unsup.configuration.pk).update(
-        measurement_basis="ac_generation"
-    )
-    record_capacity(
-        still_unsup.plant,
-        rows=(
-            Row(
-                1,
-                date(2026, 6, 1),
-                100.0,
-                100.0,
-                inverter_capacity_mw=None,
-                arrays=(assumed_array_for_mounting(MountingType.FIXED),),
-            ),
-        ),
-        origin=CapacityOrigin.WORKSPACE,
-        revision=current_capacity(still_unsup.plant.pk).revision + 1,
-        recorded_at=approved_at,
-        actor=still_unsup.member,
-    )
-    drain_outage_queue(monkeypatch, now - timedelta(minutes=10))
-    su_scan = OutageDetectionScan.objects.get(plant=still_unsup.plant)
-    assert su_scan.data_status == DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-    assert su_scan.next_scan_at > now
-
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    save_capacity(
-        Member(still_unsup.member),
-        still_unsup.tenant.pk,
-        still_unsup.region.pk,
-        still_unsup.plant.pk,
-        current_capacity(still_unsup.plant.pk).revision,
-        Correct(Row(1, date(2026, 6, 1), 100.0, 110.0, inverter_capacity_mw=None)),
-    )
-    su_scan.refresh_from_db()
-    assert su_scan.data_status == DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-    assert su_scan.next_scan_at <= now
-
-    # Layout change on a plant with no OutageDetectionScan row yet reconciles cleanly.
-    no_scan = make_unbound_plant(
-        monkeypatch,
-        approved_at=approved_at,
-        first_day=date(2026, 6, 1),
-        mounting_type=MountingType.TRACKING,
-        label="r1-noscan",
-        admin=decided.admin,
-    )
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    revise_plant_declaration(
-        Member(no_scan.member),
-        no_scan.tenant.pk,
-        no_scan.region.pk,
-        no_scan.plant.pk,
-        PlantParameters(
-            name=no_scan.plant.name,
-            production_start=date(2026, 6, 1),
-            measurement_basis=no_scan.configuration.measurement_basis,
-        ),
-        mounting_type=MountingType.FIXED,
-    )
-    assert not OutageDetectionScan.objects.filter(plant=no_scan.plant).exists()
-    save_capacity(
-        Member(no_scan.member),
-        no_scan.tenant.pk,
-        no_scan.region.pk,
-        no_scan.plant.pk,
-        current_capacity(no_scan.plant.pk).revision,
-        Correct(Row(1, date(2026, 6, 1), 100.0, 105.0)),
-    )
-    assert not OutageDetectionScan.objects.filter(plant=no_scan.plant).exists()
-
-    # Decided unsupported plant corrected to valid cap moves to PENDING + replay_open.
-    decided_unsup = make_unbound_plant(
-        monkeypatch,
-        approved_at=approved_at,
-        first_day=date(2026, 6, 1),
-        mounting_type=MountingType.FIXED,
-        label="r1-decided-unsup",
-        admin=decided.admin,
-    )
-    PlantConfiguration.objects.filter(pk=decided_unsup.configuration.pk).update(
-        measurement_basis="ac_generation"
-    )
-    du_cfg = decided_unsup.configuration
-    OutageReferenceDecision.objects.create(
-        configuration=du_cfg,
-        source=OutageReferenceSource.SATELLITE,
-        evidence=decision_evidence(du_cfg),
-    )
-    record_capacity(
-        decided_unsup.plant,
-        rows=(
-            Row(
-                1,
-                date(2026, 6, 1),
-                100.0,
-                100.0,
-                inverter_capacity_mw=None,
-                arrays=(assumed_array_for_mounting(MountingType.FIXED),),
-            ),
-        ),
-        origin=CapacityOrigin.WORKSPACE,
-        revision=current_capacity(decided_unsup.plant.pk).revision + 1,
-        recorded_at=approved_at,
-        actor=decided_unsup.member,
-    )
-    du_scan = OutageDetectionScan.objects.create(
-        plant=decided_unsup.plant,
-        configuration=du_cfg,
-        next_scan_at=future,
-        processed_through=None,
-        data_status=DetectionDataStatus.UNSUPPORTED_CONFIGURATION,
-        checkpoint={
-            "detector": initial_checkpoint()
-            | reference_series(du_cfg, OutageReferenceSource.SATELLITE),
-            "meter_identity": None,
-        },
-    )
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    revise_plant_declaration(
-        Member(decided_unsup.member),
-        decided_unsup.tenant.pk,
-        decided_unsup.region.pk,
-        decided_unsup.plant.pk,
-        PlantParameters(
-            name=decided_unsup.plant.name,
-            production_start=date(2026, 6, 1),
-            measurement_basis="ac_generation",
-        ),
-        inverter_capacity_mw=100.0,
-    )
-    du_scan.refresh_from_db()
-    assert du_scan.data_status == DetectionDataStatus.PENDING
-    assert du_scan.reference_work.get("replay_open") is True
-    assert du_scan.next_scan_at <= now
-
-
-def test_unsupported_configuration_across_scope_change_resets_detector_and_bounds_and_keeps_cap(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
-) -> None:
-    from pyracast.accounts.authorization import Member
-    from pyracast.metering.models import EpiasConnectionRevision
-    from pyracast.method_forecasts.capacity_save import revise_plant_declaration
-    from pyracast.method_forecasts.outage_reference_benchmark import build_single_source_benchmark
-    from pyracast.plants.operations import revise_plant
-    from pyracast.plants.parameters import PlantParameters
-    from tests.support.approvals import approve_region
-    from tests.support.meter_periods import meter_source
-    from tests.support.outage_scan import reference_models_of
-
-    approved_at = midday(date(2026, 6, 1))
-    now = midday(date(2026, 7, 11))
-    harness = make_unbound_plant(
-        monkeypatch,
-        approved_at=approved_at,
-        first_day=date(2026, 6, 1),
-        mounting_type=MountingType.TRACKING,
-        label="r2-scope-unsupported",
-    )
-    conn = meter_source(harness.plant, harness.admin)
-    meter = EpiasConnectionRevision.objects.get(connection=conn)
-    cfg1 = harness.configuration
-    fitted_detector = {
-        **initial_checkpoint(),
-        **reference_series(cfg1, OutageReferenceSource.SATELLITE),
-        "baseline": {"factor": 0.77, "windows": [{"day": "2026-06-15", "ends": now.isoformat()}]},
-    }
-    scan = OutageDetectionScan.objects.create(
-        plant=harness.plant,
-        configuration=cfg1,
-        next_scan_at=now,
-        processed_through=date(2026, 7, 10),
-        scanned_from=date(2026, 6, 1),
-        last_usable_at=now - timedelta(hours=2),
-        evaluated_at=now - timedelta(hours=2),
-        data_status=DetectionDataStatus.AVAILABLE,
-        satellite_attempt_day=now.date(),
-        satellite_attempts=5,
-        checkpoint={"detector": fitted_detector, "meter_identity": meter.pk},
-    )
-
-    # Change measurement basis to ac_generation with no inverter capacity (unsupported)
-    # and approve a new configuration revision (cfg2).
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    revise_plant(
-        Member(harness.member),
-        harness.tenant.pk,
-        harness.region.pk,
-        harness.plant.pk,
-        PlantParameters(
-            name=harness.plant.name,
-            production_start=date(2026, 6, 1),
-            measurement_basis="ac_generation",
-        ),
-    )
-    approve_region(harness.admin, harness.region.pk, None, now, verified_market_code=None)
-    cfg2 = harness.configuration
-    assert cfg2.pk != cfg1.pk
-    assert cfg2.measurement_basis == "ac_generation"
-
-    drain_outage_queue(monkeypatch, now)
-    scan.refresh_from_db()
-    assert scan.configuration_id == cfg2.pk
-    assert scan.data_status == DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-    assert scan.processed_through is None
-    assert scan.scanned_from is None
-    assert scan.last_usable_at is None
-    assert scan.checkpoint["meter_identity"] is None
-    assert scan.checkpoint["detector"] == initial_checkpoint()
-    assert scan.satellite_attempt_day == now.date()
-    assert scan.satellite_attempts == 5
-
-    page = _candidates_response(harness.client, harness.candidates_url)
-    assert page["data_status"] == DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-    assert page["processed_through"] is None
-    assert "last_usable_at" not in page
-    assert detection_status(harness.plant)["last_usable_at"] is None
-
-    # Now make cfg2 supported and record a same-series decision for cfg2:
-    # must NOT inherit cfg1's fitted baseline.
-    t_fix = now + timedelta(minutes=5)
-    monkeypatch.setattr(timezone, "now", lambda: t_fix)
-    revise_plant_declaration(
-        Member(harness.member),
-        harness.tenant.pk,
-        harness.region.pk,
-        harness.plant.pk,
-        PlantParameters(
-            name=harness.plant.name,
-            production_start=date(2026, 6, 1),
-            measurement_basis="ac_generation",
-        ),
-        inverter_capacity_mw=100.0,
-    )
-    holdout_rows = [
-        (
-            date(2026, 6, 15) + timedelta(days=d),
-            datetime(2026, 6, 15, 8 + h, tzinfo=UTC) + timedelta(days=d),
-            10.0,
-            10.0,
-        )
-        for d in range(21)
-        for h in range(3)
-    ]
-    benchmark = build_single_source_benchmark(
-        benchmark_id="r2-cfg2-decision",
-        scope_sha256=scope_digest(harness.plant.pk, cfg2.pk, None),
-        fit_through=datetime(2026, 6, 15, tzinfo=UTC),
-        holdout_start=datetime(2026, 6, 15, tzinfo=UTC),
-        holdout_end=datetime(2026, 7, 6, tzinfo=UTC),
-        fit_freeze_day=date(2026, 6, 14),
-        frozen_factor=0.80,
-        holdout_rows=holdout_rows,
-        reference_models=reference_models_of(cfg2),
-    )
-    record_outage_reference(
-        harness.plant.pk,
-        configuration_id=cfg2.pk,
-        meter_identity_id=None,
-        benchmark=benchmark,
-        now=t_fix,
-    )
-    scan.refresh_from_db()
-    assert scan.checkpoint["detector"]["baseline"] is None
-    assert scan.data_status == DetectionDataStatus.PENDING
-    assert scan.satellite_attempts == 5

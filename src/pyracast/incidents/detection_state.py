@@ -58,12 +58,6 @@ class OutageReferenceUnresolvedReason(models.TextChoices):
     )
 
 
-ACTIONABLE_UNRESOLVED_REASONS = frozenset(
-    {
-        OutageReferenceUnresolvedReason.PAIRED_REFERENCE_UNAVAILABLE,
-        OutageReferenceUnresolvedReason.SATELLITE_ACCESS_UNAVAILABLE,
-    }
-)
 RULE_UNRESOLVED_REASONS = frozenset(
     {
         OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
@@ -195,8 +189,7 @@ class DetectionStatus(TypedDict):
 
 
 def detection_status(plant: Plant) -> DetectionStatus:
-    """The current scan's status and figures, and pending while the plant's scan owes a
-    restart in any scope: until it runs, the cards it replaces are hidden and reviews wait."""
+    """What the last scan stored for the plant's configuration and meter; no scan runs any more."""
     row = (
         OutageDetectionScan.objects.filter(plant=plant)
         .annotate(current=models.Exists(current_scan(plant).filter(pk=models.OuterRef("pk"))))
