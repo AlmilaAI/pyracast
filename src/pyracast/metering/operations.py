@@ -52,7 +52,10 @@ from pyracast.metering.plant_code_models import (
 )
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import Plant, PlantEventAction
-from pyracast.plants.operations import configuration_is_current
+from pyracast.plants.operations import (
+    configuration_is_current,
+    judge_stops_from_the_first_reading,
+)
 from pyracast.regions.models import Region
 
 __all__ = [
@@ -749,6 +752,9 @@ def _apply_connection_write(
         )
         record_knowledge(plant.pk)
         enqueue_initial_backfill(connection, timezone.now())
+        if plan.meter_period_start != plan.revision:
+            # The readings of this meter are in force again without being sent again.
+            judge_stops_from_the_first_reading(plant.pk, timezone.now())
         return True
 
     if connection is None:
