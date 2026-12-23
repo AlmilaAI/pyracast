@@ -37,17 +37,18 @@
 - Today and later, [open loss questions](outage-management.md) follow current records; failed checks keep the
   forecast visible. Damaged stored data is logged: discovery omits the rows; decoding answers 400
   `calculation_out_of_range`.
-- Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`), fall back
-  from `15` to `60`, and show quarter days in hour-grouped tables.
+- Forecast reads default to `Plant.forecast_interval_minutes` (`src/pyracast/plants/intervals.py`), falling
+  back from `15` to `60`.
 
 ## Comparison
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
   workbooks (`src/pyracast/plants/comparison_workbook.py`; `Days`/`Günler` and `Hours`/`Saatler` or
   `15 minutes`/`15 dakika` sheets); a row's difference is that of its shown figures. Screens and exports
   report only interval energy errors (`MWh`/`kWh`, never `MW`/`kW`, daily errors or costs) to every role.
-- Intervals in full stops or unknown-effect outages stay visible (`outage=true`, `scored=false`, empty
-  differences) and leave scored sums; partial unknown-effect days compare normally, full stops report
-  `full_outage`. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
+- Intervals in full stops or unknown-effect outages (`outage=true`) and hours with a reading marked curtailed
+  (`curtailed=true`, the whole hour even for one quarter: the plant was limited from outside) stay visible
+  without differences and leave scored sums and the choice of the closest forecast; partial unknown-effect days
+  compare normally. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
   yesterday; multi-day ranges with no comparison and one reason (or only missing production) show one notice.
 - Without a plan (`plan_state="none"`), the error card shows only average error and
   `forecast_error_share` (scored error sum over measured production; null at zero production), never shown
@@ -62,6 +63,5 @@
   columns.
 - Unlicensed 15-minute plants without a link compare at 15 minutes when quarter data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
-- The day list shows the average error of each day's card; quarters sit inside their hours.
 - Company plans stay immutable; operator/lab reads keep their 12:00 cutoff in
   `src/pyracast/method_forecasts/as_issued_reads.py`.

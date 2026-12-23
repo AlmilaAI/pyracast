@@ -12,3 +12,4 @@ class DayReason(models.TextChoices):
     PRODUCTION_NOT_IN_YET = "production_not_in_yet"
     OUTAGE_IMPACT_UNKNOWN = "outage_impact_unknown"
     FULL_OUTAGE = "full_outage"
+    CURTAILED = "curtailed"

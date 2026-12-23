@@ -1391,7 +1391,7 @@
                 "Actual (MWh)",
                 "Pyracast (MWh)",
                 "Pyracast − actual (MWh)",
-                "Outage",
+                "Status",
                 "Provisional",
                 "Forecast time"
               ]
@@ -3843,7 +3843,7 @@
                 "Actual (MWh)",
                 "Pyracast (MWh)",
                 "Pyracast − actual (MWh)",
-                "Outage",
+                "Status",
                 "Provisional",
                 "Forecast time"
               ]
