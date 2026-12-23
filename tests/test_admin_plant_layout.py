@@ -28,6 +28,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.layout import method_serves_plant
 from pyracast.plants.models import MethodIssueStatus, Plant, PlantCapacity
+from pyracast.platform_admin.layout_forms import ArrayPowerField
 from tests.support.admin_setup import admin_system, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.delivery_health import dispatched, recent_forecast
@@ -654,6 +655,13 @@ def test_layout_powers_that_can_mean_two_numbers_are_refused_once_in_both_langua
     with translation.override(language):
         assert errors == [[sentence.format(*value)] for value in values]
     assert PlantCapacity.objects.filter(plant=plant).count() == 1
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("typed", ["1.2", "1,2"])
+def test_an_array_power_is_read_with_either_decimal_separator(language: str, typed: str) -> None:
+    with translation.override(language):
+        assert ArrayPowerField().clean(typed) == Decimal("1.2")
 
 
 def test_console_rejects_sub_ppm_array_power_that_rounds_to_zero_share(

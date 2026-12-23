@@ -296,6 +296,15 @@ class LayoutRowForm(forms.Form):
         return not_on_form | _marks_of_unchanged(data, unchanged)
 
 
+class ArrayPowerField(forms.DecimalField):
+    """Exact, for the DC shares, and read with either decimal separator like the other powers."""
+
+    def to_python(self, value: Any) -> Decimal | None:  # type: ignore[override]
+        text = str(value or "").strip()
+        refuse_two_readings(text)
+        return super().to_python(text.replace(",", "."))
+
+
 class ArrayForm(forms.Form):
     dc_share = forms.DecimalField(
         label=_("DC share"),
@@ -305,12 +314,11 @@ class ArrayForm(forms.Form):
         localize=True,
         widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}),
     )
-    array_dc_mw = forms.DecimalField(
+    array_dc_mw = ArrayPowerField(
         label=_("Array DC power (MWp)"),
         required=False,
         max_digits=12,
         decimal_places=6,
-        localize=True,
         widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}),
     )
     placement = forms.ChoiceField(label=_("Placement"), choices=ArrayPlacement.choices)
@@ -334,10 +342,6 @@ class ArrayForm(forms.Form):
     )
     assumed_fields = forms.CharField(required=False, widget=forms.HiddenInput)
     derived_fields = forms.CharField(required=False, widget=forms.HiddenInput)
-
-    def clean_array_dc_mw(self) -> Decimal | None:
-        refuse_two_readings((self["array_dc_mw"].data or "").strip())
-        return cast("Decimal | None", self.cleaned_data["array_dc_mw"])
 
     def clean(self) -> dict[str, Any]:
         data = super().clean() or {}
