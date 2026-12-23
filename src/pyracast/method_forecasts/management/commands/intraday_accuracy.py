@@ -1,4 +1,3 @@
-from dataclasses import asdict
 from datetime import date
 from typing import Any
 
@@ -8,6 +7,7 @@ from django.utils import timezone
 from pyracast.db import read_snapshot
 from pyracast.operator_commands import active_plant, operator
 
+from ...as_issued_scores import report_fields
 from ...assemble import canonical_json
 from ...intraday_reads import intraday_accuracy_report
 from ...intraday_scores import report_text
@@ -55,5 +55,5 @@ class Command(BaseCommand):
                 tolerance_percent=tolerance,
             )
         self.stdout.write(
-            canonical_json(asdict(report)) if options["json"] else report_text(report)
+            canonical_json(report_fields(report)) if options["json"] else report_text(report)
         )

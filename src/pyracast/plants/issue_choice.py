@@ -26,8 +26,9 @@ from pyracast.plants.compared_hours import (
     common_interval_minutes,
     curtailed_hours,
 )
-from pyracast.plants.day_overlays import overlays_by_day
-from pyracast.plants.incident_forecasts import has_incident_revisions
+from pyracast.plants.day_overlays import Overlays, overlays_by_day
+from pyracast.plants.false_zeros import without_false_zeros
+from pyracast.plants.incident_forecasts import FalseZeros, has_incident_revisions
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issued_forecasts import (
     _forward_eligible_issues,
@@ -300,6 +301,7 @@ def _select_past_and_live_days(
         return limits
 
     has_incidents: list[bool] = []
+    false_zeros: list[FalseZeros] = []
     pre_deadline: dict[date, tuple[ForecastOption, ...]] = {}
     quarter_intervals: dict[tuple[int, int | None], IntervalEnergies] = {}
     available = issue_options(
@@ -318,6 +320,7 @@ def _select_past_and_live_days(
         extra_pending_calls=extra_pending_calls,
         has_incidents_expr=has_incident_revisions(plant.pk, now),
         has_incidents_out=has_incidents,
+        false_zeros_out=false_zeros,
         retrospective_rows_out=retrospective_rows_out,
     )
     if has_incidents_out is not None and has_incidents:
@@ -341,12 +344,10 @@ def _select_past_and_live_days(
             prod = native_production_days(plant, min(scoring_days), max(scoring_days), now)
             prod_by_day = {row.date: row for row in prod.days}
 
-    outage_spans_by_day: dict[date, tuple[tuple[datetime, datetime | None], ...]] = {}
+    overlays: dict[date, Overlays] = {}
     if scoring_days and has_incidents and has_incidents[0]:
-        outage_spans_by_day = {
-            day: tuple((row.starts_at, row.ends_at) for row in rows)
-            for day, rows in overlays_by_day(plant, scoring_days, now, prod_by_day).items()
-        }
+        overlays = overlays_by_day(plant, scoring_days, now, prod_by_day)
+    prod_by_day = without_false_zeros(plant, prod_by_day, false_zeros, overlays)
 
     plan_hours_by_day: dict[date, dict[IntervalKey, Decimal]] = {}
     linked_scoring = [day for day in scoring_days if day in linked_days]
@@ -383,7 +384,9 @@ def _select_past_and_live_days(
                 zone_name=zone_name,
                 plant_interval_minutes=plant_interval,
                 quarter_intervals=quarter_intervals,
-                excluded_spans=outage_spans_by_day.get(target, ()),
+                excluded_spans=tuple(
+                    (row.starts_at, row.ends_at) for row in overlays.get(target, ())
+                ),
                 plan_day=target in plan_days,
                 compatible_plan_intervals=(
                     plan_hours_by_day.get(target) if target in linked_days else None
