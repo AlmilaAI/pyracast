@@ -22,13 +22,13 @@ from pyracast.plants.capacity import Row, capacity_rows, covering
 from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.layout import plant_version
 from pyracast.plants.models import (
+    INVERTER_AC_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
     PlantConfiguration,
 )
 from pyracast.shared_correction.version import (
-    NEW_BASE_VERSIONS,
     OPEN_BLEND_V5,
     OPEN_BLEND_V5_SHARED,
     NewBaseDiagnostics,
@@ -285,7 +285,7 @@ def recorded_day_payloads(
         site.slot,
         issued_at,
         label=label,
-        inverter_ac=prepared.inverter_ac if version in NEW_BASE_VERSIONS else (),
+        inverter_ac=prepared.inverter_ac if version in INVERTER_AC_SERIES else (),
     )
 
 

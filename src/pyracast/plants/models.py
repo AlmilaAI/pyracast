@@ -1216,6 +1216,8 @@ METHOD_SERIES = (
     ForecastSeries.OPEN_BLEND_V5,
     ForecastSeries.OPEN_BLEND_V5_SHARED,
 )
+# These lower the cap in a recorded partial outage; the others take the method input alone.
+INVERTER_AC_SERIES = (ForecastSeries.OPEN_BLEND_V5, ForecastSeries.OPEN_BLEND_V5_SHARED)
 
 
 class PublishedSeries(models.Model):
