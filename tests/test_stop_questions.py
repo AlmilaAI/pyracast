@@ -617,6 +617,24 @@ def test_the_night_after_a_stop_asks_for_no_hour_that_has_not_passed(
     assert len(site.requests) == asked
 
 
+def test_a_day_without_a_passed_hour_is_not_asked_for(
+    monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    site = StandingPlant(monkeypatch, settings, "Atlantic/Reykjavik", (64.9, -18.0))
+    midsummer = date(2026, 6, 20)
+    site.clock(site.at(midsummer + DAY, 23))
+    site.measure(midsummer, range(10, 13))
+    site.judge()
+    asked = len(site.requests)
+
+    # The sun was up until midnight, and the next UTC day is half an hour old.
+    site.clock(site.at(midsummer + 2 * DAY, 0, 30))
+    site.measure(midsummer + DAY, range(10, 13))
+    site.judge()
+    assert site.verdicts() == ["asked", "asked"]
+    assert len(site.requests) == asked
+
+
 def test_hours_that_every_satellite_still_owes_are_asked_for_again(site: StandingPlant) -> None:
     site.sky(lambda model, at: None if at >= site.at(MONDAY, 10) else site.clear_sky(model, at))
     site.measure(MONDAY, range(10, 13))

@@ -11,7 +11,7 @@ from pyracast.hosted_weather.satellite_light import (
     store_light,
 )
 from pyracast.openmeteo.access import Mode, configured_access
-from pyracast.openmeteo.satellite import MAX_HOURS, SatelliteRequest
+from pyracast.openmeteo.satellite import HOUR, MAX_HOURS, SatelliteRequest
 from pyracast.openmeteo.series import Point
 
 from .outage_sources import satellite_area_supported
@@ -31,12 +31,17 @@ LIGHT_DELAY = timedelta(hours=2)
 
 
 def fetch_missing_light(point: Point, utc_days: Sequence[date], clock: Clock) -> bool:
-    """Whether the provider was asked for every day; the job's time may end before."""
+    """Whether every day that has begun was asked for; the job's time may end before."""
     access = configured_access()
     if access.mode != Mode.PAID or not satellite_area_supported(point.latitude, point.longitude):
         return True
+    now = clock.now()
     held = light_days(point, utc_days)
-    wanted = [day for day in utc_days if day not in held or _may_still_come(held[day], clock.now())]
+    wanted = [
+        day
+        for day in utc_days
+        if _first_hour_passed(day, now) and (day not in held or _may_still_come(held[day], now))
+    ]
     while wanted:
         if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
             return False
@@ -44,14 +49,22 @@ def fetch_missing_light(point: Point, utc_days: Sequence[date], clock: Clock) ->
         request = SatelliteRequest(
             point.latitude,
             point.longitude,
-            datetime.combine(batch[0], time(), UTC),
-            datetime.combine(batch[-1] + DAY, time(), UTC),
+            _start_of(batch[0]),
+            _start_of(batch[-1] + DAY),
         )
         recent = batch[0] > clock.now().date() - DAILY_DAYS
         usage = Usage.SATELLITE if recent else Usage.SATELLITE_BACKFILL
         store_light(point, fetch_light(request, access, now=clock.now, usage=usage), batch)
         wanted = wanted[len(batch) :]
     return True
+
+
+def _start_of(utc_day: date) -> datetime:
+    return datetime.combine(utc_day, time(), UTC)
+
+
+def _first_hour_passed(utc_day: date, now: datetime) -> bool:
+    return _start_of(utc_day) + HOUR <= now
 
 
 def _may_still_come(row: SatelliteLightDay, now: datetime) -> bool:
