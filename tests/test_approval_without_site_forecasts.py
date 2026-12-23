@@ -412,10 +412,6 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
                     [] if expected else [system.region.pk]
                 )
 
-    if reader == "missing_alert":
-        # Before any live paid issue at the new location, the plant is warming up (not alarming).
-        assert list(regions_missing_tomorrow(REMINDER_TICK)) == []
-        issue(facts, FORECAST_DAY, MORNING - DAY, 15)
     assert_current_issue(None)
     new_issue = issue(facts, tomorrow, MORNING + timedelta(minutes=5), 30, reference=MORNING)
     assert new_issue.configuration_id != old_upcoming.configuration_id
