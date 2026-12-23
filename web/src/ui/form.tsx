@@ -517,8 +517,13 @@ type FormState =
           entries: FieldEntry[];
       };
 
-// A submission resolves once its own changes are known applied, with the reads that follow them.
-export type Submitted = void | (() => Promise<unknown>);
+// A submission resolves once its own changes are known applied, with the reads that follow them, or "held" when
+// nothing was saved and the form still holds what was entered.
+export type Submitted = void | "held" | (() => Promise<unknown>);
+
+export async function followSubmission(submitted: Submitted) {
+    if (typeof submitted === "function") await submitted();
+}
 
 type OwnerWrite = "unanswered" | "confirmed" | null;
 
@@ -574,7 +579,9 @@ export function ActionForm({
         guard &&
             (unsaved ||
                 !!attempt ||
-                (!submitting && (edited || pending === "unanswered")) ||
+                (!submitting &&
+                    pending !== "confirmed" &&
+                    (edited || pending === "unanswered")) ||
                 (state.status === "error" &&
                     state.error instanceof UnconfirmedError)),
     );
@@ -636,11 +643,15 @@ export function ActionForm({
                     const own = submission();
                     setState({ status: "pending", submission: own });
                     try {
-                        const follow = await onSubmit(data);
+                        const submitted = await onSubmit(data);
+                        if (submitted === "held") {
+                            setState({ status: "idle" });
+                            return;
+                        }
                         own.confirm();
                         setState({ status: "confirmed" });
                         setEdited(false);
-                        await follow?.();
+                        await followSubmission(submitted);
                         setState({ status: "success" });
                     } catch (error) {
                         const fields =

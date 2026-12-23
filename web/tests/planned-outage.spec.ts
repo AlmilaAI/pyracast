@@ -304,3 +304,97 @@ for (const [language, without, included, unknown] of [
         );
     });
 }
+
+for (const [name, from, day] of [
+    ["a day later", "2026-11-11", "2026-11-12"],
+    ["a day earlier", "2026-11-12", "2026-11-11"],
+] as const)
+    test(`a planned outage moved ${name} keeps its length`, async ({
+        page,
+    }) => {
+        await signIn(page);
+        const planned = {
+            ...plannedOutage,
+            starts_at: `${from}T06:00:00Z`,
+            ends_at: `${from}T14:00:00Z`,
+        };
+        const server = await serveOutageWrites(page, answers(), [planned]);
+        await openPlant(page, "Outages");
+        await page
+            .getByRole("button", { name: "Edit outage", exact: true })
+            .click();
+        await times(page, "Start").fill(`${day}T09:00`);
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await expect.poll(() => server.writes.length).toBe(1);
+        expect(server.writes[0]!.body).toMatchObject({
+            starts_at: `${day}T06:00:00.000Z`,
+            ends_at: `${day}T14:00:00.000Z`,
+        });
+    });
+
+test("the end of a plan follows its start and stays where it was entered first", async ({
+    page,
+}) => {
+    await signIn(page);
+    await serveOutageWrites(page, answers());
+    await openPlant(page, "Outages");
+    await planOutage(page);
+    const [start, end] = [times(page, "Start"), times(page, "End")];
+    await end.fill("2026-11-12T17:00");
+    await start.fill("2026-11-12T09:00");
+    await expect(end).toHaveValue("2026-11-12T17:00");
+    await end.fill("2026-11-12T16:00");
+    await start.fill("");
+    await expect(end).toHaveValue("2026-11-12T16:00");
+    await start.fill("2026-11-13T10:00");
+    await expect(end).toHaveValue("2026-11-13T17:00");
+});
+
+test("a plan changed elsewhere and begun meanwhile keeps the typed end", async ({
+    page,
+}) => {
+    await signIn(page);
+    const planned = {
+        ...plannedOutage,
+        starts_at: "2026-11-10T13:00:00Z",
+        ends_at: "2026-11-10T16:00:00Z",
+    };
+    await serveOutageWrites(page, answers(), [planned]);
+    const sent: { ends_at: string; notes: string }[] = [];
+    await page.route(`**/plants/21/outages/${planned.id}/`, (route) => {
+        if (route.request().method() !== "PUT") return route.fallback();
+        sent.push(route.request().postDataJSON());
+        const current = {
+            ...planned,
+            title: "Changed meanwhile",
+            revision: planned.revision + 1,
+            status: "active",
+        };
+        return sent.length === 1
+            ? route.fulfill({
+                  status: 409,
+                  json: answer("IncidentConflict", {
+                      code: "incident_revision_changed",
+                      message: "The outage changed in the meantime.",
+                      current,
+                  } as never),
+              })
+            : route.fulfill({ json: { ...current, revision: 3 } });
+    });
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    await times(page, "End").fill("2026-11-10T22:00");
+    await page.clock.setFixedTime(new Date("2026-11-10T13:02:00Z"));
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByText("Try again to apply your change to the current version"),
+    ).toBeVisible();
+    await expect(page.locator('input[name="ends_at"]')).toHaveValue(
+        "2026-11-10T22:00",
+    );
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => sent).toHaveLength(2);
+    expect(sent[1]!.ends_at).toBe("2026-11-10T19:00:00.000Z");
+});

@@ -1008,6 +1008,7 @@ async function proposeOutage(page: Page) {
         .click();
     const form = page.getByRole("region", { name: "Report outage" });
     await form.getByLabel("Effect").selectOption("plant_stopped");
+    await form.getByLabel("Type", { exact: true }).selectOption("grid");
     await form.getByLabel("Title").fill("Grid fault");
     return {
         form,
