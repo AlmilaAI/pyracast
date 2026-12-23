@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from functools import partial
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -50,6 +50,7 @@ from pyracast.notifications.zero_price_question import (
     question_recipients,
 )
 from pyracast.plants.display_units import plant_display_units
+from pyracast.plants.method_outlook import SETTLED_RECORD_DAYS
 from pyracast.plants.models import Plant
 from pyracast.regions.models import (
     AuditAction,
@@ -221,6 +222,45 @@ def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tupl
         )
     asked = next(filter(None, map(_asked, reasons)), None)
     return (_step(region, asked),) if asked else ()
+
+
+WEATHER_WAITS: dict[ForecastWaitCode, StrPromise] = {
+    ForecastWaitCode.WAITING_FOR_WEATHER_DATA: _(
+        "Waiting for weather data at the plant's location."
+    ),
+    ForecastWaitCode.DOWNLOADING_WEATHER_HISTORY: _(
+        "Downloading weather history for the plant's location."
+    ),
+}
+
+
+def _collecting(reason: ForecastReason) -> str:
+    if reason.code != ForecastWaitCode.GATHERING_HISTORY:
+        return str(WEATHER_WAITS.get(reason.code, ""))
+    progress = reason.progress
+    gathering = (
+        _("Gathering history for the first forecast: %(days)s of %(required)s days.")
+        % {
+            "days": min(progress.meter_days, progress.required_meter_days),
+            "required": progress.required_meter_days,
+        }
+        if progress is not None
+        else _("Gathering history before the first forecast.")
+    )
+    starts = _("The forecast email starts after %(days)s days of production.") % {
+        "days": SETTLED_RECORD_DAYS
+    }
+    return f"{gathering} {starts}"
+
+
+def missing_forecast_step(plant: Plant, day: date, now: datetime) -> Step | None:
+    """Why the plant has no forecast of `day`, in the reader's language, where more than the
+    morning's work is missing."""
+    reasons = plant_forecast_reasons(plant, now=now, target_date=day)
+    if steps := _forecast_steps(plant.region, reasons):
+        return steps[0]
+    text = next(filter(None, map(_collecting, reasons)), "")
+    return Step(text, "", "") if text else None
 
 
 def _approved(region: Region, plant: Plant | None) -> tuple[StrPromise | str, tuple[Step, ...]]:

@@ -167,6 +167,9 @@ msgstr "Silindiği zaman"
 msgid "Deleted permanently at"
 msgstr "Kalıcı olarak silineceği zaman"
 
+msgid "Downloading weather history for the plant's location."
+msgstr "Santralin konumu için geçmiş hava verileri indiriliyor."
+
 msgid "Estimated actuals"
 msgstr "Gerçekleşen tahmini"
 
@@ -185,6 +188,14 @@ msgstr "Başlangıç"
 
 msgid "Gate cutoff passed"
 msgstr "Eşik saati geçti"
+
+msgid "Gathering history before the first forecast."
+msgstr "İlk tahmin için geçmiş veriler toplanıyor."
+
+#, python-format
+msgid ""
+"Gathering history for the first forecast: %(days)s of %(required)s days."
+msgstr "İlk tahmin için geçmiş veriler toplanıyor: %(days)s/%(required)s gün."
 
 msgid "Generation forecast"
 msgstr "Üretim tahmini"
@@ -303,6 +314,10 @@ msgstr "Tahmin güncellenemedi."
 
 msgid "The forecast email is switched on for the person who added the plant."
 msgstr "Tahmin e-postası santrali ekleyen kişiye açıldı."
+
+#, python-format
+msgid "The forecast email starts after %(days)s days of production."
+msgstr "Tahmin e-postası %(days)s günlük üretimden sonra başlar."
 
 #, python-format
 msgctxt "forecast mail update lead"
@@ -424,6 +439,9 @@ msgstr ""
 
 msgid "Waiting for in-flight forecast email"
 msgstr "Gönderimdeki tahmin e-postası bekleniyor"
+
+msgid "Waiting for weather data at the plant's location."
+msgstr "Santralin konumu için hava verileri bekleniyor."
 
 msgid "Without full outage (%(unit)s)"
 msgstr "Tam kesinti olmadan (%(unit)s)"

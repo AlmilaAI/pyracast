@@ -15,6 +15,7 @@ from pyracast.incidents.open_losses import (
     open_loss_prompts_known_at,
 )
 from pyracast.irradiance import local_day_bounds
+from pyracast.notifications.event_messages import missing_forecast_step
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
@@ -133,6 +134,7 @@ class ReportContext(TypedDict):
     display_units: DisplayUnitsPayload
     days: list[ReportDay]
     open_losses: list[OpenLossPromptData]
+    missing_forecast: NotRequired[dict[str, str]]
 
 
 def report_plant(delivery: NotificationDelivery) -> Plant | None:
@@ -290,4 +292,13 @@ def report_context(
             for day in (today, tomorrow)
         ],
     )
+    chosen = days.get(tomorrow)
+    if plant is not None and (chosen is None or chosen.issue is None):
+        with translation.override(delivery.language):
+            if step := missing_forecast_step(plant, tomorrow, known_at):
+                context["missing_forecast"] = {
+                    "text": str(step.text),
+                    "link_label": str(step.link_label),
+                    "link": step.link,
+                }
     return cast(dict[str, object], context)

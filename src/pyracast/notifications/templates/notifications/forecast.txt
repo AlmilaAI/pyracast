@@ -3,7 +3,9 @@
 {% endif %}{% if heading %}{{ heading }}
 {{ workspace }}
 
-{% endif %}{% if no_data %}{{ no_data }}
+{% endif %}{% if no_data %}{{ no_data }}{% if step.link %}
+{{ step.link_label }}:
+{{ step.link }}{% endif %}
 {% if text_loss_lines %}
 {% for line in text_loss_lines %}{{ line }}
 {% endfor %}{{ outages_label }}:

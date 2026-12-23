@@ -5,11 +5,10 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 ## Settings
 - A plant with forecast email on gets one regular email a day at 09:30 local time (`send_window.py`),
   and an updated forecast only when the figures change.
-- The first approval switches it on for the person who added the plant, unless settings are saved.
-- Only plants approved at their current location send. A save carries the revision and member set it was
-  opened at, so a stale form cannot restore a removed member. A visible list needs its To and Cc
-  reviewed first. In `addressing.py` any Bcc choice or conflict means Bcc.
-- Turning email on sends no past slot; turning it off cancels every open email.
+- The first approval switches it on for whoever added the plant, unless settings are saved.
+- Only plants approved at their current location send. A stale form restores no removed member. A
+  visible list needs its To and Cc reviewed first. In `addressing.py` any Bcc choice or conflict means Bcc.
+- Turning email on sends no past slot; off cancels every open email.
 - `pyracast preview_forecast_email` mails a preview to the administrator only.
 - Approval, recipients and the [console](platform-console.md) limit are checked again before sending, and
   can only shorten the list. A plant over the limit skips until its list fits. Internal recipients need an
@@ -18,8 +17,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 ## The daily email
 - An email that could not leave at 09:30 leaves as soon as it can that day; after local midnight it is missed.
 - It waits up to 15 minutes for the morning forecast job. When that ends without a forecast, the email
-  carries the saved forecast with a note. Without a total for tomorrow it says by when an update can
-  follow; without any figure it has no file.
+  carries the saved forecast with a note. Without a total for tomorrow it says what the plant still
+  lacks, else by when an update can follow; without any figure it has no file.
 - A [provisional](forecast-and-comparison.md) day is in no email; for today the block is left out. While
   tomorrow is one, or the plant never had a settled forecast, the email is skipped as
   `provisional_forecast`; it leaves if tomorrow settles by 15:25.

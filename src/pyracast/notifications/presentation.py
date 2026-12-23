@@ -14,6 +14,7 @@ from pyracast.incidents.open_losses import (
     decode_optional_day,
 )
 from pyracast.irradiance import local_day_bounds
+from pyracast.notifications.event_messages import Step
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, FORECAST_INTERVAL_MINUTES
@@ -67,6 +68,7 @@ class ForecastReport(MailIdentity):
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
     zero_price_hours: ZeroPriceHours | None = None
     today_provisional: bool = False
+    missing_forecast: Step | None = None
 
     @property
     def mailed_days(self) -> tuple[ReportDay, ...]:
@@ -446,4 +448,7 @@ def present_report(
         if isinstance(question := context.get("zero_price_hours"), Mapping)
         else None,
         today_provisional=context.get("today_provisional") is True,
+        missing_forecast=Step(**step)
+        if isinstance(step := context.get("missing_forecast"), dict)
+        else None,
     )
