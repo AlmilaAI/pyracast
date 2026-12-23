@@ -49,6 +49,7 @@ from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.morning import HOUR, REFERENCE, TICK, Morning, morning_version
 from tests.support.morning import morning as morning
+from tests.support.weather_accounts import key_refusal
 from tests.support.weather_loads import AS_OF, SECOND, WeatherScenario
 from tests.support.weather_loads import weather as weather
 from tests.support.workspace_isolation import database_fingerprint, rows_as_json
@@ -212,6 +213,23 @@ def test_a_slot_interrupted_before_its_first_issue_keeps_the_denial(
     assert len(morning.received) == 1
     assert morning.rows().count() == 3
     assert {row.inputs["provider_outcomes"]["access"] for row in morning.rows()} == {code}
+
+
+def test_a_satellite_answer_that_the_key_is_unknown_refuses_the_credential(
+    weather: WeatherScenario,
+) -> None:
+    config = weather.plant().current_configuration
+    assert config
+    request = satellite_request(config, AS_OF - 2 * HOUR, AS_OF)
+    assert request
+    with pytest.raises(OpenMeteoError, match="provider_authentication_failed"):
+        fetch_outage_satellite(
+            request,
+            configured_access(),
+            now=timezone.now,
+            transport=httpx.MockTransport(lambda _: key_refusal(400)),
+        )
+    assert WeatherIncident.objects.get(status="open").kind == "authentication_failed"
 
 
 def test_a_failed_expiry_does_not_strand_later_receipts_or_reconciliation(
