@@ -15,6 +15,7 @@ from pyracast.accounts.models import Membership
 from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import WeatherHistorySettings, WeatherService
 from pyracast.hosted_weather.plan import history_plan, run_published_at
+from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import decide_review
@@ -343,9 +344,10 @@ def test_background_weather_ranking_ignores_private_plant_live_issue_state(
     weather.reconcile()
     _metered(weather, "East", 36)
     weather.reconcile()
-    candidate = next(ranked_background_candidates(weather.clock.now))
+    candidate = next(ranked_background_candidates(weather.clock.now, Resource.WEATHER))
     assert candidate.tier == 0
-    weather.slice(candidate.job_id)
+    assert weather.publish()[0].args == (candidate.job_id,)
+    weather.deliver(candidate.job_id)
     assert float(weather.requests[0][1].url.params["longitude"]) == a.region.longitude
 
 

@@ -36,7 +36,8 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.method_forecasts import retrospective_runtime
-from pyracast.method_forecasts.background_candidates import _past_day_candidate
+from pyracast.method_forecasts.background_admission import Resource
+from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import due_units, start_retrospective
 from pyracast.method_forecasts.retrospective_throttle import live_priority, live_work_open
@@ -679,8 +680,7 @@ def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     if state in {"leased", "retry_later", "unapproved", "closed", "trashed"}:
         expected = newer.pk
-    candidate = _past_day_candidate(sample)
-    assert candidate is not None
+    candidate = next(ranked_background_candidates(sample, Resource.COMPUTATION))
     assert candidate.job_id == expected
     with read_snapshot():
         head = due_units(sample).first()

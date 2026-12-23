@@ -217,6 +217,7 @@ def test_missing_terms_and_account_refusals_guard_move_preview_and_extensions(
         WeatherIncident,
         WeatherPointSpend,
     )
+    from pyracast.method_forecasts.background_admission import Resource
     from pyracast.method_forecasts.background_candidates import ranked_background_candidates
     from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
     from pyracast.method_forecasts.weather_extension_budget import history_remaining_room
@@ -302,7 +303,8 @@ def test_missing_terms_and_account_refusals_guard_move_preview_and_extensions(
         model=MIDNIGHT_MODELS[0],
         contract_sha256=contract_sha256("paid", MIDNIGHT_MODELS[0], "fixed_24h"),
     )
-    candidates = [item for item in ranked_background_candidates(AS_OF) if item.extension]
+    ranked = ranked_background_candidates(AS_OF, Resource.WEATHER)
+    candidates = [item for item in ranked if item.extension]
     assert [item.job_id for item in candidates] == [feed.pk]
 
     request_location_change(

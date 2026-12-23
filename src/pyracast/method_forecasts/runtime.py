@@ -1567,10 +1567,11 @@ def _deliver_shadow(lease: Lease, elapsed: Callable[[], float]) -> None:
             attempt = replace(attempt, weather_ids=_prune_withdrawn_ids(attempt.weather_ids, now))
 
 
-def _deliver_shadow_job(scope: Scope, elapsed: Callable[[], float]) -> None:
+def _deliver_shadow_job(scope: Scope, elapsed: Callable[[], float]) -> bool:
     lease = claim_unless_contended("method", scope.job_id, partial(_claim_shadow, scope))
     if lease:
         _deliver_shadow(lease, elapsed)
+    return lease is not None
 
 
 def deliver_method_issue(
@@ -1579,15 +1580,17 @@ def deliver_method_issue(
     monotonic: Callable[[], float] = time.monotonic,
     wait_budget: timedelta = timedelta(),
     wait: Callable[[float], None] = time.sleep,
-) -> None:
-    started = monotonic()
+    started: float | None = None,
+) -> bool:
+    """Whether this call ran the job."""
+    began = monotonic() if started is None else started
 
     def elapsed() -> float:
-        return monotonic() - started
+        return monotonic() - began
 
     for attempt in range(2):
         if attempt and elapsed() >= LAST_REQUEST_START:
-            return
+            return False
         job = (
             MethodSlotJob.objects.select_related("plant__region__tenant").filter(pk=job_id).first()
         )
@@ -1599,16 +1602,15 @@ def deliver_method_issue(
             or job.available_at > now
             or held(job, SlotStatus.RUNNING, now)
         ):
-            return
+            return False
         region = job.plant.region
         scope = Scope(job_id, job.plant_id, region.pk, region.tenant_id)
         if job.phase == SlotPhase.SHADOW:
-            _deliver_shadow_job(scope, elapsed)
-            return
+            return _deliver_shadow_job(scope, elapsed)
         prepared = _prepare_check(job, elapsed, wait_budget, wait)
         if isinstance(prepared, OpportunityBusy):
             _yield_busy(job_id, prepared.retry_at)
-            return
+            return False
         if isinstance(prepared, Repeek):
             continue
         lease = claim_unless_contended("method", job_id, partial(_claim, scope, prepared))
@@ -1616,4 +1618,5 @@ def deliver_method_issue(
             continue
         if lease:
             _deliver(lease, prepared, elapsed)
-        return
+        return lease is not None
+    return False

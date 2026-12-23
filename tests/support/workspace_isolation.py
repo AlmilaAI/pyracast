@@ -143,7 +143,7 @@ from pyracast.method_forecasts import (
     weather_history_reconcile,
 )
 from pyracast.method_forecasts.background_admission import (
-    BackgroundKind,
+    Resource,
     background_projections_allowed,
 )
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
@@ -3370,8 +3370,8 @@ def _run_queued(
                 # The first background turn went through dispatch. Every subsequent
                 # claim at this frozen instant rechecks admission and account priority.
                 if MeterRequirement.objects.filter(pk=message.args[0], background=True).exists():
-                    candidate = next(ranked_background_candidates(clock.now), None)
-                    if candidate and candidate.kind == BackgroundKind.PRODUCTION:
+                    candidate = next(ranked_background_candidates(clock.now, Resource.MARKET), None)
+                    if candidate:
                         actors[METER_ACQUISITION.actor].send(candidate.job_id)
                 elif chosen := reserve(clock.now, extra_live_due=morning_opportunity_open):
                     kind, work_id = chosen

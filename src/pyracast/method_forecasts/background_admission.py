@@ -8,7 +8,7 @@ from django.db.models import Q, QuerySet, Value
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import claimable, holding
-from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus
+from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus, WeatherService
 from pyracast.metering.collection_models import MeterRequirement, RequirementState
 from pyracast.metering.jobs import (
     ProjectionPriority,
@@ -17,6 +17,7 @@ from pyracast.metering.jobs import (
 )
 from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
 from pyracast.metering.models import EpiasCollectionJob
+from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import (
     ForecastUpdateLane,
     ForecastUpdateState,
@@ -51,6 +52,27 @@ class BackgroundKind(StrEnum):
     PAST_DAY = "past_day"
 
 
+class Resource(StrEnum):
+    """What a background unit waits on; units on different resources run side by side."""
+
+    WEATHER = "weather"
+    MARKET = "market"
+    COMPUTATION = "computation"
+
+
+RESOURCES = {
+    BackgroundKind.PRODUCTION_IMPORT: Resource.COMPUTATION,
+    BackgroundKind.WEATHER: Resource.WEATHER,
+    BackgroundKind.PRODUCTION: Resource.MARKET,
+    BackgroundKind.FORECAST_UPDATE: Resource.COMPUTATION,
+    BackgroundKind.PAST_DAY: Resource.COMPUTATION,
+}
+# The background service in deploy/compose.yaml has one thread for each of these places.
+WEATHER_POINTS = 4
+# The host has two processors; live work keeps the other one.
+COMPUTATIONS = 1
+
+
 type QuietCheck = Callable[[datetime], bool]
 
 
@@ -62,6 +84,7 @@ class CycleAdmission:
     """
 
     __slots__ = (
+        "_live_beside_market",
         "_live_work_open",
         "_projection_priorities",
         "_ready_forward_updates",
@@ -72,6 +95,7 @@ class CycleAdmission:
     def __init__(self, now: datetime) -> None:
         self.now = now
         self._live_work_open: bool | None = None
+        self._live_beside_market: bool | None = None
         self._ready_forward_updates: bool | None = None
         self._withdrawal_context: WithdrawalProjectionContext | None = None
         self._projection_priorities: dict[int, ProjectionPriority] = {}
@@ -97,8 +121,22 @@ class CycleAdmission:
             )
         return self._live_work_open
 
-    def live_priority(self, at: datetime) -> bool:
-        return in_update_window(at) or self.live_work_open(at)
+    def _live_work_beside_market(self, at: datetime) -> bool:
+        if not self.live_work_open(at):
+            return False
+        if self._live_beside_market is None:
+            self._live_beside_market = retrospective_throttle.live_work_open(
+                at,
+                withdrawal_context=self._withdrawal_context,
+                classify=self.projection_priorities,
+                market=False,
+            )
+        return self._live_beside_market
+
+    def live_priority(self, at: datetime, *, market: bool = True) -> bool:
+        return in_update_window(at) or (
+            self.live_work_open(at) if market else self._live_work_beside_market(at)
+        )
 
     def quiet_for_planning(self, at: datetime) -> bool:
         return not update_windows(at, LEASE) and not self.live_priority(at)
@@ -121,6 +159,7 @@ class CycleAdmission:
 
     def invalidate_all(self) -> None:
         self._live_work_open = None
+        self._live_beside_market = None
         self._ready_forward_updates = None
         self._withdrawal_context = None
         self._projection_priorities = {}
@@ -138,41 +177,70 @@ def forecast_updates_in_flight(
     )
 
 
-def unit_in_flight(now: datetime, *, exclude: tuple[BackgroundKind, int] | None = None) -> bool:
+def _in_flight(now: datetime, kind: BackgroundKind) -> QuerySet[Any]:
     recently_dispatched = Q(dispatched_at__gt=now - DISPATCH_RESERVATION)
-    units = RetrospectiveUnit.objects.filter(holding(UnitStatus.RUNNING, now) | recently_dispatched)
-    production = MeterRequirement.objects.filter(
-        holding(RequirementState.RUNNING, now)
-        | (recently_dispatched & Q(status=RequirementState.PENDING)),
-        background=True,
-    )
-    weather = WeatherFeed.objects.filter(
-        holding(WeatherFeedStatus.COLLECTING, now) | recently_dispatched
-    )
-    active: dict[BackgroundKind, QuerySet[Any]] = {
-        BackgroundKind.PRODUCTION_IMPORT: ProductionImportJob.objects.filter(
-            holding(ImportStatus.ANALYSING, now)
-            | holding(ImportStatus.WRITING, now)
-            | (recently_dispatched & Q(status__in=(ImportStatus.UPLOADED, ImportStatus.QUEUED)))
-            | Q(fenced_until__gt=now)
-        ),
-        BackgroundKind.FORECAST_UPDATE: forecast_updates_in_flight(
-            now, ForecastUpdateLane.BACKGROUND
-        ),
-        BackgroundKind.PAST_DAY: units,
-        BackgroundKind.PRODUCTION: production,
-        BackgroundKind.WEATHER: weather,
+    match kind:
+        case BackgroundKind.PRODUCTION_IMPORT:
+            return ProductionImportJob.objects.filter(
+                holding(ImportStatus.ANALYSING, now)
+                | holding(ImportStatus.WRITING, now)
+                | (recently_dispatched & Q(status__in=(ImportStatus.UPLOADED, ImportStatus.QUEUED)))
+                | Q(fenced_until__gt=now)
+            )
+        case BackgroundKind.WEATHER:
+            return WeatherFeed.objects.filter(
+                holding(WeatherFeedStatus.COLLECTING, now) | recently_dispatched
+            )
+        case BackgroundKind.PRODUCTION:
+            return MeterRequirement.objects.filter(
+                holding(RequirementState.RUNNING, now)
+                | (recently_dispatched & Q(status=RequirementState.PENDING)),
+                background=True,
+            )
+        case BackgroundKind.FORECAST_UPDATE:
+            return forecast_updates_in_flight(now, ForecastUpdateLane.BACKGROUND)
+        case BackgroundKind.PAST_DAY:
+            return RetrospectiveUnit.objects.filter(
+                holding(UnitStatus.RUNNING, now) | recently_dispatched
+            )
+
+
+def _places(resource: Resource) -> int:
+    if resource == Resource.WEATHER:
+        slots = (
+            WeatherService.objects.filter(mode=Mode.PAID)
+            .values_list("active_terms__max_processing_slots", flat=True)
+            .first()
+        )
+        return min(WEATHER_POINTS, slots or 1)
+    return COMPUTATIONS if resource == Resource.COMPUTATION else 1
+
+
+def place_free(
+    now: datetime, resource: Resource, *, exclude: tuple[BackgroundKind, int] | None = None
+) -> bool:
+    active = {
+        kind: _in_flight(now, kind) for kind, needed in RESOURCES.items() if needed == resource
     }
     if exclude is not None:
         kind, identifier = exclude
         active[kind] = active[kind].exclude(pk=identifier)
-    probes = [rows.order_by().values(hit=Value(1))[:1] for rows in active.values()]
-    return probes[0].union(*probes[1:], all=True).exists()
+    places = _places(resource)
+    probes = [rows.order_by().values(hit=Value(1))[:places] for rows in active.values()]
+    return len(probes[0].union(*probes[1:], all=True)) < places
 
 
-def quiet(now: datetime, *, admission: CycleAdmission | None = None) -> bool:
+def may_start(
+    now: datetime,
+    resource: Resource,
+    *,
+    exclude: tuple[BackgroundKind, int] | None = None,
+    admission: CycleAdmission | None = None,
+) -> bool:
     live = live_priority if admission is None else admission.live_priority
-    return not unit_in_flight(now) and not live(now)
+    return place_free(now, resource, exclude=exclude) and not live(
+        now, market=resource == Resource.MARKET
+    )
 
 
 def quiet_for_planning(now: datetime) -> bool:
@@ -247,10 +315,8 @@ def ordinary_background_due(now: datetime) -> bool:
 def may_claim_background(
     now: datetime, kind: BackgroundKind, job_id: int, *, extra_live_due: ExtraLiveDue | None = None
 ) -> bool:
-    if (
-        live_priority(now)
-        or unit_in_flight(now, exclude=(kind, job_id))
-        or (extra_live_due and extra_live_due(now, now + LEASE))
+    if not may_start(now, RESOURCES[kind], exclude=(kind, job_id)) or (
+        extra_live_due and extra_live_due(now, now + LEASE)
     ):
         return False
     if kind in (BackgroundKind.WEATHER, BackgroundKind.PRODUCTION):

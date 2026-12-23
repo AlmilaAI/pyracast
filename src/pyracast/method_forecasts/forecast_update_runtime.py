@@ -12,7 +12,8 @@ from django.db import OperationalError, transaction
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
-from pyracast.background.admission import try_forward_update_lock
+from pyracast.background.admission import lock_admission, try_forward_update_lock
+from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import holding, owns, release, take
@@ -82,8 +83,15 @@ def exhaust(row: ForecastUpdateState, cause: str, now: datetime) -> None:
 def _claim_state(
     state_id: int, *, bypass_admission: bool = False
 ) -> tuple[ForecastUpdateState, UUID, Plant] | None:
-    now = timezone.now()
     with transaction.atomic():
+        if (
+            not bypass_admission
+            and ForecastUpdateState.objects.filter(
+                pk=state_id, lane=ForecastUpdateLane.BACKGROUND
+            ).exists()
+        ):
+            lock_admission()
+        now = timezone.now()
         row = (
             ForecastUpdateState.objects.select_for_update(of=("self",), skip_locked=True)
             .select_related("plant__region__tenant", "plant__current_configuration")
@@ -624,7 +632,11 @@ def _recalculate(
 
 def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) -> None:
     started = time.monotonic()
-    claimed = _claim_state(state_id, bypass_admission=bypass_admission)
+    claimed = claim_unless_contended(
+        "forecast_update",
+        state_id,
+        lambda: _claim_state(state_id, bypass_admission=bypass_admission),
+    )
     if claimed is None:
         return
     state, token, plant = claimed

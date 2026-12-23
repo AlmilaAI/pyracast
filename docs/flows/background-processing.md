@@ -6,9 +6,8 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
 - Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; one failure never stops
   others. Phases record failure codes, never provider messages. A cycle asks each shared question
-  once (live work, projection priority, withdrawals) and again after reconciliation writes or fails.
-  Forward updates ask again under their lock and workers before starting; morning windows always
-  follow the clock.
+  once and again after reconciliation writes or fails; forward updates ask again under their lock and
+  workers before starting.
 - During a restore hold, no phase runs; only sign-in/reset codes and invitations requested since
   the restore publish ([backups](host-supervision-and-alerting.md#backups)). Unreadable holds
   publish nothing.
@@ -20,39 +19,40 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   prunes old sealed or superseded checks. Subordinate `shadow` jobs dispatch at most one per cycle on
   the same actor (ordinary before internal), yielding to morning windows, `live_work_open` and running
   shadow leases, and expire at local midnight.
-- Market dispatch runs live work before directory updates in bounded workspace batches; local
+- Market dispatch runs live work, then directory updates, past readings and past plans; local
   checks continue during cooldowns and full queues. `refresh_market_directory` fetches one list
-  per source behind live work, keeping its lease if requesters leave.
+  per source, keeping its lease if requesters leave.
 - Dispatch publishes pending weather first, then expires claim batches. Unarmed calls refund the
-  original month; armed calls keep charges. Point feeds consume each outcome once; quiet passes open
-  qualifying feeds and close fulfilled entry work despite holds or limits.
-- Weather candidates skip locked points; account admission runs before dispatch and under lock before
-  purchase.
-- Background loads (imports, weather history, initial production, past-day updates, past estimates) run
-  singly behind mornings and live work (`src/pyracast/method_forecasts/background_admission.py`).
-  Forecast updates use three bands with fair rotation (`src/pyracast/accounts/fairness.py`):
+  original month; armed calls keep charges. Point feeds consume each outcome once.
+- Plants whose mail reaches somebody go first, then plants a customer can open, then the rest
+  (`src/pyracast/regions/customer_order.py`), in the morning and in every background group; rotation stays
+  inside a rank. A queued morning message first runs a ready slot of a better rank (`morning_turns.py`).
+- Background loads yield to mornings and live work and run side by side on three resources
+  (`src/pyracast/method_forecasts/background_admission.py`): weather points up to `WEATHER_POINTS` and the
+  account's processing slots, one market request a cycle, and one computation (imports, past-day
+  updates, past estimates). Live market work holds only the market. Freed weather and computation
+  places refill between cycles.
+- Forecast updates use three bands with rotation (`src/pyracast/accounts/fairness.py`):
   `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind quiet and `live_work_open`) runs
   band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days), skipping superseded
   post-cutoff issues; `update_forecast_background` runs band 2 (past days and superseded
   day-ahead issues, direct before training-only, newest first). Replays commit
   under `lock_plant_for_forecast`, dropping stale work without spending attempts.
-- Earlier weather runs at tier 3 after ordinary work and before internal tasks, rotating by last turn. Workers
-  recheck priority at claim, reservation and send; new priority cancels unsent calls and refunds debits
-  ([earlier weather](weather-extensions.md)).
-- `PRODUCTION_IMPORT` runs on `retrospective` at tier −1, for internal workspaces after ordinary work;
-  reading and writing claim separately, and completion requests preparation once.
+- [Earlier weather](weather-extensions.md) runs after all ordinary weather. Workers recheck priority at
+  claim, reservation and send; new priority cancels unsent calls and refunds debits.
+- `PRODUCTION_IMPORT` leads its rank's computations, but for an unapproved plant follows them for up to
+  an hour. Reading and writing claim separately; completion requests preparation once.
 - Cancelling a claim fences its worker until lease end. An upload expires 24 hours after it came or was
   confirmed; terminal jobs clear uploads and keep refused rows.
 - Job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
   `pyracast.background.deadlines.ACTORS`. Lock loss ends quietly and escaped
   exceptions dead-letter. Time limits activate after `process_boot` (`worker`);
   missing broker URLs error outside development.
-- Equal morning deadlines rotate by workspace then plant on committed claims; window checks precede
-  catch-up. Morning and market actors share top prefetch priority. The market
-  permit protects deadlines within 30 minutes before rotating; claims recheck priority, and reservations or
-  duplicates earn no turn.
-- Background admission probes up to five candidates per group, skips locked rows, uses point service time for
-  shared weather, and ranks ordinary work first; import read and write each count at claim.
+- Within a rank, window checks precede catch-up and equal morning deadlines rotate by workspace then
+  plant on committed claims. Morning and market actors share top prefetch priority. The market
+  permit protects deadlines within 30 minutes before rotating; reservations or duplicates earn no turn.
+- Background admission probes up to five candidates per group and skips locked rows; the weather account
+  is asked before dispatch and under lock before purchase.
 - `uv run --locked python scripts/measure_capacity.py --profile all --json` benchmarks job tables.
 
 ## Shared meter work
@@ -69,11 +69,10 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 ## Clock ladder
 
 - Each bound stays shorter than the next — actor time limit, job lease, worker drain, Compose stop
-  grace and systemd stop timeout — so interrupted actors stop before lease re-claim and services
-  drain before kill. Derive bounds in `src/pyracast/background/deadlines.py`.
+  grace and systemd stop timeout. Derive bounds in `src/pyracast/background/deadlines.py`.
 - Health lag must exceed one dispatcher cycle plus poll interval, or phases read stale.
 - Every actor starts and ends with fresh connections. Client keepalives and `tcp_user_timeout` end
   dead-peer calls after about `DATABASE_DEAD_PEER_SECONDS`. Statements obey `statement_timeout`;
   unacknowledged live servers drop after `tcp_user_timeout`.
-- Worker threads busy past `longest_run` plus `WORKER_LIVENESS_SLACK` fail `worker` and
-  `notifications` liveness (`src/pyracast/background/liveness.py`).
+- Worker threads busy past `longest_run` plus `WORKER_LIVENESS_SLACK` fail their service's
+  liveness (`src/pyracast/background/liveness.py`).

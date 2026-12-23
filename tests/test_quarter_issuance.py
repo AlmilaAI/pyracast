@@ -311,7 +311,7 @@ def test_shadow_and_retrospective_issuance_write_coherent_quarters_and_keep_shad
         try:
             outcome = dict(phases(actors, at))["method"]()
             assert not outcome.error
-            deliveries: dict[str, Callable[[int], None]] = {
+            deliveries: dict[str, Callable[[int], object]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,
             }

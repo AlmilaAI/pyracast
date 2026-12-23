@@ -25,7 +25,8 @@ per plant for today and the following two days.
   `facts_incomplete`. One customer-visible and one shadow row per plant, slot and day
   (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
-- One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
+- One morning job per day follows `src/pyracast/update_clock.py`
+  ([mailed plants first](background-processing.md), window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight).
 - `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase `phase='shadow'` job at
   `10:15 UTC` reading held `00 UTC` runs; without a newer run or same-day baseline it ends `no_new_run`

@@ -62,8 +62,9 @@ from pyracast.method_forecasts import (
     weather_history_reconcile,
 )
 from pyracast.method_forecasts.background_admission import (
+    Resource,
     background_projections_allowed,
-    unit_in_flight,
+    place_free,
 )
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import (
@@ -273,7 +274,7 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     assert len(idle_statements) <= 3
 
     with captured_statements() as flight_statements:
-        assert unit_in_flight(at) is False
+        assert place_free(at, Resource.COMPUTATION)
     assert len(flight_statements) <= 1
 
     # Existing-phase update uses one statement instead of update_or_create.
@@ -461,7 +462,10 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
         status=EpiasJobStatus.PENDING,
         available_at=at,
     )
+    assert live_work_open(at) is False
+    OfficialScheduleJob.objects.filter(pk=plan_job.pk).update(retry_until=at + HOUR)
     assert live_work_open(at) is True
+    assert live_work_open(at, market=False) is False
     MarketAccount.objects.filter(pk=1).update(provider_pause_until=at + HOUR)
     assert live_work_open(at) is False
     plan_job.status = EpiasJobStatus.RUNNING
@@ -1194,7 +1198,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
         available_at=at - 2 * DAY,
         expires_at=at - MINUTE,
     )
-    assert unit_in_flight(at) is True
+    assert not place_free(at, Resource.COMPUTATION)
     facts = PlantMethodFacts.objects.create(
         plant=plant,
         revision=1,

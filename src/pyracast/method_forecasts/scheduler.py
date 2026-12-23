@@ -35,6 +35,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import available_slots
+from pyracast.regions.customer_order import plant_rank
 from pyracast.regions.models import RegionStatus, approved_at_current_revision
 from pyracast.update_clock import (
     MORNING_UTC,
@@ -372,20 +373,27 @@ def _changed_region() -> Q:
     )
 
 
-def pending_method_job_ids(now: datetime) -> list[int]:
+def pending_method_job_ids(
+    now: datetime, *, ahead_of: int | None = None, limit: int = PUBLISH_BATCH
+) -> list[int]:
     due = (
         claimable_slots(now)
         .filter(issuable() | _changed_region())
-        .alias(phase_rank=Case(When(phase=SlotPhase.WINDOW, then=0), default=1))
+        .alias(
+            customer_rank=plant_rank("plant"),
+            phase_rank=Case(When(phase=SlotPhase.WINDOW, then=0), default=1),
+        )
     )
+    if ahead_of is not None:
+        due = due.filter(customer_rank__lt=ahead_of)
     for internal in (False, True):
         ids = select_fair_ids(
             band("method", internal),
             due.filter(plant__region__tenant__is_internal=internal),
             tenant_field="plant__region__tenant_id",
             plant_field="plant_id",
-            buckets=("phase_rank", "slot_at"),
-            limit=PUBLISH_BATCH,
+            buckets=("customer_rank", "phase_rank", "slot_at"),
+            limit=limit,
         )
         if ids:
             return ids

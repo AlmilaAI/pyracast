@@ -26,12 +26,11 @@ from pyracast.method_forecasts.background_admission import (
     mark_background_served,
 )
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
-from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
+from pyracast.method_forecasts.morning_turns import deliver_point_in_turn, deliver_slot_in_turn
 from pyracast.method_forecasts.outage_runtime import deliver_outage_detection
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
-from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
@@ -53,6 +52,7 @@ class JobKind:
 
 
 MAIL_QUEUE = "notifications"
+BACKGROUND_QUEUE = "retrospective"
 COLLECTION = JobKind(
     "collect_forecast", "default", partial(deliver, hooks=PUBLICATION), priority=10
 )
@@ -107,23 +107,21 @@ MARKET_KINDS = _market_kinds()
     MARKET_PRICE,
 ) = MARKET_KINDS
 REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation, priority=40)
-MORNING_WEATHER = JobKind(
-    "collect_morning_weather", "method", deliver_morning_opportunity, priority=10
-)
+MORNING_WEATHER = JobKind("collect_morning_weather", "method", deliver_point_in_turn, priority=10)
 WEATHER_ACCESS = JobKind("check_weather_access", "method", deliver_access_probe, priority=10)
-METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_method_issue, priority=10)
+METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_slot_in_turn, priority=10)
 FORECAST_UPDATE_FORWARD = JobKind(
     "update_forecast_forward", "method", deliver_forecast_update, priority=20
 )
 FORECAST_UPDATE = JobKind(
-    "update_forecast_background", "retrospective", deliver_forecast_update, priority=75
+    "update_forecast_background", BACKGROUND_QUEUE, deliver_forecast_update, priority=75
 )
 RETROSPECTIVE_UNIT = JobKind(
-    "compute_retrospective_unit", "retrospective", deliver_retrospective_unit, priority=80
+    "compute_retrospective_unit", BACKGROUND_QUEUE, deliver_retrospective_unit, priority=80
 )
 PRODUCTION_IMPORT = JobKind(
     "import_production_history",
-    "retrospective",
+    BACKGROUND_QUEUE,
     partial(
         deliver_production_import,
         admit_background=admit_production_import,
@@ -131,7 +129,7 @@ PRODUCTION_IMPORT = JobKind(
     ),
     priority=80,
 )
-WEATHER_FEED = JobKind("deliver_weather_feed", "retrospective", deliver_weather_feed, priority=80)
+WEATHER_FEED = JobKind("deliver_weather_feed", BACKGROUND_QUEUE, deliver_weather_feed, priority=80)
 OUTAGE_DETECTION = JobKind("detect_outages", "outages", deliver_outage_detection, priority=60)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 KINDS = (
@@ -153,7 +151,7 @@ KINDS = (
     OUTAGE_DETECTION,
 )
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))
-# The mail queue has a worker service of its own (deploy/compose.yaml).
+# The mail queue has a worker service of its own (deploy/compose.yaml), as BACKGROUND_QUEUE has.
 WORKER_QUEUES = tuple(queue for queue in QUEUES if queue != MAIL_QUEUE)
 
 

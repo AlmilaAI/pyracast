@@ -40,6 +40,7 @@ from .slots import open_method_slots
 LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
 _LIVE_HIT = 1
 _PROJECTION_HIT = 2
+_MARKET_HIT = 3
 
 
 def _probe(rows: QuerySet[Any], tag: int = _LIVE_HIT) -> QuerySet[Any, Any]:
@@ -84,7 +85,9 @@ def live_work_open(
     *,
     withdrawal_context: WithdrawalProjectionContext | None = None,
     classify: ProjectionClassifier = projection_priorities,
+    market: bool = True,
 ) -> bool:
+    """`market` false leaves out what only waits for the market account's single permit."""
     lookahead = now + LIVE_WORK_LOOKAHEAD
     meter_condition = holding(EpiasJobStatus.RUNNING, now)
     if period_store.store is not None:
@@ -119,11 +122,12 @@ def live_work_open(
         _probe(
             MeterRequirement.objects.filter(
                 meter_condition, period__collection__status="active", background=False
-            )
+            ),
+            _MARKET_HIT,
         ),
-        _probe(plans.filter(holding(EpiasJobStatus.RUNNING, now))),
-        _probe(discoveries.filter(holding(EpiasJobStatus.RUNNING, now))),
-        _probe(OfficialRequest.objects.filter(holding(EpiasJobStatus.RUNNING, now))),
+        _probe(plans.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
+        _probe(discoveries.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
+        _probe(OfficialRequest.objects.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
         _probe(ready_calibrations(lookahead).filter(plant__region__tenant__is_internal=False)),
         _probe(
             CalibrationRun.objects.filter(
@@ -131,19 +135,25 @@ def live_work_open(
                 plant__region__tenant__is_internal=False,
             )
         ),
-        _probe(plans.filter(not_paused, published, delivery_days_open(now))),
-        _probe(discoveries.filter(not_paused, published)),
+        _probe(plans.filter(not_paused, published, delivery_days_open(now)), _MARKET_HIT),
+        _probe(discoveries.filter(not_paused, published), _MARKET_HIT),
         _probe(
             OfficialRequest.objects.filter(
                 not_paused, provider_pause_ended(now), status="pending", available_at__lte=now
-            )
+            ),
+            _MARKET_HIT,
         ),
-        _probe(actionable_discovery_jobs(now).filter(not_paused)),
-        _probe(actionable_official_collection_jobs(now).filter(not_paused)),
+        _probe(actionable_discovery_jobs(now).filter(not_paused), _MARKET_HIT),
+        _probe(
+            actionable_official_collection_jobs(now).filter(
+                Q(retry_until__isnull=False) | Q(recheck_requested_at__isnull=False), not_paused
+            ),
+            _MARKET_HIT,
+        ),
         _probe(projections, _PROJECTION_HIT),
     )
     hits = set(probes[0].union(*probes[1:], all=True).values_list("hit", flat=True))
-    if _LIVE_HIT in hits:
+    if _LIVE_HIT in hits or (market and _MARKET_HIT in hits):
         return True
     if _PROJECTION_HIT not in hits:
         return False
@@ -152,5 +162,5 @@ def live_work_open(
     )
 
 
-def live_priority(now: datetime) -> bool:
-    return in_update_window(now) or live_work_open(now)
+def live_priority(now: datetime, *, market: bool = True) -> bool:
+    return in_update_window(now) or live_work_open(now, market=market)

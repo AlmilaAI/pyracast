@@ -40,6 +40,7 @@ from pyracast.method_forecasts import issue as issue_mod
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
+    Resource,
     may_claim_background,
     ready_forecast_updates,
 )
@@ -1059,7 +1060,7 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     rp.system.tenant.is_internal = True
     rp.system.tenant.save(update_fields=("is_internal",))
     assert may_claim_background(now, BackgroundKind.FORECAST_UPDATE, state.pk) is True
-    candidates = list(ranked_background_candidates(now))
+    candidates = list(ranked_background_candidates(now, Resource.COMPUTATION))
     assert any(
         c.kind == BackgroundKind.FORECAST_UPDATE and c.job_id == state.pk for c in candidates
     )
@@ -1073,7 +1074,7 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     assert reconcile_forecast_updates(now, admission=admission_idle) is False
     assert admission_idle.ready_forward_updates is False
     assert bg_mod.dispatch_background(bg_actors, now=now) == 0
-    assert list(ranked_background_candidates(now)) == []
+    assert list(ranked_background_candidates(now, Resource.COMPUTATION)) == []
 
 
 def test_display_changed_comparison_figure_issue_choice_and_admin_edges(

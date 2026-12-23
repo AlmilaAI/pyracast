@@ -1,19 +1,23 @@
+import logging
 from collections.abc import Mapping
 from datetime import datetime
 from functools import partial
 
-from django.db import transaction
+from django.db import close_old_connections, transaction
 from django.db.models import F
 from django.utils import timezone
 from dramatiq import Actor
 
 from pyracast.accounts.fairness import band, rotation
 from pyracast.background.admission import try_admission_lock, try_forward_update_lock
+from pyracast.background.failures import log_failure
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
+    Resource,
     forecast_updates_in_flight,
-    quiet,
+    may_start,
+    place_free,
     ready_forecast_updates,
 )
 from pyracast.method_forecasts.background_candidates import (
@@ -23,7 +27,12 @@ from pyracast.method_forecasts.background_candidates import (
 )
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.plants.models import ForecastUpdateLane
+from pyracast.regions.customer_order import plant_rank
 from pyracast.update_clock import in_pre_morning_quiet
+
+logger = logging.getLogger(__name__)
+
+type BackgroundActors = Mapping[BackgroundKind, Actor[[int], None]]
 
 
 def dispatch_forward_forecast_updates(
@@ -57,6 +66,7 @@ def dispatch_forward_forecast_updates(
             .alias(**rotation(scope, "plant__region__tenant_id", "plant_id"))
             .order_by(
                 "priority_band",
+                plant_rank("plant"),
                 "-focus_date",
                 F("workspace_wrap"),
                 "plant__region__tenant_id",
@@ -77,23 +87,69 @@ def dispatch_forward_forecast_updates(
 
 
 def dispatch_background(
-    actors: Mapping[BackgroundKind, Actor[[int], None]],
+    actors: BackgroundActors,
     *,
     now: datetime | None = None,
     admission: CycleAdmission | None = None,
 ) -> int:
     if not has_background_candidates(now, admission=admission):
         return 0
+    return sum(_fill(resource, actors, now=now, admission=admission) for resource in Resource)
+
+
+def _fill(
+    resource: Resource,
+    actors: BackgroundActors,
+    *,
+    now: datetime | None = None,
+    admission: CycleAdmission | None = None,
+) -> int:
+    published = 0
+    while _dispatch_unit(resource, actors, now=now, admission=admission):
+        published += 1
+    return published
+
+
+def _dispatch_unit(
+    resource: Resource,
+    actors: BackgroundActors,
+    *,
+    now: datetime | None,
+    admission: CycleAdmission | None,
+) -> bool:
     with transaction.atomic():
         if not try_admission_lock():
-            return 0
+            return False
         moment = timezone.now() if now is None else now
-        if not quiet(moment, admission=admission):
-            return 0
-        for candidate in ranked_background_candidates(moment, admission=admission):
+        if not may_start(moment, resource, admission=admission):
+            return False
+        for candidate in ranked_background_candidates(moment, resource, admission=admission):
             with transaction.atomic():
                 if reserve_background_candidate(candidate, moment, admission=admission):
                     transaction.on_commit(partial(actors[candidate.kind].send, candidate.job_id))
-                    return 1
+                    return True
                 transaction.set_rollback(True)
-    return 0
+    return False
+
+
+class BackgroundRefill:
+    """Fills the places that units leave between two dispatcher cycles.
+
+    A resource without further work rests until the next cycle. The market account stays at one
+    background request a cycle.
+    """
+
+    def __init__(self, actors: BackgroundActors) -> None:
+        self._actors = actors
+        self._supplied = {Resource.WEATHER, Resource.COMPUTATION}
+
+    def __call__(self) -> None:
+        for resource in tuple(self._supplied):
+            try:
+                resting = place_free(timezone.now(), resource) and not _fill(resource, self._actors)
+            except Exception as error:
+                log_failure(logger, "background_refill_failed", error, resource=resource)
+                close_old_connections()
+                resting = True
+            if resting:
+                self._supplied.discard(resource)

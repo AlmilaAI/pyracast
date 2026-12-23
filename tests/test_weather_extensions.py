@@ -26,6 +26,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.operator import store_facts
@@ -295,12 +296,12 @@ def test_extension_yields_globally_through_dispatch_claim_reserve_and_arming_and
         _facts(weather, plant, FIRST - 5 * DAY)
     _verified(weather)
     weather.reconcile()
-    candidate = next(ranked_background_candidates(AS_OF))
+    candidate = next(ranked_background_candidates(AS_OF, Resource.WEATHER))
     assert candidate.tier == 3
     assert candidate.extension
-    weather.slice(a.pk)
+    assert [message.args[0] for message in weather.publish()] == [a.pk, b.pk]
+    weather.deliver(a.pk)
     assert len(weather.requests) == 20
-    assert next(ranked_background_candidates(weather.clock.now)).job_id == b.pk
     _repair(a, WeatherKey(MIDNIGHT_MODELS[0], midnight(TODAY - 10 * DAY)))
     weather.deliver(b.pk)
     assert len(weather.requests) == 20
@@ -1174,7 +1175,7 @@ def test_new_ordinary_repair_preempts_discovery_dispatch_and_reservation(
     assert not history_rows("WeatherExtensionSpan").exists()
     HostedRunRecheck.objects.update(due_at=AS_OF + HOUR)
     weather.reconcile()
-    candidate = next(ranked_background_candidates(AS_OF))
+    candidate = next(ranked_background_candidates(AS_OF, Resource.WEATHER))
     assert candidate.extension
     HostedRunRecheck.objects.update(due_at=AS_OF)
     with transaction.atomic():
@@ -2058,16 +2059,16 @@ def _stop_extensions(weather: WeatherScenario) -> None:
 def test_earlier_histories_that_stopped_together_start_again_a_minute_apart(
     weather: WeatherScenario,
 ) -> None:
-    feeds = []
     for n in range(3):
         plant = weather.plant(f"Plant {n}", latitude=37 + n)
-        feeds.append(_ready(plant))
+        _ready(plant)
         _facts(weather, plant)
     _verified(weather)
     weather.reconcile()
     weather.answer = lambda _: httpx.Response(503)
-    for feed in feeds:
-        weather.slice(feed.pk)
+    while messages := weather.publish():
+        for message in messages:
+            weather.deliver(message.args[0])
     assert WeatherPointSpend.objects.filter(extension_failures=1).count() == 3
     _stop_extensions(weather)
     weather.clock.advance(60 * SECOND)
