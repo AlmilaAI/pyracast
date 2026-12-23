@@ -896,6 +896,7 @@
   ["metering_marketprice", "publication", "4", "smallint", "0", "true", "", "", "", "", "", "p", ""],
   ["metering_marketprice", "series", "2", "character varying(16)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["metering_marketprice", "starts_at", "3", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
+  ["metering_marketpricefeed", "answered_at", "5", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["metering_marketpricefeed", "available_at", "3", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
   ["metering_marketpricefeed", "created_at", "4", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
   ["metering_marketpricefeed", "id", "1", "bigint", "0", "true", "", "d", "", "", "", "p", ""],
