@@ -153,24 +153,21 @@ export function CandidateReview({
     const back = useRef<HTMLButtonElement>(null);
     const options = linkable(candidate, outages ?? []);
     const soleOutage = options.length === 1 ? options[0] : undefined;
-    const [snapshot] = useState(() => ({
-        candidate,
-        inputUnits: liveUnits,
-    }));
+    const [accepted, setAccepted] = useState(candidate);
+    const [inputUnits] = useState(liveUnits);
     const [confirmedDecimal, setConfirmedDecimal] = useState<string | null>(
         null,
     );
     const [dotIssue, setDotIssue] = useState<ThousandsDotIssue | null>(null);
-    const [revision, setRevision] = useState(candidate.revision);
     const [busy, setBusy] = useState(false);
     // The forecasts this record would change; sending it again confirms them.
     const [largeUpdate, setLargeUpdate] =
         useState<LargeUpdateConfirmation | null>(null);
-    const { kind, starts_at, ends_at, observed_through } = snapshot.candidate;
+    const { kind, starts_at, ends_at, observed_through } = accepted;
     const stopped = kind === "full_stop";
     const stillStanding = stopped && !ends_at;
     const settled = candidate.review_status !== "pending";
-    const changed = revision !== candidate.revision;
+    const changed = accepted.revision !== candidate.revision;
     const usable = permitted && !settled;
     const emptyLink = decision === "link" && options.length === 0;
     const outageNotice =
@@ -193,14 +190,14 @@ export function CandidateReview({
     }, [usable]);
 
     async function submit(data: FormData): Promise<Submitted> {
-        if (!usable || changed) return;
+        if (!usable || changed) return "held";
         let change: Change;
         switch (decision) {
             case "confirm": {
                 if (data.get("effect") === "reduced_capacity") {
                     const dot = ambiguousThousandsDot(
                         formText(data, "available_dc_mw"),
-                        snapshot.inputUnits.scale,
+                        inputUnits.scale,
                         "",
                         confirmedDecimal,
                         locale,
@@ -210,7 +207,7 @@ export function CandidateReview({
                         throw new DisplayError(
                             thousandsDotText(
                                 dot,
-                                snapshot.inputUnits.dc_power,
+                                inputUnits.dc_power,
                                 format,
                                 configText,
                             ),
@@ -225,7 +222,7 @@ export function CandidateReview({
                             data,
                             timezone,
                             outagesText,
-                            snapshot.inputUnits.scale,
+                            inputUnits.scale,
                         ),
                         ...(largeUpdate && { confirm_large_update: true }),
                     },
@@ -258,7 +255,7 @@ export function CandidateReview({
             setBusy(false);
             const impact = largeUpdateConfirmation(error);
             setLargeUpdate(impact);
-            if (impact) return;
+            if (impact) return "held";
             const current = currentCandidate(error, candidate.id);
             if (current) onCurrent(current);
             if (current || notFound(error) || error instanceof UnconfirmedError)
@@ -299,7 +296,10 @@ export function CandidateReview({
                         className="button secondary"
                         type="button"
                         disabled={busy}
-                        onClick={() => setRevision(candidate.revision)}
+                        onClick={() => {
+                            setAccepted(candidate);
+                            setLargeUpdate(null);
+                        }}
                     >
                         {t("acceptEvidence")}
                     </button>
@@ -346,11 +346,11 @@ export function CandidateReview({
                 >
                     {decision === "confirm" ? (
                         <>
-                            {liveUnits.scale !== snapshot.inputUnits.scale && (
+                            {liveUnits.scale !== inputUnits.scale && (
                                 <Notice>
                                     {configText("unitChangedDuringEdit", {
                                         current: liveUnits.dc_power,
-                                        form: snapshot.inputUnits.dc_power,
+                                        form: inputUnits.dc_power,
                                     })}
                                 </Notice>
                             )}
@@ -367,7 +367,7 @@ export function CandidateReview({
                                 }}
                                 timezone={timezone}
                                 ceilings={ceilings}
-                                inputUnits={snapshot.inputUnits}
+                                inputUnits={inputUnits}
                                 dotIssue={dotIssue}
                                 onPanelsChange={() => {
                                     setConfirmedDecimal(null);

@@ -81,7 +81,7 @@
         {% if item.spend.extension_next_trial_at %}<p>{% translate "No data" %} · {{ item.spend.extension_next_trial_at }}</p>{% endif %}
         {% if item.spend.extension_repair_limit_month == weather_month %}<p>{% translate "Monthly repair limit reached" %}</p>{% endif %}
         {% if item.reason %}
-          <p>{{ item.reason }}</p>
+          <p>{{ item.reason }}{% if item.resumes %} · {% translate "Starts again by itself" %}{% endif %}</p>
           {% if not weather_hold %}
             <form method="post">
               {% csrf_token %}
@@ -97,7 +97,7 @@
       <li>
         <strong>{{ point.latitude|unlocalize }}, {{ point.longitude|unlocalize }}</strong>
         {% if point.stop_reason %}
-          <p>{{ point.reason_label }} · {{ point.stopped_at }}</p>
+          <p>{{ point.reason_label }} · {{ point.stopped_at }}{% if point.resumes %} · {% translate "Starts again by itself" %}{% endif %}</p>
           {% if not weather_hold %}
             <form method="post">
               {% csrf_token %}
@@ -107,6 +107,7 @@
             </form>
           {% endif %}
         {% else %}
+          {% if point.trying_again %}<p>{% translate "Trying the weather service again" %}</p>{% endif %}
           {% if point.entry_limit_reached %}<p>{% translate "Initial limit reached" %} · {{ point.entry_calls }} / {{ weather_budget.calls_per_point_entry }}</p>{% endif %}
           {% if point.repair_limit_month == weather_month %}<p>{% translate "Monthly repair limit reached" %} · {{ weather_month|date:"M Y" }} · {{ point.repair_calls }} / {{ weather_budget.calls_per_point_repair_month }}</p>{% endif %}
         {% endif %}
@@ -116,5 +117,14 @@
       {% if not weather_hold and not extension_attention %}<li>{% translate "No weather collection point needs attention." %}</li>{% endif %}
     {% endfor %}
     </ul>
+    {% if set_aside_items %}
+      <h3>{% translate "Set aside after bad answers" %} <span class="muted">{{ set_aside_count }}</span></h3>
+      <ul class="plain-list">{% for row in set_aside_items %}
+        <li>
+          <strong>{{ row.item.latitude|unlocalize }}, {{ row.item.longitude|unlocalize }}</strong> · {{ row.item.model }} · {{ row.item.first_hour|date:"j M Y, H:i T" }}
+          <p class="row-meta">{{ row.reason }} · {% blocktranslate with when=row.item.due_at|date:"j M Y, H:i T" %}Next attempt: {{ when }}{% endblocktranslate %}</p>
+        </li>
+      {% endfor %}</ul>
+    {% endif %}
   </section>
 {% endblock %}

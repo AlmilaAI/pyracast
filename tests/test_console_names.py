@@ -45,14 +45,14 @@ def page(path: str, language: str, client: Client | None = None) -> str:
 
 
 @pytest.mark.parametrize(
-    ("language", "name", "in_review", "gone"),
+    ("language", "name", "gone"),
     [
-        ("en", "Pyracast console", "In review", ("Pyracast operations", "Platform administration")),
-        ("tr", "Pyracast konsolu", "İncelemede", ("Pyracast işlemleri", "Platform y")),
+        ("en", "Pyracast console", ("Pyracast operations", "Platform administration")),
+        ("tr", "Pyracast konsolu", ("Pyracast işlemleri", "Platform y")),
     ],
 )
 def test_the_console_calls_itself_the_pyracast_console(
-    language: str, name: str, in_review: str, gone: tuple[str, ...]
+    language: str, name: str, gone: tuple[str, ...]
 ) -> None:
     admin_system()
     html = page("/admin/", language)
@@ -60,7 +60,6 @@ def test_the_console_calls_itself_the_pyracast_console(
     assert f"<span>{name}</span>" in html
     assert f'<p class="eyebrow">{name}</p>' in html
     assert f'aria-label="{name}"' in html
-    assert f'<span class="stat-label">{in_review}</span>' in html
     assert '<p class="lead">' not in html
     for old in gone:
         assert old not in html
@@ -76,7 +75,8 @@ def test_the_console_calls_itself_the_pyracast_console(
             (
                 ">Workspace administrator</span>",
                 ">Change workspace administrator</a>",
-                ">Remove from workspace<",
+                ">Make administrator<",
+                ">Remove<",
                 ">Withdraw<",
                 ">Panel capacity (MWp)</th>",
                 '<td data-label="Panel capacity (MWp)">1.5</td>',
@@ -87,7 +87,8 @@ def test_the_console_calls_itself_the_pyracast_console(
             (
                 ">Çal\u0131şma alan\u0131 yöneticisi</span>",
                 ">Çal\u0131şma alan\u0131 yöneticisini değiştir</a>",
-                ">Çal\u0131şma alan\u0131ndan ç\u0131kar<",
+                ">Yönetici yap<",
+                ">Ç\u0131kar<",
                 ">Geri çek<",
                 ">Panel kurulu gücü (MWp)</th>",
                 '<td data-label="Panel kurulu gücü (MWp)">1,5</td>',
@@ -125,7 +126,6 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
         (
             "en",
             (
-                "<dt>Workspace</dt>",
                 "<dt>Location</dt>",
                 "<dt>Time zone</dt>",
                 '<td data-label="Panel capacity (MWp)">4.2</td>',
@@ -135,7 +135,6 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
                 '<h2 id="details-title">Plant</h2>',
                 ">Edit plant</a>",
                 '<h3>Technical details <span class="badge">In review</span></h3>',
-                '<span class="step-name">Plant sent for approval</span>',
                 "<h3>Forecast email history</h3>",
             ),
             (
@@ -151,7 +150,6 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
         (
             "tr",
             (
-                "<dt>Çal\u0131şma alan\u0131</dt>",
                 "<dt>Konum</dt>",
                 "<dt>Saat dilimi</dt>",
                 '<td data-label="Panel kurulu gücü (MWp)">4,2</td>',
@@ -161,7 +159,6 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
                 '<h2 id="details-title">Santral</h2>',
                 ">Santrali düzenle</a>",
                 '<h3>Teknik bilgiler <span class="badge">İncelemede</span></h3>',
-                '<span class="step-name">Santral onaya gönderildi</span>',
                 "<h3>Tahmin e-postas\u0131 geçmişi</h3>",
             ),
             (
@@ -254,31 +251,19 @@ def test_the_settings_page_names_the_forecast_email(language: str, heading: str,
 
 
 @pytest.mark.parametrize(
-    ("language", "expected"),
+    ("language", "expected", "gone"),
     [
-        (
-            "en",
-            (
-                "<h3>Technical details</h3>",
-                "<dt>Technical details revision</dt><dd>1</dd>",
-            ),
-        ),
-        (
-            "tr",
-            (
-                "<h3>Teknik bilgiler</h3>",
-                "<dt>Teknik bilgilerin revizyonu</dt><dd>1</dd>",
-            ),
-        ),
+        ("en", "<h3>Technical details</h3>", "revision</dt>"),
+        ("tr", "<h3>Teknik bilgiler</h3>", "revizyonu</dt>"),
     ],
 )
-def test_an_approved_plant_review_names_its_technical_details_revision(
-    monkeypatch: pytest.MonkeyPatch, language: str, expected: tuple[str, ...]
+def test_an_approved_plant_review_shows_its_technical_details_without_revisions(
+    monkeypatch: pytest.MonkeyPatch, language: str, expected: str, gone: str
 ) -> None:
     system, _plant = make_plant(monkeypatch)
     html = page(setup_url(system), language)
-    for text in expected:
-        assert text in html
+    assert expected in html
+    assert gone not in html
 
 
 @pytest.mark.parametrize(
@@ -395,7 +380,7 @@ def test_the_record_browser_names_the_technical_details(
         (
             "en",
             ("Workspace administrator", "Previous workspace administrator"),
-            "Select workspace administrator change to view",
+            "Workspace administrator changes",
         ),
         (
             "tr",
@@ -403,7 +388,7 @@ def test_the_record_browser_names_the_technical_details(
                 "Çal\u0131şma alan\u0131 yöneticisi",
                 "Önceki çal\u0131şma alan\u0131 yöneticisi",
             ),
-            "Göstermek için çal\u0131şma alan\u0131 yöneticisi değişikliği seçin",
+            "Çal\u0131şma alan\u0131 yöneticisi değişiklikleri",
         ),
     ],
 )

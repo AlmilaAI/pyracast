@@ -1,4 +1,6 @@
 {% extends "admin/base_site.html" %}
+{% load i18n %}
+{% block nav-global %}<a href="{% url 'admin:index' %}">{% translate "Back to the console" %}</a>{% endblock %}
 {% block messages %}
   {{ block.super }}
   {% include "admin/workspace/passkey_bridge.html" with stock=True %}

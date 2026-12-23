@@ -24,6 +24,7 @@ from pyracast.method_forecasts.weather_history_progress import (
     history_budget,
     weather_counts,
 )
+from pyracast.method_forecasts.weather_resumption import PASSING_STOPS, is_probing
 from pyracast.notifications.operations import set_recipient_limit
 from pyracast.platform_admin.forms import (
     WeatherFeedRetryForm,
@@ -40,6 +41,7 @@ from pyracast.platform_admin.read_models import (
 from pyracast.platform_admin.recipient_limit import crowded_plants, newly_paused
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
+    STOP_REASONS,
     stopped_reason,
     weather_history_notices,
 )
@@ -200,9 +202,15 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     for feed in points:
         if feed.stop_reason:
             feed.reason_label = stopped_reason(feed.stop_reason)
+            feed.resumes = feed.stop_reason in PASSING_STOPS
+        else:
+            feed.trying_again = is_probing(feed, now)
     for item in context["extension_attention"]:
         if item["spend"].extension_stop_reason:
             item["reason"] = stopped_reason(item["spend"].extension_stop_reason)
+            item["resumes"] = item["spend"].extension_stop_reason in PASSING_STOPS
+    for row in context.get("set_aside_items", ()):
+        row["reason"] = STOP_REASONS[row["stop"]]
     if issue in attention_conditions(now):
         count = len(points) + (
             weather_counts({})["weather_history_stopped"]

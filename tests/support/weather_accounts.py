@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal
 
 from django.contrib.auth.models import User
 from django.db.models import QuerySet, Sum
@@ -14,6 +15,9 @@ from pyracast.hosted_weather.models import (
     WeatherUsage,
 )
 from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
+from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter
+from pyracast.openmeteo.access import Mode, configured_access
+from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeOutcome, ExchangeSpec
 
 
 def history_usage() -> QuerySet[WeatherUsage]:
@@ -100,3 +104,13 @@ def confirm_point_fix(admin: User) -> None:
         evidence_at=timezone.now(),
         evidence_reference="Fix confirmed in release 7",
     )
+
+
+def refuse_account(now: datetime) -> WeatherIncident:
+    spec = ExchangeSpec(Mode.PAID, Endpoint.SATELLITE, ExchangeKind.SATELLITE, "/v1/archive", 1, 24)
+    handle = DatabaseExchangeMeter(configured_access(), Usage.SATELLITE, timezone.now).prepare(
+        spec, now
+    )
+    handle.before_send()
+    handle.finish(ExchangeOutcome(403, Decimal("0.25"), error_code="provider_access_denied"), now)
+    return WeatherIncident.objects.get(status="open", scope="account")

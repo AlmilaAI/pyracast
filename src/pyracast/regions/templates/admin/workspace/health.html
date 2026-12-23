@@ -1,6 +1,6 @@
 {% load i18n %}
 <p><span class="badge badge--{{ health_summary.tone }}">{{ health_summary.title }}</span></p>
-<p class="row-meta">{% translate "Checked at" %} <time datetime="{{ health_summary.checked_at|date:'c' }}">{{ health_summary.checked_at|date:"j M Y, H:i T" }}</time></p>
+<p class="row-meta">{% translate "Checked at" %} <time datetime="{{ health_summary.checked_at|date:'c' }}">{{ health_summary.checked_at|date:"j M Y, H:i" }}</time> {% translate "(Türkiye time)" %}</p>
 {% if health_summary.checks %}
   <ul class="health-checks">
     {% for check in health_summary.checks %}
@@ -8,7 +8,7 @@
         <div class="health-check-heading">
           <span>
             <strong>{{ check.label }}</strong>
-            {% if health_summary.tone == "attention" and check.category == "review" %}<span class="badge badge--review">{% translate "For review" %}</span>{% endif %}
+            {% if health_summary.tone != "review" and check.category == "review" %}<span class="badge badge--review">{% translate "For review" %}</span>{% endif %}
           </span>
           <span class="health-check-count">{{ check.count }}</span>
         </div>

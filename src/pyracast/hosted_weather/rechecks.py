@@ -1,14 +1,22 @@
 from datetime import UTC, datetime, timedelta
 from enum import Enum, auto
+from itertools import takewhile
+
+from django.db.models import QuerySet
 
 from pyracast.background.lease import release
+from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Model
 
 from .answers import compatible, physical_runs, usable_run
 from .completeness import SETTLED_AFTER
 from .models import (
     HISTORY_NO_DATA_THRESHOLD,
+    AttemptBuyer,
     AttemptOutcome,
+    AttemptStatus,
+    HostedRunAvailability,
+    HostedRunRecheck,
     RecheckCause,
     WeatherFeed,
     WeatherFeedStatus,
@@ -16,9 +24,13 @@ from .models import (
     WeatherPurchaseAttempt,
 )
 from .plan import DAY, run_published_at
+from .selection import active_contracts
 from .withdrawals import coverage_without
 
 HISTORY_RECHECK_INTERVAL = timedelta(days=30)
+MAX_FAILURES = 6
+FAULTY_ITEM_GAPS = (timedelta(hours=1), timedelta(hours=6), timedelta(hours=24))
+FAULTS = (AttemptOutcome.MALFORMED_RESPONSE, AttemptOutcome.TRANSIENT_FAILURE)
 ABSENCE = (AttemptOutcome.EXPLICIT_EMPTY, AttemptOutcome.VERIFIED_ABSENCE)
 
 
@@ -87,6 +99,56 @@ def observe(
     item.save()
 
 
+def set_aside_items(now: datetime) -> QuerySet[HostedRunRecheck]:
+    return HostedRunRecheck.objects.filter(
+        active_contracts(Mode.PAID, ""),
+        mode=Mode.PAID,
+        last_validated_outcome__in=FAULTS,
+        due_at__gt=now,
+    ).order_by("latitude", "longitude", "model", "-first_hour")
+
+
+def _faulty_gap(attempt: WeatherPurchaseAttempt) -> timedelta | None:
+    earlier = (
+        attempt.item.attempts.filter(
+            buyer=AttemptBuyer.HISTORY,
+            status=AttemptStatus.SETTLED,
+            generation__lt=attempt.generation,
+        )
+        .order_by("-generation")
+        .values_list("outcome", "settled_at")[: MAX_FAILURES + len(FAULTY_ITEM_GAPS)]
+    )
+    streak = list(takewhile(lambda row: row[0] in FAULTS, earlier))
+    unreadable = sum(outcome == AttemptOutcome.MALFORMED_RESPONSE for outcome, _ in streak)
+    if attempt.outcome == AttemptOutcome.MALFORMED_RESPONSE:
+        return (*FAULTY_ITEM_GAPS, HISTORY_RECHECK_INTERVAL)[min(unreadable, len(FAULTY_ITEM_GAPS))]
+    failed = len(streak) - unreadable + 1
+    # While the service answers nobody, the failure is its own and not the span's.
+    if (
+        failed < MAX_FAILURES
+        or not HostedRunAvailability.objects.filter(available_at__gt=streak[-1][1]).exists()
+    ):
+        return None
+    return FAULTY_ITEM_GAPS[min(failed - MAX_FAILURES, len(FAULTY_ITEM_GAPS) - 1)]
+
+
+def defer_faulty_item(attempt: WeatherPurchaseAttempt, now: datetime) -> None:
+    """Ask for a span with bad answers later, so that it cannot hold up the rest of the history."""
+    item = attempt.item
+    if attempt.outcome not in FAULTS or attempt.generation < item.last_validated_generation:
+        return
+    gap = _faulty_gap(attempt)
+    if gap is None:
+        return
+    item.last_validated_generation = attempt.generation
+    item.last_validated_outcome = attempt.outcome
+    if item.cause in ("", RecheckCause.YOUNG_DEFERRAL):
+        item.cause = RecheckCause.LEGACY_AMBIGUOUS_RECHECK
+    item.recorded_at = now
+    item.due_at = now + gap
+    item.save()
+
+
 HISTORY_TRIAL_INTERVAL = timedelta(hours=1)
 
 
@@ -112,16 +174,12 @@ def apply_history_response(
 ) -> DeliveryOutcome:
     outcome = DeliveryOutcome.NEUTRAL
     result = attempt.outcome
-    if result in (AttemptOutcome.UNSUPPORTED_REQUEST, AttemptOutcome.MALFORMED_RESPONSE):
+    if result == AttemptOutcome.UNSUPPORTED_REQUEST:
         feed.status = WeatherFeedStatus.STOPPED
         feed.stop_generation += 1
         feed.stopped_at = attempt.settled_at
         feed.next_work_at = feed.next_work_tier = None
-        feed.stop_reason = (
-            WeatherHistoryStop.REQUEST_REFUSED
-            if result == AttemptOutcome.UNSUPPORTED_REQUEST
-            else WeatherHistoryStop.UNREADABLE_RESPONSE
-        )
+        feed.stop_reason = WeatherHistoryStop.REQUEST_REFUSED
         release(feed)
         feed.next_attempt_at = None
         feed.dispatched_at = None

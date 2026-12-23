@@ -3,6 +3,7 @@ from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Literal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from astral import Observer
@@ -404,7 +405,8 @@ def test_move_excludes_the_old_location_from_upcoming_forecasts(
                 if expected is None:
                     assert "No forecast yet." in value
                 else:
-                    assert f'datetime="{expected.issued_at.isoformat()}"' in value
+                    issued = timezone.localtime(expected.issued_at, ZoneInfo("Europe/Istanbul"))
+                    assert f'datetime="{issued.isoformat()}"' in value
             case "missing_alert":
                 assert list(regions_missing_tomorrow(REMINDER_TICK)) == (
                     [] if expected else [system.region.pk]

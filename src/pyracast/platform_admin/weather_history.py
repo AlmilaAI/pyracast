@@ -1,9 +1,10 @@
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.base import Message
 from django.http import HttpRequest
+from django.utils import timezone
 from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
@@ -73,12 +74,12 @@ def preparation_label(progress: WeatherHistoryProgress) -> str:
     if progress.state == "stopped":
         return stopped_reason(progress.stop_reason)
     if progress.available_at is not None:
-        at = progress.available_at.astimezone(UTC)
         if progress.state == "month_limit":
             return _("Monthly limit reached · Resumes %(date)s") % {
-                "date": date_format(at, "j M Y")
+                "date": date_format(progress.available_at, "j M Y")
             }
-        return _("Next attempt: %(when)s") % {"when": date_format(at, "j M Y, H:i T")}
+        at = timezone.localtime(progress.available_at)
+        return _("Next attempt: %(when)s") % {"when": date_format(at, "j M Y, H:i")}
     return str(STATES[progress.state])
 
 
@@ -160,7 +161,6 @@ def _initial_notice(
                 "Weather collection is already active for this location "
                 "(0 additional initial calls)."
             ),
-            "" if isinstance(estimate, InternalWeatherEstimate) else _("0 calls (0 weight)"),
         )
     if isinstance(estimate, InternalWeatherEstimate):
         return ApprovalEstimate(
@@ -173,7 +173,6 @@ def _initial_notice(
                 "Approving opens ongoing weather collection for this location: "
                 "0 initial weather requests, then daily published runs."
             ),
-            _("0 calls (0 weight)"),
         )
     budget = history_budget(now)
     date = date_format(budget.resets_at, "j M Y")
@@ -181,10 +180,10 @@ def _initial_notice(
         "Approving opens ongoing weather collection for this location: "
         "about %(calls)s initial weather requests, then daily published runs."
     ) % {"calls": number_format(calls, force_grouping=True)}
-    notice += " " + _("%(calls)s calls (%(weight)s weight)") % {
-        "calls": number_format(calls, force_grouping=True),
-        "weight": number_format(estimate.weight.normalize(), force_grouping=True),
-    }
+    if estimate.weight != calls:
+        notice += " " + _("They count as %(weight)s calls.") % {
+            "weight": number_format(estimate.weight.normalize(), force_grouping=True)
+        }
     if estimate.rolling:
         notice += " " + _("Rolling usage limit applies.")
     if estimate.protected:

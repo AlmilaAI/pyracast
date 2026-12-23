@@ -383,6 +383,7 @@ async function create(page: Page, impact = "Full outage") {
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     await page.getByLabel("Effect").selectOption({ label: impact });
+    await page.getByLabel("Type", { exact: true }).selectOption("inverter");
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -474,6 +475,80 @@ test("a report asks for its effect first and is named by its type without a titl
         page.locator("article.provenance").getByRole("heading"),
     ).toHaveText("Grid");
     expect(state.incident()).toMatchObject({ title: "", kind: "grid" });
+});
+
+test("the type follows the effect until a person chooses one", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    const form = page.getByRole("region", { name: "Report outage" });
+    const effect = form.getByLabel("Effect", { exact: true });
+    const type = form.getByLabel("Type", { exact: true });
+    const save = form.getByRole("button", { name: "Save", exact: true });
+    await expect(type).toHaveValue("");
+    for (const [chosen, started] of [
+        ["stations_out", "inverter"],
+        ["reduced_capacity", "panels"],
+        ["unknown", ""],
+        ["plant_stopped", ""],
+    ] as const) {
+        await effect.selectOption(chosen);
+        await expect(type).toHaveValue(started);
+    }
+    await expect(type.locator("option:checked")).toHaveText("Choose");
+    await form.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
+    await save.click();
+    expect(
+        await type.evaluate(
+            (select: HTMLSelectElement) => select.validity.valueMissing,
+        ),
+    ).toBe(true);
+    expect(state.incident()).toBeNull();
+
+    await type.selectOption("grid");
+    for (const chosen of ["stations_out", "reduced_capacity"]) {
+        await effect.selectOption(chosen);
+        await expect(type).toHaveValue("grid");
+    }
+    await form.getByLabel("Panel capacity still in service (MWp)").fill("4");
+    await form.getByLabel("Started on", { exact: true }).fill("2026-11-03");
+    await save.click();
+    const record = page.locator("article.provenance");
+    await expect(record.getByRole("heading")).toHaveText("Grid");
+
+    await record
+        .getByRole("button", { name: "Edit outage", exact: true })
+        .click();
+    const edited = page.getByRole("region", { name: "Edit outage" });
+    await expect(edited.getByLabel("Type", { exact: true })).toHaveValue(
+        "grid",
+    );
+    await edited.getByLabel("Effect", { exact: true }).selectOption("unknown");
+    await expect(edited.getByLabel("Type", { exact: true })).toHaveValue(
+        "grid",
+    );
+});
+
+test("a report of some panels out without a title is named after the panels", async ({
+    page,
+}) => {
+    const state = await workspace(page);
+    await page.getByRole("button", { name: "Outages", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    await page.getByLabel("Effect").selectOption("reduced_capacity");
+    await page.getByLabel("Panel capacity still in service (MWp)").fill("4");
+    await page.getByLabel("Started on", { exact: true }).fill("2026-11-03");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.locator("article.provenance").getByRole("heading"),
+    ).toHaveText("Panels");
+    expect(state.incident()).toMatchObject({ title: "", kind: "panels" });
 });
 
 test("a full outage's lifecycle names the full outage in both figures and restores one forecast", async ({
@@ -600,6 +675,7 @@ test("a creation saved again after its answer was lost keeps its key, also acros
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     await page.getByLabel("Effect").selectOption({ label: "Full outage" });
+    await page.getByLabel("Type", { exact: true }).selectOption("inverter");
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T11:00");
     const save = page.getByRole("button", { name: "Save", exact: true });
@@ -1251,6 +1327,7 @@ test.describe("in a browser zone west of the plant", () => {
             .getByRole("button", { name: "Report outage", exact: true })
             .click();
         await page.getByLabel("Effect").selectOption("plant_stopped");
+        await page.getByLabel("Type", { exact: true }).selectOption("inverter");
         await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
             "2026-11-11T15:00",
         );
@@ -2877,6 +2954,9 @@ test("outage card toggles cancel disclosure closed and validates resolution end 
         .click();
     const createForm = page.getByRole("region", { name: "Report outage" });
     await createForm.getByLabel("Effect").selectOption("plant_stopped");
+    await createForm
+        .getByLabel("Type", { exact: true })
+        .selectOption("inverter");
     await createForm.getByLabel("Title").fill("Inverter trip");
     await createForm
         .getByLabel("Start", { exact: true })

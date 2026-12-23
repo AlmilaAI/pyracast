@@ -1546,3 +1546,32 @@ def test_a_fixed_window_ending_at_local_midnight_does_not_serve_the_next_day(
     scope = WeatherScope(replace(site, zone=ZoneInfo("UTC")), days)
     quote = quote_scope(scope, AS_OF)
     assert {item.window.start.date() for item in quote.keys} == days
+
+
+@pytest.mark.parametrize("hours", [1, 3])
+def test_a_feed_resumes_by_itself_once_the_provider_answers_again(
+    weather: WeatherScenario, hours: int
+) -> None:
+    keys = _keys(1)
+    plant = _plant(weather, keys)
+    load = _load(weather, plant)
+    began = weather.clock.now
+    failed: list[int] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if weather.clock.now < began + hours * HOUR:
+            failed.append(round((weather.clock.now - began) / (60 * SECOND)))
+            return httpx.Response(503)
+        return weather_answer(request)
+
+    weather.answer = answer
+    while weather.clock.now < began + (hours + 4) * HOUR:
+        weather.reconcile()
+        for message in weather.publish():
+            weather.deliver(message.args[0])
+        weather.clock.advance(600 * SECOND)
+    weather.reconcile()
+
+    load.refresh_from_db()
+    assert (load.status, load.stop_reason) == ("active", ""), failed
+    assert load.entry_complete_at is not None

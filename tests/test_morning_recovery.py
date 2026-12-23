@@ -58,6 +58,7 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
+from tests.support.weather_accounts import refuse_account
 from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -731,6 +732,7 @@ def test_a_retry_after_from_the_window_still_blocks_requests_after_the_handover(
 
 def test_a_spent_window_with_a_refused_key_ends_failed(morning: Morning) -> None:
     morning_version(morning)
+    refuse_account(REFERENCE)
     spent_window(morning, key_refused=True)
     morning.cycle(WINDOW[-1] + 10 * MINUTE)
     job = morning.job()
@@ -739,6 +741,20 @@ def test_a_spent_window_with_a_refused_key_ends_failed(morning: Morning) -> None
         "provider_access_denied"
     }
     assert morning.rows().count() == len(DAYS)
+
+
+def test_a_spent_window_whose_refusal_is_cleared_goes_to_the_final_check(morning: Morning) -> None:
+    morning_version(morning)
+    spent_window(morning, key_refused=True)
+    morning.cycle(WINDOW[-1] + 10 * MINUTE)
+    job = morning.job()
+    assert (job.status, job.phase, job.attempts, job.key_refused, job.available_at) == (
+        "retry",
+        "catch_up",
+        0,
+        False,
+        CATCH_UP[0],
+    )
 
 
 def test_a_window_spent_on_the_final_check_ends_failed(morning: Morning) -> None:

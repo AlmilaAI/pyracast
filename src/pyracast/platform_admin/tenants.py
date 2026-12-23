@@ -296,6 +296,10 @@ def workspace_context(tenant: Tenant) -> dict[str, Any]:
         _revision, rows = plant_capacity(plant)
         if (current := in_force(rows, local_day(now, plant.region.timezone))) is not None:
             capacities[plant.region_id] = current.dc_capacity_mw
+    summaries = [
+        summarize_plant(region)
+        for region in workspace_regions().filter(tenant=tenant).order_by("name", "pk")
+    ]
     return {
         "tenant": tenant,
         "administrator": member_label(administrator) if administrator else "",
@@ -316,10 +320,7 @@ def workspace_context(tenant: Tenant) -> dict[str, Any]:
             for invitation in invitations
         ],
         "plants": [
-            {
-                "summary": summarize_plant(region),
-                "capacity_mw": capacities.get(region.pk),
-            }
-            for region in workspace_regions().filter(tenant=tenant).order_by("name", "pk")
+            {"summary": summary, "capacity_mw": capacities.get(summary.id)} for summary in summaries
         ],
+        "shows_connection": any(summary.connection for summary in summaries),
     }

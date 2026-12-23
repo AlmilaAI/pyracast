@@ -4107,6 +4107,49 @@ for (const answer of typedAnswers) {
     });
 }
 
+for (const answer of typedAnswers)
+    test(`the ${answer.name} being typed on the last step stays through an earlier step`, async ({
+        page,
+    }) => {
+        const calls = await setupRegistrationMock(page);
+        await openReview(page, answer.direction);
+        const change = page.getByRole("button", { name: answer.change });
+        const input = page.locator(`input[name="${answer.field}"]`);
+        const back = page.getByRole("button", { name: "Back", exact: true });
+        const next = page.getByRole("button", { name: "Continue" });
+        await change.click();
+        await input.fill(answer.typed);
+        await back.click();
+        await next.click();
+        await expect(input).toHaveValue(answer.typed);
+        await page.getByRole("button", { name: "Send for approval" }).click();
+        await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+        expect(calls.createdPayloads[0]!.array_overrides).toEqual(
+            answer.overrides,
+        );
+    });
+
+test("a tilt being typed goes with the panel direction it was typed for", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await openReview(page, /^South$/);
+    await page.getByRole("button", { name: /Change.*tilt/i }).click();
+    const tilt = page.locator('input[name="override_tilt"]');
+    await tilt.fill("18");
+    const back = page.getByRole("button", { name: "Back", exact: true });
+    for (let step = 0; step < 3; step++) await back.click();
+    await page.getByLabel(/^West$/).check();
+    const next = page.getByRole("button", { name: "Continue" });
+    for (let step = 0; step < 3; step++) await next.click();
+    const send = page.getByRole("button", { name: "Send for approval" });
+    await expect(send).toBeEnabled();
+    await expect(tilt).toHaveCount(0);
+    await send.click();
+    await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+    expect(calls.createdPayloads[0]!.array_overrides).toBeUndefined();
+});
+
 test("a typed tilt stays when another answer is opened and when sending fails", async ({
     page,
 }) => {

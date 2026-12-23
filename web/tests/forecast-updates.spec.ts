@@ -276,6 +276,49 @@ test.describe("Forecast update copy and offline contracts", () => {
         expect(requests.at(-1)).not.toContain("as_issued=true");
     });
 
+    test("the forecast as issued opens again after a newer issue arrived", async ({
+        page,
+    }) => {
+        await setupPlantApp(page);
+        let slotAt = "2026-11-11T04:00:00Z";
+        await page.route("**/api/**/plants/*/forecast/**", (route) =>
+            route.fulfill({
+                json: sampleForecast("2026-11-12", {
+                    state: "updated",
+                    updatedAt: "2026-11-11T08:42:00Z",
+                    asIssuedAvailable: true,
+                    showingAsIssued: route
+                        .request()
+                        .url()
+                        .includes("as_issued"),
+                    slotAt,
+                }),
+            }),
+        );
+        await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
+        await page
+            .getByRole("button", { name: "Show the 07:00 forecast" })
+            .click();
+        await expect(page.getByText("Forecast made at 07:00")).toBeVisible();
+        await page
+            .getByRole("button", { name: "Show current forecast" })
+            .click();
+        await expect(
+            page.getByRole("button", { name: "Show the 07:00 forecast" }),
+        ).toBeVisible();
+        slotAt = "2026-11-11T07:00:00Z";
+        await page.clock.setFixedTime(new Date("2026-11-11T12:01:00Z"));
+        await page.evaluate(() =>
+            document.dispatchEvent(
+                new Event("visibilitychange", { bubbles: true }),
+            ),
+        );
+        await page
+            .getByRole("button", { name: "Show the 10:00 forecast" })
+            .click();
+        await expect(page.getByText("Forecast made at 10:00")).toBeVisible();
+    });
+
     test("ahead forecast shows Updating, Updated and retrying warning without reloading", async ({
         page,
     }) => {

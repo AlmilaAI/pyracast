@@ -16,8 +16,8 @@
     <section class="notices" aria-label="{% translate "Account state" %}">
       {% if key_rejected %}<p class="notice notice--error">{% translate "The provider rejected the current key. Replace the key to resume collection." %}</p>{% endif %}
       {% if fingerprint_missing %}<p class="notice notice--warning">{% translate "Another account already holds this key, or it could not be read. Replace this key with the account's own key." %}</p>{% endif %}
-      {% if waiting_plants %}<p class="notice notice--warning">{% blocktranslate count counter=waiting_plants %}{{ counter }} approved plant waits for revalidation with the current key.{% plural %}{{ counter }} approved plants wait for revalidation with the current key.{% endblocktranslate %}{% if account.revalidation_due_at %} {% translate "Next attempt:" %} <time datetime="{{ account.revalidation_due_at|date:'c' }}">{{ account.revalidation_due_at|date:"j M Y, H:i T" }}</time>{% endif %}</p>{% endif %}
-      {% if delayed_until %}<p class="notice notice--warning">{% translate "Requests wait until" %} <time datetime="{{ delayed_until|date:'c' }}">{{ delayed_until|date:"j M Y, H:i T" }}</time>.</p>{% endif %}
+      {% if waiting_plants %}<p class="notice notice--warning">{% blocktranslate count counter=waiting_plants %}{{ counter }} approved plant waits for revalidation with the current key.{% plural %}{{ counter }} approved plants wait for revalidation with the current key.{% endblocktranslate %}{% if account.revalidation_due_at %} {% translate "Next attempt:" %} <time datetime="{{ account.revalidation_due_at|date:'c' }}">{{ account.revalidation_due_at|date:"j M Y, H:i" }}</time>{% endif %}</p>{% endif %}
+      {% if delayed_until %}<p class="notice notice--warning">{% translate "Requests wait until" %} <time datetime="{{ delayed_until|date:'c' }}">{{ delayed_until|date:"j M Y, H:i" }}</time>.</p>{% endif %}
     </section>
   {% endif %}
 
@@ -87,7 +87,7 @@
   <section class="panel" aria-labelledby="history-title">
     <div class="panel-head"><h2 id="history-title">{% translate "Account history" %}</h2></div>
     {% if events %}
-      <ul class="list">{% for event in events %}<li><time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"j M Y, H:i T" }}</time> · {{ event.get_action_display }} · {% translate "key revision" %} {{ event.revision }} · {{ event.actor.get_username }}</li>{% endfor %}</ul>
+      <ul class="list">{% for event in events %}<li><time datetime="{{ event.created_at|date:'c' }}">{{ event.created_at|date:"j M Y, H:i" }}</time> · {{ event.get_action_display }} · {% translate "key revision" %} {{ event.revision }} · {{ event.actor.get_username }}</li>{% endfor %}</ul>
     {% else %}<p class="empty">{% translate "No recorded change." %}</p>{% endif %}
   </section>
 {% endblock %}

@@ -9,7 +9,13 @@ import { SignedInDevices } from "./signed-in-devices";
 import { StepUpPrompt, useStepUp } from "./step-up";
 import { TwoFactorSettings } from "./two-factor-settings";
 import { PasskeySettings } from "./passkey-settings";
-import { ActionForm, CheckboxField, Field, type Submitted } from "@/ui/form";
+import {
+    ActionForm,
+    CheckboxField,
+    Field,
+    followSubmission,
+    type Submitted,
+} from "@/ui/form";
 import { Notice } from "@/ui/ui";
 
 // The server's password rules: at least 15 characters, at most 1,024.
@@ -50,8 +56,7 @@ function PasswordChange({
             return loadSession;
         }
         const confirmed = await stepUp.confirmed(result, async () => {
-            const follow = await changePassword(payload);
-            await follow?.();
+            await followSubmission(await changePassword(payload));
         });
         return confirmed ? loadSession : undefined;
     }
