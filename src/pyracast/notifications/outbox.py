@@ -205,6 +205,10 @@ def _interrupted_warning(mail: OutboundMail) -> bool:
     )
 
 
+def _backoff(mail: OutboundMail) -> timedelta:
+    return MAIL.delay(mail.attempts, jitter_seconds=provider_retry.draw_jitter_seconds())
+
+
 def _retry_or_fail(mail: OutboundMail, now: datetime, error: str, delay: timedelta) -> None:
     retry_at = now + delay
     spent = MAIL.exhausted(mail.attempts) and not _tried_until_expiry(mail)
@@ -229,7 +233,9 @@ def _recover(mail: OutboundMail, now: datetime) -> None:
     if mail.transmit_started_at is not None:
         _finish(mail, OutboundMailStatus.UNCERTAIN, OutboundMailError.INTERRUPTED_SEND, now)
     else:
-        _retry_or_fail(mail, now, OutboundMailError.INTERRUPTED_CONNECTION, timedelta())
+        # A warning is tried for days, so one that kills its worker must not return at once.
+        delay = _backoff(mail) if _tried_until_expiry(mail) else timedelta()
+        _retry_or_fail(mail, now, OutboundMailError.INTERRUPTED_CONNECTION, delay)
 
 
 def _claim(mail_id: int, now: datetime) -> tuple[OutboundMail, uuid.UUID] | None:
@@ -382,12 +388,7 @@ def _record(
             # Its code was erased when it became uncertain, so the intent never reopens.
             _finish(mail, OutboundMailStatus.FAILED, error, now)
         elif outcome == OutboundMailStatus.RETRY:
-            _retry_or_fail(
-                mail,
-                now,
-                error,
-                MAIL.delay(mail.attempts, jitter_seconds=provider_retry.draw_jitter_seconds()),
-            )
+            _retry_or_fail(mail, now, error, _backoff(mail))
         else:
             _finish(mail, outcome, error, now)
         return outcome == OutboundMailStatus.SENT

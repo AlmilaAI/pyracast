@@ -500,6 +500,31 @@ def test_a_warning_proven_unsent_is_tried_until_the_purge(
     assert delivery_health(at).counts["failed_outbound_mail"] == 0
 
 
+def test_a_warning_whose_worker_dies_waits_before_the_next_try(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class WorkerDiedError(BaseException):
+        pass
+
+    def die(_backend: Recorder) -> None:
+        raise WorkerDiedError
+
+    trashed("Interrupted", NOW - RETENTION + LEAD)
+    warn(NOW)
+    OutboundMail.objects.update(attempts=20)
+    with monkeypatch.context() as dying:
+        dying.setattr(recorder, "open", die)
+        with pytest.raises(WorkerDiedError):
+            deliver_mail(NOW)
+    ended = NOW + outbox.LEASE_DURATION + timedelta(seconds=1)
+    assert deliver_mail(ended) == 0
+    warning = OutboundMail.objects.get()
+    assert (warning.status, warning.last_error) == ("retry", "interrupted_connection")
+    assert warning.available_at >= ended + timedelta(minutes=30)
+
+    assert deliver_mail(warning.available_at) == 1
+
+
 def test_a_warning_the_mail_server_refuses_ends_at_once(recorder: type[Recorder]) -> None:
     trashed("Refused", NOW - RETENTION + LEAD)
     recorder.failure = PermanentlyNotSentError("mailbox unknown")
