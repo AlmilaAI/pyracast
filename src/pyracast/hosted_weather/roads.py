@@ -40,7 +40,7 @@ def weather_refusal(mode: Mode) -> str:
 
 def denied_everywhere(mode: Mode) -> str:
     """What a service answered when it refused us and no other road is open."""
-    if not weather_refusal(mode):
+    if not open_denials(*ROADS[mode]).exists() or not weather_refusal(mode):
         return ""
     return next(filter(None, map(provider_denial, ROADS[mode])), "")
 

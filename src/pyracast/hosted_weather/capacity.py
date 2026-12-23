@@ -229,21 +229,23 @@ def reservation_current(receipt: WeatherReceipt, now: datetime) -> bool:
     )
 
 
-def open_denials(mode: str) -> QuerySet[WeatherIncident]:
-    return WeatherIncident.objects.filter(service__mode=mode, status="open", kind__in=ACCESS_CODES)
+def open_denials(*modes: str) -> QuerySet[WeatherIncident]:
+    return WeatherIncident.objects.filter(
+        service__mode__in=modes, status="open", kind__in=ACCESS_CODES
+    )
 
 
-def refused_access(mode: str) -> QuerySet[WeatherIncident]:
+def refused_access(*modes: str) -> QuerySet[WeatherIncident]:
     """The open refusals that one accepted request with the present credential disproves."""
-    return open_denials(mode).filter(
+    return open_denials(*modes).filter(
         credential_generation=F("service__credential_generation"),
     )
 
 
-def refused_satellites(mode: str) -> QuerySet[WeatherIncident]:
+def refused_satellites(*modes: str) -> QuerySet[WeatherIncident]:
     """The open refusals of a satellite request that an accepted one disproves."""
     return WeatherIncident.objects.filter(
-        service__mode=mode,
+        service__mode__in=modes,
         status="open",
         kind=IncidentKind.ENDPOINT,
         endpoint=Endpoint.SATELLITE,
