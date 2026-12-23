@@ -362,8 +362,9 @@ def test_the_stored_forecast_leaves_as_issued_once_it_can_be_read_itself(
     m = morning
     _publish(m)
     with revoked(OUTAGES):
-        with revoked("plants_methodissue"):
+        with revoked("plants_methodissueversion"):
             assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == []
+            assert Delivery.objects.get().attempts > 3
         assert len(_dispatch(m, at("10:01"), at("10:15"))) == 1
     assert "100.00 MWh" in str(mail.outbox[0].body)
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
