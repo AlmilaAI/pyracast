@@ -1,6 +1,7 @@
 import logging
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from typing import Any, cast
@@ -11,7 +12,7 @@ from django.utils import translation
 from django.utils.translation import pgettext
 
 from pyracast.background.failures import log_failure
-from pyracast.db import limited_transaction
+from pyracast.db import limited_read, limited_transaction
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
@@ -87,6 +88,8 @@ from pyracast.update_clock import morning_of
 logger = logging.getLogger(__name__)
 
 _WAITING_STATUSES = (NotificationDeliveryStatus.PENDING, NotificationDeliveryStatus.RETRY)
+
+ASKS_ABOUT_LOSSES = Q(prepared_message__report_context__open_losses__0__isnull=False)
 
 _NOT_PREPARED: Mapping[str, object] = {
     "snapshot": None,
@@ -691,7 +694,10 @@ def _remaining_open_losses(
 
 
 def _refresh_open_losses(
-    delivery: NotificationDelivery, payload: dict[str, Any], now: datetime
+    delivery: NotificationDelivery,
+    payload: dict[str, Any],
+    now: datetime,
+    reading: AbstractContextManager[None] | None = None,
 ) -> None:
     context = payload.get("report_context")
     if not isinstance(context, dict):
@@ -704,7 +710,8 @@ def _refresh_open_losses(
     ):
         return
     try:
-        kept = _remaining_open_losses(context, frozen_losses, now)
+        with reading or nullcontext():
+            kept = _remaining_open_losses(context, frozen_losses, now)
         if len(kept) == len(frozen_losses):
             return
         updated_context: dict[str, object] = {**context, "open_losses": kept}
@@ -731,6 +738,20 @@ def _refresh_open_losses(
         log_failure(logger, "notification_open_loss_refresh_failed", error, delivery_id=delivery.pk)
         return
     delivery.prepared_message = updated_payload
+
+
+def _drop_questions_just_answered(delivery: NotificationDelivery, now: datetime) -> bool:
+    """Call it under the plant's lock, which an answer takes too. A check that fails or takes too
+    long leaves the email as it is, so that it still leaves on time."""
+    if not NotificationDelivery.objects.filter(ASKS_ABOUT_LOSSES, pk=delivery.pk).exists():
+        return False
+    delivery.refresh_from_db(fields=("prepared_message",))
+    frozen = cast(dict[str, Any], delivery.prepared_message)
+    try:
+        _refresh_open_losses(delivery, frozen, now, limited_read(READ_LIMIT))
+    except DatabaseError as error:
+        log_failure(logger, "notification_open_loss_refresh_failed", error, delivery_id=delivery.pk)
+    return delivery.prepared_message is not frozen
 
 
 def _prepare_loss_prompt(
@@ -785,12 +806,13 @@ def _recompose(
 def revalidate_before_transmit(
     delivery: NotificationDelivery, now: datetime, production: ProductionDays | None = None
 ) -> bool:
-    """Check durable figure identity first; rebuild once if changed and return whether rebuilt."""
+    """Check durable figure identity first; rebuild once if changed, else only drop the questions
+    answered since; return whether the message is another one."""
     if not is_proven_unsent(delivery):
         return False
     plant = report_plant(delivery)
     if _message_matches_live(delivery, plant, now, production):
-        return False
+        return _drop_questions_just_answered(delivery, now)
     delivery.refresh_from_db(fields=("prepared_message",))
     if (
         delivery.prepared_message is not None
