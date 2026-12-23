@@ -432,26 +432,20 @@ function Triage({ item }: { item: Summary }) {
     const format = useFormat();
     const time = (value: string) =>
         formatShortTime(locale, value, item.timezone);
-    const plantTime = (value: string) =>
-        formatShortPlantTime(locale, value, item.timezone);
     const renderPeriod = () => {
-        if (item.kind !== "production" || !item.period_end) {
+        if (!item.period_end)
             return (
                 <>
                     <time dateTime={item.period_start}>
-                        {plantTime(item.period_start)}
+                        {formatShortPlantTime(
+                            locale,
+                            item.period_start,
+                            item.timezone,
+                        )}
                     </time>{" "}
-                    –{" "}
-                    {item.period_end ? (
-                        <time dateTime={item.period_end}>
-                            {plantTime(item.period_end)}
-                        </time>
-                    ) : (
-                        t("ongoing")
-                    )}
+                    – {t("ongoing")}
                 </>
             );
-        }
         const startDate = format.date(item.period_start, item.timezone);
         const endDate = format.date(item.period_end, item.timezone);
         const startAt = new Date(item.period_start);

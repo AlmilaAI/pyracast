@@ -839,7 +839,5 @@ test("inbox shows zoned short times when a pending request crosses a daylight-sa
 
     await page.goto("/app/w/1/inbox/");
     const card = page.locator("article.inbox-card");
-    await expect(card).toContainText(
-        "25 Oct, 02:00 (UTC+2) – 25 Oct, 04:00 (UTC+1)",
-    );
+    await expect(card).toContainText("25 Oct, 02:00 (UTC+2) – 04:00 (UTC+1)");
 });

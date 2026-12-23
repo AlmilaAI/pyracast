@@ -1611,7 +1611,7 @@ for (const [language, words] of [
         can_withdraw: false,
         decision_reason: status === "rejected" ? "The start is wrong" : "",
         period_start: "2026-11-09T08:00:00Z",
-        period_end: null,
+        period_end: "2026-11-09T10:00:00Z",
         incident_action: "create" as const,
         incident_title: "",
         incident_kind: "inverter" as const,
@@ -1625,7 +1625,7 @@ for (const [language, words] of [
                 title: "",
                 kind: "inverter" as const,
                 starts_at: "2026-11-09T08:00:00Z",
-                ends_at: null,
+                ends_at: "2026-11-09T10:00:00Z",
                 effect: "plant_stopped" as const,
                 stations_out: [],
                 available_dc_mw: null,
@@ -1652,6 +1652,7 @@ for (const [language, words] of [
             card.getByRole("heading", { name: words.title, level: 2 }),
         ).toBeVisible();
         await expect(card.locator(".tag")).toHaveText(words.state);
+        await expect(card).toContainText("11:00–13:00");
         await expect(card.getByText(words.decision)).toHaveCount(1);
         await expect(page.locator(".inbox-filters")).toHaveCount(0);
         await card.getByRole("button", { name: words.review }).click();
