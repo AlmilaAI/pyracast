@@ -454,6 +454,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         PLANTS,
         "action",
     ),
+    "failed_forecast_updates": Presentation(
+        gettext_lazy("Failed forecast updates"),
+        gettext_lazy(
+            "The forecast of a coming day lacks an outage or capacity change. "
+            "The update is tried again every hour; check the worker's logs."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
 }
 
 

@@ -19,7 +19,8 @@ from pyracast.background.deadlines import QUEUE_DEPTH_LIMIT
 
 _PACKAGE = Path(__file__).resolve().parents[1]
 BACK_OFF = timedelta(minutes=15)
-BROKER_ERRORS = (AMQPConnectionError, AMQPChannelError)
+# A broker name that does not resolve is raised as the socket's own error.
+BROKER_ERRORS = (AMQPConnectionError, AMQPChannelError, OSError)
 NOT_FOUND = 404
 
 

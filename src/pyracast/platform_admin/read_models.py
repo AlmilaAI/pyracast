@@ -178,7 +178,6 @@ LISTED_BECAUSE = {
     ),
     "blocked_provider_credentials": gettext_lazy("The provider rejected the current key."),
     "weather_key_refused": gettext_lazy("The weather data key was refused at the latest update."),
-    "official_schedule_capacity_refused": PRESENTATION["official_schedule_capacity_refused"].help,
     "market_response_changed": gettext_lazy(
         "The latest market answer did not match what the collection reads."
     ),
@@ -186,9 +185,6 @@ LISTED_BECAUSE = {
     "overdue_method_jobs": gettext_lazy("The morning update is waiting past its time."),
     "interrupted_method_jobs": gettext_lazy("The morning update was interrupted."),
     "failed_method_jobs": gettext_lazy("The morning update failed."),
-    "plants_not_forecast_yet": PRESENTATION["plants_not_forecast_yet"].help,
-    "outage_reference_unresolved": PRESENTATION["outage_reference_unresolved"].help,
-    "delayed_shadow_updates": PRESENTATION["delayed_shadow_updates"].help,
 }
 
 
@@ -573,9 +569,10 @@ def listed_because(
         if region.workspace_last_collected_at is None:
             return (_("No provider forecast yet."),), None
         return (_("Last provider forecast"),), region.workspace_last_collected_at
-    if issue == "provider_cooldowns":
-        return (str(LISTED_BECAUSE[issue]),), region.workspace_request_blocked_until
-    return (str(LISTED_BECAUSE[issue]),), None
+    reason = str(LISTED_BECAUSE.get(issue, PRESENTATION[issue].help))
+    return (reason,), (
+        region.workspace_request_blocked_until if issue == "provider_cooldowns" else None
+    )
 
 
 def summarize_plant(
