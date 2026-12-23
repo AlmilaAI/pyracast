@@ -2,7 +2,7 @@
 
 Asks a person about hours in which the whole plant stood in daylight and nobody recorded it. Code:
 `src/pyracast/outage_engine/stops.py`, `src/pyracast/method_forecasts/stop_judgement_runtime.py`,
-`src/pyracast/incidents/stop_decisions.py`. Partial losses stay with
+`src/pyracast/incidents/stop_decisions.py`. Shorter stops stay with
 [outage detection](outage-detection.md).
 
 - A stop is proven by the meter and by satellites, never by forecast weather: mean power not above the
@@ -21,7 +21,7 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
   is not asked about when a record, even cancelled, or a plan not cancelled covers it, a person refused it,
   another card asks, the market price was zero for most of its proven hours, or a battery or second source
   feeds the meter.
-- A card for a partial loss that shows nothing but a proven stop gives way to this rule's answer.
+- A short-stop card that shows nothing but a proven stop gives way to this rule's answer.
 - A question is a card under Possible outages; Forecast points to one of the last seven days, an opened day of
   Comparison to one within its hours. Of older stops at most five are open at once, the largest first. The
   question records nothing. Later readings move or withdraw it until a person answers; an answered one stays
@@ -34,5 +34,5 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
   recompute the forecasts and the past days, by the path that an outage record uses.
 - The hours of every other proven stop are left out of what the forecast learns from once the plant
   produces again, whatever its reason, unless a battery or second source feeds the meter.
-- Detection of partial losses opens no card on hours that this rule asked about or explained.
+- Detection of short stops opens no card on hours that this rule asked about or explained.
 - The one regular daily email asks about a plant that stood until yesterday's dusk; an update never does.

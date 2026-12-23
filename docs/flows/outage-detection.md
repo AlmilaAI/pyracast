@@ -1,12 +1,12 @@
 # Outage detection
 
-Possible outages found from measured production (`src/pyracast/method_forecasts/outage_runtime.py`,
+Possible short stops found from measured production (`src/pyracast/method_forecasts/outage_runtime.py`,
 `src/pyracast/method_forecasts/outage_reference_runtime.py`, `src/pyracast/plants/outage_signals.py`);
 whole-plant stops are in [full-stops.md](full-stops.md), recording and review in
 [outage-management.md](outage-management.md).
 
-- Detection finds stops and lasting derating and skips hours near the export ceiling, so a small loss or one
-  only at the ceiling is never found; record those by hand.
+- Detection finds only stops of at least two sunny hours near zero. No rule suggests a lasting partial loss;
+  the plant records it by hand.
 - Detection establishes a reference automatically for the plant's configuration and meter: Solcast estimated
   actuals or Open-Meteo satellite horizontal radiation (from its archive start, inside the area in
   `src/pyracast/method_forecasts/outage_sources.py`). A plant whose rows share one single-axis array
@@ -14,9 +14,9 @@ whole-plant stops are in [full-stops.md](full-stops.md), recording and review in
   horizontal.
 - Bound plants use `paired_holdout_v1` unchanged (never falling back to single-source), gathering satellite
   history only once Solcast fits and covers a holdout, starting at `max(first_solcast_day, archive_start)`.
-  Unbound plants use `single_source_holdout_v1` on satellite radiation, within the accuracy limits of
-  `src/pyracast/method_forecasts/outage_reference_benchmark.py`; horizontal transfer additionally requires two
-  passing local calendar quarters two apart so seasonal tilt drift is bounded.
+  Unbound tracking plants use `single_source_holdout_v1` on satellite radiation, within the accuracy limits of
+  `src/pyracast/method_forecasts/outage_reference_benchmark.py`. An unbound plant on horizontal radiation gets
+  no new reference, because its seasonal drift was never tested; one already recorded keeps steering.
 - Missing satellite radiation is gathered in capped batches from the non-operations backfill room, yields to
   morning forecasts, is cached on the scan for the first replay and pruned once caught up through yesterday.
   Unresolved plants keep their scoped reason across retries and rescans until inputs resolve or change.
@@ -35,10 +35,8 @@ whole-plant stops are in [full-stops.md](full-stops.md), recording and review in
   [outage-management.md](outage-management.md)) replays from the history limit and retires the restarted
   scope's pending candidates, keeping recorded outages, reviewed candidates, recorded references and
   candidates of other configurations or meters. Rescanning an undecided plant keeps `reference_unverified`.
-- Expected energy is scaled to the capacity in service, so under a partial outage the plant reads about 1
-  and lasting derating raises a further loss above 15 % of that capacity once the baseline froze on days
-  healthy for the recorded state; record an outage from its own first day. Near zero for a stop is scaled to
-  the panels in service. Full and unknown-effect outage hours are excluded. A scan in flight does not
+- Expected energy and near zero for a stop are scaled to the capacity in service; record a partial outage
+  from its own first day. Full and unknown-effect outage hours are excluded. A scan in flight does not
   publish while a restart is owed or once evaluated outages or inputs changed.
 - The meter a scan and reference belong to is the first revision of its meter period
   ([epias-collection.md](epias-collection.md)): a same-meter reconnect keeps the cursor, candidates and

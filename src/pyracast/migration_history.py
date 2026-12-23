@@ -196,4 +196,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("notifications", "0029_provisional_forecast"),
     ("plants", "0043_open_blend_v5"),
     ("method_forecasts", "0013_remove_outage_shadow_sample"),
+    ("incidents", "0017_withdraw_partial_loss_cards"),
+    ("incidents", "0018_drop_seasonal_reference_reason"),
 )
