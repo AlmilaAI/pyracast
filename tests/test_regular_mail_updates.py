@@ -465,7 +465,7 @@ def test_regular_mail_waits_for_due_forecast_update_on_dirty_and_clean_plants(
 ) -> None:
     rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-dirty")
     today_day = LIVE_SLOT.date()
-    slot_at = datetime.combine(today_day, time(10, 0), ISTANBUL).astimezone(UTC)
+    slot_at = datetime.combine(today_day, time(9, 40), ISTANBUL).astimezone(UTC)
     day0_start, _ = local_day_bounds(today_day, ZONE)
 
     # (a) Dirty plant before reconciler runs: partial-capacity edit triggers wait without attempt.
@@ -547,7 +547,7 @@ def test_the_first_mail_waits_for_a_correction_that_can_end_the_provisional_stat
     rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-provisional")
     for row in MethodIssue.objects.filter(plant=rp.plant):
         rewrite(row, version="open-blend-v5", diagnostics={"method": {"record_days": 13}})
-    slot_at = datetime.combine(LIVE_SLOT.date(), time(10, 0), ISTANBUL).astimezone(UTC)
+    slot_at = datetime.combine(LIVE_SLOT.date(), time(9, 40), ISTANBUL).astimezone(UTC)
     rp.outage(
         local_day_bounds(LIVE_SLOT.date(), ZONE)[0],
         None,
@@ -585,10 +585,10 @@ def test_wait_releases_on_commit_or_revert_and_prepared_retry_waits_without_exte
 ) -> None:
     rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-release")
     today_day = LIVE_SLOT.date()
-    slot_at = datetime.combine(today_day, time(10, 0), ISTANBUL).astimezone(UTC)
+    slot_at = datetime.combine(today_day, time(9, 40), ISTANBUL).astimezone(UTC)
     day0_start, _ = local_day_bounds(today_day, ZONE)
 
-    # First edit at 09:55 -> delivery defers at 10:00.
+    # First edit at 09:35 -> delivery defers at 09:40.
     loss = rp.outage(
         day0_start,
         None,

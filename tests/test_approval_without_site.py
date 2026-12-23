@@ -22,7 +22,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import _create_slot, enqueue_due
-from pyracast.notifications.send_window import regular_slot
+from pyracast.notifications.send_window import REGULAR_WAIT, regular_slot
 from pyracast.plants.approval import ReviewSnapshot, decide_review, declaration_fingerprint
 from pyracast.plants.operations import plant_edit_block, revise_plant
 from pyracast.plants.parameters import PlantParameters
@@ -246,7 +246,7 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
     reminder = regular_slot(MORNING.date(), region.timezone)
     (delivery_id,) = enqueue_due(reminder)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
-    prepare_without_wait(delivery, reminder + timedelta(minutes=15))
+    prepare_without_wait(delivery, reminder + REGULAR_WAIT)
 
     moved_at = MORNING.replace(hour=8, minute=0)
     monkeypatch.setattr(timezone, "now", lambda: moved_at)

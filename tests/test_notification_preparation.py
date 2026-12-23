@@ -14,7 +14,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.notifications.send_window import PREPARATION_GRACE
+from pyracast.notifications.send_window import REGULAR_WAIT
 from pyracast.regions.models import Region
 from tests.support.domain import NOW
 from tests.support.method_email import (
@@ -43,7 +43,7 @@ def test_missing_morning_job_waits_only_to_fixed_deadline_then_sends_honest_unav
     system, _ = configured()
     earlier_forecast(enroll_reminder(system, monkeypatch, at=NOW))
     delivery_id = enqueue_due(SLOT)[0]
-    deadline = SLOT + PREPARATION_GRACE
+    deadline = SLOT + REGULAR_WAIT
     delivered = process_notification(delivery_id, deadline - timedelta(seconds=1))
     assert not delivered
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
@@ -175,7 +175,7 @@ def test_morning_waits_without_an_explicit_provider_schedule(
     delivery.refresh_from_db()
     assert delivery.prepared_message is None
     assert delivery.attempts == 0
-    delivered = process_notification(delivery.pk, slot + PREPARATION_GRACE)
+    delivered = process_notification(delivery.pk, slot + REGULAR_WAIT)
     assert delivered
 
 
