@@ -396,7 +396,7 @@ def test_sum_tiled_energy_snaps_to_watt_hour_grid_without_negative_zero(
 ) -> None:
     import math
 
-    from pyracast.plants.compared_hours import compared_hours
+    from pyracast.plants.compared_hours import actual_interval_decimal
     from pyracast.plants.intervals import sum_tiled_energy
     from pyracast.plants.production import native_production_days
     from tests.support.domain import NOW
@@ -422,19 +422,8 @@ def test_sum_tiled_energy_snaps_to_watt_hour_grid_without_negative_zero(
     slot = next(row for row in history["intervals"] if row["starts_at"] == h10)
     assert slot["effective"]["energy_mwh"] == 0.3
     day_rows = native_production_days(plant, DAY, DAY, NOW).days[0]
-    hours = compared_hours(
-        [
-            {
-                "start": h10.isoformat(),
-                "end": (h10 + timedelta(hours=1)).isoformat(),
-                "energy_mwh": 0.4,
-            }
-        ],
-        day_rows,
-        daylight_only=False,
-    )
-    assert len(hours) == 1
-    assert hours[0].measured_energy_mwh == 0.3
+    measured, _ = actual_interval_decimal(day_rows.slots, h10, h10 + timedelta(hours=1))
+    assert measured == Decimal("0.3")
 
     # Complete covered day whose raw float sum carries an IEEE-754 tail (0.5551280000000001).
     from pyracast.plants.production_changes import ObservationInput

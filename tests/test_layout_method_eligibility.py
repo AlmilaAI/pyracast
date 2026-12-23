@@ -84,7 +84,7 @@ def test_single_predicate_governs_all_undated_method_readers(
 
     # Baseline assumed OPEN_BLEND_V2_TRACKER plant is served by all 6 undated readers.
     cap = current_capacity(plant.pk)
-    assert refusal(plant.current_configuration, cap, facts, system.region) is None
+    assert refusal(plant.current_configuration, cap, facts, system.region, CHECK_AT.date()) is None
     assert computable_period(plant, CHECK_AT) is not None
     assert served_fn(plant, system.region) is True
     assert history_site(plant, CHECK_AT) is not None
@@ -135,9 +135,10 @@ def test_single_predicate_governs_all_undated_method_readers(
         assert first_entry is not None
         _declare(admin_client, system.region.pk, first_entry.entry, cap.revision, arrays=arrays)
         updated_cap = current_capacity(plant.pk)
-        assert refusal(plant.current_configuration, updated_cap, facts, system.region) is None, (
-            label
-        )
+        assert (
+            refusal(plant.current_configuration, updated_cap, facts, system.region, CHECK_AT.date())
+            is None
+        ), label
         assert computable_period(plant, CHECK_AT) is not None, label
         assert served_fn(plant, system.region) is True, label
         assert history_site(plant, CHECK_AT) is not None, label
@@ -167,7 +168,7 @@ def test_single_predicate_governs_all_undated_method_readers(
         _declare(admin_client, system.region.pk, first_entry.entry, cap.revision, arrays=arrays)
         updated_cap = current_capacity(plant.pk)
         assert (
-            refusal(plant.current_configuration, updated_cap, facts, system.region)
+            refusal(plant.current_configuration, updated_cap, facts, system.region, CHECK_AT.date())
             == MethodIssueStatus.UNSUPPORTED_MOUNTING
         ), label
         assert computable_period(plant, CHECK_AT) is None, label
@@ -203,7 +204,7 @@ def test_zero_and_unknown_export_limit_refused_by_name(
         )
         updated_cap = current_capacity(plant.pk)
         assert (
-            refusal(plant.current_configuration, updated_cap, facts, system.region)
+            refusal(plant.current_configuration, updated_cap, facts, system.region, CHECK_AT.date())
             == "unsupported_export_limit"
         )
         assert computable_period(plant, CHECK_AT) is None
@@ -229,7 +230,7 @@ def test_storage_and_other_generation_refused_by_name(
 
     # Migrated/newly-onboarded None presence stays served.
     cap = current_capacity(plant.pk)
-    assert refusal(plant.current_configuration, cap, facts, system.region) is None
+    assert refusal(plant.current_configuration, cap, facts, system.region, CHECK_AT.date()) is None
 
     # Explicit False for both stays served.
     first_entry = cap.rows.order_by("first_day").first()
@@ -244,7 +245,13 @@ def test_storage_and_other_generation_refused_by_name(
         arrays=[_open_blend_v2_array()],
     )
     assert (
-        refusal(plant.current_configuration, current_capacity(plant.pk), facts, system.region)
+        refusal(
+            plant.current_configuration,
+            current_capacity(plant.pk),
+            facts,
+            system.region,
+            CHECK_AT.date(),
+        )
         is None
     )
 
@@ -267,7 +274,7 @@ def test_storage_and_other_generation_refused_by_name(
         )
         updated_cap = current_capacity(plant.pk)
         assert (
-            refusal(plant.current_configuration, updated_cap, facts, system.region)
+            refusal(plant.current_configuration, updated_cap, facts, system.region, CHECK_AT.date())
             == "unsupported_site_equipment"
         )
         assert computable_period(plant, CHECK_AT) is None

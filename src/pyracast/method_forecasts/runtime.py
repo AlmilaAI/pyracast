@@ -33,7 +33,7 @@ from pyracast.incidents.models import (
 )
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.plants.capacity import capacity_rows, latest_capacity
+from pyracast.plants.capacity import begun_by, capacity_rows, latest_capacity
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     MethodIssue,
@@ -127,14 +127,15 @@ def refusal(
     capacity: PlantCapacity | None,
     facts: PlantMethodFacts,
     region: Region,
+    day: date,
 ) -> MethodIssueStatus | None:
+    """Why the day cannot be computed. A capacity row that begins later says nothing about it."""
     if configuration is None:
         return MethodIssueStatus.NO_CONFIGURATION
     if capacity is None:
         return MethodIssueStatus.FACTS_INCOMPLETE
-    if (
-        reason := layout_refusal(capacity_rows(capacity), configuration.measurement_basis)
-    ) is not None:
+    rows = begun_by(capacity_rows(capacity), day)
+    if (reason := layout_refusal(rows, configuration.measurement_basis)) is not None:
         return reason
     if (facts.latitude, facts.longitude) != (region.latitude, region.longitude):
         return MethodIssueStatus.FACTS_INCOMPLETE
@@ -524,7 +525,13 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
                     job.requests_blocked_until = max(
                         job.requests_blocked_until or view.blocked_until, view.blocked_until
                     )
-            elif not prepared.fault and refusal(configuration, capacity, facts, region) is None:
+            elif (
+                not prepared.fault
+                and refusal(
+                    configuration, capacity, facts, region, slot_day(job.slot_at, region.timezone)
+                )
+                is None
+            ):
                 return Repeek()
         if job.started_check_at is None or check_at > job.started_check_at:
             job.started_check_at = check_at
@@ -801,6 +808,33 @@ def _fail(
             _retry_check(job, next_retry_at(now, job.attempts), error)
 
 
+def _refused_days(lease: Lease, days: tuple[date, ...]) -> dict[date, MethodIssueStatus]:
+    region = lease.job.plant.region
+    reasons = (
+        refusal(lease.configuration, lease.capacity, lease.facts, region, day) for day in days
+    )
+    return {day: reason for day, reason in zip(days, reasons, strict=True) if reason is not None}
+
+
+def _record_refused_days(
+    lease: Lease,
+    site: WeatherSite,
+    refused: dict[date, MethodIssueStatus],
+    outcomes: dict[str, str],
+    label: datetime,
+    unwritten: tuple[date, ...],
+) -> None:
+    if not unwritten:
+        return
+    with transaction.atomic():
+        if current := lease.current():
+            job, _ = current
+            for day in unwritten:
+                _record_missing(
+                    job, site, lease.configuration, refused[day], outcomes, label, (day,)
+                )
+
+
 def _site(
     job: MethodSlotJob,
     facts: PlantMethodFacts,
@@ -893,10 +927,13 @@ def _deliver_check(
         else replay.label(job.slot_at)
     )
     errors = _access_outcomes(job)
-    refused = refusal(lease.configuration, lease.capacity, lease.facts, job.plant.region)
-    if refused is not None:
-        _fail(lease, site, Writable(days, label), refused, errors, error=refused)
+    refused = _refused_days(lease, days)
+    if refused and len(refused) == len(days):
+        reason = refused[days[0]]
+        _fail(lease, site, Writable(days, label), reason, errors, error=reason)
         return
+    _record_refused_days(lease, site, refused, errors, label, progress.unwritten(refused))
+    days = tuple(day for day in days if day not in refused)
     if prepared.fault:
         fault = prepared.fault
         access_error = isinstance(fault, OpenMeteoError)
@@ -1046,7 +1083,11 @@ def _prepare_check(
         return Preparation()
     facts = latest_site_facts(job.plant_id, region, as_of=job.slot_at, withdrawal_as_of=now)
     if facts is None or refusal(
-        configuration, latest_capacity(job.plant_id, as_of=job.slot_at), facts, region
+        configuration,
+        latest_capacity(job.plant_id, as_of=job.slot_at),
+        facts,
+        region,
+        slot_day(job.slot_at, region.timezone),
     ):
         return Preparation()
     try:
@@ -1381,7 +1422,8 @@ def _deliver_shadow_attempt(
     ahead = horizons(job.slot_at, zone)
     all_days = (today, *ahead)
     committed = _shadow_committed_days(job)
-    remaining = tuple(day for day in all_days if day not in committed)
+    refused = _refused_days(lease, all_days)
+    remaining = tuple(day for day in all_days if day not in committed and day not in refused)
     if not remaining:
         _finish_shadow(lease, [], attempt, SlotStatus.SUCCEEDED)
         return
@@ -1473,11 +1515,9 @@ def _deliver_shadow(lease: Lease, elapsed: Callable[[], float]) -> None:
         return
     job = lease.job
     site = _site(job, lease.facts, lease.capacity, mode, lease.configuration)
-    refused = refusal(lease.configuration, lease.capacity, lease.facts, job.plant.region)
-    if refused is not None:
-        _fail_shadow(
-            lease, site, _shadow_days(job.slot_at, site.plant.timezone), refused, error=refused
-        )
+    days = _shadow_days(job.slot_at, site.plant.timezone)
+    if reason := _refused_days(lease, days).get(days[0]):
+        _fail_shadow(lease, site, days, reason, error=reason)
         return
     if job.check_retry is not None:
         attempt = CheckAttempt.from_record(job.check_retry)

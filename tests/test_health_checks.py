@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -25,6 +26,7 @@ from pyracast.orchestration.delivery_health import (
 )
 from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants import production_import_runtime as import_runtime
+from pyracast.plants.capacity import StorageSpec, capacity_rows
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.platform_admin.health import PRESENTATION, summarize_health
 from pyracast.regions.models import Region
@@ -32,7 +34,7 @@ from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
 from tests.support.delivery_health import NOW, dispatched, recent_forecast
 from tests.support.domain import make_system
 from tests.support.method_email import issue
-from tests.support.method_issues import enroll, neutral_plant
+from tests.support.method_issues import capacity_of, enrol_capacity, enroll, neutral_plant
 from tests.support.notifications import freeze
 from tests.support.plant_operations import make_plant
 
@@ -223,6 +225,15 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
         assert [(c.key, c.category, c.count) for c in summary.checks] == [
             ("delayed_shadow_updates", "delay", 1)
         ]
+
+    rows = capacity_rows(capacity_of(plant))
+    battery = replace(rows[-1], entry=3, storage=StorageSpec(present=True))
+    for days_before, delayed in ((1, 1), (0, 0)):
+        first_day = shadow_slot.date() + timedelta(days=days_before)
+        held = (*rows, replace(battery, first_day=first_day))
+        enrol_capacity(plant, system.admin, morning_ref, held)
+        assert report_at(due_at).counts["delayed_shadow_updates"] == delayed
+    enrol_capacity(plant, system.admin, morning_ref, rows)
 
     # Every open, retryable, failed-retryable, and post-midnight stale/superseded pair the
     # shadow runtime writes surfaces delayed_shadow_updates without tripping morning method alarms.

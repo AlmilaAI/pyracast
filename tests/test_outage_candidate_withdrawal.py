@@ -30,7 +30,6 @@ from pyracast.method_forecasts.outage_reference_benchmark import scope_digest
 from pyracast.method_forecasts.outage_runtime import (
     RECHECK,
     deliver_outage_detection,
-    record_outage_reference,
 )
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.outage_signals import (
@@ -53,6 +52,7 @@ from tests.support.outage_scan import (
     STOP_AT_END,
     benchmark,
     configuration_of,
+    record_outage_reference,
     reference_models_of,
     reference_series,
     restart,

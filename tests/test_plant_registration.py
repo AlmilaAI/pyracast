@@ -907,7 +907,8 @@ def test_unknown_export_limit_completed_in_settings_clears_refusal() -> None:
     )
     assert lowered.status_code == 200, lowered.content
     l_body = lowered.json()
-    assert layout_codes(l_body["parameters"]) == ["export_limit_below_inverter_capacity"]
+    assert layout_codes(l_body["parameters"]) == []
+    assert l_body["capacity"]["rows"][0]["inverter_capacity_mw"] == 1.0
     assert "export_limit_mw" not in l_body["capacity"]["rows"][0]["field_sources"]
     assert l_body["capacity"]["rows"][0]["field_sources"]["inverter_capacity_mw"] == "assumed"
 
