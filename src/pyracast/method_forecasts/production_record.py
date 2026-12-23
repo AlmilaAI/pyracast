@@ -48,7 +48,9 @@ def _newest_uploaded_day(
                 plant.pk,
                 configuration.measurement_basis,
                 configuration.code_run,
-                unbound_floor=unbound_observation_floor(plant.pk, now),
+                unbound_floor=unbound_observation_floor(plant.pk, now)
+                if configuration.code_run
+                else None,
             ),
             is_current=True,
             is_reverted=False,

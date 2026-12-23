@@ -18,6 +18,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.json_transforms import KT
 from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
 from pyracast.method_forecasts.issued_days import forward_identity, pinned_days
+from pyracast.method_forecasts.production_record import old_production_day
 from pyracast.notifications.forecast_updates import (
     safe_forecast_update_statuses,
     safe_forecast_update_waiting,
@@ -67,7 +68,6 @@ from pyracast.plants.intervals import (
 )
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant, PlantConfiguration
-from pyracast.plants.production_record import old_production_day
 from pyracast.update_clock import morning_of
 
 logger = logging.getLogger(__name__)

@@ -29,7 +29,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
-from pyracast.plants.production_record import old_production_day
 from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.regions.models import Region
 
@@ -134,6 +133,7 @@ def plant_outlook(
     prepare: Callable[[QuerySet[Plant], datetime], QuerySet[Plant]] | None = None,
     forecast_basis: Callable[[Chosen], Mapping[str, object] | None] | None = None,
     assumed_state: Callable[[Chosen], Mapping[str, object] | None] | None = None,
+    old_production_day: Callable[[Plant, datetime], date | None] | None = None,
     readiness: Callable[[Plant, datetime, date], Sequence[object]] | None = None,
     pending_calls: PendingCallsReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
@@ -218,7 +218,9 @@ def plant_outlook(
                 plant_name=plant.name,
                 forecast_basis=forecast_basis(effective_chosen) if forecast_basis else None,
                 old_production_day=(
-                    old_production_day(plant, now) if target_date >= today else None
+                    old_production_day(plant, now)
+                    if old_production_day and target_date >= today and chosen.issue is not None
+                    else None
                 ),
                 forecast_update=_forecast_update_payload(
                     plant,

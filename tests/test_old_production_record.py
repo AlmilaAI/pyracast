@@ -11,8 +11,8 @@ from pyracast.accounts.authorization import Member
 from pyracast.incidents.operations import finish_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue_basis
+from pyracast.method_forecasts.production_record import old_production_day
 from pyracast.plants.models import Plant, ProductionObservation
-from pyracast.plants.production_record import old_production_day
 from tests.support.domain import NOW
 from tests.support.forecast_replay import HOUR
 from tests.support.method_email import TODAY, TOMORROW
