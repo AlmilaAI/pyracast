@@ -2105,6 +2105,7 @@ def test_unsupported_configuration_across_scope_change_resets_detector_and_bound
     from pyracast.metering.models import EpiasConnectionRevision
     from pyracast.method_forecasts.capacity_save import revise_plant_declaration
     from pyracast.method_forecasts.outage_reference_benchmark import build_single_source_benchmark
+    from pyracast.plants.operations import revise_plant
     from pyracast.plants.parameters import PlantParameters
     from tests.support.approvals import approve_region
     from tests.support.meter_periods import meter_source
@@ -2141,10 +2142,10 @@ def test_unsupported_configuration_across_scope_change_resets_detector_and_bound
         checkpoint={"detector": fitted_detector, "meter_identity": meter.pk},
     )
 
-    # Change measurement basis to ac_generation with inverter_capacity_mw=None (unsupported)
+    # Change measurement basis to ac_generation with no inverter capacity (unsupported)
     # and approve a new configuration revision (cfg2).
     monkeypatch.setattr(timezone, "now", lambda: now)
-    revise_plant_declaration(
+    revise_plant(
         Member(harness.member),
         harness.tenant.pk,
         harness.region.pk,
@@ -2154,7 +2155,6 @@ def test_unsupported_configuration_across_scope_change_resets_detector_and_bound
             production_start=date(2026, 6, 1),
             measurement_basis="ac_generation",
         ),
-        inverter_capacity_mw=None,
     )
     approve_region(harness.admin, harness.region.pk, None, now, verified_market_code=None)
     cfg2 = harness.configuration
