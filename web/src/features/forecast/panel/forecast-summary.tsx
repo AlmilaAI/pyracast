@@ -126,8 +126,9 @@ export function ForecastSummary({
                             build={() =>
                                 forecastExport(plant, forecast.date, rows, {
                                     scenario: scenario?.status ?? null,
-                                    fetchedAt: shownForecastTime(forecast),
-                                    updatedAt: shownUpdateTime(forecast),
+                                    madeAt:
+                                        shownUpdateTime(forecast) ??
+                                        shownForecastTime(forecast),
                                     file: t("generation_file"),
                                     resolutionMinutes:
                                         result.resolution_minutes,
