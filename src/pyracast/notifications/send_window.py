@@ -8,6 +8,9 @@ from pyracast.plants.plan_source import GateWindow
 
 # After the 09:25 look for late weather runs; three hours before bids close.
 REGULAR_SEND_TIME = time(9, 30)
+# The email must be out by 10:00, also when its first attempt fails and the second follows up to
+# two minutes later; the 09:55 look needs up to two minutes to become a forecast.
+REGULAR_WAIT = timedelta(minutes=27)
 
 QUIET_PERIOD = timedelta(minutes=15)
 LAST_SAFE_DISPATCH_LEAD = timedelta(minutes=1)
@@ -18,6 +21,10 @@ RECHECK = timedelta(seconds=30)
 
 def regular_slot(day: date, timezone: str) -> datetime:
     return datetime.combine(day, REGULAR_SEND_TIME, ZoneInfo(timezone)).astimezone(UTC)
+
+
+def regular_deadline(slot: datetime) -> datetime:
+    return slot + REGULAR_WAIT
 
 
 def last_safe_dispatch_at(window: GateWindow) -> datetime:
@@ -65,9 +72,8 @@ def delivery_closed(delivery: NotificationDelivery, moment: datetime) -> bool:
 
 def is_late(delivery: NotificationDelivery) -> bool:
     """Its first late handling moved the deadline; it is never moved again."""
-    return (
-        not delivery.is_update
-        and delivery.preparation_deadline > delivery.scheduled_for + PREPARATION_GRACE
+    return not delivery.is_update and delivery.preparation_deadline > regular_deadline(
+        delivery.scheduled_for
     )
 
 

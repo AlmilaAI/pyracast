@@ -23,7 +23,7 @@ from pyracast.notifications.preparation import compose
 from pyracast.notifications.recipients import recipient_key
 from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.report_data import ReportDay
-from pyracast.notifications.send_window import PREPARATION_GRACE
+from pyracast.notifications.send_window import regular_deadline
 from pyracast.plants.models import Plant
 
 
@@ -92,7 +92,7 @@ class Command(BaseCommand):
             language=options["language"] or schedule.language,
             scheduled_for=slot,
             available_at=slot,
-            preparation_deadline=slot + PREPARATION_GRACE,
+            preparation_deadline=regular_deadline(slot),
         )
         if method_waiting(delivery, plant.pk, now) or safe_forecast_update_waiting(
             delivery, plant, None, now

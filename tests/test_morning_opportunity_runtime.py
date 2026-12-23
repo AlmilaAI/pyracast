@@ -75,7 +75,7 @@ def test_a_busy_opportunity_defers_private_work_before_the_lease(morning: Mornin
     runtime.deliver_method_issue(job.pk, wait_budget=SECOND, wait=finish)
     assert waits == [0.25]
     assert not morning.received
-    assert morning.checks().get().check_at == CATCH_UP[0]
+    assert morning.checks().get().check_at == CATCH_UP[1]
 
 
 @pytest.mark.parametrize("mode", ["wrong", "invalid"])

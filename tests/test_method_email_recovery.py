@@ -130,7 +130,7 @@ def test_a_reminder_after_an_interrupted_window_end_selects_no_unpaid_row(
         morning.cycle(WINDOW[-1] + TICK)
     provider.answer = weather
 
-    morning.cycle(CATCH_UP[0] + 5 * MINUTE)
+    morning.cycle(CATCH_UP[0] + 4 * MINUTE)
 
     assert list(
         morning.rows().filter(reference_at=REFERENCE).values_list("target_date", "slot_at")

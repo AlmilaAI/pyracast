@@ -3,8 +3,8 @@
 Who gets the daily forecast, when, and what it says (`src/pyracast/notifications/`).
 
 ## Settings
-- A plant with forecast email on gets one regular email a day at 09:30 local time (`send_window.py`),
-  and an updated forecast only when the figures change.
+- A plant with forecast email on gets one regular email a day around 09:30 local time, at the latest
+  10:00 (`send_window.py`), and an updated forecast only when the figures change.
 - The first approval switches it on for whoever added the plant, unless settings are saved.
 - Only plants approved at their current location send. A stale form restores no removed member. A
   visible list needs its To and Cc reviewed first. In `addressing.py` any Bcc choice or conflict means Bcc.
@@ -15,17 +15,18 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   active platform administrator account with a unique verified primary address.
 
 ## The daily email
-- An email not sent at 09:30 leaves as soon as possible until midnight.
-- It waits up to 15 minutes for the morning forecast job, then carries the saved forecast
-  with a note. Without a total for tomorrow it says what the plant still lacks, else by when an
-  update can follow; without figures it has no file.
+- While tomorrow's forecast lacks a late run, the email waits for the next
+  [look](forecast-issuance.md#when-a-morning-runs). No wait lasts beyond 09:57, so a second attempt still
+  leaves by 10:00. One held up longer leaves as soon as possible until midnight.
+- Without this morning's forecast it carries the saved one with a note. Without a total for tomorrow it
+  says what the plant lacks, else by when an update can follow; without figures it has no file.
 - A [provisional](forecast-and-comparison.md) day is in no email; for today the block is left out. While
   tomorrow is one, or the plant never had a settled forecast, the email is skipped as
   `provisional_forecast`; it leaves if tomorrow settles by 15:25.
 - An email proven unsent is tried again, at most ten minutes apart, until its window closes, also when
   the sender account is refused or our own data is unreadable. A refused message or eight workers in a row
   that die on it end it. An [uncertain send](../ARCHITECTURE.md#background-work) is never repeated.
-- If outages cannot be read by 09:45, tomorrow's forecast leaves as issued, without today, saying
+- If outages cannot be read by 09:57, tomorrow's forecast leaves as issued, without today, saying
   since when they are unchecked; once they are read, updates follow as usual.
 - A late email says when it was due. Slots from before a database restore
   ([restore cutoff](host-supervision-and-alerting.md#backups)) are skipped.
