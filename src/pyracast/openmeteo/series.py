@@ -194,10 +194,11 @@ def _number(value: object) -> float:
     return number
 
 
-def _absent(unit: object, values: object) -> bool:
+def _absent(unit: object, values: object, count: int) -> bool:
     return values is None or (
         unit in (None, "undefined")
         and isinstance(values, list)
+        and len(values) == count
         and all(value is None for value in values)
     )
 
@@ -211,7 +212,7 @@ def _column(
 ) -> tuple[float | None, ...]:
     name = f"{variable}{suffix}"
     values = hourly.get(name)
-    if variable not in REQUIRED_VARIABLES and _absent(units.get(name), values):
+    if variable not in REQUIRED_VARIABLES and _absent(units.get(name), values, count):
         return (None,) * count
     if units.get(name) != variable.unit or not isinstance(values, list) or len(values) != count:
         raise _invalid_schema()

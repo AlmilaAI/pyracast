@@ -45,9 +45,18 @@ def test_a_run_without_an_unused_column_serves_the_morning(
 
 
 @pytest.mark.parametrize(
-    "column", ["shortwave_radiation", "direct_normal_irradiance", "diffuse_radiation"]
+    ("column", "values"),
+    [
+        ("shortwave_radiation", None),
+        ("direct_normal_irradiance", None),
+        ("diffuse_radiation", None),
+        ("wind_speed_10m", [None]),
+    ],
+    ids=["global", "direct", "diffuse", "unused-but-cut-short"],
 )
-def test_a_run_without_a_used_column_is_refused(morning: Morning, column: str) -> None:
+def test_a_run_without_a_used_column_or_cut_short_is_refused(
+    morning: Morning, column: str, values: list[None] | None
+) -> None:
     morning.hold_previous()
     morning_version(morning)
 
@@ -58,6 +67,8 @@ def test_a_run_without_a_used_column_is_refused(morning: Morning, column: str) -
         data = response.json()
         del data["hourly"][column]
         del data["hourly_units"][column]
+        if values:
+            data["hourly"][column] = values
         return httpx.Response(200, json=data)
 
     morning.transport(answer)
