@@ -58,7 +58,6 @@ PURGED = frozenset(
         "metering.OfficialScheduleUnit",
         "method_forecasts.MethodCheck",
         "method_forecasts.MethodSlotJob",
-        "method_forecasts.OutageShadowSample",
         "method_forecasts.RetrospectiveRequest",
         "method_forecasts.RetrospectiveUnit",
         "notifications.DeliveryRecipient",

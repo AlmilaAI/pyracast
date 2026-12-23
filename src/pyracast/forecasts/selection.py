@@ -4,7 +4,6 @@ from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Any, Literal, get_args
 
-type Day = Literal["past", "today", "future"]
 type SelectionMode = Literal["auto", "best", "manual"]
 type RequestedMode = Literal["auto", "best"]
 type SelectionRule = Literal["closest_to_production", "latest"]
@@ -37,12 +36,6 @@ class ForecastSelection:
     rule: SelectionRule | None
     forecast_id: int | None
     options: tuple[ForecastOption, ...]
-
-
-def day_of(target_date: date, today: date) -> Day:
-    if target_date < today:
-        return "past"
-    return "today" if target_date == today else "future"
 
 
 def day_total(result: Mapping[str, Any]) -> float | None:

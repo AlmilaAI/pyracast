@@ -2,7 +2,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import chain
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db import transaction
 from django.db.models import CharField, F, Q, QuerySet, Value
@@ -360,45 +360,6 @@ def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
         OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True)
         .filter(~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"))
         .exclude(pk__in=owed_restart_candidates(plant.pk).values("pk"))
-    )
-
-
-def pending_intervals_as_of(
-    plant_id: int,
-    *,
-    known_by: datetime,
-    first: datetime,
-    last: datetime,
-    configuration_id: int | None = None,
-    meter_identity_revision_id: int | Literal["any"] | None = "any",
-    reference_source: str | None = None,
-) -> tuple[Interval, ...]:
-    if first >= last:
-        return ()
-    versions = (
-        OutageCandidateEvidence.objects.filter(
-            candidate__plant_id=plant_id,
-            candidate__tracked_from__lt=last,
-            candidate__tracked_through__gt=first,
-            recorded_at__lte=known_by,
-        )
-        .filter(Q(candidate__reviewed_at__isnull=True) | Q(candidate__reviewed_at__gt=known_by))
-        .filter(Q(candidate__retired_at__isnull=True) | Q(candidate__retired_at__gt=known_by))
-        .order_by("candidate_id", "-revision")
-        .distinct("candidate_id")
-    )
-    if configuration_id is not None:
-        versions = versions.filter(candidate__evidence__configuration_id=configuration_id)
-    if meter_identity_revision_id != "any":
-        versions = with_evidence_meter(versions, meter_identity_revision_id)
-    if reference_source is not None:
-        versions = versions.filter(candidate__evidence__reference_source=reference_source)
-    supports = versions.values_list("support", flat=True)
-    return _merge(
-        (max(start, first), min(end, last))
-        for support in supports
-        for start, end in _intervals(support)
-        if start < last and end > first
     )
 
 

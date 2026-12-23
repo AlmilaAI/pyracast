@@ -444,7 +444,7 @@ def test_other_mount_saves_warns_before_save_refuses_forecast_and_lists_in_deliv
     assert saved.status_code == 302, saved.content
     updated_cap = current_capacity(plant.pk)
     assert (
-        refusal(plant.current_configuration, updated_cap, facts, system.region)
+        refusal(plant.current_configuration, updated_cap, facts, system.region, NOW.date())
         == MethodIssueStatus.UNSUPPORTED_MOUNTING
     )
 

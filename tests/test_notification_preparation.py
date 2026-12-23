@@ -51,7 +51,8 @@ def test_missing_morning_job_waits_only_to_fixed_deadline_then_sends_honest_unav
     assert delivery.forecast_kind == "unavailable"
     assert mail.outbox[0].subject == "Site: no forecast for Wed 11 Nov · Tenant"
     assert (
-        "The forecast for Wednesday 11 November 2026 could not be prepared." in mail.outbox[0].body
+        "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
+        "15:25." in mail.outbox[0].body
     )
     assert "Forecast data" not in mail.outbox[0].body
     assert not mail.outbox[0].attachments
