@@ -361,6 +361,10 @@ class WeatherScenario:
         self.phase("background")
         return self.messages()
 
+    def publish_weather(self) -> list[Message[None]]:
+        """Leaves out the past days that a plant with whole weather and enough production gets."""
+        return [message for message in self.publish() if message.actor_name == WEATHER_ACTOR]
+
     def deliver(self, identifier: int) -> None:
         assert WEATHER_ACTOR in self.actors, "Register the weather history delivery actor."
         actor = cast("Actor[..., None]", self.actors[WEATHER_ACTOR])
