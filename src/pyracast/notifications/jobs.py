@@ -297,7 +297,7 @@ def _mark_transmit(
                 return _skip(delivery, NotificationDeliveryError.PROVISIONAL_FORECAST)
             _revalidate_message(delivery, check_now, message, production)
         except FigureChangedError:
-            defer_before_marker(delivery, check_now)
+            _defer_changed(delivery, check_now)
             return False
         addresses = resolved.addresses
         placed = placements(delivery.schedule, resolved.members, addresses)
@@ -495,11 +495,10 @@ def _prepare(claim: ReminderClaim, clock: Clock) -> EmailMultiAlternatives | Non
                 message = _prepared_message(delivery, now, claim.readiness, production)
             except FigureChangedError:
                 if attempt:
-                    defer_before_marker(delivery, now)
+                    _defer_changed(delivery, now)
                 continue
             if message is None:
-                delivery.last_error = MailFailure.PREPARATION_FAILED
-                defer_before_marker(delivery, _retry_at(delivery, clock.now()))
+                _defer_unprepared(delivery, clock.now())
                 return None
             message.bcc = claim.addresses
             return message
@@ -513,6 +512,19 @@ def _retry_at(delivery: NotificationDelivery, now: datetime) -> datetime:
     )
     last_start = wait_cutoff(delivery)
     return min(retry_at, last_start) if now < last_start else retry_at
+
+
+def _defer_unprepared(delivery: NotificationDelivery, now: datetime) -> None:
+    delivery.last_error = MailFailure.PREPARATION_FAILED
+    defer_before_marker(delivery, _retry_at(delivery, now))
+
+
+def _defer_changed(delivery: NotificationDelivery, now: datetime) -> None:
+    """Figures that still differ after many attempts are a fault, not news: slow down, tell."""
+    if MAIL.exhausted(delivery.attempts):
+        _defer_unprepared(delivery, now)
+    else:
+        defer_before_marker(delivery, now)
 
 
 def process_notification(delivery_id: int, now: datetime) -> bool:

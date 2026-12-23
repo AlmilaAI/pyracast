@@ -495,7 +495,8 @@ CHECKS: tuple[Check, ...] = (
             )
             | Q(
                 ~Q(update_decision_reason__in=PARKED),
-                status__in=(NotificationDeliveryStatus.RETRY, NotificationDeliveryStatus.SENDING),
+                ~Q(last_error=""),
+                status=NotificationDeliveryStatus.RETRY,
                 attempts__gte=MAIL.max_attempts,
             )
         ),

@@ -29,6 +29,7 @@ from pyracast.notifications import jobs, scheduler, update_assessment
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import NotificationDeliveryStatus, ReminderSchedule
+from pyracast.notifications.preparation import FigureChangedError
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.update_delivery import assess_delivery
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
@@ -340,8 +341,35 @@ def test_an_update_no_longer_needed_after_eight_refusals_raises_no_alarm(
 
     row.refresh_from_db()
     assert row.update_decision_reason == "no_longer_material"
-    Delivery.objects.filter(pk=row.pk).update(status="retry")
+    Delivery.objects.filter(pk=row.pk).update(status="retry", last_error="mail_not_sent")
     assert delivery_health(DUE).counts["failed_notifications"] == 0
+
+
+@pytest.mark.parametrize("error", ["", "mail_not_sent"])
+def test_only_a_refusal_makes_many_attempts_an_alarm(transport: Morning, error: str) -> None:
+    row = transport.change()
+    Delivery.objects.filter(pk=row.pk).update(attempts=8, status="retry", last_error=error)
+
+    assert delivery_health(DUE).counts["failed_notifications"] == bool(error)
+
+
+def test_a_mail_that_never_matches_its_figures_slows_down_and_raises_an_alarm(
+    transport: Morning,
+) -> None:
+    m = transport
+    m.publish(SLOT - HOUR)
+
+    def differs(*_: object) -> bool:
+        raise FigureChangedError
+
+    with m.patch.context() as fault:
+        fault.setattr(jobs, "revalidate_before_transmit", differs)
+        assert day(m, "09:30", "11:30", 1) == []
+    row = Delivery.objects.get()
+    assert row.attempts < 25
+    assert delivery_health(at("11:30")).counts["failed_notifications"] == 1
+
+    assert len(day(m, "11:31", "11:42", 1)) == 1
 
 
 def test_a_worker_that_dies_after_seven_refusals_leaves_the_mail_to_the_next(
