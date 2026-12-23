@@ -287,6 +287,11 @@ def _regular_mail_not_planned(window: Window) -> Q:
     return _regions(regions_missing_regular_mail(window.now - PREPARATION_GRACE))
 
 
+def _forecast_version_worse(window: Window) -> Q:
+    worse = regions_with_worse_version(window.now)
+    return _regions(()) if worse is None else Q(pk__in=worse)
+
+
 def _steps_waiting(window: Window) -> Q:
     return _regions(
         waiting.waiting_steps(window.now, unresolved=window.unresolved_references).keys()
@@ -444,11 +449,7 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: Q(pk__in=regions_with_silent_meters(window.now)),
     ),
-    Check(
-        "forecast_version_worse",
-        "plants",
-        lambda window: _regions(regions_with_worse_version(window.now)),
-    ),
+    Check("forecast_version_worse", "plants", _forecast_version_worse),
     Check("overdue_method_jobs", "plants", _overdue_method_jobs),
     Check("interrupted_method_jobs", "plants", _interrupted_method_jobs),
     Check("failed_method_jobs", "plants", _failed_method_jobs),

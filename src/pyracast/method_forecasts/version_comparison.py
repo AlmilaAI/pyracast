@@ -4,8 +4,12 @@ from datetime import date, datetime
 from math import fsum
 from typing import Any, cast
 
+from django.db.models import Count, F, FloatField, QuerySet, Sum, Window
+from django.db.models.functions import Cast
+
 from pyracast.epias import TIMEZONE
 from pyracast.forecast_method.method import OPEN_BLEND_V4 as USUAL_VERSION
+from pyracast.json_transforms import KT
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -137,11 +141,16 @@ def leave_usual_version(beside: MethodIssue) -> None:
         )
 
 
-def regions_with_worse_version(now: datetime) -> list[int]:
-    """The plants that lost, once all plants on the version for long records did together."""
+def _compared_mwh(version: str) -> Cast:
+    return Cast(KT(f"diagnostics__{ERROR_COMPARISON}__{version}_mwh"), FloatField())
+
+
+def regions_with_worse_version(now: datetime) -> QuerySet[MethodIssue, int] | None:
+    """The plants that lost, once all plants on the version for long records did together; None
+    while no plant is on it."""
     if issue.LONG_RECORD_VERSION == USUAL_VERSION:
-        return []
-    judged = list(
+        return None
+    newest = (
         MethodIssue.objects.filter(
             active_plant("plant__"),
             origin=MethodIssueOrigin.SHADOW,
@@ -151,14 +160,14 @@ def regions_with_worse_version(now: datetime) -> list[int]:
         )
         .order_by("plant_id", "-slot_at")
         .distinct("plant_id")
-        .values_list(
-            "plant__region_id",
-            f"diagnostics__{ERROR_COMPARISON}__long_record_mwh",
-            f"diagnostics__{ERROR_COMPARISON}__usual_mwh",
-        )
     )
-    served = fsum(served for _, served, _ in judged)
-    usual = fsum(usual for *_, usual in judged)
-    if len(judged) < POOLED_PLANTS or served <= MOST_ERROR_RATIO * usual:
-        return []
-    return [region_id for region_id, served, usual in judged if served > usual]
+    judged = MethodIssue.objects.filter(pk__in=newest.values("pk")).annotate(
+        served_mwh=_compared_mwh("long_record"), usual_mwh=_compared_mwh("usual")
+    )
+    worse_together = judged.annotate(
+        plants=Window(Count("pk")),
+        excess_mwh=Window(Sum(F("served_mwh") - MOST_ERROR_RATIO * F("usual_mwh"))),
+    ).filter(plants__gte=POOLED_PLANTS, excess_mwh__gt=0)
+    return judged.filter(
+        pk__in=worse_together.values("pk"), served_mwh__gt=F("usual_mwh")
+    ).values_list("plant__region_id", flat=True)
