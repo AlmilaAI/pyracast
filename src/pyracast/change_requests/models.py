@@ -197,8 +197,7 @@ class IncidentChange(models.Model):
                     action__in=INCIDENT_EDITS,
                     starts_at__isnull=False,
                     kind__in=IncidentKind.values,
-                )
-                & (~Q(title="") | Q(effect=OutageEffect.PLANT_STOPPED, ends_at__isnull=False)),
+                ),
                 name="%(class)s_values_chk",
             ),
             models.CheckConstraint(

@@ -16,5 +16,5 @@ Members propose production values or outage changes; administrators decide (`src
 - The review marks a proposed value above the plant's capacity; approving it is the confirmation a direct
   edit asks.
 - A repeated decision returns the first; an opposite one or a withdrawn request is refused. Rejection needs a
-  reason, a proposal does not. A decided request shows the context frozen at its decision.
+  reason, a proposal does not; of outage requests only the cancellation of a wrong record offers one. A decided request shows the context frozen at its decision.
 - Requests of a plant in the recycle bin are invisible and do not count.

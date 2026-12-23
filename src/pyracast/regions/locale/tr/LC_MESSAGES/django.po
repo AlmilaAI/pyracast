@@ -977,8 +977,8 @@ msgstr "Bugünden önce biten, en fazla bir yıllık bir tarih aralığı seçin
 msgid "Choose a day after %(date)s, or leave this blank."
 msgstr "%(date)s tarihinden sonraki bir gün seçin veya boş bırakın."
 
-msgid "Choose a day after the first day out."
-msgstr "Devre dışı ilk günden sonraki bir gün seçin."
+msgid "Choose a day after the day it started."
+msgstr "Başladığı günden sonraki bir gün seçin."
 
 msgid "Choose a day between %(first)s and %(last)s."
 msgstr "%(first)s ile %(last)s arasında bir gün seçin."

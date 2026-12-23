@@ -228,7 +228,7 @@ test("inbox auto-opens a single waiting edited outage and shows only the changed
     const card = page.locator("article.inbox-card");
     await expect(
         card.getByRole("heading", {
-            name: "Edit outage · Panel repair",
+            name: "Outage change · Panel repair",
             level: 2,
         }),
     ).toBeVisible();
@@ -245,7 +245,7 @@ test("inbox auto-opens a single waiting edited outage and shows only the changed
     // Single waiting request is auto-opened and shows only the changed field in short style.
     const rows = card.locator("dl.incident-proposal-values > div");
     await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText("Expected back on");
+    await expect(rows.first()).toContainText("Expected return");
     await expect(rows.first()).toContainText("16 Dec → 20 Dec");
     await expect(
         card.getByRole("button", { name: "Approve", exact: true }),
@@ -342,6 +342,9 @@ test("inbox keeps an automatically opened request and rejection draft when a pol
 
     await page.goto("/app/w/1/inbox/");
     const firstDetail = page.locator("#request-41");
+    await firstDetail
+        .getByRole("button", { name: "Reject", exact: true })
+        .click();
     const reason = firstDetail.getByLabel("Reason for rejection");
     await expect(reason).toBeVisible();
     await reason.fill("Needs meter confirmation");
@@ -484,7 +487,9 @@ test("unread decided request shows visual dot and accessible text, clears after 
     await expect(pendingCard.getByText("Unread", { exact: true })).toHaveCount(
         0,
     );
-    await expect(pendingCard.locator(".tag")).toHaveCount(0);
+    await expect(pendingCard.locator(".tag")).toHaveText(
+        "Waiting for approval",
+    );
     await expect(pendingCard).not.toContainText("solar.user");
 
     await expect(decidedCard.locator(".inbox-unread-dot")).toBeVisible();
@@ -495,7 +500,7 @@ test("unread decided request shows visual dot and accessible text, clears after 
     await expect(decidedCard).not.toContainText("solar.user");
 
     await decidedCard
-        .getByRole("button", { name: "Review details", exact: true })
+        .getByRole("button", { name: "Review", exact: true })
         .click();
     await expect(decidedCard.locator(".inbox-unread-dot")).toHaveCount(0);
     await expect(decidedCard.getByText("Unread", { exact: true })).toHaveCount(
@@ -834,7 +839,5 @@ test("inbox shows zoned short times when a pending request crosses a daylight-sa
 
     await page.goto("/app/w/1/inbox/");
     const card = page.locator("article.inbox-card");
-    await expect(card).toContainText(
-        "25 Oct, 02:00 (UTC+2) – 25 Oct, 04:00 (UTC+1)",
-    );
+    await expect(card).toContainText("25 Oct, 02:00 (UTC+2) – 04:00 (UTC+1)");
 });

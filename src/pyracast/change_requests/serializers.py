@@ -14,6 +14,7 @@ from pyracast.change_requests.models import (
     ProductionChangeAction,
 )
 from pyracast.incidents.api import ForecastUpdateImpactOutput, IncidentInput
+from pyracast.incidents.models import IncidentKind
 from pyracast.plants.models import ObservationQuality
 from pyracast.plants.serializers import (
     AwareDateTime,
@@ -155,6 +156,7 @@ class ChangeRequestSummaryOutput(serializers.Serializer[dict[str, Any]]):
     period_start = serializers.DateTimeField()
     period_end = serializers.DateTimeField(allow_null=True)
     incident_action = serializers.ChoiceField(choices=IncidentChangeAction.choices, allow_null=True)
+    incident_kind = serializers.ChoiceField(choices=IncidentKind.choices, allow_null=True)
     incident_title = serializers.CharField(allow_null=True)
     forecast_update = _OptionalDictForecastUpdateField(required=False, allow_null=True)
 

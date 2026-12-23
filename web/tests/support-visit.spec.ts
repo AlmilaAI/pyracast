@@ -623,13 +623,7 @@ for (const language of ["en", "tr"] as const) {
                     return administrator.locator("main").ariaSnapshot();
                 },
             );
-            // The personal filter is the member's own; a visit acts for no one.
-            const { mine } = (language === "en" ? enWorkspace : trWorkspace)
-                .ChangeRequests;
-            const shared = String(owned)
-                .split("\n")
-                .filter((line) => !line.trim().startsWith(`- button "${mine}"`))
-                .join("\n");
+            const shared = String(owned);
             const session = await visitedWorkspace(page, language);
             await openScreen(page, screen, language);
             if (screen.name === "Production") {

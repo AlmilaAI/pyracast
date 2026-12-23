@@ -102,13 +102,16 @@ def _triage(row: Any) -> dict[str, Any]:
             "period_start": row.period_start,
             "period_end": row.period_end,
             "incident_action": None,
+            "incident_kind": None,
             "incident_title": None,
         }
     change = row.incident_change
     if change.action in INCIDENT_EDITS:
-        title, starts_at, ends_at = change.title, change.starts_at, change.ends_at
+        kind, title = change.kind, change.title
+        starts_at, ends_at = change.starts_at, change.ends_at
     else:
-        title, starts_at = row.baseline["title"], _moment(row.baseline["starts_at"])
+        kind, title = row.baseline["kind"], row.baseline["title"]
+        starts_at = _moment(row.baseline["starts_at"])
         ends_at = (
             change.ends_at
             if change.action == IncidentChangeAction.RESOLVE
@@ -120,6 +123,7 @@ def _triage(row: Any) -> dict[str, Any]:
         "period_start": starts_at,
         "period_end": ends_at,
         "incident_action": change.action,
+        "incident_kind": kind,
         "incident_title": title,
     }
 

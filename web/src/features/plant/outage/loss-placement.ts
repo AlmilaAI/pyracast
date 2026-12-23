@@ -2,7 +2,12 @@ import { returnOpen } from "@/lib/outage-days";
 import { isCheckedLoss } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import type { ForecastUpdateReceipt } from "@/ui/forecast-update-feedback";
-import type { OutageChange, OutageRow, OutageScreen } from "./model";
+import type {
+    NamedOutage,
+    OutageChange,
+    OutageRow,
+    OutageScreen,
+} from "./model";
 
 export type OpenLossQuestion =
     components["schemas"]["OpenLossQuestionKindEnum"];
@@ -97,7 +102,7 @@ export type Proposal = {
     status: NonNullable<OutageScreen["receipt"]>;
 };
 
-export type ReturnOutcome = { targetId: number; title: string } & (
+export type ReturnOutcome = { targetId: number; outage: NamedOutage } & (
     | { kind: "direct"; forecastUpdate?: ForecastUpdateReceipt | null }
     | { kind: "proposal"; requestId: number; status: Proposal["status"] }
 );
@@ -120,15 +125,14 @@ export function classifyReturnChange(
         return {
             kind: "proposal",
             targetId,
-            title: outage.title,
+            outage,
             requestId: proposal.id,
             status: proposal.status,
         };
-    const title = change.action === "update" ? change.values.title.trim() : "";
     return {
         kind: "direct",
         targetId,
-        title: title || outage.title,
+        outage: change.action === "update" ? change.values : outage,
         forecastUpdate,
     };
 }

@@ -392,9 +392,9 @@ test("an action still running when another user's session arrives sends nothing 
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
+    await page.getByLabel("Effect").selectOption({ label: "Full outage" });
     await page.getByLabel("Title").fill("Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T09:00");
-    await page.getByLabel("Effect").selectOption({ label: "Full outage" });
     await markDocument(page);
     const outstanding = await outstandingAnswers(page);
     const reload = await holdReload(page);
