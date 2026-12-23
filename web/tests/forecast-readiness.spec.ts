@@ -11,10 +11,10 @@ import {
 } from "./support/workspace";
 
 const forecast = "/app/w/1/plants/11/forecast/";
-const production = (remedy: string) => ({
+const production = (remedy: string, after_approval = false) => ({
     code: "no_production_data",
     remedy,
-    after_approval: false,
+    after_approval,
     actor:
         remedy === "market_code_held"
             ? "platform_admin"
@@ -479,6 +479,21 @@ for (const language of ["en", "tr"] as const)
             );
         });
     }
+
+test("a plant back in review is not offered an upload", async ({ page }) => {
+    const show = await workspace(page, "en", false);
+    await show(
+        [production("production_file", true), review],
+        "No production data yet. After approval, upload a production file on the Production screen.",
+    );
+    await expect(page.getByRole("link", { name: upload(false) })).toHaveCount(
+        0,
+    );
+    await show(
+        [production("production_file_received", true), review],
+        "We have your production file; it is saved once the plant is approved.",
+    );
+});
 
 test("a file that is being saved asks nobody", async ({ page }) => {
     const show = await workspace(page, "en", false);

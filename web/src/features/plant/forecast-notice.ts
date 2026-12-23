@@ -80,9 +80,11 @@ function reasonText(
                     return config(
                         !canWrite
                             ? "forecastNotice.no_production_data_file_readonly"
-                            : reason.after_approval
-                              ? "forecastNotice.no_production_data_file_after_approval"
-                              : "forecastNotice.no_production_data",
+                            : !reason.after_approval
+                              ? "forecastNotice.no_production_data"
+                              : surface === "registration"
+                                ? "forecastNotice.no_production_data_file_after_sending"
+                                : "forecastNotice.no_production_data_file_after_approval",
                     );
                 case "production_file_or_market_code":
                 case null:
@@ -94,7 +96,7 @@ function reasonText(
                     return config("forecastNotice.no_production_data");
                 case "production_file_received":
                     return config(
-                        `forecastNotice.no_production_data_${remedy}${surface === "pending" ? "_pending" : ""}`,
+                        `forecastNotice.no_production_data_${remedy}${surface === "pending" || reason.after_approval ? "_pending" : ""}`,
                     );
                 case "market_code_connect":
                 case "market_code_correct":
@@ -173,8 +175,9 @@ const productionActions: Partial<
 export function productionActionsFor({
     code,
     remedy,
+    after_approval,
 }: ForecastReason): readonly ProductionAction[] {
-    return code === "no_production_data"
+    return code === "no_production_data" && !after_approval
         ? (productionActions[remedy ?? "production_file_or_market_code"] ?? [])
         : [];
 }

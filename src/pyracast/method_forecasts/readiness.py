@@ -303,7 +303,7 @@ def _production_data_reason(state: PlantReadinessInput) -> ForecastReason | None
         or state.licence_kind == LicenceKind.UNLICENSED
     ):
         remedy = action.PRODUCTION_FILE
-        after = state.preview
+        after = state.preview or (not approved and state.has_configuration)
     elif state.preview_has_eic:
         return None
     elif market.connection_state == "connected" or market.proposal_state == "accepted":

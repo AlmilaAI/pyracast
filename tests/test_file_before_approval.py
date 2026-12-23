@@ -31,6 +31,7 @@ from pyracast.plants.models import (
     Plant,
     PlantEvent,
     PlantRegimeEvidence,
+    PlantSubmission,
     ProductionImportJob,
     ProductionObservation,
 )
@@ -38,6 +39,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_import_jobs import expire_abandoned_production_imports
 from pyracast.plants.production_import_runtime import deliver_production_import
+from pyracast.plants.production_import_writes import Changes, Chunk, commit_chunk
 from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import correct_location
 from pyracast.trash import trash_region
@@ -173,6 +175,11 @@ class Applicant:
         self.plant.region.refresh_from_db()
         assert self.plant.region.status == RegionStatus.APPROVED
 
+    def send_back_to_review(self) -> None:
+        change_place(self)
+        self.plant.region.refresh_from_db()
+        assert self.plant.region.status == RegionStatus.PENDING
+
     def asked(self) -> tuple[str, str]:
         answer = self.client.get(f"/api/tenants/{self.tenant.pk}/sites/")
         reasons = next(
@@ -181,7 +188,10 @@ class Applicant:
             if site["id"] == self.plant.region_id
         )
         reason = next(r for r in reasons if r["code"] == "no_production_data")
-        assert not reason["after_approval"]
+        assert reason["after_approval"] == bool(
+            self.plant.current_configuration_id
+            and self.plant.region.status != RegionStatus.APPROVED
+        )
         return reason["remedy"], reason["actor"]
 
     def saved(self) -> list[float]:
@@ -448,11 +458,33 @@ def test_only_the_workspace_administrator_sees_a_waiting_file(
 
 def test_a_plant_back_in_review_takes_no_file(applicant: Applicant) -> None:
     applicant.approve()
-    change_place(applicant)
-    applicant.plant.region.refresh_from_db()
-    assert applicant.plant.region.status == RegionStatus.PENDING
+    applicant.send_back_to_review()
+    assert applicant.asked() == ASKED
     refused = applicant.upload()
     assert (refused.status_code, refused.json()["code"]) == (409, "configuration_unavailable")
+
+
+def test_a_plant_without_technical_details_takes_no_file(applicant: Applicant) -> None:
+    PlantSubmission.objects.filter(plant=applicant.plant).delete()
+    refused = applicant.upload()
+    assert (refused.status_code, refused.json()["code"]) == (409, "configuration_unavailable")
+    assert not ProductionImportJob.objects.exists()
+
+
+def test_a_file_sent_to_the_worker_waits_when_its_plant_goes_back_to_review(
+    applicant: Applicant,
+) -> None:
+    applicant.confirm()
+    applicant.approve()
+    (sent,) = ready_production_imports(applicant.now).values_list("pk", flat=True)
+    applicant.send_back_to_review()
+    deliver_production_import(sent, admit_background=lambda *_: True, mark_served=lambda *_: None)
+    job = applicant.job()
+    assert (job.status, job.configuration_id, job.lease_token) == ("queued", None, None)
+    assert applicant.asked() == RECEIVED
+    applicant.approve()
+    assert applicant.work() == "succeeded"
+    assert applicant.saved() == [4, 8, 5]
 
 
 @pytest.mark.parametrize("fault", [locked, revoked])
@@ -475,3 +507,5 @@ def test_values_are_never_written_without_approved_details(applicant: Applicant)
         ProductionImportJob.objects.filter(plant=applicant.plant).update(
             status="writing", lease_token=applicant.job().import_key, lease_expires_at=NOW
         )
+    with pytest.raises(ValueError, match="approved technical details"):
+        commit_chunk(applicant.job(), Chunk([], 0, {}), Changes())

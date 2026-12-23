@@ -171,8 +171,9 @@ def read_by_present_details(job: ProductionImportJob, now: datetime) -> None:
         return
     approved = _approved_details(job.plant)
     details = approved or declaration(job.plant)
-    if details is not None:
-        job.measurement_basis = details.measurement_basis
+    if details is None:
+        raise ConflictError(ErrorCode.CONFIGURATION_UNAVAILABLE)
+    job.measurement_basis = details.measurement_basis
     job.capacity_revision = current_capacity(job.plant_id).revision
     if approved is None:
         return
@@ -183,11 +184,7 @@ def read_by_present_details(job: ProductionImportJob, now: datetime) -> None:
 
 
 def _in_first_review(plant: Plant) -> bool:
-    return (
-        plant.region.status == RegionStatus.PENDING
-        and plant.current_configuration_id is None
-        and declaration(plant) is not None
-    )
+    return plant.region.status == RegionStatus.PENDING and plant.current_configuration_id is None
 
 
 def _require_room_before_approval(plant: Plant) -> None:
