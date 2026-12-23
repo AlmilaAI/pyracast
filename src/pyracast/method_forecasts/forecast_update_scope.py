@@ -1595,18 +1595,6 @@ def assess_plant_calls(
     return PlantAssessment(tuple(due), tuple(refused), retained_refused, frozenset(unassessable))
 
 
-def assess_plant_due_calls(
-    plant: Plant,
-    now: datetime,
-    *,
-    today_date: date | None = None,
-    target_dates: Iterable[date] | None = None,
-) -> list[DueCall]:
-    return list(
-        assess_plant_calls(plant, now, today_date=today_date, target_dates=target_dates).due
-    )
-
-
 def due_call_keys(
     plant: Plant,
     now: datetime,

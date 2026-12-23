@@ -18,7 +18,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DayForecast, MethodInput, MethodOutput
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.method_forecasts import issue
-from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_call
+from pyracast.method_forecasts.inputs import recorded_call
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
@@ -29,6 +29,7 @@ from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, ProductionObservation
 from pyracast.shared_correction.version import NewBaseDiagnostics, open_blend_v5
 from tests.support.api import verified_admin
+from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.method_issues import TRACKING_ARRAYS, enrol_capacity
 from tests.support.morning_history import (
     AFTER,

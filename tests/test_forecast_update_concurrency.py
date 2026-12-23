@@ -29,7 +29,6 @@ from pyracast.method_forecasts.forecast_update_runtime import (
     _clear_state,
     deliver_forecast_update,
 )
-from pyracast.method_forecasts.forecast_update_scope import assess_plant_due_calls
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -43,6 +42,7 @@ from tests.support.forecast_replay import (
     FIRST,
     HOUR,
     ReplayPlant,
+    assess_plant_due_calls,
     replay_plant,
     without_reconcile_time_budget,
 )

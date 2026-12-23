@@ -76,7 +76,6 @@ from .gate import HOUR, cycle_at, history_candidates
 from .models import RetrospectiveRequest
 from .standing_hours import ExplainedZeros, LeftOut, explained_zeros, stood_hours, without_hours
 
-_ISSUE_DIGESTS = ("history_sha256", "meter_sha256")
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
 _READ_PINS = ("incident_revision_ids", "facts_sha256")
 
@@ -726,30 +725,6 @@ def _answered_since(row: MethodIssue, call: RecordedCall, known_at: datetime) ->
     window = call.window
     known = false_zeros(row.plant_id, window.start, window.end, known_at)
     return tuple(zeros.asked for zeros in known) != call.left_out.asked
-
-
-def prepare_recorded_issue(
-    row: MethodIssue,
-    *,
-    capacity: PlantCapacity | None = None,
-    incident_revision_ids: list[int] | None = None,
-    max_meter_end: datetime | None = None,
-) -> Prepared:
-    call = recorded_call(row, capacity=capacity)
-    effective_max_end = max_meter_end
-    if effective_max_end is None and incident_revision_ids is not None:
-        days = (
-            horizons(call.site.slot, call.site.plant.timezone)
-            if call.target_days is None
-            else call.target_days
-        )
-        effective_max_end = local_day_bounds(
-            min((*days, row.target_date)), call.site.plant.timezone
-        )[0]
-    return call.prepare(
-        incident_revision_ids=incident_revision_ids,
-        max_meter_end=effective_max_end,
-    )
 
 
 def outage_records_known_at(

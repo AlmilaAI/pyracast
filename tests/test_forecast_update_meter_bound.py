@@ -7,9 +7,8 @@ from django.test.utils import CaptureQueriesContext
 
 from pyracast.incidents.models import IncidentRevision
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts.inputs import prepare_recorded_issue
 from pyracast.plants.models import MethodIssue, ProductionObservation
-from tests.support.forecast_replay import replay_plant
+from tests.support.forecast_replay import prepare_recorded_issue, replay_plant
 from tests.support.method_issues import LIVE_SLOT
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))

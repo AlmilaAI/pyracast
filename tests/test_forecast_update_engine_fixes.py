@@ -332,9 +332,9 @@ def test_effective_state_ignores_late_return_redundant_records_and_outside_stops
 ) -> None:
     from pyracast.incidents.operations import finish_incident
     from pyracast.method_forecasts.forecast_update_scope import (
-        assess_plant_due_calls,
         call_key_for_issue,
     )
+    from tests.support.forecast_replay import assess_plant_due_calls
 
     rp = _seed_plant(monkeypatch, settings)
     day0 = LIVE_SLOT.date()
@@ -650,9 +650,8 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     from pyracast.incidents.models import OutageEffect, PlantIncident
     from pyracast.method_forecasts import issue as issue_mod
     from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
-    from pyracast.method_forecasts.forecast_update_scope import assess_plant_due_calls
     from pyracast.regions.models import Region, RegionStatus
-    from tests.support.forecast_replay import rewrite
+    from tests.support.forecast_replay import assess_plant_due_calls, rewrite
 
     # Part A: Late past issue (issued_at >= cutoff_at) & moved-location forward issue excluded.
     rp = _seed_plant(monkeypatch, settings, label="r10_elig", seed_weather=True)

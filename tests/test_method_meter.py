@@ -16,7 +16,6 @@ from pyracast.method_forecasts.checking import meter_day_complete
 from pyracast.method_forecasts.inputs import (
     WeatherSite,
     prepare,
-    prepare_recorded_issue,
     recorded_inputs_match,
 )
 from pyracast.openmeteo.access import Mode
@@ -37,6 +36,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
 from tests.support.domain import System, plant_today
+from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_issues import SLOT, capacity_of, enrol_capacity, enroll, neutral_plant
 from tests.support.production_changes import provider

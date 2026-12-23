@@ -110,9 +110,10 @@ def test_designation_cancels_the_reserved_purchase_at_the_transport_boundary(
 def test_a_shared_internal_reader_preserves_ordinary_inputs_weather_cost_and_mail(
     morning: Morning,
 ) -> None:
-    from pyracast.method_forecasts.inputs import prepare_recorded_issue, recorded_inputs_match
+    from pyracast.method_forecasts.inputs import recorded_inputs_match
     from pyracast.method_forecasts.operator import store_facts
     from pyracast.trash import RETENTION, purge_expired, trash_region
+    from tests.support.forecast_replay import prepare_recorded_issue
     from tests.support.workspace_isolation import database_fingerprint, rows_as_json
 
     morning.hold_previous()

@@ -17,7 +17,6 @@ from pyracast.forecast_method.contract import (
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts import issue
-from pyracast.method_forecasts.inputs import prepare_recorded_issue
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.report_data import report_context
@@ -29,7 +28,7 @@ from pyracast.plants.models import (
     MeasurementBasis,
     PlantConfiguration,
 )
-from tests.support.forecast_replay import replay_json
+from tests.support.forecast_replay import prepare_recorded_issue, replay_json
 from tests.support.method_issues import (
     HISTORY_FROM,
     TRACKING_ARRAYS,

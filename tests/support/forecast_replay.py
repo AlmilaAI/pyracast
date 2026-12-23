@@ -23,9 +23,17 @@ from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasConnection, EpiasSnapshot
 from pyracast.method_forecasts.as_issued_reads import day_ahead_decision_cutoff
+from pyracast.method_forecasts.forecast_update_scope import DueCall, assess_plant_calls
 from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.inputs import Prepared, recorded_call
 from pyracast.plants.capacity import Row
-from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration, PlantMethodFacts
+from pyracast.plants.models import (
+    MethodIssue,
+    Plant,
+    PlantCapacity,
+    PlantConfiguration,
+    PlantMethodFacts,
+)
 from tests.support.domain import System
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.meter_periods import meter_source
@@ -66,6 +74,21 @@ DAY = timedelta(days=1)
 
 type Method = Callable[["MethodInput"], "MethodOutput"]
 type Reshape = Callable[[tuple["DayForecast", ...]], tuple["DayForecast", ...]]
+
+
+def prepare_recorded_issue(
+    row: MethodIssue,
+    *,
+    capacity: PlantCapacity | None = None,
+    incident_revision_ids: list[int] | None = None,
+) -> Prepared:
+    return recorded_call(row, capacity=capacity).prepare(
+        incident_revision_ids=incident_revision_ids
+    )
+
+
+def assess_plant_due_calls(plant: Plant, now: datetime) -> list[DueCall]:
+    return list(assess_plant_calls(plant, now).due)
 
 
 def local_hour(day: date, index: int, zone: str = "Europe/Istanbul") -> datetime:
