@@ -8,6 +8,7 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.acting import ActingRole
@@ -79,6 +80,10 @@ PLATFORM_MANAGED_LAYOUT = _(
 
 INVERTER_CAPACITY_REQUIRED = _(
     "Enter the inverter capacity; forecasts of the inverter output need it."
+)
+OTHER_INVERTER_CAPACITY_UNKNOWN = _(
+    "The panel power or export limit from %(date)s is below this inverter capacity. "
+    "Write to us so that we can record the inverter capacity of that time."
 )
 
 
@@ -271,6 +276,49 @@ def _lacks_inverter_capacity(measurement_basis: str, rows: Sequence[Row], today:
     )
 
 
+def _with_present_inverter_capacity(
+    rows: Sequence[Row], today: date, measurement_basis: str
+) -> list[Row]:
+    """Inverter output is forecast from every row, but the form asks for one inverter capacity.
+    A row that was given none carries the present one, marked derived, where its panels and
+    export limit allow it."""
+    present = in_force(rows, today) or rows[-1]
+    needed = measurement_basis == MeasurementBasis.AC_GENERATION
+    power = present.inverter_capacity_mw if needed else None
+    return [
+        row
+        if row.entry == present.entry or _was_given_inverter_capacity(row)
+        else _with_derived_inverter_capacity(row, power)
+        for row in rows
+    ]
+
+
+def _was_given_inverter_capacity(row: Row) -> bool:
+    return (
+        row.inverter_capacity_mw is not None
+        and row.provenance.get("inverter_capacity_mw") != "derived"
+    )
+
+
+def _with_derived_inverter_capacity(row: Row, power: float | None) -> Row:
+    limits = (row.dc_capacity_mw, row.export_limit_mw)
+    provenance = {k: v for k, v in row.provenance.items() if k != "inverter_capacity_mw"}
+    if power is None or any(limit is not None and limit < power for limit in limits):
+        return replace(row, inverter_capacity_mw=None, provenance=provenance)
+    return replace(
+        row,
+        inverter_capacity_mw=power,
+        stations=reconcile_station_ac(row.stations, power),
+        provenance=provenance | {"inverter_capacity_mw": "derived"},
+    )
+
+
+def _row_lacking_inverter_capacity(measurement_basis: str, rows: Sequence[Row]) -> Row | None:
+    if measurement_basis != MeasurementBasis.AC_GENERATION:
+        return None
+    return next((row for row in rows if row.inverter_capacity_mw is None), None)
+
+
 def revise_plant_declaration(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -352,6 +400,10 @@ def revise_plant_declaration(
                     for row in updated_rows
                 ]
 
+        updated_rows = _with_present_inverter_capacity(
+            updated_rows, today, parameters.measurement_basis
+        )
+
         collapsed_rows: list[Row] = []
         for row in updated_rows:
             if not collapsed_rows or collapsed_rows[-1].values != row.values:
@@ -379,6 +431,16 @@ def revise_plant_declaration(
         ):
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, INVERTER_CAPACITY_REQUIRED, field="inverter_capacity_mw"
+            )
+        lacking = _row_lacking_inverter_capacity(parameters.measurement_basis, updated_rows)
+        if lacking is not None and (
+            record is None
+            or _row_lacking_inverter_capacity(record.measurement_basis, before_rows) is None
+        ):
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                OTHER_INVERTER_CAPACITY_UNKNOWN % {"date": date_format(lacking.first_day, "j F Y")},
+                field="inverter_capacity_mw",
             )
         if layout_changed:
             check_rows(updated_rows, today, parameters.production_start)

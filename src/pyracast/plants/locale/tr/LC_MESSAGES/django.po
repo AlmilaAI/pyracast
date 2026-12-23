@@ -806,6 +806,15 @@ msgstr ""
 msgid "The end date must be after the start date."
 msgstr "Bitiş tarihi başlangıç tarihinden sonra olmalıdır."
 
+msgid ""
+"The panel power or export limit from %(date)s is below this inverter "
+"capacity. Write to us so that we can record the inverter capacity of that "
+"time."
+msgstr ""
+"%(date)s tarihinden itibaren geçerli panel gücü veya şebekeye veriş sınırı "
+"bu inverter gücünün altında. O dönemin inverter gücünü kaydetmemiz için bize"
+" yazın."
+
 msgid "The plant's own company"
 msgstr "Santralin kendi şirketi"
 

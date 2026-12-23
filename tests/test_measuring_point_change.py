@@ -11,18 +11,19 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.test import Client
 from django.utils import timezone
+from django.utils.formats import date_format
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import DomainError
 from pyracast.hosted_weather.models import WeatherFeed
-from pyracast.method_forecasts.capacity_save import revise_plant_declaration
+from pyracast.method_forecasts.capacity_save import revise_plant_declaration, save_capacity
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import delivery_health
-from pyracast.plants.capacity import Row
+from pyracast.plants.capacity import Add, Correct, Row, capacity_rows, current_capacity
 from pyracast.plants.models import MeasurementBasis, MethodIssue, Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters, declared_parameters
@@ -277,6 +278,61 @@ def test_a_meter_point_the_layout_cannot_serve_alarms(served: ForecastPlant) -> 
 
     assert "export_limit_below_inverter_capacity" in served.reasons(TOMORROW)
     assert served.health() == (1, 0)
+
+
+def _with_an_earlier_row(served: ForecastPlant, *, limit: float, panels: float) -> None:
+    revise_plant_declaration(*served.scope(), served.parameters(), inverter_capacity_mw=None)
+    for operation in (
+        Correct(Row(1, FIRST_DAY, limit, panels)),
+        Add(Row(0, TODAY - 10 * DAY, 100, 130)),
+    ):
+        revision = current_capacity(served.plant.pk).revision
+        save_capacity(*served.scope(), revision, operation)
+
+
+def _inverter_capacities(served: ForecastPlant) -> list[tuple[float | None, str | None]]:
+    return [
+        (row.inverter_capacity_mw, row.provenance.get("inverter_capacity_mw"))
+        for row in capacity_rows(current_capacity(served.plant.pk))
+    ]
+
+
+def test_an_earlier_period_without_an_inverter_capacity_follows_the_present_one(
+    served: ForecastPlant,
+) -> None:
+    _with_an_earlier_row(served, limit=95, panels=120)
+
+    def save(basis: MeasurementBasis, power: float | None) -> list[tuple[float | None, str | None]]:
+        revise_plant_declaration(
+            *served.scope(),
+            served.parameters(measurement_basis=basis),
+            inverter_capacity_mw=power,
+        )
+        return _inverter_capacities(served)
+
+    assert save(MeasurementBasis.NET_EXPORT, 90) == [(None, None), (90, None)]
+    assert save(MeasurementBasis.AC_GENERATION, 90) == [(90, "derived"), (90, None)]
+    assert "missing_inverter_capacity" not in served.reasons(TOMORROW)
+    assert save(MeasurementBasis.AC_GENERATION, 85) == [(85, "derived"), (85, None)]
+    assert save(MeasurementBasis.NET_EXPORT, 85) == [(None, None), (85, None)]
+
+
+@pytest.mark.parametrize(("limit", "panels"), [(80, 120), (95, 80)])
+def test_an_earlier_period_with_less_power_than_the_inverters_refuses_inverter_output(
+    served: ForecastPlant, limit: float, panels: float
+) -> None:
+    _with_an_earlier_row(served, limit=limit, panels=panels)
+
+    with pytest.raises(DomainError) as refused:
+        revise_plant_declaration(
+            *served.scope(),
+            served.parameters(measurement_basis=MeasurementBasis.AC_GENERATION),
+            inverter_capacity_mw=90,
+        )
+
+    assert refused.value.field == "inverter_capacity_mw"
+    assert date_format(FIRST_DAY, "j F Y") in refused.value.messages[0]
+    assert _inverter_capacities(served) == [(None, None), (None, None)]
 
 
 def test_inverter_output_is_not_saved_without_the_inverter_capacity(

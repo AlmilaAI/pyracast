@@ -8,6 +8,8 @@ Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 - Mounting and inverter AC live on each dated capacity row. While one assumed fixed or tracking array spans all
   rows, workspace admins can switch mounting and edit total AC; once platform staff declare a layout, Technical
   details omits mounting and refuses overrides while keeping name, meter point, production start and AC editable.
+- For inverter output, rows without an inverter AC take the present one as `derived`, which Capacity shows. A
+  save is refused where such a row's panels or export limit are below it; platform staff then declare that row.
 - Before approval, edits stay on the submission and apply at approval. New configurations start uncalibrated and
   supersede open calibrations and prior meter jobs ([calibration](calibration.md)).
 - EPİAŞ EIC codes live in Settings ([epias-collection](epias-collection.md)), unseen while an unlicensed plant has
