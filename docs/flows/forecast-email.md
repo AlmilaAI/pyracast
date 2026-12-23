@@ -14,11 +14,10 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   active platform administrator account with a unique verified primary address.
 
 ## The daily email
-- A local day gets one regular email. One that could not leave at 09:30 leaves as soon as it can the same
-  day; after local midnight it is recorded as missed.
+- An email that could not leave at 09:30 leaves as soon as it can that day; after local midnight it is missed.
 - It waits up to 15 minutes for the morning forecast job. When that ends without a forecast, the email
   carries the saved forecast with a note. Without a total for tomorrow it says by when an update can
-  still follow; without any figure it has no file.
+  follow; without any figure it has no file.
 - A [provisional](forecast-and-comparison.md) day is in no email. While tomorrow is one, the regular email
   is skipped as `provisional_forecast`; the same one leaves if tomorrow settles by 15:25.
 - An email proven unsent is tried again, at most ten minutes apart, until its window closes, also when the
@@ -30,7 +29,7 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 ## Updated forecasts
 - The current forecast is compared with the last email that left or may have left. A change counts from 3%
   of the day's total or over 8% of any shared daylight hour; an hour under only an unknown effect counts in
-  the total alone. A record that moves no figure sends nothing. A complete forecast always replaces an
+  the total alone. A complete forecast always replaces an
   incomplete one or a notice, never the reverse.
 - Two market gates take updates, before bids close and before the plan is due, in Turkish market time
   (`src/pyracast/plants/plan_source.py`): the last start is 12:25 and 15:25. Each takes one for the weather
@@ -38,23 +37,22 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - An open or skipped update holds its gate; one that failed, was cancelled or had no usable recipients
   gives way to a newer change (`delivery_ends.py`).
 - An update waits 15 minutes after the last change, but never past the last minute before its cutoff. If
-  the figures return, nothing goes out. A change after 12:25 waits for the plan gate; one
-  after 15:25 is not mailed.
+  the figures return, nothing goes out.
 - It goes only to recipients of the email it replaces who may still receive it, names that email and its
   total, repeats the whole forecast and is never a plain notice. After an uncertain send it does not claim
   the earlier one arrived.
 - Customer history leaves out updates that were not needed; only a genuine miss raises an alarm.
 
 ## Contents
-- Use Forecast's live issued figures at the current location and basis, committed versions and
-  known overlays. Keep names, [display units](plant-details.md#display-units) and half-away-from-zero
-  rounding consistent across formats. Show tomorrow first, stopped hours as zero and incomplete hours
-  as "—", naming a stop that has not begun as planned. The body leaves out the night; the workbook lists
+- Use Forecast's live issued figures and known overlays. Keep names,
+  [display units](plant-details.md#display-units) and rounding the same in every format. Show tomorrow
+  first, stopped hours as zero and incomplete hours as "—", naming a stop that has not begun as planned. The body leaves out the night; the workbook lists
   every hour of tomorrow, zero at night and empty where the forecast is missing. Name an unknown effect
   beside a full stop. Body tables stay hourly when workbooks carry quarters.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When
-  production is behind, both emails repeat Forecast's latest usable production warning without an
-  import link; a failed production read logs a fault and omits only the warning.
+  production is behind, both emails repeat Forecast's one warning. A plant whose production comes by
+  file is asked for a newer one, with a link, from the age in
+  `src/pyracast/method_forecasts/production_record.py`. A failed or slow read omits only its own line.
   Open partial losses and full outages prompt a recorded-state question with an Outages link and
   expected return day when reached, without titles, notes or station numbers; omit damaged prompts.
 - Stored figure identities survive rendered-mail trimming. Unsent retries keep frozen bytes and drop

@@ -1,5 +1,6 @@
 from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Any
 
 from django.apps.registry import Apps
@@ -233,4 +234,15 @@ def read_snapshot() -> Iterator[None]:
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        yield
+
+
+@contextmanager
+def limited_transaction(limit: timedelta) -> Iterator[None]:
+    """Run the block in a transaction of its own in which no statement, its wait for a lock
+    included, takes longer than `limit`."""
+    with transaction.atomic(durable=True):
+        with connection.cursor() as cursor:
+            milliseconds = str(limit // timedelta(milliseconds=1))
+            cursor.execute("SELECT set_config('statement_timeout', %s, true)", [milliseconds])
         yield

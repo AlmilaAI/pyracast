@@ -12584,6 +12584,11 @@
                         "type": "integer",
                         "nullable": true
                     },
+                    "old_production_day": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
                     "forecast_update": {
                         "$ref": "#/components/schemas/ForecastUpdateOutput"
                     },

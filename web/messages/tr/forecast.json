@@ -31,6 +31,8 @@
         "preparedAt": "Hazırlandı {when}",
         "latestUsableProduction": "Son kullanılabilir üretim: {day}",
         "latestUsableProductionStale": "Yeni üretim verisi gelene kadar tahmin santralin kendi verisiyle düzeltilemiyor.",
+        "oldProductionRecord": "Son üretim kaydı {day}.",
+        "oldProductionRecordAdvice": "Yeni dosyayı yüklerseniz tahmin yeniden güçlenir.",
         "latestUsableProductionImport": "Üretim dosyası yükle",
         "provisionalForecast": "Geçici tahmin: santralin {days} günlük üretimiyle hesaplandı. Kayıt uzadıkça iyileşir.",
         "inService": "Devrede: {state}",

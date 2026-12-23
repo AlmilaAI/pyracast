@@ -1,11 +1,11 @@
 # Forecast and Comparison
 
-`src/pyracast/plants/` serves both pages. Customers see only the forecast method's issues, never Solcast.
+`src/pyracast/plants/` serves both pages. Customers never see Solcast.
 
 ## Which issue a day shows
 - Forecast and saved days give basis and `latest_usable_production_day` (Forecast shows it only past
-  `METER_LAG_DAYS + 3` days on file-upload plants, with the upload link for writers, never in emails);
-  retrospective estimates flag later settings.
+  `METER_LAG_DAYS + 3` days, with the upload link for writers on file-upload plants); once that plant's
+  record is old, `old_production_day` takes its place. Retrospective estimates flag later settings.
 - Figures of `open-blend-v5` resting on fewer than 14 counted days of production are marked provisional on every
   page (`src/pyracast/plants/method_outlook.py`); the file request names the same length.
 - Reads take paid live issues known at read time on the current measurement basis (past days before first

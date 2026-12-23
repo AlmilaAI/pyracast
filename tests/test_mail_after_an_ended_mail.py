@@ -29,7 +29,7 @@ from pyracast.notifications import jobs, scheduler, update_assessment
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import NotificationDeliveryStatus, ReminderSchedule
-from pyracast.notifications.preparation import FigureChangedError
+from pyracast.notifications.preparation import FigureChangedError, ProductionDays
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.update_delivery import assess_delivery
 from pyracast.notifications.zero_price_schedule import ask_about_zero_prices
@@ -276,7 +276,7 @@ def test_a_late_refusal_never_sends_what_a_later_update_replaces(
     message = jobs._prepare(claim, Clock(DUE))
     assert message is not None
     assessment = assess_delivery(sale, DUE)
-    assert jobs._mark_transmit(sale.pk, claim.token, DUE, message, {}, assessment)
+    assert jobs._mark_transmit(sale.pk, claim.token, DUE, message, ProductionDays({}), assessment)
     late = DUE + jobs.LEASE_DURATION + SECOND
     assert not process_notification(sale.pk, late)
     if followed != "not":
@@ -310,7 +310,7 @@ def test_a_stop_is_mailed_after_an_update_whose_morning_mail_was_refused_late(
     assert claim is not None
     message = jobs._prepare(claim, Clock(SLOT))
     assert message is not None
-    assert jobs._mark_transmit(row.pk, claim.token, SLOT, message, {}, None)
+    assert jobs._mark_transmit(row.pk, claim.token, SLOT, message, ProductionDays({}), None)
     late = SLOT + jobs.LEASE_DURATION + SECOND
     assert not process_notification(row.pk, late)
     m.publish(at("10:00"), 45)
