@@ -380,6 +380,7 @@ EXPECTED_TEXT = "\n".join(
         "Forecast: no day with the forecast and this meter.",
         "Forecast and plan: no day with the forecast, the plan and this meter.",
         "Days without this meter: 1 · days with no hour to score: 1",
+        "Hours left out: 1 outage",
         "",
         "Provisional meter, all daylight hours",
         "day         hours issue  issued (UTC)      forecast  meter    error   |error|  plan "
@@ -402,6 +403,7 @@ EXPECTED_TEXT = "\n".join(
         "0.00 MWh",
         "Forecast and plan: no day with the forecast, the plan and this meter.",
         "Days without this meter: 1 · days with no hour to score: 1",
+        "Hours left out: 1 outage",
     )
 )
 

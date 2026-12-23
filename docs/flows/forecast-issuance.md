@@ -70,6 +70,7 @@ per plant for today and the following two days.
   replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores morning and shadow
   issues on common post-lead daylight hours, with excess energy when `--tolerance-percent` is passed.
   `day_ahead_accuracy` selects paid live issues on the current basis; other readers keep the recorded one.
+  Both leave [false zeros](full-stops.md) and curtailed hours out with outages, and count them.
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or
   record sets per day and hour, and fails on drift. Run
   `bash deploy/one-off.sh pyracast replay_forecast_method` outside `api`.

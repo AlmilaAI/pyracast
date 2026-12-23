@@ -103,6 +103,8 @@ def intraday_accuracy_report(
                 ),
                 scored_hours=hours,
                 outage_hours=truth.outage_hours(hours),
+                curtailed_hours=truth.curtailed_hours(hours),
+                false_zero_hours=truth.false_zero_hours(hours),
                 morning_forecast=counted_figure(baseline, context="intraday_accuracy"),
                 shadow_forecast=counted_figure(shadow, context="intraday_accuracy"),
                 provisional=truth.meters.provisional,

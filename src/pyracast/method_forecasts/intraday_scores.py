@@ -6,15 +6,22 @@ from decimal import Decimal
 from math import isfinite
 from zoneinfo import ZoneInfo
 
-from .as_issued_scores import VARIANTS, Meter, Variant
+from .as_issued_scores import (
+    VARIANTS,
+    LeftOutCounts,
+    MeteredHours,
+    Variant,
+    count_left_out,
+    left_out_lines,
+)
 from .hourly_errors import HourlyErrors, round4
 
 MARKET_ZONE = ZoneInfo("Europe/Istanbul")
 _HUNDRED = Decimal("100")
 
 
-@dataclass(frozen=True, slots=True)
-class ShadowPairEvidence:
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ShadowPairEvidence(MeteredHours):
     """Paired morning and shadow hourly MWh keyed by UTC hour start."""
 
     target_date: date
@@ -24,21 +31,8 @@ class ShadowPairEvidence:
     morning_issue_id: int
     shadow_issue_id: int
     changed_meter_evidence: bool
-    scored_hours: tuple[datetime, ...]
-    outage_hours: Mapping[Meter, frozenset[datetime]]
     morning_forecast: Mapping[datetime, float]
     shadow_forecast: Mapping[datetime, float]
-    provisional: Mapping[datetime, float]
-    settlement: Mapping[datetime, float]
-
-    def meter(self, variant: Variant) -> Mapping[datetime, float]:
-        return self.settlement if variant.meter == "settlement" else self.provisional
-
-    def hours(self, variant: Variant) -> tuple[datetime, ...]:
-        if not variant.without_outages:
-            return self.scored_hours
-        outages = self.outage_hours[variant.meter]
-        return tuple(hour for hour in self.scored_hours if hour not in outages)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +79,7 @@ class IntradayAccuracyReport:
     excluded_other_basis: int
     pairs_with_changed_meter_evidence: int
     variants: dict[str, IntradayVariantScore]
+    hours_left_out: LeftOutCounts
 
 
 @dataclass(slots=True)
@@ -277,6 +272,7 @@ def score_intraday_pairs(
             variant.key: _score_variant(evidence, variant, lead_minutes, tolerance_share)
             for variant in VARIANTS
         },
+        hours_left_out=count_left_out(evidence),
     )
 
 
@@ -301,6 +297,7 @@ def report_text(report: IntradayAccuracyReport) -> str:
             f"no meter: {score.hours_without_meter}, "
             f"missing forecast: {score.hours_with_missing_forecast})"
         )
+        lines.extend(f"  {line}" for line in left_out_lines(report.hours_left_out, variant))
         for bucket in score.by_horizon:
             entry = (
                 f"  {bucket.month} {bucket.update_time_utc} UTC {bucket.horizon}: "
