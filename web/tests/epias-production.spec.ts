@@ -250,7 +250,7 @@ async function productionApi(page: Page, viewer = false) {
 async function openProduction(page: Page) {
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect(
@@ -1516,7 +1516,7 @@ test("Turkish source details distinguish a failed daily update from a disconnect
     const openTurkishProduction = async () => {
         await page.goto("/app/");
         await page
-            .getByRole("button", { name: /East array|Antalya solar park/ })
+            .getByRole("link", { name: /East array|Antalya solar park/ })
             .click();
         await page.getByRole("button", { name: "Üretim", exact: true }).click();
     };
@@ -1627,7 +1627,7 @@ test("Turkish production at 320px keeps native corrections, decimal commas and i
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     await expect(
@@ -1738,7 +1738,7 @@ for (const language of ["en", "tr"] as const)
             );
             await page.goto("/app/");
             await page
-                .getByRole("button", {
+                .getByRole("link", {
                     name: /East array|Antalya solar park/,
                 })
                 .click();
@@ -2230,7 +2230,7 @@ test("production history shows other-basis observations under their basis name i
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     const trTable = page.getByRole("table", {
@@ -2321,7 +2321,7 @@ test("fully covered dual-basis daylight day shows and exports only the current-b
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     await expect(page.getByText("Günlük toplam: 2,15\u00a0MWh")).toBeVisible();
@@ -3220,7 +3220,7 @@ test("plant with megawatt display units shows a 15-minute import in megawatt fig
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     await expect(
@@ -3498,7 +3498,7 @@ test("plant with kilowatt display units scales a 15-minute import and other-basi
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     await expect(
@@ -3633,7 +3633,7 @@ test("15-minute rows open under their read-only hour without any re-import banne
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     await expect(
@@ -3849,7 +3849,7 @@ test("row holding another basis labels missing current values and the editor fie
     );
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Üretim", exact: true }).click();
     const trRow = (interval: string) =>

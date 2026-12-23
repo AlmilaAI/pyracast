@@ -417,9 +417,11 @@ for (const language of ["en", "tr"] as const) {
                 }),
             ).toHaveCount(1);
             await expect(capacity).toContainText(
-                tr ? "Tek eksenli takip" : "Single-axis tracker",
+                tr ? "güneşi izleyen" : "tracking",
             );
-            await expect(capacity).toContainText(tr ? "Zemin" : "Ground");
+            await expect(capacity).toContainText(
+                tr ? "Arazide" : "On the ground",
+            );
             await expect(capacity).toContainText(
                 tr ? "(varsayılan)" : "(assumed)",
             );
@@ -605,7 +607,7 @@ for (const language of ["en", "tr"] as const) {
             await expect(capacity).toContainText("0 MW");
             await expect(capacity).toContainText(tr ? "Grup 1" : "Array 1");
             await expect(capacity).toContainText(tr ? "Grup 2" : "Array 2");
-            await expect(capacity).toContainText(tr ? "Çatı" : "Roof");
+            await expect(capacity).toContainText(tr ? "Çatıda" : "On a roof");
             await expect(capacity).not.toContainText(
                 tr ? "(hesaplanan)" : "(derived)",
             );
@@ -804,10 +806,9 @@ for (const language of ["en", "tr"] as const) {
         ).toHaveValue("");
         await expect(capacity).toContainText(unknownWord);
         await capacity
-            .getByLabel(
-                tr ? "Panel kurulu gücü (MWp)" : "Panel capacity (MWp)",
-                { exact: true },
-            )
+            .getByLabel(tr ? "Panel gücü (DC, MWp)" : "Panel power (DC, MWp)", {
+                exact: true,
+            })
             .fill("3.5");
         await capacity
             .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
@@ -859,7 +860,7 @@ test("CapacityEditor shows console-set 0 MW read-only and refuses clearing or ze
     );
     await expect(capacity).toContainText("0 MW");
     await capacity
-        .getByLabel("Panel capacity (MWp)", { exact: true })
+        .getByLabel("Panel power (DC, MWp)", { exact: true })
         .fill("3.2");
     await capacity.getByRole("button", { name: "Save", exact: true }).click();
     await expect(capacity.getByRole("status")).toHaveText("Saved.");

@@ -173,20 +173,18 @@ for (const language of ["en", "tr"] as const) {
             const card = page.locator(".comparison-score");
             await expect(
                 card.getByRole("heading", {
-                    name: tr
-                        ? "15 dakikalık hata (kWh)"
-                        : "15-minute error (kWh)",
+                    name: tr ? "15 dakikalık hata" : "15-minute error",
                     exact: true,
                 }),
             ).toBeVisible();
             await expect(card.locator(".comparison-error-summary")).toHaveText(
                 tr
-                    ? "Ortalama 1 kWh · üretime oranı %10,0"
+                    ? "Ortalama 1 kWh · üretime göre %10,0"
                     : "Average 1 kWh · 10.0% of production",
             );
             await expect(
                 page.getByRole("heading", {
-                    name: tr ? "15 dakika (kWh)" : "15 minutes (kWh)",
+                    name: tr ? "Saatler (kWh)" : "Hours (kWh)",
                     exact: true,
                 }),
             ).toBeVisible();
@@ -208,15 +206,17 @@ for (const language of ["en", "tr"] as const) {
             expect(await accessibilityViolations(page)).toEqual([]);
         }
 
-        // Range view shows "15 dk" / "15 min" column header and quarter coverage text.
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(`${comparison}&start=2026-11-10&end=${methodDate}`);
         await expect(
             page.locator(".comparison-list-table thead th"),
+        ).toHaveText(tr ? ["Tarih", "Hata"] : ["Date", "Error"]);
+        await expect(
+            page.locator(".comparison-list").getByRole("heading"),
         ).toHaveText(
             tr
-                ? ["Tarih", "15 dk", "Pyracast"]
-                : ["Date", "15 min", "Pyracast"],
+                ? "Ortalama 15 dakikalık hata (kWh)"
+                : "Average 15-minute error (kWh)",
         );
         await expect(page.locator(".comparison-coverage")).toHaveText(
             tr ? "2 gün · 8 çeyrek saat" : "2 days · 8 quarter hours",
@@ -300,6 +300,93 @@ for (const language of ["en", "tr"] as const) {
             ).toBeLessThanOrEqual(width);
             expect(await accessibilityViolations(page)).toEqual([]);
         }
+    });
+}
+
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+    const number = (text: string) => (tr ? text.replace(".", ",") : text);
+
+    test(`a 15-minute day opens hour by hour in ${language}`, async ({
+        page,
+    }) => {
+        const quarters = quarterHours(methodDate, 0.01, 0.0125, 12);
+        quarters[5] = {
+            ...quarters[5]!,
+            actual_energy_mwh: null,
+            forecast_error_mwh: null,
+            scored: false,
+        };
+        quarters[9] = {
+            ...quarters[9]!,
+            forecast_error_mwh: null,
+            outage: true,
+            scored: false,
+        };
+        const units = {
+            ...unlicensed800KwUnits,
+            hourly_step: 0.1,
+            hourly_decimals: 1,
+        };
+        await mockHourlyComparison(page, language, "viewer", () =>
+            quarterPerformance(units, [
+                { ...quarterDay(methodDate), hours: quarters },
+            ]),
+        );
+        await routePlantInterval(page, 15, units);
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
+
+        const rows = page.locator(".comparison-hours tbody tr");
+        await expect(rows).toHaveCount(3);
+        const row = (index: number) => rows.nth(index).locator("th, td");
+        await expect(row(0)).toHaveText([
+            "▸09:00–10:00",
+            number("40.0"),
+            number("50.0"),
+            number("+10.0"),
+        ]);
+        const missing = tr ? "—Değer yok." : "—No value.";
+        await expect(row(1)).toHaveText([
+            "▸10:00–11:00",
+            missing,
+            number("50.0"),
+            missing,
+        ]);
+        await expect(row(2)).toHaveText([
+            "▸11:00–12:00",
+            number("40.0"),
+            number("50.0"),
+            tr ? "Kesinti" : "Outage",
+        ]);
+        await expect(
+            page.getByText(
+                tr
+                    ? "Fark: tahmin − gerçekleşen."
+                    : "Difference: forecast − actual.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+
+        const hour = page.getByRole("button", { name: "10:00–11:00" });
+        await hour.click();
+        await expect(hour).toHaveAttribute("aria-expanded", "true");
+        await expect(rows).toHaveCount(7);
+        await expect(row(3)).toHaveText([
+            "10:15–10:30",
+            missing,
+            number("12.5"),
+            missing,
+        ]);
+        expect(
+            await page.locator(".comparison-hours").evaluate((table) => {
+                const region = table.parentElement!;
+                return region.scrollWidth - region.clientWidth;
+            }),
+        ).toBe(0);
+        expect(await accessibilityViolations(page)).toEqual([]);
+        await hour.click();
+        await expect(rows).toHaveCount(3);
     });
 }
 
@@ -423,8 +510,8 @@ for (const direction of [
 
         await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
         const initialHeading =
-            direction.from === 15 ? "15 minutes (MWh)" : "Hours (MWh)";
-        await expect(page.locator(".comparison-hours-section > h3")).toHaveText(
+            direction.from === 15 ? "15-minute error" : "Hourly error";
+        await expect(page.locator(".comparison-score > h3")).toHaveText(
             initialHeading,
         );
         await expect(
@@ -485,8 +572,8 @@ for (const direction of [
             .getByRole("button", { name: "Try again", exact: true })
             .click();
         const nextHeading =
-            direction.to === 15 ? "15 minutes (MWh)" : "Hours (MWh)";
-        await expect(page.locator(".comparison-hours-section > h3")).toHaveText(
+            direction.to === 15 ? "15-minute error" : "Hourly error";
+        await expect(page.locator(".comparison-score > h3")).toHaveText(
             nextHeading,
         );
         await page
@@ -572,36 +659,36 @@ test("open comparison refreshes via /sites/ poll in both switch directions while
     });
 
     await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
-    await expect(page.locator(".comparison-hours-section > h3")).toHaveText(
-        "Hours (MWh)",
+    await expect(page.locator(".comparison-score > h3")).toHaveText(
+        "Hourly error",
     );
     expect(reads).toHaveLength(1);
 
     currentInterval = 15;
     await page.clock.fastForward(125_000);
-    await expect(page.locator(".comparison-hours-section > h3")).toHaveText(
-        "15 minutes (MWh)",
+    await expect(page.locator(".comparison-score > h3")).toHaveText(
+        "15-minute error",
     );
     expect(reads).toHaveLength(2);
     expect(reads.every((q) => q.get("resolution_minutes") === null)).toBe(true);
 
-    // Legitimate hourly fallback on a 15-minute plant renders Hours (MWh) without fallback prose.
+    // Legitimate hourly fallback on a 15-minute plant renders the hourly error without fallback prose.
     await page.goto(`${comparison}&start=2026-11-09&end=2026-11-09`);
-    await expect(page.locator(".comparison-hours-section > h3")).toHaveText(
-        "Hours (MWh)",
+    await expect(page.locator(".comparison-score > h3")).toHaveText(
+        "Hourly error",
     );
     await expect(
         page.getByText(/Compared hourly, because this day/),
     ).toHaveCount(0);
 
     await page.goto(`${comparison}&start=${methodDate}&end=${methodDate}`);
-    await expect(page.locator(".comparison-hours-section > h3")).toHaveText(
-        "15 minutes (MWh)",
+    await expect(page.locator(".comparison-score > h3")).toHaveText(
+        "15-minute error",
     );
     currentInterval = 60;
     await page.clock.fastForward(125_000);
-    await expect(page.locator(".comparison-hours-section > h3")).toHaveText(
-        "Hours (MWh)",
+    await expect(page.locator(".comparison-score > h3")).toHaveText(
+        "Hourly error",
     );
     expect(reads.every((q) => q.get("resolution_minutes") === null)).toBe(true);
 });

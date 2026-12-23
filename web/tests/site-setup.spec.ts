@@ -11,6 +11,7 @@ import {
     region,
     sessionIdentity,
     tenantRow,
+    user,
 } from "./support/workspace";
 import {
     expectCoordinateComposition,
@@ -191,16 +192,10 @@ test("the portfolio marks each plant that needs action and counts what a search 
         })),
     ]);
     await page.goto("/app/");
-    const cards = page.locator(".region-card");
+    const cards = page.locator(".plant-row");
     await expect(cards).toHaveCount(9);
-    await expect(cards.filter({ hasText: "East array" })).not.toContainText(
-        "Needs action",
-    );
-    await expect(cards.filter({ hasText: "West array" })).toContainText(
-        "Needs action: Pyracast did not approve this plant.",
-    );
-    await expect(cards.filter({ hasText: "North location" })).not.toContainText(
-        "Needs action",
+    await expect(cards.filter({ hasText: "West array" })).toHaveText(
+        /^West array .*Not approved$/,
     );
     await expect(cards.filter({ hasText: "North location" })).toContainText(
         "Finish adding the plant",
@@ -225,7 +220,7 @@ test("a member sees that an administrator finishes the setup", async ({
     await asViewer(page);
     await sites(page, [location]);
     await page.goto("/app/");
-    const card = page.getByRole("button", { name: /North location/ });
+    const card = page.getByRole("link", { name: /North location/ });
     await expect(card).toContainText("An administrator will finish it");
     await expect(card).not.toContainText("Finish adding the plant");
     await card.click();
@@ -237,7 +232,7 @@ test("a member sees that an administrator finishes the setup", async ({
             "The workspace administrator needs to finish adding this plant.",
         ),
     ).toBeVisible();
-    await expect(page.getByLabel("Panel capacity (MWp)")).toHaveCount(0);
+    await expect(page.getByLabel("Panel power (DC, MWp)")).toHaveCount(0);
 });
 
 test("a member opening an unfinished plant in Turkish reads that the administrator finishes adding it", async ({
@@ -249,7 +244,7 @@ test("a member opening an unfinished plant in Turkish reads that the administrat
     await expect(
         page.getByText(roleWords.tr.unfinished, { exact: true }),
     ).toBeVisible();
-    await expect(page.getByLabel("Panel kurulu gücü (MWp)")).toHaveCount(0);
+    await expect(page.getByLabel("Panel gücü (DC, MWp)")).toHaveCount(0);
 });
 
 for (const language of ["en", "tr"] as const)
@@ -427,7 +422,7 @@ test("complete setup asks only for the technical details and shows the location 
     await mockApi(page);
     await sites(page, [location]);
     await page.goto("/app/");
-    await page.getByRole("button", { name: /Finish adding the plant/ }).click();
+    await page.getByRole("link", { name: /Finish adding the plant/ }).click();
     await expect(
         page.getByRole("heading", { name: "Finish adding the plant" }),
     ).toBeVisible();
@@ -448,7 +443,7 @@ test("a suspended location without a plant says why its setup cannot be complete
         if (request.method() === "POST") writes.push(request.url());
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /North location/ }).click();
+    await page.getByRole("link", { name: /North location/ }).click();
     await expect(
         page.getByText(
             "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
@@ -505,7 +500,11 @@ test("new plants start on the location step with 5 steps", async ({ page }) => {
         .soft(page.getByText("Start with your first plant"))
         .toHaveCount(0);
     await expect
-        .soft(page.getByText("Add its location and technical details."))
+        .soft(
+            page.getByText(
+                "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
+            ),
+        )
         .toHaveCount(0);
     expect(await accessibilityViolations(page, ".onboarding")).toEqual([]);
     for (const width of [320, 1440]) {
@@ -961,7 +960,7 @@ test("a suspended plant shows its technical details read-only with the reason", 
         page.getByRole("button", { name: "Save technical details" }),
     ).toHaveCount(0);
     await expect(page.getByLabel("Plant name")).toHaveCount(0);
-    await expect(page.getByText("Panel capacity 5 MWp")).toBeVisible();
+    await expect(page.getByText("Panel power (DC) 5 MWp")).toBeVisible();
     await expect(
         page.getByRole("button", {
             name: "Download technical details (Excel)",
@@ -1005,7 +1004,7 @@ test("the plant file is offered with the technical details", async ({
     const [record] = await downloadedRecords(await download);
     expect(record).toMatchObject({
         Plant: "East array",
-        "Panel capacity (MWp)": 5,
+        "Panel power (DC, MWp)": 5,
         "Inverter capacity (MW AC)": 4,
         "Grid export limit (MW)": 4,
     });
@@ -1179,6 +1178,19 @@ test("a restore through the wizard holds the form and goes nowhere once the wiza
         await held;
         return route.fulfill({ json: { ...region, id: 15 } });
     });
+    await page.route("**/api/tenants/1/members/", (route) =>
+        route.fulfill({
+            json: answer("WorkspaceMembersOutput", {
+                members: [{ id: user.id, email: user.email, role: "admin" }],
+                plants_at_recipient_limit: 0,
+            }),
+        }),
+    );
+    await page.route("**/api/tenants/1/invitations/", (route) =>
+        route.fulfill({
+            json: answer("WorkspaceInvitationsOutput", { invitations: [] }),
+        }),
+    );
     await openWizard(page);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.getByRole("button", { name: "Restore Old plant" }).click();
@@ -1189,11 +1201,14 @@ test("a restore through the wizard holds the form and goes nowhere once the wiza
         page.getByRole("button", { name: "Restoring…" }),
     ).toBeDisabled();
     await expect(page.getByLabel("Latitude (°)")).toBeDisabled();
-    await page.getByRole("button", { name: "Deleted plants" }).click();
-    await expect(page).toHaveURL("/app/w/1/trash/");
+    await page.getByRole("button", { name: "Members", exact: true }).click();
+    await expect(page).toHaveURL("/app/w/1/members/");
+    await expect(
+        page.getByRole("main").getByText(user.email, { exact: true }),
+    ).toBeVisible();
     release();
     await expect.poll(() => restores).toBe(1);
-    await expect(page).toHaveURL("/app/w/1/trash/");
+    await expect(page).toHaveURL("/app/w/1/members/");
 });
 
 test("the bin offer names the most recently deleted plant at the place and says there are more", async ({
@@ -1234,17 +1249,15 @@ test("a blocked location without a plant is opened, not offered for setup", asyn
         },
     ]);
     await page.goto("/app/");
-    const card = page.getByRole("button", { name: /North location/ });
+    const card = page.getByRole("link", { name: /North location/ });
     await expect(card).toContainText(
-        "Needs action: Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
+        "Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",
     );
-    await expect(card).toContainText("Open plant");
     await expect(card).not.toContainText("Finish adding the plant");
 });
 
 const blockedSettings = {
     en: {
-        attention: "Needs action",
         heading: "Technical details",
         notice: "The plant is suspended, so its technical details cannot be changed. Write to Pyracast: info@pyracast.app",
         viewerNotice:
@@ -1252,7 +1265,6 @@ const blockedSettings = {
         anyBlock: /technical details cannot be changed/,
     },
     tr: {
-        attention: "İşlem gerekiyor",
         heading: "Teknik bilgiler",
         notice: "Santral askıya alındığı için teknik bilgileri değiştirilemez. Pyracast'e yazın: info@pyracast.app",
         viewerNotice:
@@ -1309,9 +1321,9 @@ for (const language of ["en", "tr"] as const)
             ]);
             const labels = blockedSettings[language];
             await page.goto("/app/");
-            const card = page.getByRole("button", { name: /East array/ });
+            const card = page.getByRole("link", { name: /East array/ });
             await expect(card).toBeVisible();
-            await expect(card).not.toContainText(labels.attention);
+            await expect(card.locator(".plant-row-problem")).toHaveCount(0);
 
             await page.goto("/app/w/1/plants/11/settings/?view=configuration");
             await expect(
@@ -1874,7 +1886,7 @@ test("a viewer opening a suspended location without a plant sees that its foreca
         },
     ]);
     await page.goto("/app/");
-    await page.getByRole("button", { name: /North location/ }).click();
+    await page.getByRole("link", { name: /North location/ }).click();
     await expect(
         page.getByText(
             "Forecasts for this plant are stopped. Write to Pyracast: info@pyracast.app",

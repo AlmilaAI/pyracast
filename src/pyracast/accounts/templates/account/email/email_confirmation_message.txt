@@ -5,6 +5,8 @@
 
 {{ code }}
 
-{% include "account/email/code_expiry.txt" %}
+{% include "account/email/code_expiry.txt" %}{% if signup %}
+
+{% translate "If you closed the Pyracast window, choose Forgot password on the sign-in screen to get a new code." %}{% endif %}
 
 {% translate "If you did not request this, you can ignore this email." %}{% endautoescape %}{% endblock %}

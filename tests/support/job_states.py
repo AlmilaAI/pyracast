@@ -111,7 +111,7 @@ from tests.support.official_schedule_jobs import JobProvider
 
 type MarketWork = tuple[str, int]
 
-_DEFAULT_METER_ERROR = EpiasError("epias_request_failed", retryable=False, http_status=400)
+_DEFAULT_METER_ERROR = EpiasError("epias_request_failed", retryable=False)
 _EXCLUDED_REPAIR_OUTCOMES = (Outcome.RATE_LIMITED, Outcome.MISSING, Outcome.REJECTED)
 
 

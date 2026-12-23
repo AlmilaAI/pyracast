@@ -2,6 +2,7 @@ import logging
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import cast
 from uuid import UUID
@@ -20,7 +21,7 @@ from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.irradiance import local_day_bounds
-from pyracast.plants.capacity import capacity_rows, history_start
+from pyracast.plants.capacity import begun_by, capacity_rows, history_start
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -31,6 +32,7 @@ from pyracast.plants.models import (
     MethodIssueRefusal,
     MethodIssueVersion,
     Plant,
+    PlantCapacity,
     PlantConfiguration,
     eligible_update_plant,
     plant_is_update_eligible,
@@ -549,6 +551,100 @@ def _computed_days(call_issues: list[MethodIssue], prepared: Prepared) -> dict[i
     return computed
 
 
+def _prepared_together(call_issues: list[MethodIssue]) -> list[list[MethodIssue]]:
+    """The issues of a call by the target days they recorded: days whose weather came at different
+    checks were prepared apart and hold different inputs."""
+    groups: dict[tuple[str, ...], list[MethodIssue]] = {}
+    for row in call_issues:
+        groups.setdefault(tuple(row.inputs.get("target_days", ())), []).append(row)
+    return list(groups.values())
+
+
+def _require_same_history(rep: MethodIssue, capacity: PlantCapacity) -> None:
+    known_from = rep.facts.history_from
+    if history_start(known_from, capacity) != history_start(known_from, rep.capacity):
+        raise _PermanentRefusalError(
+            ForecastUpdateRefusalReason.HISTORY_START_CHANGED, "history_start_changed"
+        )
+
+
+def _require_computable(plant: Plant, due: DueCall) -> None:
+    configuration = cast(PlantConfiguration, plant.current_configuration)
+    rows = begun_by(capacity_rows(due.capacity), max(due.target_days))
+    refused = layout_refusal(rows, configuration.measurement_basis)
+    if refused is not None:
+        raise _PermanentRefusalError(ForecastUpdateRefusalReason.LAYOUT_INCOMPATIBLE, refused.value)
+
+
+@dataclass(frozen=True, slots=True)
+class _Recalculated:
+    inputs: dict[str, object]
+    diagnostics: dict[str, object]
+    values: dict[str, object]
+
+
+def _recalculate(
+    group: list[MethodIssue], due: DueCall, zone: str, *, known_at: datetime, started: float
+) -> dict[int, _Recalculated]:
+    max_meter_end, _ = local_day_bounds(min(due.target_days), zone)
+    try:
+        call, prepared = prepare_counterfactual_call(
+            group[0],
+            capacity=due.capacity,
+            incident_revision_ids=list(due.incident_revision_ids),
+            max_meter_end=max_meter_end,
+            stops_known_at=known_at,
+        )
+    except (KeyError, TypeError, ValueError, LookupError, DamagedStoredDataError) as exc:
+        raise _PermanentRefusalError(
+            ForecastUpdateRefusalReason.INPUTS_MISMATCHED, type(exc).__name__
+        ) from exc
+
+    for row in group:
+        if not recorded_weather_inputs_match(row, prepared):
+            raise _PermanentRefusalError(
+                ForecastUpdateRefusalReason.INPUTS_MISMATCHED, "weather_inputs_changed"
+            )
+        if prepared.manifest.get("meter_withdrawal_ids") != row.inputs.get("meter_withdrawal_ids"):
+            raise _PermanentRefusalError(
+                ForecastUpdateRefusalReason.INPUTS_MISMATCHED, "meter_withdrawals_changed"
+            )
+
+    computed = _computed_days(group, prepared)
+    rows = capacity_rows(due.capacity)
+    recalculated = {}
+    for row in group:
+        day = computed[row.pk]
+        values = issue.recorded_day_payloads(
+            call.site,
+            cast(PlantConfiguration, row.configuration),
+            prepared,
+            rows,
+            day,
+            row.version,
+            row.issued_at,
+            row.slot_at,
+        )
+        elevations = prepared.elevations[row.target_date.isoformat()]
+        recalculated[row.pk] = _Recalculated(
+            {
+                **prepared.manifest,
+                "target_runs": prepared.target_runs[row.target_date.isoformat()],
+            },
+            {
+                "dropped_meter_intervals": prepared.dropped_meter,
+                "elevations_m": elevations,
+                "elevation_mismatch": any(
+                    abs(val - call.site.plant.site.altitude_m) > 100 for val in elevations.values()
+                ),
+                **day_diagnostics(day),
+                "compute_seconds": time.monotonic() - started,
+            },
+            values,
+        )
+    return recalculated
+
+
 def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) -> None:
     started = time.monotonic()
     claimed = _claim_state(state_id, bypass_admission=bypass_admission)
@@ -580,31 +676,13 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
             _clear_state(plant, state_id, token, claimed_fp)
             return
         weather_ids = _weather_ids(call_issues)
-        rep = call_issues[0]
-        zone = plant.region.timezone
         current_cap = due.capacity
 
         try:
-            if history_start(rep.facts.history_from, current_cap) != history_start(
-                rep.facts.history_from, rep.capacity
-            ):
-                raise _PermanentRefusalError(
-                    ForecastUpdateRefusalReason.HISTORY_START_CHANGED, "history_start_changed"
-                )
-
-            cap_rows = capacity_rows(current_cap)
-            if (
-                plant.current_configuration is not None
-                and (
-                    refused_layout := layout_refusal(
-                        cap_rows, plant.current_configuration.measurement_basis
-                    )
-                )
-                is not None
-            ):
-                raise _PermanentRefusalError(
-                    ForecastUpdateRefusalReason.LAYOUT_INCOMPATIBLE, refused_layout.value
-                )
+            groups = _prepared_together(call_issues)
+            for group in groups:
+                _require_same_history(group[0], current_cap)
+            _require_computable(plant, due)
 
             if weather_ids:
                 if HostedRunWithdrawal.objects.filter(run_id__in=weather_ids).exists():
@@ -618,69 +696,12 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                         "weather_missing",
                     )
 
-            max_meter_end, _ = local_day_bounds(min(due.target_days), zone)
-            try:
-                call, prepared = prepare_counterfactual_call(
-                    rep,
-                    capacity=current_cap,
-                    incident_revision_ids=list(due.incident_revision_ids),
-                    max_meter_end=max_meter_end,
-                    stops_known_at=now,
+            assembled: dict[int, _Recalculated] = {}
+            for group in groups:
+                assembled |= _recalculate(
+                    group, due, plant.region.timezone, known_at=now, started=started
                 )
-            except (KeyError, TypeError, ValueError, LookupError, DamagedStoredDataError) as exc:
-                raise _PermanentRefusalError(
-                    ForecastUpdateRefusalReason.INPUTS_MISMATCHED, type(exc).__name__
-                ) from exc
-
-            for target_issue in call_issues:
-                if not recorded_weather_inputs_match(target_issue, prepared):
-                    raise _PermanentRefusalError(
-                        ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
-                        "weather_inputs_changed",
-                    )
-                if prepared.manifest.get("meter_withdrawal_ids") != target_issue.inputs.get(
-                    "meter_withdrawal_ids"
-                ):
-                    raise _PermanentRefusalError(
-                        ForecastUpdateRefusalReason.INPUTS_MISMATCHED,
-                        "meter_withdrawals_changed",
-                    )
-
-            computed = _computed_days(call_issues, prepared)
-
             calculated_at = timezone.now()
-            assembled: dict[
-                int, tuple[dict[str, object], dict[str, object], dict[str, object]]
-            ] = {}
-            for target_issue in call_issues:
-                day_result = computed[target_issue.pk]
-                configuration = cast(PlantConfiguration, target_issue.configuration)
-                values = issue.recorded_day_payloads(
-                    call.site,
-                    configuration,
-                    prepared,
-                    cap_rows,
-                    day_result,
-                    target_issue.version,
-                    target_issue.issued_at,
-                    target_issue.slot_at,
-                )
-                day_inputs = {
-                    **prepared.manifest,
-                    "target_runs": prepared.target_runs[target_issue.target_date.isoformat()],
-                }
-                elevations = prepared.elevations[target_issue.target_date.isoformat()]
-                day_diag: dict[str, object] = {
-                    "dropped_meter_intervals": prepared.dropped_meter,
-                    "elevations_m": elevations,
-                    "elevation_mismatch": any(
-                        abs(val - call.site.plant.site.altitude_m) > 100
-                        for val in elevations.values()
-                    ),
-                    **day_diagnostics(day_result),
-                    "compute_seconds": time.monotonic() - started,
-                }
-                assembled[target_issue.pk] = (day_inputs, day_diag, values)
         except _PermanentRefusalError as refusal:
             _record_refusal(plant, state_id, token, claimed_fp, call_issues, due, refusal)
             return
@@ -719,7 +740,7 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                 ):
                     continue
                 next_version = (latest_ver.version_number if latest_ver is not None else 0) + 1
-                day_inputs, day_diag, values = assembled[target_issue.pk]
+                recalculated = assembled[target_issue.pk]
                 MethodIssueVersion.objects.create(
                     issue=target_issue,
                     plant=locked,
@@ -731,11 +752,11 @@ def deliver_forecast_update(state_id: int, *, bypass_admission: bool = False) ->
                     reason=due.reason,
                     calculated_at=calculated_at,
                     committed_at=committed_at,
-                    inputs=day_inputs,
-                    diagnostics=day_diag,
-                    payloads=values["payloads"],
-                    steps=values["steps"],
-                    stages=values.get("stages"),
+                    inputs=recalculated.inputs,
+                    diagnostics=recalculated.diagnostics,
+                    payloads=recalculated.values["payloads"],
+                    steps=recalculated.values["steps"],
+                    stages=recalculated.values.get("stages"),
                 )
                 written += 1
 

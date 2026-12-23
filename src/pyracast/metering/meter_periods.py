@@ -48,15 +48,6 @@ def current_meter_period_start() -> Subquery:
     )
 
 
-def meter_period_first_revision() -> Subquery:
-    """The first revision of the outer revision's meter period: the period's identity."""
-    return Subquery(
-        EpiasConnectionRevision.objects.filter(
-            connection_id=OuterRef("connection_id"), revision=OuterRef("meter_period_start")
-        ).values("pk")[:1]
-    )
-
-
 def unresolved_contradictions() -> QuerySet[EpiasMeterEvidence]:
     return EpiasMeterEvidence.objects.filter(
         ~Exists(EpiasMeterEvidence.objects.filter(resolves_id=OuterRef("pk"))),

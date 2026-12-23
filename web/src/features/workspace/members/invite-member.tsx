@@ -15,7 +15,7 @@ export function InviteMember({ tenantId }: { tenantId: number }) {
         <section className="panel narrow">
             <h2>{t("invite")}</h2>
             {!!members.data?.plants_at_recipient_limit && (
-                <Notice>
+                <Notice warning>
                     {t("reminderLimitWarning", {
                         count: members.data.plants_at_recipient_limit,
                     })}

@@ -842,8 +842,8 @@ def test_comparison_scoring_head_to_head_and_workbook_preserve_plant_precision(
 
     # Export in EN & TR for 800 kW unlicensed.
     for lang, actual_h, err_h in (
-        ("en", "Actual (kWh)", "Pyracast error (kWh)"),
-        ("tr", "Gerçekleşen (kWh)", "Pyracast hata (kWh)"),
+        ("en", "Actual (kWh)", "Pyracast hourly error, total (kWh)"),
+        ("tr", "Gerçekleşen (kWh)", "Pyracast saatlik hata, toplam (kWh)"),
     ):
         exp = client.get(
             export_url,

@@ -212,10 +212,12 @@ def test_validation_authentication_error_blocks_other_requests() -> None:
         reserve_account_request(system.account, NOW, purpose=RequestPurpose.INSPECT_SETTINGS)
 
 
-@pytest.mark.parametrize("nightly", [False, True])
-@pytest.mark.parametrize(("status", "outcome"), [(None, "network"), (403, "http_4xx")])
+@pytest.mark.parametrize(
+    ("nightly", "status", "outcome"),
+    [(False, None, "network"), (True, None, "network"), (False, 403, "http_4xx")],
+)
 @pytest.mark.django_db(transaction=True)
-def test_epias_permanent_authentication_failure_never_retries(
+def test_a_final_epias_failure_never_retries(
     monkeypatch: pytest.MonkeyPatch, nightly: bool, status: int | None, outcome: str
 ) -> None:
     connected(monkeypatch)

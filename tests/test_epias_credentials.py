@@ -1,4 +1,6 @@
+import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import httpx
@@ -39,7 +41,7 @@ def provider(handler: Handler, requests: list[str]) -> EpiasClient:
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_rejected_sign_in_stops_further_sign_ins_of_the_process(status: int) -> None:
+def test_a_rejected_sign_in_pauses_further_sign_ins_of_the_process(status: int) -> None:
     requests: list[str] = []
     rejected = provider(lambda _: httpx.Response(status), requests)
 
@@ -48,6 +50,64 @@ def test_a_rejected_sign_in_stops_further_sign_ins_of_the_process(status: int) -
             rejected.fetch_day(PLANT, NOW.date())
         assert error.value.retryable is False
 
+    assert requests == [AUTH_URL]
+
+
+def refused_reads(client: EpiasClient) -> str:
+    with pytest.raises(EpiasError) as error:
+        client.fetch_day(PLANT, NOW.date())
+    return str(error.value)
+
+
+def test_a_wrong_password_is_tried_at_most_fifteen_times_a_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    minute = 0
+    monkeypatch.setattr(time, "monotonic", lambda: minute * 60.0)
+    requests: list[str] = []
+    tried: list[int] = []
+    rejected = provider(lambda _: httpx.Response(401), requests)
+    for minute in range(24 * 60):
+        before = len(requests)
+        assert refused_reads(rejected) == "epias_credentials_rejected"
+        if len(requests) > before:
+            tried.append(minute)
+    assert tried[:6] == [0, 15, 45, 105, 225, 345]
+    assert len(tried) == 15
+
+
+def test_an_accepted_sign_in_starts_the_pauses_afresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    at, accepted = 0, False
+    monkeypatch.setattr(time, "monotonic", lambda: at * 60.0)
+    requests: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) != AUTH_URL:
+            return httpx.Response(200, json={"items": []})
+        return httpx.Response(201, text=TICKET) if accepted else httpx.Response(403)
+
+    client = provider(answer, requests)
+    assert refused_reads(client) == "epias_credentials_rejected"
+    at = 15
+    assert refused_reads(client) == "epias_credentials_rejected"
+    at, accepted = 45, True
+    client.list_plants()
+    at, accepted = 45 + 119, False
+    assert refused_reads(client) == "epias_credentials_rejected"
+    at, accepted = at + 14, True
+    assert refused_reads(client) == "epias_credentials_rejected"
+    assert requests.count(AUTH_URL) == 4
+    at += 1
+    client.list_plants()
+    assert requests.count(AUTH_URL) == 5
+
+
+def test_two_workers_after_a_refused_sign_in_send_one_request() -> None:
+    requests: list[str] = []
+    rejected = provider(lambda _: httpx.Response(401), requests)
+    with ThreadPoolExecutor(2) as workers:
+        errors = list(workers.map(refused_reads, [rejected, rejected]))
+    assert errors == ["epias_credentials_rejected"] * 2
     assert requests == [AUTH_URL]
 
 

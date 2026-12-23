@@ -1,14 +1,28 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from itertools import groupby
 from math import isfinite
 
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
+from django.db.models import (
+    DateField,
+    DateTimeField,
+    Exists,
+    F,
+    Func,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+)
+from django.utils import timezone
 
 from pyracast.forecast_method.contract import (
     THERMAL_CLASS_COEFFICIENTS,
     DatedLayout,
     FixedMount,
+    Mount,
     PanelArray,
     SingleAxisMount,
 )
@@ -17,7 +31,9 @@ from pyracast.plants.capacity import (
     CapacityArray,
     Row,
     assumed_array_for_mounting,
+    begun_by,
     details,
+    local_day,
     plant_capacity,
     with_latest_capacity,
 )
@@ -40,11 +56,14 @@ __all__ = [
     "canonical_layout_rows",
     "dated_layouts",
     "dated_layouts_if_computable",
+    "forecast_rows",
+    "last_forecast_day",
     "layout_filters",
     "layout_refusal",
     "method_cap_mw",
     "method_serves_plant",
     "method_serves_rows",
+    "panel_mount",
     "plant_version",
     "served_plant_ids",
     "simple_assumed_mounting",
@@ -52,6 +71,7 @@ __all__ = [
     "with_latest_capacity_id",
 ]
 
+_DAYS_AHEAD = 2
 LAYOUT_REFUSALS: tuple[MethodIssueStatus, ...] = (
     MethodIssueStatus.UNSUPPORTED_MOUNTING,
     MethodIssueStatus.UNDECLARED_ARRAY_DIRECTION,
@@ -61,13 +81,21 @@ LAYOUT_REFUSALS: tuple[MethodIssueStatus, ...] = (
 )
 
 
-def _panel_array(array: CapacityArray) -> PanelArray:
-    mount: FixedMount | SingleAxisMount
+def last_forecast_day(today: date) -> date:
+    return today + timedelta(days=_DAYS_AHEAD)
+
+
+def forecast_rows(rows: Sequence[Row], today: date) -> tuple[Row, ...]:
+    """The rows a forecast made today reads: one that begins later decides nothing yet."""
+    return begun_by(rows, last_forecast_day(today))
+
+
+def panel_mount(array: CapacityArray) -> Mount:
     if array.mount == MountKind.FIXED:
         if array.tilt is None or array.azimuth is None:
             raise ValueError("Fixed array requires tilt and azimuth.")
-        mount = FixedMount(tilt=array.tilt, azimuth=array.azimuth)
-    elif array.mount == MountKind.SINGLE_AXIS:
+        return FixedMount(tilt=array.tilt, azimuth=array.azimuth)
+    if array.mount == MountKind.SINGLE_AXIS:
         if (
             array.axis_azimuth is None
             or array.gcr is None
@@ -77,14 +105,17 @@ def _panel_array(array: CapacityArray) -> PanelArray:
             raise ValueError(
                 "Single-axis array requires axis azimuth, GCR, max angle and backtrack."
             )
-        mount = SingleAxisMount(
+        return SingleAxisMount(
             axis_azimuth=array.axis_azimuth,
             gcr=array.gcr,
             max_angle=array.max_angle,
             backtrack=array.backtrack,
         )
-    else:
-        raise ValueError(f"Unsupported mount kind for forecast method: {array.mount}.")
+    raise ValueError(f"Unsupported mount kind for forecast method: {array.mount}.")
+
+
+def _panel_array(array: CapacityArray) -> PanelArray:
+    mount = panel_mount(array)
     if array.gamma_pdc is None:
         raise ValueError("Array requires gamma_pdc.")
     if array.thermal_class is None or array.thermal_class not in THERMAL_CLASS_COEFFICIENTS:
@@ -227,19 +258,35 @@ class LayoutFilters:
     refusal: Q
 
 
-def with_latest_capacity_id(plants: QuerySet[Plant]) -> QuerySet[Plant]:
+def with_latest_capacity_id(
+    plants: QuerySet[Plant], now: datetime | None = None, *, days_ahead: int = _DAYS_AHEAD
+) -> QuerySet[Plant]:
     latest = (
         PlantCapacity.objects.filter(plant_id=OuterRef("pk")).order_by("-revision").values("pk")[:1]
     )
-    return plants.alias(latest_capacity_id=Subquery(latest))
+    # Delivery health compiles this query once and binds `now` on each run, so SQL finds the day.
+    at = Value(now or timezone.now(), output_field=DateTimeField())
+    return plants.alias(
+        latest_capacity_id=Subquery(latest),
+        last_forecast_day=Func(
+            F("region__timezone"),
+            at,
+            function="timezone",
+            template=f"(%(function)s(%(expressions)s)::date + {days_ahead:d})",
+            output_field=DateField(),
+        ),
+    )
 
 
 def layout_filters() -> LayoutFilters:
-    """SQL predicates equivalent to ``layout_refusal`` on a Plant queryset aliased with
-    ``with_latest_capacity_id``."""
-    latest_rows = PlantCapacityRow.objects.filter(capacity_id=OuterRef("latest_capacity_id"))
+    """SQL predicates equivalent to ``layout_refusal`` of the rows begun by the last forecast day,
+    on a Plant queryset aliased with ``with_latest_capacity_id``."""
+    latest_rows = PlantCapacityRow.objects.filter(
+        capacity_id=OuterRef("latest_capacity_id"), first_day__lte=OuterRef("last_forecast_day")
+    )
     latest_arrays = PlantCapacityArray.objects.filter(
-        row__capacity_id=OuterRef("latest_capacity_id")
+        row__capacity_id=OuterRef("latest_capacity_id"),
+        row__first_day__lte=OuterRef("last_forecast_day"),
     )
     missing_rows = (
         Q(latest_capacity_id__isnull=True)
@@ -340,7 +387,8 @@ def method_serves_plant(plant: Plant) -> bool:
         _, rows = plant_capacity(plant)
     except PlantCapacity.DoesNotExist:
         return False
-    return method_serves_rows(rows, configuration.measurement_basis)
+    today = local_day(timezone.now(), plant.region.timezone)
+    return method_serves_rows(forecast_rows(rows, today), configuration.measurement_basis)
 
 
 def single_axis_for_reference(rows: Sequence[Row]) -> bool:
@@ -382,6 +430,6 @@ def canonical_layout_rows(rows: Sequence[Row]) -> list[dict[str, object]]:
 def served_plant_ids(plants: QuerySet[Plant]) -> list[int]:
     return [
         plant.pk
-        for plant in with_latest_capacity(plants.select_related("current_configuration"))
+        for plant in with_latest_capacity(plants.select_related("current_configuration", "region"))
         if method_serves_plant(plant)
     ]

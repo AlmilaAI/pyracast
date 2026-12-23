@@ -919,7 +919,8 @@ def test_stored_outage_evidence_needs_a_positive_panel_figure(
 def test_rules_for_a_missing_capacity_pin() -> None:
     tracking = PlantConfiguration(timezone="UTC")
     assert (
-        refusal(tracking, None, PlantMethodFacts(), Region()) == MethodIssueStatus.FACTS_INCOMPLETE
+        refusal(tracking, None, PlantMethodFacts(), Region(), MORNING.date())
+        == MethodIssueStatus.FACTS_INCOMPLETE
     )
     with pytest.raises(ValueError, match="requires a capacity revision"):
         calibration_capacity(CalibrationRun(), tracking)

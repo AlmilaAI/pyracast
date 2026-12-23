@@ -23,7 +23,6 @@ def isolated_outage_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "check_open_stops", MagicMock())
     monkeypatch.setattr(command, "dispatch_stop_judgements", MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_outage_detection", MagicMock(return_value=0))
-    monkeypatch.setattr(command, "dispatch_outage_shadow", MagicMock(return_value=0))
 
 
 def test_dispatcher_touches_its_heartbeat_before_every_cycle_even_after_a_failed_phase(

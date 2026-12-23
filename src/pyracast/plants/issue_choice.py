@@ -1,9 +1,8 @@
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import cast
-from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, QuerySet, Subquery
@@ -11,7 +10,6 @@ from django.db.models import OuterRef, QuerySet, Subquery
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import UNKNOWN_FORECAST
 from pyracast.forecasts.selection import (
-    Day,
     ForecastOption,
     ForecastSelection,
     IntervalEnergies,
@@ -19,11 +17,8 @@ from pyracast.forecasts.selection import (
     RequestedMode,
     automatic_selection,
     best_selection,
-    day_of,
     live_selection,
     manual_selection,
-    timed_selection,
-    update_time,
 )
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.compared_hours import actual_interval_decimal, common_interval_minutes
@@ -39,8 +34,6 @@ from pyracast.plants.issued_forecasts import (
 )
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
 from pyracast.plants.plan_source import (
-    PLAN_GATE_DEADLINE,
-    OfficialPlanHour,
     OfficialPlanRead,
     compatible_plan_hours_by_day,
     has_official_plan_link,
@@ -177,20 +170,8 @@ def scored_day_actuals(
     return actuals
 
 
-def eligible_selection_pool(
-    pool: tuple[ForecastOption, ...],
-    *,
-    day: Day,
-    forecast_id: int | None,
-    at: time | None,
-    zone: tzinfo,
-) -> tuple[ForecastOption, ...]:
-    """Candidates that may compete for `day`, `forecast_id`, and `at`."""
-    if day != "past" or forecast_id is not None:
-        return pool
-    if at is not None:
-        return tuple(option for option in pool if update_time(option, zone) == at)
-    return tuple(option for option in pool if option.day_ahead)
+def day_ahead_options(options: tuple[ForecastOption, ...]) -> tuple[ForecastOption, ...]:
+    return tuple(option for option in options if option.day_ahead)
 
 
 def day_selection_resolution(
@@ -204,45 +185,59 @@ def day_selection_resolution(
     # Every plan day (licensed or linked) selects and compares at 60 minutes.
     if plan_day or plant_interval_minutes != 15 or production is None:
         return DEFAULT_FORECAST_INTERVAL_MINUTES
-    if common_interval_minutes(15, production.slots) != 15:
+    if common_interval_minutes(production.slots) != 15:
         return DEFAULT_FORECAST_INTERVAL_MINUTES
     if any((opt.forecast_id, opt.version_id) in quarter_intervals for opt in pool):
         return 15
     return DEFAULT_FORECAST_INTERVAL_MINUTES
 
 
-def options_at_resolution(
+@dataclass(frozen=True, slots=True)
+class PastDayPick:
+    selection: ForecastSelection
+    resolution_minutes: int
+
+
+def pick_past_day(
     pool: tuple[ForecastOption, ...],
-    resolution_minutes: int,
-    quarter_intervals: Mapping[tuple[int, int | None], IntervalEnergies],
-) -> tuple[ForecastOption, ...]:
-    if resolution_minutes != 15:
-        return pool
-    return tuple(
-        replace(opt, intervals=quarter_intervals.get((opt.forecast_id, opt.version_id)))
-        for opt in pool
-    )
-
-
-def choose(
-    options: tuple[ForecastOption, ...],
+    production: NativeProductionDay | None,
     *,
-    day: Day,
-    mode: RequestedMode,
-    forecast_id: int | None,
-    scored_actuals: IntervalEnergies | None,
-    at: time | None,
-    zone: tzinfo,
-) -> ForecastSelection:
-    if forecast_id is not None:
-        return _chosen_forecast(options, forecast_id)
-    if at is not None:
-        return timed_selection(options, at, zone)
-    if day != "past":
-        return live_selection(options, options[:1])
-    if mode == "best":
-        return best_selection(options, scored_actuals)
-    return automatic_selection(options, scored_actuals)
+    mode: RequestedMode = "auto",
+    zone_name: str,
+    plant_interval_minutes: int,
+    quarter_intervals: Mapping[tuple[int, int | None], IntervalEnergies],
+    excluded_spans: Sequence[tuple[datetime, datetime | None]],
+    plan_day: bool,
+    compatible_plan_intervals: Collection[IntervalKey] | None,
+) -> PastDayPick:
+    """The forecast of `pool` closest to the day's production, and the resolution it was
+    measured at."""
+    resolution = day_selection_resolution(
+        plant_interval_minutes, production, pool, quarter_intervals, plan_day=plan_day
+    )
+    scored_actuals = (
+        scored_day_actuals(
+            production,
+            excluded_spans,
+            zone_name=zone_name,
+            resolution_minutes=resolution,
+            compatible_plan_intervals=compatible_plan_intervals,
+        )
+        if production is not None
+        else None
+    )
+    options = (
+        tuple(
+            replace(
+                option, intervals=quarter_intervals.get((option.forecast_id, option.version_id))
+            )
+            for option in pool
+        )
+        if resolution == 15
+        else pool
+    )
+    select = best_selection if mode == "best" else automatic_selection
+    return PastDayPick(select(options, scored_actuals), resolution)
 
 
 def _regime_rows_for_plant(
@@ -262,10 +257,8 @@ def _select_past_and_live_days(
     today: date,
     mode: RequestedMode,
     forecast_id: int | None,
-    at: time | None,
     preloaded_production: Mapping[date, NativeProductionDay] | None,
     official_plan_read: OfficialPlanRead | None,
-    official_plan_hours: Sequence[OfficialPlanHour] | None,
     regime_rows: Sequence[RegimeRow] | None,
     extra_pending_calls: Collection[tuple[datetime, datetime, str]]
     | Callable[[], Collection[tuple[datetime, datetime, str]]],
@@ -274,7 +267,6 @@ def _select_past_and_live_days(
     retrospective_rows_out: dict[int, MethodIssue] | None = None,
 ) -> tuple[dict[date, ForecastSelection], dict[date, int | None]]:
     zone_name = plant.region.timezone
-    zone = ZoneInfo(zone_name)
     plant_interval = plant_forecast_interval(plant, None)
     has_past_in_range = any(day < today for day in days)
 
@@ -324,22 +316,14 @@ def _select_past_and_live_days(
         has_incidents_out.append(has_incidents[0])
 
     def selection_pool(target: date) -> tuple[ForecastOption, ...]:
-        all_opts = available.get(target, ())
-        use_all = (
-            target >= today
-            or forecast_id is not None
-            or target not in plan_days
-            or (at is not None and at >= PLAN_GATE_DEADLINE)
-        )
-        base = all_opts if use_all else pre_deadline.get(target, ())
-        return eligible_selection_pool(
-            base, day=day_of(target, today), forecast_id=forecast_id, at=at, zone=zone
+        if target >= today or forecast_id is not None:
+            return available.get(target, ())
+        return day_ahead_options(
+            (pre_deadline if target in plan_days else available).get(target, ())
         )
 
     scoring_days = [
-        day
-        for day in days
-        if day < today and forecast_id is None and at is None and bool(selection_pool(day))
+        day for day in days if day < today and forecast_id is None and bool(selection_pool(day))
     ]
     prod_by_day: Mapping[date, NativeProductionDay] = {}
     if scoring_days:
@@ -359,15 +343,12 @@ def _select_past_and_live_days(
     plan_hours_by_day: dict[date, dict[IntervalKey, Decimal]] = {}
     linked_scoring = [day for day in scoring_days if day in linked_days]
     if linked_scoring:
-        if official_plan_hours is not None:
-            raw_plan_hours = official_plan_hours
-        else:
-            # linked_days is only populated when official_plan_read is present.
-            link_start, _ = local_day_bounds(min(linked_scoring), MARKET_ZONE.key)
-            _, link_end = local_day_bounds(max(linked_scoring), MARKET_ZONE.key)
-            raw_plan_hours = cast(OfficialPlanRead, official_plan_read).hours(
-                plant, link_start, link_end, known_by=now
-            )
+        # linked_days is only populated when official_plan_read is present.
+        link_start, _ = local_day_bounds(min(linked_scoring), MARKET_ZONE.key)
+        _, link_end = local_day_bounds(max(linked_scoring), MARKET_ZONE.key)
+        raw_plan_hours = cast(OfficialPlanRead, official_plan_read).hours(
+            plant, link_start, link_end, known_by=now
+        )
         if raw_plan_hours:
             config = plant.current_configuration
             plan_zone = config.timezone if config is not None else zone_name
@@ -382,52 +363,25 @@ def _select_past_and_live_days(
         pool = selection_pool(target)
         if not all_opts and not pool and forecast_id is None:
             continue
-        day_kind = day_of(target, today)
-        plan_day = target in plan_days
-        if day_kind == "past" and forecast_id is None and at is None:
-            prod_day = prod_by_day.get(target)
-            resolution = day_selection_resolution(
-                plant_interval,
-                prod_day,
-                pool,
-                quarter_intervals,
-                plan_day=plan_day,
-            )
-            scored_actuals = (
-                scored_day_actuals(
-                    prod_day,
-                    outage_spans_by_day.get(target, ()),
-                    zone_name=zone_name,
-                    resolution_minutes=resolution,
-                    compatible_plan_intervals=plan_hours_by_day.get(target)
-                    if target in linked_days
-                    else None,
-                )
-                if prod_day is not None
-                else None
-            )
-            scoring_pool = options_at_resolution(pool, resolution, quarter_intervals)
-            picked = choose(
-                scoring_pool,
-                day="past",
-                mode=mode,
-                forecast_id=None,
-                scored_actuals=scored_actuals,
-                at=None,
-                zone=zone,
-            )
-            selection = ForecastSelection(picked.mode, picked.rule, picked.forecast_id, all_opts)
+        if forecast_id is not None:
+            picked = _chosen_forecast(pool, forecast_id)
+        elif target >= today:
+            picked = live_selection(pool, pool[:1])
         else:
-            picked = choose(
+            picked = pick_past_day(
                 pool,
-                day=day_kind,
+                prod_by_day.get(target),
                 mode=mode,
-                forecast_id=forecast_id,
-                scored_actuals=None,
-                at=at,
-                zone=zone,
-            )
-            selection = ForecastSelection(picked.mode, picked.rule, picked.forecast_id, all_opts)
+                zone_name=zone_name,
+                plant_interval_minutes=plant_interval,
+                quarter_intervals=quarter_intervals,
+                excluded_spans=outage_spans_by_day.get(target, ()),
+                plan_day=target in plan_days,
+                compatible_plan_intervals=(
+                    plan_hours_by_day.get(target) if target in linked_days else None
+                ),
+            ).selection
+        selection = ForecastSelection(picked.mode, picked.rule, picked.forecast_id, all_opts)
         selected[target] = selection
         chosen_opt = next((opt for opt in pool if opt.forecast_id == selection.forecast_id), None)
         chosen_version_ids[target] = None if chosen_opt is None else chosen_opt.version_id
@@ -443,10 +397,8 @@ def chosen_days(
     now: datetime,
     mode: RequestedMode = "auto",
     forecast_id: int | None = None,
-    at: time | None = None,
     preloaded_production: Mapping[date, NativeProductionDay] | None = None,
     official_plan_read: OfficialPlanRead | None = None,
-    official_plan_hours: Sequence[OfficialPlanHour] | None = None,
     regime_rows: Sequence[RegimeRow] | None = None,
     extra_pending_calls: Collection[tuple[datetime, datetime, str]]
     | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
@@ -463,10 +415,8 @@ def chosen_days(
         today=today,
         mode=mode,
         forecast_id=forecast_id,
-        at=at,
         preloaded_production=preloaded_production,
         official_plan_read=official_plan_read,
-        official_plan_hours=official_plan_hours,
         regime_rows=regime_rows,
         extra_pending_calls=extra_pending_calls,
         has_incidents_out=has_incidents_out,
@@ -499,9 +449,7 @@ def chosen_retrospective_day(
     target_date: date,
     *,
     now: datetime,
-    preloaded_production: Mapping[date, NativeProductionDay] | None = None,
     official_plan_read: OfficialPlanRead | None = None,
-    official_plan_hours: Sequence[OfficialPlanHour] | None = None,
     regime_rows: Sequence[RegimeRow] | None = None,
 ) -> MethodIssue | None:
     today = plant_today(plant, now)
@@ -515,10 +463,8 @@ def chosen_retrospective_day(
         today=today,
         mode="auto",
         forecast_id=None,
-        at=None,
-        preloaded_production=preloaded_production,
+        preloaded_production=None,
         official_plan_read=official_plan_read,
-        official_plan_hours=official_plan_hours,
         regime_rows=regime_rows,
         extra_pending_calls=(),
         has_incidents_out=None,

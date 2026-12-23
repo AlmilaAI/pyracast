@@ -90,30 +90,20 @@ def question_headline(question: ZeroPriceHours) -> str:
     return _("The price is zero in %(count)d hours tomorrow") % {"count": question.hours}
 
 
-def question_advice() -> str:
-    return _("If the plant will stop, enter the hours. If you do nothing, the forecast stays.")
+def question_advice(question: ZeroPriceHours, units: DisplayUnits, timezone: str) -> str:
+    zone = ZoneInfo(timezone)
+    number = energy_number(question.energy_mwh, scale=units.scale, decimals=units.summary_decimals)
+    return _(
+        "The price is zero tomorrow %(hours)s; %(energy)s is expected. If the plant will stop, "
+        "add a planned outage; otherwise the forecast stays the same."
+    ) % {
+        "hours": ", ".join(
+            f"{start.astimezone(zone):%H:%M}\u2013{end.astimezone(zone):%H:%M}"
+            for start, end in question.periods
+        ),
+        "energy": f"{number} {units.energy}",
+    }
 
 
 def question_action() -> str:
-    return _("Enter stop hours")
-
-
-def question_details(
-    question: ZeroPriceHours, units: DisplayUnits, timezone: str
-) -> tuple[tuple[str, str], ...]:
-    zone = ZoneInfo(timezone)
-
-    def clock(moment: datetime) -> str:
-        return moment.astimezone(zone).strftime("%H:%M")
-
-    def energy(value: float) -> str:
-        number = energy_number(value, scale=units.scale, decimals=units.summary_decimals)
-        return f"{number} {units.energy}"
-
-    periods = ", ".join(f"{clock(start)}\u2013{clock(end)}" for start, end in question.periods)
-    return (
-        (_("Hours"), periods),
-        (_("Expected in these hours"), energy(question.energy_mwh)),
-        (_("Tomorrow's total"), energy(question.total_mwh)),
-        (_("Total without these hours"), energy(question.total_without_mwh)),
-    )
+    return _("Add planned outage")

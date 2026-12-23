@@ -29,7 +29,7 @@ test("renames a plant without changing its location", async ({ page }) => {
         },
     );
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
         .getByRole("button", { name: "Technical details", exact: true })
@@ -43,7 +43,7 @@ test("renames a plant without changing its location", async ({ page }) => {
         }),
     ).toBeVisible();
     await page.getByRole("button", { name: "All plants" }).click();
-    await expect(page.getByRole("button", { name: /New name/ })).toBeVisible();
+    await expect(page.getByRole("link", { name: /New name/ })).toBeVisible();
 });
 
 test("requests a location change and preserves the current location", async ({
@@ -95,7 +95,7 @@ test("requests a location change and preserves the current location", async ({
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -158,7 +158,7 @@ test("a failed reload after a location request keeps the form until a retry show
     });
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
@@ -198,7 +198,7 @@ const pendingRequest = {
 async function openLocationSettings(page: Page) {
     await page.goto("/app/");
     await page
-        .getByRole("button", { name: /East array|Antalya solar park/ })
+        .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
@@ -399,7 +399,7 @@ test("a rejected plant shows its reason and is sent for approval again", async (
         });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /East array/ }).click();
+    await page.getByRole("link", { name: /East array/ }).click();
 
     const notice = page.getByRole("status").filter({
         hasText:

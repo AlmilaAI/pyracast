@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import takewhile
 from threading import Event
 from types import SimpleNamespace
 from typing import Any, cast
@@ -469,7 +470,7 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
     for expected_day, api_payload in ((TODAY, api_today), (TOMORROW, api_tomorrow)):
         day_marker = datetime.combine(expected_day, time.min)
         summary_idx, block_idx = [
-            idx for idx, row in enumerate(rows) if row and row[0] == day_marker
+            idx for idx, row in enumerate(rows) if row and row[:2] == [day_marker, None]
         ]
         assert rows[summary_idx][2] == pytest.approx(api_payload["result"]["energy_mwh"])
         header_idx = next(
@@ -479,7 +480,9 @@ def test_regular_mail_carries_committed_version_and_respects_issue_precedence(
             item["energy_mwh"] for item in api_payload["result"]["intervals"] if item["energy_mwh"]
         ]
         wb_hours = [
-            rows[idx][2] for idx in range(header_idx + 1, header_idx + 1 + len(expected_hours))
+            row[2]
+            for row in takewhile(lambda row: isinstance(row[1], datetime), rows[header_idx + 1 :])
+            if row[2]
         ]
         assert wb_hours == [pytest.approx(val) for val in expected_hours]
     _assert_no_confidential_words(message)
@@ -754,7 +757,7 @@ def test_wait_releases_on_commit_or_revert_and_prepared_retry_waits_without_exte
     v2_rows = _workbook_rows(wire_v2)
     v2_marker = datetime.combine(today_day + DAY, time.min)
     v2_summary_idx, v2_block_idx = [
-        idx for idx, row in enumerate(v2_rows) if row and row[0] == v2_marker
+        idx for idx, row in enumerate(v2_rows) if row and row[:2] == [v2_marker, None]
     ]
     assert v2_rows[v2_summary_idx][2] == pytest.approx(expected_v2_total)
     v2_header_idx = next(
@@ -2309,7 +2312,7 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
     assert "attached Excel file" not in str(msg.body)
     rows = _workbook_rows(msg)
     day_marker = datetime.combine(dst_day, time.min)
-    day_row_indices = [idx for idx, row in enumerate(rows) if row and row[0] == day_marker]
+    day_row_indices = [idx for idx, row in enumerate(rows) if row and row[:2] == [day_marker, None]]
     assert len(day_row_indices) == 3
     summary_idx, hourly_block_idx, quarter_block_idx = day_row_indices
     assert rows[summary_idx][2] == pytest.approx(100.0)
@@ -2321,7 +2324,8 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
         if not rows[idx] or not isinstance(rows[idx][0], datetime):
             break
         hourly_values.append(rows[idx][2])
-    assert hourly_values == [pytest.approx(50.0), pytest.approx(50.0)]
+    assert len(hourly_values) == hours_count
+    assert [value for value in hourly_values if value] == [pytest.approx(50.0)] * 2
     assert any(row and row[0] == "15-minute values" for row in rows[:quarter_block_idx])
     quarter_header = next(
         idx for idx in range(quarter_block_idx, len(rows)) if rows[idx] and rows[idx][0] == "From"

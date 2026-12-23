@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from itertools import groupby
@@ -17,9 +17,22 @@ from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.code_state import MarketCodeReadiness, batched_workspace_code_readiness
 from pyracast.metering.models import PlantCodeProposal
-from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity, with_latest_capacity
+from pyracast.plants.capacity import (
+    Row,
+    begun_by,
+    in_force,
+    local_day,
+    plant_capacity,
+    with_latest_capacity,
+)
 from pyracast.plants.issued_forecasts import issue_at_current_basis, issue_at_current_location
-from pyracast.plants.layout import layout_filters, layout_refusal, with_latest_capacity_id
+from pyracast.plants.layout import (
+    LAYOUT_REFUSALS,
+    last_forecast_day,
+    layout_filters,
+    layout_refusal,
+    with_latest_capacity_id,
+)
 from pyracast.plants.models import (
     METHOD_SERIES,
     LicenceKind,
@@ -332,6 +345,13 @@ def _approved_waiting[T: (bool, Q)](*, refused: T, computable: T, qualified: T, 
     return refused | (computable & qualified & unissued)
 
 
+def _gathering_history(stored: StoredHistoryProgress | None) -> ForecastReason:
+    return ForecastReason(
+        ForecastWaitCode.GATHERING_HISTORY,
+        progress=build_history_progress(stored) if stored else None,
+    )
+
+
 def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReason, ...]:
     approved = state.region_status == RegionStatus.APPROVED
     if state.measurement_basis is None or (approved and not state.has_configuration):
@@ -350,6 +370,8 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
                 mean_level=state.refused_level,
             ),
         )
+    if approved and refusal is None and state.has_ever_issued and state.stored_progress:
+        return (_gathering_history(state.stored_progress),)
     if approved and not _approved_waiting(
         refused=refusal is not None,
         computable=refusal is None,
@@ -369,10 +391,7 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
         elif state.has_open_weather_history:
             reasons.append(ForecastReason(ForecastWaitCode.DOWNLOADING_WEATHER_HISTORY))
         elif state.has_meter_evidence:
-            progress = (
-                build_history_progress(state.stored_progress) if state.stored_progress else None
-            )
-            reasons.append(ForecastReason(ForecastWaitCode.GATHERING_HISTORY, progress=progress))
+            reasons.append(_gathering_history(state.stored_progress))
     return tuple(sorted(reasons, key=_action_order))
 
 
@@ -450,16 +469,14 @@ def _level_above_power(issue: MethodIssue) -> float | None:
     return fmean(fitted.values())
 
 
-def _refused_level(
+def _asked_checks(
     checks: Sequence[MethodIssue], today: date, target_date: date | None
-) -> float | None:
-    """That of the asked day; where it was not checked or none is asked, of the first day to come
-    that has one, whatever the days beside it show."""
-    asked = [check for check in checks if check.target_date == target_date] or [
+) -> list[MethodIssue]:
+    """That of the asked day; where it was not checked or none is asked, those of the days to
+    come."""
+    return [check for check in checks if check.target_date == target_date] or [
         check for check in checks if check.target_date >= today
     ]
-    levels_above = (_level_above_power(check) for check in asked)
-    return next((level for level in levels_above if level is not None), None)
 
 
 def _latest_checks(now: datetime, ids: Sequence[int]) -> dict[int, list[MethodIssue]]:
@@ -491,6 +508,16 @@ def _latest_checks(now: datetime, ids: Sequence[int]) -> dict[int, list[MethodIs
     return {pk: list(rows) for pk, rows in groupby(checks, key=attrgetter("plant_id"))}
 
 
+def _first_known[T](values: Iterable[T | None]) -> T | None:
+    return next((value for value in values if value is not None), None)
+
+
+def _judged_day(today: date, target_date: date | None) -> date:
+    """A day the next morning forecasts answers for itself, any other for the last of them."""
+    last = last_forecast_day(today)
+    return target_date if target_date is not None and today <= target_date <= last else last
+
+
 class _ReadinessFields(TypedDict):
     capacity_pk: int | None
     facts_pk: int | None
@@ -518,7 +545,7 @@ def with_readiness(
     )
     plants = with_latest_regime(with_latest_capacity(with_meter_period(plants)))
     return (
-        with_latest_capacity_id(plants)
+        with_latest_capacity_id(plants, now)
         .select_related("region", "current_configuration", "submission")
         .alias(
             cell_latitude=coordinate_decimal_sql("region__latitude"),
@@ -569,7 +596,7 @@ def plants_forecast_reasons(
             region_status=plant.region.status,
             has_configuration=plant.current_configuration_id is not None,
             measurement_basis=record.measurement_basis,
-            rows=rows,
+            rows=begun_by(rows, _judged_day(today, target_date)),
             licence_kind=current.licence_kind if current else None,
             feeds_consumer_at_connection_point=current.feeds_consumer_at_connection_point
             if current
@@ -619,11 +646,17 @@ def plants_forecast_reasons(
             if (check.configuration_id, check.capacity_id, check.facts_id)
             == (info.current_configuration_id, info.capacity_pk, info.facts_pk)
         ]
-        newest = max(checks, key=attrgetter("reference_at", "slot_at", "target_date"))
+        newest = max(
+            (check for check in checks if check.status not in LAYOUT_REFUSALS),
+            key=attrgetter("reference_at", "slot_at", "target_date"),
+            default=None,
+        )
+        asked = _asked_checks(matching, local_day(now, zone), target_date)
+        short = asked if states[pk].has_ever_issued else [c for c in matching if c is newest]
         states[pk] = replace(
             states[pk],
-            stored_progress=_stored_progress(newest, zone) if newest in matching else None,
-            refused_level=_refused_level(matching, local_day(now, zone), target_date),
+            stored_progress=_first_known(_stored_progress(check, zone) for check in short),
+            refused_level=_first_known(map(_level_above_power, asked)),
         )
     result: dict[int, tuple[ForecastReason, ...]] = {pk: () for pk in details}
     for pk, state in states.items():
@@ -646,7 +679,7 @@ def not_forecast_yet_plants(now: datetime) -> QuerySet[Plant]:
         qualified=Q(region__timezone__in=QUALIFIED_ZONES),
         unissued=~Q(Exists(ever_issued_live_paid(now))),
     )
-    return with_latest_capacity_id(Plant.objects.active()).filter(
+    return with_latest_capacity_id(Plant.objects.active(), now).filter(
         waiting, region__status=RegionStatus.APPROVED
     )
 
