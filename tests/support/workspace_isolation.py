@@ -2651,19 +2651,11 @@ def weather_attempts(patch: pytest.MonkeyPatch, clock: Clock) -> list[tuple[obje
 
 
 def _serve_satellites(patch: pytest.MonkeyPatch) -> None:
-    from pyracast.openmeteo import satellite
-    from pyracast.openmeteo.client import open_client
-    from tests.support.satellite import satellite_provider
+    from tests.support.satellite import answer_satellite_requests, satellite_provider
 
-    satellite_transport = satellite_provider(
-        lambda _variable, stamp: _sun(stamp - timedelta(hours=1)) * 820
-    )
-    patch.setattr(
-        satellite,
-        "open_client",
-        lambda transport, **hooks: open_client(
-            transport if transport is not None else satellite_transport, **hooks
-        ),
+    answer_satellite_requests(
+        patch,
+        satellite_provider(lambda _variable, stamp: _sun(stamp - timedelta(hours=1)) * 820),
     )
 
 

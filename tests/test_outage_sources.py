@@ -202,11 +202,12 @@ def satellite_day(
 ) -> tuple[DetectionHour, ...]:
     request = satellite_request(configuration, *local_day_bounds(day, configuration.timezone))
     assert request is not None
+    end = request.end
     series: SatelliteSeries = fetch_satellite(
         request,
         access_for("fake-paid-key", production=True),
-        now=lambda: NOW,
-        transport=satellite_provider(answer, requests),
+        now=lambda: end,
+        transport=satellite_provider(answer, requests, lambda: end),
     )
     return comparable_day(
         configuration,

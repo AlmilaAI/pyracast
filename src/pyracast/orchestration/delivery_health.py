@@ -861,7 +861,7 @@ def _counts_query(window: Window) -> tuple[sql.Composable, list[Any]]:
 
 def _counts(window: Window) -> tuple[dict[str, int], dict[str, int]]:
     counts: dict[str, int] = weather_counts(
-        {item.key: item.condition(window) for item in CHECKS if item.scope == "weather"}
+        {item.key: item.condition(window) for item in CHECKS if item.scope == "weather"}, window.now
     )
     # One aggregate row per scope, including empty tables. UNION ALL keeps the counts
     # independent of other scopes while reading them in one statement.

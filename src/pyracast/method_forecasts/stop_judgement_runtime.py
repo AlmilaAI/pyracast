@@ -108,7 +108,7 @@ def deliver_stop_judgement(plant_id: int) -> None:
     try:
         all_asked = fetch_missing_light(point, utc_days, clock)
     except OpenMeteoError as error:
-        log_failure(logger, "stop_light_unavailable", error, plant_id=plant_id)
+        log_failure(logger, "stop_light_unavailable", error, plant_id=plant_id, **error.log_fields)
         _look_again(claim, clock.now() + PROVIDER_RETRY)
         return
     if not all_asked:

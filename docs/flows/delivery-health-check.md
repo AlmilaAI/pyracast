@@ -20,8 +20,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - Production file imports count exhausted attempts of the last 24 hours, expired leases and unstarted waits
   past the quiet-and-lease window plus lag.
 - Weather checks stay active even with no plants. Each stopped point, open paid incident and paused or
-  mismatched credential adds one to `weather_history_stopped`. Repeated empty replies raise
-  `weather_history_no_data`. Advisory `weather_history_load_limit` counts points blocked by entry or
+  mismatched credential adds one to `weather_history_stopped`; so do three refusals that closed by
+  themselves within 24 hours. Repeated empty replies raise `weather_history_no_data`. Advisory `weather_history_load_limit` counts points blocked by entry or
   repair limits.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
   console's first item ([backups](host-supervision-and-alerting.md#backups)). It follows the 20-minute rule

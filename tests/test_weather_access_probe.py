@@ -374,8 +374,9 @@ def test_settings_says_when_access_opened_again_by_itself(morning: Morning) -> N
     _refuse_morning(morning)
     client, _ = verified_admin()
     page = reverse("admin:workspace_settings")
-    assert "opened again by itself" not in client.get(page).content.decode()
+    assert "accepted again" not in client.get(page).content.decode()
     morning.transport()
     _probe(morning, REFERENCE + 2 * HOUR)
     text = client.get(page).content.decode()
-    assert "Weather access opened again by itself on 3 Dec 2026, 10:40" in text
+    assert "A refused weather request was accepted again on 3 Dec 2026, 10:40" in text
+    assert "refused and accepted again" not in text

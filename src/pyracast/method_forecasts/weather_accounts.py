@@ -8,7 +8,7 @@ from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Count, Max, Q, Sum
+from django.db.models import Count, Max, Q, QuerySet, Sum
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -17,13 +17,18 @@ from pyracast.hosted_weather.capacity import (
     capacity,
     fingerprints,
     lock_service,
-    refused_access,
     reset_after,
     weather_credential_condition,
+)
+from pyracast.hosted_weather.incidents import (
+    REQUEST_ACCEPTED,
+    RETURNING_REFUSALS,
+    closed_by_itself,
 )
 from pyracast.hosted_weather.models import (
     ACTIVE_CLAIMS,
     OPERATIONS,
+    AttemptStatus,
     IncidentKind,
     Reset,
     WeatherIncident,
@@ -40,7 +45,6 @@ from .slots import reopen_refused_morning
 from .weather_history_operations import _locked_platform
 
 logger = logging.getLogger(__name__)
-REQUEST_ACCEPTED = "request_accepted"
 
 
 def _revise(service: WeatherService, *changed: str) -> None:
@@ -350,16 +354,21 @@ def resolve_weather_incident(
 
 @transaction.atomic(durable=True)
 def reopen_accepted_access(
-    access: Access, receipt: WeatherReceipt, answered: Mapping[int, datetime], now: datetime
+    access: Access,
+    receipt: WeatherReceipt,
+    still_open: QuerySet[WeatherIncident],
+    answered: Mapping[int, datetime],
+    now: datetime,
 ) -> bool:
     """Close the refusals an accepted request was sent for, unless anything happened to them since.
 
-    `answered` holds each refusal open when the request was sent and when it was last observed.
+    `answered` holds each refusal open when the request was sent and when it was last observed;
+    `still_open` selects the same kind of refusals now.
     """
     service = lock_service(access.mode, access)
-    refusals = list(refused_access(service.mode).select_for_update(of=("self",)).order_by("pk"))
+    refusals = list(still_open.select_for_update(of=("self",)).order_by("pk"))
     if (
-        not receipt.settled_at
+        receipt.status != AttemptStatus.SETTLED
         or receipt.credential_generation != service.credential_generation
         or weather_credential_condition(service, access)
         or {row.pk: row.last_observed_at for row in refusals} != answered
@@ -369,7 +378,8 @@ def reopen_accepted_access(
         refusals,
         now,
         evidence_kind=REQUEST_ACCEPTED,
-        evidence_at=receipt.settled_at,
+        # The receipt of a satellite request keeps no times.
+        evidence_at=receipt.settled_at or now,
         evidence_reference=str(receipt.token),
     )
     _revise(service)
@@ -432,6 +442,7 @@ def weather_account(now: datetime) -> dict[str, object]:
         raise ValidationError(_("Check the weather account terms."))
     room = capacity(service, terms, now)
     period = room.period
+    closings = closed_by_itself(service, now).count()
     day = period.starts_at.date() if period else now.date() - timedelta(days=31)
     totals: dict[str, list[int | Decimal]] = {
         key: [0, Decimal(0)] for key in ("operations", "history", "diagnostics", "uncertain")
@@ -485,5 +496,6 @@ def weather_account(now: datetime) -> dict[str, object]:
         reopened_at=WeatherIncident.objects.filter(
             service=service, resolution_evidence_kind=REQUEST_ACCEPTED
         ).aggregate(at=Max("resolved_at"))["at"],
+        returning_refusals=closings if closings >= RETURNING_REFUSALS else 0,
         pending=WeatherReceipt.objects.filter(service=service, status__in=ACTIVE_CLAIMS).count(),
     )

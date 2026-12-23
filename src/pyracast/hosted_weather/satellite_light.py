@@ -3,6 +3,8 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.openmeteo.satellite import HOUR, LIGHT_MODELS, SatelliteLight
 from pyracast.openmeteo.series import Point
+from pyracast.outage_engine.stops import DAYLIGHT_DEGREES
+from pyracast.solar import sun_degrees
 
 from .models import SatelliteLightDay
 from .points import coordinate_decimal
@@ -33,8 +35,13 @@ def light_hours(row: SatelliteLightDay) -> LightHours:
 
 
 def every_satellite_answered(row: SatelliteLightDay) -> bool:
-    """Whether no satellite is silent in an hour in which another one saw light."""
-    lit = [values for values in light_hours(row).values() if any(values)]
+    """Whether no satellite is silent in an hour that another one or the sun's height shows lit."""
+    place = float(row.latitude), float(row.longitude)
+    lit = [
+        values
+        for start, values in light_hours(row).items()
+        if any(values) or sun_degrees(*place, start + HOUR / 2) >= DAYLIGHT_DEGREES
+    ]
     return bool(lit) and not any(None in values for values in lit)
 
 

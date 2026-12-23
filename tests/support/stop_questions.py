@@ -44,6 +44,7 @@ from tests.support.satellite import satellite_provider
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
 ISTANBUL = "Europe/Istanbul"
+ANATOLIA = (40.0, 29.0)
 # A clear November day at the plant: local hours in which every satellite sees a bright sky.
 LIT = range(8, 17)
 PRODUCING_MW = 30.0
@@ -58,11 +59,16 @@ class StandingPlant:
     """An approved plant with stored readings, under a sky and a clock that the test sets."""
 
     def __init__(
-        self, monkeypatch: pytest.MonkeyPatch, settings: Any, zone: str = ISTANBUL
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        settings: Any,
+        zone: str = ISTANBUL,
+        place: tuple[float, float] = ANATOLIA,
     ) -> None:
         self._monkeypatch = monkeypatch
         settings.PYRACAST_OPENMETEO_API_KEY = "fake-paid-key"
         self.zone = zone
+        self.place = place
         self.requests: list[httpx.Request] = []
         monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
         self.clock(self.at(date(2026, 10, 1), 12))
@@ -73,7 +79,8 @@ class StandingPlant:
     def new_plant(self, system: System) -> Plant:
         region = system.region
         region.timezone = self.zone
-        region.save(update_fields=["timezone"])
+        region.latitude, region.longitude = self.place
+        region.save(update_fields=["timezone", "latitude", "longitude"])
         return create_plant(
             Member(system.member),
             system.tenant.pk,

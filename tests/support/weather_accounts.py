@@ -113,11 +113,20 @@ def confirm_point_fix(admin: User) -> None:
     )
 
 
-def refuse_account(now: datetime) -> WeatherIncident:
+def _refuse_satellites(now: datetime, status: int, code: str) -> None:
     spec = ExchangeSpec(Mode.PAID, Endpoint.SATELLITE, ExchangeKind.SATELLITE, "/v1/archive", 1, 24)
     handle = DatabaseExchangeMeter(configured_access(), Usage.SATELLITE, timezone.now).prepare(
         spec, now
     )
     handle.before_send()
-    handle.finish(ExchangeOutcome(403, Decimal("0.25"), error_code="provider_access_denied"), now)
+    handle.finish(ExchangeOutcome(status, Decimal("0.25"), error_code=code), now)
+
+
+def refuse_satellite_request(now: datetime) -> WeatherIncident:
+    _refuse_satellites(now, 400, "provider_refused")
+    return WeatherIncident.objects.get(status="open", kind="endpoint_refused")
+
+
+def refuse_account(now: datetime) -> WeatherIncident:
+    _refuse_satellites(now, 403, "provider_access_denied")
     return WeatherIncident.objects.get(status="open", scope="account")

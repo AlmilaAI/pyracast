@@ -13,14 +13,15 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
   moment they change; so does a corrected location, and a changed capacity, battery or second source behind
   the meter once stops were decided. The `judge_stops` job judges whole past days from there and clears the mark; today waits for its
   end. Until then the questions about later hours are neither shown nor mailed. A refused weather request is
-  repeated later. Morning forecasts go first.
+  repeated later, with every day missed meanwhile. Morning forecasts go first.
 - A new configuration of a plant starts without the market's readings. The judgement waits until the days that
   an earlier one held are copied to it, but not for a day the feed tried in vain or, while it is paused, never
   queued. A stop whose hours no reading covers, as while the market is disconnected, stays as it was decided;
   connecting the same meter again has all stops judged again.
 - The light of a weather point is one row for each UTC day, shared by its plants and kept 150 days, with its
   request; a value that is impossible or silent is null. Days are fetched once, and again only while a
-  satellite may still deliver one of the last three. Older stops cannot be judged.
+  satellite may still deliver one of the last three. The service refuses a request that names an hour after
+  the present UTC day, so only passed hours are asked for and the rest is null. Older stops cannot be judged.
 - Every stop gets one `StopDecision` with its reason and the rule's version, listed in the console. A stop
   is not asked about when a record, even cancelled, or a plan not cancelled covers it, a person refused it,
   another card asks, the market price was zero for most of its proven hours, or a battery or second source
