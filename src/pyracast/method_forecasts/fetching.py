@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import TypedDict
 
 from django.db import transaction
-from django.db.models import Max, Q, QuerySet
+from django.db.models import Q, QuerySet
 
 from pyracast.background.deadlines import PROVIDER_REQUEST, TIME_LIMIT
 from pyracast.forecast_method.contract import Member
@@ -92,7 +92,7 @@ class Observation:
     requested: bool = False
     yielded: bool = False
     lost: bool = False
-    unanswered: bool = False
+    another_road: bool = False
 
 
 class RunRecord(TypedDict):
@@ -307,21 +307,26 @@ class Fetches:
         if isinstance(decision, str):
             if decision in CREDENTIAL_ERRORS:
                 self.outcomes["access"] = decision
-                return Observation(RunOutcome.BLOCKED)
+                return Observation(RunOutcome.BLOCKED, another_road=True)
             if decision in ACCESS_CODES.values():
                 self.outcomes["access"] = decision
-                return Observation(RunOutcome.KEY_REFUSED)
+                return Observation(RunOutcome.KEY_REFUSED, another_road=True)
             return Observation(
                 RunOutcome.BLOCKED,
                 service.rate_limited_until if decision == "rate_limited" else None,
             )
-        until = (
+        delayed = (
             morning_attempts(self.point, self.access.mode, self.slot)
             .filter(retry_after_until__gt=now, weatherreceipt__service=service)
-            .aggregate(until=Max("retry_after_until"))["until"]
+            .order_by("retry_after_until")
+            .last()
         )
-        if until:
-            return Observation(RunOutcome.BLOCKED, until)
+        if delayed:
+            return Observation(
+                RunOutcome.BLOCKED,
+                delayed.retry_after_until,
+                another_road=delayed.outcome == AttemptOutcome.TRANSIENT_FAILURE,
+            )
         if (
             receipt.retry_after_until
             and receipt.retry_after_until > now
@@ -329,7 +334,7 @@ class Fetches:
             .exclude(weatherreceipt__service=service)
             .exists()
         ):
-            return Observation(RunOutcome.BLOCKED)
+            return Observation(RunOutcome.BLOCKED, another_road=True)
         if (
             receipt.cause == RecheckCause.MATURE_CONFIRMED_ABSENCE
             and receipt.due_at
@@ -429,7 +434,7 @@ class Fetches:
         }.get(AttemptOutcome(result.outcome))
         if denial:
             self.outcomes["access"] = denial
-            return Observation(RunOutcome.KEY_REFUSED, requested=sent)
+            return Observation(RunOutcome.KEY_REFUSED, requested=sent, another_road=True)
         fault = failure(AttemptOutcome(result.outcome))
         if not sent and result.outcome == AttemptOutcome.RATE_LIMITED:
             fault = RunOutcome.BLOCKED
@@ -443,7 +448,7 @@ class Fetches:
             fault,
             until,
             requested=sent,
-            unanswered=result.outcome == AttemptOutcome.TRANSIENT_FAILURE,
+            another_road=result.outcome == AttemptOutcome.TRANSIENT_FAILURE,
         )
 
     def _request(
@@ -485,7 +490,7 @@ class Fetches:
         self, item: HistoryItem, days: tuple[date, ...], *, join: bool
     ) -> Observation | None:
         result = self._purchase_by_road(item, days, join=join)
-        while result and (result.fault == RunOutcome.KEY_REFUSED or result.unanswered):
+        while result and result.another_road:
             onward = next_open_road(self.access.mode, self.road.road, Endpoint.SINGLE_RUNS)
             if onward is None:
                 break

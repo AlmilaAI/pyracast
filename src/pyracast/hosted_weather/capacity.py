@@ -288,10 +288,12 @@ def _free_room(
         (86400, terms.free_per_day),
     ):
         since = now - timedelta(seconds=seconds)
-        used = rows.filter(Q(armed_at__gte=since) | Q(status="reserved")).aggregate(
+        day = seconds == 86400
+        counted = rows.filter(site_scoped=False) if day else rows
+        used = counted.filter(Q(armed_at__gte=since) | Q(status="reserved")).aggregate(
             total=Sum("billed_weight", default=0)
         )["total"]
-        if seconds == 86400:
+        if day:
             used += satellites
         if limit is None or used + delta > limit * share:
             return False

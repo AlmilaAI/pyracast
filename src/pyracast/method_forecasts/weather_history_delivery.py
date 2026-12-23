@@ -487,12 +487,17 @@ def _items(lease: DeliveryLease, now: datetime) -> tuple[HistoryItem, ...]:
     )
 
 
-def _road(lease: DeliveryLease) -> Mode:
-    """After a request without an answer the open roads take turns."""
+def _work(lease: DeliveryLease, now: datetime) -> tuple[Mode, tuple[HistoryItem, ...]]:
+    """After a request without an answer the open roads that have room take turns."""
     mode = Mode(lease.feed.mode)
-    road = open_road(mode, Endpoint.SINGLE_RUNS)
+    items = _items(lease, now)
+    first = open_road(mode, Endpoint.SINGLE_RUNS)
     failures = lease.extension_failures if lease.extension else lease.feed.failures
-    return (next_open_road(mode, road, Endpoint.SINGLE_RUNS) if failures % 2 else None) or road
+    if failures % 2 and (other := next_open_road(mode, first, Endpoint.SINGLE_RUNS)):
+        eligible = background_allowance(now, road=other).eligible(lease.feed, items)
+        if eligible:
+            return other, eligible
+    return first, background_allowance(now, road=first).eligible(lease.feed, items)
 
 
 def deliver_weather_feed(
@@ -509,8 +514,7 @@ def deliver_weather_feed(
     if lease is None:
         return
     try:
-        road = _road(lease)
-        items = background_allowance(now(), road=road).eligible(lease.feed, _items(lease, now()))
+        road, items = _work(lease, now())
         if not items:
             _finish_slice(lease, now, answered=False)
             return
