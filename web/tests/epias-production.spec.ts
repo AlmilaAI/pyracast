@@ -532,6 +532,32 @@ test("conflicting edits preserve attempted energy and require current values to 
     });
 });
 
+test("a conflicting status edit takes the corrected energy nobody typed over", async ({
+    page,
+}) => {
+    const state = await productionApi(page);
+    state.conflict = true;
+    await openProduction(page);
+    await page
+        .getByRole("button", { name: "Edit 08:00–09:00", exact: true })
+        .click();
+    const input = page.getByLabel("Actual production for 08:00–09:00 (MWh)");
+    const opened = await input.inputValue();
+    expect(Number(opened)).not.toBe(4);
+    await page.getByLabel("Status").selectOption("outage");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(
+        page.getByRole("alert").filter({ hasText: "Production changed." }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Reload current values" }).click();
+    await expect(page.getByText(/Current values loaded/)).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    expect(state.writes[1]).toMatchObject({
+        changes: [{ expected_revision_id: 99, energy: 4, quality: "outage" }],
+    });
+});
+
 test("an implausible value is saved only after the administrator confirms it", async ({
     page,
 }) => {

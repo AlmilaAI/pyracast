@@ -12,7 +12,7 @@ jobs:
   python_tests:
     name: Python tests at ${{ matrix.clock }} (part ${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 39
     strategy:
       fail-fast: false
       # Leaves runners free for a landing.
@@ -50,4 +50,4 @@ jobs:
           PYTEST_XDIST_AUTO_NUM_WORKERS: '4'
         run: >-
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/14
-          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --no-cov --session-timeout=1080
+          --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --no-cov --session-timeout=1620

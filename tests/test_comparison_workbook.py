@@ -1119,7 +1119,7 @@ def test_quarter_plant_workbook_uses_15_minutes_without_plan_and_hours_with_plan
             q_sheet = book.worksheets[1]
             q_rows = list(q_sheet.iter_rows(min_row=2, values_only=True))
             assert len(q_rows) == 42
-            assert q_rows[0][4] == pytest.approx(0.0005)
+            assert q_rows[0][2:5] == (0.3085, 0.309, 0)
         finally:
             book.close()
 

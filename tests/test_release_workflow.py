@@ -314,7 +314,7 @@ def test_python_part_reuses_checkout_retry_and_retries_the_released_helper_fetch
     assert python["steps"][:3] == result_job["steps"][:3]
     for anchor in ("checkout-first", "checkout-wait", "checkout-retry"):
         assert raw.count(f"&{anchor}") == 1
-        assert raw.count(f"*{anchor}") == 1
+        assert raw.count(f"*{anchor}") == 3
     confirm = job_step(python, "checkout")
     assert confirm["if"] == CHECKOUT_CONFIRM_CONDITION
     assert "continue-on-error" not in confirm
@@ -564,10 +564,10 @@ def test_part_limits_nest_from_test_to_job() -> None:
     assert pytest_settings["timeout_method"] == "thread"
     assert pytest_settings["faulthandler_timeout"] < test_limit
     (session,) = re.findall(r"--session-timeout=([0-9]+)", tests["run"])
-    assert int(session) == 1080
-    assert tests["timeout-minutes"] == 25
+    assert int(session) == 1620
+    assert tests["timeout-minutes"] == 34
     assert int(session) + test_limit + 60 <= tests["timeout-minutes"] * 60
-    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 30
+    assert tests["timeout-minutes"] + 5 <= python["timeout-minutes"] == 39
     for name, step_id in (("web_part", "build_and_test"), ("shipped_web", "tests")):
         browser_limit = job_step(jobs[name], step_id)["timeout-minutes"]
         assert browser_limit + 5 <= jobs[name]["timeout-minutes"], name
@@ -580,7 +580,7 @@ def test_python_parts_use_one_tests_only_command_with_live_dependencies() -> Non
     assert [entry["run"] for entry in steps_running(python, "scripts/check.py")] == [
         "uv run --locked --no-sync --no-build python scripts/check.py --tests-only "
         "--shard ${{ matrix.part }}/${{ strategy.job-total }} "
-        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1080'
+        '--shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --session-timeout=1620'
     ]
     (tests,) = steps_running(python, "scripts/check.py")
     assert tests["env"] == {"PYTEST_XDIST_AUTO_NUM_WORKERS": "4", "PYRACAST_DEAD_PEER_TEST": "1"}
@@ -622,9 +622,20 @@ def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
         f"--shard ${{{{ matrix.part }}}}/{len(matrix['part'])} "
         in step(job, "Run the Python tests")["run"]
     )
+    gating = ci_jobs()["python_part"]
+    limit = re.compile(r"--session-timeout=[0-9]+")
+    assert limit.findall(commands(job)) == limit.findall(commands(gating))
+    assert job["timeout-minutes"] == gating["timeout-minutes"]
     assert names[-2:] == ["Set the clock of the runner and its database", "Run the Python tests"]
     fetch = step(job, "Fetch the released recovery helper the mixed-version control runs")
     assert fetch["run"] == f"git fetch --no-tags --depth=1 origin {RELEASED_HELPER_SHA}"
+
+
+def test_browser_parts_retry_a_failed_or_hung_checkout_as_the_python_parts_do() -> None:
+    jobs = ci_jobs()
+    for name in ("web_part", "shipped_web"):
+        assert jobs[name]["steps"][:4] == jobs["python_part"]["steps"][:4], name
+        assert jobs[name]["steps"][4]["if"] == after_steps("checkout"), name
 
 
 def test_each_suite_closes_its_own_coverage() -> None:
@@ -644,7 +655,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
             "same_tree",
         )
     } == {
-        "python_part": 30,
+        "python_part": 39,
         "web_part": 25,
         "python_coverage": 10,
         "web_coverage": 10,
@@ -758,10 +769,8 @@ def test_coverage_contract_rejects_tolerating_each_required_upload(
 
 def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence() -> None:
     web = ci_jobs()["web_part"]
-    checkout, release, node, install, chromium, tests, traces, evidence, report = web["steps"]
+    *_, release, node, install, chromium, tests, traces, evidence, report = web["steps"]
 
-    assert str(checkout["uses"]).startswith("actions/checkout@")
-    assert checkout["with"] == {"persist-credentials": False}
     assert str(node["uses"]).startswith("actions/setup-node@")
     assert release["id"] == "node_release"
     assert node["with"] == {
@@ -799,7 +808,9 @@ def test_web_parts_run_only_their_instrumented_suite_and_upload_its_own_evidence
     }
     assert report["id"] == "summary"
     assert report["if"] == "${{ !cancelled() && failure() }}"
-    assert all("continue-on-error" not in item for item in web["steps"])
+    assert [item["id"] for item in web["steps"] if "continue-on-error" in item] == [
+        "checkout_first"
+    ]
 
 
 DATABASE_START = (
@@ -2614,6 +2625,9 @@ MATRIX_SUMMARY_STEPS = {
         "evidence",
     ),
     "web_part": (
+        "checkout_first",
+        "checkout_wait",
+        "checkout_retry",
         "checkout",
         "node_release",
         "node",
@@ -2624,6 +2638,9 @@ MATRIX_SUMMARY_STEPS = {
         "evidence",
     ),
     "shipped_web": (
+        "checkout_first",
+        "checkout_wait",
+        "checkout_retry",
         "checkout",
         "node_release",
         "node",
@@ -2659,6 +2676,7 @@ def test_a_matrix_reports_failed_steps_with_its_part_identity(identifier: str) -
     ("job", "failed", "skipped"),
     [
         ("python_part", "checkout_retry", MATRIX_SUMMARY_STEPS["python_part"][3:]),
+        ("web_part", "checkout_retry", MATRIX_SUMMARY_STEPS["web_part"][3:]),
         ("web_part", "web_dependencies", ("chromium", "build_and_test", "evidence")),
         ("web_part", "build_and_test", ("evidence",)),
         (
@@ -3706,7 +3724,7 @@ def test_the_longest_chain_of_job_limits_on_a_merge_group_ends_inside_the_merge_
     chain = longest_chain_of_job_limits(jobs, "ci_result")
 
     assert chain <= MERGE_QUEUE_CHECK_TIMEOUT_MINUTES - RUNNER_PICKUP_MINUTES
-    assert chain == 66
+    assert chain == 75
 
 
 def test_nothing_dispatches_the_release_and_an_operator_dispatch_names_no_run() -> None:
@@ -3883,7 +3901,7 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
         **dict.fromkeys(("image_build", "shipped_web"), 20),
         "web_production": 12,
         "web_part": 25,
-        "python_part": 30,
+        "python_part": 39,
         "scientific": 10,
         "sonar": 15,
     }

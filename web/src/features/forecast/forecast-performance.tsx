@@ -1,6 +1,13 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+    startTransition,
+    useEffect,
+    useEffectEvent,
+    useOptimistic,
+    useRef,
+    useState,
+} from "react";
 import type { PlantScope } from "@/lib/api";
 import { useApiQuery, useRefresh, type Loaded } from "@/lib/api/query";
 import { plantDay, shiftDay } from "@/lib/format/time";
@@ -59,6 +66,8 @@ export function ForecastPerformance({
     const periodPicker = useRef<HTMLSelectElement>(null);
     const timePicker = useRef<HTMLDivElement>(null);
     const { start: first, end: last, time } = address;
+    // The address reaches the screen a render later; the next step starts from the day already chosen.
+    const [selectedDay, setSelectedDay] = useOptimistic(address.day);
     const latest = shiftDay(plantDay(timezone), -1);
     const period = first && last ? { start: first, end: last } : undefined;
     const resource = useApiQuery(
@@ -149,6 +158,12 @@ export function ForecastPerformance({
             time: next || undefined,
         });
     }
+    function showDay(day?: string) {
+        startTransition(() => {
+            setSelectedDay(day);
+            keep({ day });
+        });
+    }
     const timeControl = (period || data) &&
         (times.length > 1 || time !== undefined) && (
             <div className="comparison-time" ref={timePicker}>
@@ -204,9 +219,9 @@ export function ForecastPerformance({
                         attempt: (recovery?.attempt ?? 0) + 1,
                     })
                 }
-                selectedDay={address.day}
-                onChooseDay={(day) => keep({ day })}
-                onCloseDay={() => keep({ day: undefined })}
+                selectedDay={selectedDay}
+                onChooseDay={showDay}
+                onCloseDay={() => showDay(undefined)}
             />
         </section>
     );

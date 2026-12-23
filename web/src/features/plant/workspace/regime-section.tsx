@@ -61,10 +61,13 @@ const gridLevels: readonly GridLevel[] = ["transmission", "distribution"];
 
 type TriState = "" | "yes" | "no";
 
-type RegimeDraft = {
+type EditedRow = {
     mode: "add" | "correct";
     entry?: number;
     first_day: string;
+};
+
+type RegimeDraft = EditedRow & {
     licence_kind: LicenceKind | "";
     seller: SellerKind | "";
     seller_other: string;
@@ -133,12 +136,7 @@ const fromTri = (value: TriState): boolean | null =>
 
 const optionalText = (value: string): string | null => value.trim() || null;
 
-type InheritedField =
-    | "licence_kind"
-    | "seller"
-    | "seller_other"
-    | "grid_level"
-    | "feeds_consumer_at_connection_point";
+type RegimeAnswers = Omit<RegimeDraft, keyof EditedRow>;
 
 function rowInForce(
     rows: readonly RegimeRow[],
@@ -167,9 +165,7 @@ function draftGridLevel(row: RegimeRow): GridLevel | "" {
     return "";
 }
 
-function fieldsFromRow(
-    row: RegimeRow | null,
-): Pick<RegimeDraft, InheritedField> {
+function fieldsFromRow(row: RegimeRow | null): RegimeAnswers {
     if (!row) {
         return {
             licence_kind: "",
@@ -191,67 +187,46 @@ function fieldsFromRow(
     };
 }
 
-function applyInForce(
-    current: RegimeDraft,
-    base: RegimeRow | null,
-    touched: ReadonlySet<InheritedField>,
-): RegimeDraft {
-    const inherited = fieldsFromRow(base);
-    const licence_kind = touched.has("licence_kind")
-        ? current.licence_kind
-        : inherited.licence_kind;
-    let seller = touched.has("seller") ? current.seller : inherited.seller;
-    if (
-        seller &&
-        (!licence_kind || !sellersByLicence[licence_kind].includes(seller))
-    ) {
-        seller = "";
-    }
-    const seller_other =
-        seller !== "other"
-            ? ""
-            : touched.has("seller_other")
-              ? current.seller_other
-              : inherited.seller_other;
-    const grid_level = touched.has("grid_level")
-        ? current.grid_level
-        : inherited.grid_level;
-    const feeds_consumer_at_connection_point = touched.has(
-        "feeds_consumer_at_connection_point",
-    )
-        ? current.feeds_consumer_at_connection_point
-        : inherited.feeds_consumer_at_connection_point;
+/** The person's own answers over those of the row in force, as far as they fit the licence. */
+function answersInForce(
+    row: RegimeRow | null,
+    own: Partial<RegimeAnswers>,
+): RegimeAnswers {
+    const inherited = fieldsFromRow(row);
+    const answers = { ...inherited, ...own };
+    const { licence_kind } = answers;
+    const seller =
+        answers.seller &&
+        licence_kind &&
+        sellersByLicence[licence_kind].includes(answers.seller)
+            ? answers.seller
+            : "";
+    const allUsedOnSite =
+        licence_kind === "unlicensed" &&
+        seller === "none" &&
+        own.seller === "none";
     return {
-        ...current,
-        licence_kind,
+        ...answers,
         seller,
-        seller_other,
-        grid_level,
-        feeds_consumer_at_connection_point,
+        seller_other: seller === "other" ? answers.seller_other : "",
+        feeds_consumer_at_connection_point:
+            own.feeds_consumer_at_connection_point ??
+            (inherited.feeds_consumer_at_connection_point ||
+                (allUsedOnSite ? "yes" : "")),
     };
 }
 
-function newDraft(plant: Plant, timezone: string): RegimeDraft {
-    const first_day =
-        plant.regime === null
-            ? (plant.parameters?.production_start ?? plantDay(timezone))
-            : plantDay(timezone);
-    const base =
-        plant.regime === null ? null : rowInForce(plant.regime.rows, first_day);
+function newRow(plant: Plant, timezone: string): EditedRow {
     return {
         mode: "add",
-        first_day,
-        ...fieldsFromRow(base),
+        first_day:
+            (plant.regime === null && plant.parameters?.production_start) ||
+            plantDay(timezone),
     };
 }
 
-function draftFromRow(row: RegimeRow): RegimeDraft {
-    return {
-        mode: "correct",
-        entry: row.entry,
-        first_day: row.first_day,
-        ...fieldsFromRow(row),
-    };
+function correctedRow(row: RegimeRow): EditedRow {
+    return { mode: "correct", entry: row.entry, first_day: row.first_day };
 }
 
 function conflictPlant(error: unknown, id: number): Plant | null {
@@ -293,7 +268,7 @@ export function RegimeSection({
     const today = plantDay(timezone);
     const panel = useRef<HTMLElement>(null);
     const [editing, setEditing] = useState<{
-        draft: RegimeDraft;
+        target: EditedRow;
         row: RegimeRow | null;
     } | null>(null);
     const [focusTarget, setFocusTarget] = useState<{
@@ -392,7 +367,7 @@ export function RegimeSection({
                                 setReceipt(undefined);
                                 setDeleteError(null);
                                 setEditing({
-                                    draft: newDraft(plant, timezone),
+                                    target: newRow(plant, timezone),
                                     row: null,
                                 });
                             }}
@@ -412,7 +387,7 @@ export function RegimeSection({
                 {deleteError !== null && <WriteFailure error={deleteError} />}
                 {activeEdit ? (
                     <RegimeEditor
-                        initial={activeEdit.draft}
+                        initial={activeEdit.target}
                         initialRow={activeEdit.row}
                         initialRevision={plant.regime?.revision ?? null}
                         rows={rows}
@@ -420,9 +395,9 @@ export function RegimeSection({
                         scope={scope}
                         onCancel={() =>
                             closeEditor(
-                                activeEdit.draft.mode === "correct" &&
-                                    activeEdit.draft.entry !== undefined
-                                    ? `edit-${activeEdit.draft.entry}`
+                                activeEdit.target.mode === "correct" &&
+                                    activeEdit.target.entry !== undefined
+                                    ? `edit-${activeEdit.target.entry}`
                                     : "add",
                             )
                         }
@@ -452,7 +427,7 @@ export function RegimeSection({
                                 onClick={() => {
                                     setReceipt(undefined);
                                     setEditing({
-                                        draft: newDraft(plant, timezone),
+                                        target: newRow(plant, timezone),
                                         row: null,
                                     });
                                 }}
@@ -478,7 +453,7 @@ export function RegimeSection({
                                     setReceipt(undefined);
                                     setDeleteError(null);
                                     setEditing({
-                                        draft: draftFromRow(row),
+                                        target: correctedRow(row),
                                         row,
                                     });
                                 }}
@@ -742,7 +717,7 @@ function RegimeEditor({
     onSaved,
     onConflict,
 }: {
-    initial: RegimeDraft;
+    initial: EditedRow;
     initialRow: RegimeRow | null;
     initialRevision: number | null;
     rows: readonly RegimeRow[];
@@ -759,20 +734,21 @@ function RegimeEditor({
     const writeErrorMessage = useWriteErrorMessage();
     const errorTitle = useErrorTitle();
 
-    const [form, setForm] = useState<RegimeDraft>(initial);
+    const [target, setTarget] = useState(initial);
+    const [own, setOwn] = useState<Partial<RegimeAnswers>>({});
     const [shownRevision, setShownRevision] = useState<number | null>(
         initialRevision,
     );
     const [baseRows, setBaseRows] = useState<readonly RegimeRow[]>(rows);
-    const [baseRow, setBaseRow] = useState<RegimeRow | null>(initialRow);
-    const [touched, setTouched] = useState<ReadonlySet<InheritedField>>(
-        () => new Set(),
+    const [baseRow, setBaseRow] = useState<RegimeRow | null>(
+        () => initialRow ?? rowInForce(rows, initial.first_day),
     );
     const [dirty, setDirty] = useState(false);
     const [deletedConflict, setDeletedConflict] = useState(false);
     const [savingSub, setSavingSub] = useState<Submission | null>(null);
     const [alert, setAlert] = useState<EditorAlert | null>(null);
 
+    const form: RegimeDraft = { ...target, ...answersInForce(baseRow, own) };
     const saving = savingSub !== null;
     const alertSeq = useRef(0);
     const editorRef = useRef<HTMLDivElement>(null);
@@ -801,66 +777,16 @@ function RegimeEditor({
         return () => node.removeEventListener("keydown", onKeyDown);
     }, [saving, onCancel]);
 
-    function updateFirstDay(nextFirstDay: string) {
+    function updateFirstDay(first_day: string) {
         setDirty(true);
-        setForm((c) => {
-            const next = { ...c, first_day: nextFirstDay };
-            if (c.mode === "add" && /^\d{4}-\d{2}-\d{2}$/.test(nextFirstDay)) {
-                return applyInForce(
-                    next,
-                    rowInForce(baseRows, nextFirstDay),
-                    touched,
-                );
-            }
-            return next;
-        });
+        setTarget((current) => ({ ...current, first_day }));
+        if (target.mode === "add" && first_day)
+            setBaseRow(rowInForce(baseRows, first_day));
     }
 
-    function updateField<K extends InheritedField>(
-        key: K,
-        value: RegimeDraft[K],
-    ) {
+    function answer(change: Partial<RegimeAnswers>) {
         setDirty(true);
-        setTouched((prev) => new Set(prev).add(key));
-        setForm((c) => ({ ...c, [key]: value }));
-    }
-
-    function selectLicence(next: LicenceKind) {
-        setDirty(true);
-        setTouched((prev) => new Set(prev).add("licence_kind"));
-        setForm((c) => {
-            const seller =
-                c.seller && sellersByLicence[next].includes(c.seller)
-                    ? c.seller
-                    : "";
-            return {
-                ...c,
-                licence_kind: next,
-                seller,
-                ...(seller !== "other" ? { seller_other: "" } : {}),
-            };
-        });
-    }
-
-    function selectSeller(next: SellerKind) {
-        setDirty(true);
-        const autoFeed =
-            form.licence_kind === "unlicensed" &&
-            next === "none" &&
-            form.feeds_consumer_at_connection_point === "";
-        setTouched((prev) => {
-            const updated = new Set(prev).add("seller");
-            if (autoFeed) updated.add("feeds_consumer_at_connection_point");
-            return updated;
-        });
-        setForm((c) => ({
-            ...c,
-            seller: next,
-            ...(next !== "other" ? { seller_other: "" } : {}),
-            ...(autoFeed
-                ? { feeds_consumer_at_connection_point: "yes" as const }
-                : {}),
-        }));
+        setOwn((current) => ({ ...current, ...change }));
     }
 
     function diffRows(prev: RegimeRow, next: RegimeRow): FieldChange[] {
@@ -967,16 +893,15 @@ function RegimeEditor({
                     } else {
                         if (baseRow) changes = diffRows(baseRow, serverRow);
                         setBaseRow(serverRow);
-                        setForm(draftFromRow(serverRow));
+                        setTarget(correctedRow(serverRow));
+                        setOwn({});
                         setDirty(false);
                     }
                 } else if (form.mode === "add") {
-                    const prevInForce = rowInForce(baseRows, form.first_day);
-                    const nextInForce = rowInForce(serverRows, form.first_day);
-                    if (prevInForce && nextInForce) {
-                        changes = diffRows(prevInForce, nextInForce);
-                    }
-                    setForm((c) => applyInForce(c, nextInForce, touched));
+                    const nextRow = rowInForce(serverRows, form.first_day);
+                    if (baseRow && nextRow)
+                        changes = diffRows(baseRow, nextRow);
+                    setBaseRow(nextRow);
                 }
             }
             const fields = caught instanceof ApiError ? caught.fields : {};
@@ -1042,7 +967,9 @@ function RegimeEditor({
                                     (v) =>
                                         [v, label("LicenceKind", v)] as const,
                                 )}
-                                onChange={selectLicence}
+                                onChange={(licence_kind) =>
+                                    answer({ licence_kind })
+                                }
                             />
                             {form.licence_kind && (
                                 <RadioGroup
@@ -1057,7 +984,7 @@ function RegimeEditor({
                                                 label("SellerKind", v),
                                             ] as const,
                                     )}
-                                    onChange={selectSeller}
+                                    onChange={(seller) => answer({ seller })}
                                 />
                             )}
                             {form.seller === "other" && (
@@ -1068,10 +995,9 @@ function RegimeEditor({
                                     maxLength={200}
                                     required
                                     onChange={(e) =>
-                                        updateField(
-                                            "seller_other",
-                                            e.currentTarget.value,
-                                        )
+                                        answer({
+                                            seller_other: e.currentTarget.value,
+                                        })
                                     }
                                 />
                             )}
@@ -1085,8 +1011,8 @@ function RegimeEditor({
                                         (v) =>
                                             [v, label("GridLevel", v)] as const,
                                     )}
-                                    onChange={(v) =>
-                                        updateField("grid_level", v)
+                                    onChange={(grid_level) =>
+                                        answer({ grid_level })
                                     }
                                 />
                             )}
@@ -1099,10 +1025,10 @@ function RegimeEditor({
                                     }
                                     options={[["", t("notKnown")], ...yesNo]}
                                     onChange={(next) =>
-                                        updateField(
-                                            "feeds_consumer_at_connection_point",
-                                            next,
-                                        )
+                                        answer({
+                                            feeds_consumer_at_connection_point:
+                                                next,
+                                        })
                                     }
                                 />
                             )}

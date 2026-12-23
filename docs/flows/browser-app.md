@@ -30,6 +30,8 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   device-storage boundary: scoped by `(user_id, tenant_id, target)` and `session_tag` in `localStorage`,
   never written for platform accounts, during support visits or when device storage is turned off, and cleared
   on sign-out, session/owner change, support-visit end, device-storage off, Start over and successful submission.
+  Tabs share one draft per target: the last change is kept, only the tab that holds it clears it, and the
+  other tab asks before leaving.
 
 ## Operator steps
 
