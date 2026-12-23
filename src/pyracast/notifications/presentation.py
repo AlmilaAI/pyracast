@@ -14,6 +14,7 @@ from pyracast.incidents.open_losses import (
     decode_optional_day,
 )
 from pyracast.irradiance import local_day_bounds
+from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.notifications.event_messages import Step
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
@@ -61,6 +62,7 @@ class ForecastReport(MailIdentity):
     stale: bool
     latest_usable_production_day: date | None = None
     old_production_day: date | None = None
+    assumed_state: AssumedState | None = None
     update_lead: str = ""
     previous_total: float | None = None
     later_mail_by: datetime | None = None
@@ -433,6 +435,9 @@ def present_report(
         if isinstance(latest := context.get("latest_usable_production_day"), str)
         else None,
         old_production_day=decode_optional_day(context.get("old_production_day")),
+        assumed_state=AssumedState.from_dict(state)
+        if isinstance(state := context.get("assumed_state"), Mapping)
+        else None,
         update_lead=cast(str, context.get("update_lead", "")),
         previous_total=cast(float | None, context.get("previous_total_mwh")),
         later_mail_by=datetime.fromisoformat(later)

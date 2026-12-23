@@ -78,6 +78,10 @@ msgstr ""
 "%(day)s tarihinden beri %(state)s; beklenen dönüş %(expected_day)s. Normale "
 "döndü mü?"
 
+#, python-format
+msgid "%(working)d/%(count)d stations, %(panels)s"
+msgstr "%(working)d/%(count)d istasyon, %(panels)s"
+
 msgid "15-minute values"
 msgstr "15 dakikalık değerler"
 
@@ -213,6 +217,14 @@ msgstr "Hazır olursa en geç %(time)s'te yeniden e-posta göndeririz."
 #, python-format
 msgid "If it is completed, a new email follows by %(time)s."
 msgstr "Tamamlanırsa %(time)s'e kadar yeni e-posta gelir."
+
+#, python-format
+msgid "In service: %(state)s"
+msgstr "Devrede: %(state)s"
+
+#, python-format
+msgid "In service: %(state)s (since %(day)s)"
+msgstr "Devrede: %(state)s (%(day)s tarihinden beri)"
 
 #, python-format
 msgid "In the previous email: %(energy)s"

@@ -35,6 +35,7 @@ from pyracast.notifications.presentation import (
 )
 from pyracast.notifications.report_notes import (
     NBSP,
+    assumed_state_line,
     panels_text,
     since_day_text,
     stale_notice,
@@ -290,6 +291,7 @@ def _day(
     later_mail_by: datetime | None = None,
     previous_total: float | None = None,
     include_hours: bool = False,
+    assumed_state: str = "",
 ) -> dict[str, object]:
     shown = figure(day)
     gap = {
@@ -301,10 +303,10 @@ def _day(
         _previous_total(previous_total, shown, units, space) + _notes(shown, units, space)
         for space in (NBSP, " ")
     )
-    status_line = update_status_line(day, timezone=timezone, today=today)
-    if status_line:
-        notes.append(status_line)
-        text_notes.append(status_line.replace(NBSP, " "))
+    for line in (assumed_state, update_status_line(day, timezone=timezone, today=today)):
+        if line:
+            notes.append(line)
+            text_notes.append(line.replace(NBSP, " "))
     return {
         "heading": heading,
         "value": ""
@@ -389,6 +391,13 @@ def _production_warning(report: ForecastReport, mail: ForecastMail) -> dict[str,
     return {"production_warning": f"{line}. {explanation}"}
 
 
+def _unasked_state_line(report: ForecastReport) -> str:
+    state = report.assumed_state
+    if state is None or state.asked_about_in_full(report.open_losses):
+        return ""
+    return assumed_state_line(state, report.display_units, today=report.days[0].day)
+
+
 def _render_report_bodies(
     report: ForecastReport,
     *,
@@ -423,6 +432,7 @@ def _render_report_bodies(
             later_mail_by=report.later_mail_by,
             previous_total=report.previous_total,
             include_hours=True,
+            assumed_state=_unasked_state_line(report),
         )
     ]
     if today in report.mailed_days:

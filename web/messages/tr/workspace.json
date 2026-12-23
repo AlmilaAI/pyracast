@@ -91,7 +91,7 @@
         "equipmentNoneSummary": "Batarya veya başka üretim yok",
         "exportLimitLabel": "Şebekeye veriş sınırı",
         "marketCodeLabel": "EIC kodu",
-        "marketCodeHint": "Üretiminizi bu kodla piyasa sayacınızdan kendimiz alırız. Piyasa kaydınızda yazar, 40W ile başlar; bilmiyorsanız sonra ekleyebilirsiniz.",
+        "marketCodeHint": "Üretiminizi bu kodla piyasa sayacınızdan kendimiz alırız. 40W ile başlar; bilmiyorsanız sonra ekleyebilirsiniz.",
         "enterPlantName": "Santral adını girin.",
         "chooseOne": "Birini seçin.",
         "writeOneSentence": "Bir cümle yazın.",
@@ -217,7 +217,7 @@
         "stationAcClearedHint": "Bu değeri değiştirirseniz istasyonların AC değerleri silinir.",
         "productionStart": "Üretime başlama tarihi",
         "eicCode": "EIC kodu",
-        "eicHint": "16 karakter: harf, rakam ve kısa çizgi. Santralinizin piyasa kaydında yazar.",
+        "eicHint": "Adıyla bulamazsanız kodu yazın: harf, rakam ve kısa çizgiden oluşan 16 karakter.",
         "eicLength": "16 karakter girin.",
         "eicCharacters": "Yalnızca A-Z harfleri, rakam veya kısa çizgi kullanın.",
         "eicMistyped": "Bu kod hatalı yazılmış görünüyor. Her karakteri kontrol edin. Belgelerinizdekiyle aynıysa Pyracast'e yazın: {contact}",
@@ -266,6 +266,19 @@
         "held": "Bu kodun bağlantısını Pyracast durdurdu. Yeniden bağlamak için bize yazın: {contact}",
         "removeConfirm": "Kod silinince sayaçtan üretim verisi gelmez. Şimdiye kadar gelen sayaç değerleri de Üretim ve Karşılaştırma ekranlarından kalkar.",
         "removeConfirmTitle": "{code} EIC kodu silinsin mi?"
+    },
+    "PlantNameSearch": {
+        "label": "Santralinizi adıyla bulun",
+        "hint": "Piyasada kayıtlı adından en az üç harf yazın.",
+        "searching": "Aranıyor…",
+        "found": "{count, plural, one {# santral bulundu.} other {# santral bulundu.}} Sizinkini seçin.",
+        "moreFound": "En yakın {count, number} santral gösteriliyor. Sizinki yoksa adı biraz daha yazın.",
+        "nothingFound": "Bu adla santral bulunamadı. Yazımı kontrol edin, EIC kodunu yazın ya da sonra ekleyin.",
+        "notReady": "Santral listesi henüz hazır değil.",
+        "orTypeTheCode": "EIC kodunu yazabilir ya da sonra ekleyebilirsiniz.",
+        "retry": "Tekrar dene",
+        "results": "Bulunan santraller",
+        "chosen": "Seçilen santral: {name}"
     },
     "PlantWorkspace": {
         "allPlants": "← Tüm santraller",

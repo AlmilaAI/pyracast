@@ -13,6 +13,7 @@ import {
     type FocusEventHandler,
     type FormEventHandler,
     type InputEventHandler,
+    type KeyboardEventHandler,
     type MouseEventHandler,
     type ReactNode,
     type Ref,
@@ -252,6 +253,7 @@ export function Field({
     onClick?: MouseEventHandler<HTMLInputElement>;
     onInvalid?: FormEventHandler<HTMLInputElement>;
     onInput?: InputEventHandler<HTMLInputElement>;
+    onKeyDown?: KeyboardEventHandler<HTMLInputElement>;
     onPaste?: ClipboardEventHandler<HTMLInputElement>;
     ref?: Ref<HTMLInputElement>;
 }) {

@@ -43,6 +43,7 @@ class Throttle(StrEnum):
     DAYS = "days"
     PRODUCTION_IMPORT = "production_import"
     SUBMISSION = "submission"
+    PLANT_SEARCH = "plant_search"
     INVITATION = "invitation"
 
 
@@ -89,6 +90,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     TENANT + "members/<int:user_id>/": {"DELETE": ADMIN},
     TENANT + "market-participant/": {"GET": MEMBER, "PUT": ADMIN},
     TENANT + "market-participant/balance-groups/": {"POST": ADMIN},
+    TENANT + "registered-plants/": {"GET": Policy(Access.ADMIN, Throttle.PLANT_SEARCH)},
     TENANT + "sites/": {
         "GET": MEMBER,
         "POST": Policy(Access.ADMIN, Throttle.SUBMISSION),

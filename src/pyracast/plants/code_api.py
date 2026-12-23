@@ -1,7 +1,9 @@
 from typing import Any
 
+from django.core.validators import MinLengthValidator
 from drf_spectacular.utils import PolymorphicProxySerializer, extend_schema
 from rest_framework import serializers
+from rest_framework.generics import GenericAPIView
 from rest_framework.request import Request
 from rest_framework.response import Response
 
@@ -11,6 +13,14 @@ from pyracast.api.serializers import InputSerializer
 from pyracast.db import read_snapshot
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, ErrorCode
 from pyracast.metering.code_state import workspace_code_payload
+from pyracast.metering.directory_search import (
+    MINIMUM_LETTERS,
+    MOST_RESULTS,
+    RegisteredPlant,
+    RegisteredPlants,
+    folded,
+    plants_named,
+)
 from pyracast.metering.plant_codes import (
     PlantCodeState,
     StalePlantCodeError,
@@ -198,3 +208,36 @@ class PlantCodeView(ScopedView[Plant]):
                         expected_version,
                     )
         return Response(serialize_workspace_code(state))
+
+
+class RegisteredPlantsQuery(InputSerializer):
+    name = serializers.CharField(min_length=MINIMUM_LETTERS, max_length=100)
+
+    def validate_name(self, name: str) -> str:
+        MinLengthValidator(MINIMUM_LETTERS)(folded(name))
+        return name
+
+
+class RegisteredPlantOutput(serializers.Serializer[RegisteredPlant]):
+    name = serializers.CharField(read_only=True)
+    code = serializers.CharField(read_only=True)
+
+
+class RegisteredPlantsOutput(serializers.Serializer[RegisteredPlants]):
+    plants = RegisteredPlantOutput(
+        many=True,
+        read_only=True,
+        help_text=f"The closest names first, at most {MOST_RESULTS}.",
+    )
+    more = serializers.BooleanField(read_only=True, help_text="Further plants have this name too.")
+    list_held = serializers.BooleanField(read_only=True)
+
+
+class RegisteredPlantsView(GenericAPIView[Plant]):
+    @extend_schema(parameters=[RegisteredPlantsQuery], responses=RegisteredPlantsOutput)
+    def get(self, request: Request, tenant_id: int) -> Response:
+        del tenant_id
+        query = RegisteredPlantsQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        found = plants_named(query.validated_data["name"])
+        return Response(RegisteredPlantsOutput(found).data)

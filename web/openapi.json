@@ -7475,6 +7475,99 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/registered-plants/": {
+            "get": {
+                "operationId": "tenants_registered_plants_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "name",
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 100,
+                            "minLength": 3
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RegisteredPlantsOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/sites/": {
             "get": {
                 "operationId": "tenants_sites_list",
@@ -14601,6 +14694,43 @@
                 "enum": ["pending", "approved", "suspended", "rejected"],
                 "type": "string",
                 "description": "* `pending` - In review\n* `approved` - Approved\n* `suspended` - Suspended\n* `rejected` - Not approved"
+            },
+            "RegisteredPlantOutput": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "readOnly": true
+                    },
+                    "code": {
+                        "type": "string",
+                        "readOnly": true
+                    }
+                },
+                "required": ["code", "name"]
+            },
+            "RegisteredPlantsOutput": {
+                "type": "object",
+                "properties": {
+                    "plants": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/RegisteredPlantOutput"
+                        },
+                        "readOnly": true,
+                        "description": "The closest names first, at most 8."
+                    },
+                    "more": {
+                        "type": "boolean",
+                        "readOnly": true,
+                        "description": "Further plants have this name too."
+                    },
+                    "list_held": {
+                        "type": "boolean",
+                        "readOnly": true
+                    }
+                },
+                "required": ["list_held", "more", "plants"]
             },
             "RegistrationLicenceChoiceEnum": {
                 "enum": [

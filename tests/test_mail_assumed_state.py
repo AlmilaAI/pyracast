@@ -1,0 +1,352 @@
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
+from html import unescape
+from typing import Any
+
+import pytest
+from django.core import mail
+from django.core.mail import EmailMessage, EmailMultiAlternatives
+from django.db import connection
+
+from pyracast.accounts.authorization import Member
+from pyracast.incidents.models import PlantIncident
+from pyracast.incidents.open_losses import OpenLossQuestionKind
+from pyracast.incidents.operations import record_open_loss_answer, save_incident
+from pyracast.irradiance import local_day_bounds
+from pyracast.mail.errors import NotSentError
+from pyracast.method_forecasts import assumed_state
+from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.plants.models import MethodIssue, Plant
+from tests.support.forecast_replay import HOUR
+from tests.support.invariants import stored_again
+from tests.support.method_email import TODAY
+from tests.support.method_email import local_mail as local_mail
+from tests.support.notification_transmission import replying
+from tests.support.notifications import SLOT, attached_sheet
+from tests.support.pinned_losses import pinned
+from tests.support.updated_forecast_mail import CHANGE, DUE, MINUTE, Morning, mail_plant
+from tests.support.updated_forecast_mail import morning as morning
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+DAY = timedelta(days=1)
+PUBLISHED = SLOT - HOUR
+LABEL = {"en": "In service: ", "tr": "Devrede: "}
+
+
+def _state_loss(
+    morning: Morning,
+    since: date,
+    *,
+    stations: tuple[int, ...] = (),
+    panels: float | None = None,
+    at: datetime = PUBLISHED - 12 * HOUR,
+) -> PlantIncident:
+    morning.at(at)
+    return save_incident(
+        *_scope(morning),
+        kind="inverter",
+        title="Private title",
+        notes="Private notes",
+        starts_at=local_day_bounds(since, "Europe/Istanbul")[0],
+        ends_at=None,
+        effect="stations_out" if stations else "reduced_capacity",
+        stations_out=list(stations),
+        available_dc_mw=panels,
+    )
+
+
+def _scope(morning: Morning) -> tuple[Member, int, int, int]:
+    system = morning.system
+    return (
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        morning.facts.plant_id,
+    )
+
+
+def _answer(morning: Morning, loss: PlantIncident, at: datetime) -> None:
+    morning.at(at)
+    record_open_loss_answer(
+        *_scope(morning),
+        incident_id=loss.pk,
+        expected_revision=loss.revision,
+        question=OpenLossQuestionKind.STILL_SO,
+        previous_answer_id=None,
+    )
+
+
+def _publish(
+    morning: Morning,
+    *losses: PlantIncident,
+    at: datetime = PUBLISHED,
+    power: float = 50,
+    partial: bool = False,
+) -> MethodIssue:
+    row = pinned(morning.publish(at, power, partial=partial), *losses)
+    Plant.objects.filter(pk=row.plant_id).update(forecast_updates_dirty_since=None)
+    return row
+
+
+def _bodies(message: EmailMessage) -> tuple[str, str]:
+    assert isinstance(message, EmailMultiAlternatives)
+    return str(message.body), unescape(str(message.alternatives[0][0]))
+
+
+def _cells(message: EmailMessage) -> list[str]:
+    return [str(cell.value) for row in attached_sheet(message).iter_rows() for cell in row]
+
+
+def _workbook_line(message: EmailMessage, language: str = "en") -> str:
+    (line,) = [text for text in _cells(message) if LABEL[language] in text]
+    return line
+
+
+def _refuse(message: EmailMessage) -> None:
+    raise NotSentError
+
+
+@pytest.mark.parametrize(
+    ("losses", "english", "turkish"),
+    [
+        pytest.param(
+            [(date(2026, 11, 8), (4, 17), None)],
+            "26/28 stations, 92.86 MWp (since 8 November)",
+            "26/28 istasyon, 92,86 MWp (8 Kas\u0131m tarihinden beri)",
+            id="stations",
+        ),
+        pytest.param(
+            [(date(2026, 11, 8), (), 80.0)],
+            "80 MWp (since 8 November)",
+            "80 MWp (8 Kas\u0131m tarihinden beri)",
+            id="panels",
+        ),
+        pytest.param(
+            [(date(2026, 11, 8), (4,), None), (date(2026, 11, 6), (), 80.0)],
+            "27/28 stations, 80 MWp",
+            "27/28 istasyon, 80 MWp",
+            id="different-first-days",
+        ),
+        pytest.param(
+            [(date(2025, 12, 20), (4, 17), None)],
+            "26/28 stations, 92.86 MWp (since 20 December 2025)",
+            "26/28 istasyon, 92,86 MWp (20 Aral\u0131k 2025 tarihinden beri)",
+            id="last-year",
+        ),
+    ],
+)
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_the_mail_of_the_day_a_loss_is_stated_says_what_tomorrow_counts_on(
+    morning: Morning,
+    losses: list[tuple[date, tuple[int, ...], float | None]],
+    english: str,
+    turkish: str,
+    language: str,
+) -> None:
+    morning.configure(SLOT - DAY, language=language)
+    stated = [
+        _state_loss(morning, since, stations=stations, panels=panels, at=PUBLISHED - 2 * HOUR)
+        for since, stations, panels in losses
+    ]
+    _publish(morning, *stated)
+
+    morning.sent()
+
+    (message,) = mail.outbox
+    line = LABEL[language] + (english if language == "en" else turkish)
+    body, html = _bodies(message)
+    total = next(index for index, row in enumerate(body.splitlines()) if "MWh" in row)
+    assert body.splitlines()[total + 1] == line
+    assert f">{line}<" in html.replace("\xa0", " ")
+    assert body.count(LABEL[language]) == html.count(LABEL[language]) == 1
+    assert _workbook_line(message, language).endswith(f": {line}")
+
+
+def test_a_small_plant_reads_its_panels_in_kwp(monkeypatch: pytest.MonkeyPatch) -> None:
+    morning = mail_plant(monkeypatch, small=True)
+    loss = _state_loss(morning, TODAY, stations=(4, 17), at=PUBLISHED - 2 * HOUR)
+    _publish(morning, loss, power=0.005)
+    morning.sent()
+    line = "In service: 26/28 stations, 46.43 kWp (since 10 November)"
+    assert line in _bodies(mail.outbox[-1])[0].splitlines()
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_an_incomplete_day_keeps_the_line(morning: Morning, partial: bool) -> None:
+    loss = _state_loss(morning, TODAY, stations=(4,), at=PUBLISHED - 2 * HOUR)
+    _publish(morning, loss, partial=partial)
+    morning.sent()
+    body, _ = _bodies(mail.outbox[-1])
+    assert ("no daily total is given" in body) is partial
+    assert body.count("In service: 27/28 stations, 96.43 MWp (since 10 November)") == 1
+
+
+def test_the_question_about_every_loss_replaces_the_line_in_the_body_alone(
+    morning: Morning,
+) -> None:
+    first = _state_loss(morning, date(2026, 11, 8), stations=(4,))
+    second = _state_loss(morning, date(2026, 11, 6), panels=80)
+    _publish(morning, first, second)
+
+    morning.sent()
+
+    (message,) = mail.outbox
+    body, html = _bodies(message)
+    assert "1 inverter station out since 8 Nov 2026. Still out?" in body
+    assert "Only 80 MWp of panel capacity in service since 6 Nov 2026. Still so?" in body
+    assert LABEL["en"] not in body
+    assert LABEL["en"] not in html
+    assert _workbook_line(message).endswith("In service: 27/28 stations, 80 MWp")
+
+
+def test_the_line_stays_while_one_of_two_like_losses_is_not_asked_about(morning: Morning) -> None:
+    resting = _state_loss(morning, date(2026, 11, 8), stations=(4,))
+    asked = _state_loss(morning, date(2026, 11, 8), stations=(17,))
+    _answer(morning, resting, PUBLISHED - 11 * HOUR)
+    _publish(morning, resting, asked)
+
+    morning.sent()
+
+    body, _ = _bodies(mail.outbox[-1])
+    assert body.count("1 inverter station out since 8 Nov 2026. Still out?") == 1
+    assert "In service: 26/28 stations, 92.86 MWp (since 8 November)" in body.splitlines()
+
+
+def test_a_question_about_a_full_stop_does_not_replace_the_line(morning: Morning) -> None:
+    loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
+    _answer(morning, loss, PUBLISHED - 11 * HOUR)
+    morning.outage(PUBLISHED - 11 * HOUR, since=TODAY - DAY)
+    _publish(morning, loss)
+
+    morning.sent()
+
+    (message,) = mail.outbox
+    lines = _bodies(message)[0].splitlines()
+    note = lines.index("Includes the recorded full outage. Without it: 100.00 MWh.")
+    assert lines[note + 1] == "In service: 26/28 stations, 92.86 MWp (since 8 November)"
+    assert any("recorded as stopped since 9 Nov 2026" in line for line in lines)
+    assert _workbook_line(message)
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_on_a_retry_the_line_takes_the_place_of_an_answered_question(
+    morning: Morning, answered: bool
+) -> None:
+    loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
+    _publish(morning, loss)
+    row = morning.regular()
+    with replying(_refuse):
+        assert not process_notification(row.pk, SLOT)
+    row.refresh_from_db()
+    frozen = row.prepared_message
+    assert frozen is not None
+    question = "2 inverter stations out since 8 Nov 2026. Still out?"
+    assert question in frozen["body"]
+    if answered:
+        _answer(morning, loss, SLOT + MINUTE)
+    retry_at = max(row.available_at, SLOT + 2 * MINUTE)
+    morning.at(retry_at)
+
+    with _state_reads("SELECT 1 / 0", morning.patch) as reads:
+        assert process_notification(row.pk, retry_at)
+
+    assert reads
+    (message,) = mail.outbox
+    body, html = _bodies(message)
+    line = "In service: 26/28 stations, 92.86 MWp (since 8 November)"
+    if answered:
+        assert question not in body
+        assert line in body.splitlines()
+        assert line in html.replace("\xa0", " ")
+    else:
+        assert body == frozen["body"]
+        assert html == unescape(frozen["html"])
+    assert _workbook_line(message).endswith(line)
+
+
+@contextmanager
+def _state_reads(answer: str, patch: pytest.MonkeyPatch) -> Iterator[list[int]]:
+    """The database itself runs `answer` for every statement that reads the plant state."""
+    read: Callable[..., Any] = assumed_state.safe_assumed_state
+    reads: list[int] = []
+
+    def run(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+        return execute(answer, None, many, context)
+
+    def answered(issue: MethodIssue, **options: Any) -> Any:
+        reads.append(issue.pk)
+        with connection.execute_wrapper(run):
+            return read(issue, **options)
+
+    with patch.context() as own:
+        own.setattr(assumed_state, "READ_LIMIT", timedelta(milliseconds=200))
+        own.setattr(assumed_state, "safe_assumed_state", answered)
+        yield reads
+
+
+def _due_mail(
+    morning: Morning, loss: PlantIncident, *, update: bool
+) -> tuple[NotificationDelivery, datetime, MethodIssue]:
+    published = _publish(morning, loss)
+    if not update:
+        return morning.regular(), SLOT, published
+    morning.sent()
+    published = _publish(morning, loss, at=CHANGE, power=45)
+    return morning.update(CHANGE), DUE, published
+
+
+@pytest.mark.parametrize("update", [False, True])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param("SELECT 1 / 0", id="refused"),
+        pytest.param("SELECT pg_sleep(5)", id="time-limit"),
+        pytest.param("SELECT pg_terminate_backend(pg_backend_pid())", id="session-lost"),
+        pytest.param("", id="damaged"),
+    ],
+)
+def test_an_unreadable_state_costs_the_mail_only_the_line(
+    morning: Morning, caplog: pytest.LogCaptureFixture, update: bool, answer: str
+) -> None:
+    loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
+    _answer(morning, loss, PUBLISHED - 11 * HOUR)
+    row, at, published = _due_mail(morning, loss, update=update)
+    morning.at(at)
+    caplog.clear()
+
+    if answer:
+        with _state_reads(answer, morning.patch) as reads:
+            assert process_notification(row.pk, at)
+        assert reads == [published.pk]
+    else:
+        stored_again(published, inputs={**published.inputs, "facts_sha256": "0" * 64})
+        assert process_notification(row.pk, at)
+
+    row.refresh_from_db()
+    assert (row.status, row.attempts, row.is_update) == ("sent", 1, update)
+    assert row.method_issue_id == published.pk
+    assert row.prepared_message is not None
+    assert "assumed_state" not in row.prepared_message["report_context"]
+    message = mail.outbox[-1]
+    body, html = _bodies(message)
+    assert ("90.00 MWh" if update else "100.00 MWh") in body
+    assert LABEL["en"] not in body
+    assert LABEL["en"] not in html
+    assert not any(LABEL["en"] in text for text in _cells(message))
+    event = "assumed_state_read_failed" if answer else "step=assumed_state"
+    assert caplog.text.count(event) == 1
+
+
+def test_an_update_carries_the_line(morning: Morning) -> None:
+    loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
+    _answer(morning, loss, PUBLISHED - 11 * HOUR)
+    row, at, _ = _due_mail(morning, loss, update=True)
+    assert process_notification(row.pk, at)
+    assert len(mail.outbox) == 2
+    for message in mail.outbox:
+        line = "In service: 26/28 stations, 92.86 MWp (since 8 November)"
+        assert line in _bodies(message)[0].splitlines()
+        assert _workbook_line(message).endswith(line)

@@ -1197,9 +1197,15 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
     ]
 
     asked_body = str(asked_sent.body)
-    control_body = str(control_sent.body)
     asked_html = str(asked_sent.alternatives[0][0])
-    control_html = str(control_sent.alternatives[0][0])
+    # Without questions the assumed plant state stands in their place, a note under the total.
+    label = "In service: " if language == "en" else "Devrede: "
+    assert label not in asked_body
+    assert label not in asked_html
+    control_body, control_html = (
+        "".join(row for row in text.splitlines(keepends=True) if label not in row)
+        for text in (str(control_sent.body), str(control_sent.alternatives[0][0]))
+    )
     assert "\xa0" not in asked_body
     assert "Assumes:" not in asked_body
     assert "Varsay\u0131m:" not in asked_body

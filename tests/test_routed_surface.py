@@ -48,6 +48,7 @@ API_ROUTES = sorted(
         (TENANT + "market-participant/balance-groups/", ("POST",)),
         (TENANT + "members/", ("GET",)),
         (TENANT + "members/<int:user_id>/", ("DELETE",)),
+        (TENANT + "registered-plants/", ("GET",)),
         (TENANT + "sites/", ("GET", "POST")),
         (TENANT + "sites/location-check/", ("POST",)),
         (TENANT + "sites/preview/", ("POST",)),

@@ -1,11 +1,21 @@
+import hashlib
+from collections.abc import Iterable
 from datetime import datetime, timedelta
 
 from django.utils import timezone
 
 from pyracast.background.deadlines import ACTORS
 from pyracast.epias import EpiasClient, EpiasPlant
-from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
+from pyracast.metering.directory_models import (
+    DirectoryContent,
+    DirectoryEdition,
+    DirectoryEntry,
+    DirectoryHead,
+    DirectoryRefresh,
+    DirectoryScope,
+)
 from pyracast.metering.directory_reconcile import reconcile_market_directory
+from pyracast.metering.eic_directory import directory_match_key
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_directory import (
     request_directory_refresh,
@@ -54,3 +64,39 @@ def check_proposal(proposal_id: int, *, client: EpiasClient, now: datetime | Non
     ):
         publish(DirectoryScope.SETTLEMENT, client, at)
     reconcile_market_directory(at)
+
+
+def hold_directory(
+    rows: Iterable[tuple[str, str, str]], scope: DirectoryScope = DirectoryScope.REALTIME
+) -> None:
+    """Publish a list of (name, short name, code) as the current one."""
+    plants = list(rows)
+    now = timezone.now()
+    content = DirectoryContent.objects.create(
+        scope=scope,
+        content_sha256=hashlib.sha256(repr(plants).encode()).hexdigest(),
+        entry_count=len(plants),
+        keyed_entry_count=1,
+    )
+    DirectoryEntry.objects.bulk_create(
+        DirectoryEntry(
+            scope=scope,
+            content=content,
+            provider_plant_id=90000 + index,
+            eic=eic,
+            match_eic=directory_match_key(eic),
+            name=name,
+            short_name=short_name,
+        )
+        for index, (name, short_name, eic) in enumerate(plants)
+    )
+    head, _ = DirectoryHead.objects.get_or_create(scope=scope)
+    head.current_edition = DirectoryEdition.objects.create(
+        scope=scope,
+        content=content,
+        previous_edition=head.current_edition,
+        acquired_at=now,
+        published_at=now,
+        content_changed=True,
+    )
+    head.save()

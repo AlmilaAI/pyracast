@@ -70,6 +70,7 @@ from tests.support.change_request_boundaries import (
     review_fingerprint,
 )
 from tests.support.domain import NOW, System, make_system
+from tests.support.market_directory import hold_directory
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import method_email as method_email
@@ -272,6 +273,9 @@ CUSTOMER_FIELDS = {
     "effect",
     "effective",
     "eic",
+    "list_held",
+    "more",
+    "plants",
     "eligible",
     "email",
     "enabled",
@@ -935,6 +939,8 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
         for offset in (-1, -2):
             day = local_day(offset).isoformat()
             yield {"start_date": day, "end_date": day}
+    elif route.endswith("/registered-plants/"):
+        yield {"name": "solar"}
     else:
         yield {}
 
@@ -1030,6 +1036,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         official_day(read, mapping, offset)
     company_plan(read, -1, {12: 12}, priced=True)
     candidate_ids = _outage_candidates(read)
+    hold_directory([("Solar Plain", "Solar", "40W0000000000014")])
     upload = read.client.post(
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{read.plant.pk}/production/imports/",
         {
@@ -1050,7 +1057,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "job_id": job_id,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 24
+    assert len(routes) == 25
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
@@ -1094,6 +1101,8 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                         [sent] = data["deliveries"]
                         assert sent["id"] == delivery.pk
                         assert sent["status"] == "sent"
+                    elif route.endswith("/registered-plants/"):
+                        assert [plant["name"] for plant in data["plants"]] == ["Solar Plain"]
                     elif route.endswith("/sites/"):
                         [site] = [row for row in data["results"] if row["id"] == system.region.pk]
                         assert site["reminder"]["last_delivery"]["status"] == "sent"

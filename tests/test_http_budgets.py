@@ -45,6 +45,7 @@ NOT_POLLED = frozenset(
         "api/tenants/<int:tenant_id>/members/",
         "api/tenants/<int:tenant_id>/market-participant/",
         "api/tenants/<int:tenant_id>/invitations/",
+        "api/tenants/<int:tenant_id>/registered-plants/",
         "api/tenants/<int:tenant_id>/trash/regions/",
         f"{REGION}location-change-requests/",
         f"{REGION}reminders/",

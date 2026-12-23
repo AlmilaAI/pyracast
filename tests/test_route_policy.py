@@ -58,11 +58,12 @@ TENANT = "api/tenants/<int:tenant_id>/"
 REGION = TENANT + "regions/<int:region_id>/"
 PLANT = REGION + "plants/<int:plant_id>/"
 PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL = "public", "account", "member", "admin", "personal"
-FORECAST, DAYS, IMPORT, SUBMISSION, INVITATION = (
+FORECAST, DAYS, IMPORT, SUBMISSION, PLANT_SEARCH, INVITATION = (
     "forecast",
     "days",
     "production_import",
     "submission",
+    "plant_search",
     "invitation",
 )
 POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
@@ -88,6 +89,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "market-participant/": {"GET": (MEMBER, None), "PUT": (ADMIN, None)},
     TENANT + "market-participant/balance-groups/": {"POST": (ADMIN, None)},
+    TENANT + "registered-plants/": {"GET": (ADMIN, PLANT_SEARCH)},
     TENANT + "sites/": {"GET": (MEMBER, None), "POST": (ADMIN, SUBMISSION)},
     TENANT + "sites/location-check/": {"POST": (ADMIN, SUBMISSION)},
     TENANT + "sites/preview/": {"POST": (MEMBER, None)},
@@ -176,6 +178,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
     TENANT + "market-participant/": {"GET": OK, "PUT": INVALID},
     TENANT + "market-participant/balance-groups/": {"POST": INVALID},
+    TENANT + "registered-plants/": {"GET": INVALID},
     TENANT + "sites/": {"GET": OK, "POST": INVALID},
     TENANT + "sites/location-check/": {"POST": INVALID},
     TENANT + "sites/preview/": {"POST": INVALID},

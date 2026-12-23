@@ -474,6 +474,7 @@ VISIT_ACTIVITY = (
         "Balance group updated",
         "Dengeden sorumlu grup güncellendi",
     ),
+    ("GET", "registered-plants", "Plant name search", "Santral ad\u0131 aramas\u0131"),
     ("GET", "trash/regions", "Deleted plants", "Silinen santraller"),
     (
         "GET",
