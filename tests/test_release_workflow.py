@@ -888,30 +888,14 @@ BROWSER_DEPENDENCIES = {
 }
 
 
-DEPENDENCIES = "install-deps chromium"
-BROWSER = "install chromium"
-PACKAGE_REPAIR = "noninteractive dpkg --configure -a"
-STALLED_DEPENDENCIES = [f"90 {DEPENDENCIES}", PACKAGE_REPAIR]
-
-
-def _install_chromium(
-    tmp_path: Path, statuses: list[int], locked_repairs: int = 0
-) -> tuple[int, list[str]]:
+def _install_chromium(tmp_path: Path, statuses: list[int]) -> tuple[int, list[str]]:
     fakes = tmp_path / "bin"
     fakes.mkdir()
     log = tmp_path / "calls.log"
     answers = tmp_path / "statuses"
     answers.write_text("".join(f"{status}\n" for status in statuses), encoding="utf-8")
-    _write_fake_tool(fakes, "sudo", 'exec "$@"')
+    _write_fake_tool(fakes, "sudo", 'echo "sudo $*" >> "$LOG_FILE"')
     _write_fake_tool(fakes, "node", "exit 1")
-    _write_fake_tool(
-        fakes,
-        "dpkg",
-        'echo "$DEBIAN_FRONTEND dpkg $*" >> "$LOG_FILE"\n'
-        '[[ $(grep -c "dpkg --configure" "$LOG_FILE") -gt $LOCKED_REPAIRS ]] || exit 2\n'
-        "exit 1",
-    )
-    _write_fake_tool(fakes, "sleep", 'echo "sleep $*" >> "$LOG_FILE"')
     _write_fake_tool(
         fakes,
         "timeout",
@@ -931,7 +915,6 @@ def _install_chromium(
             "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
             "LOG_FILE": str(log),
             "STATUSES": str(answers),
-            "LOCKED_REPAIRS": str(locked_repairs),
         },
         capture=True,
     )
@@ -940,54 +923,21 @@ def _install_chromium(
 
 
 @pytest.mark.parametrize(
-    ("statuses", "calls", "expected_status"),
+    ("statuses", "limits", "expected_status"),
     [
-        pytest.param([0, 0], [f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 0, id="first attempt"),
-        pytest.param(
-            [124, 0, 0],
-            [*STALLED_DEPENDENCIES, f"90 {DEPENDENCIES}", f"90 {BROWSER}"],
-            0,
-            id="one stall",
-        ),
-        pytest.param(
-            [137, 124, 0, 124, 0],
-            [*STALLED_DEPENDENCIES * 2, f"0 {DEPENDENCIES}", *[f"90 {BROWSER}"] * 2],
-            0,
-            id="stalls of both",
-        ),
-        pytest.param(
-            [124, 124, 137],
-            [*STALLED_DEPENDENCIES * 2, f"0 {DEPENDENCIES}"],
-            137,
-            id="killed last attempt",
-        ),
-        pytest.param([100], [f"90 {DEPENDENCIES}"], 100, id="failed packages"),
-        pytest.param([0, 1], [f"90 {DEPENDENCIES}", f"90 {BROWSER}"], 1, id="failed browser"),
+        pytest.param([0], [90], 0, id="first attempt"),
+        pytest.param([124, 0], [90, 90], 0, id="one stall"),
+        pytest.param([137, 124, 0], [90, 90, 0], 0, id="two stalls"),
+        pytest.param([124, 124, 137], [90, 90, 0], 137, id="killed last attempt"),
+        pytest.param([1], [90], 1, id="failed download"),
     ],
 )
-def test_a_stalled_chromium_installation_is_repeated_and_a_failed_one_is_not(
-    tmp_path: Path, statuses: list[int], calls: list[str], expected_status: int
+def test_only_the_browser_is_installed_and_only_a_stalled_download_is_repeated(
+    tmp_path: Path, statuses: list[int], limits: list[int], expected_status: int
 ) -> None:
+    calls = [f"{limit} install --only-shell chromium" for limit in limits]
+
     assert _install_chromium(tmp_path, statuses) == (expected_status, calls)
-
-
-@pytest.mark.parametrize(
-    ("locked_repairs", "repairs"),
-    [
-        pytest.param(2, 3, id="released"),
-        pytest.param(100, 60, id="never released"),
-    ],
-)
-def test_a_package_repair_waits_for_the_lock_of_the_stopped_attempt(
-    tmp_path: Path, locked_repairs: int, repairs: int
-) -> None:
-    waits = min(locked_repairs, repairs)
-    repair_calls = [PACKAGE_REPAIR, "sleep 1"] * waits + [PACKAGE_REPAIR] * (repairs - waits)
-
-    assert _install_chromium(tmp_path, [124, 0, 0], locked_repairs) == (
-        0,
-        [f"90 {DEPENDENCIES}", *repair_calls, f"90 {DEPENDENCIES}", f"90 {BROWSER}"],
-    )
 
 
 def test_browser_scenarios_run_as_a_standalone_suite_with_their_own_traces() -> None:

@@ -14,7 +14,8 @@ import styles from "./outage-editor.module.css";
 
 type Schemas = components["schemas"];
 type Reason = Schemas["IncidentKindEnum"];
-type Draft = { starts: string; ends: string };
+// `length`, in milliseconds, is what a move of the start keeps; it is open while the first start is still being typed.
+type Draft = { starts: string; ends: string; length: number | null };
 
 const PLANNED_REASONS = [
     "maintenance",
@@ -25,13 +26,48 @@ const PLANNED_REASONS = [
 const PLANNING_DAYS = 14;
 const MOST_PERIODS = 12;
 const WHOLE_HOUR = "3600";
+const HOUR_MS = 3_600_000;
 
 const hourInput = (value: string | number, timezone: string) =>
     `${toPlantInput(value, timezone).slice(0, 13)}:00`;
 
 function hourLater(value: string, timezone: string): string {
     const at = fromPlantInput(value, timezone);
-    return at ? hourInput(Date.parse(at) + 3_600_000, timezone) : "";
+    return at ? hourInput(Date.parse(at) + HOUR_MS, timezone) : "";
+}
+
+function lengthOf(starts: string, ends: string, timezone: string) {
+    const from = fromPlantInput(starts, timezone);
+    const to = fromPlantInput(ends, timezone);
+    const length = from && to ? Date.parse(to) - Date.parse(from) : 0;
+    return length > 0 ? length : null;
+}
+
+const drafted = (starts: string, ends: string, timezone: string): Draft => ({
+    starts,
+    ends,
+    length: lengthOf(starts, ends, timezone),
+});
+
+const settled = (period: Draft, timezone: string): Draft => ({
+    ...period,
+    length: period.length ?? lengthOf(period.starts, period.ends, timezone),
+});
+
+function withStart(period: Draft, starts: string, timezone: string): Draft {
+    const at = fromPlantInput(starts, timezone);
+    // The end follows a complete start only, and never one it was itself entered before.
+    if (
+        !at ||
+        (period.length === null && lengthOf(starts, period.ends, timezone))
+    )
+        return { ...period, starts };
+    const length = period.length ?? HOUR_MS;
+    return {
+        starts,
+        ends: hourInput(Date.parse(at) + length, timezone),
+        length,
+    };
 }
 
 export function PlanFields({
@@ -53,21 +89,27 @@ export function PlanFields({
         (stopHours.length
             ? stopHours.slice(0, several ? MOST_PERIODS : 1)
             : [outage]
-        ).map((period) => ({
-            starts: toPlantInput(period?.starts_at, timezone),
-            ends: toPlantInput(period?.ends_at, timezone),
-        })),
+        ).map((period) =>
+            drafted(
+                toPlantInput(period?.starts_at, timezone),
+                toPlantInput(period?.ends_at, timezone),
+                timezone,
+            ),
+        ),
     );
     const [bounds] = useState(() => ({
         min: hourInput(Date.now(), timezone),
         max: `${plantDay(timezone, PLANNING_DAYS + 1)}T00:00`,
     }));
-    const change = (changed: number, next: Partial<Draft>) =>
+    const change = (changed: number, next: (period: Draft) => Draft) =>
         setPeriods((current) =>
             current.map((period, index) =>
-                index === changed ? { ...period, ...next } : period,
+                index === changed ? next(period) : period,
             ),
         );
+    // A start is entered once its field is left, or tapped again: a phone's picker leaves the focus in it.
+    const settle = (index: number) =>
+        change(index, (current) => settled(current, timezone));
     const last = periods[periods.length - 1];
     const next = last?.ends ? hourLater(last.ends, timezone) : "";
     const reasons: readonly Reason[] =
@@ -99,15 +141,13 @@ export function PlanFields({
                         step={WHOLE_HOUR}
                         {...bounds}
                         value={period.starts}
+                        onBlur={() => settle(index)}
+                        onClick={() => settle(index)}
                         onChange={(event) => {
                             const starts = event.currentTarget.value;
-                            change(index, {
-                                starts,
-                                // The end follows the start, so the day is entered once.
-                                ...(period.ends > starts
-                                    ? {}
-                                    : { ends: hourLater(starts, timezone) }),
-                            });
+                            change(index, (current) =>
+                                withStart(current, starts, timezone),
+                            );
                         }}
                         required
                     />
@@ -118,11 +158,16 @@ export function PlanFields({
                         step={WHOLE_HOUR}
                         {...bounds}
                         value={period.ends}
-                        onChange={(event) =>
-                            change(index, {
-                                ends: event.currentTarget.value,
-                            })
-                        }
+                        onChange={(event) => {
+                            const ends = event.currentTarget.value;
+                            change(index, (current) => ({
+                                ...current,
+                                ends,
+                                length:
+                                    lengthOf(current.starts, ends, timezone) ??
+                                    current.length,
+                            }));
+                        }}
                         required
                     />
                 </div>
@@ -145,10 +190,11 @@ export function PlanFields({
                             onClick={() =>
                                 setPeriods([
                                     ...periods,
-                                    {
-                                        starts: next,
-                                        ends: hourLater(next, timezone),
-                                    },
+                                    drafted(
+                                        next,
+                                        hourLater(next, timezone),
+                                        timezone,
+                                    ),
                                 ])
                             }
                         >

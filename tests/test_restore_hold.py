@@ -397,7 +397,8 @@ def test_a_restore_ends_every_session_and_support_visit(
 
 
 def operations_row(page: str, scheduled_for: datetime) -> str:
-    (row,) = [row for row in page.split("<tr>") if f'datetime="{scheduled_for.isoformat()}"' in row]
+    shown = timezone.localtime(scheduled_for, ZoneInfo("Europe/Istanbul")).isoformat()
+    (row,) = [row for row in page.split("<tr>") if f'datetime="{shown}"' in row]
     return row
 
 

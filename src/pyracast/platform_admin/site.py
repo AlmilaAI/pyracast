@@ -1,13 +1,15 @@
 from collections.abc import Callable
 from functools import partial, update_wrapper
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from django.contrib import admin
 from django.contrib.auth import REDIRECT_FIELD_NAME
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect
-from django.template.response import TemplateResponse
+from django.template.response import SimpleTemplateResponse, TemplateResponse
 from django.urls import URLPattern, URLResolver, path, reverse
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
@@ -61,7 +63,9 @@ from pyracast.platform_admin.retrospective import (
     retrospective_preview,
     retrospective_progress,
 )
+from pyracast.regions.zones import ISTANBUL_ZONE
 
+CONSOLE_ZONE = ZoneInfo(ISTANBUL_ZONE)
 _REPLACED_SITE_ROUTES = {
     "autocomplete",
     "index",
@@ -74,7 +78,19 @@ WORKSPACE = "workspaces/<int:tenant_id>/"
 ACCOUNT = "provider-accounts/<int:account_id>/"
 
 
+def in_local_time[V: Callable[..., Any]](view: V) -> V:
+    def localized(request: HttpRequest, *args: Any, **kwargs: Any) -> Any:
+        with timezone.override(CONSOLE_ZONE):
+            response = view(request, *args, **kwargs)
+            # Django renders a template response only after the view, outside the override.
+            return response.render() if isinstance(response, SimpleTemplateResponse) else response
+
+    return cast(V, update_wrapper(localized, view))
+
+
 class PlatformAdminSite(admin.AdminSite):
+    enable_nav_sidebar = False
+
     def has_permission(self, request: HttpRequest) -> bool:
         return has_platform_admin_session(request)
 
@@ -105,7 +121,7 @@ class PlatformAdminSite(admin.AdminSite):
         view = contained(view)
         if needs_confirmation:
             view = self._confirmed(view)
-        return super().admin_view(view, cacheable)
+        return super().admin_view(in_local_time(view), cacheable)
 
     def _confirmed[V: Callable[..., Any]](self, view: V) -> V:
         def confirmed(request: HttpRequest, *args: Any, **kwargs: Any) -> Any:

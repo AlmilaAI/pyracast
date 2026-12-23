@@ -39,10 +39,10 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Earlier weather runs at tier 3 after ordinary work and before internal tasks, rotating by last turn. Workers
   recheck priority at claim, reservation and send; new priority cancels unsent calls and refunds debits
   ([earlier weather](weather-extensions.md)).
-- `PRODUCTION_IMPORT` runs on `retrospective` at tier −1, for internal workspaces after all ordinary work;
-  reading and writing claim separately without buying weather, and completion requests preparation once.
-- Cancelling a claim fences its worker until lease end. Retention expires unfinished uploads after 24 hours;
-  terminal jobs clear uploads and keep refused rows.
+- `PRODUCTION_IMPORT` runs on `retrospective` at tier −1, for internal workspaces after ordinary work;
+  reading and writing claim separately, and completion requests preparation once.
+- Cancelling a claim fences its worker until lease end. An upload expires 24 hours after it came or was
+  confirmed; terminal jobs clear uploads and keep refused rows.
 - Job kinds need actors in `src/pyracast/orchestration/kinds.py` and bounds in
   `pyracast.background.deadlines.ACTORS`. Lock loss ends quietly and escaped
   exceptions dead-letter. Time limits activate after `process_boot` (`worker`);

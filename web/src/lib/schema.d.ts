@@ -3543,7 +3543,7 @@ export interface components {
             intervals: components["schemas"]["ProductionIntervalOutput"][];
         };
         ProductionImportOutput: {
-            id: number | null;
+            id: number;
             file_name: string;
             status: components["schemas"]["ProductionImportOutputStatusEnum"];
             stop_reason: string;
@@ -3559,8 +3559,6 @@ export interface components {
                 [key: string]: unknown;
             };
             has_refused_rows: boolean;
-            sensors_only: boolean;
-            duplicate_of_existing: boolean;
             /** Format: date-time */
             finished_at: string | null;
             display_units: components["schemas"]["DisplayUnitsOutput"];

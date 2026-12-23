@@ -1,11 +1,14 @@
+import logging
 import math
 import secrets
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
+logger = logging.getLogger(__name__)
 _MAX_RETRY_SECONDS = (datetime.max - datetime.min) // timedelta(seconds=1)
 MAX_RETRY_AT = datetime.max.replace(tzinfo=UTC) - timedelta(days=1)
 MAX_JITTER_SECONDS = 30
+LONGEST_PAUSE_SECONDS = 86_400
 
 
 def checked_jitter_seconds(value: int) -> int:
@@ -30,6 +33,14 @@ def retry_after_seconds(value: str | None) -> int | None:
     except ValueError, TypeError, OverflowError:
         return None
     return max(0, min(_MAX_RETRY_SECONDS, seconds))
+
+
+def retry_after_within_a_day(value: str | None, service: str) -> int | None:
+    seconds = retry_after_seconds(value)
+    if seconds is None or seconds <= LONGEST_PAUSE_SECONDS:
+        return seconds
+    logger.warning("retry_after_shortened service=%s seconds=%s", service, seconds)
+    return LONGEST_PAUSE_SECONDS
 
 
 def retryable_status(status: int) -> bool:

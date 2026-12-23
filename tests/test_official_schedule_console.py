@@ -5,11 +5,13 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from re import DOTALL, findall, search
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.messages import get_messages
 from django.test import Client, SimpleTestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.formats import date_format
 
 from pyracast.epias import TIMEZONE
@@ -522,8 +524,9 @@ def test_advanced_plan_details_show_only_the_latest_saved_plan(
     assert f"<dt>{saved_at}</dt>" in facts
     saved_stamp = mapping.receipts.get(target_date=TODAY).knowledge.available_at
     assert saved_stamp == NOW
-    assert f'<time datetime="{saved_stamp.isoformat()}">' in facts
-    assert retrieved.isoformat() not in facts
+    saved_local = timezone.localtime(saved_stamp, ZoneInfo("Europe/Istanbul"))
+    assert f'<time datetime="{saved_local.isoformat()}">' in facts
+    assert retrieved.date().isoformat() not in facts
     assert f"<dd>{TODAY.day} " in facts
     for removed in (former_heading, tomorrow, former_time):
         assert removed not in html

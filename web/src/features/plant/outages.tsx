@@ -19,7 +19,12 @@ import { isCheckedLoss, isPartial, stopHoursFragment } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
-import { UnconfirmedNotice, WriteFailure, type Submitted } from "@/ui/form";
+import {
+    followSubmission,
+    UnconfirmedNotice,
+    WriteFailure,
+    type Submitted,
+} from "@/ui/form";
 import { Resource } from "@/ui/resource";
 import { Notice } from "@/ui/ui";
 import { useCodeLabel, useLabel, useReceipt } from "@/ui/vocabulary";
@@ -221,7 +226,7 @@ export function Outages({
             change: entered,
         });
         const phase = next.workflow?.phase;
-        if (next === screen || phase?.status !== "sending") return;
+        if (next === screen || phase?.status !== "sending") return "held";
         setScreen(next);
         const { change, key } = phase.sent;
         setReturnOutcome(null);
@@ -250,7 +255,7 @@ export function Outages({
                 });
                 setScreen(reset);
                 setPendingConfirm({ impact, change, key });
-                return;
+                return "held";
             }
             setPendingConfirm(null);
             const current =
@@ -284,11 +289,12 @@ export function Outages({
         const target = pendingConfirm;
         setConfirmError(null);
         try {
-            const follow = await submit(target.change, {
-                confirmLargeUpdate: true,
-                reuseKey: target.key,
-            });
-            await follow?.();
+            await followSubmission(
+                await submit(target.change, {
+                    confirmLargeUpdate: true,
+                    reuseKey: target.key,
+                }),
+            );
         } catch (error) {
             setConfirmError(error);
         }
@@ -499,7 +505,8 @@ export function Outages({
                     planning={
                         editing.kind === "create"
                             ? !!editing.planned
-                            : editing.outage.status === "planned"
+                            : (editing.stale?.before ?? editing.outage)
+                                  .status === "planned"
                     }
                     stopHours={
                         editing.kind === "create"

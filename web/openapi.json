@@ -13425,8 +13425,7 @@
                 "type": "object",
                 "properties": {
                     "id": {
-                        "type": "integer",
-                        "nullable": true
+                        "type": "integer"
                     },
                     "file_name": {
                         "type": "string"
@@ -13464,12 +13463,6 @@
                     "has_refused_rows": {
                         "type": "boolean"
                     },
-                    "sensors_only": {
-                        "type": "boolean"
-                    },
-                    "duplicate_of_existing": {
-                        "type": "boolean"
-                    },
                     "finished_at": {
                         "type": "string",
                         "format": "date-time",
@@ -13481,7 +13474,6 @@
                 },
                 "required": [
                     "display_units",
-                    "duplicate_of_existing",
                     "file_name",
                     "file_unit",
                     "finished_at",
@@ -13492,7 +13484,6 @@
                     "progress",
                     "review",
                     "review_version",
-                    "sensors_only",
                     "status",
                     "stop_reason",
                     "timezone"

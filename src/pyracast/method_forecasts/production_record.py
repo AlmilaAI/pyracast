@@ -1,11 +1,12 @@
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from django.db.models import Exists, OuterRef
+
 from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.incidents.evidence import select_incidents
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
-from pyracast.plants.measurements import manual_heads_in_use
 from pyracast.plants.models import (
     MeasurementBasis,
     ObservationQuality,
@@ -13,6 +14,7 @@ from pyracast.plants.models import (
     PlantConfiguration,
     ProductionObservation,
 )
+from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.production import plant_today
 
 # From this age the forecast is measurably weaker; the summer months lose it sooner.
@@ -47,10 +49,20 @@ def _has_automatic_meter(plant: Plant, configuration: PlantConfiguration) -> boo
 def _newest_uploaded_day(
     plant: Plant, configuration: PlantConfiguration, now: datetime
 ) -> date | None:
+    entries = ProductionObservation.objects.filter(
+        manual_observation_scope(plant.pk, configuration.measurement_basis),
+        is_current=True,
+        is_reverted=False,
+        ends_at__lte=now,
+    )
+    # As in effective_entries: an entry of a later code run, whatever its quality, replaces it.
+    replacements = entries.filter(
+        code_run__gt=OuterRef("code_run"),
+        starts_at__lt=OuterRef("ends_at"),
+        ends_at__gt=OuterRef("starts_at"),
+    )
     newest = (
-        manual_heads_in_use(
-            configuration, ProductionObservation.objects.filter(is_current=True), now
-        )
+        entries.exclude(Exists(replacements))
         .exclude(quality=ObservationQuality.INVALID)
         .order_by("-starts_at")
         .values_list("starts_at", flat=True)

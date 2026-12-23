@@ -124,14 +124,18 @@ def test_a_plant_with_an_automatic_meter_is_never_asked(morning: Morning) -> Non
     assert old_production_day(_plant(morning), SLOT) == TODAY - 30 * DAY
 
 
-def test_a_reading_marked_invalid_hides_the_one_from_before_the_meter(morning: Morning) -> None:
-    newest = TODAY - 20 * DAY
-    _upload(morning, newest)
-    _upload(morning, TODAY - 2 * DAY)
+@pytest.mark.parametrize("earlier_run", [0, 1])
+def test_a_reading_marked_invalid_under_a_later_plant_code_hides_the_earlier_one(
+    morning: Morning, earlier_run: int
+) -> None:
     PlantConfiguration.objects.filter(plant_id=morning.facts.plant_id).update(
-        code_run=1, eic="40X000000000001R"
+        code_run=2, eic="40X000000000001R"
     )
-    _upload(morning, TODAY - 2 * DAY, quality="invalid", code_run=1)
+    newest = TODAY - 20 * DAY
+    _upload(morning, newest, code_run=earlier_run)
+    _upload(morning, TODAY - 2 * DAY, code_run=earlier_run)
+    assert old_production_day(_plant(morning), SLOT) is None
+    _upload(morning, TODAY - 2 * DAY, quality="invalid", code_run=2)
     assert old_production_day(_plant(morning), SLOT) == newest
 
 

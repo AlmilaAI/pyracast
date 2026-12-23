@@ -56,6 +56,7 @@ AS_OF = datetime(2026, 12, 10, 10, 0, 5, tzinfo=UTC)
 TODAY = AS_OF.date()
 DECLARED_START = date(2025, 1, 1)
 ANNUAL_FLOOR = date(2025, 12, 10)
+JUNE = date(2026, 6, 1)
 ZONE = ZoneInfo("Europe/Istanbul")
 WEATHER_ACTOR = "deliver_weather_feed"
 MIDNIGHT_MODELS = (
@@ -429,6 +430,22 @@ def weather_feed(
     active_feeds().filter(pk=feed.pk).update(status=status, **state)
     feed.refresh_from_db()
     return feed
+
+
+def missing_keys(weather: WeatherScenario, keys: set[WeatherKey], *, first: date = JUNE) -> Plant:
+    plant = weather.plant(first=first)
+    weather.connect(plant)
+    expected = (
+        complete_horizon(weather.feeds(plant).get().entry_first_day, weather.clock.now.date())
+        - keys
+    )
+    seed_held(plant, expected, fetched_at=weather.clock.now)
+    return plant
+
+
+def new_load(weather: WeatherScenario, plant: Plant) -> WeatherFeed:
+    weather.reconcile()
+    return weather.feeds(plant).get()
 
 
 @pytest.fixture

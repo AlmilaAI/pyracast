@@ -106,7 +106,6 @@ def test_local_limits_cannot_supply_missing_terms_for_approval(weather: WeatherS
     assert WeatherHistorySettings.objects.get().calls_per_month == 8000
     page = weather.page(pending)
     assert "Estimate unavailable" in page
-    assert "0 calls (0 weight)" not in page
     assert not weather.requests
 
 

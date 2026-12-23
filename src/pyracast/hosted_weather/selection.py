@@ -15,10 +15,10 @@ from pyracast.forecast_method.weather_selection import (
     newest_complete,
 )
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.series import Model, ModelSeries, Point, Variable
+from pyracast.openmeteo.series import REQUIRED_VARIABLES, Model, ModelSeries, Point
 
 from .completeness import can_complete
-from .contracts import CONTRACT_VERSION, VALUE_ARRAYS, contract_sha256
+from .contracts import CONTRACT_VERSION, STORED_COLUMNS, VALUE_ARRAYS, contract_sha256
 from .models import HostedRun, HostedRunRecheck, WeatherPurchaseAttempt
 from .plan import KINDS, HistoryItem
 from .points import coordinate_decimal
@@ -92,7 +92,7 @@ def summaries(rows: QuerySet[HostedRun]) -> QuerySet[HostedRun]:
     )
 
 
-REQUIRED_MASKS = ("ghi_mask", "dni_mask", "dhi_mask", "temperature_2m_mask")
+REQUIRED_MASKS = tuple(f"{STORED_COLUMNS[variable]}_mask" for variable in REQUIRED_VARIABLES)
 
 
 def usable_hours(masks: Iterable[str]) -> int:
@@ -336,13 +336,7 @@ def usable_response(point: Point, series: ModelSeries) -> bool:
         return False
     site = Site(point.latitude, point.longitude, series.cell.elevation_m)
     daylight = daylight_starts(site, tuple(hour.start for hour in series.hours))
-    required = (
-        Variable.SHORTWAVE_RADIATION,
-        Variable.DIRECT_NORMAL_IRRADIANCE,
-        Variable.DIFFUSE_RADIATION,
-        Variable.TEMPERATURE_2M,
-    )
     return any(
-        hour.start in daylight and all(hour.values[field] is not None for field in required)
+        hour.start in daylight and all(hour.values[name] is not None for name in REQUIRED_VARIABLES)
         for hour in series.hours
     )

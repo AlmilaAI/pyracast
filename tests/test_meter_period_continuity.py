@@ -2030,7 +2030,6 @@ def weather_site(plant: Any, today: date) -> HistorySite:
         today - 60 * DAY,
         today,
         configuration.measurement_basis,
-        configuration.code_run,
     )
 
 

@@ -3,6 +3,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.contrib.auth.models import User
@@ -42,6 +43,7 @@ from tests.support.rabbitmq import install_fake_rabbitmq
 
 pytestmark = pytest.mark.django_db(transaction=True)
 TURKISH = {
+    "Running": "Çal\u0131ş\u0131yor",
     "Outage detection": "Kesinti tespiti",
     "Plant preparation": "Santral haz\u0131rl\u0131ğ\u0131",
     "Background work": "Arka plan işleri",
@@ -57,6 +59,7 @@ TURKISH = {
     "Message broker not answering": "Mesaj kuyru\u011fu yan\u0131t vermiyor",
     "Missing message queues": "Eksik mesaj kuyruklar\u0131",
     "Not declared": "Tan\u0131mlanmam\u0131\u015f",
+    "(Türkiye time)": "(Türkiye saati)",
     "Checked at": "Kontrol zaman\u0131",
     "Why listed": "Listelenme nedeni",
     "No provider forecast yet.": "Henüz sağlay\u0131c\u0131 tahmini yok.",
@@ -69,6 +72,10 @@ TURKISH = {
     "Show recent and open work": "Yak\u0131n zamandaki ve aç\u0131k işleri göster",
     "Work of the last 24 hours and all open work.": "Son 24 saatin işleri ve tüm aç\u0131k işler.",
 }
+
+
+def local(moment: datetime) -> str:
+    return timezone.localtime(moment, ZoneInfo("Europe/Istanbul")).isoformat()
 
 
 def console(language: str) -> Client:
@@ -144,7 +151,7 @@ def test_operations_lists_calibrations_behind_their_health_check(
 
     overview = client.get("/admin/")
     checks = {check.key: check for check in overview.context["health_summary"].checks}
-    assert set(checks) == {"failed_calibrations", "plants_not_forecast_yet"}
+    assert set(checks) == {"broker", "failed_calibrations", "plants_not_forecast_yet"}
     assert checks["failed_calibrations"].action_url == (
         "/admin/operations/?issue=failed_calibrations#calibrations-title"
     )
@@ -184,7 +191,8 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
     content = page.content.decode()
     for english in ("Workers", "Queues", "Dead letters", "Provider requests per plant"):
         assert text(language, english) in content, english
-    assert "1250 ms" in content
+    assert "1250 ms" not in content
+    assert text(language, "Running") in content
     assert page.context["broker"].reachable is True
     assert [
         (queue.queue, queue.messages, queue.consumers, queue.dead_letters)
@@ -214,6 +222,7 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
     )
     assert [check.key for check in page.context["health_summary"].checks] == ["broker"]
     assert text(language, "Message broker not answering") in content
+    assert text(language, "Running") not in content
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -296,7 +305,7 @@ def test_the_plant_drill_down_says_why_each_plant_is_listed(
     delayed = client.get("/admin/plants/?issue=provider_cooldowns")
     assert [plant.id for plant in delayed.context["plants"]] == [system.region.pk]
     assert [plant.issue_time for plant in delayed.context["plants"]] == [blocked_until]
-    assert f'datetime="{blocked_until.isoformat()}"' in delayed.content.decode()
+    assert f'datetime="{local(blocked_until)}"' in delayed.content.decode()
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -627,6 +636,7 @@ def test_a_healthy_panel_says_when_it_was_checked(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
+    broker(monkeypatch, reachable=True)
     system = make_system(approved=True)
     recent_forecast(system)
     dispatched()
@@ -637,12 +647,30 @@ def test_a_healthy_panel_says_when_it_was_checked(
     assert page.context["health_summary"].checks == ()
     content = page.content.decode()
     assert text(language, "Checked at") in content
-    assert f'datetime="{NOW.isoformat()}"' in content
+    assert f'datetime="{local(NOW)}"' in content
+    assert content.count(text(language, "(Türkiye time)")) == 1
+
+
+def test_a_stopped_message_broker_is_an_alarm_on_the_overview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    broker(monkeypatch, reachable=False)
+    recent_forecast(make_system(approved=True))
+    dispatched()
+
+    page = console("en").get("/admin/")
+
+    summary = page.context["health_summary"]
+    assert [check.key for check in summary.checks] == ["broker"]
+    assert summary.tone == "attention"
+    assert 'href="/admin/operations/#queues-title"' in page.content.decode()
 
 
 def test_running_calibrations_are_not_a_health_problem(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = make_plant(monkeypatch, mounting_type="tracking")
     monkeypatch.setattr(timezone, "now", lambda: NOW)
+    broker(monkeypatch, reachable=True)
     recent_forecast(system)
     dispatched()
     CalibrationRun.objects.create(
@@ -701,7 +729,7 @@ def test_the_health_panel_names_the_steps_waiting_and_the_plant_list_links_each_
     ]
     page = client.get(listed_url)
 
-    assert (item.label, item.count, item.category) == (label, 1, "action")
+    assert (item.label, item.count, item.category) == (label, 1, "waiting")
     assert (item.action_url, item.action_label) == (listed_url, action)
     assert [row.id for row in page.context["plants"]] == [system.region.pk]
     target = reverse(

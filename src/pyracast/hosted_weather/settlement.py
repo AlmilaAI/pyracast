@@ -6,19 +6,19 @@ from django.utils import timezone
 
 from pyracast.openmeteo.client import ExchangeOutcome, OpenMeteoError, RefusalReasonClass
 from pyracast.openmeteo.series import ModelSeries
-from pyracast.provider_retry import MAX_RETRY_AT
 
 from .accounting import lock_receipt, settle_receipt
 from .answers import admit_answer
 from .coordination import Clock, lock_attempt, release_claim
 from .extension_evidence import record_extension_result
 from .models import (
+    AttemptBuyer,
     AttemptOutcome,
     AttemptStatus,
     RecheckCause,
     WeatherPurchaseAttempt,
 )
-from .rechecks import ABSENCE, observe
+from .rechecks import ABSENCE, defer_faulty_item, observe
 from .rows import SeriesMismatchError
 
 
@@ -64,8 +64,7 @@ def _fault(
         observe(attempt, now)
     until = backoff
     if error.retry_after_seconds is not None:
-        limit = (MAX_RETRY_AT - now) // timedelta(seconds=1)
-        until = now + timedelta(seconds=min(error.retry_after_seconds, limit))
+        until = now + timedelta(seconds=error.retry_after_seconds)
     if until is None:
         return
     attempt.retry_after_until = until
@@ -110,6 +109,8 @@ def settle_acquisition_attempt(
             attempt.received_at = record.received_at
             if usable is not None or attempt.item.cause == RecheckCause.WITHDRAWN_REPAIR:
                 observe(attempt, now, usable=usable, fetched_at=record.fetched_at)
+    if attempt.buyer == AttemptBuyer.HISTORY:
+        defer_faulty_item(attempt, now)
     settle_receipt(receipt, result, now, item=attempt.item)
     attempt.status = AttemptStatus.SETTLED
     attempt.settled_at = now

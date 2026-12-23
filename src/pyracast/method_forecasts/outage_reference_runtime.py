@@ -1051,7 +1051,7 @@ def _observation_watermark(
     plant_id: int, configuration: PlantConfiguration, cutoff: datetime
 ) -> int | None:
     latest: int | None = ProductionObservation.objects.filter(
-        manual_observation_scope(plant_id, configuration.measurement_basis, configuration.code_run),
+        manual_observation_scope(plant_id, configuration.measurement_basis),
         created_at__lte=cutoff,
     ).aggregate(latest=Max("pk"))["latest"]
     return latest

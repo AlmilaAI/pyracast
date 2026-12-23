@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from functools import partial
 
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.contenttypes.models import ContentType
@@ -32,6 +33,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import ExchangeKind
 
+from .slots import reopen_refused_morning
 from .weather_history_operations import _locked_platform
 
 
@@ -311,6 +313,7 @@ def resolve_weather_incident(
         service,
         f"Resolved weather incident {incident.pk}, generation {expected_generation}.",
     )
+    transaction.on_commit(partial(reopen_refused_morning, current))
     return True
 
 

@@ -1880,7 +1880,6 @@
               "summary_decimals": 2,
               "summary_step": 0.01
             },
-            "duplicate_of_existing": false,
             "file_name": "meter.csv",
             "file_unit": "MW",
             "finished_at": "2026-11-09T13:00:00Z",
@@ -1940,7 +1939,6 @@
               "writable": 0
             },
             "review_version": 1,
-            "sensors_only": false,
             "status": "refused",
             "stop_reason": "no_valid_rows",
             "timezone": "Europe/Istanbul"
@@ -1962,7 +1960,6 @@
             "summary_decimals": 2,
             "summary_step": 0.01
           },
-          "duplicate_of_existing": false,
           "file_name": "meter.csv",
           "file_unit": "MW",
           "finished_at": "2026-11-09T13:00:00Z",
@@ -2022,7 +2019,6 @@
             "writable": 0
           },
           "review_version": 1,
-          "sensors_only": false,
           "status": "refused",
           "stop_reason": "no_valid_rows",
           "timezone": "Europe/Istanbul"

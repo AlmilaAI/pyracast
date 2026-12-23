@@ -537,7 +537,6 @@ CUSTOMER_FIELDS = {
     "workspace_recipients",
     "active",
     "column",
-    "duplicate_of_existing",
     "file",
     "file_unit",
     "finished_at",

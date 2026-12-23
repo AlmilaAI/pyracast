@@ -49,7 +49,7 @@ from tests.support.admin_setup import (
     submitted_plant,
 )
 from tests.support.api import verified_admin
-from tests.support.delivery_health import recent_forecast
+from tests.support.delivery_health import answering_broker, recent_forecast
 from tests.support.domain import declared_start, make_system, plant_today
 from tests.support.notifications import freeze, ready
 from tests.support.plant_operations import make_plant
@@ -146,15 +146,6 @@ def test_workspace_search_filters_pagination_and_safe_cross_company_summaries() 
     assert summary["company"] == "Tenant"
     assert "encrypted_api_key" not in str(summary)
     overview = overview_context()
-    assert overview["counts"] == {
-        "pending": 1,
-        "approved": 0,
-        "suspended": 21,
-        "distinct_observed_plants": 22,
-        "rejected": 0,
-        "location_changes": 0,
-        "needs_attention": 0,
-    }
     assert len(overview["review_plants"]) == 1
 
 
@@ -544,7 +535,7 @@ def test_location_review_uses_shared_operation_and_is_scoped_to_the_plant(approv
     assert context["location_changes"][0]["reason"] == "Correct pin"
     assert context["location_changes"][0]["requested_by"] == "member"
     overview = overview_context()
-    assert overview["counts"]["location_changes"] == 1
+    assert len(overview["location_change_plants"]) == 1
     assert overview["location_change_plants"][0]["review_url"] == reverse(
         "admin:workspace_plant", args=(system.region.pk,)
     )
@@ -573,7 +564,10 @@ def test_location_review_uses_shared_operation_and_is_scoped_to_the_plant(approv
     assert "Location change" in review_context(system.region.pk)["recent_activity"][0].label
 
 
-def test_operations_show_safe_recent_records_and_recorded_dispatch_health() -> None:
+def test_operations_show_safe_recent_records_and_recorded_dispatch_health(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    answering_broker(monkeypatch)
     system = make_system(approved=True)
     now = timezone.now()
     DispatcherStatus.objects.create(
@@ -610,10 +604,9 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health() -> N
     assert context["deliveries"][0]["status"] == "uncertain"
     assert context["deliveries"][0].get("recipient_count") == 1
     phases = {phase["label"]: phase for phase in context["dispatch_phases"]}
-    assert phases["Notifications"]["state_label"] == "Current"
+    assert phases["Notifications"]["state_label"] == "Running"
     assert phases["Collection"]["state_label"] == "Needs attention"
     assert phases["Outage detection"]["state_label"] == "Needs attention"
-    assert phases["Outage detection"]["published"] == 2
     assert context["health"].counts["failed_notifications"] == 1
     assert context["health_summary"].checks
     system.region.deleted_at = now

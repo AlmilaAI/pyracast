@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from pyracast.openmeteo.client import ExchangeOutcome
-from pyracast.provider_retry import MAX_RETRY_AT, rate_limit_retry_after
+from pyracast.provider_retry import rate_limit_retry_after
 
 from .capacity import ACCESS_CODES
 from .models import HostedRunRecheck, IncidentKind, WeatherIncident, WeatherReceipt, WeatherService
@@ -79,11 +79,7 @@ def observe_exchange(
     if receipt.reported_cost_status == "exceeded_estimate":
         _open(service, receipt, IncidentKind.PRICE, now, observed=receipt.reported_weight)
     if result.status_code == 429:
-        seconds = min(
-            rate_limit_retry_after(result.retry_after_seconds),
-            (MAX_RETRY_AT - now) // timedelta(seconds=1),
-        )
-        until = now + timedelta(seconds=seconds)
+        until = now + timedelta(seconds=rate_limit_retry_after(result.retry_after_seconds))
         service.rate_limited_until = max(service.rate_limited_until or until, until)
         service.save(update_fields=["rate_limited_until"])
     elif result.error_code == "provider_refused":

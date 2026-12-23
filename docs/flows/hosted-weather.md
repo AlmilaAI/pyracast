@@ -18,37 +18,34 @@
   Multi-domain replies omit per-hour domains.
 - Immutable runs keep numerical digests; separate immutable evidence binds cell, height, receipt and contract
   to that digest. Altitude comes from the first compatible run in the configured mode with valid metadata and
-  a daylight hour holding all required values (any such hour in polar night), protected while referenced.
+  a daylight hour holding all required values (any such hour in polar night).
 - Readers record availability after commit, no earlier than receipt. Dispatch recovers missing publications.
   Unpublished or late answers prevent duplicate purchases without qualifying at cutoff. Platform
   administrators may withdraw an observation after reviewing affected forecasts and mail; issued forecasts,
   frozen mail and replay survive. Dependent automatic altitudes recheck before reuse. Named gaps allow one
   budgeted repair; other withdrawals preserve rechecks; repeated withdrawn values and fixed leads stay gaps.
 - For each named run and local day, choose the newest available version covering every daylight hour with all
-  three radiation components and temperature; never join two versions. Zero counts; wind is optional. Repairs
+  three radiation components and temperature; never join versions. Zero counts; the rest is optional. Repairs
   use the request point and returned height; forecasts use the actual site and altitude, keeping extra gaps.
   Fixed leads keep partial hours in private history.
 - Within a point, mode, contract, model, kind and UTC cycle, inserts compare adjacent initialisations
   and versions under a series lock. Only valid cells and heights with matching stored requests qualify.
-  Each movement or height change commits with the run. Late arrivals add comparisons. Neither reviews
-  nor changes affect pairing, publication or spending.
+  Each movement or height change commits with the run. Reviews never affect pairing or spending.
 
 ## Shared purchases
 - [Lock order](../ARCHITECTURE.md#tenancy-and-authorization). One claim per item; history skips busy items,
   morning joins unpaid within budget. Recheck authority, time and need lock-free before sending. Unsent expiry
   refunds once; armed expiry stays charged until a late answer resolves. Higher reported weight raises billing
-  and blocks similar background buys until verified; lower reports stay visible.
+  and blocks similar background buys until verified.
 - Reference-open points get live gates regardless of plants, history stops or caps.
   `MorningOpportunity` seals committed evidence before the next boundary; late answers wait.
-  Terminal rows resist deletion for two days; reconciliation prunes batches after seven.
+  Reconciliation prunes terminal rows after seven days.
 - Terms and opening balances set billing periods; until verified, count trailing 31 days plus
   today and the exposure buffer in Settings (clearing it pauses discretionary spending).
   History also obeys UTC monthly, lifetime entry and monthly repair guards; Settings keeps lower
   limits.
-- Platform evidence survives consumer loss. Equal eligible answers confirm freshness without new
-  versions or availability changes. Competing late named replies must keep known values and grid
-  provenance while adding usable daylight hours; other conflicts stay unselected. Fixed slots stay
-  final, including incompatible ones.
+- Equal eligible answers confirm freshness without new versions or availability changes. Competing late named replies must keep known values and grid
+  provenance while adding usable daylight hours; other conflicts stay unselected. Fixed slots stay final.
 
 ## Point feeds
 - Supported ordinary sites open a paid rounded-point feed on approval or quiet discovery, covering 365 prior
@@ -60,9 +57,10 @@
   in `src/pyracast/hosted_weather/plan.py`. A permanent sunrise gap cannot lower readiness.
 - Only explicit emptiness or verified absence establishes a miss. Young misses wait 24 hours
   after expected publication. Mature misses and settled unusable runs wait 30 days. Old ambiguous
-  negatives get one recheck. Invalid metadata alone cannot authorize spending.
+  negatives get one recheck. Invalid metadata cannot authorize spending.
+- [Bad answers](weather-extensions.md#bad-answers) hold up only their own span.
 - Twenty first misses trigger hourly trials. Account refusals need dated evidence in Settings.
-  Buyers share the rate limit deadline; reconciliation clears expired ones; delays follow the item.
+  Buyers share the rate limit deadline, at most a day away.
   A refused diagnostic, scan or backfill blocks only that endpoint use.
 
 ## Release and recovery

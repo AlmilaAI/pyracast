@@ -945,6 +945,7 @@ test("a staged change keeps the revision its editor opened on", () => {
                 action: "set",
                 energy: 0.5,
                 quality: "valid",
+                qualityUntouched: true,
             },
         ],
     });
@@ -1039,6 +1040,7 @@ test("rows of a day reconcile the editor by the viewer's access", () => {
         energy: "2",
         energyDirty: false,
         quality: "valid",
+        qualityDirty: false,
         opened: { energy: "2", quality: "valid" },
         expectedRevision: null,
         revertEffective: null,
@@ -1887,6 +1889,28 @@ test("editor preserves untouched MWh across same-unit tier changes and marks ret
         preservedEnergyMwh: 0.2,
         quality: "curtailed",
     });
+});
+
+test("a staged energy opened again takes the status set meanwhile, and a staged status stays", () => {
+    const item = row(DAY, 8);
+    const outage = row(DAY, 8, {
+        observation: { quality: "outage" } as Interval["observation"],
+    });
+    const open = { type: "open", unit: "MWh", decimals: 3 } as const;
+    const reopened = (change: Extract<ScreenEvent, { type: "change" }>) =>
+        [
+            { ...open, row: item },
+            change,
+            { type: "stage", row: item, action: "set" } as const,
+            { ...open, row: outage },
+        ].reduce(reduceScreen, initialScreen(DAY, "propose")).editor;
+    expect(reopened({ type: "change", energy: "2" })).toMatchObject({
+        energy: "2.000",
+        quality: "outage",
+    });
+    expect(
+        reopened({ type: "change", energy: "2", quality: "curtailed" }),
+    ).toMatchObject({ energy: "2.000", quality: "curtailed" });
 });
 
 test("prefills stored precision, supports revert-only legacy rows, and drives grouped hour removal", () => {

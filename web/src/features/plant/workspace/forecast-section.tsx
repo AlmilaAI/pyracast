@@ -76,8 +76,23 @@ export function ForecastSection({
         issueKey: string;
     } | null>(null);
     const asIssued = asIssuedTarget?.viewKey === viewKey;
-    const query: ForecastQuery = { ...read, forecastId, best, asIssued };
-    const shown = useForecastRead(query, inRange);
+    const query: ForecastQuery = { ...read, forecastId, best };
+    const current = useForecastRead(query, inRange && !asIssued);
+    const issued = useForecastRead(
+        { ...query, asIssued: true, issueKey: asIssuedTarget?.issueKey },
+        inRange && asIssued,
+    );
+    const shown = !asIssued
+        ? current
+        : issued.data || issued.denied
+          ? issued
+          : // The forecast on screen, and an hour being entered beside it, stay until the one as issued has arrived.
+            {
+                ...current,
+                error: issued.error,
+                invalidFields: issued.invalidFields,
+                retry: issued.retry,
+            };
     const refused = shown.invalidFields.some(
         (field) => field === "forecast_id" || field === "selection_mode",
     );
@@ -163,6 +178,15 @@ export function ForecastSection({
             label: format.updateTime(optionTime(option), timezone, today),
         })),
     ];
+    function toggleAsIssued() {
+        if (asIssued && shown !== issued) issued.retry();
+        else
+            setAsIssuedTarget(
+                asIssued || !displayedIssueKey
+                    ? null
+                    : { viewKey, issueKey: displayedIssueKey },
+            );
+    }
     function chooseTime(value: string) {
         const next =
             value === "best" ? value : value ? Number(value) : undefined;
@@ -216,15 +240,7 @@ export function ForecastSection({
                     timezone={timezone}
                     productionFromFiles={productionFromFiles}
                     onChanged={onChanged}
-                    onToggleAsIssued={() =>
-                        setAsIssuedTarget((current) =>
-                            current?.viewKey === viewKey
-                                ? null
-                                : displayedIssueKey
-                                  ? { viewKey, issueKey: displayedIssueKey }
-                                  : null,
-                        )
-                    }
+                    onToggleAsIssued={toggleAsIssued}
                     key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
                     resource={
                         refused && navigationPending

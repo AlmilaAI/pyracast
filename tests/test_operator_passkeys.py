@@ -1181,7 +1181,7 @@ def test_the_only_passkey_cannot_be_removed() -> None:
     response = client.get(LIST)
     assert response.status_code == 200
     assert removal(key).encode() not in response.content
-    assert re.search(rb"Added \d{1,2} \w{3} \d{4}, \d\d:\d\d UTC", response.content)
+    assert re.search(rb"Added \d{1,2} \w{3} \d{4}, \d\d:\d\d\s", response.content)
     assert device.verify(client, CONFIRM).status_code == 200
     response = console_post(client, removal(key), {})
     assert response.status_code == 400

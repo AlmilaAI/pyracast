@@ -5,7 +5,6 @@ from zoneinfo import ZoneInfo
 
 from django.db.models import Exists, Func, JSONField, OuterRef, Q
 from django.db.models.functions import TruncDate
-from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
@@ -39,7 +38,6 @@ from pyracast.metering.plant_codes import (
 )
 from pyracast.metering.status import connection_reading_days
 from pyracast.plants.approval import ReviewedMarketCode
-from pyracast.plants.measurements import unbound_observation_floor
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction, ProductionObservation
 from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.operations import configuration_is_current
@@ -96,7 +94,7 @@ class ProductionReview:
     pending_replacement: PendingReplacementSummary | None = None
 
 
-def _imported_days(plant: Plant, now: datetime | None = None) -> int:
+def _imported_days(plant: Plant) -> int:
     configuration = plant.current_configuration
     if configuration is None:
         return 0
@@ -110,28 +108,18 @@ def _imported_days(plant: Plant, now: datetime | None = None) -> int:
         )
     )
     heads = ProductionObservation.objects.filter(
-        manual_observation_scope(
-            plant.pk,
-            configuration.measurement_basis,
-            configuration.code_run,
-            unbound_floor=unbound_observation_floor(plant.pk, now or timezone.now()),
-        ),
+        manual_observation_scope(plant.pk, configuration.measurement_basis),
         is_current=True,
         is_reverted=False,
     )
-    if configuration.code_run > 0:
-        overridden = ProductionObservation.objects.filter(
-            plant=plant,
-            measurement_basis=configuration.measurement_basis,
-            code_run=configuration.code_run,
-            is_current=True,
-            is_reverted=False,
-            starts_at__lt=OuterRef("ends_at"),
-            ends_at__gt=OuterRef("starts_at"),
+    imported = heads
+    for run in heads.order_by("code_run").values_list("code_run", flat=True).distinct()[1:]:
+        later = heads.filter(
+            code_run=run, starts_at__lt=OuterRef("ends_at"), ends_at__gt=OuterRef("starts_at")
         )
-        heads = heads.exclude(Q(code_run=0) & Exists(overridden))
+        imported = imported.exclude(Q(code_run__lt=run) & Exists(later))
     return (
-        heads.filter(Q(production_import__isnull=False) | Exists(evidence))
+        imported.filter(Q(production_import__isnull=False) | Exists(evidence))
         .annotate(day=TruncDate("starts_at", tzinfo=ZoneInfo(configuration.timezone)))
         .values("day")
         .distinct()
@@ -588,7 +576,7 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         recovery = () if hold.pending_reactivation else _resolution_options(code_state, hold)
     if not approved:
         recovery = tuple(choice for choice in recovery if choice.action == "epias_retry")
-    days = _imported_days(plant, now)
+    days = _imported_days(plant)
     imported = (
         ngettext("%(count)s day from file", "%(count)s days from file", days) % {"count": days}
         if days

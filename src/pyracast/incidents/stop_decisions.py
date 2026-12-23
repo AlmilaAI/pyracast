@@ -2,7 +2,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, Min, OuterRef, Q, QuerySet
 from django.db.models.functions import Coalesce
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
@@ -45,6 +45,8 @@ class PlantReadings:
     energy_mwh: Mapping[datetime, tuple[float, float]]
     # Days on which a battery or another source fed the meter, so that it cannot prove a stop.
     shared_meter_days: frozenset[date]
+    # Hours that were measured, also when the value was wrong or a person has taken it back.
+    known: Sequence[Span]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,19 +78,22 @@ class _Judged:
 
 
 def judged_from(plant_id: int, day_start: datetime) -> datetime:
-    """The start of the earliest stop that may go on at `day_start`, over the night before it."""
-    going_on = (
-        StopDecision.objects.filter(
-            Q(ends_at__gt=day_start - DAY)
-            | Q(still_standing=True, candidate__review_status=OutageReviewStatus.REJECTED),
-            plant_id=plant_id,
-            withdrawn_at__isnull=True,
-        )
-        .order_by("starts_at")
-        .values_list("starts_at", flat=True)
-        .first()
-    )
-    return min(day_start - DAY, going_on or day_start)
+    """The start of the earliest stop that may go on at `day_start`, over the night before it.
+
+    A stop that ended within the day before another began is judged with it: a judgement reads whole
+    days, and would cut the hours of a stop that lie before its first one.
+    """
+    decided = StopDecision.objects.filter(plant_id=plant_id, withdrawn_at__isnull=True)
+    refused = decided.filter(
+        still_standing=True, candidate__review_status=OutageReviewStatus.REJECTED
+    ).aggregate(first=Min("starts_at"))["first"]
+    start = min(day_start, refused or day_start)
+    latest_first = decided.filter(starts_at__lt=start).order_by("-ends_at")
+    for starts_at, ends_at in latest_first.values_list("starts_at", "ends_at"):
+        if ends_at <= start - DAY:
+            break
+        start = min(start, starts_at)
+    return min(day_start - DAY, start)
 
 
 def stop_waiting_for_light(plant_id: int, ended_after: datetime) -> datetime | None:
@@ -239,7 +244,9 @@ def decide_stops(plant_id: int, measured: PlantReadings, now: datetime) -> None:
                 item.decision = row
                 break
         else:
-            _withdraw(row, now)
+            # A paused market takes every reading away; that says nothing about the stop.
+            if any(_overlap((row.starts_at, row.ends_at), span) for span in measured.known):
+                _withdraw(row, now)
     _limit_older_questions(plant_id, judged, measured, now)
     for item in judged:
         _store(plant_id, item, measured, now)
@@ -254,7 +261,12 @@ def _refused(row: StopDecision) -> bool:
 
 
 def _follow_refused(row: StopDecision, stops: Iterable[Stop], readings: Sequence[Reading]) -> None:
-    """A refusal speaks for the whole run of zeros, over silence and dim days, until production."""
+    """A refusal speaks for the whole run of zeros, over silence and dim days, until production.
+
+    A run that production has ended stays as it was while the reading that ended it is missing.
+    """
+    if not row.still_standing and _output_at(row.ends_at, readings) is Output.MISSING:
+        return
     producing = [reading.starts_at for reading in readings if reading.output is Output.PRODUCING]
     ends_at = row.ends_at
     # The end of the last zeros that still belong to the run; a late file may have replaced some.
@@ -273,6 +285,12 @@ def _follow_refused(row: StopDecision, stops: Iterable[Stop], readings: Sequence
     if (row.ends_at, row.still_standing) != (ends_at, back is None):
         row.ends_at, row.still_standing = ends_at, back is None
         row.save(update_fields=("ends_at", "still_standing"))
+
+
+def _output_at(moment: datetime, readings: Sequence[Reading]) -> Output:
+    return next(
+        (row.output for row in readings if row.starts_at <= moment < row.ends_at), Output.MISSING
+    )
 
 
 def _judge(plant_id: int, measured: PlantReadings, now: datetime) -> list[_Judged]:
