@@ -7,6 +7,7 @@ from django.db.models.functions import Cast
 from pyracast.accounts.models import (
     EVENT_MAIL,
     PLANT_NOTICE_MAIL,
+    ROLE_MAIL,
     OutboundMail,
     Tenant,
     WorkspaceAdminChange,
@@ -59,7 +60,7 @@ def scoped_mail() -> QuerySet[ScopedMail]:
                 When(kind=Kind.WORKSPACE_INVITATION, then=F("invitation__tenant_id")),
                 When(kind__in=PLANT_NOTICE_MAIL, then=F("tenant_id")),
                 When(
-                    kind__in=(Kind.WORKSPACE_ADMIN_ASSIGNED, Kind.WORKSPACE_ADMIN_RELEASED),
+                    kind__in=ROLE_MAIL,
                     then=Subquery(
                         WorkspaceAdminChange.objects.filter(pk=subject).values("tenant_id")
                     ),

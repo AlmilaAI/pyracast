@@ -12,14 +12,13 @@ from django.utils import timezone, translation
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.account_mail import mail_time
-from pyracast.accounts.event_mail import reachable_members
+from pyracast.accounts.event_mail import reachable_members, role_change_to_tell
 from pyracast.accounts.models import (
     PLANT_NOTICE_MAIL,
     Membership,
     OutboundMail,
     OutboundMailError,
     OutboundMailKind,
-    WorkspaceAdminChange,
     WorkspaceRole,
 )
 from pyracast.change_requests.zero_price_hours import zero_price_hours
@@ -177,11 +176,7 @@ def _review(mail: OutboundMail) -> EventMessage | None:
 
 
 def _role(mail: OutboundMail, *, assigned: bool) -> EventMessage | None:
-    change = (
-        WorkspaceAdminChange.objects.select_related("tenant")
-        .filter(pk=int(mail.context["subject_id"]))
-        .first()
-    )
+    change = role_change_to_tell(mail)
     if change is None:
         return None
     values = {"workspace": change.tenant.name}

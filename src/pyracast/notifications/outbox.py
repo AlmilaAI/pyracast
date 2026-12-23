@@ -11,6 +11,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from pyracast import provider_retry
 from pyracast.accounts.account_mail import compose_account_mail
+from pyracast.accounts.event_mail import role_change_to_tell
 from pyracast.accounts.fairness import advance_turn, band, select_fair_ids
 from pyracast.accounts.invitations import compose_invitation
 from pyracast.accounts.mail_intents import CODE_CONTEXT
@@ -20,6 +21,7 @@ from pyracast.accounts.models import (
     OPEN_MAIL,
     PLANT_NOTICE_MAIL,
     REQUESTED_MAIL,
+    ROLE_MAIL,
     InvitationDeliveryStatus,
     OutboundMail,
     OutboundMailError,
@@ -252,6 +254,10 @@ def _claim(mail_id: int, now: datetime) -> tuple[OutboundMail, uuid.UUID] | None
             return None
         if mail.expires_at <= now:
             _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.EXPIRED, now)
+            return None
+        # Ended before connecting: an overtaken mail must not fail on a mail server that is down.
+        if mail.kind in ROLE_MAIL and role_change_to_tell(mail) is None:
+            _finish(mail, OutboundMailStatus.SKIPPED, OutboundMailError.SUBJECT_UNAVAILABLE, now)
             return None
         if (
             tenant
