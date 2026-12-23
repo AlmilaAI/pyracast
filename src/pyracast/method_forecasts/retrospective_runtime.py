@@ -57,6 +57,7 @@ from .models import (
 from .plan_replay import verified_plan_replays
 from .retrospective import (
     classify_withdrawal_slots,
+    configuration_at,
     finish_if_complete,
     first_day_with_history,
     latest_inputs,
@@ -94,11 +95,13 @@ def past_configuration(
     slot_at: datetime,
     known_by: datetime,
 ) -> PastConfiguration | MethodIssueStatus:
-    configurations = PlantConfiguration.objects.filter(plant=plant, created_at__lte=known_by)
-    configuration = configurations.filter(created_at__lte=slot_at).order_by("-revision").first()
-    assumed = configuration is None
-    if assumed:
-        configuration = configurations.order_by("revision").first()
+    configurations = list(
+        PlantConfiguration.objects.filter(plant=plant, created_at__lte=known_by).order_by(
+            "revision"
+        )
+    )
+    configuration = configuration_at(configurations, slot_at) if configurations else None
+    assumed = configuration is None or configuration.created_at > slot_at
     reason = refusal(configuration, capacity, facts, plant.region)
     if reason is not None:
         return reason

@@ -5,7 +5,7 @@
   {% translate "Resume updates" as resume_label %}
   {% if progress.replaced and progress.computed %}
     {% blocktranslate with computed=progress.computed replaced=progress.replaced failed=progress.not_computed_count asvar completion %}Finished · Calculated {{ computed }} · Replaced {{ replaced }} · Not calculated {{ failed }}{% endblocktranslate %}
-  {% elif progress.replaced or progress.origin == "automatic" %}
+  {% elif progress.replaced or progress.origin == "automatic" and not progress.computed %}
     {% blocktranslate with replaced=progress.replaced failed=progress.not_computed_count asvar completion %}Finished · Replaced {{ replaced }} · Not calculated {{ failed }}{% endblocktranslate %}
   {% else %}
     {% blocktranslate with computed=progress.computed failed=progress.not_computed_count asvar completion %}Finished · Calculated {{ computed }} · Not calculated {{ failed }}{% endblocktranslate %}

@@ -45,7 +45,7 @@ from pyracast.metering.models import (
     MeterTransmission,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
-from pyracast.method_forecasts import weather_feed_planning
+from pyracast.method_forecasts import retrospective, weather_feed_planning
 from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
 from pyracast.method_forecasts.weather_feeds import point_fields
 from pyracast.method_forecasts.weather_history_spending import allowance_used
@@ -1624,7 +1624,7 @@ def test_weather_delivery_buys_same_hour_runs_of_a_different_model(
 
     weather.clock.advance(31 * SECOND)
     weather.reconcile()
-    assert weather.publish() == []
+    assert weather.publish_weather() == []
     assert [(row.pk, row.status, charged(row)) for row in weather.feeds(plant)] == [
         (load.pk, "active", 2)
     ]
@@ -1674,7 +1674,7 @@ def test_mature_missing_pair_finishes_and_leaves_the_plant_free_for_new_work(
     weather.deliver(load.pk)
     weather.clock.advance(31 * SECOND)
     weather.reconcile()
-    assert weather.publish() == []
+    assert weather.publish_weather() == []
     assert [(row.pk, row.status, charged(row), row.attempts) for row in weather.feeds(plant)] == [
         (load.pk, "active", 2, 1)
     ]
@@ -1760,7 +1760,7 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
         )
 
     weather.reconcile()
-    assert weather.publish() == []
+    assert weather.publish_weather() == []
     assert [(row.pk, charged(row)) for row in weather.feeds(plant)] == [(load.pk, 0)]
     assert weather.requests == []
     assert _allowance(AS_OF) == 0
@@ -1959,6 +1959,8 @@ def test_mature_missing_run_rechecks_after_thirty_days_and_stores_a_later_repair
 ) -> None:
     from pyracast.method_forecasts import weather_history_reconcile as planner
 
+    # The plant's own past days would share the one background turn with the recheck.
+    monkeypatch.setattr(retrospective, "missing_work", lambda *_: None)
     missing = WeatherKey(Model.ICON_GLOBAL, midnight(JUNE))
     repaired_elsewhere = WeatherKey(Model.GFS_GLOBAL, midnight(JUNE))
     plant = _missing_keys(weather, {missing, repaired_elsewhere})
@@ -2227,7 +2229,7 @@ def test_only_an_empty_fixed_lead_sets_a_shared_recheck(
     assert [(row.pk, row.status, charged(row)) for row in weather.feeds(plant)] == [
         (load.pk, "active", 1)
     ]
-    assert weather.publish() == []
+    assert weather.publish_weather() == []
     assert [request_key(request) for _, request in weather.requests] == [refused]
     assert HostedRunRecheck.objects.get().cause == "mature_confirmed_absence"
     assert _allowance(AS_OF) == 1
@@ -2732,7 +2734,7 @@ def test_trash_and_restore_during_http_preserve_the_same_weather_feed(
     ).exists()
     weather.reconcile()
     assert weather.feeds(plant).count() == 1
-    assert weather.publish() == []
+    assert weather.publish_weather() == []
     assert [request_key(request) for _, request in weather.requests] == [ready, still_missing]
 
 

@@ -1319,6 +1319,41 @@ def test_automatic_replacements_have_their_own_counts_and_origin(
                 assert f"{state}</span>" in html
 
 
+@pytest.mark.parametrize(
+    ("language", "outcome", "announcement"),
+    [
+        ("en", "computed", "Finished · Calculated 1 · Not calculated 0"),
+        ("tr", "computed", "Tamamland\u0131 · Hesaplanan 1 · Hesaplanamayan 0"),
+        ("en", "not_computed", "Finished · Replaced 0 · Not calculated 1"),
+        ("tr", "not_computed", "Tamamland\u0131 · Yenilenen 0 · Hesaplanamayan 1"),
+    ],
+)
+def test_an_automatic_run_of_missing_days_announces_what_it_calculated(
+    monkeypatch: pytest.MonkeyPatch, language: str, outcome: str, announcement: str
+) -> None:
+    from pyracast.method_forecasts.retrospective import create_locked_request
+    from pyracast.method_forecasts.retrospective_freshness import Slot, SlotAssessment, SlotState
+
+    _, plant, facts = retrospective_plant(monkeypatch)
+    request = create_locked_request(
+        RetrospectiveRequest(
+            plant=plant,
+            facts=facts,
+            capacity=capacity_of(plant),
+            origin="automatic",
+            first_day=DAY,
+            last_day=DAY,
+            times=["08:40"],
+            created_at=NOW,
+        ),
+        (SlotAssessment(Slot(DAY, SLOT), SlotState.ABSENT),),
+    )
+    finish(request, outcome, "missing_hours" if outcome == "not_computed" else "")
+    client, _ = verified_admin()
+    html = client.get(progress_url(plant.region_id), HTTP_ACCEPT_LANGUAGE=language).content.decode()
+    assert f'data-completion-announcement="{announcement}"' in html
+
+
 @pytest.mark.parametrize("live", [False, True])
 def test_invalid_outages_never_announce_a_saved_selection(
     monkeypatch: pytest.MonkeyPatch, live: bool

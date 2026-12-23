@@ -21,6 +21,7 @@ from pyracast.notifications.formats import day_text, utc_offset
 from pyracast.notifications.presentation import Figure, figure, interval_value
 from pyracast.notifications.report_notes import stale_notice, update_status_line
 from pyracast.plants.intervals import require_forecast_interval
+from pyracast.plants.plan_source import MARKET_ZONE
 from pyracast.plants.report_identity import workbook_heading
 
 if TYPE_CHECKING:
@@ -154,6 +155,14 @@ def _title_height(name: str) -> int:
     return min(409, lines * _TITLE_LINE_POINTS + 4)
 
 
+def _zone_text(report: ForecastReport) -> str:
+    if report.timezone == MARKET_ZONE.key:
+        return _("Türkiye time")
+    zone = ZoneInfo(report.timezone)
+    reference = datetime.combine(report.days[-1].day, datetime.min.time(), zone)
+    return _("Times in %(offset)s") % {"offset": utc_offset(reference)}
+
+
 def _top(
     sheet: Worksheet,
     report: ForecastReport,
@@ -164,10 +173,7 @@ def _top(
     title.font = Font(size=14, bold=True, color=_INK)
     sheet.row_dimensions[1].height = _title_height(cast(str, title.value))
     _row(sheet, 2, widths, _WHITE, [(_("Generation forecast"), full, "")])
-    zone = ZoneInfo(report.timezone)
-    reference = datetime.combine(report.days[-1].day, datetime.min.time(), zone)
-    zone_text = _("Times in %(offset)s") % {"offset": utc_offset(reference)}
-    _row(sheet, 3, widths, _WHITE, [(zone_text, full, "")])
+    _row(sheet, 3, widths, _WHITE, [(_zone_text(report), full, "")])
     return 3
 
 
@@ -270,7 +276,7 @@ def build_workbook(report: ForecastReport) -> bytes:
     ordered_days = tuple(reversed(report.days))
     figures = [figure(day) for day in ordered_days]
     outage = any(shown.outage == "included" for shown in figures)
-    widths = (9, 9, 12, 12) if outage else (9, 9, 24)
+    widths = (11, 11, 10, 10) if outage else (11, 11, 20)
     day_format = pgettext("Excel date format", "dd mmm yyyy")
     workbook = Workbook()
     workbook.properties.creator = "Pyracast"

@@ -45,10 +45,6 @@ class ZeroPriceHours:
     def hours(self) -> int:
         return sum((end - start) // _HOUR for start, end in self.periods)
 
-    @property
-    def total_without_mwh(self) -> float:
-        return max(self.total_mwh - self.energy_mwh, 0.0)
-
     def as_dict(self) -> dict[str, object]:
         return {
             "periods": [
