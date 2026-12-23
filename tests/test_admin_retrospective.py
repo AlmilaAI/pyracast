@@ -1198,13 +1198,14 @@ def test_one_hidden_failure_range_uses_the_singular_label(
     assert f">{label}</a>" in html
 
 
-def test_the_capped_default_ends_on_the_newest_day_with_work(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("later", [timedelta(0), timedelta(hours=1, minutes=10)])
+def test_the_capped_default_ends_on_the_newest_day_without_an_estimate(
+    monkeypatch: pytest.MonkeyPatch, later: timedelta
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
     latest_slot = local_slot(LAST - timedelta(days=1), TIMES[0], ZoneInfo(system.region.timezone))
     assert latest_slot is not None
-    held_issue(facts, day=LAST, slot=latest_slot)
+    held_issue(facts, day=LAST, slot=latest_slot + later)
     monkeypatch.setattr(retrospective_reads, "MAX_UNITS", 100)
     client, _ = verified_admin()
     url = page_url(system.region.pk)
