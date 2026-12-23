@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from django.core.mail import EmailMessage, EmailMultiAlternatives
-from django.db import close_old_connections, connection, connections
+from django.db import DatabaseError, close_old_connections, connection, connections
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.accounts.adapters import mail_lifetime
@@ -615,6 +615,28 @@ def test_a_worker_paused_past_its_lease_before_preparation_composes_nothing(
         assert jobs.process_notification(delivery.pk, retry_at)
     assert len(sent) == 1
     assert stored(delivery.pk, "status", "attempts") == ("sent", 2)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_email_cancelled_while_its_records_are_read_stays_cancelled(
+    monkeypatch: pytest.MonkeyPatch, monotonic: list[float], fails: bool
+) -> None:
+    delivery = ready()
+    read = preparation.delivery_record
+
+    def cancelled_meanwhile(record: NotificationDelivery, now: datetime) -> Any:
+        NotificationDelivery.objects.filter(pk=record.pk).update(
+            status="cancelled", lease_token=None, lease_expires_at=None
+        )
+        if fails:
+            raise DatabaseError("The record cannot be read.")
+        return read(record, now)
+
+    monkeypatch.setattr(jobs, "delivery_record", cancelled_meanwhile)
+    with replying(lambda _: None) as sent:
+        assert not jobs.process_notification(delivery.pk, SLOT)
+    assert sent == []
+    assert stored(delivery.pk, "status", "prepared_message") == ("cancelled", None)
 
 
 def test_the_history_shows_a_new_attempt_without_the_previous_error(

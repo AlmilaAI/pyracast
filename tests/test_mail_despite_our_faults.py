@@ -191,6 +191,19 @@ def test_no_email_guesses_while_the_forecast_itself_cannot_be_read(morning: Morn
     assert _failed_mails(at("11:00")) == 0
 
 
+def test_the_stored_forecast_leaves_as_issued_once_it_can_be_read_itself(
+    morning: Morning,
+) -> None:
+    m = morning
+    _publish(m)
+    with _refused(OUTAGES):
+        with _refused(FORECASTS):
+            assert _dispatch(m, SLOT, at("10:00"), 5 * MINUTE) == []
+        assert len(_dispatch(m, at("10:01"), at("10:15"))) == 1
+    assert "100.00 MWh" in str(mail.outbox[0].body)
+    assert UNCHECKED["en"] in str(mail.outbox[0].body)
+
+
 def test_a_fault_until_midnight_ends_the_email_only_then(morning: Morning) -> None:
     m = morning
     _publish(m)

@@ -32,7 +32,7 @@ from pyracast.plants.intervals import (
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.issued_forecasts import Issued
 from pyracast.plants.method_outlook import issued_overlays, overlay_method_figure
-from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
 from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.report_identity import mail_plant_name
 
@@ -223,14 +223,13 @@ def needs_plant_id(delivery: NotificationDelivery, name: str) -> bool:
 
 
 def _recorded_overlays(
-    days: Mapping[date, Chosen | Issued], plant: Plant | None, known_at: datetime
+    issues: Mapping[date, MethodIssue], plant: Plant | None, known_at: datetime
 ) -> dict[date, tuple[IncidentEvidence, ...]]:
     day_bounds: dict[date, tuple[int, datetime, datetime]] = {}
-    for day, selected in days.items():
-        if selected.issue is not None:
-            target_plant_id = plant.pk if plant is not None else selected.issue.plant_id
-            configuration = cast(PlantConfiguration, selected.issue.configuration)
-            day_bounds[day] = (target_plant_id, *local_day_bounds(day, configuration.timezone))
+    for day, issue in issues.items():
+        target_plant_id = plant.pk if plant is not None else issue.plant_id
+        configuration = cast(PlantConfiguration, issue.configuration)
+        day_bounds[day] = (target_plant_id, *local_day_bounds(day, configuration.timezone))
     if not day_bounds:
         return {}
     batched = overlay_records(
@@ -270,11 +269,15 @@ def report_context(
         if plant is not None and outages_read
         else []
     )
-    shown = {day: days[day] for day in (today, tomorrow) if day in days}
+    issues = {
+        day: issue
+        for day in (today, tomorrow)
+        if (selected := days.get(day)) and (issue := selected.issue)
+    }
     overlays_by_day = (
-        _recorded_overlays(shown, plant, known_at)
+        _recorded_overlays(issues, plant, known_at)
         if outages_read
-        else {day: issued_overlays(row.issue) for day, row in shown.items() if row.issue}
+        else {day: issued_overlays(issue) for day, issue in issues.items()}
     )
     region = plant.region if plant else delivery.schedule.region
     name = plant.name if plant is not None else region.name
