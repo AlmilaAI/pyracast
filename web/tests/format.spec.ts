@@ -143,15 +143,19 @@ test("a signed number shows its sign with a minus sign and no sign once it round
 });
 
 test("a plant list writes panel power in MWp from 1,000 kWp on and in kWp below it", () => {
-    const sizes = [0.999, 1, 1.1, 14.61];
+    const sizes = [0.999, 0.999994, 0.999995, 1, 1.1, 14.61];
     expect(sizes.map((size) => formatPlantSize("en", size))).toEqual([
         "999\u00a0kWp",
+        "999.99\u00a0kWp",
+        "1\u00a0MWp",
         "1\u00a0MWp",
         "1.1\u00a0MWp",
         "14.61\u00a0MWp",
     ]);
     expect(sizes.map((size) => formatPlantSize("tr", size))).toEqual([
         "999\u00a0kWp",
+        "999,99\u00a0kWp",
+        "1\u00a0MWp",
         "1\u00a0MWp",
         "1,1\u00a0MWp",
         "14,61\u00a0MWp",
