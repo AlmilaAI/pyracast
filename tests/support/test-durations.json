@@ -454,8 +454,6 @@
   "tests/test_outage_reference_spending.py": 31.828,
   "tests/test_outage_satellite.py": 0.065,
   "tests/test_outage_scan_restart.py": 68.173,
-  "tests/test_outage_shadow.py": 23.954,
-  "tests/test_outage_shadow_runtime.py": 7.172,
   "tests/test_outage_signals.py": 0.138,
   "tests/test_outage_sources.py": 0.36,
   "tests/test_outage_stale_edit.py": 63.09,

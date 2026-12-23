@@ -14,7 +14,7 @@ from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
-from pyracast.incidents.candidates import Interval, pending_intervals_as_of, sync_signals
+from pyracast.incidents.candidates import Interval, sync_signals
 from pyracast.incidents.detection_state import OutageDetectionScan, detection_status
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OutageCandidate, OutageCandidateEvidence
@@ -30,6 +30,7 @@ from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.historical_production_identity import record_identity
 from tests.support.incident_calibration import incident
 from tests.support.metering import connect
+from tests.support.outage_scan import recorded_support
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling
 
@@ -260,11 +261,7 @@ def test_history_preserves_gaps_and_the_evidence_known_at_each_decision(
     record(plant, initial)
     assert OutageCandidateEvidence.objects.count() == 1
     candidate = OutageCandidate.objects.get(plant=plant)
-    before = first_publish - HOUR
-    assert pending_intervals_as_of(plant.pk, known_by=before, first=first, last=NOW) == ()
-    assert pending_intervals_as_of(
-        plant.pk, known_by=first_publish, first=first + HOUR / 2, last=NOW
-    ) == ((first + HOUR / 2, first + HOUR), first_evidence[-1])
+    assert recorded_support(candidate) == first_evidence
 
     monkeypatch.setattr(timezone, "now", lambda: second_publish)
     continuing = signal(*later_evidence, starts_at=first, status="stale")
@@ -277,14 +274,13 @@ def test_history_preserves_gaps_and_the_evidence_known_at_each_decision(
     assert candidate.observed_through == last + HOUR
     assert candidate.status == "stale"
     assert OutageCandidate.objects.count() == 1
-    assert (
-        pending_intervals_as_of(plant.pk, known_by=first_publish, first=first, last=NOW)
-        == first_evidence
+    history = list(
+        OutageCandidateEvidence.objects.filter(candidate=candidate)
+        .order_by("revision")
+        .values_list("recorded_at", "support")
     )
-    assert pending_intervals_as_of(plant.pk, known_by=second_publish, first=first, last=NOW) == (
-        *first_evidence,
-        *later_evidence,
-    )
+    spans = [[start.isoformat(), end.isoformat()] for start, end in first_evidence + later_evidence]
+    assert history == [(first_publish, spans[:2]), (second_publish, spans)]
 
     monkeypatch.setattr(timezone, "now", lambda: second_publish + HOUR)
     client = client_for(system.member)
@@ -294,13 +290,15 @@ def test_history_preserves_gaps_and_the_evidence_known_at_each_decision(
         content_type="application/json",
     )
     assert result.status_code == 200, result.json()
-    assert pending_intervals_as_of(plant.pk, known_by=second_publish, first=first, last=NOW) == (
-        *first_evidence,
-        *later_evidence,
-    )
+    candidate.refresh_from_db()
+    assert candidate.reviewed_at == second_publish + HOUR
     assert (
-        pending_intervals_as_of(plant.pk, known_by=second_publish + HOUR, first=first, last=NOW)
-        == ()
+        list(
+            OutageCandidateEvidence.objects.filter(candidate=candidate)
+            .order_by("revision")
+            .values_list("recorded_at", "support")
+        )
+        == history
     )
 
 
@@ -605,15 +603,7 @@ def test_recovery_survives_replay_and_evidence_from_incompatible_meter_scope() -
     independent.refresh_from_db()
     assert independent.severity == 0.79
     assert OutageCandidate.objects.count() == 3
-    assert pending_intervals_as_of(
-        plant.pk, first=START, last=NOW, known_by=timezone.now(), configuration_id=18
-    ) == ((onset, onset + HOUR),)
-    assert (
-        pending_intervals_as_of(
-            plant.pk, first=START, last=NOW, known_by=timezone.now(), configuration_id=19
-        )
-        == ()
-    )
+    assert recorded_support(original) == recorded_support(independent) == ((onset, onset + HOUR),)
 
 
 def test_a_retired_candidate_is_never_matched_again_and_keeps_its_history(
@@ -655,14 +645,8 @@ def test_a_retired_candidate_is_never_matched_again_and_keeps_its_history(
     assert OutageCandidateEvidence.objects.filter(candidate=retired).count() == 1
     current = OutageCandidate.objects.get(plant=plant, retired_at__isnull=True)
     assert (current.starts_at, current.tracked_from, current.revision) == (START, START, 1)
-    assert pending_intervals_as_of(plant.pk, known_by=detected_at, first=START, last=NOW) == (
-        first_span,
-        later_span,
-    )
-    assert pending_intervals_as_of(plant.pk, known_by=retired_at, first=START, last=NOW) == ()
-    assert pending_intervals_as_of(plant.pk, known_by=reproduced_at, first=START, last=NOW) == (
-        reproduced_span,
-    )
+    assert recorded_support(retired) == (first_span, later_span)
+    assert recorded_support(current) == (reproduced_span,)
     recorded = incident(system, plant, START, START + HOUR)
     refusal = client_for(system.member).post(
         f"{scoped_path(plant)}outage-candidates/{retired.pk}/link/",
@@ -688,10 +672,8 @@ def test_an_earlier_replay_can_extend_only_the_supported_prefix() -> None:
     assert candidate["revision"] == 2
     assert candidate["priority"] == "red"
     assert datetime.fromisoformat(candidate["starts_at"]) == START
-    assert pending_intervals_as_of(plant.pk, first=START, last=NOW, known_by=timezone.now()) == (
-        (START, START + 3 * HOUR),
-    )
-    assert pending_intervals_as_of(plant.pk, first=START, last=START, known_by=NOW) == ()
+    row = OutageCandidate.objects.get(plant=plant)
+    assert recorded_support(row) == ((START, START + 3 * HOUR),)
 
 
 @pytest.mark.parametrize(

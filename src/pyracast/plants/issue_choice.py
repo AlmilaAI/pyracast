@@ -185,7 +185,7 @@ def day_selection_resolution(
     # Every plan day (licensed or linked) selects and compares at 60 minutes.
     if plan_day or plant_interval_minutes != 15 or production is None:
         return DEFAULT_FORECAST_INTERVAL_MINUTES
-    if common_interval_minutes(15, production.slots) != 15:
+    if common_interval_minutes(production.slots) != 15:
         return DEFAULT_FORECAST_INTERVAL_MINUTES
     if any((opt.forecast_id, opt.version_id) in quarter_intervals for opt in pool):
         return 15

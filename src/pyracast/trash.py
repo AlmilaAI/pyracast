@@ -81,7 +81,6 @@ from pyracast.metering.plant_codes import (
 from pyracast.method_forecasts.models import (
     MethodCheck,
     MethodSlotJob,
-    OutageShadowSample,
     RetrospectiveRequest,
     RetrospectiveUnit,
 )
@@ -507,7 +506,6 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     _delete(OutageCandidate.objects.filter(plant=plant), budget)
     _delete(OutageDetectionScan.objects.filter(plant=plant), budget)
     _delete(OutageReferenceDecision.objects.filter(configuration__plant=plant), budget)
-    _delete(OutageShadowSample.objects.filter(plant=plant), budget)
     _delete(OpenLossAnswer.objects.filter(revision__incident__plant=plant), budget)
     _delete(IncidentRevision.objects.filter(incident__plant=plant), budget)
     _delete(PlantIncident.objects.filter(plant=plant), budget)
