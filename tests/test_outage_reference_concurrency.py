@@ -11,7 +11,6 @@ import pytest
 from django.conf import LazySettings
 from django.db import connections
 from django.utils import timezone
-from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.background.deadlines import LEASE
@@ -39,11 +38,9 @@ from pyracast.method_forecasts import outage_runtime, outage_sources
 from pyracast.method_forecasts.outage_runtime import (
     RECHECK,
     deliver_outage_detection,
-    dispatch_outage_detection,
     request_outage_rescan,
 )
 from pyracast.openmeteo.satellite import HOUR
-from pyracast.orchestration.kinds import OUTAGE_DETECTION
 from pyracast.plants import measurements
 from pyracast.plants.capacity import (
     Row,
@@ -66,6 +63,7 @@ from tests.support.outage_reference import (
     cycle_outage_until,
     day_range,
     drain_outage_queue,
+    due_scans,
     make_bound_plant,
     make_unbound_plant,
     midday,
@@ -265,7 +263,7 @@ def _pause_scoring_and_mutate(
 # ---------------------------------------------------------------------------
 
 
-def test_concurrent_dispatch_and_workers_produce_one_decision_and_one_restart(
+def test_concurrent_workers_produce_one_decision_and_one_restart(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     approved_at = midday(date(2026, 6, 1))
@@ -289,19 +287,7 @@ def test_concurrent_dispatch_and_workers_produce_one_decision_and_one_restart(
     t = now
     for _ in range(25):
         monkeypatch.setattr(timezone, "now", lambda current=t: current)
-        broker = StubBroker()
-        actor = OUTAGE_DETECTION.make_actor(broker)
-
-        def run_dispatch(dispatch_actor: Any = actor, dispatch_now: datetime = t) -> int:
-            try:
-                return dispatch_outage_detection(dispatch_actor, now=dispatch_now)
-            finally:
-                connections.close_all()
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            counts = list(pool.map(lambda _: run_dispatch(), range(2)))
-        assert sum(counts) <= 1
-
+        due_scans(t)
         scan = OutageDetectionScan.objects.get(plant=harness.plant)
 
         # Deliver the same scan_id concurrently from two workers (duplicate delivery race).
@@ -854,9 +840,7 @@ def test_observation_withdrawal_and_solcast_arrival_fence_commit(
     assert b_decision.source == OutageReferenceSource.SATELLITE
 
 
-def test_rescan_outages_fences_commit(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
-) -> None:
+def test_a_rescan_fences_commit(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> None:
     approved_at = midday(date(2026, 6, 1))
     now = midday(date(2026, 7, 11))
     harness = make_unbound_plant(

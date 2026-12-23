@@ -528,10 +528,6 @@
         "stopNotCountedIfRecorded": "Kesinti olarak kaydedilirse bu saatler hataya sayılmaz.",
         "answerInOutages": "Kesintilerde yanıtla",
         "viewInOutages": "Kesintilerde gör",
-        "dataStatus": {
-            "missing_production": "Olası kesintileri bulabilmemiz için güncel üretim verisi gerekiyor."
-        },
-        "addProductionData": "Üretim verisi ekle",
         "administratorAnswers": "Bunu çalışma alanı yöneticisi yanıtlar.",
         "actions": {
             "confirm": "Kesinti olarak kaydet",

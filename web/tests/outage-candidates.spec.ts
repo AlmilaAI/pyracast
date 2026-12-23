@@ -826,7 +826,7 @@ for (const language of ["en", "tr"] as const) {
         });
     }
 
-    test(`while past days are checked the cards stay listed without review in ${language}`, async ({
+    test(`the last state a check stored keeps no answer back in ${language}`, async ({
         page,
     }) => {
         await signIn(page, { language });
@@ -836,64 +836,11 @@ for (const language of ["en", "tr"] as const) {
             candidatePage([recovered], "pending"),
         );
         await openPlant(page, copy.tab);
-        const panel = page.getByRole("region", { name: copy.panel });
-        await expect(article(page, copy.candidate)).toBeVisible();
-        await expect(
-            panel.getByRole("button", { name: copy.record, exact: true }),
-        ).toHaveCount(0);
-        await expect(
-            panel.getByRole("button", { name: copy.link, exact: true }),
-        ).toHaveCount(0);
-        await expect(
-            panel.getByRole("button", { name: copy.reject, exact: true }),
-        ).toHaveCount(0);
-    });
-
-    test(`a review open when past days start being checked closes in ${language}`, async ({
-        page,
-    }) => {
-        await signIn(page, { language });
-        await page.clock.setFixedTime(now);
-        await serveOutages(page, []);
-        let status: Schemas["OutageCandidatePage"]["data_status"] = "available";
-        await serveCandidates(page, () => candidatePage([recovered], status));
-        let decisions = 0;
-        await page.route(
-            "**/plants/21/outage-candidates/1/reject/",
-            async (route) => {
-                decisions++;
-                status = "pending";
-                await route.fulfill({
-                    status: 409,
-                    json: answer("OutageCandidateConflict", {
-                        ...errorBody(
-                            "outage_candidate_changed",
-                            "This candidate changed.",
-                        ),
-                        current: recovered,
-                    }),
-                });
-            },
-        );
-        await openPlant(page, copy.tab);
         const candidate = article(page, copy.candidate);
-        await candidate
-            .getByRole("button", { name: copy.reject, exact: true })
-            .click();
-        const form = candidate.getByRole("region", { name: copy.reject });
-        await form
-            .getByRole("button", { name: copy.submitReject, exact: true })
-            .click();
-        const panel = page.getByRole("region", { name: copy.panel });
-        await expect(
-            candidate.getByRole("heading", { name: copy.candidate }),
-        ).toBeFocused();
-        await expect(form).toHaveCount(0);
-        await expect(candidate).toBeVisible();
-        await expect(
-            panel.getByRole("button", { name: copy.record, exact: true }),
-        ).toHaveCount(0);
-        expect(decisions).toBe(1);
+        for (const name of [copy.record, copy.link, copy.reject])
+            await expect(
+                candidate.getByRole("button", { name, exact: true }),
+            ).toBeVisible();
     });
 }
 
@@ -968,14 +915,8 @@ test("a viewer reads Turkish candidate facts on a narrow screen without decision
     );
     await openPlant(page, "Kesintiler");
     const panel = page.getByRole("region", { name: "Olası kesintiler" });
-    await expect(
-        panel.getByText(
-            "Olası kesintileri bulabilmemiz için güncel üretim verisi gerekiyor.",
-        ),
-    ).toBeVisible();
-    await expect(
-        panel.getByRole("link", { name: "Üretim verisi ekle", exact: true }),
-    ).toHaveAttribute("href", "/app/w/1/plants/11/production/");
+    await expect(panel.getByText(/güncel üretim verisi/)).toHaveCount(0);
+    await expect(panel.getByRole("link")).toHaveCount(0);
     await expect(
         panel.getByText("Bunu çalışma alanı yöneticisi yanıtlar.", {
             exact: true,
@@ -1370,33 +1311,6 @@ for (const language of ["en", "tr"] as const) {
                 }),
             ).toBeVisible();
             await expect(candidate).toBeVisible();
-            expect(
-                await accessibilityViolations(page, ".outage-candidates"),
-            ).toEqual([]);
-        });
-
-        test(`while past days are checked no review is offered in ${language} at ${width} px`, async ({
-            page,
-        }) => {
-            await page.setViewportSize({ width, height: 800 });
-            await signIn(page, { language });
-            await page.clock.setFixedTime(now);
-            await serveOutages(page, [activeOutage]);
-            await serveCandidates(page, () =>
-                candidatePage([recovered], "pending"),
-            );
-            await openPlant(page, copy.tab);
-            const panel = page.getByRole("region", { name: copy.panel });
-            await expect(article(page, copy.candidate)).toBeVisible();
-            await expect(
-                panel.getByRole("button", { name: copy.record, exact: true }),
-            ).toHaveCount(0);
-            await expect(
-                panel.getByRole("button", { name: copy.link, exact: true }),
-            ).toHaveCount(0);
-            await expect(
-                panel.getByRole("button", { name: copy.reject, exact: true }),
-            ).toHaveCount(0);
             expect(
                 await accessibilityViolations(page, ".outage-candidates"),
             ).toEqual([]);
@@ -1822,7 +1736,7 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
     await expect(recordCard.getByText(/^Confirmed as/)).toHaveCount(0);
 });
 
-test("candidate cards offer plain direct decisions without evidence details and hide non-production empty statuses", async ({
+test("candidate cards offer plain direct decisions without evidence details and an empty list hides the panel", async ({
     page,
 }) => {
     await signIn(page);
@@ -1890,30 +1804,12 @@ test("candidate cards offer plain direct decisions without evidence details and 
         page.getByRole("heading", { name: "Recorded outages", exact: true }),
     ).toHaveCount(0);
 
-    // Controlled refresh to missing_production shows the Add production data link.
     const beforeMissingProduction = reads;
     status = "missing_production";
     await page.clock.runFor(125_000);
     await expect.poll(() => reads).toBeGreaterThan(beforeMissingProduction);
-    await expect(
-        panel.getByText(
-            "We need recent production data to find possible outages.",
-        ),
-    ).toBeVisible();
-    await expect(
-        panel.getByRole("link", { name: "Add production data", exact: true }),
-    ).toHaveAttribute("href", "/app/w/1/plants/11/production/");
-
-    // The scan's new status is announced once; a refresh that changes nothing stays silent.
-    const announced = page.locator("[data-live-region] span");
-    await expect(announced).toHaveText(
-        "We need recent production data to find possible outages.",
-    );
-    await announced.evaluate((node) => node.setAttribute("data-heard", ""));
-    const beforeUnchanged = reads;
-    await page.clock.runFor(125_000);
-    await expect.poll(() => reads).toBeGreaterThan(beforeUnchanged);
-    await expect(announced).toHaveAttribute("data-heard");
+    await expect(panel).toHaveCount(0);
+    await expect(page.getByText(/recent production data/)).toHaveCount(0);
 });
 
 test("suggestions of partial losses are not shown, not even from a saved page", async ({
@@ -1954,7 +1850,6 @@ test("a proven stop leads from the forecast to a question with its hours filled 
     await signIn(page);
     await page.clock.setFixedTime(now);
     await serveOutages(page, []);
-    // The detector of partial losses is still catching up; the stop does not wait for it.
     await serveCandidates(page, () => candidatePage([stopped], "pending"));
     let sent: Schemas["OutageCandidateConfirm"] | undefined;
     await page.route("**/plants/21/outage-candidates/3/confirm/", (route) => {

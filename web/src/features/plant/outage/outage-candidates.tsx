@@ -6,11 +6,8 @@ import { api } from "@/lib/api/client";
 import { cadence, useApiList } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { routes } from "@/lib/routes";
 import type { components } from "@/lib/schema";
-import { AppLink } from "@/ui/app-link";
 import { AsyncButton } from "@/ui/form";
-import { useAnnounce } from "@/ui/live-region";
 import { Notice, Tag } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import {
@@ -280,7 +277,6 @@ export function OutageCandidates({
     onVisibleChange?: (shown: boolean) => void;
 }) {
     const t = useTranslations("OutageCandidates");
-    const announce = useAnnounce();
     const title = useId();
     const section = useRef<HTMLElement>(null);
     const [reviewDecision, setReviewDecision] =
@@ -310,21 +306,12 @@ export function OutageCandidates({
         reviewId === null &&
         !receipt &&
         ((resource.loading && !resource.answered) ||
-            (!!page &&
-                page.data_status !== "missing_production" &&
-                !visible?.length));
+            (!!page && !visible?.length));
     const shown = !canHide;
     useEffect(() => {
         onVisibleChange?.(shown);
     }, [onVisibleChange, shown]);
     useEffect(() => () => onVisibleChange?.(false), [onVisibleChange]);
-    const scanStatus =
-        page?.data_status === "missing_production"
-            ? t("dataStatus.missing_production")
-            : undefined;
-    useEffect(() => {
-        if (scanStatus) announce(scanStatus);
-    }, [announce, scanStatus]);
     useEffect(() => {
         const current =
             reviewId !== null && reviewDecision !== null
@@ -377,17 +364,7 @@ export function OutageCandidates({
     }
 
     async function reloadAfterRefusal() {
-        const [next] = await Promise.all([
-            resource.reload(),
-            onOutagesReload(),
-        ]);
-        if (
-            next.data_status === "pending" &&
-            next.results.some(
-                (row) => row.id === reviewId && row.kind !== "full_stop",
-            )
-        )
-            closeReview();
+        await Promise.all([resource.reload(), onOutagesReload()]);
     }
 
     async function saved(candidate: Candidate) {
@@ -453,22 +430,8 @@ export function OutageCandidates({
                     </>
                 )}
             <Resource resource={resource} loading={t("loading")}>
-                {(list) => (
+                {() => (
                     <>
-                        {scanStatus && (
-                            <p className="fine">
-                                {scanStatus}{" "}
-                                <AppLink
-                                    href={routes.plant(
-                                        scope.tenant_id,
-                                        scope.region_id,
-                                        "production",
-                                    )}
-                                >
-                                    {t("addProductionData")}
-                                </AppLink>
-                            </p>
-                        )}
                         {!direct &&
                             visible?.some(
                                 (row) =>
@@ -486,8 +449,6 @@ export function OutageCandidates({
                                 timezone={timezone}
                                 canDecide={
                                     direct &&
-                                    (candidate.kind === "full_stop" ||
-                                        list.data_status !== "pending") &&
                                     candidate.review_status === "pending"
                                 }
                                 disabled={locked || reviewId !== null}

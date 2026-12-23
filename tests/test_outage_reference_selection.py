@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.conf import LazySettings
 from django.core.exceptions import ValidationError
-from django.core.management import call_command
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
@@ -23,6 +22,7 @@ from pyracast.incidents.detection_state import (
     OutageDetectionScan,
     OutageReferenceDecision,
     OutageReferenceSource,
+    OutageReferenceUnresolvedReason,
 )
 from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence
 from pyracast.irradiance import local_day_bounds
@@ -1015,49 +1015,29 @@ def test_recording_the_series_a_waiting_plant_holds_on_a_replacement_meter_resta
 
 
 @pytest.mark.django_db(transaction=True)
-def test_document_reference_commands_are_removed_and_rescan_outages_remains(
+def test_a_rescan_needs_a_reason_and_keeps_the_refusal_of_an_unchanged_plant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from django.core.management import get_commands
-
-    from pyracast.incidents.detection_state import (
-        DetectionDataStatus,
-        OutageReferenceUnresolvedReason,
-    )
-    from pyracast.plants.models import PlantEvent, PlantEventAction
-
-    commands = get_commands()
-    assert "build_outage_reference_benchmark" not in commands
-    assert "select_outage_reference" not in commands
-    assert "rescan_outages" in commands
-
     system, plant = make_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
-    models = reference_models_of(configuration)
+    refusal = OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED
     scan = OutageDetectionScan.objects.create(
         plant=plant,
         configuration=configuration,
         next_scan_at=NOW,
-        data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
-        reference_unresolved_reason=OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED,
+        reference_unresolved_reason=refusal,
         reference_unresolved_configuration=configuration,
-        reference_unresolved_models=models,
+        reference_unresolved_models=reference_models_of(configuration),
         reference_unresolved_at=NOW,
-        satellite_attempt_day=NOW.date(),
-        satellite_attempts=17,
     )
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    call_command(
-        "rescan_outages",
-        username=system.admin.username,
-        plant_id=plant.pk,
-        reason="Recheck after meter correction",
-    )
-    assert PlantEvent.objects.filter(
-        plant=plant, action=PlantEventAction.OUTAGE_HISTORY_RECHECKED
-    ).exists()
+    operator = Platform(system.admin)
+
+    with pytest.raises(ValidationError, match="A reason is required"):
+        request_outage_rescan(operator, plant.pk, reason=" ", now=NOW)
+    request_outage_rescan(operator, plant.pk, reason="Corrected readings", now=NOW)
+
     scan.refresh_from_db()
-    assert scan.data_status == DetectionDataStatus.REFERENCE_UNVERIFIED
-    assert scan.reference_unresolved_reason == OutageReferenceUnresolvedReason.FIT_NOT_ESTABLISHED
-    assert (scan.satellite_attempt_day, scan.satellite_attempts) == (NOW.date(), 17)
+    assert scan.scanned_from is not None
+    assert scan.reference_unresolved_reason == refusal
