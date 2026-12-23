@@ -410,16 +410,6 @@ def precompute_production(
     key = selected.key
     if prepared is not None and key in prepared:
         return prepared
-    if key == (delivery.method_issue_id, delivery.method_issue_version_id):
-        stored = (
-            NotificationDelivery.objects.filter(pk=delivery.pk)
-            .values_list(
-                KT("prepared_message__report_context__latest_usable_production_day"), flat=True
-            )
-            .first()
-        )
-        if stored is not None:
-            return {key: stored}
     pinned = pinned_days(plant_id, [key])[key]
     try:
         latest = safe_latest_usable_production_day(pinned.issue, pinned.version)
