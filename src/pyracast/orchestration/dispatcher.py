@@ -42,6 +42,7 @@ from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
+from pyracast.method_forecasts.access_probe import dispatch_access_probe
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
@@ -76,6 +77,7 @@ from pyracast.orchestration.kinds import (
     RETROSPECTIVE_UNIT,
     REVALIDATION,
     STOP_JUDGEMENT,
+    WEATHER_ACCESS,
     WEATHER_FEED,
     register_actors,
 )
@@ -116,6 +118,19 @@ def record_dispatch_phase(
 
 def _published(operation: Callable[[], int]) -> Callable[[], PhaseOutcome]:
     return lambda: PhaseOutcome(published=operation())
+
+
+def _method(actors: Mapping[str, Actor[[int], None]], now: datetime) -> PhaseOutcome:
+    outcome = dispatch_method_issues(
+        actors[MORNING_WEATHER.actor], actors[METHOD_ISSUE.actor], now=now
+    )
+    try:
+        published = dispatch_access_probe(actors[WEATHER_ACCESS.actor], now=now)
+    except Exception as error:
+        log_failure(logger, "weather_access_probe_failed", error)
+        close_old_connections()
+        return PhaseOutcome(outcome.published, outcome.error or type(error).__name__)
+    return PhaseOutcome((outcome.published or 0) + published, outcome.error)
 
 
 def _collection(
@@ -270,15 +285,7 @@ def phases(
 ) -> tuple[Phase, ...]:
     admission = CycleAdmission(now)
     return (
-        (
-            "method",
-            partial(
-                dispatch_method_issues,
-                actors[MORNING_WEATHER.actor],
-                actors[METHOD_ISSUE.actor],
-                now=now,
-            ),
-        ),
+        ("method", partial(_method, actors, now)),
         (
             "notifications",
             _published(

@@ -14,8 +14,18 @@ from pyracast.hosted_weather.accounting import (
     reserve_receipt,
     settle_receipt,
 )
-from pyracast.hosted_weather.capacity import admission, lock_service, reservation_current
-from pyracast.hosted_weather.models import AttemptStatus, Usage
+from pyracast.hosted_weather.capacity import (
+    Admission,
+    admission,
+    lock_service,
+    reservation_current,
+)
+from pyracast.hosted_weather.models import (
+    AttemptStatus,
+    Usage,
+    WeatherReceipt,
+    WeatherService,
+)
 from pyracast.openmeteo.access import Access
 from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec, OpenMeteoError
 from pyracast.openmeteo.satellite import (
@@ -47,6 +57,16 @@ class DatabaseExchangeMeter:
     usage: Usage
     clock: Callable[[], datetime]
     debit_day: date | None = None
+    purpose: str = "diagnostic"
+
+    def admit(
+        self,
+        service: WeatherService,
+        spec: ExchangeSpec,
+        now: datetime,
+        own: WeatherReceipt | None = None,
+    ) -> Admission | str:
+        return admission(service, self.access, spec, self.usage, now, own=own)
 
     @transaction.atomic(durable=True)
     def prepare(self, spec: ExchangeSpec, at: datetime) -> PendingExchange:
@@ -58,10 +78,10 @@ class DatabaseExchangeMeter:
             raise OpenMeteoError("live_priority", retryable=True)
         if self.usage == Usage.SATELLITE_BACKFILL and morning_forecast_active(now, LEASE):
             raise OpenMeteoError("live_priority", retryable=True)
-        decision = admission(service, self.access, spec, self.usage, now)
+        decision = self.admit(service, spec, now)
         if isinstance(decision, str):
             raise OpenMeteoError(decision, retryable=True)
-        receipt = reserve_receipt(service, decision, spec, self.usage, now)
+        receipt = reserve_receipt(service, decision, spec, self.usage, now, purpose=self.purpose)
         return PendingExchange(self, spec, receipt.token)
 
 
@@ -77,9 +97,7 @@ class PendingExchange:
             now = self.meter.clock()
             if receipt.status != AttemptStatus.RESERVED:
                 raise OpenMeteoError("reservation_expired", retryable=True)
-            result = admission(
-                receipt.service, self.meter.access, self.spec, receipt.usage_class, now, own=receipt
-            )
+            result = self.meter.admit(receipt.service, self.spec, now, receipt)
             if (receipt.usage_class == Usage.DIAGNOSTIC and live_priority(now)) or (
                 receipt.usage_class == Usage.SATELLITE_BACKFILL
                 and morning_forecast_active(now, LEASE)
