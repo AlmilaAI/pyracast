@@ -18,8 +18,10 @@ import { useShownDays } from "@/features/plant/shown-days";
 import { ComparisonDay, useComparisonReason } from "./comparison-day";
 import { ComparisonExport } from "./comparison-export";
 import {
+    calculatedAfterwardsRange,
     provisionalRange,
     type ComparisonDayData,
+    type MarkedRange,
     type Performance,
 } from "./comparison-figures";
 import { ComparisonPeriod } from "./comparison-period";
@@ -353,15 +355,24 @@ function ComparisonResults({
                   hours: data.compared_intervals,
               });
     const provisional = provisionalRange(days);
-    const coverageText =
-        provisional.kind === "all"
-            ? t("coverage_provisional", { coverage: baseCoverage })
-            : provisional.kind === "since"
-              ? t("coverage_provisional_since", {
-                    coverage: baseCoverage,
-                    date: format.day(provisional.date),
-                })
-              : baseCoverage;
+    const calculatedAfterwards = calculatedAfterwardsRange(days);
+    const markEachDay = (range: MarkedRange) =>
+        data.compared_days === 0 || range.kind === "scattered";
+    const coverageText = [
+        baseCoverage,
+        calculatedAfterwards.kind === "all" && t("calculated_afterwards"),
+        calculatedAfterwards.kind === "until" &&
+            t("calculated_afterwards_until", {
+                date: format.day(calculatedAfterwards.date),
+            }),
+        provisional.kind === "all" && t("provisional_production"),
+        provisional.kind === "since" &&
+            t("provisional_production_since", {
+                date: format.day(provisional.date),
+            }),
+    ]
+        .filter(Boolean)
+        .join(" · ");
 
     return (
         <div
@@ -389,9 +400,8 @@ function ComparisonResults({
             <DailyComparison
                 scope={scope}
                 data={data}
-                markProvisional={
-                    data.compared_days === 0 || provisional.kind === "scattered"
-                }
+                markProvisional={markEachDay(provisional)}
+                markCalculatedAfterwards={markEachDay(calculatedAfterwards)}
                 caption={dates}
                 selectedDay={selectedDay}
                 onChooseDay={onChooseDay}

@@ -59,7 +59,9 @@ def _moment_cell(local: datetime, *, show_offset: bool = False) -> MomentCell:
     return wall_time, _MOMENT
 
 
-def _forecast_time(day: ComparedDay, zone: ZoneInfo) -> MomentCell | None:
+def _forecast_time(day: ComparedDay, zone: ZoneInfo) -> MomentCell | str | None:
+    if day.forecast_calculated_afterwards:
+        return _("Calculated afterwards")
     slot = day.forecast_slot_at
     return _moment_cell(slot.astimezone(zone)) if slot is not None else None
 
