@@ -28,7 +28,7 @@ from pyracast.plants.intervals import (
     select_interval_payload,
 )
 from pyracast.plants.issued_forecasts import (
-    SETTLED_RECORD_DAYS,
+    _eligible_issues,
     capacity_for_source,
     issue_is_stale,
 )
@@ -41,6 +41,8 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.numerics import PowerInterval
 from pyracast.solar import daylight_window
+
+SETTLED_RECORD_DAYS = 14
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +109,18 @@ def provisional_record_days(
         log_fault("plant", issue.plant_id, issue.target_date, "record_days", damage)
         return None
     return days if days < SETTLED_RECORD_DAYS else None
+
+
+def has_settled_forecast(plant_id: int, known_by: datetime) -> bool:
+    """Whether a live forecast has ever rested on enough of the plant's own production."""
+    return (
+        _eligible_issues(plant_id, known_by, current_basis_only=False)
+        .exclude(
+            version=ForecastSeries.OPEN_BLEND_V5,
+            diagnostics__method__record_days__lt=SETTLED_RECORD_DAYS,
+        )
+        .exists()
+    )
 
 
 def display_changed(

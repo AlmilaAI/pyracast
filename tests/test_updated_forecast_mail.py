@@ -176,7 +176,12 @@ def test_a_forecast_that_turns_provisional_sends_no_second_email(morning: Mornin
     assert morning.update(NOON + HOUR, "plan").predecessor_id == first.pk
 
 
-def test_the_email_starts_with_the_first_settled_forecast(morning: Morning) -> None:
+@pytest.mark.parametrize("provisional_before", [False, True])
+def test_the_email_starts_with_the_first_settled_forecast(
+    morning: Morning, provisional_before: bool
+) -> None:
+    if provisional_before:
+        on_record_days(earlier_forecast(morning.facts), 9)
     row = morning.regular()
     assert not process_notification(row.pk, SLOT)
     row.refresh_from_db()
