@@ -688,9 +688,7 @@ test("anonymous expired invitation can be dismissed to restore company registrat
     await expect(page.locator(".form-errors")).toContainText(
         "This invitation has expired.",
     );
-    await page
-        .getByRole("button", { name: "Withdraw invitation", exact: true })
-        .click();
+    await page.getByRole("button", { name: "Not now", exact: true }).click();
     await expect(page).toHaveURL("/app/w/");
     expect(
         await page.evaluate(() =>
@@ -702,6 +700,6 @@ test("anonymous expired invitation can be dismissed to restore company registrat
         .click();
     await expect(page.getByLabel("Company name")).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Withdraw invitation", exact: true }),
+        page.getByRole("button", { name: "Not now", exact: true }),
     ).toHaveCount(0);
 });

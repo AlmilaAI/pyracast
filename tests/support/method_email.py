@@ -178,6 +178,12 @@ def issue(
     )
 
 
+def earlier_forecast(facts: PlantMethodFacts) -> MethodIssue:
+    """An older forecast, out of every mail's days: the plant's forecast email has begun."""
+    day = TODAY - timedelta(days=9)
+    return issue(facts, day, local_day_bounds(day, "Europe/Istanbul")[0], 40)
+
+
 class WorkbookZip(ZipFile):
     def writestr(
         self,

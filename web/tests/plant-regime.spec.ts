@@ -1722,7 +1722,7 @@ test("unlicensed editor edits tri-state consumer presence, Escape cancel, 409 di
     await page.getByRole("button", { name: "Save licence and sales" }).click();
     const alert = page.locator("main").getByRole("alert");
     await expect(alert).toBeFocused();
-    await expect(alert).toContainText("Own site uses the energy first");
+    await expect(alert).toContainText("Its own site uses the energy first");
     await expect(
         page.getByRole("radio", { name: "No", exact: true }),
     ).toBeChecked();

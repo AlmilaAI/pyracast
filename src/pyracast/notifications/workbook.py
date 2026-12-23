@@ -273,7 +273,7 @@ def _interval_section(
 
 def build_workbook(report: ForecastReport) -> bytes:
     require_forecast_interval(report.resolution_minutes)
-    ordered_days = tuple(reversed(report.days))
+    ordered_days = tuple(reversed(report.mailed_days))
     figures = [figure(day) for day in ordered_days]
     outage = any(shown.outage == "included" for shown in figures)
     widths = (11, 11, 10, 10) if outage else (11, 11, 20)
