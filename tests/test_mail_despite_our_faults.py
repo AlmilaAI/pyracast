@@ -18,6 +18,7 @@ from pyracast.mail.errors import NotSentError
 from pyracast.notifications import jobs, preparation
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
+from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.plants.incident_forecasts import overlay_records
@@ -183,14 +184,17 @@ def test_a_stop_ended_during_the_fault_follows_as_an_update(morning: Morning) ->
     assert "100.00 MWh" in str(mail.outbox[1].body)
 
 
+@pytest.mark.parametrize("switched_off", [False, True])
 def test_the_alarm_for_unchecked_outages_ends_with_the_first_read_after_the_last_update_time(
-    morning: Morning,
+    morning: Morning, switched_off: bool
 ) -> None:
     m = morning
     _publish(m)
     with revoked(OUTAGES):
         assert _dispatch(m, SLOT, at("16:00"), 15 * MINUTE) == ["09:45"]
         assert _unchecked_mails(at("16:00")) == 1
+    if switched_off:
+        ReminderSchedule.objects.update(enabled=False)
     assert _dispatch(m, at("16:01"), at("16:20")) == []
     assert _unchecked_mails(at("16:20")) == 0
 
