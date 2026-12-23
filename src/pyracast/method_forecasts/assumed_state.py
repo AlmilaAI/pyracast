@@ -6,8 +6,7 @@ from datetime import date
 from typing import Any, Self
 from zoneinfo import ZoneInfo
 
-from pyracast.background.failures import log_failure
-from pyracast.db import limited_transaction
+from pyracast.background.failures import limited_read
 from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.capacity_timeline import (
@@ -192,12 +191,14 @@ def limited_assumed_state(
     issue: MethodIssue, version: MethodIssueVersion | None
 ) -> AssumedState | None:
     """Call it outside a transaction: a read that fails or takes too long gives no state."""
-    try:
-        with limited_transaction(READ_LIMIT):
-            return safe_assumed_state(issue, version=version)
-    except Exception as error:
-        log_failure(logger, "assumed_state_read_failed", error, plant_id=issue.plant_id)
-        return None
+    return limited_read(
+        lambda: safe_assumed_state(issue, version=version),
+        None,
+        limit=READ_LIMIT,
+        logger=logger,
+        event="assumed_state_read_failed",
+        plant_id=issue.plant_id,
+    )
 
 
 def assumed_state_payload(forecast: Chosen | Issued) -> dict[str, object] | None:

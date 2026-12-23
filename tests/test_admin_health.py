@@ -19,6 +19,7 @@ COUNTERS = [
     ("meter_identity_contradictions", "action", "plants"),
     ("invalid_reminder_recipients", "action", "plants"),
     ("tomorrow_missing", "action", "plants"),
+    ("forecasts_stopped", "action", "plants"),
     ("morning_weather_late", "review", "plants"),
     ("weather_unreadable", "review", "plants"),
     ("weather_grid_cell_changed", "review", "grid"),
