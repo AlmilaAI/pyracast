@@ -20,8 +20,8 @@ type Language = "en" | "tr";
 
 const waitsForHistory = (tr: boolean) =>
     tr
-        ? "İlk tahmin için en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
-        : "The first forecast needs at least 7 days of production; past days count too.";
+        ? "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
+        : "The first forecast needs at least 7 days of market meter readings; past days count too.";
 const fileLength = (tr: boolean) =>
     tr
         ? "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya geçmiş günlerinizi Karşılaştırma'da da gösterir."
@@ -2205,7 +2205,7 @@ test("undeclared direction shows not known yet instead of assumed South on revie
     await expect(mountRow).not.toContainText(/south/i);
     await expect(
         page.getByText(
-            "The first forecast needs at least 7 days of production; past days count too.",
+            "The first forecast needs at least 7 days of market meter readings; past days count too.",
         ),
     ).toHaveCount(0);
     await page.reload();

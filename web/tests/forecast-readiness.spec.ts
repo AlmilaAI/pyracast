@@ -153,8 +153,8 @@ for (const language of ["en", "tr"] as const)
             await show(
                 [review],
                 tr
-                    ? "İlk tahmin için en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
-                    : "The first forecast needs at least 7 days of production; past days count too.",
+                    ? "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
+                    : "The first forecast needs at least 7 days of market meter readings; past days count too.",
             );
             await expect(
                 page.locator(".pending-plant-summary > p").first(),
@@ -428,8 +428,8 @@ for (const language of ["en", "tr"] as const)
                 await show(
                     [production(remedy)],
                     tr
-                        ? "İlk tahmin için en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
-                        : "The first forecast needs at least 7 days of production; past days count too.",
+                        ? "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır."
+                        : "The first forecast needs at least 7 days of market meter readings; past days count too.",
                 );
                 await expect(
                     page.getByRole("link", { name: link }),
@@ -515,6 +515,7 @@ test("viewers see who can supply the missing production data", async ({
         "No production data yet. The workspace administrator needs to upload a production file on the Production screen.",
     );
     await expect(page.getByText(fileLength(false))).toHaveCount(0);
+    await expect(page.getByText("at least 7 days")).toHaveCount(0);
 });
 
 for (const language of ["en", "tr"])

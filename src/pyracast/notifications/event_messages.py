@@ -148,7 +148,10 @@ def _plant_subject(
 type StepText = tuple[StrPromise, StrPromise, Callable[[Region], str]]
 
 UPLOAD_PRODUCTION: StepText = (
-    _("Upload your past production file; the first forecast needs at least 7 days of production."),
+    _(
+        "Upload your past production file. The last 14 days of hourly production are enough for a "
+        "forecast. A file of three months or longer also shows your past days in Comparison."
+    ),
     _("Upload production file"),
     production_url,
 )

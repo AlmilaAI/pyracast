@@ -34,7 +34,7 @@
         }
     ],
     "startTitle": "Start with your plant.",
-    "startText": "Add your plant. The first forecast needs at least 7 days of production.",
+    "startText": "Add your plant. The last 14 days of hourly production are enough for a forecast.",
     "updated": "Last updated",
     "contents": "On this page",
     "back": "Back to home"

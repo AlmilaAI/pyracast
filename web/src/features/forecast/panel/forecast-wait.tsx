@@ -1,6 +1,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { Fragment } from "react";
 import {
+    asksForFile,
     formatForecastReason,
     productionActionsFor,
     reasonsToShow,
@@ -39,13 +40,16 @@ export function ForecastWait({
                     surface: "forecast",
                 })}
             />
-            {reason.code === "no_production_data" && !dated && (
+            {reason === fileRequest && (
                 <p className="fine">
-                    {reason === fileRequest
-                        ? config("forecastNotice.production_file_length")
-                        : onboarding("reviewFooter")}
+                    {config("forecastNotice.production_file_length")}
                 </p>
             )}
+            {reason.code === "no_production_data" &&
+                !dated &&
+                !asksForFile(reason) && (
+                    <p className="fine">{onboarding("reviewFooter")}</p>
+                )}
             {canWrite &&
                 productionActionsFor(reason).map((action) => (
                     <p key={action}>

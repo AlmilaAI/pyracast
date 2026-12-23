@@ -34,7 +34,7 @@
         }
     ],
     "startTitle": "Santralinizle başlayın.",
-    "startText": "Santralinizi ekleyin. İlk tahmin için en az 7 günlük üretim gerekir.",
+    "startText": "Santralinizi ekleyin. Son 14 günün saatlik üretimi tahmin için yeter.",
     "updated": "Son güncelleme",
     "contents": "Bu sayfada",
     "back": "Ana sayfaya dön"

@@ -146,7 +146,7 @@
         },
         "otherMountForecastNotice": "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır.",
         "zeroExportLimitForecastNotice": "Şebekeye fazla enerji verilmediğinde henüz tahmin yapılmıyor.",
-        "reviewFooter": "İlk tahmin için en az 7 günlük üretim gerekir; geçmiş günler de sayılır.",
+        "reviewFooter": "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır.",
         "changeAgreementPower": "Anlaşma gücünü değiştir",
         "changeSurplusAnswer": "Fazla enerji yanıtını değiştir"
     },

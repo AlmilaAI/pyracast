@@ -1375,7 +1375,7 @@ test("accepting a pending code refreshes Forecast before polling", async ({
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     await expect(
         page.getByText(
-            "The first forecast needs at least 7 days of production; past days count too.",
+            "The first forecast needs at least 7 days of market meter readings; past days count too.",
         ),
     ).toBeVisible();
     await expect(

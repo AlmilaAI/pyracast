@@ -177,16 +177,18 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
         (
             (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
             "tr",
-            "Geçmiş üretim dosyan\u0131z\u0131 yükleyin; "
-            "ilk tahmin için en az 7 günlük üretim gerekir.",
+            "Geçmiş üretim dosyan\u0131z\u0131 yükleyin. "
+            "Son 14 günün saatlik üretimi tahmin için yeter. Üç ay ve daha uzun bir dosya "
+            "geçmiş günlerinizi Karş\u0131laşt\u0131rma'da da gösterir.",
             "Üretim dosyas\u0131 yükle",
             "production/",
         ),
         (
             (no_production(ProductionDataRemedy.PRODUCTION_FILE),),
             "en",
-            "Upload your past production file; the first forecast needs at least 7 days of "
-            "production.",
+            "Upload your past production file. The last 14 days of hourly production are enough "
+            "for a forecast. A file of three months or longer also shows your past days in "
+            "Comparison.",
             "Upload production file",
             "production/",
         ),

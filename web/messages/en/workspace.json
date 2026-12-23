@@ -146,7 +146,7 @@
         },
         "otherMountForecastNotice": "No forecast for this mounting yet. Pyracast will read your description.",
         "zeroExportLimitForecastNotice": "No forecast yet when no surplus goes to the grid.",
-        "reviewFooter": "The first forecast needs at least 7 days of production; past days count too.",
+        "reviewFooter": "The first forecast needs at least 7 days of market meter readings; past days count too.",
         "changeAgreementPower": "Change the agreement power",
         "changeSurplusAnswer": "Change the surplus answer"
     },
