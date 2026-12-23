@@ -76,8 +76,23 @@ export function ForecastSection({
         issueKey: string;
     } | null>(null);
     const asIssued = asIssuedTarget?.viewKey === viewKey;
-    const query: ForecastQuery = { ...read, forecastId, best, asIssued };
-    const shown = useForecastRead(query, inRange);
+    const query: ForecastQuery = { ...read, forecastId, best };
+    const current = useForecastRead(query, inRange && !asIssued);
+    const issued = useForecastRead(
+        { ...query, asIssued: true },
+        inRange && asIssued,
+    );
+    const shown = !asIssued
+        ? current
+        : issued.data || issued.denied
+          ? issued
+          : // The forecast on screen, and an hour being entered beside it, stay until the one as issued has arrived.
+            {
+                ...current,
+                error: issued.error,
+                invalidFields: issued.invalidFields,
+                retry: issued.retry,
+            };
     const refused = shown.invalidFields.some(
         (field) => field === "forecast_id" || field === "selection_mode",
     );
