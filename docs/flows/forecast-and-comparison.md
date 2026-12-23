@@ -1,6 +1,6 @@
 # Forecast and Comparison
 
-`src/pyracast/plants/` serves both pages. Customers see only the forecast method's issues, never Solcast.
+`src/pyracast/plants/` serves both pages. Customers never see Solcast.
 
 ## Which issue a day shows
 - Forecast and saved days give basis and `latest_usable_production_day` (Forecast shows it only past
