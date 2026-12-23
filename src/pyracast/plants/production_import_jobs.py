@@ -1,17 +1,16 @@
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Any
 
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Min, Q, QuerySet
 from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.background.lease import release
 from pyracast.errors import ConflictError, DomainError, ErrorCode
-from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import current_capacity
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import (
@@ -20,6 +19,7 @@ from pyracast.plants.models import (
     Plant,
     PlantEventAction,
     ProductionImportJob,
+    ProductionObservation,
 )
 from pyracast.plants.models import (
     ProductionImportJobStatus as Status,
@@ -115,9 +115,15 @@ def finish(
                 "refused": job.progress.get("refused", 0),
             },
         )
-    if written:
-        first_day = date.fromisoformat(job.review["period"]["first_day"])
-        readings_changed(job.plant_id, local_day_bounds(first_day, job.configuration.timezone)[0])
+    if first_written := _first_written(job):
+        readings_changed(job.plant_id, first_written)
+
+
+def _first_written(job: ProductionImportJob) -> datetime | None:
+    """The first moment the import changed; the file itself may begin with unchanged days."""
+    rows = ProductionObservation.objects.filter(production_import__jobs=job)
+    first: datetime | None = rows.aggregate(first=Min("starts_at"))["first"]
+    return first
 
 
 def stop_if_changed(job: ProductionImportJob, now: datetime) -> bool:
