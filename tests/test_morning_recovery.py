@@ -287,6 +287,7 @@ def test_plants_at_one_point_share_a_stored_partial_run_of_the_late_final_check(
     assert MethodSlotJob.objects.filter(slot_at=REFERENCE, methodcheck__check_at=FINAL).count() == 2
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_a_lost_answer_is_shared_by_both_plants(morning: Morning) -> None:
     plant_at_the_same_point(morning)
     morning_version(morning)
@@ -313,6 +314,7 @@ def test_a_lost_answer_is_shared_by_both_plants(morning: Morning) -> None:
     assert MethodSlotJob.objects.filter(slot_at=REFERENCE, methodcheck__check_at=FINAL).count() == 2
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_a_calculation_retry_keeps_the_failed_checks_observations(morning: Morning) -> None:
     morning_version(morning)
     morning.hold_previous()
@@ -730,6 +732,7 @@ def test_a_retry_after_from_the_window_still_blocks_requests_after_the_handover(
     assert len(morning.received) == len(Member)
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_a_spent_window_with_a_refused_key_ends_failed(morning: Morning) -> None:
     morning_version(morning)
     refuse_account(REFERENCE)

@@ -1021,8 +1021,8 @@ def _satellite_access_probe(
     if access.mode != Mode.PAID:
         return "paid_mode_required", None
     access = access.by(open_road(access.mode, Endpoint.SATELLITE))
-    service = WeatherService.objects.select_related("active_terms").get(mode=access.road)
-    if (terms := service.active_terms) is None:
+    service = WeatherService.objects.select_related("active_terms").filter(mode=access.road).first()
+    if service is None or (terms := service.active_terms) is None:
         return "no_safe_capacity_bound", None
     hours = 24 if request is None else (request.end - request.start) // HOUR
     probe = ExchangeSpec(

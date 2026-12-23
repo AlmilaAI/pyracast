@@ -216,6 +216,7 @@ def test_daily_cap_of_40_spans_build_crashes_rescan_and_replay_with_exact_midnig
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_satellite_backfill_uses_non_operations_room_and_enforces_blockers_vs_backoff(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
@@ -650,6 +651,7 @@ def test_uncached_rescan_keeps_backfill_usage_and_guards_through_last_short_batc
     assert WeatherUsage.objects.get(usage_class=Usage.SATELLITE).calls == 1
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_resolved_satellite_blocker_clears_directly_into_cooldown_and_processing_busy(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:

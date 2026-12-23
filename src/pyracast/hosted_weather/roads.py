@@ -10,7 +10,8 @@ from .models import WeatherService
 def _closed(road: Mode, endpoint: Endpoint) -> str:
     if endpoint == Endpoint.SATELLITE and refused_satellites(road).exists():
         return "request_refused"
-    return account_refusal(WeatherService.objects.get(mode=road))
+    service = WeatherService.objects.filter(mode=road).first()
+    return account_refusal(service) if service else "no_safe_capacity_bound"
 
 
 def next_open_road(mode: Mode, road: Mode, endpoint: Endpoint) -> Mode | None:
