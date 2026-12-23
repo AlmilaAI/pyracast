@@ -536,6 +536,40 @@ def update_with_the_question_not_sent(
     return update
 
 
+def test_an_update_the_mail_service_refused_still_asks_itself(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    update = update_with_the_question_not_sent(plant, monkeypatch, "14:30")
+    assert ask(plant, "14:30") == 0
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    assert "stop-hours" in mail.outbox[-1].body
+
+
+def test_an_update_that_cannot_be_prepared_leaves_the_question_its_own_email(
+    plant: Morning, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant.sent()
+    publish_forecast(plant, at("14:00"), 60)
+    publish_prices(LUNCH_PAID)
+    update = plant.update(at("14:00"), "plan")
+
+    def damaged(*_: object) -> None:
+        raise ValueError
+
+    plant.at(at("14:15"))
+    with monkeypatch.context() as fault:
+        fault.setattr(jobs, "prepare_delivery", damaged)
+        assert not process_notification(update.pk, at("14:15"))
+    assert ask(plant, "14:15") == 1
+    assert "zero" in mail.outbox[-1].subject
+
+    update.refresh_from_db()
+    plant.at(update.available_at)
+    assert process_notification(update.pk, update.available_at)
+    assert "stop-hours" not in mail.outbox[-1].body
+
+
 def test_an_updated_forecast_asks_about_the_energy_of_the_hours_it_lists(
     plant: Morning, monkeypatch: pytest.MonkeyPatch
 ) -> None:

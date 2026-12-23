@@ -17,6 +17,7 @@ from pyracast.change_requests.zero_price_hours import (
 )
 from pyracast.metering.market_calendar import PRICES_FINAL
 from pyracast.notifications.models import (
+    NotificationDeliveryError,
     NotificationDeliveryStatus,
     ReminderSchedule,
 )
@@ -109,10 +110,13 @@ def _unasked(schedule: ReminderSchedule, plant: Plant, now: datetime, limit: int
 
 
 def _asked_by_update(schedule: ReminderSchedule, now: datetime) -> set[str]:
-    """Whom an updated forecast has asked, or will ask as it is due so soon."""
+    """Whom an updated forecast has asked, or will ask as it is due so soon. One that could not be
+    prepared may never ask; after a refused sender a question of its own would fare no better."""
     status = NotificationDeliveryStatus
     composed = CARRIES_QUESTION & Q(status__in=(status.SENDING, status.SENT, status.UNCERTAIN))
-    due_soon = Q(
+    due_soon = ~Q(
+        status=status.RETRY, last_error=NotificationDeliveryError.MAIL_PREPARATION_FAILED
+    ) & Q(
         status__in=(status.PENDING, status.RETRY, status.SENDING),
         available_at__lte=now + QUIET_PERIOD,
         available_at__lt=asking_closes_at(now) - HEARTBEAT_LAG,
