@@ -210,6 +210,7 @@ def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_emai
         ("ready", "complete", True),
     ],
 )
+@pytest.mark.usefixtures("paid_road_only")
 def test_gate_requests_finish_before_the_previous_cycle(
     morning: Morning, last_gfs: str, outcome: str, requested: bool
 ) -> None:

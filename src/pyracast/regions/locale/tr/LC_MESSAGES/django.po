@@ -2802,13 +2802,6 @@ msgstr "Aylık onarım sınırına ulaşıldı"
 msgid "Months still missing"
 msgstr "Hâlâ gelmeyen aylar"
 
-msgid ""
-"Morning forecasts still get new weather, but past days and satellite light "
-"wait. Check the payment or the key now."
-msgstr ""
-"Sabah tahminleri yeni hava verisini almayı sürdürür; geçmiş günler ve uydu "
-"ışınımı bekler. Ödemeyi veya anahtarı hemen kontrol edin."
-
 #, python-format
 msgid "Morning update of %(slot)s: %(reason)s"
 msgstr "%(slot)s sabah güncellemesi: %(reason)s"
@@ -3303,6 +3296,13 @@ msgid ""
 msgstr ""
 "Yalnızca dosyadaki bilgiler kontrol edilir. Eksik bilgiler doğrulanmış "
 "sayılmaz."
+
+msgid ""
+"Only the morning forecasts can still get new weather; past days and "
+"satellite light wait. Check the payment or the key now."
+msgstr ""
+"Yeni hava verisini yalnızca sabah tahminleri alabilir; geçmiş günler ve uydu"
+" ışınımı bekler. Ödemeyi veya anahtarı hemen kontrol edin."
 
 msgctxt "grid status"
 msgid "Open"

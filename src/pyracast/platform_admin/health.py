@@ -179,8 +179,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_without_access": Presentation(
         gettext_lazy("Paid and free weather access refused"),
         gettext_lazy(
-            "Morning forecasts still get new weather, but past days and satellite light wait. "
-            "Check the payment or the key now."
+            "Only the morning forecasts can still get new weather; past days and satellite light "
+            "wait. Check the payment or the key now."
         ),
         gettext_lazy("Review weather collection"),
         "action",

@@ -604,6 +604,7 @@ def test_a_day_with_short_history_can_issue_at_a_later_window_check(morning: Mor
     )
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_stale_and_pending_jobs_do_not_clear_the_weather_key_alarm(morning: Morning) -> None:
     morning_version(morning)
     morning.hold_previous()
@@ -714,6 +715,7 @@ def test_a_morning_spent_in_its_window_hands_over_to_the_final_check(morning: Mo
     assert_labels_never_decrease(morning)
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_a_retry_after_from_the_window_still_blocks_requests_after_the_handover(
     morning: Morning,
 ) -> None:
