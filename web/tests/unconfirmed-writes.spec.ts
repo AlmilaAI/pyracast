@@ -80,6 +80,8 @@ const labels = {
         cancelOutage: "Cancel this record",
         proposeResolution: "End outage",
         sent: "Sent for approval.",
+        outageSent:
+            "Sent for approval. The forecast stays as it is until an administrator approves.",
         closed: (status: string) =>
             `This change request is already closed. Status: ${status}. No second change request was created.`,
         statuses: {
@@ -114,6 +116,8 @@ const labels = {
         cancelOutage: "Kaydı iptal et",
         proposeResolution: "Kesintiyi sonlandır",
         sent: "Onaya gönderildi.",
+        outageSent:
+            "Onaya gönderildi. Yönetici onaylayana kadar tahmin değişmez.",
         closed: (status: string) =>
             `Bu değişiklik talebi zaten kapandı. Durum: ${status}. İkinci bir değişiklik talebi oluşturulmadı.`,
         statuses: {
@@ -549,7 +553,7 @@ for (const language of ["en", "tr"] as const) {
             // A waiting proposal is told in its outage's card, a closed one above the cards with the outage's name.
             const told =
                 status === "pending"
-                    ? card.getByText(receipt, { exact: true })
+                    ? card.getByText(said.outageSent, { exact: true })
                     : page.getByRole("status").filter({
                           hasText: `${activeOutage.title}: ${receipt}`,
                       });

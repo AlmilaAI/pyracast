@@ -18,6 +18,7 @@ from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import capacity_timeline
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
+from pyracast.incidents.open_losses import open_loss_prompts_known_at
 from pyracast.incidents.operations import create_incident, finish_incident, return_stations
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
@@ -275,6 +276,56 @@ def test_the_day_a_return_was_expected_is_answered_by_a_partial_return(
     assert resolve(plant_day, row, TODAY, stations_back=[3]).status_code == 200
     row.refresh_from_db()
     assert row.expected_return_on is None
+
+
+@pytest.mark.parametrize(
+    ("expected", "asked_on", "question"),
+    [
+        (TODAY + 4 * DAY, TODAY + 4 * DAY, "expected_return"),
+        (TODAY + 20 * DAY, TODAY + 7 * DAY, "still_so"),
+        (TODAY, TODAY + 7 * DAY, "still_so"),
+        (None, TODAY + 7 * DAY, "still_so"),
+    ],
+    ids=["soon", "far", "today", "not given"],
+)
+def test_the_stations_still_out_keep_their_recorder_and_rest_their_question(
+    plant_day: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+    django_user_model: type[User],
+    expected: date | None,
+    asked_on: date,
+    question: str,
+) -> None:
+    system = plant_day.system
+    User.objects.filter(pk=system.member.pk).update(first_name="Ay\u015fe", last_name="Kaya")
+    successor = django_user_model.objects.create_user("successor", first_name="Can")
+
+    def shown(at: datetime) -> dict[str, Any]:
+        monkeypatch.setattr(timezone, "now", lambda: at)
+        [row] = plant_day.read("outages", scope="open_loss")["results"]
+        mailed = [
+            prompt.question for prompt in open_loss_prompts_known_at(plant_day.plant.pk, at, ZONE)
+        ]
+        assert mailed == [row["open_loss_question"]] * (row["open_loss_question"] is not None)
+        return dict(row)
+
+    monkeypatch.setattr(timezone, "now", lambda: ELEVEN - 9 * DAY)
+    row = out(plant_day, TODAY - 9 * DAY, 3, 4, 9, expected_return_on=expected)
+    monkeypatch.setattr(timezone, "now", lambda: ELEVEN)
+    Membership.objects.filter(user=system.member).update(user=successor)
+    plant_day.client.force_login(successor)
+    assert resolve(plant_day, row, TODAY + DAY, stations_back=[3]).status_code == 200
+
+    rested = shown(ELEVEN)
+    assert rested["open_loss_recorded_by"] == "Ay\u015fe Kaya"
+    assert datetime.fromisoformat(rested["created_at"]) == row.created_at
+    assert rested["open_loss_confirmed_on"] == TODAY.isoformat()
+    assert (rested["open_loss_question"], rested["open_loss_next_ask_on"]) == (
+        None,
+        asked_on.isoformat(),
+    )
+    assert shown(midnight(asked_on) - timedelta(minutes=1))["open_loss_question"] is None
+    assert shown(midnight(asked_on))["open_loss_question"] == question
 
 
 @pytest.mark.parametrize("stations_back", [[3, 4], [5], [3, 5]])

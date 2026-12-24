@@ -34,7 +34,8 @@ found is in [full-stops.md](full-stops.md).
   day. Past days keep every station; a proposed return covers the whole record.
 - For administrators (or editing support visits), “Still so” or “Still out”, “Still stopped” and “Not yet”
   append an `OpenLossAnswer` (`POST .../still-open/`) without a revision or forecast change. The question rests seven
-  plant days (or until an earlier expected return day), returning at plant midnight. The hold follows the
+  plant days (or until an earlier expected return day), returning at plant midnight; entering or moving that day
+  rests it alike, an edit of the note alone does not. The hold follows the
   recorded loss state (`loss_state_key`): a change of it, a return, a cancellation or a reopen ends the hold
   without reviving earlier answers. Read-only support visits get one refusal (`403 support_read_only`) at the
   support-strip editing switch.
@@ -45,8 +46,9 @@ found is in [full-stops.md](full-stops.md).
 - Viewers read the state without the question and only propose a return; a receipt with an approval link
   replaces it. Pending open edits or cancellations block new proposals and show their approval link.
 - Outage and capacity changes mark affected approved plants for [replay](forecast-issuance.md). Admin writes
-  and approvals return `forecast_update`. Writes or proposals affecting over 31 eligible live forecast days
-  require atomic confirmation (`409 outage_update_confirmation_required`, retried with
+  and approvals return `forecast_update`; `change_follow_up` says which email tells of changed daylight
+  hours still to come today or tomorrow ([forecast-email.md](forecast-email.md#updated-forecasts)), or that none
+  will and a person must. Writes or proposals affecting over 31 eligible live forecast days require atomic confirmation (`409 outage_update_confirmation_required`, retried with
   `confirm_large_update=true` on the same idempotency key); pending proposals show `forecast_update_impact`.
 - An administrator answers the question about a [full stop](full-stops.md) with a new outage, one already
   recorded or `The plant was running`, which alone can be taken back; a member answers by proposing the outage.

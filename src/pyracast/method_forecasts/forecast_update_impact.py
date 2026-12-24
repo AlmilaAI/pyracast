@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -11,6 +12,7 @@ from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, latest_capacity
 from pyracast.plants.models import Plant, plant_is_update_eligible
+from pyracast.solar import daylight_window
 
 from .forecast_update_scope import (
     PAST_TRAINING_TAIL_DAYS,
@@ -33,6 +35,15 @@ IMPACT_HORIZON = timedelta(days=14)
 
 
 @dataclass(frozen=True, slots=True)
+class ChangeAhead:
+    """What records change in the daylight still to come today and tomorrow."""
+
+    # The last moment with another figure; none where only an outage of unknown effect changes,
+    # which is named beside the forecast and leaves its figures.
+    figures_until: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
 class ForecastUpdateImpact:
     changed_days: int
     first_date: date | None
@@ -40,6 +51,7 @@ class ForecastUpdateImpact:
     updating_days: int
     updating_first_date: date | None
     updating_last_date: date | None
+    ahead: ChangeAhead | None = None
 
     def confirmation_details(self) -> dict[str, object]:
         return {
@@ -116,6 +128,55 @@ def _overlay_spans_on_day(
     return merge_time_spans(clipped)
 
 
+def _stops_differ(
+    before: Sequence[IncidentEvidence],
+    after: Sequence[IncidentEvidence],
+    start: datetime,
+    end: datetime,
+) -> bool:
+    return any(
+        _overlay_spans_on_day(before, start, end, unknown=unknown)
+        != _overlay_spans_on_day(after, start, end, unknown=unknown)
+        for unknown in (False, True)
+    )
+
+
+def _last_difference(
+    before: Sequence[tuple[datetime, datetime]], after: Sequence[tuple[datetime, datetime]]
+) -> datetime | None:
+    def covers(spans: Sequence[tuple[datetime, datetime]], moment: datetime) -> bool:
+        return any(start <= moment < end for start, end in spans)
+
+    edges = sorted({edge for span in (*before, *after) for edge in span})
+    return max(
+        (end for start, end in pairwise(edges) if covers(before, start) != covers(after, start)),
+        default=None,
+    )
+
+
+def _change_ahead(
+    before: Sequence[IncidentEvidence],
+    after: Sequence[IncidentEvidence],
+    light: Sequence[tuple[datetime, datetime]],
+    now: datetime,
+    *,
+    in_service_differs: bool,
+) -> ChangeAhead | None:
+    if not light or light[-1][1] <= now:
+        return None
+    start, end = max(light[0][0], now), light[-1][1]
+    if in_service_differs:
+        return ChangeAhead(end)
+    if not _stops_differ(before, after, start, end):
+        return None
+    return ChangeAhead(
+        _last_difference(
+            _overlay_spans_on_day(before, start, end, unknown=False),
+            _overlay_spans_on_day(after, start, end, unknown=False),
+        )
+    )
+
+
 def _apply_hypothetical(
     before: Sequence[IncidentEvidence], proposed: PlantIncident, now: datetime
 ) -> tuple[IncidentEvidence, ...]:
@@ -164,6 +225,7 @@ def incident_forecast_impact(
     layouts = effective_layouts_series(cap_rows)
     distinct_days = sorted({row.target_date for row in issues})
     direct_changed: set[date] = set()
+    ahead: ChangeAhead | None = None
     for day in distinct_days:
         day_start, day_end = local_day_bounds(day, zone)
         by_ac = reads_inverter_ac(row for row in issues if row.target_date == day)
@@ -172,17 +234,23 @@ def incident_forecast_impact(
                 call_facts(cap_rows, incidents, zone, basis, day, day, inverter_ac=by_ac)
                 for incidents in (before_incidents, after_incidents)
             )
+            in_service_differs = value_on_day(before_facts, day) != value_on_day(after_facts, day)
         except ValueError:
-            direct_changed.add(day)
-            continue
-        if (
-            value_on_day(before_facts, day) != value_on_day(after_facts, day)
-            or _overlay_spans_on_day(before_incidents, day_start, day_end, unknown=False)
-            != _overlay_spans_on_day(after_incidents, day_start, day_end, unknown=False)
-            or _overlay_spans_on_day(before_incidents, day_start, day_end, unknown=True)
-            != _overlay_spans_on_day(after_incidents, day_start, day_end, unknown=True)
+            in_service_differs = True
+        if in_service_differs or _stops_differ(
+            before_incidents, after_incidents, day_start, day_end
         ):
             direct_changed.add(day)
+        if day in (today, today + timedelta(days=1)):
+            change = _change_ahead(
+                before_incidents,
+                after_incidents,
+                daylight_window(day, zone, config.latitude, config.longitude).windows,
+                now,
+                in_service_differs=in_service_differs,
+            )
+            if ahead is None or (change is not None and change.figures_until is not None):
+                ahead = change
 
     # Determine which live forecast days require a replay update (version write).
     updating: set[date] = set()
@@ -282,6 +350,7 @@ def incident_forecast_impact(
         updating_days=len(updating),
         updating_first_date=min(updating) if updating else None,
         updating_last_date=max(updating) if updating else None,
+        ahead=ahead,
     )
 
 
@@ -313,5 +382,8 @@ def created_incidents_impact(
     ids = {row.pk for row in created}
     recorded = select_incidents(plant.pk, IMPACT_START, now + IMPACT_HORIZON, now)
     before = [row for row in recorded if row.incident_id not in ids]
-    after = [*before, *(_evidence_from_row(row, now) for row in created)]
+    after = [
+        *before,
+        *(_evidence_from_row(row, now) for row in created if row.cancelled_at is None),
+    ]
     return incident_forecast_impact(plant, before, after, now)

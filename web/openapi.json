@@ -8912,6 +8912,31 @@
                     "present"
                 ]
             },
+            "ChangeFollowUpOutput": {
+                "type": "object",
+                "properties": {
+                    "email": {
+                        "$ref": "#/components/schemas/EmailEnum"
+                    },
+                    "leaves_at": {
+                        "type": "string",
+                        "format": "time",
+                        "nullable": true
+                    },
+                    "files_plan": {
+                        "type": "boolean"
+                    },
+                    "all_day_reaches": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "all_day_reaches",
+                    "email",
+                    "files_plan",
+                    "leaves_at"
+                ]
+            },
             "ChangeRequestKindEnum": {
                 "enum": ["production", "incident"],
                 "type": "string",
@@ -9024,6 +9049,14 @@
                         "allOf": [
                             {
                                 "$ref": "#/components/schemas/ForecastUpdateImpactOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "change_follow_up": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ChangeFollowUpOutput"
                             }
                         ],
                         "nullable": true
@@ -9211,6 +9244,14 @@
                         "allOf": [
                             {
                                 "$ref": "#/components/schemas/ForecastUpdateImpactOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "change_follow_up": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ChangeFollowUpOutput"
                             }
                         ],
                         "nullable": true
@@ -9556,6 +9597,11 @@
                     "summary_decimals",
                     "summary_step"
                 ]
+            },
+            "EmailEnum": {
+                "enum": ["regular", "update", "none"],
+                "type": "string",
+                "description": "* `regular` - Today's regular email\n* `update` - An update, if the forecast changes enough\n* `none` - None today"
             },
             "Error": {
                 "type": "object",
@@ -10605,6 +10651,17 @@
                         "type": "integer",
                         "nullable": true,
                         "readOnly": true
+                    },
+                    "open_loss_recorded_by": {
+                        "type": "string",
+                        "nullable": true,
+                        "readOnly": true
+                    },
+                    "open_loss_confirmed_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true,
+                        "readOnly": true
                     }
                 },
                 "required": [
@@ -10619,8 +10676,10 @@
                     "kind",
                     "notes",
                     "open_loss_answer_id",
+                    "open_loss_confirmed_on",
                     "open_loss_next_ask_on",
                     "open_loss_question",
+                    "open_loss_recorded_by",
                     "pending_request_id",
                     "pending_return_request_id",
                     "planned",
@@ -10732,6 +10791,14 @@
                         "allOf": [
                             {
                                 "$ref": "#/components/schemas/ForecastUpdateImpactOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "change_follow_up": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ChangeFollowUpOutput"
                             }
                         ],
                         "nullable": true

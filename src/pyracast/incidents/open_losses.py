@@ -53,6 +53,7 @@ class OpenLossQuestionState:
     next_ask_on: date | None
     latest_answer_id: int | None
     expected_return_on: date | None = None
+    latest_answer_on: date | None = None
 
 
 def decode_optional_day(value: object) -> date | None:
@@ -122,50 +123,79 @@ def effective_latest_answer(
     return max(eligible, key=lambda answer: (answer.answered_on, answer.pk), default=None)
 
 
+def _return_day_stated_on(
+    suffix: Sequence[IncidentRevision], expected_return_on: date | None, zone: ZoneInfo
+) -> date | None:
+    """When a person gave the day this recorded loss carries; an edit that only kept it is no
+    word on the loss."""
+    if expected_return_on is None:
+        return None
+    stated_on = None
+    for revision in suffix:
+        with decoding("incident_revision", revision.pk):
+            stated = decode_optional_day(decode_recorded(revision).get("expected_return_on"))
+        if stated != expected_return_on:
+            break
+        stated_on = revision.created_at.astimezone(zone).date()
+    return stated_on
+
+
 def evaluate_open_loss_question(
     *,
     expected_return_on: date | None = None,
+    expected_return_stated_on: date | None = None,
     latest_answer_on: date | None,
     latest_answer_id: int | None,
     today: date,
 ) -> OpenLossQuestionState:
-    effective_expected = (
+    awaited = (
         expected_return_on
         if expected_return_on is not None
         and (latest_answer_on is None or latest_answer_on < expected_return_on)
         else None
     )
-    if effective_expected is not None and today >= effective_expected:
+
+    def state(
+        kind: OpenLossQuestionKind | None, *, next_ask_on: date | None = None
+    ) -> OpenLossQuestionState:
         return OpenLossQuestionState(
-            kind=OpenLossQuestionKind.EXPECTED_RETURN,
-            expected_return_on=effective_expected,
-            next_ask_on=None,
+            kind=kind,
+            next_ask_on=next_ask_on,
             latest_answer_id=latest_answer_id,
+            expected_return_on=awaited,
+            latest_answer_on=latest_answer_on,
         )
-    if latest_answer_on is None:
-        return OpenLossQuestionState(
-            kind=OpenLossQuestionKind.STILL_SO,
-            expected_return_on=effective_expected,
-            next_ask_on=None,
-            latest_answer_id=None,
-        )
-    resume_on = (
-        latest_answer_on + REST_DAYS
-        if effective_expected is None
-        else min(latest_answer_on + REST_DAYS, effective_expected)
+
+    if awaited is not None and today >= awaited:
+        return state(OpenLossQuestionKind.EXPECTED_RETURN)
+    told_on = max(
+        (day for day in (latest_answer_on, expected_return_stated_on) if day), default=None
     )
+    if told_on is None:
+        return state(OpenLossQuestionKind.STILL_SO)
+    resume_on = min(told_on + REST_DAYS, awaited or date.max)
     if today < resume_on:
-        return OpenLossQuestionState(
-            kind=None,
-            expected_return_on=effective_expected,
-            next_ask_on=resume_on,
-            latest_answer_id=latest_answer_id,
-        )
-    return OpenLossQuestionState(
-        kind=OpenLossQuestionKind.STILL_SO,
-        expected_return_on=effective_expected,
-        next_ask_on=None,
-        latest_answer_id=latest_answer_id,
+        return state(None, next_ask_on=resume_on)
+    return state(OpenLossQuestionKind.STILL_SO)
+
+
+def _question_state(
+    suffix: Sequence[IncidentRevision],
+    suffix_answers: Sequence[OpenLossAnswer],
+    expected_return_on: date | None,
+    *,
+    today: date,
+    zone: ZoneInfo,
+) -> OpenLossQuestionState:
+    latest = effective_latest_answer(
+        suffix_answers, current_revision_id=suffix[0].pk, expected_return_on=expected_return_on
+    )
+    return evaluate_open_loss_question(
+        expected_return_on=expected_return_on,
+        expected_return_stated_on=_return_day_stated_on(suffix, expected_return_on, zone),
+        latest_answer_on=None if latest is None else latest.answered_on,
+        latest_answer_id=None if latest is None else latest.pk,
+        today=today,
     )
 
 
@@ -204,18 +234,13 @@ def current_open_loss_state(
     )
     suffix_by_incident, answers_by_incident = _load_suffix_answers({row.pk: revisions_desc})
     suffix = suffix_by_incident[row.pk]
-    latest = effective_latest_answer(
+    return suffix[0], _question_state(
+        suffix,
         answers_by_incident[row.pk],
-        current_revision_id=suffix[0].pk,
-        expected_return_on=row.expected_return_on,
-    )
-    state = evaluate_open_loss_question(
-        expected_return_on=row.expected_return_on,
-        latest_answer_on=None if latest is None else latest.answered_on,
-        latest_answer_id=None if latest is None else latest.pk,
+        row.expected_return_on,
         today=plant_today(plant, now),
+        zone=ZoneInfo(plant.region.timezone),
     )
-    return suffix[0], state
 
 
 def latest_open_loss_answer_id(plant: Plant, incident_id: int) -> int | None:
@@ -251,22 +276,17 @@ def open_loss_states_for_incidents(
             by_incident[revision.incident_id].append(revision)
     suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident)
     today = plant_today(plant, now)
-    states: dict[int, OpenLossQuestionState] = {}
-    for incident_id, suffix_answers in answers_by_incident.items():
-        row = row_by_incident[incident_id]
-        suffix = suffix_by_incident[incident_id]
-        latest = effective_latest_answer(
+    zone = ZoneInfo(plant.region.timezone)
+    return {
+        incident_id: _question_state(
+            suffix_by_incident[incident_id],
             suffix_answers,
-            current_revision_id=suffix[0].pk,
-            expected_return_on=row.expected_return_on,
-        )
-        states[incident_id] = evaluate_open_loss_question(
-            expected_return_on=row.expected_return_on,
-            latest_answer_on=None if latest is None else latest.answered_on,
-            latest_answer_id=None if latest is None else latest.pk,
+            row_by_incident[incident_id].expected_return_on,
             today=today,
+            zone=zone,
         )
-    return states
+        for incident_id, suffix_answers in answers_by_incident.items()
+    }
 
 
 @dataclass(frozen=True)
@@ -378,16 +398,8 @@ def _recorded_loss_prompts(
         suffix = suffix_by_incident[incident_id]
         if suffix[-1].created_at.astimezone(zone).date() == today:
             continue
-        latest = effective_latest_answer(
-            answers_by_incident[incident_id],
-            current_revision_id=suffix[0].pk,
-            expected_return_on=expected_return_on,
-        )
-        state = evaluate_open_loss_question(
-            expected_return_on=expected_return_on,
-            latest_answer_on=None if latest is None else latest.answered_on,
-            latest_answer_id=None if latest is None else latest.pk,
-            today=today,
+        state = _question_state(
+            suffix, answers_by_incident[incident_id], expected_return_on, today=today, zone=zone
         )
         if state.kind is not None:
             prompts.append(

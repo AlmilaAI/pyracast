@@ -780,9 +780,14 @@ for (const language of ["en", "tr"] as const) {
                 .click();
             const receipt = page
                 .getByRole("main")
-                .getByText(en ? "Sent for approval." : "Onaya gönderildi.", {
-                    exact: true,
-                });
+                .getByText(
+                    en
+                        ? "Sent for approval. The forecast stays as it is until an administrator approves."
+                        : "Onaya gönderildi. Yönetici onaylayana kadar tahmin değişmez.",
+                    {
+                        exact: true,
+                    },
+                );
             await expect(receipt).toBeFocused();
             for (const view of ["forecast", "outages"] as const) {
                 if (view === "outages")
@@ -902,7 +907,9 @@ for (const role of ["admin", "viewer"] as const) {
         }
         await expect(
             page.getByRole("status").filter({
-                hasText: admin ? "Panel repair: Saved." : "Sent for approval.",
+                hasText: admin
+                    ? "Panel repair: Saved."
+                    : "Sent for approval. The forecast stays as it is until an administrator approves.",
             }),
         ).toBeFocused();
     });
@@ -1246,14 +1253,18 @@ test("Forecast announces only the matching return when the loss read lands last"
     } finally {
         gate.resolve();
     }
-    await expect(live).toHaveText("Sent for approval.");
+    await expect(live).toHaveText(
+        "Sent for approval. The forecast stays as it is until an administrator approves.",
+    );
     await page.clock.resume();
     await expect(row.getByRole("link")).toHaveAttribute(
         "href",
         "/app/w/1/inbox/?request=9",
     );
     await expect(row.getByRole("status")).toBeFocused();
-    await expect(live).toHaveText("Sent for approval.");
+    await expect(live).toHaveText(
+        "Sent for approval. The forecast stays as it is until an administrator approves.",
+    );
     expect(data.writes).toHaveLength(1);
 });
 
@@ -1316,7 +1327,11 @@ for (const screen of ["outages", "forecast"] as const) {
             "href",
             "/app/w/1/inbox/?request=9",
         );
-        await expect(row.getByText("Sent for approval.")).toBeVisible();
+        await expect(
+            row.getByText(
+                "Sent for approval. The forecast stays as it is until an administrator approves.",
+            ),
+        ).toBeVisible();
         data.pending = false;
         data.closed = screen === "forecast";
         await page.clock.setFixedTime(new Date("2026-12-14T12:10:00Z"));
@@ -1328,7 +1343,11 @@ for (const screen of ["outages", "forecast"] as const) {
         if (data.closed) await expect(row).toHaveCount(0);
         else await expect(row.getByText("Back in service")).toBeEnabled();
         await expect(
-            page.getByRole("main").getByText("Sent for approval."),
+            page
+                .getByRole("main")
+                .getByText(
+                    "Sent for approval. The forecast stays as it is until an administrator approves.",
+                ),
         ).toHaveCount(0);
         expect(data.writes).toHaveLength(1);
     });
@@ -1718,7 +1737,9 @@ for (const role of ["admin", "viewer"] as const) {
             } finally {
                 gate.resolve();
             }
-            const text = admin ? "Panel repair: Saved." : "Sent for approval.";
+            const text = admin
+                ? "Panel repair: Saved."
+                : "Sent for approval. The forecast stays as it is until an administrator approves.";
             const receipt = (admin ? page : card(page, panel.title))
                 .getByRole("status")
                 .filter({ hasText: text });
@@ -1794,7 +1815,7 @@ for (const status of ["pending", "approved", "rejected", "withdrawn"]) {
             await expect(receipt).toBeFocused();
             await expect(receipt).toContainText(
                 status === "pending"
-                    ? "Sent for approval."
+                    ? "Sent for approval. The forecast stays as it is until an administrator approves."
                     : new RegExp("Status: " + status, "i"),
             );
             await expect(page.locator(".pending-approval")).toHaveCount(0);
@@ -1845,7 +1866,7 @@ for (const edit of ["title", "notes", "cancel"]) {
                 .getByRole("button", { name: "Send for approval", exact: true })
                 .click();
             await expect(page.locator("[data-screen-status]")).toContainText(
-                "Sent for approval.",
+                "Sent for approval. The forecast stays as it is until an administrator approves.",
             );
             expect(data.writes[0]!.body.action).toBe(
                 edit === "cancel" ? "cancel" : "update",
@@ -1923,7 +1944,9 @@ for (const language of ["en", "tr"] as const) {
                 );
                 await expect(container.getByRole("button")).toHaveCount(0);
                 await expect(container).toContainText(
-                    en ? "Sent for approval." : "Onaya gönderildi.",
+                    en
+                        ? "Sent for approval. The forecast stays as it is until an administrator approves."
+                        : "Onaya gönderildi. Yönetici onaylayana kadar tahmin değişmez.",
                 );
                 await expect(page.locator(".pending-approval")).toHaveCount(
                     dual ? 2 : 1,
@@ -2051,9 +2074,10 @@ test("a failed refresh after proposing a return gives a titled receipt until the
     await row.getByText("Back in service").click();
     data.failed = 500;
     await row.getByText("Send for approval").click();
-    const receipt = page
-        .getByRole("status")
-        .filter({ hasText: "Panel repair: Sent for approval." });
+    const receipt = page.getByRole("status").filter({
+        hasText:
+            "Panel repair: Sent for approval. The forecast stays as it is until an administrator approves.",
+    });
     await expect(receipt).toBeFocused();
     await expect(page.locator(".pending-approval")).toHaveCount(0);
     const banner = page
@@ -2067,7 +2091,11 @@ test("a failed refresh after proposing a return gives a titled receipt until the
         "/app/w/1/inbox/?request=9",
     );
     await expect(receipt).toHaveCount(0);
-    await expect(row.getByText("Sent for approval.")).not.toBeFocused();
+    await expect(
+        row.getByText(
+            "Sent for approval. The forecast stays as it is until an administrator approves.",
+        ),
+    ).not.toBeFocused();
     expect(data.writes).toHaveLength(1);
 });
 
