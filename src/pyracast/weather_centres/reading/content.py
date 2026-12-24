@@ -8,6 +8,8 @@ import numpy.typing as npt
 # The box that holds every plant.
 NORTH, SOUTH, WEST, EAST = 42.0, 36.0, 26.0, 45.0
 MOST_LIGHT = 1500
+# Light just below zero is rounding, light further down a damaged file; W/m².
+LEAST_LIGHT = -1
 
 
 class LateRunError(Exception):

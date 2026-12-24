@@ -1,11 +1,13 @@
 """One run over one road, within one limit of time, requests and bytes."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from time import sleep
 
 import httpx
+import numpy as np
 
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
@@ -21,7 +23,7 @@ from pyracast.outbound import TIMEOUT
 
 from ..runs import Road, Run, Source
 from .cloud_layers import read_cloud_layers
-from .content import MOST_LIGHT, Content, LateRunError
+from .content import LEAST_LIGHT, MOST_LIGHT, Content, LateRunError
 from .ensemble import read_ensemble
 from .met_office import read_met_office
 
@@ -76,8 +78,9 @@ def read_run(
                     content = read_cloud_layers(objects, run, points)
         except ObjectMissingError:
             raise OpenMeteoError(NOT_READY, retryable=True) from None
-    if content.published_at is None or not (content.values <= MOST_LIGHT).all():
+    values = content.values
+    if content.published_at is None or not ((values >= LEAST_LIGHT) & (values <= MOST_LIGHT)).all():
         raise unreadable()
     if content.published_at > by:
         raise LateRunError(content.published_at)
-    return content, objects.bytes
+    return replace(content, values=np.maximum(values, 0)), objects.bytes
