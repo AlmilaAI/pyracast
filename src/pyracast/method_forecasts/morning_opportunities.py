@@ -14,7 +14,7 @@ from pyracast.background.deadlines import LEASE
 from pyracast.background.lease import held, owns, release, take
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
-from pyracast.hosted_weather.capacity import ACCESS_CODES, provider_denial
+from pyracast.hosted_weather.capacity import ACCESS_CODES
 from pyracast.hosted_weather.models import (
     AttemptOutcome,
     AttemptStatus,
@@ -27,10 +27,11 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.models import (
     MorningOpportunityStatus as Status,
 )
+from pyracast.hosted_weather.roads import denied_everywhere, open_road
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
-from pyracast.openmeteo.access import Access, Mode
+from pyracast.openmeteo.access import ROADS, Access, Mode
 from pyracast.openmeteo.access import configured_access as configured_access
-from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.client import Endpoint, OpenMeteoError
 from pyracast.openmeteo.series import Point
 
 from .assemble import morning_day_over
@@ -164,19 +165,25 @@ def _restore_misses(
     return tuple(restored)
 
 
-def _denial_at(mode: Mode, cutoff: datetime) -> str:
-    kind = (
-        WeatherIncident.objects.filter(
-            Q(resolved_at__isnull=True) | Q(resolved_at__gt=cutoff),
-            service__mode=mode,
-            kind__in=ACCESS_CODES,
-            opened_at__lte=cutoff,
+def _road_at(mode: Mode, cutoff: datetime) -> tuple[Mode, str]:
+    """The road open at the cutoff, or the first one and its denial when none was."""
+    denials = []
+    for road in ROADS[mode]:
+        kind = (
+            WeatherIncident.objects.filter(
+                Q(resolved_at__isnull=True) | Q(resolved_at__gt=cutoff),
+                service__mode=road,
+                kind__in=ACCESS_CODES,
+                opened_at__lte=cutoff,
+            )
+            .order_by("generation")
+            .values_list("kind", flat=True)
+            .first()
         )
-        .order_by("generation")
-        .values_list("kind", flat=True)
-        .first()
-    )
-    return ACCESS_CODES[IncidentKind(kind)] if kind else ""
+        if not kind:
+            return road, ""
+        denials.append(ACCESS_CODES[IncidentKind(kind)])
+    return ROADS[mode][0], denials[0]
 
 
 def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, clamped: bool) -> None:
@@ -184,26 +191,34 @@ def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, cla
     slot = row.reference_at
     if clamped:
         # Current feedback may already include a refusal from the next check.
-        denial = _denial_at(mode, cutoff)
+        road, denial = _road_at(mode, cutoff)
         row.key_refused = bool(denial)
         replies = WeatherPurchaseAttempt.objects.filter(
-            item__mode=mode, slot_at=slot, settled_at__lte=cutoff, status=AttemptStatus.SETTLED
+            item__mode=mode,
+            weatherreceipt__service__mode=road,
+            slot_at=slot,
+            settled_at__lte=cutoff,
+            status=AttemptStatus.SETTLED,
         )
         row.blocked_until = replies.filter(outcome=AttemptOutcome.RATE_LIMITED).aggregate(
             until=Max("retry_after_until")
         )["until"]
     else:
-        denial = provider_denial(mode)
+        road, denial = open_road(mode, Endpoint.SINGLE_RUNS), denied_everywhere(mode)
         row.key_refused = bool(denial)
-        service = WeatherService.objects.filter(mode=mode).first()
+        service = WeatherService.objects.get(mode=road)
         row.blocked_until = (
             service.rate_limited_until
-            if service and service.rate_limited_until and service.rate_limited_until > cutoff
+            if service.rate_limited_until and service.rate_limited_until > cutoff
             else None
         )
     until = (
         morning_attempts(point, mode, slot)
-        .filter(settled_at__lte=cutoff, retry_after_until__gt=cutoff)
+        .filter(
+            settled_at__lte=cutoff,
+            retry_after_until__gt=cutoff,
+            weatherreceipt__service__mode=road,
+        )
         .aggregate(until=Max("retry_after_until"))["until"]
     )
     if until:

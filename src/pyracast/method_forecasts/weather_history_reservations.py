@@ -33,7 +33,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.rechecks import next_history_trial_at
-from pyracast.openmeteo.access import configured_access
+from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import RequestNotSentError
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import in_update_window
@@ -129,13 +129,14 @@ def reserve_weather_call(
     item: HistoryItem,
     *,
     now: Callable[[], datetime],
+    road: Mode = Mode.PAID,
     extension: bool = False,
     within_actor_time: Callable[[], bool] = lambda: True,
 ) -> ReservedCall | BusyItem | ReservationDecision:
     for _ in range(3):
         try:
             with transaction.atomic(durable=True):
-                result = _reserve(feed_id, token, item, now, within_actor_time, extension)
+                result = _reserve(feed_id, token, item, now, within_actor_time, extension, road)
         except MonthChangedError:
             continue
         if not isinstance(result, WeatherPurchaseAttempt):
@@ -148,7 +149,6 @@ def _extension_limit(
     feed: WeatherFeed,
     spend: WeatherPointSpend,
     repair: WeatherPointRepairAllowance,
-    service: WeatherService,
     settings: WeatherHistorySettings,
     now: datetime,
     bucket: ChargeBucket,
@@ -159,6 +159,7 @@ def _extension_limit(
     if ordinary.ready:
         return ReservationDecision.PAUSE
     extra = 0 if reserved else 1
+    service = WeatherService.objects.select_related("active_terms").get(mode=feed.mode)
     if history_remaining_room(service, now) < ordinary.total + extra:
         return ReservationDecision.EXTENSION_MONTH_LIMIT
     if (
@@ -181,6 +182,7 @@ def _reserve(
     now: Callable[[], datetime],
     within_actor_time: Callable[[], bool],
     extension: bool,
+    road: Mode,
 ) -> ReservedCall | BusyItem | ReservationDecision | WeatherPurchaseAttempt:
     feed = active_feeds().select_for_update().filter(pk=feed_id).first()
     if feed is None:
@@ -197,8 +199,8 @@ def _reserve(
         return ReservationDecision.LOST
     if not request_fits_lease(feed.lease_expires_at, sampled) or not within_actor_time():
         return ReservationDecision.PAUSE
-    access = configured_access()
-    service = lock_service(feed.mode, access)
+    access = configured_access().by(road)
+    service = lock_service(road, access)
     settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
     sampled = now()
     state = spend if extension else None
@@ -218,7 +220,7 @@ def _reserve(
         active = WeatherPurchaseAttempt.objects.get(token=receipt.active_claim_token)
         return active if active.claim_expires_at <= now() else BusyItem(active.claim_expires_at)
     if extension and (
-        limit := _extension_limit(feed, spend, repair, service, settings, now(), purchase.bucket)
+        limit := _extension_limit(feed, spend, repair, settings, now(), purchase.bucket)
     ):
         return limit
     if live_priority(now()):
@@ -336,7 +338,6 @@ def arm_history(
                             feed,
                             spend,
                             repair,
-                            charge.service,
                             settings,
                             now(),
                             purchase.bucket,
@@ -361,7 +362,7 @@ def arm_history(
             and isinstance(
                 admission(
                     charge.service,
-                    configured_access(),
+                    configured_access().by(Mode(charge.service.mode)),
                     item_spec(item.kind),
                     charge.usage_class,
                     sampled,

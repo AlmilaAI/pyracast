@@ -20,10 +20,10 @@ from pyracast.background.lease import held, holding, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.forecast_method.contract import Member, PlantFacts
 from pyracast.forecasts.timing import update_start
-from pyracast.hosted_weather.capacity import provider_denial
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, MorningOpportunity
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
+from pyracast.hosted_weather.roads import denied_everywhere
 from pyracast.hosted_weather.selection import summaries, summary
 from pyracast.incidents.models import (
     IncidentRevision,
@@ -405,7 +405,7 @@ def _access_outcomes(job: MethodSlotJob) -> dict[str, str]:
         mode = configured_access().mode
     except OpenMeteoError:
         mode = Mode.PAID
-    return {"access": provider_denial(mode) or KEY_REFUSED}
+    return {"access": denied_everywhere(mode) or KEY_REFUSED}
 
 
 def _await_weather(job: MethodSlotJob, now: datetime) -> None:

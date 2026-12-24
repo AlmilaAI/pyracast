@@ -16,7 +16,9 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.rechecks import MAX_FAILURES
+from pyracast.hosted_weather.roads import open_road
 from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.client import Endpoint
 
 from .weather_history_state import active_feeds
 
@@ -151,7 +153,7 @@ def _resume_extensions(answered_at: datetime | None, now: datetime) -> None:
 
 
 def resume_stopped_weather(now: datetime) -> None:
-    service = WeatherService.objects.select_related("active_terms").get(mode=Mode.PAID)
+    service = WeatherService.objects.get(mode=open_road(Mode.PAID, Endpoint.SINGLE_RUNS))
     limited = service.rate_limited_until and service.rate_limited_until > now
     if limited or account_refusal(service):
         return

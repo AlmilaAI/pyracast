@@ -15,6 +15,8 @@ from pyracast.hosted_weather.accounting import (
     settle_receipt,
 )
 from pyracast.hosted_weather.capacity import (
+    ACCESS_CODES,
+    CREDENTIAL_ERRORS,
     Admission,
     admission,
     lock_service,
@@ -26,8 +28,9 @@ from pyracast.hosted_weather.models import (
     WeatherReceipt,
     WeatherService,
 )
+from pyracast.hosted_weather.roads import next_open_road, open_road
 from pyracast.openmeteo.access import Access
-from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec, OpenMeteoError
+from pyracast.openmeteo.client import Endpoint, ExchangeOutcome, ExchangeSpec, OpenMeteoError
 from pyracast.openmeteo.satellite import (
     SatelliteLight,
     SatelliteRequest,
@@ -67,7 +70,7 @@ class DatabaseExchangeMeter:
 
     @transaction.atomic(durable=True)
     def prepare(self, spec: ExchangeSpec, at: datetime) -> PendingExchange:
-        service = lock_service(self.access.mode, self.access)
+        service = lock_service(self.access.road, self.access)
         now = self.clock()
         if self.usage == Usage.DIAGNOSTIC and live_priority(now):
             raise OpenMeteoError("live_priority", retryable=True)
@@ -117,6 +120,15 @@ class PendingExchange:
         settle_receipt(receipt, outcome, max(received_at, self.meter.clock()))
 
 
+ROAD_CLOSED = (*ACCESS_CODES.values(), *CREDENTIAL_ERRORS, "provider_refused", "request_refused")
+
+
+def _another_road_may_serve(error: OpenMeteoError) -> bool:
+    return error.code in ROAD_CLOSED or (
+        error.code == "provider_request_failed" and error.status_code != 429
+    )
+
+
 def fetch_outage_light(
     request: SatelliteRequest,
     access: Access,
@@ -124,14 +136,28 @@ def fetch_outage_light(
     now: Callable[[], datetime],
     usage: Usage,
     transport: httpx.BaseTransport | None = None,
+    within_time: Callable[[], bool] = lambda: True,
 ) -> SatelliteLight:
-    return fetch_satellite_light(
-        request,
-        access,
-        now=now,
-        transport=transport,
-        meter=DatabaseExchangeMeter(access, usage, now),
-    )
+    road = open_road(access.mode, Endpoint.SATELLITE)
+    while True:
+        by_road = access.by(road)
+        try:
+            return fetch_satellite_light(
+                request,
+                by_road,
+                now=now,
+                transport=transport,
+                meter=DatabaseExchangeMeter(by_road, usage, now),
+            )
+        except OpenMeteoError as error:
+            onward = (
+                next_open_road(access.mode, road, Endpoint.SATELLITE)
+                if _another_road_may_serve(error) and within_time()
+                else None
+            )
+            if onward is None:
+                raise
+            road = onward
 
 
 def diagnostic_meter(access: Access, clock: Callable[[], datetime]) -> DatabaseExchangeMeter:

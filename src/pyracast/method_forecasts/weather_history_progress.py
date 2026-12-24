@@ -6,7 +6,6 @@ from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Coalesce
 
 from pyracast.hosted_weather.capacity import (
-    account_refusal,
     history_guard,
     weather_credential_condition,
 )
@@ -25,6 +24,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.rechecks import set_aside_items
+from pyracast.hosted_weather.roads import weather_refusal
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.approval import Declarations
 from pyracast.plants.models import Plant
@@ -93,17 +93,22 @@ def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
         **counts,
     ).get(mode="paid")
     result = {name: int(getattr(service, name)) for name in conditions}
+    condition = weather_credential_condition(service)
     result["weather_history_stopped"] = (
         result.get("weather_history_stopped", 0)
         + int(service.open_incidents)
         + int(service.closings >= RETURNING_REFUSALS)
-        + int(bool(weather_credential_condition(service)))
+        + int(bool(condition))
     )
+    paid_closed = service.open_incidents or condition
+    result["weather_without_access"] = int(bool(paid_closed and weather_refusal(Mode.PAID)))
     return result
 
 
 def attention_conditions(now: datetime) -> dict[str, Q]:
     return {
+        # Told of the account as a whole; no single point has it.
+        "weather_without_access": Q(pk__isnull=True),
         "weather_history_stopped": Q(status=WeatherFeedStatus.STOPPED) | probing(now),
         "weather_history_no_data": Q(
             no_data_count=HISTORY_NO_DATA_THRESHOLD, next_trial_at__isnull=False
@@ -220,7 +225,7 @@ def weather_history_progress(plant: Plant | None, now: datetime) -> WeatherHisto
             bool(feed and feed.next_trial_at),
         )
 
-    if reason := account_refusal(service):
+    if reason := weather_refusal(Mode.PAID):
         return progress("stopped", reason=reason)
     if feed is None:
         return progress("queued")
@@ -306,7 +311,7 @@ def attention_context(now: datetime, issue: str) -> dict[str, object]:
         "pending_review": WeatherHistorySettings.objects.filter(
             monthly_guard_review__in=("seeded_default", "pending_review")
         ).exists(),
-        "weather_hold": account_refusal(WeatherService.objects.get(mode="paid")),
+        "weather_hold": weather_refusal(Mode.PAID),
         "weather_points": attention_points(now, issue),
         "extension_attention": attention,
         "extension_waiting": waiting,

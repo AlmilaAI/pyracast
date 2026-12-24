@@ -49,7 +49,10 @@ from tests.support.weather_loads import (
 )
 from tests.support.weather_loads import weather as weather
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 
 
 def _verified_period(weather: WeatherScenario, spent: int) -> None:

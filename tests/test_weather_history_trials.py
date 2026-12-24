@@ -586,6 +586,7 @@ def test_weather_faults_preserve_their_longer_retry_and_scope(
     assert messages[0].args[0] in {load.pk, neighbor_load.pk}
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_validated_held_response_clears_no_data_count_but_not_a_transient_streak(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:

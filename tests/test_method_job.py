@@ -375,6 +375,7 @@ def test_an_unusable_gate_run_uses_the_held_previous_cycle(
     assert [run.initialised_at for run in day_ahead] == [gate - timedelta(days=1)]
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_provider_unavailability_records_misses_then_computes_at_the_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -48,6 +48,7 @@ def _used_newest(morning: Morning) -> bool:
     return bool(newest.inputs["target_runs"][ICON]["initialised_at"] == GATE_ICON.isoformat())
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize(
     ("resolved_after", "newest_used"),
     [(-9, True), (6, True), (44, True), (50, False)],
@@ -71,6 +72,7 @@ def test_a_resolved_refusal_gives_the_morning_its_newest_weather(
     assert _used_newest(morning) == newest_used
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("fails", [False, True], ids=["running", "waiting-to-retry"])
 def test_a_refusal_resolved_before_the_job_ends_gives_the_morning_its_newest_weather(
     morning: Morning, fails: bool

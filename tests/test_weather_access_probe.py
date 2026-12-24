@@ -53,7 +53,10 @@ from tests.support.morning import morning as morning
 from tests.support.weather_accounts import key_refusal, refuse_account
 from tests.support.weather_loads import verified_absence
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [
+    pytest.mark.django_db(transaction=True),
+    pytest.mark.usefixtures("paid_road_only"),
+]
 LAST_CHECK = REFERENCE + 45 * MINUTE
 MAIL = REFERENCE + 50 * MINUTE
 MARKS = [LAST_CHECK - 15 * MINUTE, LAST_CHECK - 5 * MINUTE]
@@ -203,18 +206,24 @@ def test_a_service_that_refuses_only_satellite_requests_is_reopened_at_most_once
     assert _open() == []
 
 
-@pytest.mark.parametrize("hold", ["quota", "paused", "changed_key", "rate_limit", "accepted"])
+def test_an_accepted_request_also_ends_a_used_up_quota(morning: Morning) -> None:
+    _refuse_morning(morning)
+    morning.transport(lambda _: httpx.Response(403, json=QUOTA))
+    assert _probe(morning, REFERENCE + MINUTE) == 1
+    assert _open() == ["unknown_denial", "quota_exceeded"]
+    morning.transport()
+    assert _probe(morning, REFERENCE + 2 * HOUR) == 1
+    assert _open() == []
+
+
+@pytest.mark.parametrize("hold", ["paused", "changed_key", "rate_limit", "accepted"])
 def test_no_probe_is_sent_while_something_else_holds_the_account(
     morning: Morning, settings: LazySettings, hold: str
 ) -> None:
     _refuse_morning(morning)
     _, admin = verified_admin()
     later = REFERENCE + 2 * HOUR
-    if hold == "quota":
-        morning.transport(lambda _: httpx.Response(403, json=QUOTA))
-        assert _probe(morning, REFERENCE + MINUTE) == 1
-        assert _open() == ["unknown_denial", "quota_exceeded"]
-    elif hold == "paused":
+    if hold == "paused":
         change_weather_credential(Platform(admin), "pause", "")
     elif hold == "changed_key":
         settings.PYRACAST_OPENMETEO_API_KEY = "another-key"
