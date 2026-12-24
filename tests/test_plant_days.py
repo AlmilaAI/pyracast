@@ -1463,7 +1463,7 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
 
     from openpyxl import load_workbook
 
-    from pyracast.notifications.models import NotificationDelivery
+    from pyracast.notifications.models import DEFAULT_SEND_TIME, NotificationDelivery
     from pyracast.notifications.operations import configure_reminders
     from pyracast.notifications.preparation import compose
     from pyracast.notifications.presentation import present_report
@@ -1649,7 +1649,7 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
             recipients=["admin@example.com"],
             now=slot_at,
         )
-        mail_slot = regular_slot(dst_day, timezone_name)
+        mail_slot = regular_slot(dst_day, timezone_name, DEFAULT_SEND_TIME)
         delivery_ids = enqueue_due(mail_slot)
         delivery = NotificationDelivery.objects.get(pk=delivery_ids[0])
         prepared = compose(delivery, mail_slot)

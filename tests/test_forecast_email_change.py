@@ -138,7 +138,13 @@ def logged_change(system: System, actor: User, revision: int, visible: int = 0) 
     assert audits(system)[-1] == (
         actor.pk,
         system.region.revision,
-        {"schedule_revision": revision, "visible_recipients": visible, "visible_outside": 0},
+        {
+            "schedule_revision": revision,
+            "send_time": "09:00",
+            "updates": "plan",
+            "visible_recipients": visible,
+            "visible_outside": 0,
+        },
     )
 
 
@@ -514,6 +520,8 @@ def test_a_support_save_records_the_operator_and_refuses_a_draft_from_before_con
         system.region.revision,
         {
             "schedule_revision": before["revision"] + 2,
+            "send_time": "09:00",
+            "updates": "plan",
             "visible_recipients": 2,
             "visible_outside": 1,
         },

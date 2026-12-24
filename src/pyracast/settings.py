@@ -351,6 +351,7 @@ SPECTACULAR_SETTINGS = {
         "PreparedMessageKindEnum": "pyracast.notifications.models.PreparedMessageKind",
         "ReminderStateEnum": "pyracast.notifications.models.ReminderState",
         "RecipientRoleEnum": "pyracast.notifications.models.RecipientRole",
+        "ForecastUpdatesEnum": "pyracast.notifications.models.ForecastUpdates",
         "ReminderMemberKindEnum": ["administrator", "member"],
         "FreshnessEnum": "pyracast.api.serializers.Freshness",
         "StaleReasonEnum": "pyracast.api.serializers.StaleReason",

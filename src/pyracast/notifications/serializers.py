@@ -1,4 +1,5 @@
 import re
+from datetime import time
 from typing import Any
 
 from django.utils.translation import gettext
@@ -9,6 +10,8 @@ from pyracast.accounts.models import Language
 from pyracast.api.serializers import InputSerializer
 from pyracast.notifications.models import (
     MAX_RECIPIENT_LIMIT,
+    SEND_TIMES,
+    ForecastUpdates,
     NotificationDeliveryError,
     NotificationDeliveryStatus,
     PreparedMessageKind,
@@ -35,6 +38,7 @@ from pyracast.notifications.overview import (
 from pyracast.notifications.recipients import recipient_key
 
 DISCLOSURE = r"^[0-9a-f]{64}$"
+SEND_CLOCKS = [f"{clock:%H:%M}" for clock in SEND_TIMES]
 
 
 class DisclosureField(serializers.RegexField):
@@ -93,6 +97,8 @@ class ReminderInput(InputSerializer):
     expected_revision = serializers.IntegerField(min_value=0)
     expected_member_set = MemberSetField()
     hide_recipients = serializers.BooleanField(required=False)
+    send_time = serializers.ChoiceField(choices=SEND_CLOCKS, required=False)
+    updates = serializers.ChoiceField(choices=ForecastUpdates.choices, required=False)
     # A list field publishes its bound as maxItems; a list serializer's bound is not published.
     address_roles = serializers.ListField(
         child=AddressRoleInput(), required=False, max_length=MAX_RECIPIENT_LIMIT
@@ -101,6 +107,10 @@ class ReminderInput(InputSerializer):
         child=MemberRoleInput(), required=False, max_length=MAX_RECIPIENT_LIMIT
     )
     disclosure = DisclosureField(required=False)
+
+    @staticmethod
+    def validate_send_time(value: str) -> time:
+        return time.fromisoformat(value)
 
     @staticmethod
     def validate_recipients(value: list[str]) -> list[str]:
@@ -152,6 +162,7 @@ class AddressRoleOutput(serializers.Serializer[AddressRole]):
 class ReminderDeliveryOutput(serializers.Serializer[ReminderDelivery]):
     id = serializers.IntegerField()
     scheduled_for = serializers.DateTimeField()
+    is_update = serializers.BooleanField()
     status = serializers.ChoiceField(choices=NotificationDeliveryStatus.choices)
     last_error = serializers.ChoiceField(
         choices=NotificationDeliveryError.choices, allow_blank=True
@@ -198,7 +209,10 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     include_workspace_members = serializers.BooleanField()
     hide_recipients = serializers.BooleanField()
     language = serializers.ChoiceField(choices=Language.choices)
-    send_time = serializers.CharField()
+    send_time = serializers.ChoiceField(choices=SEND_CLOCKS)
+    updates = serializers.ChoiceField(choices=ForecastUpdates.choices)
+    next_send_at = serializers.DateTimeField(allow_null=True)
+    files_plan = serializers.BooleanField()
     recipient_limit = serializers.IntegerField()
     recipient_count = serializers.IntegerField()
     workspace_member_count = serializers.IntegerField()

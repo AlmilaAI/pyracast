@@ -34,7 +34,7 @@ export function EmailRefusal() {
 
 function Question({ token }: { token: string }) {
     const t = useTranslations("EmailRefusal");
-    usePageTitle(t("pageTitle"));
+    const bootstrap = useTranslations("Bootstrap");
     const errorMessage = useErrorMessage();
     const [attempt, setAttempt] = useState(0);
     const [state, setState] = useState<State | undefined>(
@@ -69,12 +69,16 @@ function Question({ token }: { token: string }) {
         setState({ status: "ready", refusal });
     };
     const refused = state?.status === "ready" && state.refusal.refused;
+    const heading = t(refused ? "stopped" : "question");
+    usePageTitle(heading);
     return (
         <main className="auth-page">
             <section className="auth-card">
                 <Brand surface="light" />
-                <h1>{t(refused ? "stopped" : "question")}</h1>
-                {state === undefined && <p role="status">{t("loading")}</p>}
+                <h1>{heading}</h1>
+                {state === undefined && (
+                    <p role="status">{bootstrap("loading")}</p>
+                )}
                 {state?.status === "unavailable" && (
                     <Notice error>{t("unavailable")}</Notice>
                 )}
@@ -98,11 +102,7 @@ function Question({ token }: { token: string }) {
                         </p>
                         <p>{t("forecastGoesOn")}</p>
                         {!refused && (
-                            <AsyncButton
-                                permitted
-                                errorTitle={t("failed")}
-                                onClick={refuse}
-                            >
+                            <AsyncButton permitted onClick={refuse}>
                                 {t("confirm")}
                             </AsyncButton>
                         )}
