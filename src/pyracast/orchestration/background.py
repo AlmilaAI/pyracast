@@ -46,9 +46,6 @@ def dispatch_forward_forecast_updates(
         if not try_forward_update_lock():
             return 0
         moment = timezone.now() if now is None else now
-        # A worker that refuses keeps this reservation, which holds every plant's forward update.
-        if forward_updates_held(moment):
-            return 0
         if forecast_updates_in_flight(moment, ForecastUpdateLane.FORWARD).exists():
             return 0
         ready = ready_forecast_updates(moment, ForecastUpdateLane.FORWARD)
@@ -57,9 +54,10 @@ def dispatch_forward_forecast_updates(
         row = (
             ready.filter(plant__region__tenant__is_internal=internal)
             .alias(**rotation(scope, "plant__region__tenant_id", "plant_id"))
+            .annotate(customer_rank=plant_rank("plant"))
             .order_by(
                 "priority_band",
-                plant_rank("plant"),
+                "customer_rank",
                 "-focus_date",
                 F("workspace_wrap"),
                 "plant__region__tenant_id",
@@ -71,7 +69,8 @@ def dispatch_forward_forecast_updates(
             .select_for_update(of=("self",), skip_locked=True)
             .first()
         )
-        if row is None:
+        # A worker that refuses keeps this reservation, which holds every plant's forward update.
+        if row is None or forward_updates_held(moment, row.customer_rank):
             return 0
         row.dispatched_at = moment
         row.save(update_fields=("dispatched_at",))

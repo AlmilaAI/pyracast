@@ -33,9 +33,10 @@ from pyracast.plants.models import (
     ProductionImportJobStatus,
     ProductionImportUnit,
 )
+from tests.support.customer_ranks import only_pyracast_looks
 from tests.support.forecast_replay import replay_plant, without_reconcile_time_budget
 from tests.support.metering import connect
-from tests.support.method_issues import LIVE_SLOT
+from tests.support.method_issues import LIVE_SLOT, pending_slot
 from tests.support.plant_operations import make_plant
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
@@ -119,29 +120,16 @@ def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_be
         dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=pre_quiet) == 0
     )
 
-    # Advance to 05:50 UTC (QUIET_AFTER): while live collection work is open, forward lane yields.
+    # At 05:50 UTC (QUIET_AFTER) it runs beside the import and other live collection.
     rp.at(now)
-    dispatch_cycle(actors, now)
+    CollectionJob.objects.update(status=CollectionJobStatus.PENDING)
     assert live_work_open(now) is True
-    forward_states = list(state_model.objects.filter(plant=rp.plant, lane="forward"))
-    assert forward_states
-    assert all(s.dispatched_at is None for s in forward_states)
-
-    # Once live collection jobs finish, forward lane dispatches during QUIET_AFTER beside import.
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED,
-        lease_token=None,
-        lease_expires_at=None,
-    )
-    assert live_work_open(now) is False
-    reconcile_forecast_updates(now)
     dispatch_cycle(actors, now)
-    forward_states = list(state_model.objects.filter(plant=rp.plant, lane="forward"))
-    assert forward_states
-    assert any(s.dispatched_at is not None for s in forward_states)
+    forward_states = state_model.objects.filter(plant=rp.plant, lane="forward")
+    assert forward_states.filter(dispatched_at=now).count() == 1
 
 
-def test_an_outage_reaches_the_forecast_beside_another_plants_market_work(
+def test_an_outage_reaches_the_forecast_beside_market_work_and_lower_ranked_forecasts(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     # 09:12 local, before the daily email.
@@ -159,7 +147,6 @@ def test_an_outage_reaches_the_forecast_beside_another_plants_market_work(
     for day in HISTORY_DAYS:
         rp.meters(day, kind="realtime_generation", value="20")
     rp.morning(LIVE_SLOT)
-    CollectionJob.objects.update(status=CollectionJobStatus.SUCCEEDED)
     rp.outage(
         local_day_bounds(LIVE_SLOT.date(), rp.system.region.timezone)[0],
         None,
@@ -168,18 +155,23 @@ def test_an_outage_reaches_the_forecast_beside_another_plants_market_work(
         panels_mw=60.0,
     )
     rp.at(now)
-    assert live_work_open(now) is True
-    assert live_work_open(now, market=False) is False
     reconcile_forecast_updates(now)
-
     actor = register_actors(StubBroker())[FORECAST_UPDATE_FORWARD.actor]
-    for _ in ("ahead", "today"):
-        assert dispatch_forward_forecast_updates(actor, now=now) == 1
-        reserved = ForecastUpdateState.objects.get(dispatched_at=now)
-        deliver_forecast_update(reserved.pk, lane=ForecastUpdateLane.FORWARD)
 
-    assert set(
-        MethodIssueVersion.objects.filter(issue__plant=rp.plant).values_list(
-            "issue__target_date", flat=True
-        )
-    ) == {LIVE_SLOT.date() + timedelta(days=ahead) for ahead in range(3)}
+    def calculate_one() -> int:
+        sent = dispatch_forward_forecast_updates(actor, now=now)
+        for pk in ForecastUpdateState.objects.values_list("pk", flat=True):
+            deliver_forecast_update(pk, lane=ForecastUpdateLane.FORWARD)
+        return sent
+
+    pending_slot(plant)
+    # Customers open both plants, so the neighbour's forecast comes first.
+    assert calculate_one() == 0
+    assert not MethodIssueVersion.objects.exists()
+
+    only_pyracast_looks(neighbour)
+    assert calculate_one() == 1
+    updated = MethodIssueVersion.objects.filter(issue__plant=rp.plant)
+    assert set(updated.values_list("issue__target_date", flat=True)) == {
+        LIVE_SLOT.date() + timedelta(days=ahead) for ahead in range(3)
+    }

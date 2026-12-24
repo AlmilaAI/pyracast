@@ -38,6 +38,7 @@ from pyracast.plants.models import (
     eligible_update_plant,
     plant_is_update_eligible,
 )
+from pyracast.regions.customer_order import plant_rank
 
 from . import issue
 from .background_admission import BackgroundKind, mark_background_served, may_claim_background
@@ -90,6 +91,7 @@ def _claim_state(
         row = (
             ForecastUpdateState.objects.select_for_update(of=("self",), skip_locked=True)
             .select_related("plant__region__tenant", "plant__current_configuration")
+            .annotate(customer_rank=plant_rank("plant"))
             .filter(
                 eligible_update_plant("plant__"),
                 Q() if lane is None else Q(lane=lane),
@@ -129,7 +131,7 @@ def _claim_state(
             return None
         if not bypass_admission:
             if row.lane == ForecastUpdateLane.FORWARD:
-                if forward_updates_held(now) or not try_forward_update_lock():
+                if forward_updates_held(now, row.customer_rank) or not try_forward_update_lock():
                     return None
                 if (
                     ForecastUpdateState.objects.filter(

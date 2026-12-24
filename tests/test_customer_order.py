@@ -13,7 +13,6 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.background.admission import lock_admission
-from pyracast.errors import CONTACT_EMAIL
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.hosted_weather.points import coordinate_decimal
@@ -54,6 +53,7 @@ from pyracast.plants.production_import_jobs import upload
 from pyracast.regions.customer_order import CustomerRank, plant_rank
 from pyracast.regions.models import Region
 from tests.support.concurrency import behind_open_transaction
+from tests.support.customer_ranks import only_pyracast_looks
 from tests.support.domain import NOW, System
 from tests.support.meter_acquisition import install_store
 from tests.support.method_issues import LIVE_SLOT, enroll, pending_slot
@@ -63,10 +63,6 @@ from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 MINUTE = timedelta(minutes=1)
-
-
-def only_pyracast_looks(system: System) -> None:
-    User.objects.filter(pk=system.member.pk).update(email=CONTACT_EMAIL)
 
 
 def mail_to(plant: Plant, *, enabled: bool = True) -> ReminderRecipient:
@@ -199,6 +195,11 @@ class Turns:
         monkeypatch.setattr(
             morning_turns, "deliver_method_issue", partial(self._deliver, "forecast")
         )
+        monkeypatch.setattr(
+            morning_turns,
+            "deliver_forecast_update",
+            lambda pk, lane: self.run.append((f"update {lane}", pk)),
+        )
 
     def _deliver(self, kind: str, pk: int, *, started: float) -> bool:
         self.run.append((kind, pk))
@@ -235,6 +236,29 @@ def test_checks_and_forecasts_share_one_order_and_nothing_that_is_held_stops_it(
     # A shadow slot is no morning work: its message runs it when nothing of the morning can run.
     morning_turns.deliver_slot_in_turn(0)
     assert turns.taken() == [*in_order, ("forecast", 0)]
+
+
+def test_a_mailed_plants_update_goes_before_the_forecasts_that_were_announced_earlier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailed, visible, silent = _mailed_visible_and_silent(monkeypatch)
+    _past_day_update(mailed.plant)
+    waiting = _past_day_update(mailed.plant, call_scope="today")
+    # Its own message is already sent and stands behind those of every other plant.
+    ForecastUpdateState.objects.filter(pk=waiting.pk).update(
+        lane=ForecastUpdateLane.FORWARD, dispatched_at=LIVE_SLOT
+    )
+    turns = Turns(monkeypatch)
+    turns.held = {("forecast", mailed.pk)}
+
+    morning_turns.deliver_slot_in_turn(silent.pk)
+
+    # The message still runs one forecast, so no plant loses its turn to the update.
+    assert turns.taken() == [
+        ("forecast", mailed.pk),
+        ("update forward", waiting.pk),
+        ("forecast", visible.pk),
+    ]
 
 
 def test_a_broken_plant_is_reported_and_the_next_one_is_served(
@@ -342,12 +366,12 @@ def test_past_plans_wait_for_readings_and_a_customers_plans_lead_silent_ones(
         assert may_claim(PLAN, customer_plan.pk, NOW)
 
 
-def _past_day_update(plant: Plant) -> ForecastUpdateState:
+def _past_day_update(plant: Plant, *, call_scope: str = "ahead") -> ForecastUpdateState:
     return ForecastUpdateState.objects.create(
         plant=plant,
         reference_at=LIVE_SLOT,
         slot_at=LIVE_SLOT,
-        call_scope="ahead",
+        call_scope=call_scope,
         target_call_fingerprint="0" * 64,
         lane=ForecastUpdateLane.BACKGROUND,
         priority_band=2,

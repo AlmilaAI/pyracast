@@ -1021,17 +1021,11 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
     with patch.object(bg_mod, "forward_updates_held", return_value=True):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
-    # Running live work keeps the update unreserved.
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.RUNNING,
-        lease_token=uuid4(),
-        lease_expires_at=now + timedelta(minutes=5),
-    )
+    # A forecast of the same rank that waits keeps the update unreserved.
+    waiting = pending_slot(rp.plant, now)
     assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
     assert not ForecastUpdateState.objects.filter(dispatched_at__isnull=False).exists()
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
+    waiting.delete()
     with patch.object(
         bg_mod,
         "ready_forecast_updates",

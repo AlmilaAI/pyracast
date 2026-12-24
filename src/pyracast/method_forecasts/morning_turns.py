@@ -12,12 +12,20 @@ from django.db import close_old_connections
 from django.db.models import Case, QuerySet
 from django.utils import timezone
 
+from pyracast.background.deadlines import PUBLISH_BATCH
 from pyracast.background.failures import log_failure
 from pyracast.hosted_weather.models import MorningOpportunity
+from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
+    eligible_update_plant,
+)
 from pyracast.regions.customer_order import plant_rank
 
 from .feed_ranks import point_rank
 from .fetching import LAST_REQUEST_START
+from .forecast_update_runtime import deliver_forecast_update
 from .models import MethodSlotJob
 from .morning_opportunities import deliver_morning_opportunity
 from .morning_schedule import pending_morning_opportunity_ids
@@ -37,6 +45,28 @@ def _run_forecast(job_id: int, started: float) -> bool:
     return deliver_method_issue(job_id, started=started)
 
 
+def _run_update(state_id: int, _started: float) -> bool:
+    """An update has a message of its own, so the one that runs it early still owes its turn."""
+    deliver_forecast_update(state_id, lane=ForecastUpdateLane.FORWARD)
+    return False
+
+
+def _waiting_update_ids(now: datetime) -> list[int]:
+    """Those already sent count too: their messages stand behind every morning message."""
+    waiting = ForecastUpdateState.objects.filter(
+        eligible_update_plant("plant__"),
+        plant__region__tenant__is_internal=False,
+        lane=ForecastUpdateLane.FORWARD,
+        status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY),
+        available_at__lte=now,
+    )
+    return list(
+        waiting.order_by(
+            plant_rank("plant"), "priority_band", "-focus_date", "due_since", "pk"
+        ).values_list("pk", flat=True)[:PUBLISH_BATCH]
+    )
+
+
 def _ranked(
     run: Delivery, ids: Iterable[int], rows: QuerySet[Any], rank: Case
 ) -> Iterator[tuple[int, Delivery, int]]:
@@ -45,7 +75,7 @@ def _ranked(
 
 
 def waiting_turns(now: datetime) -> list[tuple[int, Delivery, int]]:
-    """Weather checks and forecasts by customer rank; within a rank the checks come first."""
+    """By customer rank; within a rank weather checks, then forecasts, then forward updates."""
     checks = MorningOpportunity.objects.all()
     return sorted(
         (
@@ -54,6 +84,12 @@ def waiting_turns(now: datetime) -> list[tuple[int, Delivery, int]]:
                 _run_forecast,
                 pending_method_job_ids(now),
                 MethodSlotJob.objects.all(),
+                plant_rank("plant"),
+            ),
+            *_ranked(
+                _run_update,
+                _waiting_update_ids(now),
+                ForecastUpdateState.objects.all(),
                 plant_rank("plant"),
             ),
         ),

@@ -9,6 +9,7 @@ from pyracast.background.lease import holding
 from pyracast.epias import TIMEZONE
 from pyracast.forecasts.jobs.ready import ready_jobs
 from pyracast.forecasts.models import CollectionEndpoint, CollectionJob, CollectionJobStatus
+from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.metering import period_store
 from pyracast.metering.jobs import (
     ProjectionClassifier,
@@ -34,8 +35,10 @@ from pyracast.metering.official_schedule_discovery import actionable_discovery_j
 from pyracast.metering.official_schedule_runtime import actionable_official_collection_jobs
 from pyracast.plants.models import CalibrationRun, CalibrationStatus
 from pyracast.plants.training import ready_calibrations
+from pyracast.regions.customer_order import plant_rank
 from pyracast.update_clock import in_pre_morning_quiet, in_update_window
 
+from .feed_ranks import point_rank
 from .morning_schedule import open_morning_opportunities
 from .projection_priority import projection_priorities
 from .slots import open_method_slots
@@ -205,11 +208,20 @@ def live_priority_beside_requests(now: datetime) -> bool:
     return live
 
 
-def forward_updates_held(now: datetime) -> bool:
-    """After the morning window an update need not stand back for the next look for late weather:
-    the daily email waits for both. It calculates from held readings, so market work of any plant
-    never holds it; a reading that arrives later makes an update of its own."""
-    morning_lookahead = LIVE_WORK_LOOKAHEAD if in_update_window(now) else timedelta(0)
-    return in_pre_morning_quiet(now) or live_work_open(
-        now, morning_lookahead=morning_lookahead, market=False
+def forward_updates_held(now: datetime, rank: int) -> bool:
+    """Only the forecasts and weather looks of plants of this rank or before it hold an update: it
+    recalculates from the weather and readings its forecast recorded, so nothing collected later
+    changes it. After the morning window it does not stand back for the next look for late
+    weather: the daily email waits for both."""
+    if in_pre_morning_quiet(now):
+        return True
+    morning_ahead = now + (LIVE_WORK_LOOKAHEAD if in_update_window(now) else timedelta(0))
+    forecasts = open_method_slots(now, morning_ahead).alias(rank=plant_rank("plant"))
+    looks = open_morning_opportunities(now, morning_ahead).alias(
+        rank=point_rank(MorningOpportunity.objects.all())
+    )
+    return (
+        _probe(forecasts.filter(rank__lte=rank))
+        .union(_probe(looks.filter(rank__lte=rank)), all=True)
+        .exists()
     )
