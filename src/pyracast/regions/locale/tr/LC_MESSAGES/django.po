@@ -1198,9 +1198,6 @@ msgstr "Kod kayıtlı haliyle onaylandı"
 msgid "Code run changed"
 msgstr "Kod dönemi değişti"
 
-msgid "Collected, not used in forecasts yet"
-msgstr "Toplanıyor, henüz tahminde kullanılmıyor"
-
 msgid "Collecting"
 msgstr "Toplanıyor"
 
@@ -7267,6 +7264,9 @@ msgstr ""
 
 msgid "Weather runs"
 msgstr "Hava modeli çıktıları"
+
+msgid "Weather sources"
+msgstr "Hava durumu kaynakları"
 
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"
