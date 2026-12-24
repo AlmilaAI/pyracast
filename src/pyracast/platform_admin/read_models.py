@@ -172,7 +172,6 @@ LISTED_BECAUSE = {
         "The provider key changed and the connection is not validated."
     ),
     "blocked_provider_credentials": gettext_lazy("The provider rejected the current key."),
-    "weather_key_refused": gettext_lazy("The weather data key was refused at the latest update."),
     "market_response_changed": gettext_lazy(
         "The latest market answer did not match what the collection reads."
     ),

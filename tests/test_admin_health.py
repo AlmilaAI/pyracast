@@ -28,7 +28,6 @@ COUNTERS = [
     ("weather_grid_cell_changed", "review", "grid"),
     ("unvalidated_provider_credentials", "action", "plants"),
     ("blocked_provider_credentials", "action", "plants"),
-    ("weather_key_refused", "action", "plants"),
     ("market_response_changed", "action", "plants"),
     ("open_market_incidents", "action", "market"),
     ("paused_market_incidents", "review", "market"),

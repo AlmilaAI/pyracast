@@ -15,6 +15,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.authorization import Platform
+from pyracast.hosted_weather.capacity import ACCESS_CODES
 from pyracast.method_forecasts.weather_accounts import (
     record_weather_opening_balance,
     resolve_weather_incident,
@@ -22,11 +23,14 @@ from pyracast.method_forecasts.weather_accounts import (
     update_weather_terms,
     weather_account,
 )
+from pyracast.openmeteo.access import Road
 
 from .weather_history import HISTORY_ANCHOR
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
+
+    from pyracast.hosted_weather.models import WeatherIncident
 
 REFERENCE = gettext_lazy("Reference (invoice, ticket or release ID)")
 EVIDENCE_DATE = gettext_lazy("Evidence date (UTC)")
@@ -197,6 +201,18 @@ def save_account(request: HttpRequest, action: str) -> HttpResponse:
     return redirect(reverse("admin:workspace_settings", fragment=HISTORY_ANCHOR))
 
 
+def _to_do(condition: str, incidents: list[WeatherIncident]) -> StrOrPromise:
+    if condition:
+        return _("Finish the change of the weather key.")
+    paid = {incident.kind for incident in incidents if incident.service.mode == Road.PAID}
+    if paid & ACCESS_CODES.keys():
+        return _(
+            "Check the payment or the key. The paid access returns by itself once the service "
+            "accepts the same key."
+        )
+    return _("Resolve the open incident below.") if paid else ""
+
+
 def panel(now: datetime) -> dict[str, Any]:
     data: dict[str, Any] = weather_account(now)
     terms = data["terms"]
@@ -249,4 +265,5 @@ def panel(now: datetime) -> dict[str, Any]:
             del form.fields["remedy_note"]
         resolutions.append((incident, KINDS[incident.kind], form))
     data["resolutions"] = resolutions
+    data["to_do"] = _to_do(data["condition"], data["incidents"])
     return data

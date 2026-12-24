@@ -38,12 +38,11 @@ from tests.support.delivery_health import (
     NOW,
     answering_broker,
     recent_forecast,
-    weather_issue,
 )
 from tests.support.domain import make_system, with_provider_site
 from tests.support.job_states import fail_meter_requirements
 from tests.support.metering import connected
-from tests.support.method_issues import enroll, neutral_plant
+from tests.support.method_issues import neutral_plant
 from tests.support.official_schedule import stored_snapshot, verified_schedule
 from tests.support.official_schedule_jobs import JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant
@@ -166,50 +165,6 @@ def test_health_filter_lists_only_affected_plants_and_preserves_search(
     view = operations_context("dispatch")
     assert view["show_dispatch"] is True
     assert view["show_collections"] is False
-
-
-@pytest.mark.parametrize(
-    ("language", "label", "help_text", "reason"),
-    [
-        (
-            "en",
-            "Weather data key refused",
-            "The free access did not help either, so forecasts use the weather data already "
-            "stored. Check the payment or the key; access opens by itself once the service "
-            "accepts the same key. Confirm a changed key in Settings.",
-            "The weather data key was refused at the latest update.",
-        ),
-        (
-            "tr",
-            "Hava verisi anahtar\u0131 reddedildi",
-            "Ücretsiz erişim de yan\u0131t vermedi; tahminler kay\u0131tl\u0131 hava verisiyle "
-            "sürüyor. "
-            "Ödemeyi veya anahtar\u0131 kontrol edin; servis ayn\u0131 anahtar\u0131 kabul edince "
-            "erişim kendiliğinden aç\u0131l\u0131r. Değişen anahtar\u0131 "
-            "Ayarlar sayfas\u0131nda onaylay\u0131n.",
-            "Hava verisi anahtar\u0131 son güncellemede reddedildi.",
-        ),
-    ],
-)
-def test_weather_key_alarm_links_to_the_affected_plant(
-    monkeypatch: pytest.MonkeyPatch, language: str, label: str, help_text: str, reason: str
-) -> None:
-    system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
-    weather_issue(plant, facts, NOW, refused=True)
-    monkeypatch.setattr(timezone, "now", lambda: NOW)
-    client, _ = verified_admin()
-    url = "/admin/plants/?issue=weather_key_refused"
-
-    overview = client.get("/admin/", headers={"Accept-Language": language})
-    assert overview.context["health"].counts["weather_key_refused"] == 1
-    page = overview.content.decode()
-    assert label in page
-    assert help_text in page
-    assert url in page
-    filtered = client.get(url, headers={"Accept-Language": language})
-    assert [row.id for row in filtered.context["plants"]] == [system.region.pk]
-    assert reason in filtered.content.decode()
 
 
 PLANT_ALARMS = [item.key for item in CHECKS if item.alarm and item.scope in PLANT_SCOPES]
@@ -481,10 +436,7 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
     issue = "/admin/settings/?issue=weather_history_stopped#weather-history"
     overview = weather.client.get("/admin/")
     assert "Weather access refused or collection stopped" in overview.content.decode()
-    assert (
-        "While the paid access is refused, weather comes from the free access and forecasts go on."
-        in overview.content.decode()
-    )
+    assert "Settings shows which source brought the last weather" in overview.content.decode()
     assert issue in overview.content.decode()
     assert "Plant schedule (KGÜP)" in overview.content.decode()
     assert "Confirm basis" in overview.content.decode()

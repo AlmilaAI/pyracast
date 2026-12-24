@@ -23,7 +23,7 @@ from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.dispatcher import record_dispatch_phase
-from pyracast.plants.models import MethodIssueOrigin, Plant
+from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from tests.support.command_output import process_streams
 from tests.support.delivery_health import (
@@ -31,16 +31,14 @@ from tests.support.delivery_health import (
     answering_broker,
     dispatched,
     recent_forecast,
-    weather_issue,
 )
 from tests.support.domain import FakeAdapter, System, make_system, with_provider_site
 from tests.support.invariants import stored_again
 from tests.support.metering import connected
-from tests.support.method_issues import enroll, neutral_plant
+from tests.support.method_issues import neutral_plant
 from tests.support.notifications import store
 from tests.support.providers import replace_key
 from tests.support.restore_hold import hold, lift
-from tests.support.retrospective import held_issue
 from tests.support.weather_loads import (
     ANNUAL_FLOOR,
     AS_OF,
@@ -85,47 +83,6 @@ def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None
     assert report.healthy is True
     assert report.counts["saved_forecast_notifications"] == delivery_count
     assert len(queries) <= 11
-
-
-@pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(
-    "case", ["refused", "cleared", "past-window", "after-report-time", "trashed", "pending"]
-)
-def test_weather_key_alarm_counts_only_plants_refused_at_the_latest_live_slot(
-    monkeypatch: pytest.MonkeyPatch, case: str
-) -> None:
-    system, plant = neutral_plant(monkeypatch)
-    facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(days=4))
-    reference = NOW.replace(hour=5, minute=40)
-    held_issue(
-        facts,
-        day=reference.date() + timedelta(days=1),
-        slot=reference,
-        issued_at=reference,
-        origin=MethodIssueOrigin.LIVE,
-    )
-    for phase in DispatcherPhase.values:
-        record_dispatch_phase(phase, NOW)
-    at = NOW - (timedelta(days=1, seconds=1) if case == "past-window" else timedelta(hours=2))
-    for offset in range(3):
-        weather_issue(plant, facts, at, refused=case != "after-report-time", offset=offset)
-    weather_issue(plant, facts, NOW, refused=False, retrospective=True)
-    if case == "cleared":
-        weather_issue(plant, facts, NOW - timedelta(hours=1), refused=False)
-    if case == "after-report-time":
-        weather_issue(plant, facts, NOW + timedelta(seconds=1), refused=True)
-    if case == "trashed":
-        Region.objects.filter(pk=system.region.pk).update(deleted_at=NOW)
-    if case == "pending":
-        Region.objects.filter(pk=system.region.pk).update(status="pending")
-
-    report = delivery_health(NOW, timedelta(minutes=5))
-
-    alarm = case in ("refused", "after-report-time")
-    assert report.counts["weather_key_refused"] == int(alarm)
-    assert ("weather_key_refused" in report.alarms) is alarm
-    assert report.counts["steps_waiting_for_platform_admin"] == int(case == "pending")
-    assert report.healthy is (not alarm and case != "pending")
 
 
 @pytest.mark.django_db

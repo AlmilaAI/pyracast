@@ -38,7 +38,6 @@ COUNTERS = (
     "regions_without_recent_forecasts",
     "provider_cooldowns",
     "blocked_provider_credentials",
-    "weather_key_refused",
     "market_response_changed",
     "open_market_incidents",
     "paused_market_incidents",
