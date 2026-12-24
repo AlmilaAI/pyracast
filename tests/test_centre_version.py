@@ -269,23 +269,28 @@ def test_the_shipped_net_gives_what_the_laboratory_gives(day: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "value", "left"),
+    ("name", "value", "asked", "left"),
     [
-        ("icon_power", 1.0000000002, False),
-        ("icon_power", 1.001, True),
-        ("aifs_power", np.nan, False),
-        ("kb", np.nan, True),
-        ("dcac", 1.12, True),
+        ("icon_power", 1.0000000002, True, False),
+        ("icon_power", 1.001, True, True),
+        ("aifs_power", np.nan, True, False),
+        ("kb", np.nan, True, True),
+        ("dcac", 1.12, True, True),
+        # An hour with a low sun, which the net sees and does not answer for.
+        ("wind", 61.0, False, True),
+        ("sun", 0.02, False, False),
+        ("sun", 0.02, True, True),
+        ("kb", np.nan, False, False),
     ],
 )
 def test_the_net_names_an_input_that_leaves_what_it_learnt(
-    name: str, value: float, *, left: bool
+    name: str, value: float, *, asked: bool, left: bool
 ) -> None:
     net = day_net.day_net()
     inputs = {rule.name: np.full(3, (rule.low + rule.high) / 2) for rule in net.inputs}
     inputs[name] = np.array([inputs[name][0], value, inputs[name][0]])
 
-    assert net.outside(inputs) == ((name,) if left else ())
+    assert net.outside(inputs, np.array([True, asked, True])) == ((name,) if left else ())
 
 
 def _changed(change: Callable[[dict[str, Any]], None]) -> bytes:

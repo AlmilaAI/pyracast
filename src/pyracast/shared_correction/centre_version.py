@@ -76,12 +76,12 @@ def _misses(
     asked = light & (inputs["sun"].astype(np.float32) >= sun.low) & np.isfinite(inputs["kb"])
     if not asked.any():
         raise WithheldError("no_hour_with_sun")
-    at_asked = {name: values[asked] for name, values in inputs.items()}
-    # The net is asked for everything that the trees are, inside the same limits.
-    if outside := net.outside(at_asked):
-        raise WithheldError(f"outside_what_was_learnt:{'+'.join(outside)}")
-    by_trees = np.mean([trees.share(model, at_asked) for model in trees.models], axis=0)
     by_light = {name: values[light] for name, values in inputs.items()}
+    # The net is asked for everything that the trees are, inside the same limits.
+    if outside := net.outside(by_light, asked[light]):
+        raise WithheldError(f"outside_what_was_learnt:{'+'.join(outside)}")
+    at_asked = {name: values[asked] for name, values in inputs.items()}
+    by_trees = np.mean([trees.share(model, at_asked) for model in trees.models], axis=0)
     by_net = net.share(by_light, hours[light], asked[light])[asked[light]]
     known = base[asked]
     misses = np.full(len(base), np.nan)

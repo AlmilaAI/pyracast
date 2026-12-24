@@ -45,14 +45,17 @@ class DayNet:
     direct_share: FloatArray  # of the light, by clearness and sine of the sun's elevation
     weights: Mapping[str, FloatArray]
 
-    def outside(self, inputs: Mapping[str, FloatArray]) -> tuple[str, ...]:
-        """The inputs that leave what the net was fitted to in any of these hours."""
+    def outside(self, inputs: Mapping[str, FloatArray], asked: BoolArray) -> tuple[str, ...]:
+        """The inputs that leave what the net was fitted to in any of these hours. It sees the hours
+        it is not asked for too; there the sun is lower and an input may be missing."""
 
         def left(rule: CorrectionInput) -> bool:
             # The precision the limits were learnt in: a mean of full power is a hair above one.
             values = inputs[rule.name].astype(np.float32)
             within = (values >= np.float32(rule.low)) & (values <= np.float32(rule.high))
-            return not np.where(np.isnan(values), rule.may_be_missing, within).all()
+            missing = rule.may_be_missing | ~asked
+            unbound = ~asked & (rule.name == "sun")
+            return not np.where(np.isnan(values), missing, within | unbound).all()
 
         return tuple(rule.name for rule in self.inputs if left(rule))
 
