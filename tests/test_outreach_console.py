@@ -195,7 +195,8 @@ def test_an_old_page_deletes_no_mail_that_leaves(console: Client) -> None:
     assert url("emails_stop") in page
     assert OutreachMail.objects.filter(status="planned").count() == 1
     queue.send_outreach_mail(row.pk, LEAVES)
-    assert "Silinmedi" in delete()
+    page = delete()
+    assert "Silinmedi" in page
     # Nothing is left of a draft that is already gone.
     OutreachMail.objects.all().delete()
     gone = console.post(url("email_draft_deletion", submission), follow=True, headers=TURKISH)
@@ -451,6 +452,9 @@ def test_a_press_during_a_support_visit_says_why_nothing_happened(
     assert "End the active support visit" in text(stopped)
     registered = console.post(url("email_register"), follow=True)
     assert "End the active support visit" in text(registered)
+    deleted = console.post(url("email_draft_deletion", submission), follow=True)
+    assert "End the active support visit" in text(deleted)
+    assert "The draft was deleted." not in text(deleted)
     row.refresh_from_db()
     assert row.status == "planned"
 
