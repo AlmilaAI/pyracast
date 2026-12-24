@@ -8,7 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.authorization import Member
-from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.models import DEFAULT_SEND_TIME, NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import regular_slot
@@ -63,7 +63,7 @@ def test_estimates_during_live_history_preserve_comparison_saved_days_and_both_e
         recipients=["operator@example.com"],
         now=schedule_start,
     )
-    send = regular_slot(local_day(-1), system.region.timezone)
+    send = regular_slot(local_day(-1), system.region.timezone, DEFAULT_SEND_TIME)
     finished_morning(read.plant, send)
     enqueue_due(send)
     delivery = NotificationDelivery.objects.get(schedule=schedule)

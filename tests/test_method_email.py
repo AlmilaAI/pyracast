@@ -14,6 +14,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import delivery_matches_live
+from pyracast.notifications.reminder_notice import reminder_footer
 from pyracast.plants.models import Plant, PlantMethodFacts
 from tests.support.console_records import meter_and_calibration
 from tests.support.domain import System
@@ -1699,7 +1700,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert f"<title>{frozen_subject}</title>" in sent_html
     assert "Renamed Workspace After Freeze" not in sent.body
     assert "Renamed Workspace After Freeze" not in sent_html
-    assert "The workspace administrators choose who receives this email." in sent.body
+    assert reminder_footer() in sent.body
     assert "Sent late (due at" not in sent.body
     assert "Sent late (due at" not in sent_html
     assert sent.body == frozen_body.replace(f"{station_line}\n", "", 1)
@@ -1816,9 +1817,11 @@ def test_delivery_loaded_before_rename_keeps_agreeing_footer_across_preparation_
     assert frozen is not None
     assert frozen["report_context"]["workspace_name"] == "Renamed Workspace"
     assert frozen["report_context"]["plant_name"] == "Renamed Plant"
-    expected_footer = "The workspace administrators choose who receives this email."
+    expected_footer = (
+        "The workspace administrators choose the send time, the updates and the recipients."
+    )
     frozen_text_footer = frozen["body"].split("\n--\n", 1)[1]
-    assert frozen_text_footer == expected_footer
+    assert frozen_text_footer.splitlines()[0] == expected_footer
     assert f">{expected_footer}<" in unescape(frozen["html"])
     assert "Renamed Workspace" in frozen["body"]
     assert "Renamed Plant" in frozen["body"]

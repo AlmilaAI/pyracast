@@ -597,12 +597,8 @@ test("a customer manages one plant site through the real API", async ({
     }
     await page.getByLabel("Send forecast email for this plant").check();
     await page.getByLabel("Hide recipients from each other").uncheck();
-    await expect(
-        reminders.getByText(
-            "Every day at 09:00; again if the forecast changes.",
-            { exact: true },
-        ),
-    ).toBeVisible();
+    await expect(page.getByLabel("Send time")).toHaveValue("09:00");
+    await page.getByLabel("Do not send again").check();
     await page
         .getByLabel("Email address 1", { exact: true })
         .fill("member@example.com");

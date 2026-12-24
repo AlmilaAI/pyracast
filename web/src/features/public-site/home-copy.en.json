@@ -29,8 +29,8 @@
             "text": "Compare every hour's forecast with actual production."
         },
         {
-            "title": "In your inbox every morning",
-            "text": "The forecast arrives at 09:00 every day with an Excel file, and again if it changes."
+            "title": "In your inbox every day",
+            "text": "The forecast arrives every day at the time you choose with an Excel file, and again if it changes."
         }
     ],
     "startTitle": "Start with your plant.",

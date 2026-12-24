@@ -36,23 +36,34 @@ from .models import (
     ForecastUpdateMailReason as Reason,
 )
 from .models import (
+    ForecastUpdates,
+    ReminderSchedule,
+)
+from .models import (
     NotificationDelivery as Delivery,
 )
 from .models import (
     PreparedMessageKind as Kind,
 )
-from .models import (
-    ReminderSchedule,
-)
 from .preparation import overlay_record_signature
-from .presentation import ReportDay, day_from_payloads, figure, hourly_decimal_values
+from .presentation import (
+    OUTAGES_UNCHECKED_SINCE,
+    ReportDay,
+    day_from_payloads,
+    figure,
+    hourly_decimal_values,
+)
 
 DAY = timedelta(days=1)
+_LEFT_WITHOUT_OUTAGES = Q(
+    **{f"prepared_message__report_context__{OUTAGES_UNCHECKED_SINCE}__isnull": False}
+)
 
 
 @dataclass(frozen=True, slots=True)
 class UpdateAssessmentKey:
     gate: str
+    updates: str
     region_revision: int
     anchor_id: int
     anchor_marker: datetime | None
@@ -209,6 +220,7 @@ def current_assessment_key(
     identity = forward_identity(plant.pk, day, at)
     key = UpdateAssessmentKey(
         window.gate,
+        schedule.updates,
         anchor.region_revision,
         anchor.pk,
         anchor.transmit_started_at,
@@ -362,9 +374,28 @@ def _partial_losses(
     )
 
 
+def _left_unfinished(evidence: Evidence) -> bool:
+    """Whether the last email itself said that something is still to come: such a one is completed
+    also where the firm wants no updates."""
+    key, anchor = evidence.key, evidence.anchor
+    return (
+        key.complete is not True
+        or (key.kind != Kind.CURRENT and key.issue_id != anchor.method_issue_id)
+        or (
+            bool(anchor.tomorrow_update_status)
+            and key.open_due_since is None
+            and (key.issue_id, key.version_id)
+            != (anchor.method_issue_id, anchor.method_issue_version_id)
+        )
+        or Delivery.objects.filter(_LEFT_WITHOUT_OUTAGES, pk=anchor.pk).exists()
+    )
+
+
 def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
     key, anchor, plant = evidence.key, evidence.anchor, evidence.plant
-    if key.issue_id is None:
+    if key.issue_id is None or (
+        key.updates == ForecastUpdates.NONE and not _left_unfinished(evidence)
+    ):
         return Assessment(key)
     unavailable = key.kind == Kind.UNAVAILABLE
     old_id = None if unavailable else anchor.method_issue_id

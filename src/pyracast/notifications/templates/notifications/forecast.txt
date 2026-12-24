@@ -40,4 +40,5 @@
 {{ url }}
 
 --
-{{ footer }}{% endautoescape %}
+{{ footer }}{% if settings_url %}
+{{ settings_url }}{% endif %}{% endautoescape %}

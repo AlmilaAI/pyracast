@@ -4,7 +4,12 @@ from zoneinfo import ZoneInfo
 from django.utils.translation import gettext as _
 
 from pyracast.notifications.event_messages import plant_name
-from pyracast.notifications.links import outages_url, plant_url, production_upload_url
+from pyracast.notifications.links import (
+    outages_url,
+    plant_url,
+    production_upload_url,
+    reminders_url,
+)
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.reminder_slot import edition, later_mail_by, slot_days
 from pyracast.notifications.rendering import (
@@ -27,7 +32,7 @@ def reminder_headers(language: str) -> dict[str, str]:
 
 
 def reminder_footer() -> str:
-    return _("The workspace administrators choose who receives this email.")
+    return _("The workspace administrators choose the send time, the updates and the recipients.")
 
 
 def due_line(delivery: NotificationDelivery) -> str:
@@ -45,6 +50,7 @@ def forecast_mail(delivery: NotificationDelivery) -> ForecastMail:
         production_upload_url=production_upload_url(delivery.schedule.region),
         edition=edition(delivery),
         due_line=due_line(delivery),
+        settings_url=reminders_url(delivery.schedule.region),
     )
 
 
@@ -75,6 +81,7 @@ def unavailable_text(delivery: NotificationDelivery, now: datetime) -> tuple[str
             "",
             "--",
             reminder_footer(),
+            reminders_url(region),
         )
     )
     return no_forecast_subject(identity, tomorrow), body

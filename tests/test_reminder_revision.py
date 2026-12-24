@@ -105,7 +105,10 @@ def test_a_restore_from_trash_advances_the_revision() -> None:
     assert put(system, 1).status_code == 409
 
 
-def reminder_events(system: System) -> list[tuple[int, int, str, dict[str, int]]]:
+SETTINGS = {"send_time": "09:00", "updates": "plan"}
+
+
+def reminder_events(system: System) -> list[tuple[int, int, str, dict[str, Any]]]:
     return list(
         AuditEvent.objects.filter(region=system.region, action="reminder_schedule_updated")
         .order_by("pk")
@@ -113,8 +116,12 @@ def reminder_events(system: System) -> list[tuple[int, int, str, dict[str, int]]
     )
 
 
-def hidden(revision: int) -> dict[str, int]:
-    return {"schedule_revision": revision, "visible_recipients": 0, "visible_outside": 0}
+def hidden(revision: int) -> dict[str, Any]:
+    return SETTINGS | {
+        "schedule_revision": revision,
+        "visible_recipients": 0,
+        "visible_outside": 0,
+    }
 
 
 def save(system: System, **changes: Any) -> None:
@@ -152,7 +159,7 @@ def test_a_visible_save_audits_how_many_addresses_it_shows_and_how_many_are_outs
 
     assert [details for *_, details in reminder_events(system)] == [
         hidden(1),
-        {"schedule_revision": 2, "visible_recipients": 1, "visible_outside": 1},
+        SETTINGS | {"schedule_revision": 2, "visible_recipients": 1, "visible_outside": 1},
     ]
 
 

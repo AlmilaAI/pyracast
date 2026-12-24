@@ -171,6 +171,9 @@ msgstr "Silindiği zaman"
 msgid "Deleted permanently at"
 msgstr "Kalıcı olarak silineceği zaman"
 
+msgid "Do not send again"
+msgstr "Tekrar gönderilmesin"
+
 msgid "Downloading weather history for the plant's location."
 msgstr "Santralin konumu için geçmiş hava verileri indiriliyor."
 
@@ -309,6 +312,9 @@ msgstr ""
 "Santrali tahminleri ve geçmişiyle birlikte saklamak için bu zamandan önce "
 "geri yükleyin."
 
+msgid "Send again until 15:30"
+msgstr "15:30'a kadar tekrar gönderilsin"
+
 #, python-format
 msgid "Sent late (due at %(time)s)."
 msgstr "Geç gönderildi (planlanan saat %(time)s)."
@@ -398,8 +404,12 @@ msgstr ""
 msgid "The recorded outage is not included in this figure."
 msgstr "Kayıtlı kesinti bu rakama dahil değildir."
 
-msgid "The workspace administrators choose who receives this email."
-msgstr "Alıcıları çalışma alanı yöneticileri belirler."
+msgid ""
+"The workspace administrators choose the send time, the updates and the "
+"recipients."
+msgstr ""
+"Gönderim saatini, güncellemeleri ve alıcıları çalışma alanı yöneticileri "
+"belirler."
 
 msgid "There is nothing for you to do."
 msgstr "Yapmanız gereken bir şey yok."

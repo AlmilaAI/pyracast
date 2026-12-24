@@ -356,6 +356,20 @@
         "recentDeliveries": "Forecast email history",
         "noDeliveriesYet": "No forecast emails yet.",
         "sendTime": "Every day at {time}; again if the forecast changes.",
+        "sendTimeOnly": "Every day at {time}",
+        "sendTimeLabel": "Send time",
+        "nextToday": "Next email: today {time}",
+        "nextTomorrow": "Next email: tomorrow {time}",
+        "leavesOnSave": "This time has passed today; today's email leaves when you save.",
+        "marketDeadlines": "Bids close at 12:30, the plan at 15:30.",
+        "ifForecastChanges": "If the forecast changes",
+        "updates": {
+            "none": "Do not send again",
+            "plan": "Send again until the plan is due (15:30)",
+            "untilPlanTime": "Send again until 15:30"
+        },
+        "noUpdatesAfter": "Nothing is sent again after the time you chose.",
+        "update": "Update",
         "recipientLimitExceeded": "Sending is paused: more than {limit, number} recipients. Remove addresses or turn off All members.",
         "chooseAtMost": "Choose at most {limit, number} recipients.",
         "emailAddress": "Email address {index, number}",
@@ -941,14 +955,11 @@
         "viewForecast": "View forecast"
     },
     "EmailRefusal": {
-        "pageTitle": "Stop these emails",
         "question": "Stop promotional and offer emails?",
         "stopped": "These emails have stopped",
-        "loading": "Loading…",
         "unavailable": "This link does not work. Reply to the email and we stop writing to you.",
         "noMoreTo": "We will not write to {address} again.",
         "forecastGoesOn": "If you receive forecast emails, they go on.",
-        "failed": "This could not be saved",
         "confirm": "Yes, stop them"
     }
 }

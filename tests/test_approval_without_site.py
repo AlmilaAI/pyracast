@@ -19,7 +19,7 @@ from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.scheduler import pending_method_job_ids
 from pyracast.notifications.jobs import process_notification
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import DEFAULT_SEND_TIME, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import _create_slot, enqueue_due
 from pyracast.notifications.send_window import REGULAR_WAIT, regular_slot
@@ -157,7 +157,7 @@ def test_forecast_email_starts_with_the_first_slot_at_or_after_approval(
     site_free: SiteFree, monkeypatch: pytest.MonkeyPatch, moved: bool
 ) -> None:
     region = site_free.region
-    slot = regular_slot(MORNING.date(), region.timezone)
+    slot = regular_slot(MORNING.date(), region.timezone, DEFAULT_SEND_TIME)
     approval_time = slot + timedelta(minutes=7)
     if moved:
         approval = approve_without_site(site_free)
@@ -243,7 +243,7 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
         recipients=["forecast@example.com"],
         now=APPROVED_AT,
     )
-    reminder = regular_slot(MORNING.date(), region.timezone)
+    reminder = regular_slot(MORNING.date(), region.timezone, DEFAULT_SEND_TIME)
     (delivery_id,) = enqueue_due(reminder)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     prepare_without_wait(delivery, reminder + REGULAR_WAIT)
