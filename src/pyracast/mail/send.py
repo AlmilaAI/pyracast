@@ -11,13 +11,13 @@ from django.core.mail.backends.base import BaseEmailBackend
 from pyracast.mail.errors import MailFailure, NotSentError, SendCancelledError
 
 
-def sending_domain() -> str:
-    return parseaddr(settings.DEFAULT_FROM_EMAIL)[1].rpartition("@")[2]
+def sending_domain(sender: str | None = None) -> str:
+    return parseaddr(sender or settings.DEFAULT_FROM_EMAIL)[1].rpartition("@")[2]
 
 
-def configured_mailer() -> BaseEmailBackend:
+def configured_mailer(mailer: str = "default") -> BaseEmailBackend:
     try:
-        return mail.mailers["default"]
+        return mail.mailers[mailer]
     except ImproperlyConfigured, ValueError, TypeError:
         raise NotSentError(
             "The mail backend configuration is invalid.", code=MailFailure.CONFIGURATION_INVALID
@@ -34,12 +34,17 @@ def probe() -> None:
             backend.close()
 
 
-def send(message: EmailMessage, *, before_send: Callable[[], bool] | None = None) -> None:
+def send(
+    message: EmailMessage,
+    *,
+    mailer: str = "default",
+    before_send: Callable[[], bool] | None = None,
+) -> None:
     """``before_send`` runs after the connection opens and before the mail transaction; returning
     False raises ``SendCancelledError`` and nothing is transmitted."""
     if not message.recipients():
         raise NotSentError("The message has no recipient.")
-    backend = configured_mailer()
+    backend = configured_mailer(mailer)
     try:
         backend.fail_silently = False
         backend.open()
@@ -53,7 +58,9 @@ def send(message: EmailMessage, *, before_send: Callable[[], bool] | None = None
                 ) from None
             if not permitted:
                 raise SendCancelledError
-        message.extra_headers.setdefault("Message-ID", make_msgid(domain=sending_domain()))
+        message.extra_headers.setdefault(
+            "Message-ID", make_msgid(domain=sending_domain(message.from_email))
+        )
         if backend.send_messages([message]) != 1:
             raise NotSentError("The mail backend did not send the message.")
     finally:
