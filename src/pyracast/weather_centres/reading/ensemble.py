@@ -95,7 +95,8 @@ def read_ensemble(objects: StoreObjects, run: Run) -> Content:
         ]
         sums = np.stack(list(pool.map(read, wanted)))
     sums = sums.reshape(len(steps), len(MEMBERS), *sums.shape[1:])
-    # Packing in the files lets a night's sum fall by a few J/m².
+    # Since October 2026 the sums are packed in steps of up to 131 kJ/m² (12 W/m² over a block),
+    # so rounding alone can let a dark block's sum fall.
     light = np.maximum(np.diff(sums, axis=0), 0) / (BLOCK_HOURS * 3600)
     rows, columns = light.shape[2:]
     return Content(

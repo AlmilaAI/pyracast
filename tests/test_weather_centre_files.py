@@ -2,6 +2,7 @@ import json
 import resource
 import runpy
 import sys
+from base64 import b64decode
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -9,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from io import StringIO
 from threading import Barrier, Event
 from time import monotonic
-from typing import cast
+from typing import Any, cast
 
 import httpx
 import numpy as np
@@ -20,7 +21,14 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.cells import Site
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.public_store.objects import StoredArray, StoreObjects
-from pyracast.weather_centres.reading import child, cloud_layers, met_office, order, roads
+from pyracast.weather_centres.reading import (
+    child,
+    cloud_layers,
+    ensemble,
+    met_office,
+    order,
+    roads,
+)
 from pyracast.weather_centres.reading.child import LateRun, ReadRun, read_apart
 from pyracast.weather_centres.reading.content import Content, LateRunError
 from pyracast.weather_centres.runs import (
@@ -300,11 +308,78 @@ def test_run_with_impossible_light_gives_no_values(
     assert _failure(ENSEMBLE_RUN) == UNREADABLE
 
 
+def _one_cell(monkeypatch: pytest.MonkeyPatch, light: float) -> None:
+    read = met_office._field
+
+    def with_the_cell(*asked: Any) -> tuple[npt.NDArray[np.float32], str]:
+        box, version = read(*asked)
+        box[0, 0] = light
+        return box, version
+
+    monkeypatch.setattr(met_office, "_field", with_the_cell)
+
+
+def test_light_just_below_zero_is_kept_as_none(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expected = _read(MET_OFFICE_RUN).values.copy()
+    expected[:, :, 0, 0] = 0
+    _one_cell(monkeypatch, -1)
+
+    answer = order.answered(_order(MET_OFFICE_RUN, wait=False))
+
+    held = unpacked(b64decode(str(answer["content"])), expected.shape, 16)
+    assert held.tolist() == expected.tolist()
+
+
+@pytest.mark.parametrize("light", [-1.1, -9999, np.nan])
+def test_impossible_light_in_one_cell_is_told_as_unreadable(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch, light: float
+) -> None:
+    _one_cell(monkeypatch, light)
+
+    assert order.answered(_order(MET_OFFICE_RUN, wait=False)) == {"failure": UNREADABLE}
+
+
+def test_fall_of_an_ensemble_sum_by_one_packing_step_is_no_light(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def dark(_body: bytes, run: Run, step: int, _member: int) -> npt.NDArray[np.float64]:
+        return np.full((25, 77), 5e6 - 2**17 * (step == run.hours_to(12)))
+
+    monkeypatch.setattr(ensemble, "_light", dark)
+
+    assert not _read(ENSEMBLE_RUN).values.any()
+
+
 @pytest.mark.parametrize("ending", ["", "total_downward_at_surface.nc"])
 def test_run_with_a_file_of_unknown_age_gives_no_values(stores: CentreStores, ending: str) -> None:
     stores.change(ending, changed="")
 
     assert _failure(MET_OFFICE_RUN) == UNREADABLE
+
+
+@pytest.mark.parametrize(("start", "end"), [(0, 99), (16, 16_399), (0, 16_384)])
+def test_other_first_bytes_than_asked_for_are_refused(start: int, end: int) -> None:
+    def displaced(request: httpx.Request) -> httpx.Response:
+        request.headers["Range"] = f"bytes={start}-{end}"
+        return part_of(whole(bytes(20_000)), request)
+
+    with (
+        httpx.Client(
+            transport=httpx.MockTransport(displaced), base_url="https://store.test"
+        ) as client,
+        pytest.raises(OpenMeteoError, match=UNREADABLE),
+    ):
+        StoreObjects(client).opened("light.nc", 16_384)
+
+
+def test_object_smaller_than_its_first_part_is_opened() -> None:
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda request: part_of(whole(bytes(200)), request)),
+        base_url="https://store.test",
+    ) as client:
+        assert StoreObjects(client).opened("light.nc", 16_384) == (200, bytes(200))
 
 
 def test_file_that_changes_between_parts_asked_for_side_by_side_gives_no_values() -> None:

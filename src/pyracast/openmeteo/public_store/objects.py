@@ -119,8 +119,11 @@ class StoreObjects:
 
     def opened(self, path: str, count: int) -> tuple[int, bytes]:
         """The size of an object and its first bytes, for stores that serve no last bytes."""
-        self._held[path] = self._read(path, f"0-{count - 1}")
-        return self._held[path].size, self._held[path].body
+        part = self._read(path, f"0-{count - 1}")
+        if (part.start, len(part.body)) != (0, min(count, part.size)):
+            raise unreadable()
+        self._held[path] = part
+        return part.size, part.body
 
     def part(self, path: str, start: int, count: int) -> bytes:
         if start < 0 or not 0 < count <= self._limits.part_bytes:
