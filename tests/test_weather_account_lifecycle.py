@@ -15,10 +15,13 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.hosted_weather.accounting import expire_standalone_receipt, point_charge
 from pyracast.hosted_weather.capacity import capacity, weather_credential_condition
+from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.coordination import sweep_expired_weather_claims
 from pyracast.hosted_weather.models import (
     RECEIPT_TIMES,
     IncidentKind,
+    MorningOpportunity,
+    MorningOpportunityStatus,
     Usage,
     WeatherIncident,
     WeatherPeriod,
@@ -67,8 +70,8 @@ DIAGNOSTIC = ExchangeSpec(
 SETTINGS = "/admin/settings/"
 
 
-def satellite_meter() -> DatabaseExchangeMeter:
-    return DatabaseExchangeMeter(configured_access(), Usage.SATELLITE, timezone.now)
+def satellite_meter(usage: Usage = Usage.SATELLITE) -> DatabaseExchangeMeter:
+    return DatabaseExchangeMeter(configured_access(), usage, timezone.now)
 
 
 def account() -> WeatherService:
@@ -594,6 +597,46 @@ def test_diagnostics_yield_at_reservation_and_arm_and_refund_expired_work(
         expired.before_send()
     assert WeatherUsage.objects.get().calls == 0
     assert WeatherReceipt.objects.filter(charge_refunded=True).count() == 2
+
+
+def test_the_light_of_older_days_yields_to_an_open_morning_forecast(
+    weather: WeatherScenario,
+) -> None:
+    weather.clock.now = AS_OF
+    meter = satellite_meter(Usage.SATELLITE_BACKFILL)
+    pending = meter.prepare(SATELLITE, AS_OF)
+    MorningOpportunity.objects.create(
+        latitude=Decimal("39.00"),
+        longitude=Decimal("35.00"),
+        mode=Mode.PAID,
+        feed_contract_sha256=feed_contract_sha256(Mode.PAID),
+        reference_at=AS_OF.replace(hour=5, minute=40, second=0, microsecond=0),
+        check_at=AS_OF,
+        timezone="Europe/Istanbul",
+        status=MorningOpportunityStatus.PENDING,
+        available_at=AS_OF,
+    )
+    with pytest.raises(OpenMeteoError, match="live_priority"):
+        pending.before_send()
+    with pytest.raises(OpenMeteoError, match="live_priority"):
+        meter.prepare(SATELLITE, AS_OF)
+    assert WeatherReceipt.objects.get().charge_refunded
+    assert WeatherUsage.objects.get().calls == 0
+
+
+def test_the_light_of_older_days_leaves_the_room_of_daily_work_alone(
+    weather: WeatherScenario,
+) -> None:
+    weather.clock.now = AS_OF
+    service = account()
+    assert service.active_terms is not None
+    before = capacity(service, service.active_terms, AS_OF)
+    satellite_meter(Usage.SATELLITE_BACKFILL).prepare(SATELLITE, AS_OF).before_send()
+    after = capacity(service, service.active_terms, AS_OF)
+    assert (after.known_ops, after.history_weight) == (before.known_ops, before.history_weight)
+    assert after.known_other == before.known_other + 1
+    satellite_meter().prepare(SATELLITE, AS_OF).before_send()
+    assert capacity(service, service.active_terms, AS_OF).known_ops == before.known_ops + 1
 
 
 def test_verified_new_period_resolves_an_earlier_quota_incident(weather: WeatherScenario) -> None:

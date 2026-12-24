@@ -1,6 +1,6 @@
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from django.db import transaction
@@ -32,19 +32,11 @@ class StaleCandidateError(ConflictError):
         self.current = current
 
 
-def _intervals(payload: Iterable[Sequence[str]]) -> tuple[Interval, ...]:
-    bounds: list[Interval] = []
-    for start, end in payload:
-        first, last = datetime.fromisoformat(start), datetime.fromisoformat(end)
-        if first.utcoffset() is None or last.utcoffset() is None:
-            raise ValueError("Outage support must carry a UTC offset")
-        bounds.append((first.astimezone(UTC), last.astimezone(UTC)))
-    return tuple(bounds)
-
-
 def _current_support(row: OutageCandidate) -> tuple[Interval, ...]:
     support = OutageCandidateEvidence.objects.filter(candidate=row).latest("revision").support
-    return _intervals(support)
+    return tuple(
+        (datetime.fromisoformat(start), datetime.fromisoformat(end)) for start, end in support
+    )
 
 
 def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
