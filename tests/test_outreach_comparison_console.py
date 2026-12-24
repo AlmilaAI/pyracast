@@ -106,9 +106,15 @@ def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesRead
     texts = {"submission": str(mail.submission), "subject": mail.subject, "message": "Merhaba, bu."}
     refused = client.post(edit, texts | {"closing": "%40 daha az hata."}, headers=TURKISH)
     assert "elle yazılamaz" in text(refused, 400)  # noqa: RUF001 -- Turkish copy.
+    verdict = client.post(edit, texts | {"closing": "KGÜP bizden yakındı."})  # noqa: RUF001 -- Turkish copy.
+    assert "Only the comparison says who was closer" in text(verdict, 400)
     client.post(edit, texts | {"closing": "Konuşalım mı?"})  # noqa: RUF001 -- Turkish copy.
     look = client.get(page("email_look", mail.submission))
     assert "goes separately" in text(look)
+    assert "Send it to me first" in text(look)
+    Comparison.objects.update(public=False)
+    assert "Send it to me first" not in text(client.get(page("email_look", mail.submission)))
+    Comparison.objects.update(public=True)
     client.post(page("email_look", mail.submission), {"seen": look.context["seen"], "when": "soon"})
     planned = OutreachMail.objects.get()
     assert planned.planned_at is not None

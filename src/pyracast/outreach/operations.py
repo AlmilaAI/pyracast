@@ -11,6 +11,7 @@ from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.db import models, transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -149,8 +150,9 @@ def write_drafts(
     if comparison is not None:
         _refuse_foreign_figures(comparison, people)
     if written := list(_batch(submission)):
-        if {(firm_of(mail), mail.address) for mail in written} != {
-            (person.firm, person.address) for person in people
+        # The same address can be a contact first and a member later, with other rights.
+        if {(firm_of(m), m.address, m.member_id, m.contact_id) for m in written} != {
+            (p.firm, p.address, p.member_id, p.contact.pk if p.contact else None) for p in people
         }:
             raise ConflictError(
                 ErrorCode.CONFLICT, _("This page already wrote to other people. Start a new email.")
@@ -363,10 +365,11 @@ def plan_mails(
 
 def _refuse_repeated_figures(waiting: Sequence[OutreachMail]) -> None:
     for mail in waiting:
-        if mail.comparison is None or mail.kind == OutreachKind.OWN_TEXT:
+        if mail.comparison is None:
             continue
+        table = Q(kind=OutreachKind.TABLE)
         if OutreachMail.objects.filter(
-            kind=mail.kind,
+            table if mail.kind == OutreachKind.TABLE else ~table,
             address=mail.address,
             copy_of=None,
             status__in=COMMITTED,
@@ -388,6 +391,11 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
     waiting = list(drafts(submission).select_for_update())
     if not waiting:
         return None
+    if waiting[0].for_the_team_only:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("This plant's production is not public. Only people of the team may get it."),
+        )
     sender = _sender_for_sending()
     now = timezone.now()
     looked_at = offer(waiting, sender, now)

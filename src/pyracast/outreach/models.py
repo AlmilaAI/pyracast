@@ -240,6 +240,10 @@ class OutreachMail(models.Model):
         return f"Outreach mail {self.pk}: {self.status}"
 
     @property
+    def for_the_team_only(self) -> bool:
+        return self.comparison is not None and not self.comparison.public
+
+    @property
     def workspace_deleted(self) -> bool:
         return self.of_workspace and self.tenant_id is None
 

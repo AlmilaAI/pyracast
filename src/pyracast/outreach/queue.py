@@ -171,7 +171,7 @@ def _obstacle(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -
     lock_address(mail.address)
     if mail.copy_of_id is None and refused(mail.address):
         return HeldBack.REFUSED
-    if not _still_of_the_firm(mail):
+    if not _still_of_the_firm(mail) or (mail.for_the_team_only and mail.member_id is None):
         return HeldBack.NOT_OF_THE_FIRM
     if (
         mail.copy_of_id is None
