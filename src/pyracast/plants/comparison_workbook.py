@@ -214,14 +214,14 @@ def _what_is_counted(data: ComparisonResult, *, is_quarter: bool) -> Iterator[tu
     sources = {source for day in data.days for source in day.production_sources}
     if sources:
         labels = {
-            "settlement_injection": _("Settlement meter, EPİAŞ"),
-            "realtime_generation": _("Real-time generation, EPİAŞ (provisional)"),
+            "settlement_injection": _("Settlement (UEVM)"),
+            "realtime_generation": _("Provisional meter values"),
             "manual": _("Uploaded or typed in"),
         }
         named = (label for source, label in labels.items() if source in sources)
         yield _("Production"), "; ".join(named)
     if data.plan_state != "none":
-        yield "KGÜP", _("The first version filed for the day, EPİAŞ Transparency Platform")
+        yield "KGÜP", _("The first version filed for the day")
     if data.compared_intervals < data.daylight_intervals:
         yield (
             _("Not counted"),

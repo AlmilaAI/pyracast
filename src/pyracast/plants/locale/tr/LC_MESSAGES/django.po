@@ -705,6 +705,9 @@ msgstr "Sağlayıcı bağlantısı"
 msgid "Provisional"
 msgstr "Geçici"
 
+msgid "Provisional meter values"
+msgstr "Geçici sayaç değerleri"
+
 msgid "Public and private services"
 msgstr "Kamu ve özel hizmetler"
 
@@ -716,9 +719,6 @@ msgstr "Pyracast (%(unit)s)"
 
 msgid "Pyracast − actual (%(unit)s)"
 msgstr "Pyracast − gerçekleşen (%(unit)s)"
-
-msgid "Real-time generation, EPİAŞ (provisional)"
-msgstr "Gerçek zamanlı üretim, EPİAŞ (geçici)"
 
 msgid "Record evidence"
 msgstr "Belge kaydet"
@@ -766,8 +766,8 @@ msgstr "Yarı bütünleşik"
 msgid "Separate metering point"
 msgstr "Ayrı ölçüm noktası"
 
-msgid "Settlement meter, EPİAŞ"
-msgstr "Uzlaştırma sayacı, EPİAŞ"
+msgid "Settlement (UEVM)"
+msgstr "Uzlaştırmaya esas veriş miktarı (UEVM)"
 
 msgid "Several directions"
 msgstr "Birkaç yöne"
@@ -836,8 +836,8 @@ msgstr ""
 msgid "The end date must be after the start date."
 msgstr "Bitiş tarihi başlangıç tarihinden sonra olmalıdır."
 
-msgid "The first version filed for the day, EPİAŞ Transparency Platform"
-msgstr "Gün için girilen ilk sürüm, EPİAŞ Şeffaflık Platformu"
+msgid "The first version filed for the day"
+msgstr "Gün için girilen ilk sürüm"
 
 msgid ""
 "The panel power or export limit from %(date)s is below this inverter "

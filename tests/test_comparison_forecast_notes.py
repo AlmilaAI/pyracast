@@ -162,6 +162,22 @@ def test_a_day_names_the_stations_its_forecast_counted_on_only_when_some_were_ou
         assert day["assumed_state"]["since"] == local_day(-3).isoformat()
 
 
+def test_a_damaged_record_leaves_out_the_stations_and_keeps_the_figures(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    record = _five_stations_out(read, local_day(-2), None)
+    for offset in (-2, -1):
+        read.meter(offset, 20)
+        pinned(read.issue(offset), record)
+    before = read.compare(-2, -1)
+    assert [day["assumed_state"]["stations_in_service"] for day in before] == [23, 23]
+
+    revision = record.revisions.get()
+    stored_again(revision, snapshot={**revision.snapshot, "title": None})
+    assert read.compare(-2, -1) == [{**day, "assumed_state": None} for day in before]
+
+
 def test_the_stations_of_many_days_cost_no_read_for_each_day(series_reads: SeriesReads) -> None:
     read = series_reads
     record = _five_stations_out(read, local_day(-8), None)
@@ -222,7 +238,7 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
             "\u0130lk KGÜP saatlik hata, ortalama (MWh)": 3,
             "Hata": "Her saatte üretimden fark\u0131n mutlak değeri",
             "Üretim": "Dosyadan yüklenen veya elle girilen",
-            "KGÜP": "Gün için girilen ilk sürüm, EPİAŞ Şeffafl\u0131k Platformu",
+            "KGÜP": "Gün için girilen ilk sürüm",
             "Say\u0131lmayan": "Tam kesinti, k\u0131s\u0131lan saatler ve verisi eksik saatler",
         }
         updated = "Güncellendi"
@@ -232,7 +248,7 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
             "First KGÜP hourly error, average (MWh)": 3,
             "Error": "Absolute difference from production in every hour",
             "Production": "Uploaded or typed in",
-            "KGÜP": "The first version filed for the day, EPİAŞ Transparency Platform",
+            "KGÜP": "The first version filed for the day",
             "Not counted": "Full outages, curtailed hours and hours with a missing value",
         }
         updated = "Updated"
