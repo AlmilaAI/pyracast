@@ -38,6 +38,7 @@ from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_u
 from pyracast.notifications import jobs
 from pyracast.notifications.formats import assumed_day, subject_day
 from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.models import DEFAULT_SEND_TIME
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.overview import reminder_overview, reminder_summaries
 from pyracast.notifications.reminder_slot import edition, slot_days
@@ -866,7 +867,7 @@ def test_a_market_midnight_dispatch_keeps_the_target_day_across_a_local_date_bou
     )
     m.system.region.refresh_from_db()
     m.configure(NOW)
-    sent_at = regular_slot(TODAY, zone)
+    sent_at = regular_slot(TODAY, zone, DEFAULT_SEND_TIME)
     first = m.sent(sent_at)
     assert first.forecast_kind == "unavailable"
     today = issue(m.facts, TODAY, SLOT - HOUR, 20)

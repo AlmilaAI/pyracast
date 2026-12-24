@@ -10,7 +10,7 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
 )
 
-_OPEN = (
+OPEN_STATUSES = (
     NotificationDeliveryStatus.PENDING,
     NotificationDeliveryStatus.RETRY,
     NotificationDeliveryStatus.SENDING,
@@ -41,7 +41,7 @@ def outages_unchecked(now: datetime) -> Q:
 
 def latest_update(updates: Iterable[NotificationDelivery]) -> NotificationDelivery | None:
     """Of one gate's updates the open one, otherwise the newest."""
-    return max(updates, key=lambda row: (row.status in _OPEN, row.pk), default=None)
+    return max(updates, key=lambda row: (row.status in OPEN_STATUSES, row.pk), default=None)
 
 
 def holds_gate(update: NotificationDelivery) -> bool:
@@ -49,12 +49,12 @@ def holds_gate(update: NotificationDelivery) -> bool:
     the gate takes a newer change."""
     if update.status == NotificationDeliveryStatus.SKIPPED:
         return update.last_error not in PAUSED_DELIVERY_ERRORS
-    return update.status in _OPEN
+    return update.status in OPEN_STATUSES
 
 
 def superseded(delivery: NotificationDelivery) -> bool:
     """A later update went out in its place or holds its gate, so a late refusal ends it."""
     return NotificationDelivery.objects.filter(
-        Q(transmit_started_at__isnull=False) | Q(gate=delivery.gate, status__in=_OPEN),
+        Q(transmit_started_at__isnull=False) | Q(gate=delivery.gate, status__in=OPEN_STATUSES),
         predecessor_id=delivery.pk,
     ).exists()

@@ -21,7 +21,7 @@ from pyracast.method_forecasts import issue, runtime
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications import jobs, preparation, send_window
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
-from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.models import DEFAULT_SEND_TIME, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.preparation import ProductionDays
 from pyracast.notifications.reminder_slot import method_waiting
@@ -422,9 +422,10 @@ def test_the_day_of_the_change_and_the_next_bring_one_email_each(
 
     with replying(reply) as sent:
         with morning.monkeypatch.context() as old:
-            old.setattr(send_window, "REGULAR_SEND_TIME", time(9, 30))
+            ReminderSchedule.objects.update(send_time=time(9, 30))
             old.setattr(send_window, "REGULAR_WAIT", 25 * MINUTE)
             left = dispatch(morning, "08:40", last)
+        ReminderSchedule.objects.update(send_time=DEFAULT_SEND_TIME)
         planned = todays_email()
         left += dispatch(morning, released, f"{int(released[:2]) + 1}:00")
         assert todays_email() == planned
@@ -434,6 +435,16 @@ def test_the_day_of_the_change_and_the_next_bring_one_email_each(
         tomorrow = dispatch(morning, "08:59", "09:30", day=TOMORROW)
 
     assert (tomorrow, len(sent)) == (["09:00"], 2)
+
+
+def test_an_afternoon_email_leaves_at_its_minute_while_late_weather_is_looked_for(
+    morning: Morning,
+) -> None:
+    ReminderSchedule.objects.update(send_time=time(14))
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+
+    assert dispatch(morning, "08:40", "15:00") == ["14:00"]
 
 
 def test_every_plant_gets_its_email_at_nine(morning: Morning) -> None:
@@ -499,6 +510,6 @@ def test_a_look_for_late_weather_that_is_due_holds_only_an_update(morning: Morni
 @pytest.mark.parametrize("day", [date(2027, 3, 28), date(2027, 7, 1), date(2027, 10, 31)])
 def test_the_email_of_a_plant_abroad_leaves_at_nine_of_its_own_time(day: date) -> None:
     berlin = ZoneInfo("Europe/Berlin")
-    slot = regular_slot(day, "Europe/Berlin")
+    slot = regular_slot(day, "Europe/Berlin", DEFAULT_SEND_TIME)
     assert slot == datetime.combine(day, time(9), berlin)
     assert regular_deadline(slot) - slot == timedelta(minutes=6)

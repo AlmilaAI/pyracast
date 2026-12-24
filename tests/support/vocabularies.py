@@ -1346,6 +1346,7 @@ STORED_VOCABULARIES = (
         OutageReferenceDecision, "source", _outage_reference_decision, published=False
     ),
     StoredVocabulary(ReminderSchedule, "language", _reminder_schedule),
+    StoredVocabulary(ReminderSchedule, "updates", _reminder_schedule),
     StoredVocabulary(ReminderRecipient, "role", _reminder_recipient),
     StoredVocabulary(ReminderMemberRole, "role", _member_role),
     StoredVocabulary(DeliveryRecipient, "role", _delivery_recipient),

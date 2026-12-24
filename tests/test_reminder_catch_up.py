@@ -35,7 +35,7 @@ from pyracast.notifications.jobs import (
     pending_notification_ids,
     process_notification,
 )
-from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.notifications.models import DEFAULT_SEND_TIME, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders, recipient_limit
 from pyracast.notifications.preparation import compose
 from pyracast.notifications.scheduler import enqueue_due
@@ -955,7 +955,7 @@ def test_a_save_reaches_an_interrupted_send_until_the_local_midnight_of_its_slot
 ) -> None:
     system, _ = configured()
     Region.objects.filter(pk=system.region.pk).update(timezone=zone)
-    slot = regular_slot(TODAY, zone)
+    slot = regular_slot(TODAY, zone, DEFAULT_SEND_TIME)
     delivery_id = NotificationDelivery.objects.get(pk__in=enqueue_due(slot), scheduled_for=slot).pk
     token = interrupted_send(delivery_id)
     midnight = datetime.combine(TODAY + DAY, time(), ZoneInfo(zone))

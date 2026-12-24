@@ -95,6 +95,8 @@ AUDIT_DETAILS: Mapping[str, DetailShape] = {
     AuditAction.COLLECTION_SCHEDULE_UPDATED: {},
     AuditAction.REMINDER_SCHEDULE_UPDATED: {
         "schedule_revision": INTEGER,
+        "send_time": TEXT,
+        "updates": TEXT,
         "visible_recipients": INTEGER,
         "visible_outside": INTEGER,
     },

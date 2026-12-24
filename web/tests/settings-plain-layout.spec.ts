@@ -18,6 +18,9 @@ test("Settings opens Forecast email first with one-line deliveries and labeled q
                 enabled: true,
                 state: "sending",
                 send_time: "09:00",
+                updates: "plan",
+                next_send_at: null,
+                files_plan: true,
                 language: "en",
                 include_workspace_members: true,
                 hide_recipients: false,
@@ -65,6 +68,7 @@ test("Settings opens Forecast email first with one-line deliveries and labeled q
                     },
                     {
                         id: 11,
+                        is_update: false,
                         scheduled_for: "2026-06-02T06:00:00Z",
                         status: "failed",
                         forecast_status: "current",

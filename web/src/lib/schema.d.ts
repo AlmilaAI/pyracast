@@ -2063,6 +2063,12 @@ export interface components {
         ForecastUpdateOutputStateEnum:
             "none" | "updated" | "updating" | "failed";
         /**
+         * @description * `none` - Do not send again
+         *     * `plan` - Send again until 15:30
+         * @enum {string}
+         */
+        ForecastUpdatesEnum: "none" | "plan";
+        /**
          * @description * `missing_inverter_capacity` - Missing Inverter Capacity
          *     * `export_limit_not_known` - Export Limit Not Known
          *     * `undeclared_array_direction` - Undeclared Array Direction
@@ -4023,6 +4029,7 @@ export interface components {
             id: number;
             /** Format: date-time */
             scheduled_for: string;
+            is_update: boolean;
             status: components["schemas"]["NotificationDeliveryStatusEnum"];
             last_error:
                 | components["schemas"]["NotificationDeliveryErrorEnum"]
@@ -4055,6 +4062,8 @@ export interface components {
             expected_revision: number;
             expected_member_set: string;
             hide_recipients?: boolean;
+            send_time?: components["schemas"]["SendTimeEnum"];
+            updates?: components["schemas"]["ForecastUpdatesEnum"];
             address_roles?: components["schemas"]["AddressRoleInput"][];
             member_roles?: components["schemas"]["MemberRoleInput"][];
             disclosure?: string;
@@ -4080,7 +4089,11 @@ export interface components {
             include_workspace_members: boolean;
             hide_recipients: boolean;
             language: components["schemas"]["LanguageEnum"];
-            send_time: string;
+            send_time: components["schemas"]["SendTimeEnum"];
+            updates: components["schemas"]["ForecastUpdatesEnum"];
+            /** Format: date-time */
+            next_send_at: string | null;
+            files_plan: boolean;
             recipient_limit: number;
             recipient_count: number;
             workspace_member_count: number;
@@ -4096,7 +4109,11 @@ export interface components {
             include_workspace_members: boolean;
             hide_recipients: boolean;
             language: components["schemas"]["LanguageEnum"];
-            send_time: string;
+            send_time: components["schemas"]["SendTimeEnum"];
+            updates: components["schemas"]["ForecastUpdatesEnum"];
+            /** Format: date-time */
+            next_send_at: string | null;
+            files_plan: boolean;
             recipient_limit: number;
             recipient_count: number;
             workspace_member_count: number;
@@ -4277,6 +4294,56 @@ export interface components {
          */
         SellerKindEnum:
             "self" | "incumbent_supplier" | "aggregator" | "none" | "other";
+        /**
+         * @description * `09:00` - 09:00
+         *     * `09:30` - 09:30
+         *     * `10:00` - 10:00
+         *     * `10:30` - 10:30
+         *     * `11:00` - 11:00
+         *     * `11:30` - 11:30
+         *     * `12:00` - 12:00
+         *     * `12:30` - 12:30
+         *     * `13:00` - 13:00
+         *     * `13:30` - 13:30
+         *     * `14:00` - 14:00
+         *     * `14:30` - 14:30
+         *     * `15:00` - 15:00
+         *     * `15:30` - 15:30
+         *     * `16:00` - 16:00
+         *     * `16:30` - 16:30
+         *     * `17:00` - 17:00
+         *     * `17:30` - 17:30
+         *     * `18:00` - 18:00
+         *     * `18:30` - 18:30
+         *     * `19:00` - 19:00
+         *     * `19:30` - 19:30
+         *     * `20:00` - 20:00
+         * @enum {string}
+         */
+        SendTimeEnum:
+            | "09:00"
+            | "09:30"
+            | "10:00"
+            | "10:30"
+            | "11:00"
+            | "11:30"
+            | "12:00"
+            | "12:30"
+            | "13:00"
+            | "13:30"
+            | "14:00"
+            | "14:30"
+            | "15:00"
+            | "15:30"
+            | "16:00"
+            | "16:30"
+            | "17:00"
+            | "17:30"
+            | "18:00"
+            | "18:30"
+            | "19:00"
+            | "19:30"
+            | "20:00";
         SessionOutput: {
             user: components["schemas"]["SessionUserOutput"] | null;
             csrf_token: string;

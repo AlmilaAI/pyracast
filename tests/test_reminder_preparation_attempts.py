@@ -26,6 +26,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.outbox import send_outbound_mail
 from pyracast.notifications.overview import reminder_overview
+from pyracast.notifications.reminder_notice import reminder_footer
 from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import first_capacity_day
@@ -419,7 +420,7 @@ def test_a_plant_renamed_during_composition_keeps_one_name_in_the_email(
     texts = (message.subject, message.body, str(html), workbook_text(attached_sheet(message)))
     assert all("Old name" in text for text in texts)
     assert not any("New name" in text for text in texts)
-    assert "The workspace administrators choose who receives this email." in message.body
+    assert reminder_footer() in message.body
     assert Plant.objects.get(pk=facts.plant_id).name == "New name"
 
 
