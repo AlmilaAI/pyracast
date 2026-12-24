@@ -15,6 +15,7 @@ import sys
 import threading
 import urllib.request
 from collections import Counter
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -303,9 +304,15 @@ def test_smoke_sign_in_uses_a_verified_email_identity(tmp_path: Path) -> None:
 
 
 @pytest.mark.django_db
-def test_smoke_approves_a_plant_and_leaves_the_worker_a_job_that_shows_its_claim(
-    tmp_path: Path,
+def test_smoke_approves_a_plant_and_leaves_the_worker_a_job_that_shows_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(settings, "PYRACAST_OPENMETEO_API_KEY", "test-only-WEATHER")
+    asked: list[object] = []
+    monkeypatch.setattr(
+        "pyracast.method_forecasts.stop_light.fetch_light",
+        lambda request, *_args, **_kwargs: asked.append(request),
+    )
     [probe] = [
         body
         for body in re.findall(r"<<'PY'\n(.*?)\nPY$", text(DEPLOY / "smoke.sh"), re.M | re.S)
@@ -319,17 +326,19 @@ def test_smoke_approves_a_plant_and_leaves_the_worker_a_job_that_shows_its_claim
 
     namespace = runpy.run_path(str(fixture))
 
-    region, plant, due = namespace["region"], namespace["plant"], namespace["due"]
+    region, plant, now = namespace["region"], namespace["plant"], namespace["now"]
     region.refresh_from_db()
     plant.refresh_from_db()
     assert region.approved_revision == region.revision
     assert plant.current_configuration_id is not None
-    assert plant.stop_judgement_due_at == due
+    assert plant.stop_judgement_due_at == now + timedelta(days=1)
+    assert plant.stops_unjudged_since is not None
 
     deliver_stop_judgement(plant.pk)
 
     plant.refresh_from_db()
-    assert plant.stop_judgement_due_at != due
+    assert plant.stops_unjudged_since is None
+    assert asked == []
 
 
 def test_release_drains_every_application_service_within_its_stop_grace_period() -> None:
