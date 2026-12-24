@@ -58,9 +58,11 @@ export function PendingPlantSummary({
             (reason) => reason.code !== "in_review",
         ) ?? [];
     const fileRequest = sufficientFileRequest(reasons, canWrite);
-    const inReview = params?.forecast_reasons.some(
-        (reason) => reason.code === "in_review",
-    );
+    const inReview = plant.readings_unavailable
+        ? region.status === "pending"
+        : params?.forecast_reasons.some(
+              (reason) => reason.code === "in_review",
+          );
     const lk = currentRegime?.licence_kind;
     const isLicensed = lk === "licensed";
     const fmt = format.recorded;

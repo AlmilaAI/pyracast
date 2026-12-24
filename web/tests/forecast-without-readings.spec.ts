@@ -161,8 +161,24 @@ test("a plant awaiting approval says that its reasons cannot be read", async ({
     await phone(page, "tr", { pending: true });
     await page.goto(`${plantPath}/forecast/`);
     await expect(
+        page.getByText("Pyracast bilgilerinizi inceliyor"),
+    ).toBeVisible();
+    await expect(
         page.getByText(
             "Tahminin neden hazır olmadığı şu an okunamıyor. Bu sayfa kendini yeniler.",
+        ),
+    ).toBeVisible();
+    await fitsThePhone(page);
+});
+
+test("the production of a plant awaiting approval is unread, not closed", async ({
+    page,
+}) => {
+    await phone(page, "en", { pending: true });
+    await page.goto(`${plantPath}/production/`);
+    await expect(
+        page.getByText(
+            "Production cannot be read right now. This page refreshes itself.",
         ),
     ).toBeVisible();
     await fitsThePhone(page);

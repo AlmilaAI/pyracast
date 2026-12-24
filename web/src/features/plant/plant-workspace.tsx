@@ -328,7 +328,15 @@ export function PlantWorkspace({
                                     onChanged={() => void changed()}
                                 />
                             ) : (
-                                <Notice>{t("productionAfterApproval")}</Notice>
+                                <Notice>
+                                    {t(
+                                        manage &&
+                                            isPending &&
+                                            currentPlant.readings_unavailable
+                                            ? "productionNotReadable"
+                                            : "productionAfterApproval",
+                                    )}
+                                </Notice>
                             )
                         ) : (
                             <ProductionSection

@@ -313,6 +313,7 @@
         "resubmit": "Send for approval again",
         "resubmitted": "Sent for approval.",
         "productionAfterApproval": "Production data appears here once the plant is approved.",
+        "productionNotReadable": "Production cannot be read right now. This page refreshes itself.",
         "loadingGeneration": "Loading generation forecast…",
         "loadingSection": "Loading section…",
         "selectDateInRange": "Choose a date within {min} – {max}.",

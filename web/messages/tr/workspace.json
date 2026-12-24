@@ -313,6 +313,7 @@
         "resubmit": "Yeniden onaya gönder",
         "resubmitted": "Onaya gönderildi.",
         "productionAfterApproval": "Üretim verileri santral onaylanınca burada görünür.",
+        "productionNotReadable": "Üretim şu an okunamıyor. Bu sayfa kendini yeniler.",
         "loadingGeneration": "Üretim tahmini yükleniyor…",
         "loadingSection": "Bölüm yükleniyor…",
         "selectDateInRange": "{min} – {max} aralığında bir tarih seçin.",
