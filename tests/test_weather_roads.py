@@ -324,9 +324,17 @@ def test_the_console_asks_for_nothing_on_a_good_morning(morning: Morning) -> Non
 def test_the_console_names_no_source_for_weather_that_no_forecast_could_use(
     morning: Morning,
 ) -> None:
+    def without_direct_light(request: httpx.Request) -> httpx.Response:
+        data = weather(request).json()
+        hourly = data["hourly"]
+        hourly["direct_normal_irradiance"] = [None] * len(hourly["time"])
+        return httpx.Response(200, json=data)
+
     morning_version(morning)
+    morning.transport(without_direct_light)
     morning.cycle(REFERENCE + TICK)
-    WeatherPurchaseAttempt.objects.update(outcome=AttemptOutcome.STORED_UNUSABLE)
+    stored = WeatherPurchaseAttempt.objects.filter(buyer="morning", stored_run__isnull=False)
+    assert set(stored.values_list("outcome", flat=True)) == {AttemptOutcome.STORED_UNUSABLE}
     client, _ = verified_admin()
     page = client.get(reverse("admin:workspace_settings"))
     assert page.status_code == 200
