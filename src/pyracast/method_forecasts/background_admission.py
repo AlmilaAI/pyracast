@@ -140,7 +140,7 @@ class CycleAdmission:
         )
 
     def quiet_for_planning(self, at: datetime) -> bool:
-        return not update_windows(at, LEASE) and not self.live_priority(at)
+        return not update_windows(at, LEASE) and not self.live_priority(at, market=False)
 
     def background_projections_allowed(
         self, at: datetime, *, extra_live_due: ExtraLiveDue | None = None
@@ -246,7 +246,8 @@ def may_start(
 
 
 def quiet_for_planning(now: datetime) -> bool:
-    return not update_windows(now, LEASE) and not live_priority(now)
+    """Planning asks the market nothing, so it need not wait for its single permit."""
+    return not update_windows(now, LEASE) and not live_priority(now, market=False)
 
 
 def ready_weather(now: datetime) -> QuerySet[WeatherFeed]:

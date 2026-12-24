@@ -1119,10 +1119,11 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     queued = [Message.decode(raw).actor_name for raw in broker.queues[METERING.queue].queue]
     assert METERING.actor not in queued
     broker.close()
-    assert live_calls == 1
+    # Asked once with the market and once without it.
+    assert live_calls == 2
 
     # Phase 1 (method) opening a MorningOpportunity at 06:25:00 blocks metering & reconcile in
-    # the same cycle with a single live_work_open evaluation.
+    # the same cycle with the same two evaluations.
     at_catchup = datetime(2026, 11, 10, 6, 25, 0, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: at_catchup)
     CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
@@ -1132,7 +1133,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     with transaction.atomic():
         feed = ensure_weather_feed(40.0, 29.0, "Europe/Istanbul", at_catchup - DAY)
     # Mark feed caught up so phase 8 (background) has no ready weather candidate; only metering
-    # and reconcile evaluate admission, sharing one live_work_open call across the cycle.
+    # and reconcile evaluate admission, sharing two live_work_open calls across the cycle.
     feed.next_work_at = None
     feed.next_work_tier = None
     feed.save(update_fields=("next_work_at", "next_work_tier"))
@@ -1150,10 +1151,10 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     queued2 = [Message.decode(raw).actor_name for raw in broker2.queues[METERING.queue].queue]
     assert METERING.actor not in queued2
     broker2.close()
-    assert live_calls == 1
+    assert live_calls == 2
 
     # Phase 4 (calibration) with a due CalibrationRun blocks metering & reconcile in the same
-    # cycle with a single live_work_open evaluation.
+    # cycle with the same two evaluations.
     MorningOpportunity.objects.update(status=MorningOpportunityStatus.SUPERSEDED)
     monkeypatch.setattr(timezone, "now", lambda: at)
     cal = CalibrationRun.objects.create(
@@ -1176,7 +1177,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     queued_cal = [Message.decode(raw).actor_name for raw in broker_cal.queues[METERING.queue].queue]
     assert METERING.actor not in queued_cal
     broker_cal.close()
-    assert live_calls == 1
+    assert live_calls == 2
     cal.delete()
 
     # Expired ProductionImportJob purged in phase 5 (retention) unblocks phase 8 (background).
