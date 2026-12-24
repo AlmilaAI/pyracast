@@ -299,7 +299,3 @@ def test_a_draft_runs_its_tests_as_the_full_run_does() -> None:
     assert python["timeout-minutes"] == full["timeout-minutes"]
     assert "--reporter=list,./testing/failure-reporter.ts" in commands(jobs["web_part"])
     assert "-p scripts.pytest_shard" in commands(jobs["browser_scenarios"])
-
-
-def test_trial_that_fails_on_purpose() -> None:
-    assert len(draft()["jobs"]) == 0, "trial failure"

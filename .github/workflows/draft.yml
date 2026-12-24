@@ -33,9 +33,7 @@ jobs:
           persist-credentials: false
       - name: List the tests this pull request changes
         id: list
-        run: |
-          python3 scripts/draft_tests.py
-          status=$?; echo "::notice title=summary::$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' "$GITHUB_STEP_SUMMARY")"; exit $status
+        run: python3 scripts/draft_tests.py
 
   static:
     name: Draft static checks
@@ -167,11 +165,9 @@ jobs:
           PYRACAST_DEAD_PEER_TEST: '1'
           MODULES: ${{ needs.changed_tests.outputs.python }}
         run: |
-          set +e
           read -ra modules <<< "$MODULES"
           uv run --locked --no-sync --no-build python scripts/check.py --tests-only --shard ${{ matrix.part }}/${{ strategy.job-total }} \
             --shard-output "$RUNNER_TEMP/python-part-${{ matrix.part }}" -- --no-cov --session-timeout=1620 "${modules[@]}"
-          status=$?; echo "::notice title=summary::$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' "$GITHUB_STEP_SUMMARY")"; exit $status
 
   web_part:
     name: Draft web tests (part ${{ matrix.part }})
@@ -217,10 +213,8 @@ jobs:
           SPECS: ${{ needs.changed_tests.outputs.web }}
         working-directory: web
         run: |
-          set +e
           read -ra specs <<< "$SPECS"
           npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }} --reporter=list,./testing/failure-reporter.ts "${specs[@]}"
-          status=$?; echo "::notice title=summary::$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' "$GITHUB_STEP_SUMMARY")"; exit $status
       - name: Upload Playwright failure traces
         id: traces
         if: &not-cancelled ${{ !cancelled() }}
@@ -265,10 +259,8 @@ jobs:
         env:
           MODULES: ${{ needs.changed_tests.outputs.scenarios }}
         run: |
-          set +e
           read -ra modules <<< "$MODULES"
           uv run --locked --no-sync --no-build python -m pytest -p scripts.pytest_shard "${modules[@]}" -m browser -n 1 --no-cov
-          status=$?; echo "::notice title=summary::$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' "$GITHUB_STEP_SUMMARY")"; exit $status
       - name: Upload Playwright failure traces
         id: traces
         if: *not-cancelled

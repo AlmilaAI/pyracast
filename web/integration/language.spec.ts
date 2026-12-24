@@ -86,4 +86,3 @@ test("account language survives sign-in from another browser without a preferenc
         ).toBeVisible();
     }
 });
-// trial
