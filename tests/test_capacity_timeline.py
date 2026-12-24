@@ -188,6 +188,14 @@ def test_the_panels_left_fall_with_each_station_and_end_with_the_last(
     assert stopped.every_station_out
     with pytest.raises(CapacityInServiceError):
         _ = stopped.dc_mw
+    assert stopped.share_out == 1
+
+
+def test_the_share_out_joins_stations_and_panels() -> None:
+    losses = [stations(at(8), at(14), 3), panels(at(12), at(16), 84)]
+    timeline = capacity_timeline((SITE,), losses, ZONE)
+    shares = [timeline.at(at(hour)).capacity.share_out for hour in (7, 8, 12, 14)]
+    assert shares == pytest.approx([0, 0.1, 0.3, 0.3])
 
 
 def test_changes_at_one_moment_make_one_period() -> None:

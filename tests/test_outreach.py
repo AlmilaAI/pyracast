@@ -1,4 +1,3 @@
-import re
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -44,7 +43,7 @@ from pyracast.outreach.operations import When
 from pyracast.outreach.people import Firm, chosen, find_firms, outsiders, team
 from pyracast.outreach.refusals import address_digest, refuse_by_link, refused
 from pyracast.outreach.runtime import deliver_outreach_mail
-from pyracast.outreach.wording import hints, refuse_figures
+from pyracast.outreach.wording import hints, refuse_figures_and_verdicts
 from tests.support.concurrency import behind_open_transaction
 from tests.support.notifications import SLOT, ready
 from tests.support.outreach import (
@@ -61,6 +60,7 @@ from tests.support.outreach import (
     platform_operator,
     seen,
     sender,
+    token_of,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -111,13 +111,6 @@ def fails(error: BaseException) -> Callable[[], None]:
         raise error
 
     return fail
-
-
-def token_of(message: EmailMultiAlternatives) -> str:
-    found = re.search(r"/app/stop-emails/#token=([\w-]+)", str(message.body))
-    assert found is not None
-    assert f"#token={found[1]}" in str(message.alternatives[0][0])
-    return found[1]
 
 
 def test_a_mail_leaves_once_from_the_separate_mailbox(
@@ -703,14 +696,31 @@ def test_only_a_platform_operator_writes(operator: User) -> None:
 )
 def test_a_figure_cannot_be_typed(text: str, figure: str) -> None:
     with pytest.raises(ValidationError) as refusal:
-        refuse_figures(text)
+        refuse_figures_and_verdicts(text)
     assert f"“{figure}”" in refusal.value.messages[0]
 
 
+@pytest.mark.parametrize(
+    ("text", "verdict"),
+    [
+        ("Hatamız daha az.", "daha az"),  # noqa: RUF001 -- Turkish copy.
+        ("KGÜP üretime bizden yakındı.", "bizden yakındı"),  # noqa: RUF001 -- Turkish copy.
+        ("Planınızdan isabetli", "Planınızdan isabetli"),  # noqa: RUF001 -- Turkish copy.
+        ("DAHA İYİYDİ", "DAHA İYİYDİ"),
+        ("Arada belirgin bir fark yok.", "belirgin bir fark"),
+    ],
+)
+def test_a_verdict_cannot_be_typed(text: str, verdict: str) -> None:
+    with pytest.raises(ValidationError) as refusal:
+        refuse_figures_and_verdicts(text)
+    assert f"“{verdict}”" in refusal.value.messages[0]
+
+
 def test_words_alone_only_get_a_hint() -> None:
-    text = "Bu yüzden. En iyi tahmini garanti ederiz, 100 TL."
-    refuse_figures(text)
-    assert hints(text).claims == ("En iyi", "garanti", "TL")
+    text = "Bu yüzden. En iyi tahmini garanti ederiz, 100 TL. Şimdiden iyi günler."
+    refuse_figures_and_verdicts("Bizden yakında haber alırsınız; daha yakından bakarız.")  # noqa: RUF001 -- Turkish copy.
+    refuse_figures_and_verdicts(text)
+    assert hints(text).promises == ("En iyi", "garanti", "TL")
     assert not hints(text).long
     assert hints("kelime " * 91).long
 

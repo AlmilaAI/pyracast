@@ -366,7 +366,8 @@
         "updates": {
             "none": "Tekrar gönderilmesin",
             "plan": "KGÜP saatine kadar tekrar gönderilsin (15:30)",
-            "untilPlanTime": "15:30'a kadar tekrar gönderilsin"
+            "untilPlanTime": "15:30'a kadar tekrar gönderilsin",
+            "day": "Gün boyunca tekrar gönderilsin (gün içi piyasa, 20:00'ye kadar)"
         },
         "noUpdatesAfter": "Seçtiğiniz saatten sonra tekrar gönderilmez.",
         "update": "Güncelleme",

@@ -1,9 +1,15 @@
+from datetime import date
+
 from django.conf import settings
+from django.contrib.postgres.constraints import ExclusionConstraint
+from django.contrib.postgres.fields import DateRangeField, RangeBoundary, RangeOperators
 from django.db import models
-from django.db.models import Q
+from django.db.models import Case, F, Q, When
 
 from pyracast.accounts.models import Tenant
 from pyracast.db import choices_check, lease_check
+from pyracast.plants.models import Plant
+from pyracast.regions.models import NAME_MAX_LENGTH
 
 
 class ContactReason(models.TextChoices):
@@ -56,6 +62,11 @@ class Contact(models.Model):
 
 class OutreachKind(models.TextChoices):
     OWN_TEXT = "own_text"
+    COMPARISON = "comparison"
+    # The hourly table of a comparison, sent when its reader asked for it.
+    TABLE = "table"
+    OFFER = "offer"
+    REMINDER = "reminder"
 
 
 class OutreachStatus(models.TextChoices):
@@ -83,6 +94,7 @@ class HeldBack(models.TextChoices):
     STOPPED = "stopped"
     REFUSED = "refused"
     NOT_OF_THE_FIRM = "not_of_the_firm"
+    PLANT_GONE = "plant_gone"
     SENDER_INCOMPLETE = "sender_incomplete"
     NOT_CONNECTED = "not_connected"
     CREDENTIAL_REFUSED = "credential_refused"
@@ -91,6 +103,8 @@ class HeldBack(models.TextChoices):
     NOT_SENT = "not_sent"
     DAY_OVER = "day_over"
     RESTORED = "restored"
+    OFFER_EXPIRED = "offer_expired"
+    OFFER_ANSWERED = "offer_answered"
 
 
 class OutreachOutcome(models.TextChoices):
@@ -99,10 +113,57 @@ class OutreachOutcome(models.TextChoices):
     NO_MORE_MAIL = "no_more_mail"
 
 
+class Comparison(models.Model):
+    """What mails say about one plant beside its own plan. Written once: a later correction of
+    the readings changes neither the figures nor the table."""
+
+    plant = models.ForeignKey(Plant, on_delete=models.SET_NULL, null=True)
+    plant_name = models.CharField(max_length=NAME_MAX_LENGTH)
+    # First days of the chosen period's first and last month.
+    first_month = models.DateField()
+    last_month = models.DateField()
+    # Whether anyone can read the production; if not, only members of the workspace see it.
+    public = models.BooleanField()
+    statement = models.JSONField()
+    table = models.BinaryField()
+    table_name = models.CharField(max_length=80)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            models.CheckConstraint(
+                condition=Q(first_month__lte=F("last_month")), name="%(class)s_period_chk"
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Comparison {self.pk}"
+
+    def belongs_to(self, tenant_id: int | None) -> bool:
+        """Now, not when it was written: a plant can move to another workspace or the trash."""
+        return (
+            self.plant_id is not None
+            and tenant_id is not None
+            and (
+                Plant.objects.active()
+                .filter(pk=self.plant_id, region__tenant_id=tenant_id)
+                .exists()
+            )
+        )
+
+    def says_the_same_as(self, other: Comparison) -> bool:
+        return (self.plant_id, self.first_month, self.last_month, self.statement) == (
+            other.plant_id,
+            other.first_month,
+            other.last_month,
+            other.statement,
+        )
+
+
 class OutreachMail(models.Model):
     """One mail to one person; the row is its own queue entry and its own record."""
 
-    kind = models.CharField(max_length=8, choices=OutreachKind, default=OutreachKind.OWN_TEXT)
+    kind = models.CharField(max_length=10, choices=OutreachKind, default=OutreachKind.OWN_TEXT)
     # The form that wrote it: one row for each person, however often the form is sent.
     submission = models.UUIDField()
     copy_of = models.ForeignKey("self", on_delete=models.CASCADE, null=True)
@@ -119,14 +180,17 @@ class OutreachMail(models.Model):
     address = models.EmailField(max_length=254)
     subject = models.CharField(max_length=120)
     message = models.TextField()
+    comparison = models.ForeignKey(Comparison, on_delete=models.PROTECT, null=True)
+    # Stands after the figures of the comparison.
+    closing = models.CharField(max_length=300, blank=True, default="")
     # What the reader gets, frozen when the operator sends it.
     sender_name = models.CharField(max_length=80, blank=True, default="")
     text = models.TextField(blank=True, default="")
     html = models.TextField(blank=True, default="")
     status = models.CharField(max_length=9, choices=OutreachStatus, default=OutreachStatus.DRAFT)
     held_back = models.CharField(max_length=18, choices=HeldBack, blank=True, default="")
-    # Raised by each change of the text and each return to a draft; a form of an older revision
-    # sends nothing.
+    # Raised by each change of the text or of an offer's answer and by each return to a draft; a
+    # form of an older revision sends and records nothing.
     revision = models.PositiveIntegerField(default=1)
     planned_at = models.DateTimeField(null=True)
     published_at = models.DateTimeField(null=True)
@@ -134,6 +198,8 @@ class OutreachMail(models.Model):
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
     transmit_started_at = models.DateTimeField(null=True)
+    # The Message-ID the mail left with; a reminder answers it.
+    message_id = models.CharField(max_length=320, blank=True, default="")
     finished_at = models.DateTimeField(null=True)
     refusal_token_hash = models.CharField(max_length=64, null=True, unique=True)
     outcome = models.CharField(max_length=13, choices=OutreachOutcome, blank=True, default="")
@@ -162,6 +228,11 @@ class OutreachMail(models.Model):
                 condition=Q(contact__isnull=True) | Q(member__isnull=True),
                 name="%(class)s_recipient_chk",
             ),
+            models.CheckConstraint(
+                condition=~Q(kind__in=(OutreachKind.COMPARISON, OutreachKind.TABLE))
+                | Q(comparison__isnull=False),
+                name="%(class)s_comparison_chk",
+            ),
             models.UniqueConstraint(
                 fields=("submission", "address"),
                 condition=Q(copy_of__isnull=True),
@@ -180,8 +251,172 @@ class OutreachMail(models.Model):
         return f"Outreach mail {self.pk}: {self.status}"
 
     @property
+    def for_the_team_only(self) -> bool:
+        return self.comparison is not None and not self.comparison.public
+
+    @property
     def workspace_deleted(self) -> bool:
         return self.of_workspace and self.tenant_id is None
+
+
+class OutreachFile(models.Model):
+    """A file the mail carries, frozen with its text."""
+
+    mail = models.ForeignKey(OutreachMail, on_delete=models.CASCADE, related_name="files")
+    name = models.CharField(max_length=120)
+    content = models.BinaryField()
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(fields=("mail", "name"), name="%(class)s_name_uniq"),
+        )
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class OfferState(models.TextChoices):
+    DRAFT = "draft"
+    # From the operator's press on: the mail waits, left or may have left.
+    OPEN = "open"
+    TALKING = "talking"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    # The firm asked for other terms in writing.
+    NEW_TERMS = "new_terms"
+    UNDELIVERED = "undelivered"
+
+
+# An offer that expired keeps its state; its date says that it binds no longer.
+UNSETTLED = (OfferState.OPEN, OfferState.TALKING)
+HOLDING = (*UNSETTLED, OfferState.ACCEPTED)
+
+
+class DaysInclusive(models.Func):
+    function = "DATERANGE"
+    output_field = DateRangeField()
+
+    def __init__(self, first: str, last: str | Case) -> None:
+        super().__init__(first, last, RangeBoundary(inclusive_lower=True, inclusive_upper=True))
+
+
+def _one_offer(name: str, *plant: str, condition: Q) -> ExclusionConstraint:
+    """No two offers for one plant hold overlapping service periods on the same day: an open one
+    until its last valid day, an accepted one without end."""
+    held_until = Case(When(state=OfferState.ACCEPTED, then=None), default=F("valid_until"))
+    return ExclusionConstraint(
+        name=name,
+        expressions=[
+            *((field, RangeOperators.EQUAL) for field in plant),
+            (DaysInclusive("starts_on", "ends_on"), RangeOperators.OVERLAPS),
+            (DaysInclusive("issued_on", held_until), RangeOperators.OVERLAPS),
+        ],
+        condition=Q(state__in=HOLDING) & condition,
+    )
+
+
+class Offer(models.Model):
+    """A numbered offer to one firm for one plant. From the operator's press on only its state and
+    its acceptance change; a mail that did not leave gives the draft a new number."""
+
+    year = models.PositiveSmallIntegerField()
+    counter = models.PositiveIntegerField()
+    mail = models.OneToOneField(OutreachMail, on_delete=models.CASCADE, related_name="offer")
+    reminder = models.OneToOneField(
+        OutreachMail, on_delete=models.SET_NULL, null=True, related_name="reminded_offer"
+    )
+    plant = models.ForeignKey(Plant, on_delete=models.SET_NULL, null=True)
+    # `wording.name_key` of the typed name of a firm that has no workspace.
+    typed_firm_key = models.TextField(blank=True, default="")
+    plant_name = models.CharField(max_length=200)
+    plant_key = models.TextField()
+    legal_name = models.CharField(max_length=200)
+    # Turkish lira; the total includes the VAT.
+    net_price = models.DecimalField(max_digits=9, decimal_places=2)
+    vat_rate = models.DecimalField(max_digits=4, decimal_places=2)
+    total_price = models.DecimalField(max_digits=10, decimal_places=2)
+    starts_on = models.DateField()
+    ends_on = models.DateField()
+    valid_until = models.DateField()
+    terms_version = models.CharField(max_length=10)
+    issued_on = models.DateField(null=True)
+    seller_name = models.CharField(max_length=80, blank=True, default="")
+    seller_phone = models.CharField(max_length=30, blank=True, default="")
+    seller_registration = models.CharField(max_length=30, blank=True, default="")
+    seller_mailbox = models.EmailField(max_length=254, blank=True, default="")
+    state = models.CharField(max_length=11, choices=OfferState, default=OfferState.DRAFT)
+    accepted_by = models.CharField(max_length=120, blank=True, default="")
+    accepted_role = models.CharField(max_length=120, blank=True, default="")
+    accepted_on = models.DateField(null=True)
+    acceptance = models.CharField(max_length=500, blank=True, default="")
+
+    class Meta:
+        constraints = (
+            choices_check("state", OfferState),
+            models.UniqueConstraint(fields=("year", "counter"), name="%(class)s_number_uniq"),
+            models.CheckConstraint(
+                condition=Q(typed_firm_key="") | Q(plant__isnull=True), name="%(class)s_firm_chk"
+            ),
+            models.CheckConstraint(
+                condition=Q(net_price__gt=0, vat_rate__gte=0, total_price__gte=F("net_price")),
+                name="%(class)s_price_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(ends_on__gt=F("starts_on"), valid_until__lte=F("ends_on")),
+                name="%(class)s_dates_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(state=OfferState.DRAFT, issued_on__isnull=True)
+                | (
+                    ~Q(state=OfferState.DRAFT)
+                    & Q(issued_on__isnull=False, issued_on__lte=F("valid_until"))
+                    & ~Q(seller_name="")
+                    & ~Q(seller_mailbox="")
+                ),
+                name="%(class)s_issued_chk",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(state=OfferState.ACCEPTED, accepted_on__isnull=False)
+                    & Q(accepted_on__gte=F("issued_on"), accepted_on__lte=F("valid_until"))
+                    & ~Q(accepted_by="")
+                    & ~Q(accepted_role="")
+                    & ~Q(acceptance="")
+                )
+                | (~Q(state=OfferState.ACCEPTED) & Q(accepted_on__isnull=True, acceptance="")),
+                name="%(class)s_accepted_chk",
+            ),
+            _one_offer("%(class)s_plant_excl", "plant", condition=Q(plant__isnull=False)),
+            _one_offer(
+                "%(class)s_typed_plant_excl",
+                "typed_firm_key",
+                "plant_key",
+                condition=~Q(typed_firm_key=""),
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Offer {self.number}"
+
+    @property
+    def number(self) -> str:
+        return f"{self.year}-{self.counter}"
+
+    def binds(self, today: date) -> bool:
+        """The firm may still accept it, or has."""
+        if self.state == OfferState.ACCEPTED:
+            return self.ends_on >= today
+        return self.state in UNSETTLED and self.valid_until >= today
+
+
+class OfferCounter(models.Model):
+    """The last number taken in a year. It only grows, so no number names two offers."""
+
+    year = models.PositiveSmallIntegerField(primary_key=True)
+    last = models.PositiveIntegerField()
+
+    def __str__(self) -> str:
+        return f"{self.year}-{self.last}"
 
 
 class RefusalSource(models.TextChoices):

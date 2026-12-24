@@ -9,7 +9,7 @@ from pyracast.accounts.authorization import platform_accounts
 from pyracast.accounts.event_mail import reachable_members
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.outreach import mailbox
-from pyracast.outreach.models import Contact, OutreachMail
+from pyracast.outreach.models import Contact, ContactReason, OutreachMail
 from pyracast.outreach.refusals import refused_among
 
 SEARCH_LIMIT = 20
@@ -54,6 +54,18 @@ class Person:
     @property
     def label(self) -> str:
         return self.name or self.address
+
+
+def greeting(name: str, contact: Contact | None) -> str:
+    general = contact is not None and contact.reason == ContactReason.GENERAL_ADDRESS
+    return "Merhaba," if general or not name else f"Sayın {name},"  # noqa: RUF001 -- Turkish copy.
+
+
+def greeting_of_all(people: Sequence[Person]) -> str:
+    """A text that goes to several people names none of them."""
+    if len(people) > 1:
+        return greeting("", None)
+    return greeting(people[0].name, people[0].contact)
 
 
 def _domain(address: str) -> str:

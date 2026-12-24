@@ -26,12 +26,19 @@ MARKET_ZONE = TIMEZONE
 class MarketGate(StrEnum):
     SALE = "sale"
     PLAN = "plan"
+    DAY = "day"
 
 
 GATE_LEAD = timedelta(minutes=5)
 SALE_GATE_DEADLINE = time(12, 30)
 # Turkish day-ahead KGÜP submission deadline: forecasts must be before 15:30 Europe/Istanbul on D-1.
 PLAN_GATE_DEADLINE = time(15, 30)
+DAY_GATE_DEADLINE = time(20)
+_GATE_CLOCKS = {
+    MarketGate.SALE: (time.min, SALE_GATE_DEADLINE),
+    MarketGate.PLAN: (SALE_GATE_DEADLINE, PLAN_GATE_DEADLINE),
+    MarketGate.DAY: (PLAN_GATE_DEADLINE, DAY_GATE_DEADLINE),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,9 +54,9 @@ def gate_window(gate: MarketGate, target_date: date) -> GateWindow:
     def instant(clock: time) -> datetime:
         return datetime.combine(target_date - timedelta(days=1), clock, MARKET_ZONE).astimezone(UTC)
 
-    start = instant(time.min if gate == MarketGate.SALE else SALE_GATE_DEADLINE)
-    deadline = instant(SALE_GATE_DEADLINE if gate == MarketGate.SALE else PLAN_GATE_DEADLINE)
-    return GateWindow(gate, target_date, start, deadline, deadline - GATE_LEAD)
+    opens, closes = _GATE_CLOCKS[gate]
+    deadline = instant(closes)
+    return GateWindow(gate, target_date, instant(opens), deadline, deadline - GATE_LEAD)
 
 
 def gate_cutoff(gate: MarketGate, target_date: date) -> datetime:

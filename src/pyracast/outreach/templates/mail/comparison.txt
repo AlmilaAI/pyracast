@@ -1,0 +1,13 @@
+{% if comparison.origin %}
+{{ comparison.origin }}
+{% endif %}
+{{ comparison.heading }}
+{% for block in comparison.blocks %}
+{{ block.title }}{% if block.origin %}
+{{ block.origin }}{% endif %}{% if block.plan %}
+İlk KGÜP: {{ block.plan }}
+Pyracast: {{ block.ours }}
+{{ block.coverage }}{% if block.later_outages %}
+{{ block.later_outages }}{% endif %}{% endif %}
+{% endfor %}
+{{ comparison.source }}

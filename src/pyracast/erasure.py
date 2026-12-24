@@ -44,7 +44,7 @@ from pyracast.notifications.models import (
     ReminderRecipient,
 )
 from pyracast.notifications.recipients import erase_account_recipients, recipient_keys
-from pyracast.outreach.models import Contact, OutreachMail
+from pyracast.outreach.models import TRANSMITTED, Contact, OutreachMail
 from pyracast.regions.models import Region
 
 # Mail that names an address the account changed away from or removed, beside its current one.
@@ -244,8 +244,11 @@ def _forget_outreach(account_id: int, addresses: Collection[str], changes: Count
     """A mail that was sent stays: the record its reader may ask for."""
     named = Q(folded__in=addresses) & _unheld(account_id, "folded")
     contacts = Contact.objects.alias(folded=_folded("address")).filter(named)
-    unsent = OutreachMail.objects.alias(folded=_folded("address")).filter(
-        named | Q(member_id=account_id), transmit_started_at=None
+    unsent = (
+        OutreachMail.objects.alias(folded=_folded("address"))
+        .filter(named | Q(member_id=account_id), transmit_started_at=None)
+        # After a restore a mail may count as sent without its marker.
+        .exclude(status__in=TRANSMITTED)
     )
     # The contact before its mail: the order of the worker.
     _count(changes, contacts.filter(pk__in=_locked(contacts)).delete())

@@ -19,6 +19,7 @@ const labels = {
         none: "Do not send again",
         untilPlan: "Send again until the plan is due (15:30)",
         untilTime: "Send again until 15:30",
+        allDay: "Send again throughout the day (intraday market, until 20:00)",
         deadlines: "Bids close at 12:30, the plan at 15:30.",
         noMore: "Nothing is sent again after the time you chose.",
         now: "This time has passed today; today's email leaves when you save.",
@@ -39,6 +40,7 @@ const labels = {
         none: "Tekrar gönderilmesin",
         untilPlan: "KGÜP saatine kadar tekrar gönderilsin (15:30)",
         untilTime: "15:30'a kadar tekrar gönderilsin",
+        allDay: "Gün boyunca tekrar gönderilsin (gün içi piyasa, 20:00'ye kadar)",
         deadlines: "Teklifler 12:30'da, KGÜP 15:30'da kapanır.",
         noMore: "Seçtiğiniz saatten sonra tekrar gönderilmez.",
         now: "Bu saat bugün geçti; bugünkü e-posta kaydedince gider.",
@@ -158,6 +160,71 @@ for (const language of ["en", "tr"] as const) {
         await expect(page.getByText(words.noMore)).toBeVisible();
     });
 
+    test(`an administrator asks for updates throughout the day in ${language}`, async ({
+        page,
+    }) => {
+        await page.clock.setFixedTime(at("10:00"));
+        const { account } = await reminderApi(page, { enabled: true });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.setViewportSize({ width: 320, height: 844 });
+        await page.goto(`${plantPath}/settings/?view=reminders`);
+        const time = page.getByLabel(words.time, { exact: true });
+        const day = page.getByRole("radio", { name: words.allDay });
+
+        await day.check();
+        await time.selectOption("16:00");
+
+        await expect(page.getByText(words.noMore)).toHaveCount(1);
+        await expect(day).toHaveAccessibleName(words.allDay);
+        await noOverflow(page);
+        expect(await accessibilityViolations(page)).toEqual([]);
+        const saved = page.waitForRequest(
+            (request) =>
+                request.method() === "PUT" &&
+                request.url().endsWith("/reminders/"),
+        );
+        await page
+            .getByRole("button", { name: words.save, exact: true })
+            .click();
+        expect((await saved).postDataJSON()).toMatchObject({
+            send_time: "16:00",
+            updates: "day",
+        });
+        await expect(day).toBeChecked();
+        await time.selectOption("20:00");
+        await expect(page.getByText(words.noMore)).toHaveCount(2);
+    });
+
+    for (const [updates, offered] of [
+        ["plan", 0],
+        ["day", 1],
+    ] as const)
+        test(`a plant that files no plan keeps the answer ${updates} and is offered the day ${offered} times in ${language}`, async ({
+            page,
+        }) => {
+            const { account } = await reminderApi(page, {
+                enabled: true,
+                updates,
+                filesPlan: false,
+            });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            await page.goto(`${plantPath}/settings/?view=reminders`);
+            await expect(
+                page.getByRole("radio", { name: words.untilTime }),
+            ).toBeVisible();
+            await expect(
+                page.getByRole("radio", { name: words.allDay }),
+            ).toHaveCount(offered);
+        });
+
     test(`a time that has passed says that today's email leaves on saving in ${language}`, async ({
         page,
     }) => {
@@ -188,6 +255,7 @@ for (const language of ["en", "tr"] as const) {
     for (const [sendTime, updates] of [
         ["14:00", "none"],
         ["15:30", "plan"],
+        ["20:00", "day"],
     ] as const)
         test(`a member reads an email at ${sendTime} with the answer ${updates} as daily alone in ${language}`, async ({
             page,

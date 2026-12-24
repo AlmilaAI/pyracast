@@ -8,16 +8,14 @@ from django.utils.translation import gettext_lazy
 from pyracast.accounts.addresses import plain_address
 from pyracast.outreach.models import ContactReason, OutreachOutcome
 from pyracast.outreach.operations import NewContact, Signature, When
-from pyracast.outreach.wording import refuse_figures
-
-GREETING = "Merhaba,\n\n"
+from pyracast.outreach.wording import one_line, refuse_figures_and_verdicts
 
 
 class LineField(forms.CharField):
     """One line: a line break could start another mail header."""
 
     def to_python(self, value: Any) -> str | None:
-        return " ".join((super().to_python(value) or "").split())
+        return one_line(super().to_python(value) or "")
 
 
 class FirmForm(forms.Form):
@@ -90,13 +88,13 @@ class TextForm(forms.Form):
 
     def clean_message(self) -> str:
         message = self._without_figures("message").replace("\r\n", "\n")
-        if message == GREETING.strip():
+        if "\n" not in message and message.endswith(","):  # Only the greeting.
             raise ValidationError(_("Write your text."))
         return message
 
     def _without_figures(self, field: str) -> str:
         text: str = self.cleaned_data[field]
-        refuse_figures(text)
+        refuse_figures_and_verdicts(text)
         return text
 
 
@@ -151,7 +149,7 @@ class SenderForm(forms.Form):
     def clean(self) -> dict[str, Any] | None:
         for field in ("name", "phone", "address", "registration_number"):
             try:
-                refuse_figures(self.cleaned_data.get(field, ""))
+                refuse_figures_and_verdicts(self.cleaned_data.get(field, ""))
             except ValidationError as refusal:
                 self.add_error(field, refusal)
         return super().clean()

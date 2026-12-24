@@ -32,8 +32,8 @@ from pyracast.notifications.reminder_slot import (
     slot_days,
 )
 from pyracast.notifications.report_data import report_plant
+from pyracast.notifications.send_window import update_windows
 from pyracast.notifications.update_schedule import enqueue_updates
-from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
 
 logger = logging.getLogger(__name__)
@@ -172,7 +172,7 @@ def _reopen_settled(
         [
             delivery
             for delivery in skipped.order_by("pk")
-            if now <= gate_window(MarketGate.PLAN, slot_days(delivery)[1]).cutoff_at
+            if now <= update_windows(delivery.schedule, slot_days(delivery)[1])[-1].cutoff_at
         ],
         partial(_reopen, now=now),
         logger=logger,
