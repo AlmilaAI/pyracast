@@ -15,11 +15,15 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
     ReminderSchedule,
 )
-from pyracast.notifications.send_window import last_safe_dispatch_at, may_wait, wait_cutoff
+from pyracast.notifications.send_window import (
+    last_safe_dispatch_at,
+    may_wait,
+    update_windows,
+    wait_cutoff,
+)
 from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
 from pyracast.plants.method_outlook import has_settled_forecast, provisional_record_days
-from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.regions.review import update_start
 from pyracast.update_clock import morning_of
 
@@ -66,7 +70,7 @@ def later_mail_by(delivery: NotificationDelivery, moment: datetime) -> datetime 
     """By when an updated forecast may still follow a regular email that leaves at `moment`."""
     if delivery.is_update:
         return None
-    window = gate_window(MarketGate.PLAN, slot_days(delivery)[1])
+    window = update_windows(delivery.schedule, slot_days(delivery)[1])[-1]
     return window.cutoff_at if moment < last_safe_dispatch_at(window) else None
 
 
