@@ -75,7 +75,7 @@ def _misses(
     sun = next(rule for rule in trees.inputs if rule.name == "sun")
     asked = light & (inputs["sun"].astype(np.float32) >= sun.low) & np.isfinite(inputs["kb"])
     if not asked.any():
-        raise WithheldError("no_hour_with_sun")
+        raise WithheldError("no_hour_to_answer_for")
     by_light = {name: values[light] for name, values in inputs.items()}
     # The net is asked for everything that the trees are, inside the same limits.
     if outside := net.outside(by_light, asked[light]):

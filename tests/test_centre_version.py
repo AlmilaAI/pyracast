@@ -41,6 +41,7 @@ from tests.support.shared_correction import (
     invented_plant,
     midnight,
     with_stations_out,
+    without_runs,
 )
 
 TOMORROW = TARGETS[0]
@@ -113,6 +114,42 @@ def test_the_version_is_withheld_without_both_sources_of_light(
 
     with pytest.raises(WithheldError, match="no_run_of_a_weather_centre"):
         open_blend_v6(record, neither, TOMORROW)
+
+
+@pytest.mark.parametrize(
+    ("never_held", "used"),
+    [
+        ("ensemble", FOUR - {"gfs_global"} | {"ukmo_global"}),
+        ("met_office", FOUR | {"ecmwf_ensemble"}),
+    ],
+)
+def test_one_source_of_light_is_enough_when_the_other_never_came(
+    record: BaseRecord, centre: CentreWeather, never_held: str, used: set[str]
+) -> None:
+    assert models(record, replace(centre, **{never_held: {}})) == used
+
+
+def test_the_ensemble_stays_out_without_the_single_run_that_gives_its_level(
+    inputs: MethodInput, centre: CentreWeather
+) -> None:
+    without_ecmwf = BaseRecord(without_runs(inputs, lambda run: run.member is Member.IFS025))
+
+    assert models(without_ecmwf, centre) == {"icon_global", "ecmwf_aifs025_single", "ukmo_global"}
+
+
+@pytest.mark.parametrize(
+    ("ensemble_held", "reason"), [(False, "too_few_members"), (True, "no_hour_to_answer_for")]
+)
+def test_one_weather_model_for_the_day_withholds_the_version(
+    inputs: MethodInput, centre: CentreWeather, reason: str, *, ensemble_held: bool
+) -> None:
+    alone = BaseRecord(
+        without_runs(inputs, lambda run: run.day == TOMORROW and run.member is not Member.GFS)
+    )
+    held = centre if ensemble_held else without("ensemble")(centre)
+
+    with pytest.raises(WithheldError, match=reason):
+        open_blend_v6(alone, held, TOMORROW)
 
 
 def test_runs_and_readings_that_come_later_change_nothing(
