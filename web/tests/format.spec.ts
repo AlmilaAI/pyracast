@@ -729,3 +729,7 @@ test("restoration deadlines include date and minute in reader zone with Turkish 
         MISSING,
     );
 });
+
+test("a trial that fails on purpose", () => {
+    expect("trial").toBe("failure");
+});
