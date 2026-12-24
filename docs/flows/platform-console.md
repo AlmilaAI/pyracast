@@ -30,11 +30,11 @@ review plants and workspaces, change settings and read records.
 - Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
 - Times are Türkiye time; the weather grid, weather runs and weather account stay in labelled UTC.
 - Overview, plant list and Operations are read-only without provider or mail calls, counting from
-  the [health report](delivery-health-check.md): action first, then delays, work waiting for the
-  platform administrator and reviews. Operations lists production imports without file names or contents,
+  the [health report](delivery-health-check.md): action first, then delays, waiting work and reviews. Operations lists production imports without file names or contents,
   open forecast updates of eligible workspaces and links to every record list.
-- Emails writes the operator's own text to chosen people of one company
-  ([email-transport](email-transport.md#emails-to-companies)), or a numbered [offer](company-offers.md) to one.
+- Emails writes to chosen people of one company: the operator's own text, a plant's hourly error beside
+  that of its first KGÜP ([email-transport](email-transport.md#emails-to-companies)), or a numbered
+  [offer](company-offers.md) to one of them.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
@@ -66,8 +66,7 @@ review plants and workspaces, change settings and read records.
   (blocked by open non-platform proposals for another code; platform proposals retire) require a current
   approved configuration. Ordinary code changes and withdrawing another code's proposal on an approved plant
   use an editing support visit ([support-visit](support-visit.md)).
-- Production data shows paused settlement reads, contradiction IDs and times, and only this plant's
-  connection; approval summaries never identify another plant. “Reconnection pending” means the
+- Production data shows paused settlement reads, contradictions and only this plant's connection; approval summaries never identify another plant. “Reconnection pending” means the
   prior enabled connection awaits checks after restoration. Outside support visits, verify pairs
   against both directories; mismatches refresh choices and keep the hold, while the console shows
   active checks and errors. After workspace code removal, verification closes the hold without

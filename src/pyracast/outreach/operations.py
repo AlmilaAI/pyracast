@@ -11,6 +11,7 @@ from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.db import models, transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -24,6 +25,7 @@ from pyracast.outreach.composition import Composed
 from pyracast.outreach.models import (
     COMMITTED,
     TRANSMITTED,
+    Comparison,
     Contact,
     ContactReason,
     HeldBack,
@@ -134,22 +136,41 @@ def delete_contact(access: Platform, contact_id: int) -> None:
 
 @transaction.atomic
 def write_drafts(
-    access: Platform, submission: uuid.UUID, people: Sequence[Person], subject: str, message: str
+    access: Platform,
+    submission: uuid.UUID,
+    people: Sequence[Person],
+    subject: str,
+    message: str,
+    *,
+    kind: OutreachKind = OutreachKind.OWN_TEXT,
+    closing: str = "",
+    comparison: Comparison | None = None,
 ) -> uuid.UUID:
     """One mail for each person; the same form sent again only changes the text of its drafts."""
     operator = _operator(access)
     lock_day()
+    if comparison is not None:
+        _refuse_foreign_figures(comparison, people)
     if written := list(_batch(submission)):
-        if {(firm_of(mail), mail.address) for mail in written} != {
-            (person.firm, person.address) for person in people
+        # The same address can be a contact first and a member later, with other rights.
+        if {(firm_of(m), m.address, m.member_id, m.contact_id) for m in written} != {
+            (p.firm, p.address, p.member_id, p.contact.pk if p.contact else None) for p in people
         }:
             raise ConflictError(
                 ErrorCode.CONFLICT, _("This page already wrote to other people. Start a new email.")
             )
-        return _rewrite(submission, subject, message)
+        return _rewrite(
+            submission,
+            subject=subject,
+            message=message,
+            closing=closing,
+            comparison=_saved(comparison, written[0].comparison),
+        )
+    comparison = _saved(comparison, None)
     now = timezone.now()
     for person in people:
         mail = OutreachMail.objects.create(
+            kind=kind,
             submission=submission,
             tenant_id=person.firm.tenant_id,
             of_workspace=person.firm.tenant_id is not None,
@@ -160,11 +181,35 @@ def write_drafts(
             address=person.address,
             subject=subject,
             message=message,
+            closing=closing,
+            comparison=comparison,
             author=operator,
             created_at=now,
         )
         _log(operator, mail, ADDITION, "Wrote a draft.")
     return submission
+
+
+def _refuse_foreign_figures(comparison: Comparison, people: Sequence[Person]) -> None:
+    """The plant is one of the firm's, and production nobody else can read stays in its team."""
+    tenant_id = people[0].firm.tenant_id
+    if not comparison.belongs_to(tenant_id):
+        raise DomainError(ErrorCode.INVALID_REQUEST, _("This plant is not one of the company's."))
+    if not comparison.public and any(person.member_id is None for person in people):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("This plant's production is not public. Only people of the team may get it."),
+        )
+
+
+def _saved(new: Comparison | None, present: Comparison | None) -> Comparison | None:
+    """The same figures again keep the ones that are frozen already."""
+    if new is None or not new._state.adding:
+        return new
+    if present is not None and present.says_the_same_as(new):
+        return present
+    new.save()
+    return new
 
 
 def _batch(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
@@ -175,7 +220,7 @@ def drafts(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
     return _batch(submission).filter(status=OutreachStatus.DRAFT)
 
 
-def _rewrite(submission: uuid.UUID, subject: str, message: str) -> uuid.UUID:
+def _rewrite(submission: uuid.UUID, **content: str | Comparison | None) -> uuid.UUID:
     """Drafts that share their submission share their text: beside mails that keep the old one,
     the rewritten drafts move to a submission of their own, which this returns."""
     mails = list(_batch(submission).select_for_update())
@@ -183,24 +228,26 @@ def _rewrite(submission: uuid.UUID, subject: str, message: str) -> uuid.UUID:
         mail
         for mail in mails
         if mail.status == OutreachStatus.DRAFT
-        and (mail.subject, mail.message) != (subject, message)
+        and any(getattr(mail, field) != value for field, value in content.items())
     ]
     if changed and any(mail.status != OutreachStatus.DRAFT for mail in mails):
         submission = uuid.uuid4()
     for mail in changed:
-        mail.submission, mail.subject, mail.message = submission, subject, message
+        mail.submission = submission
+        for field, value in content.items():
+            setattr(mail, field, value)
         mail.revision += 1
-        mail.save(update_fields=["submission", "subject", "message", "revision"])
+        mail.save(update_fields=["submission", "revision", *content])
     return submission
 
 
 @transaction.atomic
 def rewrite_drafts(
-    access: Platform, submission: uuid.UUID, subject: str, message: str
+    access: Platform, submission: uuid.UUID, subject: str, message: str, *, closing: str = ""
 ) -> uuid.UUID:
     _operator(access)
     lock_day()
-    return _rewrite(submission, subject, message)
+    return _rewrite(submission, subject=subject, message=message, closing=closing)
 
 
 @transaction.atomic
@@ -323,6 +370,7 @@ def plan_mails(
                 ErrorCode.INVALID_REQUEST,
                 _("%(address)s does not want our emails.") % {"address": mail.address},
             )
+    _refuse_repeated_figures(waiting)
     left = places_left(planned_at)
     if len(waiting) > left:
         raise DomainError(
@@ -342,6 +390,27 @@ def _reads_as(mail: OutreachMail, composed: Composed) -> bool:
     return mail.html == composed.html and files == [file.content for file in composed.files]
 
 
+def _refuse_repeated_figures(waiting: Sequence[OutreachMail]) -> None:
+    for mail in waiting:
+        if mail.comparison is None:
+            continue
+        table = Q(kind=OutreachKind.TABLE)
+        if OutreachMail.objects.filter(
+            table if mail.kind == OutreachKind.TABLE else ~table,
+            address=mail.address,
+            copy_of=None,
+            status__in=COMMITTED,
+            comparison__plant=mail.comparison.plant,
+            comparison__first_month=mail.comparison.first_month,
+            comparison__last_month=mail.comparison.last_month,
+        ).exists():
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("%(address)s got this comparison before; it is not sent twice.")
+                % {"address": mail.address},
+            )
+
+
 @transaction.atomic
 def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMail | None:
     """The mail as it is, to the operator's own address; its refusal link stays dead."""
@@ -349,6 +418,11 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
     waiting = list(drafts(submission).select_for_update())
     if not waiting:
         return None
+    if waiting[0].for_the_team_only:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("This plant's production is not public. Only people of the team may get it."),
+        )
     sender = _sender_for_sending()
     now = timezone.now()
     looked_at = offer(waiting, sender, now)
@@ -378,6 +452,8 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
         address=address,
         subject=original.subject,
         message=original.message,
+        closing=original.closing,
+        comparison=original.comparison,
         author=operator,
         created_at=now,
     )

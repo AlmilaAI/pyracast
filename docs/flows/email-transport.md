@@ -36,10 +36,14 @@ mail a platform administrator writes to a company, `src/pyracast/outreach`.
 
 - They leave from a mailbox of their own on another domain (`PYRACAST_OUTREACH_*`, queue `outreach` on
   `worker`), so neither a slow server nor a bad reputation reaches the daily forecast. Until all four values are
-  set only drafts exist; nothing falls back to the operational mailbox.
+  set only drafts exist.
 - A mail is planned only by a press on what the page showed: the form carries a digest of text, people and
   sender, and a changed mail refuses it. It waits five minutes, at most ten leave on a day, none between
   08:00 and 09:45. The text and the sender's name stay as he saw them.
+- A figure about a plant comes only from `outreach/figures.py`, which decides whether a closed month may be
+  compared; no typed text may hold one or say who was closer. Figures, sentences and the hourly table are frozen
+  with the draft. Output nobody else can read goes only to members of the plant's workspace, not even as a copy to
+  the operator; others get only a proven lead.
 - The worker checks again under lock before its transmit marker: a stop, a refusal, a member who left or
   whose address is not verified, one of our own addresses or an incomplete sender returns the mail to its draft
   with the reason. After the marker it is sent, or "not known" and never sent again; a server that hangs is cut

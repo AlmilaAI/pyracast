@@ -113,7 +113,7 @@ def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         offer_operations.write_offer(emails._platform(request), submission, person, form.terms())
         return redirect("admin:workspace_email_look", submission=submission)
 
-    kinds = emails.kind_choices(request, OutreachKind.OFFER)
+    kinds = emails.kind_choices(request, firm, OutreachKind.OFFER)
     return submitted(request, form, write) or _page(
         request, site, form, firm, person.label, whom, kinds
     )

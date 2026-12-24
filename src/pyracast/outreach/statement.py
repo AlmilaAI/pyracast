@@ -1,0 +1,166 @@
+"""The words and figures of a comparison as the reader gets them, in Turkish like every such mail.
+The result is stored with the mail and never made again."""
+
+from collections.abc import Sequence
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import TypedDict
+
+from django.utils import translation
+from django.utils.formats import date_format, number_format
+
+from pyracast.outreach.figures import Origin, Period, Verdict
+
+_ORIGINS = {
+    Origin.ISSUED: (
+        "Buradaki her tahminimiz, ait olduğu günden önceki gün saat 12.00’den önce yaptığımız "  # noqa: RUF001 -- Turkish copy.
+        "son tahmindir. Sonradan değiştirilmedi."
+    ),
+    Origin.RECALCULATED: (
+        "Buradaki tahminlerimiz o günlerde gönderilmedi. Yöntemimizle, her sabah elde olan hava "
+        "verisinden sonradan hesaplandı."  # noqa: RUF001 -- Turkish copy.
+    ),
+}
+_PLAN_SOURCE = "EPİAŞ Şeffaflık Platformu’ndan."  # noqa: RUF001 -- Turkish copy.
+
+
+class Block(TypedDict):
+    """One period; without errors where the title says why there are none."""
+
+    title: str
+    # Only where the two rows rest on different forecasts; else one sentence stands before both.
+    origin: str
+    plan: str
+    ours: str
+    plan_width: int
+    ours_width: int
+    coverage: str
+    later_outages: str
+
+
+class Statement(TypedDict):
+    origin: str
+    heading: str
+    blocks: list[Block]
+    source: str
+
+
+def month_name(month: date) -> str:
+    return date_format(month, "F Y")
+
+
+def span_name(first: date, last: date) -> str:
+    if first == last:
+        return month_name(first)
+    start = date_format(first, "F") if first.year == last.year else month_name(first)
+    return f"{start} – {month_name(last)}"  # noqa: RUF001 -- Turkish copy.
+
+
+_VERDICTS = {
+    Verdict.CLOSER: "hatamız %{percent} daha az",  # noqa: RUF001 -- Turkish copy.
+    Verdict.NO_CLEAR_DIFFERENCE: "belirgin bir fark yok",
+    Verdict.PLAN_CLOSER: "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
+    Verdict.UNDECIDED: "bir sonuç için veri yeterli değil",
+}
+
+
+def verdict_text(period: Period) -> str:
+    return _VERDICTS[period.verdict].format(percent=period.percent)
+
+
+def shown_errors(period: Period) -> tuple[Decimal, Decimal]:
+    """The plan's error and ours in MWh; a small plant's in whole kWh."""
+    errors = period.mean_plan_error, period.mean_error
+    quantum = Decimal("0.01") if max(errors) >= 1 else Decimal("0.001")
+    plan, ours = (error.quantize(quantum, rounding=ROUND_HALF_UP) for error in errors)
+    return plan, ours
+
+
+def _number(value: Decimal | int) -> str:
+    places = 0 if isinstance(value, int) else -int(value.as_tuple().exponent)
+    return number_format(value, places, use_l10n=True, force_grouping=True)
+
+
+def coverage_text(period: Period) -> str:
+    counted, hours = len(period.counted), len(period.hours)
+    if counted == hours:
+        return f"{period.days} günün, {_number(hours)} saatin tamamı"  # noqa: RUF001 -- Turkish copy.
+    return (
+        f"{period.days} günden {period.counted_days} gün, "
+        f"{_number(hours)} saatten {_number(counted)} saat"
+    )
+
+
+def _day_spans(days: Sequence[date]) -> str:
+    spans: list[list[date]] = []
+    for day in days:
+        if spans and day - spans[-1][-1] == timedelta(days=1):
+            spans[-1].append(day)
+        else:
+            spans.append([day])
+    return ", ".join(
+        date_format(span[0], "j F")
+        if len(span) == 1
+        else f"{date_format(span[0], 'j F')} – {date_format(span[-1], 'j F')}"  # noqa: RUF001 -- Turkish copy.
+        for span in spans
+    )
+
+
+def _later_outages(period: Period) -> str:
+    if not (days := period.later_outages):
+        return ""
+    return f"Bu günlerin hesabına sonradan kaydedilen bir arıza girdi: {_day_spans(days)}."  # noqa: RUF001 -- Turkish copy.
+
+
+def _block(period: Period, largest: Decimal, *, with_origin: bool) -> Block:
+    plan, ours = shown_errors(period)
+
+    def width(error: Decimal) -> int:
+        return max(1, round(100 * error / largest)) if largest else 1
+
+    return Block(
+        title=f"{span_name(period.first, period.last)}: {verdict_text(period)}",
+        origin=_ORIGINS[period.origin] if with_origin else "",
+        plan=f"{_number(plan)} MWh",
+        ours=f"{_number(ours)} MWh",
+        plan_width=width(plan),
+        ours_width=width(ours),
+        coverage=coverage_text(period),
+        later_outages=_later_outages(period),
+    )
+
+
+def _block_without_errors(period: Period) -> Block:
+    span = span_name(period.first, period.last)
+    return Block(
+        title=f"{span}: üretim saatleri güneşe uymadığı için hesaplanmadı",  # noqa: RUF001 -- Turkish copy.
+        origin="",
+        plan="",
+        ours="",
+        plan_width=0,
+        ours_width=0,
+        coverage="",
+        later_outages="",
+    )
+
+
+def shown_periods(chosen: Period, longest: Period) -> list[Period]:
+    return [chosen, longest] if longest.span != chosen.span and longest.comparable else [chosen]
+
+
+def write_statement(plant_name: str, chosen: Period, longest: Period, *, public: bool) -> Statement:
+    periods = shown_periods(chosen, longest)
+    apart = len({period.origin for period in periods}) > 1
+    largest = max(error for period in periods for error in shown_errors(period))
+    with translation.override("tr"):
+        blocks = [_block(period, largest, with_origin=apart) for period in periods]
+        if longest.span != chosen.span and longest.clock_doubted:
+            blocks.append(_block_without_errors(longest))
+        return Statement(
+            origin="" if apart else _ORIGINS[chosen.origin],
+            heading=f"{plant_name}, gündüz saatlerinde ortalama mutlak hata:",
+            blocks=blocks,
+            source=f"Üretim ve ilk KGÜP, {_PLAN_SOURCE}"
+            if public
+            else f"Üretim, uzlaştırma sayacınızdan; ilk KGÜP, {_PLAN_SOURCE}",  # noqa: RUF001 -- Turkish copy.
+        )

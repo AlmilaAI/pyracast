@@ -12,7 +12,7 @@ from django.utils.translation import gettext_lazy
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, OfferTerms, plants_of
 from pyracast.outreach.people import Firm
-from pyracast.outreach.wording import readable, refuse_figures
+from pyracast.outreach.wording import readable, refuse_figures_and_verdicts
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.outreach_forms import LineField, SendForm
 
@@ -79,6 +79,7 @@ class OfferForm(forms.Form):
     opening = LineField(
         required=False,
         max_length=300,
+        widget=forms.Textarea(attrs={"rows": 2}),
         label=gettext_lazy("A sentence of your own"),
         help_text=gettext_lazy("Optional, without numbers; stands before the offer in the email."),
     )
@@ -105,7 +106,7 @@ class OfferForm(forms.Form):
         data = super().clean()
         for field in ("plant_name", "legal_name", "opening"):
             try:
-                refuse_figures(self.cleaned_data.get(field, ""))
+                refuse_figures_and_verdicts(self.cleaned_data.get(field, ""))
             except ValidationError as refusal:
                 self.add_error(field, refusal)
         self._check_days(timezone.localdate())

@@ -98,6 +98,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.series import Model, Point
 from pyracast.orchestration.dispatcher import dispatch_epias
 from pyracast.orchestration.kinds import REMINDER, register_actors
+from pyracast.outreach.models import Comparison
 from pyracast.plants.models import (
     MethodIssue,
     Plant,
@@ -251,6 +252,7 @@ FOREIGN_KEYS = {
     ("plants.CalibrationActivation", "configuration"): ORDERED,
     ("plants.CalibrationActivation", "plant"): ORDERED,
     ("plants.CalibrationRun", "binding"): ORDERED,
+    ("outreach.Comparison", "plant"): CLEARED,
     ("plants.CalibrationRun", "comparison_activation"): CLEARED,
     ("plants.CalibrationRun", "configuration"): ORDERED,
     ("plants.CalibrationRun", "capacity"): ORDERED,
@@ -479,6 +481,17 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     NotificationDelivery.objects.filter(pk=delivery_id).update(
         today_issue=today, method_issue=tomorrow
     )
+    comparison = Comparison.objects.create(
+        plant=plant,
+        plant_name=plant.name,
+        first_month=NOW.date(),
+        last_month=NOW.date(),
+        public=False,
+        statement={"blocks": []},
+        table=b"hourly output",
+        table_name="table.xlsx",
+        created_at=NOW,
+    )
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     events: list[tuple[str, str, frozenset[str]]] = []
     for name, kind in (
@@ -509,6 +522,8 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     assert not RetrospectiveRequest.objects.filter(pk=retrospective.pk).exists()
     assert not PlantMethodFacts.objects.filter(pk=facts.pk).exists()
     assert not PublishedSeries.objects.filter(pk=publication.pk).exists()
+    comparison.refresh_from_db()
+    assert (comparison.plant_id, bytes(comparison.table)) == (None, b"")
 
     def positions(label: str, *kinds: str) -> list[int]:
         return [

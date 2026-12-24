@@ -55,7 +55,7 @@ def pass_forgotten_numbers(now: datetime) -> None:
 def offer_of(mail: OutreachMail) -> Offer | None:
     """The locked offer the mail carries or reminds of; a copy to the operator has none. A mail
     is always locked before its offer."""
-    if mail.copy_of_id is not None or mail.kind == OutreachKind.OWN_TEXT:
+    if mail.copy_of_id is not None or mail.kind not in (OutreachKind.OFFER, OutreachKind.REMINDER):
         return None
     return Offer.objects.select_for_update().filter(Q(mail=mail) | Q(reminder=mail)).first()
 

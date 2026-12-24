@@ -371,6 +371,7 @@ def test_a_mail_for_after_the_weekend_names_its_day(
     monkeypatch.setattr(timezone, "now", lambda: friday)
     page = text(console.get(url("email_look", submission), headers=TURKISH))
     assert "28 Aralık Pazartesi 10:00" in page  # noqa: RUF001 -- Turkish copy.
+    assert page.count("28 Aralık Pazartesi") == 1  # noqa: RUF001 -- Turkish copy.
 
 
 def test_an_address_without_its_company_or_mail_is_not_found(console: Client) -> None:

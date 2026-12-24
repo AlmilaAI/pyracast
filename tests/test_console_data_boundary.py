@@ -49,6 +49,7 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.outreach.models import (
+    Comparison,
     Offer,
     OutreachFile,
     OutreachKind,
@@ -179,6 +180,8 @@ PAGES = (
     ("workspace_email_draft_file", ("offer_submission",), 200),
     ("workspace_email_file", ("offer_mail_id",), 200),
     ("workspace_email_offer_answer", ("offer_mail_id",), 302),
+    ("workspace_email_comparison", (), 404),
+    ("workspace_email_comparison_table", ("comparison_id",), 200),
     ("workspace_email_sender", (), 200),
     ("workspace_email_refusals", (), 200),
     ("jsi18n", (), 200),
@@ -196,6 +199,7 @@ POST_ONLY = {
     "workspace_email_contact_register",
     "workspace_email_reminder",
     "workspace_email_register",
+    "workspace_email_table",
     "workspace_market_collection_stop",
     "workspace_market_collection_reopen",
     "workspace_market_collection_incident_recheck",
@@ -290,6 +294,17 @@ def console_pages(
         "mail_id": sent.pk,
         "offer_submission": offered.submission,
         "offer_mail_id": offered.pk,
+        "comparison_id": Comparison.objects.create(
+            plant=records.plant,
+            plant_name=records.plant.name,
+            first_month=NOW.date(),
+            last_month=NOW.date(),
+            public=True,
+            statement={},
+            table=b"table",
+            table_name="table.xlsx",
+            created_at=NOW,
+        ).pk,
     }
     pages = [
         (reverse(f"admin:{name}", args=[arguments[arg] for arg in args]), status)

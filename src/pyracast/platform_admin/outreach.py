@@ -1,6 +1,6 @@
 import re
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial, update_wrapper
@@ -32,6 +32,7 @@ from pyracast.accounts.security import (
 )
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.outreach import departure, mailbox, operations
+from pyracast.outreach.comparisons import comparable_plants, last_month_of, uses_us
 from pyracast.outreach.models import (
     TRANSMITTED,
     Contact,
@@ -47,9 +48,15 @@ from pyracast.outreach.models import (
 )
 from pyracast.outreach.people import Firm, Person, chosen, find_firms, firm_of, outsiders, team
 from pyracast.outreach.wording import LONG_TEXT_WORDS, hints
+from pyracast.plants.models import Plant
 from pyracast.platform_admin.forms import form_data, form_page, submitted
 from pyracast.platform_admin.navigation import SAFE_METHODS
 from pyracast.platform_admin.offer_rows import State, binding_offers, offer_state
+from pyracast.platform_admin.outreach_comparison_forms import (
+    ClosingTextForm,
+    OwnTextForm,
+    introduction,
+)
 from pyracast.platform_admin.outreach_forms import (
     GREETING,
     ContactForm,
@@ -87,6 +94,7 @@ HELD_BACK: dict[str, StrPromise] = {
     HeldBack.NOT_OF_THE_FIRM: gettext_lazy(
         "Not sent: this address no longer belongs to the company's people."
     ),
+    HeldBack.PLANT_GONE: gettext_lazy("Not sent: the plant no longer belongs to this company."),
     HeldBack.SENDER_INCOMPLETE: gettext_lazy("Not sent: the sender's details are missing."),
     HeldBack.NOT_CONNECTED: gettext_lazy(
         "Not sent: the mailbox is not connected or is another one now."
@@ -100,7 +108,6 @@ HELD_BACK: dict[str, StrPromise] = {
     ),
     HeldBack.NOT_SENT: gettext_lazy("Not sent: the mail server could not be reached."),
     HeldBack.DAY_OVER: gettext_lazy("Not sent: its day ended before it could leave."),
-    HeldBack.PLANT_GONE: gettext_lazy("Not sent: this plant no longer belongs to the company."),
     HeldBack.OFFER_EXPIRED: gettext_lazy("Not sent: the offer's last day has passed."),
     HeldBack.OFFER_ANSWERED: gettext_lazy("Not sent: an answer to the offer was recorded."),
     HeldBack.RESTORED: gettext_lazy(
@@ -316,6 +323,11 @@ def _addressees(request: HttpRequest, firm: Firm) -> list[Person]:
     return chosen(firm, keys)
 
 
+def _same_people(request: HttpRequest) -> str:
+    keys = ("firm", "name", "to")
+    return urlencode([(key, value) for key in keys for value in request.GET.getlist(key)])
+
+
 @dataclass(frozen=True)
 class KindChoice:
     label: str
@@ -324,19 +336,28 @@ class KindChoice:
     chosen: bool
 
 
-def kind_choices(request: HttpRequest, chosen_kind: OutreachKind) -> list[KindChoice]:
+def kind_choices(request: HttpRequest, firm: Firm, chosen_kind: OutreachKind) -> list[KindChoice]:
     """The kinds of mail for the same people."""
-    kinds = (
-        (OutreachKind.OWN_TEXT, _("Your own text"), _("An empty page"), "email_text"),
+    kinds = [
         (OutreachKind.OFFER, _("Offer"), _("Price, period and terms, with a PDF"), "email_offer"),
-    )
-    query = request.GET.urlencode()
+        (OutreachKind.OWN_TEXT, _("Your own text"), _("An empty page"), "email_text"),
+    ]
+    if comparable_plants(firm).exists():
+        explanation = _("The KGÜP beside our forecast, hour by hour")
+        kinds.insert(0, (OutreachKind.COMPARISON, _("Comparison"), explanation, "email_comparison"))
+    query = _same_people(request)
     return [
         KindChoice(
             label, explanation, f"{reverse(f'admin:workspace_{page}')}?{query}", kind == chosen_kind
         )
         for kind, label, explanation, page in kinds
     ]
+
+
+def _starting_text(request: HttpRequest, plants: Iterable[Plant]) -> dict[str, str]:
+    asked = request.GET.get("introduce", "")
+    plant = next((plant for plant in plants if str(plant.pk) == asked), None)
+    return introduction(plant.name) if plant else {"message": GREETING}
 
 
 @require_http_methods(["GET", "POST"])
@@ -347,12 +368,25 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     if not addressees:
         messages.error(request, _("Choose at least one person."))
         return redirect(whom)
-    form = TextForm(form_data(request), initial={"submission": uuid.uuid4(), "message": GREETING})
+    plants = comparable_plants(firm)
+    form = OwnTextForm(
+        form_data(request),
+        plants=plants,
+        initial={"submission": uuid.uuid4(), **_starting_text(request, plants)},
+    )
 
     def write() -> HttpResponse:
         data = form.cleaned_data
+        plant = data.get("plant")
         written = operations.write_drafts(
-            _platform(request), data["submission"], addressees, data["subject"], data["message"]
+            _platform(request),
+            data["submission"],
+            addressees,
+            data["subject"],
+            data["message"],
+            comparison=last_month_of(plant, timezone.now(), to_a_user=uses_us(firm))
+            if plant
+            else None,
         )
         return redirect("admin:workspace_email_look", submission=written)
 
@@ -366,7 +400,7 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
             "firm": firm,
             "names": [p.label for p in addressees],
             "back": whom,
-            "kinds": kind_choices(request, OutreachKind.OWN_TEXT),
+            "kinds": kind_choices(request, firm, OutreachKind.OWN_TEXT),
         },
         section=SECTION,
     )
@@ -393,21 +427,27 @@ def edit_text(
     waiting = _drafts_or_result(submission)
     if isinstance(waiting, HttpResponse):
         return waiting
-    if waiting[0].kind != OutreachKind.OWN_TEXT:
+    if waiting[0].kind in (OutreachKind.OFFER, OutreachKind.REMINDER):
         raise Http404
-    form = TextForm(
+    form_class = ClosingTextForm if waiting[0].kind == OutreachKind.COMPARISON else TextForm
+    form = form_class(
         form_data(request),
         initial={
             "submission": submission,
             "subject": waiting[0].subject,
             "message": waiting[0].message,
+            "closing": waiting[0].closing,
         },
     )
 
     def rewrite() -> HttpResponse:
         data = form.cleaned_data
         rewritten = operations.rewrite_drafts(
-            _platform(request), submission, data["subject"], data["message"]
+            _platform(request),
+            submission,
+            data["subject"],
+            data["message"],
+            closing=data.get("closing", ""),
         )
         return redirect("admin:workspace_email_look", submission=rewritten)
 
@@ -468,6 +508,8 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
             "submission": submission,
             "mails": _rows(waiting),
             "subject": waiting[0].subject,
+            "kind": waiting[0].kind,
+            "table": waiting[0].comparison_id,
             "firm": firm_of(waiting[0]),
             "only": names[0] if len(names) == 1 else "",
             "seen": offered.seen,
@@ -479,7 +521,8 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
             != departure.local(now + departure.TIME_TO_STOP),
             "workday": departure_text(offered.workday, now),
             "workday_date": offered.workday.date(),
-            "hints": hints(f"{waiting[0].subject}\n{waiting[0].message}"),
+            "hints": hints(f"{waiting[0].subject}\n{waiting[0].message}\n{waiting[0].closing}"),
+            "copy_offered": not waiting[0].for_the_team_only,
             "long_text": LONG_TEXT_WORDS,
             "copy": _rows([copy])[0] if copy else None,
             "sender": sender,
@@ -551,6 +594,10 @@ def mail_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) ->
             "form": form if transmitted else None,
             "file": mail.files.values_list("name", flat=True).first(),
             "reminded": getattr(mail, "reminded_offer", None),
+            "table_sendable": transmitted
+            and mail.kind != OutreachKind.TABLE
+            and mail.comparison_id is not None
+            and not mail.workspace_deleted,
         },
         status=400 if request.method == "POST" else 200,
         template="email",

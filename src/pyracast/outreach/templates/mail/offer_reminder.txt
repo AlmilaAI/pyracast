@@ -4,4 +4,5 @@
 
 Kararınız için eksik bir bilgi varsa bu e-postayı yanıtlamanız yeterli, telefonla da anlatabilirim.
 
-Şu an ihtiyacınız yoksa sorun değil; bu teklif için başka hatırlatma göndermeyeceğim.{% endblock %}
+Şu an ihtiyacınız yoksa sorun değil; bu teklif için başka hatırlatma göndermeyeceğim.
+{% endblock %}

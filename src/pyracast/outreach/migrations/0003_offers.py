@@ -12,7 +12,7 @@ import pyracast.outreach.models
 class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [
         ("accounts", "0015_workspace_designation_and_service_cursors"),
-        ("outreach", "0001_initial"),
+        ("outreach", "0002_comparisons"),
         ("plants", "0046_open_blend_v5_shared"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -94,6 +94,10 @@ class Migration(migrations.Migration):
             model_name="outreachmail",
             name="outreachmail_held_back_chk",
         ),
+        migrations.RemoveConstraint(
+            model_name="outreachmail",
+            name="outreachmail_comparison_chk",
+        ),
         migrations.AddField(
             model_name="outreachmail",
             name="message_id",
@@ -108,6 +112,7 @@ class Migration(migrations.Migration):
                     ("stopped", "Stopped"),
                     ("refused", "Refused"),
                     ("not_of_the_firm", "Not Of The Firm"),
+                    ("plant_gone", "Plant Gone"),
                     ("sender_incomplete", "Sender Incomplete"),
                     ("not_connected", "Not Connected"),
                     ("credential_refused", "Credential Refused"),
@@ -116,7 +121,6 @@ class Migration(migrations.Migration):
                     ("not_sent", "Not Sent"),
                     ("day_over", "Day Over"),
                     ("restored", "Restored"),
-                    ("plant_gone", "Plant Gone"),
                     ("offer_expired", "Offer Expired"),
                     ("offer_answered", "Offer Answered"),
                 ],
@@ -128,15 +132,23 @@ class Migration(migrations.Migration):
             model_name="outreachmail",
             name="kind",
             field=models.CharField(
-                choices=[("own_text", "Own Text"), ("offer", "Offer"), ("reminder", "Reminder")],
+                choices=[
+                    ("own_text", "Own Text"),
+                    ("comparison", "Comparison"),
+                    ("table", "Table"),
+                    ("offer", "Offer"),
+                    ("reminder", "Reminder"),
+                ],
                 default="own_text",
-                max_length=8,
+                max_length=10,
             ),
         ),
         migrations.AddConstraint(
             model_name="outreachmail",
             constraint=models.CheckConstraint(
-                condition=models.Q(("kind__in", ["own_text", "offer", "reminder"])),
+                condition=models.Q(
+                    ("kind__in", ["own_text", "comparison", "table", "offer", "reminder"])
+                ),
                 name="outreachmail_kind_chk",
             ),
         ),
@@ -151,6 +163,7 @@ class Migration(migrations.Migration):
                             "stopped",
                             "refused",
                             "not_of_the_firm",
+                            "plant_gone",
                             "sender_incomplete",
                             "not_connected",
                             "credential_refused",
@@ -159,13 +172,23 @@ class Migration(migrations.Migration):
                             "not_sent",
                             "day_over",
                             "restored",
-                            "plant_gone",
                             "offer_expired",
                             "offer_answered",
                         ],
                     )
                 ),
                 name="outreachmail_held_back_chk",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="outreachmail",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    models.Q(("kind__in", ("comparison", "table")), _negated=True),
+                    ("comparison__isnull", False),
+                    _connector="OR",
+                ),
+                name="outreachmail_comparison_chk",
             ),
         ),
         migrations.AddField(

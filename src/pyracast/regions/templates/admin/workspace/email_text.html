@@ -6,6 +6,8 @@
 {% block fields %}
   {% include "admin/workspace/field.html" with field=form.subject %}
   {% include "admin/workspace/field.html" with field=form.message %}
+  {% if form.plant %}{% include "admin/workspace/field.html" with field=form.plant %}{% endif %}
+  {% if form.closing %}{% include "admin/workspace/field.html" with field=form.closing %}{% endif %}
 {% endblock %}
 {% block submit %}{% translate "Continue: look at the email" %}{% endblock %}
 {% block cancel %}{% url 'admin:workspace_emails' %}{% endblock %}

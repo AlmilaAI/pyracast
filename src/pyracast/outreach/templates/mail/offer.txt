@@ -12,4 +12,5 @@ Ertesi günün saatlik üretim tahminini, belirlediğiniz saatte her gün e-post
 
 Uygunsa, şirketinizi temsile yetkili kişinin bu e-postayı “Teklifi ve hizmet koşullarını kabul ediyoruz” diye yanıtlaması, adını ve görevini eklemesi yeterlidir.
 
-Teklif {{ offer.valid }} gününe kadar geçerlidir; kabul tarihi bedeli ve dönemi değiştirmez. Sorumluluk sınırı ve iade kuralları dâhil hizmet koşulları, ekteki teklifin 2. sayfasındadır.{% endblock %}
+Teklif {{ offer.valid }} gününe kadar geçerlidir; kabul tarihi bedeli ve dönemi değiştirmez. Sorumluluk sınırı ve iade kuralları dâhil hizmet koşulları, ekteki teklifin 2. sayfasındadır.
+{% endblock %}

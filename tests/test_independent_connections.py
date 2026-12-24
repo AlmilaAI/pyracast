@@ -329,8 +329,8 @@ def test_first_dispatch_only_connects_current_confirmations_including_missing_ta
         if reason == "ambiguous":
             extra_entries.extend(
                 (
-                    EpiasPlant(700 + plant.pk, code, "Solar A", "A"),
-                    EpiasPlant(800 + plant.pk, code, "Solar B", "B"),
+                    EpiasPlant(7_000_000 + plant.pk, code, "Solar A", "A"),
+                    EpiasPlant(8_000_000 + plant.pk, code, "Solar B", "B"),
                 )
             )
         held[reason] = proposal

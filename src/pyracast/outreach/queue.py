@@ -42,6 +42,7 @@ from pyracast.outreach.models import (
 )
 from pyracast.outreach.people import own_address
 from pyracast.outreach.refusals import issue_token, lock_address, refused
+from pyracast.plants.comparison_workbook import XLSX_MIME
 
 logger = logging.getLogger(__name__)
 
@@ -172,8 +173,14 @@ def _obstacle(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -
         return HeldBack.DAILY_LIMIT
     if mail.copy_of_id is None and refused(mail.address):
         return HeldBack.REFUSED
-    if not _still_of_the_firm(mail):
+    if not _still_of_the_firm(mail) or (mail.for_the_team_only and mail.member_id is None):
         return HeldBack.NOT_OF_THE_FIRM
+    if (
+        mail.copy_of_id is None
+        and mail.comparison is not None
+        and not mail.comparison.belongs_to(mail.tenant_id)
+    ):
+        return HeldBack.PLANT_GONE
     return offers.obstacle(mail, now)
 
 
@@ -233,6 +240,9 @@ def _authorize(
         for file in mail.files.order_by("pk"):
             message.attach(file.name, bytes(file.content), "application/pdf")
         _address_thread(mail, message)
+        if mail.kind == OutreachKind.TABLE and mail.comparison is not None:
+            table = mail.comparison
+            message.attach(table.table_name, bytes(table.table), XLSX_MIME)
         mail.transmit_started_at = now
         mail.save()
         return True

@@ -6,8 +6,9 @@ from io import BytesIO
 import pytest
 from pypdf import PdfReader
 
-from pyracast.outreach.composition import compose
+from pyracast.outreach.models import OutreachKind, OutreachMail
 from pyracast.outreach.offer_document import OfferDocument, lira, total_with_vat
+from pyracast.outreach.offer_mail import compose_offer
 from pyracast.outreach.offer_pdf import draw
 from tests.support.offers import OFFER
 
@@ -41,8 +42,7 @@ def test_an_amount_shows_kurus_only_when_it_has_any() -> None:
 
 def test_the_pdf_and_the_mail_say_the_same() -> None:
     first, second = pages(OFFER)
-    facts = {"greeting": "Merhaba,", "offer": OFFER}
-    mail = compose(OFFER.subject, "", None, template="offer", facts=facts)
+    mail = compose_offer(OutreachMail(kind=OutreachKind.OFFER, subject=OFFER.subject), OFFER, None)
     for value in ("2026-13", "Örnek GES", "84.000 TL + KDV", "%20 KDV ile 100.800 TL"):
         assert value in first
         assert value in mail.text
@@ -52,6 +52,7 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
         assert value in second
         assert value in mail.text
     assert "yıllık bedel olan 84.000 TL’yi aşmaz" in second  # noqa: RUF001 -- Turkish copy.
+    assert "sayfasındadır.\n\nSaygılarımla,\n" in mail.text  # noqa: RUF001 -- Turkish copy.
     assert "Deniz Örnek" in first
     assert "Örnek Enerji Üretim A.Ş." in second
 

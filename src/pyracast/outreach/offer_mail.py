@@ -59,7 +59,7 @@ def compose_offer(
     mail: OutreachMail, document: OfferDocument, sender: SenderDetails | None
 ) -> Composed:
     facts = {"greeting": _greeting(mail), "offer": document}
-    return compose(mail.subject, mail.message, sender, template="offer", facts=facts)
+    return compose(mail, sender, template="offer", facts=facts)
 
 
 def _compose_reminder(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -> Composed:
@@ -70,7 +70,7 @@ def _compose_reminder(mail: OutreachMail, sender: SenderDetails | None, now: dat
         "offer": document_of(offer, sender, now),
         "sent_on": day(istanbul_day(offer.mail.finished_at)),
     }
-    return compose(mail.subject, "", sender, template="offer_reminder", facts=facts)
+    return compose(mail, sender, template="offer_reminder", facts=facts)
 
 
 def compose_mail(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -> Composed:
@@ -81,4 +81,4 @@ def compose_mail(mail: OutreachMail, sender: SenderDetails | None, now: datetime
         return Composed(composed.text, composed.html, (pdf,))
     if mail.kind == OutreachKind.REMINDER:
         return _compose_reminder(mail, sender, now)
-    return compose(mail.subject, mail.message, sender)
+    return compose(mail, sender)
