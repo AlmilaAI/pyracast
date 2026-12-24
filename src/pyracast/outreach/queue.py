@@ -170,7 +170,6 @@ def _obstacle(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -
         return HeldBack.NOT_CONNECTED
     if day_ended(sender, now):
         return HeldBack.DAILY_LIMIT
-    lock_address(mail.address)
     if mail.copy_of_id is None and refused(mail.address):
         return HeldBack.REFUSED
     if not _still_of_the_firm(mail):
@@ -209,9 +208,12 @@ def _authorize(
     between this marker and the operator's stop."""
     with transaction.atomic():
         mail = _lock_with_recipient(mail_id)
-        now = clock()
         if mail is None or not carries(mail, token, OutreachStatus.SENDING):
             return False
+        lock_address(mail.address)
+        offers.offer_of(mail)
+        # Read after the last lock: the day or the hours of departure may end during the wait.
+        now = clock()
         if expired(mail, now):
             _recover(mail, now)
             return False
@@ -359,7 +361,7 @@ def settle_after_restore(now: datetime) -> None:
     other open one waits for a new decision that says so. A planned offer counts as sent, since
     it may bind; so may the numbers taken after the dump."""
     mails = list(OutreachMail.objects.select_for_update().exclude(status__in=TRANSMITTED))
-    offers.skip_numbers_after_restore()
+    offers.pass_forgotten_numbers(now)
     for mail in mails:
         planned_offer = (
             mail.kind == OutreachKind.OFFER

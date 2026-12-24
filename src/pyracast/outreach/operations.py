@@ -337,6 +337,11 @@ def plan_mails(
     return waiting
 
 
+def _reads_as(mail: OutreachMail, composed: Composed) -> bool:
+    files = [bytes(file.content) for file in mail.files.order_by("pk")]
+    return mail.html == composed.html and files == [file.content for file in composed.files]
+
+
 @transaction.atomic
 def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMail | None:
     """The mail as it is, to the operator's own address; its refusal link stays dead."""
@@ -355,18 +360,22 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
         raise DomainError(ErrorCode.INVALID_REQUEST, _("Your account has no email address."))
     planned_at = departure.after_the_morning(now)
     _refuse_ended_day(sender, planned_at)
-    original = waiting[0]
-    if open_copy := OutreachMail.objects.filter(
-        copy_of=original, status__in=(OutreachStatus.PLANNED, OutreachStatus.SENDING)
-    ).first():
-        return open_copy
+    original, address = waiting[0], operator.email.lower()
+    for open_copy in OutreachMail.objects.select_for_update().filter(
+        copy_of=original,
+        address=address,
+        status__in=(OutreachStatus.PLANNED, OutreachStatus.SENDING),
+    ):
+        if _reads_as(open_copy, looked_at.composed):
+            return open_copy
+        open_copy.delete()
     copy = OutreachMail(
         kind=original.kind,
         submission=submission,
         copy_of=original,
         firm_name=original.firm_name,
         recipient_name=original.recipient_name,
-        address=operator.email.lower(),
+        address=address,
         subject=original.subject,
         message=original.message,
         author=operator,

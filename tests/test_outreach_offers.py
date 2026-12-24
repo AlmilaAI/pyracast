@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -11,12 +12,15 @@ from django.test import override_settings
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.erasure import erase_account
 from pyracast.errors import ConflictError, DomainError
 from pyracast.mail.errors import NotSentError
 from pyracast.orchestration.restore_hold import hold_after_restore
 from pyracast.outreach import offer_operations, offer_terms, operations, queue
 from pyracast.outreach.models import (
     HeldBack,
+    MailRefusal,
     Offer,
     OfferCounter,
     OfferState,
@@ -24,9 +28,10 @@ from pyracast.outreach.models import (
     OutreachMail,
     OutreachStatus,
 )
-from pyracast.outreach.offer_operations import OfferAnswer
+from pyracast.outreach.offer_operations import OfferAnswer, answer_of
 from pyracast.outreach.people import Firm
 from pyracast.plants.models import Plant
+from pyracast.regions.models import Region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.offers import (
     SENTENCE,
@@ -126,6 +131,11 @@ def test_an_offer_leaves_with_its_pdf_and_stays_as_it_was_sent(
     assert (kept.net_price, kept.total_price) == (Decimal(84000), Decimal(100800))
     assert (kept.plant_name, kept.seller_name) == ("Örnek GES", "Deniz Örnek")
     assert kept.terms_version == "2026-12"
+    assert [str(kept), str(OutreachFile.objects.get()), str(OfferCounter.objects.get())] == [
+        "Offer 2026-13",
+        "Pyracast-Teklif-2026-13.pdf",
+        "2026-13",
+    ]
 
 
 def test_what_leaves_is_what_he_looked_at(operator: User, firm: Firm) -> None:
@@ -145,6 +155,12 @@ def test_a_form_sent_twice_takes_one_number(operator: User, firm: Firm) -> None:
     write_offer(operator, firm, submission, net_price=Decimal(90000))
     assert Offer.objects.get().net_price == 90000
     assert OfferCounter.objects.get().last == 13
+
+
+def test_a_form_sent_twice_never_moves_to_another_person(operator: User, firm: Firm) -> None:
+    submission = write_offer(operator, firm)
+    with pytest.raises(ConflictError, match="wrote to other people"):
+        write_offer(operator, typed_firm(operator), submission)
 
 
 def test_a_number_starts_again_each_year(
@@ -238,6 +254,58 @@ def test_an_offer_past_its_last_day_does_not_leave(
     assert offer.state == OfferState.DRAFT
 
 
+def test_an_offer_is_not_planned_after_its_last_day(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    submission = write_offer(operator, firm, valid_until=date(2026, 12, 24))
+    next_day = local("2026-12-25 12:00")
+    at(monkeypatch, next_day)
+    with pytest.raises(DomainError, match="last day has passed"):
+        plan(operator, submission, next_day)
+
+
+@pytest.mark.parametrize(
+    ("planned", "after_the_wait", "outcome"),
+    [
+        ("2026-12-24 23:50", "2026-12-25 00:00", ("draft", HeldBack.DAY_OVER)),
+        ("2026-12-24 07:50", "2026-12-24 08:00", ("planned", HeldBack.NOT_SENT)),
+    ],
+)
+def test_the_clock_is_read_after_the_wait_for_a_lock(
+    operator: User,
+    firm: Firm,
+    mailbox: type[Mailbox],
+    monkeypatch: pytest.MonkeyPatch,
+    planned: str,
+    after_the_wait: str,
+    outcome: tuple[str, str],
+) -> None:
+    pressed = local(planned)
+    at(monkeypatch, pressed)
+    offer = planned_offer(operator, firm, pressed, valid_until=date(2026, 12, 24))
+    moment = [pressed + timedelta(minutes=6)]
+    monkeypatch.setattr(queue, "Clock", lambda _now: SimpleNamespace(now=lambda: moment[0]))
+
+    def wait(_address: str) -> None:
+        if OutreachMail.objects.get().status == OutreachStatus.SENDING:
+            moment[0] = local(after_the_wait)
+
+    monkeypatch.setattr(queue, "lock_address", wait)
+    queue.send_outreach_mail(offer.mail_id, moment[0])
+    assert mailbox.sent == []
+    assert held(offer.mail) == outcome
+
+
+def test_an_offer_leaves_only_from_the_mailbox_it_names(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    offer = planned_offer(operator, firm, NOON)
+    with override_settings(PYRACAST_OUTREACH_FROM_EMAIL="ela@posta.example"):
+        queue.send_outreach_mail(offer.mail_id, LEAVES)
+    assert mailbox.sent == []
+    assert held(offer.mail) == ("draft", HeldBack.NOT_CONNECTED)
+
+
 def test_an_offer_waits_for_no_plant_of_another_company(
     operator: User, firm: Firm, mailbox: type[Mailbox]
 ) -> None:
@@ -265,6 +333,42 @@ def test_an_offer_that_may_have_left_counts_as_open(
         plan(operator, write_offer(operator, firm), NOON)
     answer(operator, offer.mail, OfferAnswer.UNDELIVERED)
     assert plan(operator, write_offer(operator, firm), NOON)
+
+
+@pytest.mark.parametrize("typed_first", [True, False])
+def test_a_plant_offered_by_its_name_is_not_offered_again_as_a_registered_one(
+    operator: User, firm: Firm, typed_first: bool
+) -> None:
+    firms = [typed_firm(operator, "Örnek Holding"), firm]
+    first, second = firms if typed_first else reversed(firms)
+    planned_offer(operator, first, NOON)
+    with pytest.raises(ConflictError, match="2026-13"):
+        plan(operator, write_offer(operator, second, plant_name="örnek ges"), NOON)
+
+
+def test_an_offer_of_a_removed_plant_concerns_its_own_company_only(
+    operator: User, firm: Firm
+) -> None:
+    offer = sent_offer(operator, firm)
+    Plant.objects.all().delete()
+    Region.objects.all().delete()
+    offer.refresh_from_db()
+    assert offer.plant_id is None
+    other, _user = firm_with_team("Göl Örnek")
+    plant_of(other)
+    planned_offer(operator, other, NOON, legal_name="Göl Örnek A.Ş.")
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, date(2026, 12, 24))
+    plant_of(firm)
+    with pytest.raises(ConflictError, match="2026-13"):
+        plan(operator, write_offer(operator, firm), NOON)
+
+
+def test_who_wants_no_more_mail_may_still_accept(operator: User, firm: Firm) -> None:
+    offer = sent_offer(operator, firm)
+    answer(operator, offer.mail, OfferAnswer.NO_MORE_MAIL)
+    offer = Offer.objects.get()
+    assert (offer.state, answer_of(offer)) == (OfferState.OPEN, OfferAnswer.NO_MORE_MAIL)
+    assert MailRefusal.objects.get().mail == offer.mail
 
 
 def test_an_acceptance_is_kept_word_for_word(operator: User, firm: Firm) -> None:
@@ -346,6 +450,23 @@ def test_a_reminder_goes_once_after_seven_days_into_the_same_thread(
     assert second.attachments == []
     assert "24 Aralık 2026 günü Örnek GES" in str(second.body)  # noqa: RUF001 -- Turkish copy.
     assert reminder_of(operator, offer) == reminder
+    answer(operator, offer.mail, OfferAnswer.TALKING)
+    assert held(reminder) == ("sent", "")
+
+
+def test_a_reminder_ends_with_the_plant(
+    operator: User, firm: Firm, mailbox: type[Mailbox], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent_offer(operator, firm)
+    at(monkeypatch, WEEK_LATER)
+    reminder = reminder_of(operator, offer)
+    plan(operator, reminder.submission, WEEK_LATER)
+    region = Plant.objects.get().region
+    region.deleted_at = WEEK_LATER
+    region.save(update_fields=["deleted_at"])
+    queue.send_outreach_mail(reminder.pk, WEEK_LATER + timedelta(minutes=5))
+    assert len(mailbox.sent) == 1
+    assert held(reminder) == ("draft", HeldBack.PLANT_GONE)
 
 
 def test_an_answer_recorded_while_a_reminder_waits_ends_it(
@@ -409,8 +530,27 @@ def test_after_a_restore_a_planned_offer_may_have_left(operator: User, firm: Fir
     assert held(offer.mail)[0] == "uncertain"
     offer.refresh_from_db()
     assert (offer.state, offer.number) == ("open", "2026-13")
+    Membership.objects.update(role=WorkspaceRole.VIEWER)
+    assert offer.mail.member_id is not None
+    erase_account(offer.mail.member_id, execute=True)
+    assert Offer.objects.get() == offer
+    assert OutreachFile.objects.exists()
+
+
+def test_a_second_restore_of_one_archive_gives_no_number_again(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
     write_offer(operator, firm)
-    assert Offer.objects.order_by("counter").last().counter > 50  # type: ignore[union-attr]
+    given = []
+    for moment in (NOON, NOON + timedelta(hours=2)):
+        at(monkeypatch, moment)
+        # What the archive holds.
+        OfferCounter.objects.update(last=13)
+        queue.settle_after_restore(moment)
+        submission = write_offer(operator, firm)
+        given.append(Offer.objects.get(mail__submission=submission).counter)
+        Offer.objects.filter(counter=given[-1]).delete()
+    assert 13 < given[0] < given[1]
 
 
 def test_a_copy_to_the_operator_has_the_pdf_and_binds_nobody(
@@ -424,3 +564,18 @@ def test_a_copy_to_the_operator_has_the_pdf_and_binds_nobody(
     assert message.to == [operator.email]
     assert len(message.attachments) == 1
     assert Offer.objects.get().state == OfferState.DRAFT
+
+
+def test_a_copy_of_the_old_price_gives_way_to_the_new_one(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    access, submission = Platform(operator), write_offer(operator, firm)
+    old = operations.send_copy(access, submission, seen(submission, NOON))
+    offer_operations.rewrite_offer(access, submission, terms_for(firm, net_price=Decimal(90000)))
+    new = operations.send_copy(access, submission, seen(submission, NOON))
+    assert old is not None
+    assert new is not None
+    for copy in (old, new):
+        queue.send_outreach_mail(copy.pk, NOON)
+    (message,) = mailbox.sent
+    assert "90.000 TL + KDV" in str(message.body)

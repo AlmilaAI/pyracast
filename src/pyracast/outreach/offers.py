@@ -1,14 +1,14 @@
 """What holds for every offer: its number, the plant and period it takes, and when its mails may
 leave. The worker uses these rules too, so nothing here draws a PDF."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
 from pyracast.errors import ConflictError, ErrorCode
-from pyracast.outreach import departure
+from pyracast.outreach import departure, mailbox
 from pyracast.outreach.models import (
     HOLDING,
     HeldBack,
@@ -22,26 +22,34 @@ from pyracast.outreach.offer_document import Seller
 
 # The last number given by hand before the console gave them.
 _GIVEN_BY_HAND = {2026: 12}
-# More than anyone takes between a backup and the restore that forgets them.
-_SKIPPED_AFTER_RESTORE = 50
 
 
 def istanbul_day(moment: datetime) -> date:
     return departure.local(moment).date()
 
 
-def take_number(*, skip: int = 0) -> tuple[int, int]:
-    year = istanbul_day(timezone.now()).year
+def _counter(year: int) -> OfferCounter:
     counter, _created = OfferCounter.objects.select_for_update().get_or_create(
         year=year, defaults={"last": _GIVEN_BY_HAND.get(year, 0)}
     )
-    counter.last += 1 + skip
+    return counter
+
+
+def take_number() -> tuple[int, int]:
+    counter = _counter(istanbul_day(timezone.now()).year)
+    counter.last += 1
     counter.save(update_fields=["last"])
     return counter.year, counter.last
 
 
-def skip_numbers_after_restore() -> None:
-    take_number(skip=_SKIPPED_AFTER_RESTORE)
+def pass_forgotten_numbers(now: datetime) -> None:
+    """The archive does not know the numbers given after its dump, nor after an earlier restore of
+    it. Nobody writes an offer each minute of a year, so its minute lies above all of them."""
+    clock = departure.local(now)
+    minute = (clock - clock.replace(month=1, day=1, hour=0, minute=0)) // timedelta(minutes=1)
+    counter = _counter(clock.year)
+    counter.last = max(counter.last, minute)
+    counter.save(update_fields=["last"])
 
 
 def offer_of(mail: OutreachMail) -> Offer | None:
@@ -58,10 +66,14 @@ def obstacle(mail: OutreachMail, now: datetime) -> HeldBack | None:
         return None
     if offer.valid_until < istanbul_day(now):
         return HeldBack.OFFER_EXPIRED
+    if not _plant_is_the_firms(offer, mail):
+        return HeldBack.PLANT_GONE
     if mail.kind == OutreachKind.REMINDER:
         answered = offer.state != OfferState.OPEN or offer.mail.outcome != ""
         return HeldBack.OFFER_ANSWERED if answered else None
-    return None if _plant_is_the_firms(offer, mail) else HeldBack.PLANT_GONE
+    # An acceptance must reach the mailbox that the PDF names.
+    other_mailbox = offer.issued_on is not None and offer.seller_mailbox != mailbox.address()
+    return HeldBack.NOT_CONNECTED if other_mailbox else None
 
 
 def _plant_is_the_firms(offer: Offer, mail: OutreachMail) -> bool:
@@ -72,11 +84,13 @@ def _plant_is_the_firms(offer: Offer, mail: OutreachMail) -> bool:
 
 
 def refuse_second_offer(offer: Offer) -> None:
-    """The database holds the same rule; this names the offer in the way."""
+    """The database holds the same rule for one registered or one typed plant; the day's lock holds
+    it here for a plant that was offered before its firm registered it, or after it was removed."""
+    named = Q(plant_name__iexact=offer.plant_name) & (
+        Q(legal_name__iexact=offer.legal_name) | Q(mail__firm_name__iexact=offer.mail.firm_name)
+    )
     same_plant = (
-        Q(plant=offer.plant_id)
-        if offer.plant_id is not None
-        else Q(typed_firm=offer.typed_firm, plant_name__iexact=offer.plant_name)
+        named if offer.plant_id is None else Q(plant=offer.plant_id) | (named & Q(plant=None))
     )
     other = (
         Offer.objects.filter(same_plant, state__in=HOLDING)
