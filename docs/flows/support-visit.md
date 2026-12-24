@@ -17,7 +17,7 @@ A platform administrator opens one workspace from the console for a fixed time a
   a previous result. A replay records no second change.
 - During a visit, console connection and reconnection actions are blocked in every session of that
   operator. Workspace confirmation applies only to the selected plant and requires editing.
-- Editing needs an enrolled passkey and a console proof by it.
+- Turning editing on needs an enrolled passkey and a console proof by it; it lasts until turned off or the visit ends.
 - A change is recorded with it, in one transaction, by method, resource and site only. Customers see
   Pyracast support as the actor and no email names who acted. Visit records are never deleted; a visit keeps
   nothing on the device.
