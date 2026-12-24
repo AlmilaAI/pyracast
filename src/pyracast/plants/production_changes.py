@@ -370,10 +370,8 @@ def prepare_production_changes(
         if change.action == "revert":
             previous = _entry_to_remove(change, entry, removals) or previous
         replayed = False
-        if not capture_revisions and change.expected_revision_id not in {
-            previous.pk if previous else None,
-            entry.pk if entry else None,
-        }:
+        current = {previous.pk if previous else None} | ({entry.pk} if entry else set())
+        if not capture_revisions and change.expected_revision_id not in current:
             named = by_id.get(change.expected_revision_id)
             if not allow_replay or not _replays(change, previous, named, (value, quality, source)):
                 raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
