@@ -1,7 +1,9 @@
 import hashlib
 import io
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -26,6 +28,63 @@ def test_the_archives_are_loaded_and_published_for_every_release_image() -> None
 
     assert ci_images.IMAGES == ("backend", "web", "gateway", "postgres", "rabbitmq")
     assert loops == [" ".join(ci_images.IMAGES)] * 2
+
+
+@pytest.mark.parametrize(
+    ("present", "failures", "pulls", "waits"),
+    [
+        (True, 9, 0, []),
+        (False, 0, 1, []),
+        (False, 2, 3, ["5", "10"]),
+        (False, 5, 5, ["5", "10", "20", "40"]),
+    ],
+)
+def test_the_pinned_image_tool_is_pulled_before_its_first_use_and_retried(
+    tmp_path: Path, present: bool, failures: int, pulls: int, waits: list[str]
+) -> None:
+    log = tmp_path / "calls"
+    fakes = {
+        "docker": """
+printf '%s %s\\n' "$1" "${!#}" >> "$LOG_FILE"
+case "$1" in
+  image) exit "$ABSENT" ;;
+  pull)
+    if (( $(grep -c '^pull ' "$LOG_FILE") <= FAILURES )); then
+      echo 'TLS handshake timeout' >&2
+      exit 1
+    fi
+    ;;
+  run) exit 3 ;;
+esac
+""",
+        "sleep": """printf 'sleep %s\\n' "$1" >> "$LOG_FILE"\n""",
+    }
+    for name, body in fakes.items():
+        (tmp_path / name).write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    bash = shutil.which("bash")
+    assert bash is not None
+
+    outcome = subprocess.run(  # noqa: S603
+        [bash, "deploy/oci-images.sh", "load", str(tmp_path), SHA],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "LOG_FILE": str(log),
+            "ABSENT": str(int(not present)),
+            "FAILURES": str(failures),
+        },
+    )
+
+    calls = [line.split(" ", 1) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [value for verb, value in calls if verb == "sleep"] == waits
+    assert sum(verb == "pull" for verb, _ in calls) == pulls
+    obtained = present or failures < 5
+    assert [verb for verb, _ in calls].count("run") == int(obtained)
+    assert outcome.returncode == (3 if obtained else 1)
+    assert ("TLS handshake timeout" in outcome.stderr) == (pulls > 0 and failures > 0)
 
 
 def test_json_object_rejects_non_string_keys() -> None:
