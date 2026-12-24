@@ -199,8 +199,12 @@ def safe_forecast_update_waiting(
     plant: Plant,
     days: Mapping[date, Chosen | Issued] | None,
     now: datetime,
+    *,
+    outages_read: bool = True,
 ) -> bool:
     if not may_wait(delivery, now) or not plant_is_update_eligible(plant):
+        return False
+    if not outages_read and plant.forecast_updates_dirty_since is not None:
         return False
     try:
         with transaction.atomic():

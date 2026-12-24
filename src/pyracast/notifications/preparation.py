@@ -704,7 +704,9 @@ def _assign(delivery: NotificationDelivery, values: Mapping[str, object]) -> Non
         setattr(delivery, field, value)
 
 
-def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) -> bool:
+def defer_for_morning_forecast(
+    delivery: NotificationDelivery, now: datetime, *, outages_read: bool = True
+) -> bool:
     """Never loads the stored message."""
     if delivery.status not in _WAITING_STATUSES or not may_wait(delivery, now):
         return False
@@ -722,7 +724,9 @@ def defer_for_morning_forecast(delivery: NotificationDelivery, now: datetime) ->
     morning_wait = (not has_prepared) and method_waiting(delivery, plant.pk, now)
     update_wait = False
     if not morning_wait or delivery.forecast_update_waited_at is None:
-        update_wait = safe_forecast_update_waiting(delivery, plant, None, now)
+        update_wait = safe_forecast_update_waiting(
+            delivery, plant, None, now, outages_read=outages_read
+        )
     if not (morning_wait or update_wait):
         return False
     delivery.available_at = next_check(delivery, now)

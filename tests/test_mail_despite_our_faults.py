@@ -15,7 +15,8 @@ from pyracast.background.failures import ItemsFailedError
 from pyracast.incidents.models import IncidentRevision
 from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import NotSentError
-from pyracast.notifications import jobs, preparation
+from pyracast.method_forecasts.production_record import READ_LIMIT
+from pyracast.notifications import jobs, preparation, unread_outages
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import ForecastUpdates, ReminderSchedule
 from pyracast.notifications.models import NotificationDelivery as Delivery
@@ -32,7 +33,7 @@ from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, attached_sheet
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
-from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version
+from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version, mail_plant
 from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = [
@@ -73,7 +74,16 @@ def _too_slow(tables: str) -> Iterator[None]:
         yield
 
 
-def _dispatch(m: Morning, first: datetime, last: datetime, step: timedelta = MINUTE) -> list[str]:
+type MailJob = Callable[[int, datetime], bool]
+
+
+def _dispatch(
+    m: Morning,
+    first: datetime,
+    last: datetime,
+    step: timedelta = MINUTE,
+    process: MailJob = process_notification,
+) -> list[str]:
     """The dispatcher and the mail worker at each step; the clock of each email that left."""
     left = []
     while first <= last:
@@ -84,7 +94,7 @@ def _dispatch(m: Morning, first: datetime, last: datetime, step: timedelta = MIN
             due = []
         for pk in dict.fromkeys((*due, *pending_notification_ids(first))):
             try:
-                sent = process_notification(pk, first)
+                sent = process(pk, first)
             except DatabaseError, WorkerDiedError:
                 sent = False
             if sent:
@@ -162,7 +172,7 @@ def test_nothing_reads_the_outages_again_from_the_failed_check_to_the_sent_email
             reads.append(sql)
         return execute(sql, params, many, context)
 
-    m.patch.setattr(jobs, "outages_readable", checked)
+    m.patch.setattr(unread_outages, "outages_readable", checked)
     with revoked(OUTAGES), connection.execute_wrapper(watch):
         assert _dispatch(m, SLOT, at("09:06"), 3 * MINUTE) == ["09:06"]
     assert reads == []
@@ -290,6 +300,72 @@ def test_outages_that_are_read_too_slowly_do_not_hold_the_email(morning: Morning
     with _too_slow(OUTAGES):
         assert _dispatch(m, SLOT, at("10:00"), 3 * MINUTE) == ["09:06"]
     assert UNCHECKED["en"] in str(mail.outbox[0].body)
+
+
+def _recording(waits: dict[int, list[str]]) -> MailJob:
+    """Notes for each delivery the time limit in force at every read of the outages."""
+
+    def recorded(pk: int, now: datetime) -> bool:
+        limits = waits.setdefault(pk, [])
+
+        def run(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
+            if f'"{OUTAGES}' in sql:
+                session = connection.connection
+                (limit,) = session.execute("SHOW statement_timeout").fetchone()
+                limits.append(limit)
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(run):
+            return process_notification(pk, now)
+
+    return recorded
+
+
+def test_plants_due_together_wait_for_the_locked_outages_once(morning: Morning) -> None:
+    other = mail_plant(morning.patch, label="other")
+    for m in (morning, other):
+        m.outage(at("08:00"))
+        _publish(m)
+
+    with locked(OUTAGES):
+        for clock, leaves in (("09:00", 0), ("09:06", 2)):
+            waits: dict[int, list[str]] = {}
+            left = _dispatch(morning, at(clock), at(clock), process=_recording(waits))
+            assert len(left) == leaves
+            first, second = waits.values()
+            assert len(set(first)) == 2
+            assert second == [f"{READ_LIMIT.seconds}s"]
+
+    assert len(mail.outbox) == 2
+    for message in mail.outbox:
+        assert UNCHECKED["en"] in str(message.body)
+    assert _dispatch(morning, at("09:07"), at("12:30"), 5 * MINUTE) == []
+
+
+def test_a_plant_behind_a_failed_read_gets_its_checked_email_once_the_lock_is_gone(
+    morning: Morning,
+) -> None:
+    other = mail_plant(morning.patch, label="other")
+    for m in (morning, other):
+        _publish(m)
+    lock = locked(OUTAGES)
+    handled: list[int] = []
+
+    def released_after_the_first(pk: int, now: datetime) -> bool:
+        sent = process_notification(pk, now)
+        if not handled:
+            lock.__exit__(None, None, None)
+        handled.append(pk)
+        return sent
+
+    lock.__enter__()
+    assert _dispatch(morning, SLOT, SLOT, process=released_after_the_first) == ["09:00"]
+    assert len(handled) == 2
+    assert len(_dispatch(morning, at("09:01"), at("09:05"))) == 1
+
+    assert len(mail.outbox) == 2
+    for message in mail.outbox:
+        assert UNCHECKED["en"] not in str(message.body)
 
 
 def test_one_failed_read_alone_never_sends_the_unchecked_email(morning: Morning) -> None:
