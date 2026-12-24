@@ -81,6 +81,8 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
 - Every weather exchange reserves capacity before sending. The HTTP adapter carries
   the exchange shape and reported cost. [Weather accounting](flows/hosted-weather.md) owns the
   durable receipts, shared operational reserve and evidence for resolving refusals.
+- The free files of the [weather centres](flows/weather-centres.md) are the exception: they reserve nothing,
+  have no job row and ask a busy store again within their time.
 - A runtime secret key needs a prefix `deploy/host_contract.py` allows; the host silently drops other keys.
 - A new data source's names join the leak guard in `tests/test_customer_confidentiality.py`.
 

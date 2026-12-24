@@ -223,6 +223,18 @@ document.querySelectorAll("[data-coordinate-fields]").forEach((group) => {
   });
 });
 
+// The figures belong to the plant they were read for: another choice hides them.
+const comparedPlant = document.querySelector("[data-compared-plant]");
+if (comparedPlant instanceof HTMLSelectElement) {
+  const figures = document.querySelector("[data-compared-figures]");
+  const syncFigures = () => {
+    figures.hidden = comparedPlant.value !== comparedPlant.dataset.comparedPlant;
+  };
+  comparedPlant.addEventListener("change", syncFigures);
+  // The browser may keep the other choice when it returns to this page.
+  window.addEventListener("pageshow", syncFigures);
+}
+
 // A mail preview is as tall as its mail; a closed disclosure has no height until it opens.
 document.querySelectorAll("iframe.mail-view").forEach((frame) => {
   const fit = () => {

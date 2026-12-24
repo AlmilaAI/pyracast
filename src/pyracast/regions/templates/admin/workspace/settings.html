@@ -1,5 +1,5 @@
 {% extends "admin/workspace/base.html" %}
-{% load i18n l10n %}
+{% load i18n l10n tz %}
 {% block title %}{% translate "Settings" %}{% endblock %}
 {% block heading %}{% translate "Settings" %}{% endblock %}
 {% block content %}
@@ -126,5 +126,12 @@
         </li>
       {% endfor %}</ul>
     {% endif %}
+    <h3>{% translate "Collected, not used in forecasts yet" %}</h3>
+    <ul class="plain-list">{% for item in collected_sources %}
+      <li>
+        <strong>{{ item.name }}</strong>
+        <p class="row-meta">{% if item.state.last %}{% blocktranslate with run=item.state.last.starts_at|utc|date:"j M H:i" arrival=item.state.last.published_at|utc|date:"j M H:i" %}Last run {{ run }} UTC · arrived {{ arrival }} UTC{% endblocktranslate %}{% else %}{% translate "No run yet" %}{% endif %} · {% blocktranslate with days=item.state.days missing=item.state.days_missing %}days held: {{ days }} · missing: {{ missing }}{% endblocktranslate %}</p>
+      </li>
+    {% endfor %}</ul>
   </section>
 {% endblock %}

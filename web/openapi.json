@@ -10089,9 +10089,9 @@
                 "description": "* `none` - none\n* `updated` - updated\n* `updating` - updating\n* `failed` - failed"
             },
             "ForecastUpdatesEnum": {
-                "enum": ["none", "plan"],
+                "enum": ["none", "plan", "day"],
                 "type": "string",
-                "description": "* `none` - Do not send again\n* `plan` - Send again until 15:30"
+                "description": "* `none` - Do not send again\n* `plan` - Send again until 15:30\n* `day` - Send again throughout the day"
             },
             "ForecastWaitCodeEnum": {
                 "enum": [

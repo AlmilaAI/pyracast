@@ -204,7 +204,8 @@ def test_every_actor_queue_is_consumed_by_exactly_one_compose_worker() -> None:
 def test_live_work_and_mail_run_one_thread_and_background_work_one_for_each_place() -> None:
     services = compose_services()
     consuming_mail = []
-    places = background_admission.WEATHER_POINTS + background_admission.COMPUTATIONS
+    # The last place is for the weather centres, which have one reading at a time.
+    places = background_admission.WEATHER_POINTS + background_admission.COMPUTATIONS + 1
     for name, threads in (("worker", 1), ("notifications", 1), ("background", places)):
         command = services[name]["command"]
         assert int(command[command.index("--threads") + 1]) == threads

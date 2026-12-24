@@ -11,6 +11,7 @@ from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
 from django.contrib.auth.models import User
 from django.contrib.contenttypes.models import ContentType
 from django.db import models, transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -19,20 +20,24 @@ from pyracast.accounts.authorization import Platform, lock_platform_operator
 from pyracast.accounts.models import Tenant
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
-from pyracast.outreach import departure, mailbox
-from pyracast.outreach.composition import Composed, compose
+from pyracast.outreach import departure, mailbox, offers
+from pyracast.outreach.composition import Composed
 from pyracast.outreach.models import (
     COMMITTED,
     TRANSMITTED,
+    Comparison,
     Contact,
     ContactReason,
     HeldBack,
+    OutreachFile,
+    OutreachKind,
     OutreachMail,
     OutreachOutcome,
     OutreachStatus,
     RefusalSource,
     SenderDetails,
 )
+from pyracast.outreach.offer_mail import compose_mail, seller_of
 from pyracast.outreach.people import Firm, Person, firm_of, own_address, team, unfamiliar_domain
 from pyracast.outreach.queue import day_ended, lock_day, return_to_draft
 from pyracast.outreach.refusals import record_mail_refusal, refused
@@ -131,22 +136,41 @@ def delete_contact(access: Platform, contact_id: int) -> None:
 
 @transaction.atomic
 def write_drafts(
-    access: Platform, submission: uuid.UUID, people: Sequence[Person], subject: str, message: str
+    access: Platform,
+    submission: uuid.UUID,
+    people: Sequence[Person],
+    subject: str,
+    message: str,
+    *,
+    kind: OutreachKind = OutreachKind.OWN_TEXT,
+    closing: str = "",
+    comparison: Comparison | None = None,
 ) -> uuid.UUID:
     """One mail for each person; the same form sent again only changes the text of its drafts."""
     operator = _operator(access)
     lock_day()
+    if comparison is not None:
+        _refuse_foreign_figures(comparison, people)
     if written := list(_batch(submission)):
-        if {(firm_of(mail), mail.address) for mail in written} != {
-            (person.firm, person.address) for person in people
+        # The same address can be a contact first and a member later, with other rights.
+        if {(firm_of(m), m.address, m.member_id, m.contact_id) for m in written} != {
+            (p.firm, p.address, p.member_id, p.contact.pk if p.contact else None) for p in people
         }:
             raise ConflictError(
                 ErrorCode.CONFLICT, _("This page already wrote to other people. Start a new email.")
             )
-        return _rewrite(submission, subject, message)
+        return _rewrite(
+            submission,
+            subject=subject,
+            message=message,
+            closing=closing,
+            comparison=_saved(comparison, written[0].comparison),
+        )
+    comparison = _saved(comparison, None)
     now = timezone.now()
     for person in people:
         mail = OutreachMail.objects.create(
+            kind=kind,
             submission=submission,
             tenant_id=person.firm.tenant_id,
             of_workspace=person.firm.tenant_id is not None,
@@ -157,11 +181,35 @@ def write_drafts(
             address=person.address,
             subject=subject,
             message=message,
+            closing=closing,
+            comparison=comparison,
             author=operator,
             created_at=now,
         )
         _log(operator, mail, ADDITION, "Wrote a draft.")
     return submission
+
+
+def _refuse_foreign_figures(comparison: Comparison, people: Sequence[Person]) -> None:
+    """The plant is one of the firm's, and production nobody else can read stays in its team."""
+    tenant_id = people[0].firm.tenant_id
+    if not comparison.belongs_to(tenant_id):
+        raise DomainError(ErrorCode.INVALID_REQUEST, _("This plant is not one of the company's."))
+    if not comparison.public and any(person.member_id is None for person in people):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("This plant's production is not public. Only people of the team may get it."),
+        )
+
+
+def _saved(new: Comparison | None, present: Comparison | None) -> Comparison | None:
+    """The same figures again keep the ones that are frozen already."""
+    if new is None or not new._state.adding:
+        return new
+    if present is not None and present.says_the_same_as(new):
+        return present
+    new.save()
+    return new
 
 
 def _batch(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
@@ -172,7 +220,7 @@ def drafts(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
     return _batch(submission).filter(status=OutreachStatus.DRAFT)
 
 
-def _rewrite(submission: uuid.UUID, subject: str, message: str) -> uuid.UUID:
+def _rewrite(submission: uuid.UUID, **content: str | Comparison | None) -> uuid.UUID:
     """Drafts that share their submission share their text: beside mails that keep the old one,
     the rewritten drafts move to a submission of their own, which this returns."""
     mails = list(_batch(submission).select_for_update())
@@ -180,24 +228,26 @@ def _rewrite(submission: uuid.UUID, subject: str, message: str) -> uuid.UUID:
         mail
         for mail in mails
         if mail.status == OutreachStatus.DRAFT
-        and (mail.subject, mail.message) != (subject, message)
+        and any(getattr(mail, field) != value for field, value in content.items())
     ]
     if changed and any(mail.status != OutreachStatus.DRAFT for mail in mails):
         submission = uuid.uuid4()
     for mail in changed:
-        mail.submission, mail.subject, mail.message = submission, subject, message
+        mail.submission = submission
+        for field, value in content.items():
+            setattr(mail, field, value)
         mail.revision += 1
-        mail.save(update_fields=["submission", "subject", "message", "revision"])
+        mail.save(update_fields=["submission", "revision", *content])
     return submission
 
 
 @transaction.atomic
 def rewrite_drafts(
-    access: Platform, submission: uuid.UUID, subject: str, message: str
+    access: Platform, submission: uuid.UUID, subject: str, message: str, *, closing: str = ""
 ) -> uuid.UUID:
     _operator(access)
     lock_day()
-    return _rewrite(submission, subject, message)
+    return _rewrite(submission, subject=subject, message=message, closing=closing)
 
 
 @transaction.atomic
@@ -221,11 +271,12 @@ class Offer:
 
 
 def offer(mails: Sequence[OutreachMail], sender: SenderDetails | None, now: datetime) -> Offer:
-    composed = compose(mails[0].subject, mails[0].message, sender)
+    composed = compose_mail(mails[0], sender, now)
     workday = departure.next_workday(now)
     shown = (
         *((mail.pk, mail.revision) for mail in mails),
         composed.html,
+        *((file.name, hashlib.sha256(file.content).hexdigest()) for file in composed.files),
         workday.isoformat(),
     )
     return Offer(tuple(mails), composed, workday, hashlib.sha256(repr(shown).encode()).hexdigest())
@@ -265,11 +316,33 @@ def _refuse_ended_day(sender: SenderDetails, planned_at: datetime) -> None:
         )
 
 
+def _issue_offer(
+    mail: OutreachMail, sender: SenderDetails, now: datetime, planned_at: datetime
+) -> None:
+    """Also a reminder leaves only while its offer waits for an answer."""
+    messages = {
+        HeldBack.OFFER_EXPIRED: _("The offer's last day has passed. Change its dates first."),
+        HeldBack.OFFER_ANSWERED: _("An answer to this offer is recorded; no reminder is sent."),
+        HeldBack.PLANT_GONE: _("This plant no longer belongs to the company."),
+        HeldBack.NOT_CONNECTED: _(
+            "The offer left from another mailbox. Connect that one to send the reminder."
+        ),
+    }
+    if found := offers.obstacle(mail, planned_at):
+        raise DomainError(ErrorCode.INVALID_REQUEST, messages[found], status=409)
+    if mail.kind == OutreachKind.OFFER:
+        offers.issue(mail.offer, offers.istanbul_day(now), seller_of(sender))
+
+
 def _plan(
     mail: OutreachMail, composed: Composed, sender: SenderDetails, planned_at: datetime
 ) -> None:
     mail.sender_name, mail.text, mail.html = sender.name, composed.text, composed.html
     mail.status, mail.held_back, mail.planned_at = OutreachStatus.PLANNED, "", planned_at
+    mail.save()
+    OutreachFile.objects.bulk_create(
+        OutreachFile(mail=mail, name=file.name, content=file.content) for file in composed.files
+    )
 
 
 @transaction.atomic
@@ -300,6 +373,7 @@ def plan_mails(
                 ErrorCode.INVALID_REQUEST,
                 _("%(address)s does not want our emails.") % {"address": mail.address},
             )
+    _refuse_repeated_figures(waiting)
     left = places_left(planned_at)
     if len(waiting) > left:
         raise DomainError(
@@ -308,10 +382,36 @@ def plan_mails(
             % {"limit": DAILY_MAILS, "left": left},
         )
     for mail in waiting:
+        _issue_offer(mail, sender, now, planned_at)
         _plan(mail, looked_at.composed, sender, planned_at)
-        mail.save()
         _log(operator, mail, CHANGE, f"Planned for {planned_at.isoformat()}.")
     return waiting
+
+
+def _reads_as(mail: OutreachMail, composed: Composed) -> bool:
+    files = [bytes(file.content) for file in mail.files.order_by("pk")]
+    return mail.html == composed.html and files == [file.content for file in composed.files]
+
+
+def _refuse_repeated_figures(waiting: Sequence[OutreachMail]) -> None:
+    for mail in waiting:
+        if mail.comparison is None:
+            continue
+        table = Q(kind=OutreachKind.TABLE)
+        if OutreachMail.objects.filter(
+            table if mail.kind == OutreachKind.TABLE else ~table,
+            address=mail.address,
+            copy_of=None,
+            status__in=COMMITTED,
+            comparison__plant=mail.comparison.plant,
+            comparison__first_month=mail.comparison.first_month,
+            comparison__last_month=mail.comparison.last_month,
+        ).exists():
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                _("%(address)s got this comparison before; it is not sent twice.")
+                % {"address": mail.address},
+            )
 
 
 @transaction.atomic
@@ -321,6 +421,11 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
     waiting = list(drafts(submission).select_for_update())
     if not waiting:
         return None
+    if waiting[0].for_the_team_only:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("This plant's production is not public. Only people of the team may get it."),
+        )
     sender = _sender_for_sending()
     now = timezone.now()
     looked_at = offer(waiting, sender, now)
@@ -332,25 +437,31 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
         raise DomainError(ErrorCode.INVALID_REQUEST, _("Your account has no email address."))
     planned_at = departure.after_the_morning(now)
     _refuse_ended_day(sender, planned_at)
-    original = waiting[0]
-    if open_copy := OutreachMail.objects.filter(
-        copy_of=original, status__in=(OutreachStatus.PLANNED, OutreachStatus.SENDING)
-    ).first():
-        return open_copy
+    original, address = waiting[0], operator.email.lower()
+    for open_copy in OutreachMail.objects.select_for_update().filter(
+        copy_of=original,
+        address=address,
+        status__in=(OutreachStatus.PLANNED, OutreachStatus.SENDING),
+    ):
+        if _reads_as(open_copy, looked_at.composed):
+            return open_copy
+        if open_copy.transmit_started_at is None:
+            open_copy.delete()
     copy = OutreachMail(
         kind=original.kind,
         submission=submission,
         copy_of=original,
         firm_name=original.firm_name,
         recipient_name=original.recipient_name,
-        address=operator.email.lower(),
+        address=address,
         subject=original.subject,
         message=original.message,
+        closing=original.closing,
+        comparison=original.comparison,
         author=operator,
         created_at=now,
     )
     _plan(copy, looked_at.composed, sender, planned_at)
-    copy.save()
     _log(operator, copy, ADDITION, "Sent a copy to the operator.")
     return copy
 
@@ -387,6 +498,17 @@ def record_outcome(
     if outcome == OutreachOutcome.NO_MORE_MAIL:
         record_mail_refusal(mail, RefusalSource.TOLD, timezone.now(), recorded_by=operator.pk)
     _log(operator, mail, CHANGE, "Recorded the outcome.")
+
+
+@transaction.atomic
+def record_note(access: Platform, mail_id: int, note: str) -> None:
+    operator = _operator(access)
+    mail = OutreachMail.objects.select_for_update().get(
+        pk=mail_id, copy_of=None, status__in=TRANSMITTED
+    )
+    mail.note = note
+    mail.save(update_fields=["note"])
+    _log(operator, mail, CHANGE, "Changed the note.")
 
 
 @dataclass(frozen=True)

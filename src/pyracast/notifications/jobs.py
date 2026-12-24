@@ -86,6 +86,7 @@ from pyracast.notifications.update_assessment import (
     current_assessment_key,
     day_deliveries,
 )
+from pyracast.notifications.update_causes import limited_update_causes
 from pyracast.notifications.update_delivery import (
     WAITING,
     assess_delivery,
@@ -503,13 +504,22 @@ def _claim_assessed(
         return ReminderClaim(delivery, token, now, resolved.addresses, readiness)
 
 
+def _read_before_locks(
+    delivery: NotificationDelivery, now: datetime, known: ProductionDays
+) -> ProductionDays:
+    production = precompute_production(delivery, now, known)
+    if not delivery.is_update:
+        return production
+    return replace(production, update_causes=limited_update_causes(delivery, now))
+
+
 def _prepare(
     claim: ReminderClaim, clock: Clock, *, outages_read: bool = True
 ) -> tuple[EmailMultiAlternatives, ProductionDays] | None:
     record = delivery_record(claim.delivery, clock.now())
     production = ProductionDays({}, record, outages_read=outages_read)
     for attempt in range(2):
-        production = precompute_production(claim.delivery, clock.now(), production)
+        production = _read_before_locks(claim.delivery, clock.now(), production)
         with transaction.atomic():
             delivery = _locked_delivery(claim.delivery.pk)
             if delivery is None or not carries(
@@ -626,7 +636,7 @@ def process_notification(delivery_id: int, now: datetime) -> bool:
                 .get(pk=delivery_id)
             )
             assessment = assess_delivery(frozen, clock.now()) if frozen.is_update else None
-            production = precompute_production(frozen, clock.now(), prepared_production)
+            production = _read_before_locks(frozen, clock.now(), prepared_production)
             with transaction.atomic():
                 at_work.take()
                 transmitting = _mark_transmit(

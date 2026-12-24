@@ -45,18 +45,20 @@ class SpanTruth:
     false_zeros: Mapping[Meter, Sequence[Span]]
 
     def outage_hours(self, hours: Collection[datetime]) -> dict[Meter, frozenset[datetime]]:
-        """The hours each meter leaves out; a planned stop needs the reading that confirms it."""
+        """The hours each meter leaves out."""
         return {
-            meter: frozenset(
-                hour
-                for hour in hours
-                if any(
-                    row.overlaps(hour, hour + HOUR) and (hour in readings or not row.planned)
-                    for row in self.outages[meter]
-                )
-            )
-            for meter, readings in _by_meter(self.meters).items()
+            meter: frozenset(hour for hour in hours if self.outages_in(meter, hour))
+            for meter in _by_meter(self.meters)
         }
+
+    def outages_in(self, meter: Meter, hour: datetime) -> tuple[IncidentEvidence, ...]:
+        """A planned stop needs the reading that confirms it."""
+        read = hour in _by_meter(self.meters)[meter]
+        return tuple(
+            row
+            for row in self.outages[meter]
+            if row.overlaps(hour, hour + HOUR) and (read or not row.planned)
+        )
 
     def curtailed_hours(self, hours: Collection[datetime]) -> frozenset[datetime]:
         return _within(self.curtailed, hours)

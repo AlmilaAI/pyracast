@@ -35,7 +35,7 @@ def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str)
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
-    assert len(actors) == 19
+    assert len(actors) == 20
     assert actors["collect_morning_weather"].queue_name == "method"
     assert ACTORS["collect_morning_weather"] == ActorBound(LEASE, TIME_LIMIT)
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)
@@ -97,6 +97,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         ("dispatch_method_issues", PhaseOutcome(published=0)),
         ("dispatch_access_probe", 0),
         ("dispatch_forward_forecast_updates", 0),
+        ("dispatch_centre_run", 0),
         ("dispatch_stop_judgements", 0),
     ):
         monkeypatch.setattr(dispatcher, name, publisher(name, result))
@@ -144,6 +145,7 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
             "update_forecast_background",
             "compute_retrospective_unit",
         ],
+        "dispatch_centre_run": ["collect_centre_run"],
         "dispatch_stop_judgements": ["judge_stops"],
     }
 

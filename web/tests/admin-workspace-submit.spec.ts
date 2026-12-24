@@ -170,6 +170,32 @@ test("a form its own script sends is never blocked by the console guard", async 
     }
 });
 
+test("figures of one plant are hidden once another is chosen", async ({
+    page,
+}) => {
+    const { server, answerPosts, origin } =
+        await serveConsolePage(`<!doctype html><html lang="en"><title>Figures</title>
+          <link rel="stylesheet" href="/admin-workspace.css">
+          <label for="plant">Plant</label>
+          <select id="plant" data-compared-plant="7">
+            <option value="7" selected>Lake</option><option value="8">Hill</option>
+          </select>
+          <form class="panel form" data-compared-figures><button>Look at the email</button></form>
+          <script src="/admin-workspace.js" defer></script></html>`);
+    try {
+        await page.goto(`${origin}/admin/emails/comparison/`);
+        const send = page.getByRole("button", { name: "Look at the email" });
+        await expect(send).toBeVisible();
+        await page.getByLabel("Plant").selectOption("Hill");
+        await expect(send).toBeHidden();
+        await page.getByLabel("Plant").selectOption("Lake");
+        await expect(send).toBeVisible();
+    } finally {
+        answerPosts();
+        await close(server);
+    }
+});
+
 const coordinateCopy = {
     en: [
         "Enter a latitude from -90 to 90, such as 41.0082.",

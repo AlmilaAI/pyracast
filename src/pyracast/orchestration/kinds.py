@@ -34,6 +34,7 @@ from pyracast.notifications.runtime import deliver_notification, deliver_outboun
 from pyracast.outreach.runtime import deliver_outreach_mail
 from pyracast.plants.models import ForecastUpdateLane
 from pyracast.plants.production_import_runtime import deliver_production_import
+from pyracast.weather_centres.collection import deliver_centre_run
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,7 @@ PRODUCTION_IMPORT = JobKind(
     priority=80,
 )
 WEATHER_FEED = JobKind("deliver_weather_feed", BACKGROUND_QUEUE, deliver_weather_feed, priority=80)
+CENTRE_RUN = JobKind("collect_centre_run", BACKGROUND_QUEUE, deliver_centre_run, priority=80)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 OUTREACH_MAIL = JobKind("send_outreach_mail", "outreach", deliver_outreach_mail, priority=90)
 KINDS = (
@@ -143,6 +145,7 @@ KINDS = (
     WEATHER_FEED,
     PRODUCTION_IMPORT,
     STOP_JUDGEMENT,
+    CENTRE_RUN,
     OUTREACH_MAIL,
 )
 QUEUES = tuple(dict.fromkeys(kind.queue for kind in KINDS))

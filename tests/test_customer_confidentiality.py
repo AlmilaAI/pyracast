@@ -621,6 +621,7 @@ PROVIDER_NAMES = sorted(
             "ECMWF",
             "NOAA",
             "NCEP",
+            "Met Office",
             "open blend",
             STOP_ENGINE,
             ANSWERED_ALGORITHM,

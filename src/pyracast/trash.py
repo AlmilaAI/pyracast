@@ -96,6 +96,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.outbox import cancel_plant_notices, notice_cancellation
 from pyracast.notifications.transmitting import try_lock_delivery_sender
+from pyracast.outreach.models import Comparison, Offer
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     CalibrationActivation,
@@ -489,6 +490,8 @@ def _purge_epias_history(plant: Plant, budget: _Budget) -> None:
 def _purge_plant(plant: Plant, budget: _Budget) -> None:
     from pyracast.change_requests.models import ChangeRequest, IncidentChange, ProductionChangeItem
 
+    # What was mailed stays; the hourly production leaves with the plant.
+    _detach(Comparison.objects.filter(plant=plant), budget, plant=None, table=b"")
     _delete(ProductionChangeItem.objects.filter(request__plant=plant), budget)
     _delete(IncidentChange.objects.filter(request__plant=plant), budget)
     _delete(ChangeRequest.objects.filter(plant=plant), budget)
@@ -544,6 +547,8 @@ def _purge_plant(plant: Plant, budget: _Budget) -> None:
     )
     _delete(PlantSubmission.objects.filter(plant=plant), budget)
     _delete(PlantConfiguration.objects.filter(plant=plant), budget)
+    # A sent offer outlives its plant; it names the plant itself.
+    _detach(Offer.objects.filter(plant=plant), budget, plant=None)
     _delete(Plant.objects.filter(pk=plant.pk), budget)
 
 

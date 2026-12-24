@@ -188,10 +188,10 @@ services:
       postgres: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
 
-  # One thread for each place in method_forecasts/background_admission.py.
+  # One thread for each place in method_forecasts/background_admission.py and one for weather_centres.
   background:
     <<: *process
-    command: [pyracast, worker, --threads, "5", --liveness-dir, /tmp/worker-liveness, --queues, retrospective]
+    command: [pyracast, worker, --threads, "6", --liveness-dir, /tmp/worker-liveness, --queues, retrospective]
     stop_grace_period: 660s
     mem_limit: 1024m
     cpus: 1.0

@@ -592,7 +592,6 @@ a.stat:hover {
 .badge--waiting,
 .badge--delay,
 .badge--awaiting_publication,
-.badge--needs-validation,
 .badge--retry,
 .badge--running,
 .badge--sending {
@@ -601,20 +600,16 @@ a.stat:hover {
     color: var(--amber-755);
 }
 .badge--suspended,
-.badge--provider-delay,
 .badge--needs-attention,
 .badge--uncertain,
-.badge--stale,
 .badge--unavailable {
     border-color: var(--amber-684);
     background: var(--amber-65);
     color: var(--amber-755);
 }
 .badge--suspended::before,
-.badge--provider-delay::before,
 .badge--needs-attention::before,
 .badge--uncertain::before,
-.badge--stale::before,
 .badge--unavailable::before {
     border-radius: 1px;
     background: currentColor;
@@ -1272,9 +1267,6 @@ a.stat:hover {
     .table--stack td {
         display: block;
     }
-    .table--stack .cell-empty {
-        display: none;
-    }
     .table--stack thead {
         position: absolute;
         width: 1px;
@@ -1395,4 +1387,7 @@ a.stat:hover {
 .facts--first > div:first-child {
     padding-top: 0;
     border-top: 0;
+}
+.form:not(:has([name="answer"][value="accepted"]:checked)) .offer-acceptance {
+    display: none;
 }

@@ -1,0 +1,14 @@
+{% if comparison.origin %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{{ comparison.origin }}</p>
+{% endif %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{{ comparison.heading }}</p>
+{% for block in comparison.blocks %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 {% if block.plan %}4{% else %}18{% endif %}px;font-weight:bold;">{{ block.title }}</p>
+{% if block.origin %}<p class="mail-muted" style="font-family:Arial,Helvetica,sans-serif;margin:0 0 4px;font-size:14px;color:#5b6b74;">{{ block.origin }}</p>
+{% endif %}{% if block.plan %}<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+  <tr><td style="font-family:Arial,Helvetica,sans-serif;padding:3px 8px 3px 0;width:78px;font-size:15px;white-space:nowrap;">İlk KGÜP</td>
+    <td style="padding:3px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="mail-bar-plan" width="{{ block.plan_width }}%" bgcolor="#8a9a92" style="background-color:#8a9a92;height:16px;line-height:16px;font-size:1px;border-radius:0 4px 4px 0;">&nbsp;</td>{% if block.plan_width < 100 %}<td style="font-size:1px;">&nbsp;</td>{% endif %}</tr></table></td>
+    <td align="right" style="font-family:Arial,Helvetica,sans-serif;padding:3px 0 3px 10px;width:86px;white-space:nowrap;font-size:15px;">{{ block.plan }}</td></tr>
+  <tr><td style="font-family:Arial,Helvetica,sans-serif;padding:3px 8px 3px 0;width:78px;font-size:15px;white-space:nowrap;">Pyracast</td>
+    <td style="padding:3px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td class="mail-bar-ours" width="{{ block.ours_width }}%" bgcolor="#11696d" style="background-color:#11696d;height:16px;line-height:16px;font-size:1px;border-radius:0 4px 4px 0;">&nbsp;</td>{% if block.ours_width < 100 %}<td style="font-size:1px;">&nbsp;</td>{% endif %}</tr></table></td>
+    <td align="right" style="font-family:Arial,Helvetica,sans-serif;padding:3px 0 3px 10px;width:86px;white-space:nowrap;font-size:15px;{% if not block.no_conclusion %}font-weight:bold;{% endif %}">{{ block.ours }}</td></tr>
+</table>
+<p class="mail-muted" style="font-family:Arial,Helvetica,sans-serif;margin:2px 0 18px;font-size:14px;color:#5b6b74;">{{ block.coverage }}{% if block.later_outages %}<br>{{ block.later_outages }}{% endif %}</p>
+{% endif %}{% endfor %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{{ comparison.source }}</p>
