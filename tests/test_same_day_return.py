@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -9,6 +8,7 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
+from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.capacity_in_service import partial_outages
@@ -101,7 +101,8 @@ def resolve(read: SeriesReads, row: PlantIncident, back_on: date, **body: Any) -
     )
 
 
-def in_service_line(read: SeriesReads, *records: PlantIncident) -> str:
+def tomorrow_as_forecast(read: SeriesReads, *records: PlantIncident) -> tuple[dict[str, Any], str]:
+    """The state tomorrow's forecast counted on, and its line in the Turkish mail."""
     offset = (TODAY + DAY - NOW.date()).days
     pinned(read.issue(offset, issued_at=ELEVEN), *records)
     delivery = NotificationDelivery(
@@ -115,7 +116,8 @@ def in_service_line(read: SeriesReads, *records: PlantIncident) -> str:
     message = render_message(
         delivery, compose(delivery, ELEVEN).context, prepared_at=ELEVEN, stale=False
     )
-    return next((line for line in message.body.splitlines() if "istasyon" in line), "")
+    line = next((line for line in message.body.splitlines() if "istasyon" in line), "")
+    return read.forecast(offset)["assumed_state"], line
 
 
 def test_a_station_back_on_its_first_day_is_out_today_and_counted_tomorrow(
@@ -132,7 +134,8 @@ def test_a_station_back_on_its_first_day_is_out_today_and_counted_tomorrow(
     [listed] = plant_day.read("outages")["results"]
     assert (listed["status"], listed["open_loss_question"]) == ("active", None)
     row.refresh_from_db()
-    assert "28" not in in_service_line(plant_day, row)
+    state, line = tomorrow_as_forecast(plant_day, row)
+    assert (state["stations_in_service"], state["whole_plant"], line) == (28, True, "")
 
 
 @pytest.mark.parametrize("write", ["resolve", "edit", "create"])
@@ -195,7 +198,9 @@ def test_two_of_five_stations_return_and_the_past_days_keep_all_five(
     assert (back.kind, back.notes) == (row.kind, row.notes)
     [still_open] = plant_day.read("outages", scope="open_loss")["results"]
     assert (still_open["id"], still_open["open_loss_question"]) == (row.pk, None)
-    assert "25/28" in in_service_line(plant_day, row, back)
+    state, line = tomorrow_as_forecast(plant_day, row, back)
+    assert state["stations_in_service"] == 25
+    assert "25/28" in line
 
 
 def test_the_day_a_return_was_expected_is_answered_by_a_partial_return(
@@ -217,6 +222,12 @@ def test_a_partial_return_names_some_of_the_stations_that_are_out(
     answered = resolve(plant_day, row, TODAY, stations_back=stations_back)
     assert (answered.status_code, set(answered.json()["fields"])) == (400, {"stations_back"})
     assert PlantIncident.objects.get().revision == 1
+
+
+def test_a_record_whose_return_is_stated_takes_no_partial_return(plant_day: SeriesReads) -> None:
+    row = out(plant_day, TODAY, 3, 4, ends_at=midnight(TODAY + DAY))
+    answered = resolve(plant_day, row, TODAY + DAY, stations_back=[3])
+    assert (answered.status_code, answered.json()["code"]) == (400, "incident_closed")
 
 
 def test_the_same_partial_return_sent_twice_is_recorded_once(plant_day: SeriesReads) -> None:
@@ -285,14 +296,17 @@ def test_a_members_return_from_tomorrow_is_approved_the_same_day_or_later(
     member = django_user_model.objects.create_user("shift-engineer")
     Membership.objects.create(user=member, tenant=plant_day.system.tenant)
     row = out(plant_day, TODAY, 4)
-    propose: Callable[[date], Any] = lambda back_on: submit_incident(
-        *scope(plant_day, member),
-        action="resolve",
-        idempotency_key=uuid4(),
-        incident_id=row.pk,
-        expected_revision=1,
-        ends_at=midnight(back_on),
-    )
+
+    def propose(back_on: date) -> ChangeRequest:
+        return submit_incident(
+            *scope(plant_day, member),
+            action="resolve",
+            idempotency_key=uuid4(),
+            incident_id=row.pk,
+            expected_revision=1,
+            ends_at=midnight(back_on),
+        )
+
     with pytest.raises(DomainError) as refused:
         propose(TODAY + 2 * DAY)
     assert refused.value.code == ErrorCode.INCIDENT_ENDS_IN_FUTURE
