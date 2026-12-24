@@ -43,7 +43,7 @@ from pyracast.platform_admin import (
 from pyracast.platform_admin.failures import contained
 from pyracast.platform_admin.forms import ConfirmationForm
 from pyracast.platform_admin.navigation import (
-    APPLICATION,
+    ACCOUNT,
     CONSOLE_RETURN,
     SAFE_METHODS,
     console_destination,
@@ -298,7 +298,7 @@ class PlatformAdminSite(admin.AdminSite):
             ),
             *outreach.routes(self, outreach_comparison.pages(self), outreach_offers.pages(self)),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
-            ("password_change/", RedirectView.as_view(url="/app/account/"), "password_change"),
+            ("password_change/", RedirectView.as_view(url=ACCOUNT), "password_change"),
         )
         return [
             path("", self.admin_view(self.landing), name="index"),
@@ -394,7 +394,7 @@ class PlatformAdminSite(admin.AdminSite):
             {
                 "form": form if form is not None else ConfirmationForm(user=request.user),
                 "next": destination,
-                "cancel": cancel or (destination if opens else APPLICATION),
+                "cancel": cancel or (destination if opens else ACCOUNT),
                 "refused": refused,
             },
             status=status,

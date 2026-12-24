@@ -550,7 +550,7 @@ def test_a_refused_write_returns_to_its_page_or_leaves_the_console() -> None:
 
     assert refused(response)
     assert f'name="next" value="{origin}"'.encode() in response.content
-    assert cancel_destination(response) == "/app/"
+    assert cancel_destination(response) == "/app/account/"
 
 
 def test_a_language_choice_needs_a_current_proof_and_signing_out_needs_none() -> None:
@@ -611,7 +611,7 @@ def test_the_console_is_read_and_changed_for_two_hours_after_a_proof(
 
 
 @CODE_LIMITS
-def test_after_two_hours_the_code_page_cancels_to_the_application_and_a_code_opens_the_page_asked(
+def test_after_two_hours_the_code_page_cancels_to_the_account_page_and_a_code_opens_the_page_asked(
     operator: tuple[Client, str, float], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, secret, now = operator
@@ -626,7 +626,7 @@ def test_after_two_hours_the_code_page_cancels_to_the_application_and_a_code_ope
     assert refused(asked)
     assert wrong.status_code == 400
     for page in (asked, wrong):
-        assert cancel_destination(page) == "/app/"
+        assert cancel_destination(page) == "/app/account/"
         assert f'name="next" value="{path}"'.encode() in page.content
     assert (confirmed.status_code, confirmed["Location"]) == (302, path)
     assert client.get(path).status_code == 200

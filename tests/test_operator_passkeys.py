@@ -603,7 +603,9 @@ def test_a_passkey_sign_in_changes_the_console_but_not_the_passkeys() -> None:
     assert settings_change(client).status_code == 302
     assert NotificationSettings.objects.get().max_recipients == 8
 
-    assert confirmed_page(client.get(NEW))
+    enrollment = client.get(NEW)
+    assert confirmed_page(enrollment)
+    assert enrollment.context["cancel"] == LIST
     assert kept_key_asked(console_post(client, removal(first), {}))
     assert Authenticator.objects.filter(pk=first.pk).exists()
 

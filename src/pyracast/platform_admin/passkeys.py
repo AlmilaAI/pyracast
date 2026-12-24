@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
+from pyracast.accounts.console_proof import has_console_proof
 from pyracast.accounts.operator_passkeys import (
     Removal,
     activate_passkey,
@@ -67,6 +68,7 @@ def _enrollment_confirmation(request: HttpRequest, site: PlatformAdminSite) -> H
         reverse("admin:workspace_passkey_new"),
         status=403,
         refused=request.method == "POST",
+        cancel=reverse("admin:workspace_passkeys") if has_console_proof(request) else None,
     )
 
 
