@@ -381,7 +381,12 @@ def _left_unfinished(evidence: Evidence) -> bool:
     return (
         key.complete is not True
         or (key.kind != Kind.CURRENT and key.issue_id != anchor.method_issue_id)
-        or bool(anchor.tomorrow_update_status)
+        or (
+            bool(anchor.tomorrow_update_status)
+            and key.open_due_since is None
+            and (key.issue_id, key.version_id)
+            != (anchor.method_issue_id, anchor.method_issue_version_id)
+        )
         or Delivery.objects.filter(_LEFT_WITHOUT_OUTAGES, pk=anchor.pk).exists()
     )
 
