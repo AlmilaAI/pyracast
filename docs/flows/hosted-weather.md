@@ -3,12 +3,13 @@
 [Irradiance units and missingness](../IRRADIANCE.md) apply to every run.
 
 ## Access and requests
-- Production requires `PYRACAST_OPENMETEO_API_KEY`. While the paid service does not serve or lacks a
-  morning's run, the next road in `ROADS` (`src/pyracast/openmeteo/access.py`) is asked: for these runs the
-  provider's public store, then, as for all else, the free hosts without the key. Mode and contract stay paid; the run keeps the host
-  and the receipt the road. Paid readers exclude debug's free runs. Scrub keys from logs and reject echoes.
-- The store (`src/pyracast/openmeteo/public_store`) costs nothing. A process of its own, limited in time and
-  memory, reads it, since damaged bytes can crash the decoder. A run it lacks is not ready, never absent.
+- Production requires `PYRACAST_OPENMETEO_API_KEY`. While the paid service does not serve, the
+  next road in `ROADS` (`src/pyracast/openmeteo/access.py`) is asked: for a morning's runs the provider's
+  public store, then, as for all else, the free hosts without the key. Any road can be first with a new
+  run, so each look asks all of them for one still missing. Mode and contract stay paid; the run keeps
+  the host and the receipt the road. Paid readers exclude debug's free runs. Scrub keys from logs and reject echoes.
+- A process with its own time and memory limits reads the store (`src/pyracast/openmeteo/public_store`),
+  since damaged bytes can crash the decoder. A run it lacks is not ready, never absent.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
   Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
   satellite backfill share the rest (backfill bypasses the monthly history guard, yields to morning work and
