@@ -196,9 +196,8 @@ def open_blend_v5(record: BaseRecord, days: Sequence[date] | None = None) -> Met
     """Similar hours of the whole record and of its last 30 counted days, weighed alike. A
     recorded partial outage lowers the power cap to the inverter AC left in service. `days` are
     some of the record's target days, all by default."""
-    return MethodOutput(
-        OPEN_BLEND_V5, tuple(base_forecast(record, day) for day in days or record.target_days)
-    )
+    asked = record.target_days if days is None else days
+    return MethodOutput(OPEN_BLEND_V5, tuple(base_forecast(record, day) for day in asked))
 
 
 def open_blend_v5_shared(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
@@ -210,6 +209,6 @@ def open_blend_v5_shared(record: BaseRecord, days: Sequence[date] | None = None)
         OPEN_BLEND_V5_SHARED,
         tuple(
             _corrected_day(correction, record, weather, base_forecast(record, day))
-            for day in days or record.target_days
+            for day in (record.target_days if days is None else days)
         ),
     )
