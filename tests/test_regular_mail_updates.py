@@ -42,6 +42,7 @@ from pyracast.notifications import jobs, preparation
 from pyracast.notifications.jobs import LEASE_DURATION, process_notification
 from pyracast.notifications.mail import message_id, render_message
 from pyracast.notifications.models import (
+    DEFAULT_SEND_TIME,
     NotificationDelivery,
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -806,7 +807,7 @@ def test_prepare_and_smtp_open_races_against_version_commit_and_overlay_edit(
 ) -> None:
     rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-race-open")
     today_day = LIVE_SLOT.date()
-    slot_at = regular_slot(today_day, ZONE)
+    slot_at = regular_slot(today_day, ZONE, DEFAULT_SEND_TIME)
     day0_start, _ = local_day_bounds(today_day, ZONE)
 
     # Create a partial loss and reconcile so a ForecastUpdateState is ready to run.
@@ -1041,7 +1042,7 @@ def test_deadline_crossing_lag_after_wait_and_two_slot_independence(
 ) -> None:
     rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-lag-slots", language="tr")
     today_day = LIVE_SLOT.date()
-    slot_09 = regular_slot(today_day, ZONE)
+    slot_09 = regular_slot(today_day, ZONE, DEFAULT_SEND_TIME)
     slot_10 = datetime.combine(today_day, time(10, 30), ISTANBUL).astimezone(UTC)
     day0_start, _ = local_day_bounds(today_day, ZONE)
 
@@ -1107,7 +1108,7 @@ def test_combined_morning_and_update_wait_does_not_renew_window_after_lag(
 ) -> None:
     rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-combo-wait", language="en")
     today_day = LIVE_SLOT.date()
-    slot_09 = regular_slot(today_day, ZONE)
+    slot_09 = regular_slot(today_day, ZONE, DEFAULT_SEND_TIME)
     day0_start, _ = local_day_bounds(today_day, ZONE)
 
     # Both a pending morning MethodSlotJob AND a dirty forecast update are due at the regular time.

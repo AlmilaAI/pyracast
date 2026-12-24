@@ -1,6 +1,7 @@
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Any
 
 import pytest
 from django.db.models import F
@@ -68,6 +69,7 @@ class Morning:
         enabled: bool = True,
         language: str = "en",
         visible: bool = False,
+        **choices: Any,
     ) -> None:
         self.at(at)
         self.schedule = mail_schedule(
@@ -77,6 +79,7 @@ class Morning:
             enabled=enabled,
             language=language,
             visible=visible,
+            **choices,
         )
 
     def publish(
@@ -197,6 +200,7 @@ def mail_schedule(
     enabled: bool = True,
     language: str = "en",
     visible: bool = False,
+    **choices: Any,
 ) -> ReminderSchedule:
     return confirmed_save(
         system.member,
@@ -215,6 +219,7 @@ def mail_schedule(
         )
         if visible
         else (),
+        **choices,
     )
 
 

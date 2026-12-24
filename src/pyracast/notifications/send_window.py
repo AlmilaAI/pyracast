@@ -6,9 +6,8 @@ from pyracast.local_time import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.plan_source import GateWindow
 
-REGULAR_SEND_TIME = time(9, 0)
 # The longest our own late work may hold the email, and the latest start of its next attempt while
-# it can still be out by 09:10, however many attempts have failed before.
+# it can still be out within ten minutes, however many attempts have failed before.
 REGULAR_WAIT = timedelta(minutes=6)
 REGULAR_REPEAT = timedelta(minutes=8)
 
@@ -19,8 +18,8 @@ PREPARATION_GRACE = timedelta(minutes=15)
 RECHECK = timedelta(seconds=30)
 
 
-def regular_slot(day: date, timezone: str) -> datetime:
-    return datetime.combine(day, REGULAR_SEND_TIME, ZoneInfo(timezone)).astimezone(UTC)
+def regular_slot(day: date, timezone: str, send_time: time) -> datetime:
+    return datetime.combine(day, send_time, ZoneInfo(timezone)).astimezone(UTC)
 
 
 def regular_deadline(slot: datetime) -> datetime:

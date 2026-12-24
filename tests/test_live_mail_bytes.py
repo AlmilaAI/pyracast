@@ -216,6 +216,7 @@ def test_prepared_messages_keep_their_original_payload(monkeypatch: pytest.Monke
 def test_plain_forecast_failure_names_the_workspace_and_plant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.notifications.links import reminders_url
     from pyracast.notifications.reminder_notice import reminder_footer, unavailable_text
     from tests.support.notification_report_data import report_delivery
 
@@ -230,4 +231,4 @@ def test_plain_forecast_failure_names_the_workspace_and_plant(
                 plant.name,
                 f"{workspace}: {system.tenant.name}",
             ]
-            assert body.endswith(reminder_footer())
+            assert body.endswith(f"{reminder_footer()}\n{reminders_url(delivery.schedule.region)}")

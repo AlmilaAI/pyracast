@@ -21,8 +21,9 @@ KEPT_HEADERS = ("Auto-Submitted", "X-Auto-Response-Suppress", "Content-Language"
 ORIGIN = "https://pyracast.example"
 RECIPIENT = "reader@example.com"
 FOOTERS = {
-    "en": "The workspace administrators choose who receives this email.",
-    "tr": "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler.",
+    "en": "The workspace administrators choose the send time, the updates and the recipients.",
+    "tr": "Gönderim saatini, güncellemeleri ve al\u0131c\u0131lar\u0131 "
+    "çal\u0131şma alan\u0131 yöneticileri belirler.",
 }
 
 
@@ -152,7 +153,11 @@ def test_every_reminder_mail_names_its_plant_workspace_and_who_manages_its_recip
 
     message = sent(reminder)
 
-    assert str(message.body).endswith(f"\n\n--\n{FOOTERS[language]}")
+    region = reminder.schedule.region
+    settings = f"/w/{region.tenant_id}/plants/{region.pk}/settings/?view=reminders"
+    foot = str(message.body).rpartition("\n\n--\n")[2].splitlines()
+    assert foot[0] == FOOTERS[language]
+    assert foot[1].endswith(settings)
     if kind == "forecast":
         assert FOOTERS[language] in " ".join(unescape(str(message.alternatives[0][0])).split())
     assert {name: message.extra_headers[name] for name in KEPT_HEADERS} == {
