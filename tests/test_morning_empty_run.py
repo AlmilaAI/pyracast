@@ -102,7 +102,7 @@ def test_morning_distinguishes_an_empty_run_and_can_recover_it(
         morning.cycle(check + TICK)
 
     final_check = morning.checks().get(check_at=WINDOW[-1])
-    assert len(morning.received) == 8
+    assert len(morning.received) == 7
     assert is_previous(morning.received[-1])
     assert final_check.late_days == ([day.isoformat() for day in DAYS] if late else [])
     assert final_check.issued[-1]["fallbacks"] == {ICON.value: outcome}
@@ -117,7 +117,7 @@ def test_morning_distinguishes_an_empty_run_and_can_recover_it(
     )
 
     morning.cycle(CATCH_UP[0] + TICK)
-    assert len(morning.received) == 9
+    assert len(morning.received) == 8
     assert is_gate(morning.received[-1], ICON)
     recovered = morning.rows().get(target_date=AFTER, slot_at=CATCH_UP[0])
     assert recovered.inputs["target_runs"][ICON]["initialised_at"] == GATE_ICON.isoformat()

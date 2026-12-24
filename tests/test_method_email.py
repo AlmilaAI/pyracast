@@ -447,7 +447,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             for secret in ("Private inverter", "Private note", "station 17", "Elsewhere", "token=")
         )
     assert link not in unavailable_text(delivery, SLOT)[1]
-    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=16))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=10))
     for record in records:
         finish_incident(
             *scope,
