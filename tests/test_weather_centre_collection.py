@@ -502,15 +502,20 @@ def test_german_run_is_read_before_the_update_window(clock: str, expected: bool)
 
 
 @pytest.mark.usefixtures("feed")
-def test_german_run_comes_before_the_days_before_and_is_tried_again_soon() -> None:
+def test_german_run_comes_before_the_days_before_and_rests_after_each_reading() -> None:
     for run in (ensemble_run(DAY), evening_run(DAY), cloud_run(DAY)):
         keep(run)
-    actor = MagicMock()
 
-    for minutes in (0, 6, 12):
-        now = NIGHT.replace(hour=3, minute=10) + timedelta(minutes=minutes)
+    sent = []
+    for minute in range(25):
+        actor = MagicMock()
+        now = NIGHT.replace(hour=3, minute=10) + timedelta(minutes=minute)
         collection.dispatch_centre_run(actor, now=now)
-        assert Run.of_job(actor.send.call_args.args[0]) == icon_run(DAY)
+        if [Run.of_job(call.args[0]) for call in actor.send.call_args_list] == [icon_run(DAY)]:
+            sent.append(minute)
+
+    # A reading may take seven minutes.
+    assert sent == [0, 10, 20]
 
 
 @pytest.mark.usefixtures("feed")

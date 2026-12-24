@@ -236,6 +236,23 @@ def test_service_that_stays_down_ends_at_the_limit(stores: CentreStores) -> None
     assert monotonic() - started < 10
 
 
+@pytest.mark.parametrize("trouble", ["busy", "unreachable"])
+def test_service_that_is_down_is_left_long_before_the_limit(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch, trouble: str
+) -> None:
+    monkeypatch.setattr(roads, "PART_SECONDS", 1)
+    if trouble == "busy":
+        stores.busy = 10_000
+    else:
+        monkeypatch.setitem(roads.ADDRESSES, (Source.ICON, Road.DWD), "http://127.0.0.1:9")
+    started = monotonic()
+
+    with pytest.raises(OpenMeteoError, match=FAILED):
+        _read(seconds=60)
+
+    assert monotonic() - started < 20
+
+
 def test_fifty_points_need_the_files_of_one(stores: CentreStores) -> None:
     by_place = _read(points=ICON_POINTS * 25)
 

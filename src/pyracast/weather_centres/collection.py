@@ -56,7 +56,8 @@ MORNING_WAIT = timedelta(minutes=4)
 LEAST_SECONDS = 20
 # Sources publish late by hours, never by days.
 GAP_AFTER = timedelta(days=2)
-RETRY_AFTER = timedelta(minutes=5)
+# From the latest end of a reading: old runs have their turn, and the source its rest.
+RETRY_AFTER = timedelta(minutes=3)
 RETRY_OLD_AFTER = timedelta(hours=1)
 # Of one question of the dispatcher, whose next work is the mail.
 QUERY_LIMIT = timedelta(seconds=1)
@@ -173,7 +174,7 @@ def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
         _tries[run.job] += 1
         _deferred.defer(run.job, now, until=now + RETRY_OLD_AFTER)
     elif not _waited_for(run, now):
-        _deferred.defer(run.job, now)
+        _deferred.defer(run.job, now + timedelta(seconds=most_seconds(run.source)))
     actor.send(run.job)
     return 1
 

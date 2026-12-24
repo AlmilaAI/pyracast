@@ -45,6 +45,8 @@ _MEGABYTE = 1024 * 1024
 _BUSY_PAUSE_SECONDS = 0.5
 # Connections of the German service can sink to 20 kB/s and stay there.
 STALLED_AFTER_SECONDS = 6
+# Four tries of a part that stalls, of 6, 12, 18 and 24 seconds.
+PART_SECONDS = 60
 
 
 def limits(seconds: float) -> Limits:
@@ -64,6 +66,7 @@ def _limits_for(run: Run, seconds: float) -> Limits:
         limits(seconds),
         bytes=400 * _MEGABYTE,
         stalled_after_seconds=STALLED_AFTER_SECONDS,
+        part_seconds=PART_SECONDS,
     )
 
 

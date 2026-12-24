@@ -1,4 +1,5 @@
 import json
+import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -69,6 +70,8 @@ class Limits:
     # For a store whose connections can sink to a trickle: the time of one part, before it is
     # asked for again on a new connection. Each further try of the part has as much more.
     stalled_after_seconds: float | None = None
+    # How long one part is asked for again, so that a store that is down does not take all the time.
+    part_seconds: float = math.inf
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,13 +158,18 @@ class StoreObjects:
 
     def _read(self, path: str, span: str, version: str = "") -> _Part:
         attempt = 0
+        asked = monotonic()
         while True:
             attempt += 1
             self._count_request()
             try:
                 return self._read_once(path, span, version, attempt)
             except OpenMeteoError as error:
-                if self._limits.pause is None or not self._may_pass(error):
+                if (
+                    self._limits.pause is None
+                    or not self._may_pass(error)
+                    or monotonic() - asked > self._limits.part_seconds
+                ):
                     raise
             self._limits.pause()
 
