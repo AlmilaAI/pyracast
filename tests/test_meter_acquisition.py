@@ -759,6 +759,40 @@ def test_incident_check_waits_in_place_then_leaves_the_calendar_slot_open(
     assert MeterRequirement.objects.get(pk__in=ids, period=period).reason == "nightly"
 
 
+def test_a_bad_row_in_the_expiry_sweep_costs_only_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.failures import ItemsFailedError
+    from pyracast.metering.jobs import expire_meter_jobs
+
+    system, plant = unconnected(monkeypatch)
+    link = connect(plant, system.admin)
+    jobs = EpiasCollectionJob.objects.filter(connection=link).order_by("requirement_id")
+    bad, good = jobs[:2]
+    assert bad.requirement_id
+    assert good.requirement_id
+    MeterRequirement.objects.filter(pk__in=(bad.requirement_id, good.requirement_id)).update(
+        retry_until=NOW
+    )
+    locked = acquisition._locked
+
+    def damaged(identifier: int) -> MeterRequirement:
+        if identifier == bad.requirement_id:
+            raise ValueError("a value nobody foresaw")
+        return locked(identifier)
+
+    monkeypatch.setattr(acquisition, "_locked", damaged)
+    with pytest.raises(ItemsFailedError):
+        expire_meter_jobs(NOW)
+
+    for job in (bad, good):
+        job.refresh_from_db()
+    assert bad.requirement
+    assert good.requirement
+    assert (bad.requirement.status, bad.status) == ("pending", "pending")
+    assert (good.requirement.status, good.status) == ("failed", "superseded")
+
+
 def test_same_night_reopen_replaces_cancelled_checks_and_resumes_partial_yesterday(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
