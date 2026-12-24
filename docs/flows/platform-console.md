@@ -32,8 +32,9 @@ review plants and workspaces, change settings and read records.
 - Overview, plant list and Operations are read-only without provider or mail calls, counting from
   the [health report](delivery-health-check.md): action first, then delays, waiting work and reviews. Operations lists production imports without file names or contents,
   open forecast updates of eligible workspaces and links to every record list.
-- Emails writes to chosen people of one company: the operator's own text, or a plant's hourly error beside
-  that of its first KGÜP ([email-transport](email-transport.md#emails-to-companies)).
+- Emails writes to chosen people of one company: the operator's own text, a plant's hourly error beside
+  that of its first KGÜP ([email-transport](email-transport.md#emails-to-companies)), or a numbered
+  [offer](company-offers.md) to one of them.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the

@@ -20,8 +20,8 @@ from pyracast.accounts.authorization import Platform, lock_platform_operator
 from pyracast.accounts.models import Tenant
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
-from pyracast.outreach import departure, mailbox
-from pyracast.outreach.composition import Composed, compose
+from pyracast.outreach import departure, mailbox, offers
+from pyracast.outreach.composition import Composed
 from pyracast.outreach.models import (
     COMMITTED,
     TRANSMITTED,
@@ -29,6 +29,7 @@ from pyracast.outreach.models import (
     Contact,
     ContactReason,
     HeldBack,
+    OutreachFile,
     OutreachKind,
     OutreachMail,
     OutreachOutcome,
@@ -36,6 +37,7 @@ from pyracast.outreach.models import (
     RefusalSource,
     SenderDetails,
 )
+from pyracast.outreach.offer_mail import compose_mail, seller_of
 from pyracast.outreach.people import Firm, Person, firm_of, own_address, team, unfamiliar_domain
 from pyracast.outreach.queue import day_ended, lock_day, return_to_draft
 from pyracast.outreach.refusals import record_mail_refusal, refused
@@ -269,11 +271,12 @@ class Offer:
 
 
 def offer(mails: Sequence[OutreachMail], sender: SenderDetails | None, now: datetime) -> Offer:
-    composed = compose(mails[0], sender)
+    composed = compose_mail(mails[0], sender, now)
     workday = departure.next_workday(now)
     shown = (
         *((mail.pk, mail.revision) for mail in mails),
         composed.html,
+        *((file.name, hashlib.sha256(file.content).hexdigest()) for file in composed.files),
         workday.isoformat(),
     )
     return Offer(tuple(mails), composed, workday, hashlib.sha256(repr(shown).encode()).hexdigest())
@@ -313,11 +316,33 @@ def _refuse_ended_day(sender: SenderDetails, planned_at: datetime) -> None:
         )
 
 
+def _issue_offer(
+    mail: OutreachMail, sender: SenderDetails, now: datetime, planned_at: datetime
+) -> None:
+    """Also a reminder leaves only while its offer waits for an answer."""
+    messages = {
+        HeldBack.OFFER_EXPIRED: _("The offer's last day has passed. Change its dates first."),
+        HeldBack.OFFER_ANSWERED: _("An answer to this offer is recorded; no reminder is sent."),
+        HeldBack.PLANT_GONE: _("This plant no longer belongs to the company."),
+        HeldBack.NOT_CONNECTED: _(
+            "The offer left from another mailbox. Connect that one to send the reminder."
+        ),
+    }
+    if found := offers.obstacle(mail, planned_at):
+        raise DomainError(ErrorCode.INVALID_REQUEST, messages[found], status=409)
+    if mail.kind == OutreachKind.OFFER:
+        offers.issue(mail.offer, offers.istanbul_day(now), seller_of(sender))
+
+
 def _plan(
     mail: OutreachMail, composed: Composed, sender: SenderDetails, planned_at: datetime
 ) -> None:
     mail.sender_name, mail.text, mail.html = sender.name, composed.text, composed.html
     mail.status, mail.held_back, mail.planned_at = OutreachStatus.PLANNED, "", planned_at
+    mail.save()
+    OutreachFile.objects.bulk_create(
+        OutreachFile(mail=mail, name=file.name, content=file.content) for file in composed.files
+    )
 
 
 @transaction.atomic
@@ -357,10 +382,15 @@ def plan_mails(
             % {"limit": DAILY_MAILS, "left": left},
         )
     for mail in waiting:
+        _issue_offer(mail, sender, now, planned_at)
         _plan(mail, looked_at.composed, sender, planned_at)
-        mail.save()
         _log(operator, mail, CHANGE, f"Planned for {planned_at.isoformat()}.")
     return waiting
+
+
+def _reads_as(mail: OutreachMail, composed: Composed) -> bool:
+    files = [bytes(file.content) for file in mail.files.order_by("pk")]
+    return mail.html == composed.html and files == [file.content for file in composed.files]
 
 
 def _refuse_repeated_figures(waiting: Sequence[OutreachMail]) -> None:
@@ -407,18 +437,23 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
         raise DomainError(ErrorCode.INVALID_REQUEST, _("Your account has no email address."))
     planned_at = departure.after_the_morning(now)
     _refuse_ended_day(sender, planned_at)
-    original = waiting[0]
-    if open_copy := OutreachMail.objects.filter(
-        copy_of=original, status__in=(OutreachStatus.PLANNED, OutreachStatus.SENDING)
-    ).first():
-        return open_copy
+    original, address = waiting[0], operator.email.lower()
+    for open_copy in OutreachMail.objects.select_for_update().filter(
+        copy_of=original,
+        address=address,
+        status__in=(OutreachStatus.PLANNED, OutreachStatus.SENDING),
+    ):
+        if _reads_as(open_copy, looked_at.composed):
+            return open_copy
+        if open_copy.transmit_started_at is None:
+            open_copy.delete()
     copy = OutreachMail(
         kind=original.kind,
         submission=submission,
         copy_of=original,
         firm_name=original.firm_name,
         recipient_name=original.recipient_name,
-        address=operator.email.lower(),
+        address=address,
         subject=original.subject,
         message=original.message,
         closing=original.closing,
@@ -427,7 +462,6 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
         created_at=now,
     )
     _plan(copy, looked_at.composed, sender, planned_at)
-    copy.save()
     _log(operator, copy, ADDITION, "Sent a copy to the operator.")
     return copy
 
@@ -464,6 +498,17 @@ def record_outcome(
     if outcome == OutreachOutcome.NO_MORE_MAIL:
         record_mail_refusal(mail, RefusalSource.TOLD, timezone.now(), recorded_by=operator.pk)
     _log(operator, mail, CHANGE, "Recorded the outcome.")
+
+
+@transaction.atomic
+def record_note(access: Platform, mail_id: int, note: str) -> None:
+    operator = _operator(access)
+    mail = OutreachMail.objects.select_for_update().get(
+        pk=mail_id, copy_of=None, status__in=TRANSMITTED
+    )
+    mail.note = note
+    mail.save(update_fields=["note"])
+    _log(operator, mail, CHANGE, "Changed the note.")
 
 
 @dataclass(frozen=True)

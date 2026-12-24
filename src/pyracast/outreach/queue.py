@@ -2,6 +2,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from email.utils import make_msgid
 from functools import partial
 
 from django.contrib.auth.models import User
@@ -26,9 +27,9 @@ from pyracast.mail.errors import (
     PermanentlyNotSentError,
     SendCancelledError,
 )
-from pyracast.mail.send import send
+from pyracast.mail.send import send, sending_domain
 from pyracast.notifications.transmitting import sender_at_work
-from pyracast.outreach import departure, mailbox
+from pyracast.outreach import departure, mailbox, offers
 from pyracast.outreach.composition import from_address, with_refusal_token
 from pyracast.outreach.models import (
     TRANSMITTED,
@@ -93,12 +94,14 @@ def return_to_draft(mail: OutreachMail, reason: HeldBack) -> None:
     """Only for a mail that certainly did not leave: it goes out after a new decision alone."""
     mail.status, mail.held_back = OutreachStatus.DRAFT, reason
     mail.revision += 1
-    mail.sender_name = mail.text = mail.html = ""
+    mail.sender_name = mail.text = mail.html = mail.message_id = ""
     mail.planned_at = mail.published_at = mail.transmit_started_at = mail.finished_at = None
     mail.refusal_token_hash = None
     mail.attempts = 0
     release(mail)
     mail.save()
+    mail.files.all().delete()
+    offers.withdraw_unsent(mail)
     logger.info("outreach_mail_held_back mail_id=%s reason=%s", mail.pk, reason)
 
 
@@ -168,7 +171,6 @@ def _obstacle(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -
         return HeldBack.NOT_CONNECTED
     if day_ended(sender, now):
         return HeldBack.DAILY_LIMIT
-    lock_address(mail.address)
     if mail.copy_of_id is None and refused(mail.address):
         return HeldBack.REFUSED
     if not _still_of_the_firm(mail) or (mail.for_the_team_only and mail.member_id is None):
@@ -179,7 +181,7 @@ def _obstacle(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -
         and not mail.comparison.belongs_to(mail.tenant_id)
     ):
         return HeldBack.PLANT_GONE
-    return None
+    return offers.obstacle(mail, now)
 
 
 def _sender() -> SenderDetails | None:
@@ -213,9 +215,12 @@ def _authorize(
     between this marker and the operator's stop."""
     with transaction.atomic():
         mail = _lock_with_recipient(mail_id)
-        now = clock()
         if mail is None or not carries(mail, token, OutreachStatus.SENDING):
             return False
+        lock_address(mail.address)
+        offers.offer_of(mail)
+        # Read after the last lock: the day or the hours of departure may end during the wait.
+        now = clock()
         if expired(mail, now):
             _recover(mail, now)
             return False
@@ -232,12 +237,23 @@ def _authorize(
         message.subject, message.body, message.to = mail.subject, text, [mail.address]
         message.from_email = from_address(mail.sender_name)
         message.attach_alternative(html, "text/html")
+        for file in mail.files.order_by("pk"):
+            message.attach(file.name, bytes(file.content), "application/pdf")
+        _address_thread(mail, message)
         if mail.kind == OutreachKind.TABLE and mail.comparison is not None:
             table = mail.comparison
             message.attach(table.table_name, bytes(table.table), XLSX_MIME)
         mail.transmit_started_at = now
         mail.save()
         return True
+
+
+def _address_thread(mail: OutreachMail, message: EmailMultiAlternatives) -> None:
+    mail.message_id = make_msgid(domain=sending_domain(message.from_email))
+    message.extra_headers["Message-ID"] = mail.message_id
+    if (offer := offers.offer_of(mail)) and mail.kind == OutreachKind.REMINDER:
+        message.extra_headers["In-Reply-To"] = offer.mail.message_id
+        message.extra_headers["References"] = offer.mail.message_id
 
 
 def _transmitted(mail_id: int, token: uuid.UUID) -> OutreachMail | None:
@@ -276,7 +292,8 @@ def _record_not_sent(mail_id: int, token: uuid.UUID, now: datetime, error: NotSe
     elif error.code in _UNUSABLE_MAILBOX:
         SenderDetails.objects.filter(pk=1).update(mailbox_refused_at=now)
         logger.error("outreach_mailbox_refused mail_id=%s error_code=%s", mail_id, error.code)
-    if mail is None:
+    # A recorded answer is newer than what the server says late, so the mail stays as it is.
+    if mail is None or mail.outcome:
         return
     if error.code == MailFailure.RATE_LIMITED:
         return_to_draft(mail, HeldBack.DAILY_LIMIT)
@@ -352,9 +369,17 @@ def forget_notes_of_deleted_workspaces(_cutoff: datetime, limit: int) -> int:
 @transaction.atomic
 def settle_after_restore(now: datetime) -> None:
     """The archive cannot tell what left after its dump: a marked mail is uncertain, and any
-    other open one waits for a new decision that says so."""
-    for mail in OutreachMail.objects.select_for_update().exclude(status__in=TRANSMITTED):
-        if mail.transmit_started_at is not None:
+    other open one waits for a new decision that says so. A planned offer counts as sent, since
+    it may bind; so may the numbers taken after the dump."""
+    mails = list(OutreachMail.objects.select_for_update().exclude(status__in=TRANSMITTED))
+    offers.pass_forgotten_numbers(now)
+    for mail in mails:
+        planned_offer = (
+            mail.kind == OutreachKind.OFFER
+            and mail.copy_of_id is None
+            and mail.status != OutreachStatus.DRAFT
+        )
+        if mail.transmit_started_at is not None or planned_offer:
             _finish(mail, OutreachStatus.UNCERTAIN, now)
         else:
             return_to_draft(mail, HeldBack.RESTORED)

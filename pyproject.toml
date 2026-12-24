@@ -25,6 +25,7 @@ dependencies = [
     "openpyxl==3.1.5",
     "numpy>=2.5.4",
     "omfiles>=1.2.0",
+    "fpdf2==2.9.0",
     "gribberish>=1.13.1",
     "pyfive>=1.3.1",
 ]
@@ -52,6 +53,7 @@ dev = [
     "types-polib>=1.2.0.20261202",
     "types-psutil>=7.2.2.20261111",
     "types-pyyaml>=6.0.12.20261103",
+    "pypdf>=7.4.2",
 ]
 
 [project.scripts]
@@ -67,6 +69,8 @@ build-backend = "uv_build"
 [tool.uv]
 prerelease = "disallow"
 no-build = true
+# fpdf2 needs Pillow only for pictures made of pixels; an offer's PDF holds text and a vector logo.
+exclude-dependencies = ["pillow"]
 no-binary-package = ["h5py", "pyyaml"]
 
 [tool.ruff]

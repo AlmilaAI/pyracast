@@ -1,0 +1,6 @@
+{% extends "mail/outreach.html" %}
+{% block body %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{{ greeting }}</p>
+<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{{ sent_on }} günü {{ offer.plant_name }} için {{ offer.years }} tahmin hizmeti teklifimizi <span style="font-family:Arial,Helvetica,sans-serif;white-space:nowrap;">(No&nbsp;{{ offer.number }})</span> göndermiştim; teklif yine ekte. {{ offer.fee|capfirst }} {{ offer.net }} + KDV; teklif {{ offer.valid }} günü sonuna kadar geçerli.</p>
+<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">Kararınız için eksik bir bilgi varsa bu e-postayı yanıtlamanız yeterli, telefonla da anlatabilirim.</p>
+<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">Şu an ihtiyacınız yoksa sorun değil; bu teklif için başka hatırlatma göndermeyeceğim.</p>
+{% endblock %}

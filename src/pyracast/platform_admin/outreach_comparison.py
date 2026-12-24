@@ -1,5 +1,4 @@
 import uuid
-from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
@@ -25,17 +24,19 @@ from pyracast.outreach.comparisons import (
 from pyracast.outreach.evidence import next_to_close
 from pyracast.outreach.figures import Origin, Period, Verdict
 from pyracast.outreach.models import TRANSMITTED, Comparison, OutreachKind, OutreachMail
-from pyracast.outreach.people import chosen, firm_of
+from pyracast.outreach.people import chosen, firm_of, greeting_of_all
 from pyracast.outreach.statement import month_name, span_name
 from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.platform_admin.forms import form_data, submitted
 from pyracast.platform_admin.outreach import (
     SECTION,
+    Pages,
     _addressees,
     _chosen_firm,
-    _guarded,
     _platform,
+    _same_people,
     firm_query,
+    kind_choices,
 )
 from pyracast.platform_admin.outreach_comparison_forms import (
     CLOSING_SENTENCES,
@@ -84,9 +85,10 @@ def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRo
 def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     firm = _chosen_firm(request)
     addressees = _addressees(request, firm)
+    whom = f"{reverse('admin:workspace_email_people')}?{firm_query(firm)}"
     if not addressees:
         messages.error(request, _("Choose at least one person."))
-        return redirect(f"{reverse('admin:workspace_email_people')}?{firm_query(firm)}")
+        return redirect(whom)
     plants = list(comparable_plants(firm))
     asked = request.GET.get("plant", "")
     plant = next((plant for plant in plants if str(plant.pk) == asked), None)
@@ -123,7 +125,9 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
         period = rows[data["period"]].period
         with translation.override("tr"):
             span = span_name(period.first, period.last)
-        subject, message = comparison_text(compared.plant.name, span)
+        subject, message = comparison_text(
+            greeting_of_all(addressees), compared.plant.name, span, to_a_user=to_a_user
+        )
         written = operations.write_drafts(
             _platform(request),
             data["submission"],
@@ -139,7 +143,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
     if response := submitted(request, form, write):
         return response
     next_month, closes_on = next_to_close(departure.local(now).date())
-    text_page = f"{reverse('admin:workspace_email_text')}?{request.GET.urlencode()}"
+    text_page = f"{reverse('admin:workspace_email_text')}?{_same_people(request)}"
     return site.workspace_response(
         request,
         SECTION,
@@ -160,7 +164,8 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
             ),
             "next_month": month_name(next_month),
             "closes_on": closes_on,
-            "text_page": text_page,
+            "back": whom,
+            "kinds": kind_choices(request, firm, OutreachKind.COMPARISON, len(addressees)),
             "introduction": f"{text_page}&introduce={plant.pk}" if plant else "",
         },
         status=400 if request.method == "POST" else 200,
@@ -188,7 +193,7 @@ def write_table(request: HttpRequest, mail_id: int) -> HttpResponse:
         if not people:
             messages.error(request, _("This person can get no emails from us any more."))
             return redirect("admin:workspace_email", mail_id=mail.pk)
-        subject, message = table_text(comparison.plant_name)
+        subject, message = table_text(greeting_of_all(people), comparison.plant_name)
         try:
             operations.write_drafts(
                 _platform(request),
@@ -215,10 +220,9 @@ def table(request: HttpRequest, comparison_id: int) -> HttpResponse:
     )
 
 
-def routes(site: PlatformAdminSite) -> tuple[tuple[str, Callable[..., HttpResponse], str], ...]:
-    pages: tuple[tuple[str, Callable[..., HttpResponse], str], ...] = (
+def pages(site: PlatformAdminSite) -> Pages:
+    return (
         ("emails/comparison/", partial(new_comparison, site=site), "workspace_email_comparison"),
         ("emails/<int:mail_id>/table/", write_table, "workspace_email_table"),
         ("emails/comparisons/<int:comparison_id>/", table, "workspace_email_comparison_table"),
     )
-    return tuple((path, _guarded(view, site), name) for path, view, name in pages)

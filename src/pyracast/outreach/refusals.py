@@ -65,8 +65,9 @@ def issue_token(mail: OutreachMail) -> str:
 
 
 @sensitive_variables("token")
-def _mail_of(token: str) -> OutreachMail:
-    mail = OutreachMail.objects.filter(refusal_token_hash=invitation_digest(token)).first()
+def _mail_of(token: str, *, locked: bool = False) -> OutreachMail:
+    mails = OutreachMail.objects.select_for_update() if locked else OutreachMail.objects
+    mail = mails.filter(refusal_token_hash=invitation_digest(token)).first()
     if mail is None:
         raise DomainError(ErrorCode.NOT_FOUND, status=404)
     return mail
@@ -87,7 +88,11 @@ def refusal_preview(token: str) -> tuple[str, bool]:
 @sensitive_variables("token")
 @transaction.atomic
 def refuse_by_link(token: str, now: datetime) -> str:
-    mail = _mail_of(token)
+    # The mail before its address, as the worker and the operator lock them.
+    mail = _mail_of(token, locked=True)
     record_mail_refusal(mail, RefusalSource.LINK, now)
-    OutreachMail.objects.filter(pk=mail.pk, outcome="").update(outcome=OutreachOutcome.NO_MORE_MAIL)
+    if not mail.outcome:
+        mail.outcome = OutreachOutcome.NO_MORE_MAIL
+        mail.revision += 1
+        mail.save(update_fields=["outcome", "revision"])
     return masked(mail.address)

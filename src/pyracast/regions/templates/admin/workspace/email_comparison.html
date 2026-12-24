@@ -2,16 +2,17 @@
 {% load i18n l10n %}
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
-{% block backlink %}<a class="back-link" href="{{ text_page }}">{% translate "Write your own text" %}</a>{% endblock %}
+{% block backlink %}<a class="back-link" href="{{ back }}">{% translate "Back" %}</a>{% endblock %}
 {% block lead %}<p class="lead">{% translate "Step 2 of 3" %} · {{ names|join:", " }} · {{ firm.name }}</p>{% endblock %}
 {% block content %}<div class="form-page">
   {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
+  {% include "admin/workspace/email_kinds.html" %}
   {% if plants|length > 1 %}<form method="get" class="panel form">
     {% for key, value in asked %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
-    <div class="field"><label for="plant">{% translate "Plant" %}</label><select id="plant" name="plant">{% for each in plants %}<option value="{{ each.pk|unlocalize }}"{% if each.pk == plant.pk %} selected{% endif %}>{{ each.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="plant">{% translate "Plant" %}:</label><select id="plant" name="plant"{% if compared %} data-compared-plant="{{ plant.pk|unlocalize }}"{% endif %}>{% for each in plants %}<option value="{{ each.pk|unlocalize }}"{% if each.pk == plant.pk %} selected{% endif %}>{{ each.name }}</option>{% endfor %}</select></div>
     <div class="form-actions"><button type="submit" class="btn">{% translate "Compare" context "console" %}</button></div>
   </form>{% endif %}
-  {% if compared %}<form method="post" class="panel form">{% csrf_token %}
+  {% if compared %}<form method="post" class="panel form" data-compared-figures>{% csrf_token %}
     {{ form.submission }}<input type="hidden" name="seen" value="{{ seen }}">
     {% if rows %}<div class="field"><fieldset><legend>{{ plant.name }}: {% translate "our error beside the first KGÜP" %}</legend>
       {% for row in rows %}<label><input type="radio" name="period" value="{{ forloop.counter0 }}"{% if form.period.value|stringformat:"s" == forloop.counter0|stringformat:"s" %} checked{% endif %}{% if not row.sendable %} disabled{% endif %}><span class="cell"><span>{{ row.label }}{% if row.result %}: {{ row.result }}{% endif %}</span><span class="row-meta">{{ row.span }}{% if row.reason %}. {{ row.reason }}{% endif %}</span></span></label>{% endfor %}
@@ -19,7 +20,8 @@
     {% if sendable %}
       <p class="row-meta">{% if recalculated %}{% translate "These forecasts were recalculated later; the email says so." %} {% endif %}{% translate "The longest period always stands second in the email." %}</p>
       {% include "admin/workspace/field.html" with field=form.closing %}
-      <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Continue: look at the email" %}</button></div>
+      <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Continue: look at the email" %}</button>
+        <a class="text-link" href="{% url 'admin:workspace_emails' %}">{% translate "Cancel" context "console" %}</a></div>
     {% else %}
       <p class="callout callout--warn">{% translate "No period of this plant can be sent now." %} {% blocktranslate with date=closes_on|date:"j F" %}{{ next_month }} can be compared from {{ date }}.{% endblocktranslate %}</p>
       <div class="form-actions"><a class="btn" href="{{ introduction }}">{% translate "Write an introduction without figures" %}</a></div>

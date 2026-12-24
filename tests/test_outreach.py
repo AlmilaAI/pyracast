@@ -1,4 +1,3 @@
-import re
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -61,6 +60,7 @@ from tests.support.outreach import (
     platform_operator,
     seen,
     sender,
+    token_of,
 )
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -111,13 +111,6 @@ def fails(error: BaseException) -> Callable[[], None]:
         raise error
 
     return fail
-
-
-def token_of(message: EmailMultiAlternatives) -> str:
-    found = re.search(r"/app/stop-emails/#token=([\w-]+)", str(message.body))
-    assert found is not None
-    assert f"#token={found[1]}" in str(message.alternatives[0][0])
-    return found[1]
 
 
 def test_a_mail_leaves_once_from_the_separate_mailbox(

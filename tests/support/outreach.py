@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, ClassVar
@@ -6,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.core.mail.backends.base import BaseEmailBackend
 
 from pyracast.accounts.authorization import Platform
@@ -121,3 +122,10 @@ def plan(
     operator: User, submission: UUID, now: datetime, when: When = When.SOON
 ) -> list[OutreachMail]:
     return operations.plan_mails(Platform(operator), submission, seen(submission, now), when)
+
+
+def token_of(message: EmailMultiAlternatives) -> str:
+    found = re.search(r"/app/stop-emails/#token=([\w-]+)", str(message.body))
+    assert found is not None
+    assert f"#token={found[1]}" in str(message.alternatives[0][0])
+    return found[1]

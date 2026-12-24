@@ -1460,3 +1460,6 @@ a.stat:hover {
     padding-top: 0;
     border-top: 0;
 }
+.form:not(:has([name="answer"][value="accepted"]:checked)) .offer-acceptance {
+    display: none;
+}
