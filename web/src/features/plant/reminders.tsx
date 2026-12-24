@@ -19,6 +19,7 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { sectionUnavailable } from "@/lib/on-demand";
 import {
     EMPTY,
+    PLAN_DUE,
     edited,
     type Answer,
     type Desk,
@@ -47,10 +48,11 @@ const START: Panel = { draft: EMPTY, outcome: "none", dropped: [] };
 function ReminderView({ answer }: { answer: Answer }) {
     const t = useTranslations("Reminders");
     if (!answer.enabled) return null;
+    const updated = answer.updates === "plan" && answer.send_time < PLAN_DUE;
     return (
         <>
             <p>
-                {t(answer.updates === "none" ? "sendTimeOnly" : "sendTime", {
+                {t(updated ? "sendTime" : "sendTimeOnly", {
                     time: answer.send_time,
                 })}
             </p>

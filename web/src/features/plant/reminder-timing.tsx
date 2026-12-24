@@ -5,13 +5,12 @@ import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { Select } from "@/ui/form";
 import type { Form } from "./reminder-body";
-import type { Answer, Draft } from "./reminder-draft";
+import { PLAN_DUE, type Answer, type Draft } from "./reminder-draft";
 
 type SendTime = Answer["send_time"];
 
 const MARKET_ZONE = "Europe/Istanbul";
 const OFFERS_NEAR: SendTime = "12:00";
-const PLAN_DUE: SendTime = "15:30";
 const SEND_TIMES = [
     "09:00",
     "09:30",
@@ -55,10 +54,11 @@ export function ReminderTiming({
     const today =
         !!next && plantDay(timezone, 0, new Date(next)) === plantDay(timezone);
     const over = form.sendTime <= format.clock(new Date(), timezone);
+    const ahead = !!next && new Date(next) > new Date();
     const nextEmail = () => {
         if (!next || !form.enabled) return undefined;
         if (form.sendTime !== answer.send_time)
-            return today && over ? t("leavesOnSave") : undefined;
+            return today && ahead && over ? t("leavesOnSave") : undefined;
         return t(today ? "nextToday" : "nextTomorrow", {
             time: format.clock(next, timezone),
         });

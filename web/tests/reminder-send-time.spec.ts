@@ -13,7 +13,7 @@ test.use({ locale: "en-US" });
 const labels = {
     en: {
         line: "Every day at 09:00; again if the forecast changes.",
-        lineAlone: "Every day at 14:00",
+        lineAlone: (time: string) => `Every day at ${time}`,
         time: "Send time",
         next: "Next email: tomorrow 09:00",
         none: "Do not send again",
@@ -33,7 +33,7 @@ const labels = {
     },
     tr: {
         line: "Her gün saat 09:00; tahmin değişirse yeniden.",
-        lineAlone: "Her gün saat 14:00",
+        lineAlone: (time: string) => `Her gün saat ${time}`,
         time: "Gönderim saati",
         next: "Sıradaki e-posta: yarın 09:00",
         none: "Tekrar gönderilmesin",
@@ -185,36 +185,40 @@ for (const language of ["en", "tr"] as const) {
         await expect(time).toHaveAccessibleDescription("");
     });
 
-    test(`a member reads an email without updates in ${language}`, async ({
-        page,
-    }) => {
-        const { account } = await reminderApi(page, {
-            enabled: true,
-            sendTime: "14:00",
-            updates: "none",
-            viewer: () => true,
+    for (const [sendTime, updates] of [
+        ["14:00", "none"],
+        ["15:30", "plan"],
+    ] as const)
+        test(`a member reads an email at ${sendTime} with the answer ${updates} as daily alone in ${language}`, async ({
+            page,
+        }) => {
+            const { account } = await reminderApi(page, {
+                enabled: true,
+                sendTime,
+                updates,
+                viewer: () => true,
+            });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            await page.route("**/api/tenants/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        tenantRow({
+                            id: 1,
+                            name: "Sunfield Energy",
+                            role: "viewer",
+                        }),
+                    ]),
+                }),
+            );
+            await page.goto(`${plantPath}/settings/?view=reminders`);
+            await expect(
+                page.getByText(words.lineAlone(sendTime), { exact: true }),
+            ).toBeVisible();
         });
-        await page.route("**/api/session/", (route) =>
-            route.fulfill({
-                json: { ...sessionIdentity(account.current), language },
-            }),
-        );
-        await page.route("**/api/tenants/", (route) =>
-            route.fulfill({
-                json: paged([
-                    tenantRow({
-                        id: 1,
-                        name: "Sunfield Energy",
-                        role: "viewer",
-                    }),
-                ]),
-            }),
-        );
-        await page.goto(`${plantPath}/settings/?view=reminders`);
-        await expect(
-            page.getByText(words.lineAlone, { exact: true }),
-        ).toBeVisible();
-    });
 
     test(`a member reads the enabled email schedule as text in ${language}`, async ({
         page,

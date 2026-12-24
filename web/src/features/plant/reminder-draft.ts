@@ -9,6 +9,9 @@ export type Choice = Role | null;
 export type Body = Schemas["ReminderInput"];
 export type Previewed = Schemas["ReminderPreviewOutput"];
 
+// The last updates start just before the plan is due.
+export const PLAN_DUE: Answer["send_time"] = "15:30";
+
 export type Row = { id: number; text: string };
 export const rowsOf = (values: string[]): Row[] =>
     (values.length ? values : [""]).map((text, id) => ({ id, text }));
