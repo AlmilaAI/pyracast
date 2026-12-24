@@ -54,8 +54,8 @@ class Candidate:
 
     internal: bool = False
     turn: tuple[int, ...] = ()
-    # A read of the whole market serves every plant, the mailed ones too.
-    rank: int = CustomerRank.MAILED
+    # A shared publication is collected by the plans that need it, so it never goes before one.
+    rank: int = CustomerRank.SILENT
 
 
 PATHS = {
