@@ -4,11 +4,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
 from django.urls import reverse
-from django.utils.text import format_lazy
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
-from pyracast.notifications.send_window import REGULAR_SEND_TIME
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.delivery_health import HealthReport, check
 
@@ -116,12 +114,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "regular_mail_not_planned": Presentation(
         gettext_lazy("Daily email not planned"),
-        format_lazy(
-            gettext_lazy(
-                "The daily email was due at {time}, but none was planned. Look first at the "
-                "dispatcher's log on the server."
-            ),
-            time=REGULAR_SEND_TIME.strftime("%H:%M"),
+        gettext_lazy(
+            "The daily email was due, but none was planned. Look first at the dispatcher's log "
+            "on the server."
         ),
         PLANTS,
         "action",

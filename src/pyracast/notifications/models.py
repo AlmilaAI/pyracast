@@ -1,4 +1,5 @@
 import uuid
+from datetime import time
 
 from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
@@ -51,6 +52,16 @@ class RecipientRole(models.TextChoices):
     BCC = "bcc", "Bcc"
 
 
+DEFAULT_SEND_TIME = time(9)
+# Before 09:00 the morning's forecast is not ready yet.
+SEND_TIMES = tuple(time(*divmod(minute, 60)) for minute in range(9 * 60, 20 * 60 + 1, 30))
+
+
+class ForecastUpdates(models.TextChoices):
+    NONE = "none", gettext_lazy("Do not send again")
+    PLAN = "plan", gettext_lazy("Send again until 15:30")
+
+
 class ReminderSchedule(models.Model):
     configured_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True
@@ -62,11 +73,22 @@ class ReminderSchedule(models.Model):
     effective_from = models.DateTimeField()
     language = models.CharField(max_length=2, choices=Language, default=Language.EN)
     revision = models.PositiveIntegerField(default=0)
+    send_time = models.TimeField(default=DEFAULT_SEND_TIME, db_default=DEFAULT_SEND_TIME)
+    updates = models.CharField(
+        max_length=4,
+        choices=ForecastUpdates,
+        default=ForecastUpdates.PLAN,
+        db_default=ForecastUpdates.PLAN,
+    )
 
     class Meta:
         constraints = (
             models.UniqueConstraint(fields=("region",), name="%(class)s_region_uniq"),
             choices_check("language", Language),
+            choices_check("updates", ForecastUpdates),
+            models.CheckConstraint(
+                condition=models.Q(send_time__in=SEND_TIMES), name="%(class)s_send_time_chk"
+            ),
         )
 
     def __str__(self) -> str:
