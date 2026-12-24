@@ -15,22 +15,19 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.authorization import Platform
-from pyracast.hosted_weather.capacity import ACCESS_CODES
 from pyracast.method_forecasts.weather_accounts import (
+    AccountStep,
     record_weather_opening_balance,
     resolve_weather_incident,
     set_weather_unverified_exposure,
     update_weather_terms,
     weather_account,
 )
-from pyracast.openmeteo.access import Road
 
 from .weather_history import HISTORY_ANCHOR
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
-
-    from pyracast.hosted_weather.models import WeatherIncident
 
 REFERENCE = gettext_lazy("Reference (invoice, ticket or release ID)")
 EVIDENCE_DATE = gettext_lazy("Evidence date (UTC)")
@@ -51,6 +48,14 @@ PROOFS = {
     "provider_clarification": gettext_lazy("Provider clarification and remedy confirmed"),
     "pricing_updated": gettext_lazy("Updated verified weight rules"),
     "endpoint_fixed": gettext_lazy("Request contract or endpoint fixed"),
+}
+STEPS = {
+    AccountStep.FINISH_KEY_CHANGE: gettext_lazy("Finish the change of the weather key."),
+    AccountStep.RESTORE_ACCESS: gettext_lazy(
+        "Check the payment or the key. The paid access returns by itself once the service "
+        "accepts the same key."
+    ),
+    AccountStep.RESOLVE_INCIDENT: gettext_lazy("Resolve the open incident below."),
 }
 CHOICES = {
     "quota_exceeded": ("quota_renewal", "capacity_available"),
@@ -201,18 +206,6 @@ def save_account(request: HttpRequest, action: str) -> HttpResponse:
     return redirect(reverse("admin:workspace_settings", fragment=HISTORY_ANCHOR))
 
 
-def _to_do(condition: str, incidents: list[WeatherIncident]) -> StrOrPromise:
-    if condition:
-        return _("Finish the change of the weather key.")
-    paid = {incident.kind for incident in incidents if incident.service.mode == Road.PAID}
-    if paid & ACCESS_CODES.keys():
-        return _(
-            "Check the payment or the key. The paid access returns by itself once the service "
-            "accepts the same key."
-        )
-    return _("Resolve the open incident below.") if paid else ""
-
-
 def panel(now: datetime) -> dict[str, Any]:
     data: dict[str, Any] = weather_account(now)
     terms = data["terms"]
@@ -265,5 +258,5 @@ def panel(now: datetime) -> dict[str, Any]:
             del form.fields["remedy_note"]
         resolutions.append((incident, KINDS[incident.kind], form))
     data["resolutions"] = resolutions
-    data["to_do"] = _to_do(data["condition"], data["incidents"])
+    data["to_do"] = STEPS.get(data["next_step"], "")
     return data

@@ -17,11 +17,13 @@ from pyracast.hosted_weather.capacity import Admission, admission, item_spec
 from pyracast.hosted_weather.coordination import ARMED_CLAIM_TTL, sweep_expired_weather_claims
 from pyracast.hosted_weather.grid_changes import classify_run_comparability
 from pyracast.hosted_weather.models import (
+    AttemptOutcome,
     HostedRun,
     MorningOpportunity,
     Usage,
     WeatherAcquisitionConflict,
     WeatherIncident,
+    WeatherPurchaseAttempt,
     WeatherService,
     WeatherUsage,
 )
@@ -317,6 +319,18 @@ def test_the_console_asks_for_nothing_on_a_good_morning(morning: Morning) -> Non
     assert "The last weather came from the paid access on" in text
     assert "with that morning's weather: 1 of 1 plants</p>" in text
     assert "Weather access: nothing to do." in text
+
+
+def test_the_console_names_no_source_for_weather_that_no_forecast_could_use(
+    morning: Morning,
+) -> None:
+    morning_version(morning)
+    morning.cycle(REFERENCE + TICK)
+    WeatherPurchaseAttempt.objects.update(outcome=AttemptOutcome.STORED_UNUSABLE)
+    client, _ = verified_admin()
+    page = client.get(reverse("admin:workspace_settings"))
+    assert page.status_code == 200
+    assert "The last weather came" not in page.content.decode()
 
 
 def test_a_slow_morning_leaves_the_free_request_to_the_next_check(morning: Morning) -> None:

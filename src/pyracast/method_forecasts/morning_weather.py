@@ -3,7 +3,12 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from pyracast.forecast_method.contract import Member
-from pyracast.hosted_weather.models import AttemptBuyer, AttemptStatus, WeatherPurchaseAttempt
+from pyracast.hosted_weather.models import (
+    AttemptBuyer,
+    AttemptOutcome,
+    AttemptStatus,
+    WeatherPurchaseAttempt,
+)
 from pyracast.openmeteo.access import Road
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
 from pyracast.plants.morning_work import issuable_plant, morning_phase
@@ -37,9 +42,13 @@ class MorningWeather:
 def _last_run() -> LastRun | None:
     row = (
         WeatherPurchaseAttempt.objects.filter(
-            buyer=AttemptBuyer.MORNING, status=AttemptStatus.SETTLED, stored_run__isnull=False
+            buyer=AttemptBuyer.MORNING,
+            status=AttemptStatus.SETTLED,
+            stored_run__isnull=False,
+            weatherreceipt__isnull=False,
         )
-        .order_by("-settled_at")
+        .exclude(outcome=AttemptOutcome.STORED_UNUSABLE)
+        .order_by("-settled_at", "-pk")
         .values_list("weatherreceipt__service__mode", "settled_at")
         .first()
     )
@@ -58,12 +67,14 @@ def _has_the_mornings_runs(runs: Mapping[str, Mapping[str, str]], morning: datet
 
 def morning_weather(now: datetime) -> MorningWeather:
     morning = morning_of(now)
-    plants = MethodSlotJob.objects.filter(
-        morning_phase(),
-        issuable_plant("plant__"),
-        slot_at=morning,
-        plant__region__tenant__is_internal=False,
-    ).values("plant_id")
+    plants = list(
+        MethodSlotJob.objects.filter(
+            morning_phase(),
+            issuable_plant("plant__"),
+            slot_at=morning,
+            plant__region__tenant__is_internal=False,
+        ).values_list("plant_id", flat=True)
+    )
     issued = (
         MethodIssue.objects.filter(
             plant_id__in=plants,
@@ -79,7 +90,7 @@ def morning_weather(now: datetime) -> MorningWeather:
     complete = [_has_the_mornings_runs(runs or {}, morning) for runs in issued]
     return MorningWeather(
         morning.date(),
-        plants.count(),
+        len(plants),
         complete.count(True),
         complete.count(False),
         _last_run(),

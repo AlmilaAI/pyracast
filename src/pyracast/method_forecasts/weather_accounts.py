@@ -2,6 +2,7 @@ import logging
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from functools import partial
 
 from django.contrib.admin.models import CHANGE, LogEntry
@@ -14,6 +15,7 @@ from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import Platform, WorkspaceAccess
 from pyracast.hosted_weather.capacity import (
+    ACCESS_CODES,
     capacity,
     fingerprints,
     lock_service,
@@ -38,7 +40,7 @@ from pyracast.hosted_weather.models import (
     WeatherTerms,
     WeatherUsage,
 )
-from pyracast.openmeteo.access import Access, configured_access
+from pyracast.openmeteo.access import Access, Road, configured_access
 from pyracast.openmeteo.client import ExchangeKind
 
 from .morning_weather import morning_weather
@@ -436,6 +438,26 @@ def change_weather_credential(access: WorkspaceAccess, action: str, deployment_r
     )
 
 
+class AccountStep(StrEnum):
+    FINISH_KEY_CHANGE = "finish_key_change"
+    RESTORE_ACCESS = "restore_access"
+    RESOLVE_INCIDENT = "resolve_incident"
+
+
+def _next_step(condition: str, incidents: Iterable[WeatherIncident]) -> AccountStep | None:
+    if condition:
+        return AccountStep.FINISH_KEY_CHANGE
+    paid = [incident for incident in incidents if incident.service.mode == Road.PAID]
+    refusals = [incident for incident in paid if incident.kind in ACCESS_CODES]
+    # A refusal of an earlier key never closes by itself, so only a person can open the access.
+    if refusals and all(
+        incident.credential_generation == incident.service.credential_generation
+        for incident in refusals
+    ):
+        return AccountStep.RESTORE_ACCESS
+    return AccountStep.RESOLVE_INCIDENT if paid else None
+
+
 def weather_account(now: datetime) -> dict[str, object]:
     service = WeatherService.objects.select_related("active_terms").get(mode="paid")
     terms = service.active_terms
@@ -473,6 +495,10 @@ def weather_account(now: datetime) -> dict[str, object]:
         amount = diagnostics["weight"]
         totals["diagnostics"] = [count, amount]
         totals["history"] = [period.non_ops_calls - count, period.non_ops_weight - amount]
+    condition = weather_credential_condition(service)
+    incidents = list(
+        WeatherIncident.objects.filter(status="open").select_related("service").order_by("pk")
+    )
     return dict(
         terms=terms,
         revision=service.revision,
@@ -480,7 +506,8 @@ def weather_account(now: datetime) -> dict[str, object]:
         rolling=room.rolling,
         credential_generation=service.credential_generation,
         deployment=service.credential_deployment_ref,
-        condition=weather_credential_condition(service),
+        condition=condition,
+        next_step=_next_step(condition, incidents),
         morning=morning_weather(now),
         known=room.known_ops + room.known_other,
         buffer=service.unverified_opening_weight,
@@ -492,9 +519,7 @@ def weather_account(now: datetime) -> dict[str, object]:
         cooldown=service.rate_limited_until
         if service.rate_limited_until and service.rate_limited_until > now
         else None,
-        incidents=list(
-            WeatherIncident.objects.filter(status="open").select_related("service").order_by("pk")
-        ),
+        incidents=incidents,
         reopened_at=WeatherIncident.objects.filter(
             service=service, resolution_evidence_kind=REQUEST_ACCEPTED
         ).aggregate(at=Max("resolved_at"))["at"],
