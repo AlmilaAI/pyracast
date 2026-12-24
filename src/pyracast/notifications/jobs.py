@@ -1,8 +1,10 @@
 import enum
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, close_old_connections, transaction
@@ -353,11 +355,19 @@ def _only_on_page(delivery: NotificationDelivery, now: datetime) -> bool:
     return plant is not None and record_too_short(delivery, plant.pk, now)
 
 
-def _readiness(delivery: NotificationDelivery, now: datetime, *, outages_read: bool) -> Readiness:
+def _readiness(
+    delivery: NotificationDelivery,
+    now: datetime,
+    *,
+    outages_read: bool,
+    on_unread: Callable[[], None],
+) -> Readiness:
     """A check that fails spends the attempt it would save."""
     try:
         with transaction.atomic():
-            if defer_for_morning_forecast(delivery, now, outages_read=outages_read):
+            if defer_for_morning_forecast(
+                delivery, now, outages_read=outages_read, on_unread=on_unread
+            ):
                 return Readiness.WAIT
             provisional = _only_on_page(delivery, now)
     except Exception as error:
@@ -440,12 +450,32 @@ def _claim(delivery_id: int, clock: Clock, *, outages_read: bool = True) -> Remi
             .defer("prepared_message")
             .first()
         )
-        assessment = assess_delivery(peek, clock.now()) if peek else None
+        if peek and not outages_read:
+            _postpone_update(delivery_id, clock)
+            return None
+        assessment = _assess_update(peek, clock) if peek else None
         try:
             return _claim_assessed(delivery_id, clock, assessment, outages_read=outages_read)
         except FigureChangedError:
             continue
     return None
+
+
+def _assess_update(delivery: NotificationDelivery, clock: Clock) -> Assessment | None:
+    try:
+        return assess_delivery(delivery, clock.now())
+    except DatabaseError:
+        _unread_outages.found_by(delivery, clock)
+        raise
+
+
+def _postpone_update(delivery_id: int, clock: Clock) -> None:
+    with transaction.atomic():
+        for delivery in locked_deliveries(Q(pk=delivery_id, status__in=WAITING)):
+            if delivery_closed(delivery, now := clock.now()):
+                close_update(delivery)
+            else:
+                _defer_unprepared(delivery, now)
 
 
 def _claim_assessed(
@@ -486,7 +516,14 @@ def _claim_assessed(
             _skip(delivery, NotificationDeliveryError.MISSED_SCHEDULE)
             return None
         _catch_up(delivery, now)
-        readiness = _readiness(delivery, now, outages_read=outages_read)
+        readiness = _readiness(
+            delivery,
+            now,
+            outages_read=outages_read,
+            on_unread=lambda: transaction.on_commit(
+                partial(_unread_outages.found_by, delivery, clock), robust=True
+            ),
+        )
         if readiness is Readiness.WAIT:
             return None
         if readiness is Readiness.PROVISIONAL:
@@ -560,7 +597,7 @@ def _prepare_or_defer(
         except Exception as error:
             _log_unprepared(claim, error)
     try:
-        if not claim.delivery.is_update and outages_read:
+        if outages_read:
             outages_read = not _unread_outages.found_by(claim.delivery, clock)
         if not outages_read and _leaves_as_issued(claim.delivery, clock.now()):
             return _prepare(claim, clock, outages_read=False)
