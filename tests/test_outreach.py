@@ -11,7 +11,7 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.core.exceptions import ValidationError
 from django.core.mail import EmailMultiAlternatives
-from django.db import connections
+from django.db import connections, transaction
 from django.test import Client, override_settings
 from django.utils import timezone
 
@@ -721,7 +721,8 @@ def test_an_erased_account_keeps_only_what_was_sent(operator: User, mailbox: typ
     waiting = plan(operator, draft(operator, firm), NOON)[0]
     other = Firm("Göl Örnek")
     add_contact(operator, other, user.email)
-    operations.forget_person(user.pk, {user.email})
+    with transaction.atomic():
+        operations.forget_person(user.pk, {user.email})
     assert list(OutreachMail.objects.all()) == [sent_mail]
     assert not Contact.objects.exists()
     queue.send_outreach_mail(waiting.pk, LEAVES)

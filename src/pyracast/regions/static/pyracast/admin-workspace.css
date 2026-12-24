@@ -935,6 +935,10 @@ a.stat:hover {
 .callout p + p {
     margin-top: 8px;
 }
+.callout > .btn,
+.callout > form {
+    margin-top: 12px;
+}
 .notice--warning,
 .callout--warn {
     border-color: var(--amber-684);
@@ -1088,6 +1092,7 @@ a.stat:hover {
 }
 .field input[type="checkbox"],
 .field input[type="radio"] {
+    flex: none;
     width: 24px;
     height: 24px;
     margin: 0;

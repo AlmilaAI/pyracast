@@ -4,6 +4,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from allauth.mfa.models import Authenticator
 from django.contrib.auth.models import User
 from django.core import mail
 from django.test import Client, override_settings
@@ -38,7 +39,8 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> None:
 def console() -> Client:
     client, user = verified_admin()
     User.objects.filter(pk=user.pk).update(email="deniz@operator.example")
-    with_proof(client, user, "mfa", age=0, reauthenticated=True)
+    factor = Authenticator.objects.get(user=user)
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type="totp", id=factor.pk)
     return client
 
 
@@ -295,9 +297,7 @@ def test_an_answer_of_no_more_mail_joins_the_list(console: Client) -> None:
     assert "disabled" in refused
 
 
-def test_a_support_visit_and_a_firm_see_no_email(
-    console: Client, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_member_cannot_open_the_emails(console: Client) -> None:
     firm, user = firm_with_team()
     write(console, firm)
     member = Client()
