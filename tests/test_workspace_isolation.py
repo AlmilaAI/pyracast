@@ -3839,53 +3839,6 @@ def test_meter_history_and_training_stay_local_through_a_handover(
     ).exists()
 
 
-@pytest.mark.parametrize("hour", [0, 12])
-def test_reconnecting_during_another_plants_service_keeps_the_detector(
-    monkeypatch: pytest.MonkeyPatch, hour: int
-) -> None:
-    from pyracast.incidents.detection_state import OutageDetectionScan
-    from pyracast.method_forecasts.outage_runtime import _claim
-    from tests.support.outage_scan import (
-        STOP_AT_END,
-        STOP_AT_START,
-        history_limit,
-        local_midnight,
-        new_scan,
-        outcome,
-        scan_days,
-        scan_through,
-    )
-    from tests.support.plant_capacity import FIRST, SECOND, make_capacity_site
-    from tests.support.plant_capacity import MORNING as SCAN_TIME
-    from tests.support.plant_operations import make_plant
-
-    south, b = make_plant(monkeypatch, label="south")
-    site = make_capacity_site(monkeypatch, [FIRST, SECOND], label="north")
-    plant, admin = site.plant, site.system.admin
-    day = timedelta(days=1)
-    attach(monkeypatch, plant, admin, SCAN_TIME - 20 * day)
-    stop = SCAN_TIME.date() - 6 * day
-    scan_days(monkeypatch, {stop: STOP_AT_END, stop + day: STOP_AT_START})
-    scan = new_scan(site)
-    scan_through(scan, stop)
-    kept = outcome(site)
-    assert kept.candidates
-    floor = history_limit(site)
-    steps = waiting_steps(SCAN_TIME).get(plant.region_id, ())
-    release(monkeypatch, plant, admin, SCAN_TIME - 5 * day)
-    attach(monkeypatch, b, south.admin, SCAN_TIME - 5 * day)
-    at = local_midnight(plant, stop + 2 * day) + timedelta(hours=hour)
-    attach(monkeypatch, plant, admin, at)
-    assert history_limit(site) == floor
-    assert outcome(site) == kept
-    assert waiting_steps(SCAN_TIME).get(plant.region_id, ()) == steps
-    OutageDetectionScan.objects.filter(pk=scan.pk).update(next_scan_at=SCAN_TIME)
-    claim = _claim(scan.pk, SCAN_TIME)
-    assert claim
-    assert claim.start_day == stop + day
-    assert claim.state == kept.detector
-
-
 def test_two_workspaces_share_catalogues_unit_editions_and_isolate_failures_and_purges(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

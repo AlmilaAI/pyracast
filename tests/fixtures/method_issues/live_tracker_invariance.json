@@ -4881,15 +4881,5 @@
     ],
     "resolution_minutes": 60,
     "start": "2026-12-03T21:00:00+00:00"
-  },
-  "reference_series": [
-    [
-      "dwd_mtg_open_meteo",
-      "dwd_sis_europe_africa_v4/tracking-geometry-transfer-v1"
-    ],
-    [
-      "solcast_estimated_actuals",
-      "reference-power-transfer-v1"
-    ]
-  ]
+  }
 }

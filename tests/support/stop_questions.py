@@ -16,7 +16,6 @@ from pyracast.incidents.candidates import (
     LinkCandidate,
     RejectCandidate,
     review_candidate,
-    sync_signals,
     take_back_refusal,
 )
 from pyracast.incidents.models import (
@@ -34,10 +33,9 @@ from pyracast.openmeteo.satellite import GHI_VARIABLE
 from pyracast.plants.capacity import Correct, Row, Values, capacity_rows, current_capacity
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
-from pyracast.plants.outage_signals import OutageSignal
 from pyracast.plants.parameters import PlantParameters
 from tests.support.domain import System, make_system
-from tests.support.outage_scan import record_outage
+from tests.support.outage_records import record_outage
 from tests.support.production_changes import edit, write
 from tests.support.satellite import satellite_provider
 
@@ -200,34 +198,6 @@ class StandingPlant:
             self.plant.pk,
             current_capacity(self.plant.pk).revision,
             Correct(row),
-        )
-
-    def detect(self, *bounds: datetime) -> None:
-        """What the detector of partial losses reports for hours from each pair of bounds."""
-        intervals = [
-            [start.isoformat(), end.isoformat()]
-            for start, end in zip(bounds[::2], bounds[1::2], strict=True)
-        ]
-        first, last = bounds[0], bounds[-1]
-        sync_signals(
-            self.plant.pk,
-            signals=[
-                OutageSignal(
-                    "short_stop",
-                    first,
-                    last,
-                    last,
-                    1.0,
-                    0.0,
-                    30.0,
-                    "recovered",
-                    {"comparison_intervals": intervals},
-                    "test",
-                )
-            ],
-            evaluated_at=timezone.now(),
-            evidence_start=first,
-            evidence_end=last,
         )
 
     def prices(self, day: date, zero: Iterable[int]) -> None:

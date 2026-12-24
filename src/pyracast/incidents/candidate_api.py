@@ -19,7 +19,6 @@ from pyracast.incidents.candidates import (
     review_candidate,
     take_back_refusal,
 )
-from pyracast.incidents.detection_state import DetectionDataStatus, detection_status
 from pyracast.incidents.models import OutageCandidate, OutagePriority, OutageReviewStatus
 from pyracast.method_forecasts.forecast_update_impact import created_incidents_impact
 from pyracast.plants.api import ScopedView
@@ -81,9 +80,6 @@ class OutageCandidatePage(serializers.Serializer[dict[str, Any]]):
     next = serializers.URLField(allow_null=True)
     previous = serializers.URLField(allow_null=True)
     results = OutageCandidateOutput(many=True)
-    data_status = serializers.ChoiceField(choices=DetectionDataStatus.choices)
-    evaluated_at = serializers.DateTimeField(allow_null=True)
-    processed_through = serializers.DateField(allow_null=True)
 
 
 class OutageCandidatesView(ScopedView[OutageCandidate]):
@@ -98,17 +94,8 @@ class OutageCandidatesView(ScopedView[OutageCandidate]):
     )
     def get(self, _request: Request, **_kwargs: Any) -> Response:
         plant = self.plant()
-        status = detection_status(plant)
         page = cast(list[OutageCandidate], self.paginate_queryset(_review_order(plant)))
-        response = self.get_paginated_response(OutageCandidateOutput(page, many=True).data)
-        response.data.update(
-            {
-                "data_status": status["data_status"],
-                "evaluated_at": status["evaluated_at"],
-                "processed_through": status["processed_through"],
-            }
-        )
-        return response
+        return self.get_paginated_response(OutageCandidateOutput(page, many=True).data)
 
 
 def _review_order(plant: Plant) -> QuerySet[OutageCandidate]:

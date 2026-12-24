@@ -12,7 +12,6 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.incidents.evidence import (
-    current_incident_revision_ids,
     pinned_incidents,
     select_incidents,
 )
@@ -278,11 +277,9 @@ def test_incident_updates_and_validation() -> None:
     ],
     ids=["reversed", "empty", "naive"],
 )
-def test_current_revisions_are_read_only_over_an_aware_nonempty_range(
-    start: datetime, end: datetime
-) -> None:
+def test_outages_are_read_only_over_an_aware_nonempty_range(start: datetime, end: datetime) -> None:
     with pytest.raises(ValueError, match="aware, nonempty interval"):
-        current_incident_revision_ids(1, start, end)
+        select_incidents(1, start, end, datetime(2026, 11, 3, tzinfo=UTC))
 
 
 def test_active_incident_reconfirmation_uses_current_configuration() -> None:

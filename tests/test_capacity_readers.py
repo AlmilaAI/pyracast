@@ -10,18 +10,13 @@ from django.db import IntegrityError, transaction
 from django.urls import reverse
 
 from pyracast.accounts.authorization import Member, Platform
+from pyracast.forecast_method.contract import DatedFacts
 from pyracast.forecasts.faults import DamagedStoredDataError
-from pyracast.incidents.capacity_in_service import DatedInService, capacity_in_service
-from pyracast.incidents.detection_state import (
-    OutageDetectionScan,
-    OutageReferenceSource,
-)
+from pyracast.incidents.capacity_in_service import dated_facts_in_service
 from pyracast.incidents.evidence import select_incidents
-from pyracast.incidents.models import OutageCandidate, OutageCandidateEvidence, PlantIncident
+from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import live_partial_outages, save_incident
 from pyracast.irradiance import local_day_bounds
-from pyracast.method_forecasts import outage_runtime
-from pyracast.method_forecasts.outage_runtime import _claim, _publish, evaluate_claim
 from pyracast.method_forecasts.retrospective import read_selection
 from pyracast.method_forecasts.runtime import refusal
 from pyracast.method_forecasts.status import retrospective_lines
@@ -35,6 +30,7 @@ from pyracast.plants.incident_forecasts import MethodDayPower, incident_scenario
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
+    MeasurementBasis,
     MethodIssueStatus,
     Plant,
     PlantCapacity,
@@ -44,7 +40,6 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.numerics import MODEL_VERSION, PowerInterval
 from pyracast.plants.operations import request_calibration, revise_plant
-from pyracast.plants.outage_signals import DetectionHour, ReferencePiece
 from pyracast.plants.parameters import declared_parameters
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.production_changes import PreparedChange, capacity_warnings
@@ -56,15 +51,6 @@ from tests.support.api import verified_admin
 from tests.support.errors import raises_code
 from tests.support.invariants import stored_again
 from tests.support.method_issues import capacity_of, enrol_capacity, neutral_plant, rows_at
-from tests.support.outage_scan import (
-    STOP_AT_END,
-    STOP_AT_START,
-    fresh_scan,
-    listed,
-    new_scan,
-    scan_days,
-    scan_through,
-)
 from tests.support.plant_capacity import (
     EARLIEST,
     FUTURE,
@@ -132,10 +118,12 @@ def test_a_panel_figure_is_below_the_first_days_panels_and_stays_absolute(
     incident.refresh_from_db()
     assert incident.available_dc_mw == 60
     rows = capacity_rows(capacity_of(site.plant))
-    assert capacity_in_service(rows, live_partial_outages(site.plant.pk), "Europe/Istanbul") == (
-        DatedInService(EARLIEST, 121.08, 93.01),
-        DatedInService(date(2026, 3, 1), 60, 93.01),
-        DatedInService(STEP, 60, 100),
+    assert dated_facts_in_service(
+        rows, live_partial_outages(site.plant.pk), "Europe/Istanbul", MeasurementBasis.NET_EXPORT
+    ) == (
+        DatedFacts(EARLIEST, 121.08, 93.01),
+        DatedFacts(date(2026, 3, 1), 60, 93.01),
+        DatedFacts(STEP, 60, 100),
     )
 
 
@@ -220,128 +208,6 @@ def test_a_panel_record_requires_a_positive_finite_value(
         PlantIncident.objects.filter(pk=incident.pk).update(available_dc_mw=value)
     incident.refresh_from_db()
     assert incident.available_dc_mw == 60
-
-
-def processed_scan(site: CapacitySite, **changes: Any) -> OutageDetectionScan:
-    assert site.plant.current_configuration_id is not None
-    scan, _ = OutageDetectionScan.objects.update_or_create(
-        plant=site.plant,
-        defaults={
-            "configuration_id": site.plant.current_configuration_id,
-            "next_scan_at": MORNING,
-            "processed_through": TODAY - DAY,
-            **changes,
-        },
-    )
-    return scan
-
-
-def decided_candidates(site: CapacitySite) -> list[dict[str, Any]]:
-    incident = save_incident(
-        Member(site.system.member),
-        site.system.tenant.pk,
-        site.system.region.pk,
-        site.plant.pk,
-        **incident_values(60),
-    )
-    for index, status in enumerate(("confirmed", "rejected")):
-        start = datetime(2026, 3, 7 + index, 9, tzinfo=UTC)
-        end = start + 2 * HOUR
-        candidate = OutageCandidate.objects.create(
-            plant=site.plant,
-            kind="short_stop",
-            status="stale",
-            priority="red",
-            starts_at=start,
-            observed_through=end,
-            actual_mwh=0,
-            expected_mwh=100,
-            severity=1,
-            evidence={"configuration_id": site.plant.current_configuration_id},
-            evidence_start=start,
-            evidence_end=end,
-            evaluated_at=MORNING,
-            algorithm_version="recorded",
-            tracked_from=start,
-            tracked_through=end,
-            review_status=status,
-            reviewed_at=MORNING,
-            reviewed_by=site.system.member,
-            incident=incident if status == "confirmed" else None,
-        )
-        OutageCandidateEvidence.objects.create(candidate=candidate, revision=1, support=[])
-    return [
-        dict(row)
-        for row in OutageCandidate.objects.filter(plant=site.plant).order_by("pk").values()
-    ]
-
-
-def test_scan_uses_each_days_grid_limit_in_its_outage_evidence(
-    capacity_site: CapacitySite,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    before = date(2026, 3, 7)
-    scan = processed_scan(capacity_site, processed_through=before - DAY)
-    claim = _claim(scan.pk, MORNING)
-    assert claim is not None
-
-    def reference_day(
-        configuration: object,
-        day: date,
-        *args: object,
-        **kwargs: object,
-    ) -> tuple[DetectionHour, ...]:
-        start = datetime.combine(day, datetime.min.time(), UTC) + 9 * HOUR
-        return tuple(
-            DetectionHour(
-                start + index * HOUR,
-                start + (index + 1) * HOUR,
-                (ReferencePiece(1, 150, None),),
-                measured,
-            )
-            for index, measured in enumerate((0, 0, 95))
-        )
-
-    monkeypatch.setattr(outage_runtime, "comparable_day", reference_day)
-    batch = replace(
-        claim,
-        start_day=before,
-        end_day=before + DAY,
-        reference_source=OutageReferenceSource.SOLCAST,
-    )
-    result = evaluate_claim(batch, MORNING)
-    assert result.processed_through == before + DAY
-    assert [signal.expected_mwh for signal in result.signals] == pytest.approx([186.02, 200])
-
-
-@pytest.mark.parametrize(
-    ("operation", "values"),
-    [("add", FUTURE), ("correct", {"entry": 2, **SECOND, "inverter_station_count": 28})],
-    ids=["planned-row", "station-count"],
-)
-def test_a_scan_claimed_before_a_capacity_save_cannot_publish(
-    capacity_site: CapacitySite, operation: str, values: dict[str, Any]
-) -> None:
-    site = capacity_site
-    assert site.plant.current_configuration_id is not None
-    scan, _ = OutageDetectionScan.objects.update_or_create(
-        plant=site.plant,
-        defaults={
-            "configuration_id": site.plant.current_configuration_id,
-            "next_scan_at": MORNING,
-            "processed_through": TODAY - 2 * DAY,
-        },
-    )
-    claim = _claim(scan.pk, MORNING)
-    assert claim is not None
-    evaluated = evaluate_claim(claim, MORNING)
-    response = site.save(operation, **values)
-    assert response.status_code == 200, response.content
-    _publish(claim, evaluated, MORNING)
-    scan.refresh_from_db()
-    assert scan.processed_through == TODAY - 2 * DAY
-    assert scan.next_scan_at <= MORNING
-    assert scan.claimed_until is None
 
 
 def test_calibration_window_cannot_start_before_the_current_capacity_row(
@@ -634,34 +500,6 @@ def test_the_archive_skips_a_day_before_the_list_and_prepares_the_covered_day(
     )
     prepared = prepare_forecast_issuances(snapshot)
     assert [item.target_date for item in prepared] == [TODAY]
-
-
-def published(site: CapacitySite) -> list[tuple[str, datetime, float, float]]:
-    return sorted(
-        (
-            row["kind"],
-            datetime.fromisoformat(row["starts_at"]),
-            row["expected_mwh"],
-            row["actual_mwh"],
-        )
-        for row in listed(site)
-    )
-
-
-def test_a_stop_continues_across_two_covered_days_scanned_in_separate_batches(
-    capacity_site: CapacitySite, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    site = capacity_site
-    day = date(2025, 12, 1)
-    scan_days(monkeypatch, {day - DAY: STOP_AT_END, day: STOP_AT_START})
-    scan = new_scan(site)
-    scan_through(scan, day - DAY)
-    scan_through(scan, day)
-    continued = published(site)
-    start = datetime.combine(day - DAY, time(11), UTC)
-    assert continued == [("short_stop", start, 180.0, 0.0)]
-    fresh_scan(site, day)
-    assert continued == published(site)
 
 
 def test_stored_outage_evidence_needs_a_positive_panel_figure(

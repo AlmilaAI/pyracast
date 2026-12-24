@@ -31,13 +31,16 @@ from pyracast.hosted_weather.selection import admissible_runs
 from pyracast.openmeteo.access import Access, Mode, configured_access
 from pyracast.openmeteo.client import ExchangeMeter, ExchangeSpec, OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_run
-from pyracast.openmeteo.satellite import SatelliteRequest, fetch_satellite_light
+from pyracast.openmeteo.satellite import (
+    SatelliteRequest,
+    fetch_satellite_light,
+    satellite_area_supported,
+)
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from pyracast.plants.models import Plant, active_plant
 from pyracast.update_clock import catch_up_checks, morning_of
 
 from .gate import DAY
-from .outage_sources import satellite_area_supported
 from .stop_light import LATE_LIGHT
 from .weather_accounts import reopen_accepted_access
 from .weather_feeds import current_point_feeds

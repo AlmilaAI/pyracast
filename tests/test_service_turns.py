@@ -418,8 +418,6 @@ def test_ordinary_work_displaces_internal_claims_in_secondary_lanes(
     from pyracast.forecasts.jobs.claim import claim
     from pyracast.forecasts.jobs.ready import pending_job_ids
     from pyracast.forecasts.models import CollectionJob
-    from pyracast.incidents.detection_state import DetectionDataStatus, OutageDetectionScan
-    from pyracast.method_forecasts import outage_runtime
     from pyracast.plants import training
     from pyracast.plants.models import CalibrationRun
 
@@ -437,12 +435,6 @@ def test_ordinary_work_displaces_internal_claims_in_secondary_lanes(
             window_end=NOW.date() - timedelta(days=1),
             cutoff_at=NOW,
         )
-        OutageDetectionScan.objects.create(
-            plant=plant,
-            configuration=plant.current_configuration,
-            next_scan_at=NOW,
-            data_status=DetectionDataStatus.REFERENCE_UNVERIFIED,
-        )
     system, plant = internal
     private = CollectionJob.objects.get(binding=system.binding, scheduled_for=NOW)
     assert private.pk not in pending_job_ids(NOW)
@@ -451,10 +443,6 @@ def test_ordinary_work_displaces_internal_claims_in_secondary_lanes(
         CalibrationRun.objects.get(plant=ordinary[1]).pk
     ]
     assert not training.run_calibration(CalibrationRun.objects.get(plant=plant).pk, NOW)
-    scan = OutageDetectionScan.objects.get(plant=plant)
-    assert outage_runtime._claim(scan.pk, NOW) is None
-    scan.refresh_from_db()
-    assert scan.claimed_until is None
 
 
 def test_a_security_code_displaces_internal_notices_and_reminders_at_claim(

@@ -8,27 +8,24 @@ import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import type { components } from "@/lib/schema";
 import { AsyncButton } from "@/ui/form";
-import { Notice, Tag } from "@/ui/ui";
+import { Notice } from "@/ui/ui";
 import { Resource } from "@/ui/resource";
 import {
     CandidateReview,
     decisionText,
     linkable,
-    type AskedCandidate,
     type CandidateDecision,
 } from "./candidate-review";
 import type { FoundStop, OutageRow } from "./model";
 import type { Ceilings } from "./outage-editor";
 
 type Candidate = components["schemas"]["OutageCandidate"];
-type Decision = Exclude<Candidate["review_status"], "pending">;
+type Receipt = Exclude<Candidate["review_status"], "pending" | "rejected">;
 
 const ANSWER_SHOWN_DAYS = 7;
 
 function saidRunning(candidate: Candidate) {
-    return (
-        candidate.kind === "full_stop" && candidate.review_status === "rejected"
-    );
+    return candidate.review_status === "rejected";
 }
 
 function answeredRecently(candidate: Candidate, timezone: string) {
@@ -37,13 +34,6 @@ function answeredRecently(candidate: Candidate, timezone: string) {
         !!candidate.reviewed_at &&
         plantDay(timezone, 0, new Date(candidate.reviewed_at)) >
             plantDay(timezone, -ANSWER_SHOWN_DAYS)
-    );
-}
-
-function dropPercent(actualMwh: number, expectedMwh: number): number | null {
-    if (expectedMwh <= 0) return null;
-    return Math.round(
-        Math.max(0, Math.min(1, 1 - actualMwh / expectedMwh)) * 100,
     );
 }
 
@@ -60,7 +50,7 @@ function CandidateCard({
     onTakeBack,
     review,
 }: {
-    candidate: AskedCandidate;
+    candidate: Candidate;
     timezone: string;
     canDecide: boolean;
     disabled: boolean;
@@ -96,12 +86,8 @@ function CandidateCard({
         }
     }, [hasLink, canDecide, review]);
     const time = (value: string) => format.time(value, timezone);
-    const stopped = candidate.kind === "full_stop";
     const pending = candidate.review_status === "pending";
-    const endedStop = stopped && pending && candidate.ends_at;
-    const drop = stopped
-        ? null
-        : dropPercent(candidate.actual_mwh, candidate.expected_mwh);
+    const endedStop = pending && candidate.ends_at;
     const actions = (["confirm", "link", "reject"] as const).filter(
         (action) => action !== "link" || hasLink,
     );
@@ -123,30 +109,8 @@ function CandidateCard({
                                       timezone,
                                   ),
                               })
-                            : t(`kinds.${candidate.kind}`)}
+                            : t("title")}
                     </h4>
-                    {!stopped && (
-                        <div className="tags">
-                            <Tag
-                                tone={
-                                    candidate.priority === "red"
-                                        ? "danger"
-                                        : "warning"
-                                }
-                            >
-                                {t(`priorities.${candidate.priority}`)}
-                            </Tag>
-                            <Tag
-                                tone={
-                                    candidate.status === "stale"
-                                        ? "warning"
-                                        : "neutral"
-                                }
-                            >
-                                {t(`states.${candidate.status}`)}
-                            </Tag>
-                        </div>
-                    )}
                 </div>
             </div>
             {!endedStop && (
@@ -155,26 +119,17 @@ function CandidateCard({
                         <dt>{t("start")}</dt>
                         <dd>{time(candidate.starts_at)}</dd>
                     </div>
-                    {stopped && !candidate.ends_at ? (
-                        <div>
-                            <dt>{t("endAtLeast")}</dt>
-                            <dd>{time(candidate.observed_through)}</dd>
-                        </div>
-                    ) : (
-                        candidate.status !== "ongoing" && (
-                            <div>
-                                <dt>{t("end")}</dt>
-                                <dd>
-                                    {candidate.ends_at
-                                        ? time(candidate.ends_at)
-                                        : t("endUnknown")}
-                                </dd>
-                            </div>
-                        )
-                    )}
+                    <div>
+                        <dt>{t(candidate.ends_at ? "end" : "endAtLeast")}</dt>
+                        <dd>
+                            {time(
+                                candidate.ends_at ?? candidate.observed_through,
+                            )}
+                        </dd>
+                    </div>
                 </dl>
             )}
-            {stopped && pending && !endedStop && <p>{t("stopQuestion")}</p>}
+            {pending && !endedStop && <p>{t("stopQuestion")}</p>}
             {saidRunning(candidate) && !review && (
                 <>
                     <p>
@@ -191,7 +146,6 @@ function CandidateCard({
                     )}
                 </>
             )}
-            {drop !== null && <p>{t("belowExpected", { percent: drop })}</p>}
             {canDecide && !review && (
                 <>
                     <div className="button-group">
@@ -215,9 +169,7 @@ function CandidateCard({
                                 }}
                                 onClick={() => onChoose(action)}
                             >
-                                {t(
-                                    `actions.${decisionText(candidate.kind, action)}`,
-                                )}
+                                {t(`actions.${decisionText(action)}`)}
                             </button>
                         ))}
                     </div>
@@ -285,7 +237,7 @@ export function OutageCandidates({
         id: number;
         decision: CandidateDecision;
     } | null>(null);
-    const [receipt, setReceipt] = useState<Decision>();
+    const [receipt, setReceipt] = useState<Receipt>();
     const resource = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/",
         { path: scope },
@@ -296,8 +248,9 @@ export function OutageCandidates({
     );
     const page = resource.data;
     const visible = page?.results.filter(
-        (row): row is AskedCandidate =>
-            row.kind !== "persistent_derating" &&
+        (row) =>
+            // Answers to earlier kinds of questions stay stored; no screen shows them.
+            row.kind === "full_stop" &&
             (row.review_status === "pending" ||
                 row.id === reviewId ||
                 answeredRecently(row, timezone)),
@@ -342,9 +295,7 @@ export function OutageCandidates({
     }, [reviewId, reviewDecision, receipt]);
 
     const reportable = (candidate: Candidate) =>
-        !!onReport &&
-        candidate.kind === "full_stop" &&
-        candidate.review_status === "pending";
+        !!onReport && candidate.review_status === "pending";
 
     function closeReview() {
         setReviewDecision(null);
@@ -375,7 +326,7 @@ export function OutageCandidates({
             // An answer that can be taken back stays on its own card.
             if (
                 candidate.review_status !== "pending" &&
-                !saidRunning(candidate)
+                candidate.review_status !== "rejected"
             )
                 setReceipt(candidate.review_status);
             closeReview();

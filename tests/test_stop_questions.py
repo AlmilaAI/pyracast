@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import date, datetime
 from functools import partial
@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from django.contrib.auth.models import User
-from django.db import transaction
 from django.utils import timezone, translation
 from dramatiq.brokers.stub import StubBroker
 
@@ -22,7 +21,6 @@ from pyracast.change_requests.operations import approve_request, submit_incident
 from pyracast.change_requests.queries import request_detail
 from pyracast.hosted_weather.models import SatelliteLightDay, WeatherReceipt
 from pyracast.hosted_weather.points import rounded_point
-from pyracast.incidents.candidate_retirement import withdraw_unbacked_candidates
 from pyracast.incidents.candidates import (
     ConfirmCandidate,
     RejectCandidate,
@@ -63,6 +61,7 @@ from pyracast.plants.models import Plant
 from pyracast.retention import RETENTION
 from tests.support.domain import make_system
 from tests.support.method_issues import enrol_capacity
+from tests.support.outage_cards import outage_card
 from tests.support.stop_questions import ANATOLIA, DAY, HOUR, ISTANBUL, LIT, StandingPlant
 from tests.support.workspace_screens import client_for
 
@@ -321,58 +320,6 @@ def test_worthless_hours_explain_a_stop(site: StandingPlant, free: list[int], ve
     assert (site.questions(), site.verdicts()) == ([], [])
 
 
-def test_one_event_is_asked_about_once_by_either_rule(site: StandingPlant) -> None:
-    site.measure(MONDAY, range(10, 13))
-    site.judge()
-    site.detect(site.at(MONDAY, 10), site.at(MONDAY, 12))
-    assert OutageCandidate.objects.count() == 1
-    with transaction.atomic():
-        withdraw_unbacked_candidates(
-            site.plant.pk, built=frozenset(), evaluated=None, now=timezone.now()
-        )
-    assert len(site.questions()) == 1
-
-
-@pytest.mark.parametrize(("free", "verdict"), [([], "asked"), (range(14, 17), "price")])
-def test_a_proven_stop_replaces_the_card_opened_before_its_light_came(
-    site: StandingPlant, free: Iterable[int], verdict: str
-) -> None:
-    site.prices(MONDAY, free)
-    site.sky(lambda _model, _at: None)
-    site.measure(MONDAY, range(14, 17))
-    site.judge()
-    site.detect(site.at(MONDAY, 14), site.at(MONDAY, 16))
-    [early] = OutageCandidate.objects.all()
-
-    site.sky(site.clear_sky)
-    site.clock(timezone.now() + 6 * HOUR)
-    site.judge()
-    assert site.verdicts() == [verdict]
-    assert [row.pk for row in OutageCandidate.objects.filter(retired_at__isnull=True)] == [
-        row.pk for row in site.questions()
-    ]
-    early.refresh_from_db()
-    assert early.retired_at == timezone.now()
-    site.detect(site.at(MONDAY, 14), site.at(MONDAY, 16))
-    assert OutageCandidate.objects.filter(retired_at__isnull=True).count() == len(site.questions())
-
-
-def test_a_wider_card_for_a_partial_loss_stays_the_only_question(site: StandingPlant) -> None:
-    site.detect(site.at(MONDAY, 10), site.at(MONDAY, 11), site.at(MONDAY, 13), site.at(MONDAY, 14))
-    site.measure(MONDAY, [10])
-    site.judge()
-    assert (site.questions(), site.verdicts()) == ([], ["open_question"])
-
-
-def test_a_refused_card_for_a_partial_loss_answers_for_the_stop(site: StandingPlant) -> None:
-    site.detect(site.at(MONDAY, 10), site.at(MONDAY, 12))
-    [card] = OutageCandidate.objects.all()
-    site.review(card, RejectCandidate("no"))
-    site.measure(MONDAY, range(10, 13))
-    site.judge()
-    assert (site.questions(), site.verdicts()) == ([], ["answered"])
-
-
 def test_a_question_waits_while_its_readings_are_judged_again(site: StandingPlant) -> None:
     site.measure(MONDAY, range(14, 17))
     site.judge()
@@ -489,9 +436,14 @@ def test_a_short_outage_does_not_hide_readings_that_are_still_missing(site: Stan
 
 
 def test_only_the_current_answer_about_a_stop_is_taken_back(site: StandingPlant) -> None:
-    site.detect(site.at(MONDAY, 8), site.at(MONDAY, 9))
-    [partial_loss] = OutageCandidate.objects.all()
-    site.review(partial_loss, RejectCandidate("no"))
+    partial_loss = outage_card(
+        site.plant,
+        (site.at(MONDAY, 8), site.at(MONDAY, 9)),
+        kind="persistent_derating",
+        review_status="rejected",
+        reviewed_at=timezone.now(),
+        reviewed_by=site.system.member,
+    )
     site.measure(MONDAY, range(12, 15))
     site.judge()
     [card] = site.questions()
@@ -510,7 +462,6 @@ def test_only_the_current_answer_about_a_stop_is_taken_back(site: StandingPlant)
     site.review(card, RejectCandidate("the meter was silent"))
     status, refusal = take_back(card, card.revision)
     assert (status, refusal["current"]["revision"]) == (409, card.revision + 1)
-    partial_loss.refresh_from_db()
     assert take_back(partial_loss, partial_loss.revision)[0] == 404
     status, body = take_back(card, card.revision + 1)
     assert (status, body["review_status"], body["decision_reason"]) == (200, "pending", "")
