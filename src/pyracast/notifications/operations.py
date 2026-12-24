@@ -54,7 +54,11 @@ from pyracast.notifications.recipients import (
     workspace,
     workspaces,
 )
-from pyracast.notifications.regular_plan import leaves_at_change, plan_regular
+from pyracast.notifications.regular_plan import (
+    leaves_at_change,
+    plan_regular,
+    record_possibly_sent,
+)
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, active_region, approved_at_current_revision
 
@@ -442,9 +446,11 @@ def configure_reminders(
                 NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE,
                 now,
             )
+        moved = stored.enabled and enabled and submitted.send_time != stored.send_time
+        if moved or (stored.enabled and not enabled):
+            record_possibly_sent(schedule, now)
         schedule.enabled, schedule.language = enabled, language
         schedule.send_time, schedule.updates = submitted.send_time, submitted.updates
-        moved = stored.enabled and enabled and submitted.send_time != stored.send_time
         leaves_now = moved and leaves_at_change(schedule, stored.send_time, now)
         if moved or (enabled and not stored.enabled):
             schedule.effective_from = now

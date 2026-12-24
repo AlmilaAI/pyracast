@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from django.core import mail
 from django.db import IntegrityError, connections
+from django.test import Client
 
 from pyracast.accounts.authorization import Member
 from pyracast.errors import ConflictError
@@ -16,8 +17,11 @@ from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.overview import reminder_overview
-from pyracast.notifications.regular_plan import due_slots
+from pyracast.notifications.regular_plan import due_slots, next_slot
 from pyracast.notifications.scheduler import enqueue_due, regions_missing_regular_mail
+from pyracast.orchestration import restore_hold
+from pyracast.plants.models import Plant, PlantRegimeRow
+from pyracast.plants.plan_source import files_plan
 from pyracast.regions.models import AuditEvent
 from pyracast.update_clock import morning_of
 from tests.support.concurrency import behind_open_transaction
@@ -26,7 +30,8 @@ from tests.support.method_email import TODAY, TOMORROW, finished_morning, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT, member_set
 from tests.support.refused_tables import application_role as application_role
-from tests.support.updated_forecast_mail import ALICE, MINUTE, Morning
+from tests.support.refused_tables import revoked
+from tests.support.updated_forecast_mail import ALICE, MINUTE, Morning, on_record_days
 from tests.support.updated_forecast_mail import morning as morning
 
 pytestmark = [
@@ -206,6 +211,47 @@ def test_switching_on_with_a_time_that_is_over_sends_nothing_that_day(
     assert day_of(m, day=TOMORROW) == ["10:00"]
 
 
+def test_a_time_chosen_again_after_a_skipped_email_still_brings_one(morning: Morning) -> None:
+    m = morning
+    on_record_days(m.publish(SLOT - 20 * MINUTE), 13)
+    steps: dict[str, Step] = {
+        "09:15": lambda: choose(m, "09:15", "14:00"),
+        "09:30": lambda: choose(m, "09:30", "09:00"),
+        "10:00": lambda: on_record_days(m.publish(at("10:00")), 14),
+    }
+
+    assert day_of(m, steps=steps) == ["10:00"]
+
+
+@pytest.mark.parametrize("lifted", [False, True])
+@pytest.mark.parametrize("chosen", ["09:30", "14:00", "off"])
+def test_an_email_possibly_sent_before_a_restore_does_not_leave_again(
+    morning: Morning, chosen: str, lifted: bool
+) -> None:
+    m = morning
+    m.publish(SLOT - 20 * MINUTE)
+    restored = at("10:00")
+    m.at(restored)
+    hold = restore_hold.hold_after_restore("recovery", restored).hold
+
+    def lift() -> None:
+        restore_hold.lift(m.system.admin, hold.recovery, restored, at("10:05"))
+
+    if lifted:
+        lift()
+    if chosen == "off":
+        m.configure(at("10:05"), enabled=False)
+    choose(m, "10:05", "14:00" if chosen == "off" else chosen)
+    if not lifted:
+        lift()
+
+    assert day_of(m, "10:06") == []
+
+    row = Delivery.objects.get()
+    assert (row.scheduled_for, row.status, row.last_error) == (SLOT, "skipped", "restored")
+    assert len(day_of(m, day=TOMORROW)) == 1
+
+
 def test_the_new_time_is_not_asked_of_yesterday(morning: Morning) -> None:
     m = morning
     ReminderSchedule.objects.update(effective_from=at("10:30", TODAY - DAY))
@@ -351,6 +397,33 @@ def test_an_email_on_yesterdays_forecast_is_not_repeated_for_an_outage_alone(
     assert day_of(m, "09:05", steps={"14:00": lambda: m.outage(at("14:00"))}) == []
 
 
+@pytest.mark.parametrize("calculated", [False, True])
+def test_an_email_sent_while_updating_is_completed_only_by_the_new_calculation(
+    morning: Morning, calculated: bool
+) -> None:
+    m = morning
+    choose(m, "08:00", updates="none")
+    m.publish(SLOT - 20 * MINUTE)
+
+    def calculation() -> None:
+        m.publish(at("09:30"), 40)
+        Plant.objects.update(forecast_updates_dirty_since=None)
+
+    steps: dict[str, Step] = {
+        "08:58": lambda: m.outage(at("08:58"), effect="reduced_capacity"),
+        "09:00": lambda: None,
+        "14:00": lambda: m.outage(at("14:00"), title="Second breaker"),
+    }
+    if calculated:
+        steps["09:30"] = calculation
+
+    left = day_of(m, steps=steps)
+
+    first = Delivery.objects.get(gate="")
+    assert first.tomorrow_update_status == "updating"
+    assert left == ["09:06", *(["09:45"] if calculated else [])]
+
+
 def test_an_update_that_waits_stays_back_while_the_firm_wants_none(morning: Morning) -> None:
     m = morning
     m.publish(SLOT - 20 * MINUTE)
@@ -372,7 +445,7 @@ def test_an_update_that_waits_stays_back_while_the_firm_wants_none(morning: Morn
     ("clock", "chosen", "expected"),
     [
         ("08:00", "14:00", at("14:00")),
-        ("11:00", "10:00", at("10:00", TOMORROW)),
+        ("11:00", "10:00", at("11:00")),
         ("08:00", "09:00", at("09:00")),
     ],
 )
@@ -390,6 +463,84 @@ def test_the_settings_name_the_next_email(
     assert shown.files_plan
     details = AuditEvent.objects.filter(action="reminder_schedule_updated").latest("pk").details
     assert (details["send_time"], details["updates"]) == (chosen, "none")
+
+
+def test_the_settings_name_the_email_that_is_held_and_then_tomorrows(morning: Morning) -> None:
+    m = morning
+    choose(m, "08:00", "14:00")
+    m.publish(SLOT - 20 * MINUTE)
+    m.outage(at("13:58"))
+    schedule = ReminderSchedule.objects.select_related("region").get()
+
+    assert look(m, at("14:00")) == []
+    assert next_slot(schedule, at("14:03")) == at("14:00")
+
+    assert look(m, at("14:06")) == ["14:06"]
+    assert next_slot(schedule, at("14:07")) == at("14:00", TOMORROW)
+
+
+@pytest.mark.parametrize("kind", ["put", "preview/"])
+def test_the_settings_page_sends_the_time_and_the_answer(morning: Morning, kind: str) -> None:
+    system = morning.system
+    client = Client()
+    client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
+    stored = client.get(url).json()
+    body = {
+        "enabled": True,
+        "include_workspace_members": False,
+        "language": "en",
+        "recipients": [ALICE],
+        "expected_revision": stored["revision"],
+        "expected_member_set": stored["member_set"],
+        "send_time": "14:30",
+        "updates": "none",
+    }
+
+    save = client.put if kind == "put" else client.post
+    path = url if kind == "put" else url + kind
+    answer = save(path, body, content_type="application/json")
+    refused = save(path, body | {"send_time": "14:15"}, content_type="application/json")
+
+    assert answer.status_code == 200, answer.json()
+    assert (answer.json()["send_time"], answer.json()["updates"]) == ("14:30", "none")
+    assert refused.status_code == 400
+    kept = ReminderSchedule.objects.get()
+    assert (kept.send_time, kept.updates) == (
+        (time(14, 30), "none") if kind == "put" else (time(9), "plan")
+    )
+
+
+def test_the_settings_are_saved_while_the_consumption_sites_cannot_be_read(
+    morning: Morning,
+) -> None:
+    m = morning
+    with revoked("plants_plantconsumptionsite"):
+        m.configure(at("08:00"), enabled=False)
+        shown = reminder_overview(
+            ReminderSchedule.objects.select_related("region").get(), at("08:00"), administrator=True
+        )
+
+    assert (shown.enabled, shown.files_plan) == (False, True)
+
+
+@pytest.mark.parametrize(
+    ("licence_kind", "grid_level", "seller", "expected"),
+    [
+        ("licensed", None, "self", True),
+        ("unlicensed", "transmission", "incumbent_supplier", True),
+        ("unlicensed", None, "aggregator", True),
+        ("unlicensed", "distribution", "incumbent_supplier", False),
+    ],
+)
+def test_a_plan_is_filed_for_some_plants_only(
+    licence_kind: str, grid_level: str | None, seller: str, expected: bool
+) -> None:
+    row = PlantRegimeRow(licence_kind=licence_kind, grid_level=grid_level, seller=seller)
+
+    assert files_plan("Europe/Istanbul", row) is expected
+    assert files_plan("Europe/Istanbul", None)
+    assert not files_plan("Europe/Berlin", row)
 
 
 def test_a_save_that_names_no_time_keeps_the_chosen_one(morning: Morning) -> None:

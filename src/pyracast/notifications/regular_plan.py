@@ -1,6 +1,12 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from django.db.models import Max
+from django.db.models.functions import Coalesce
+
+from pyracast.forecasts.models import RestoreHold
+from pyracast.irradiance import local_day_bounds
+from pyracast.notifications.delivery_ends import OPEN_STATUSES
 from pyracast.notifications.eligibility import region_can_notify
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -47,16 +53,31 @@ def due_slots(schedule: ReminderSchedule, now: datetime) -> list[datetime]:
 
 
 def time_is_over(schedule: ReminderSchedule, now: datetime) -> bool:
-    return _local_slot(schedule, now, schedule.send_time) <= now
+    opens = sending_since(schedule)
+    return (
+        opens is not None and opens <= now and _local_slot(schedule, now, schedule.send_time) <= now
+    )
 
 
 def next_slot(schedule: ReminderSchedule, now: datetime) -> datetime:
+    timezone = schedule.region.timezone
+    day = now.astimezone(ZoneInfo(timezone)).date()
+    held: datetime | None = (
+        NotificationDelivery.objects.filter(
+            schedule=schedule,
+            gate="",
+            status__in=OPEN_STATUSES,
+            scheduled_for__gte=local_day_bounds(day, timezone)[0],
+        )
+        .values_list("scheduled_for", flat=True)
+        .first()
+    )
+    if held is not None:
+        return held
     today = _local_slot(schedule, now, schedule.send_time)
     if now < today and not regular_deliveries(schedule, [today], now):
         return today
-    timezone = schedule.region.timezone
-    tomorrow = now.astimezone(ZoneInfo(timezone)).date() + DAY
-    return regular_slot(tomorrow, timezone, schedule.send_time)
+    return regular_slot(day + DAY, timezone, schedule.send_time)
 
 
 def plan_regular(
@@ -89,5 +110,33 @@ def leaves_at_change(schedule: ReminderSchedule, previous: time, now: datetime) 
         opens is not None
         and slot <= now
         and opens <= _local_slot(schedule, now, previous)
-        and not regular_deliveries(schedule, [slot], now)
+        and not regular_deliveries(schedule, [now], now)
     )
+
+
+def record_restored(schedule: ReminderSchedule, slot: datetime, now: datetime) -> int:
+    return NotificationDelivery.objects.create(
+        schedule=schedule,
+        scheduled_for=slot,
+        language=schedule.language,
+        region_revision=schedule.region.revision,
+        preparation_deadline=regular_deadline(slot),
+        available_at=now,
+        status=NotificationDeliveryStatus.SKIPPED,
+        last_error=NotificationDeliveryError.RESTORED,
+    ).pk
+
+
+def record_possibly_sent(schedule: ReminderSchedule, now: datetime) -> None:
+    """Call it before the schedule stops or moves: its due emails may have left an older database
+    before the restore, and no later look asks for them. A standing hold has no cutoff yet."""
+    cutoff: datetime | None = RestoreHold.objects.aggregate(
+        cutoff=Max(Coalesce("suppress_through", "restored_at"))
+    )["cutoff"]
+    if cutoff is None:
+        return
+    slots = [slot for slot in due_slots(schedule, now) if slot <= cutoff]
+    answered = regular_deliveries(schedule, slots, now) if slots else {}
+    for slot in slots:
+        if slot not in answered:
+            record_restored(schedule, slot, now)

@@ -14,7 +14,6 @@ from pyracast.forecasts.models import RestoreHold
 from pyracast.notifications.delivery_ends import SKIPPED_AS_PROVISIONAL
 from pyracast.notifications.models import (
     NotificationDelivery,
-    NotificationDeliveryError,
     NotificationDeliveryStatus,
     ReminderSchedule,
 )
@@ -23,6 +22,7 @@ from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.regular_plan import (
     due_slots,
     plan_regular,
+    record_restored,
     sending_since,
     time_is_over,
 )
@@ -32,7 +32,6 @@ from pyracast.notifications.reminder_slot import (
     slot_days,
 )
 from pyracast.notifications.report_data import report_plant
-from pyracast.notifications.send_window import regular_deadline
 from pyracast.notifications.update_schedule import enqueue_updates
 from pyracast.plants.plan_source import MarketGate, gate_window
 from pyracast.regions.models import Region, active_region, approved_at_current_revision
@@ -146,7 +145,7 @@ def _create_slot(
         if existing := regular_deliveries(current, [slot], now):
             return existing[slot]
         if cutoff is not None and slot <= cutoff:
-            return _record_restored(current, revision, slot, now)
+            return record_restored(current, slot, now)
         recipients, reason = slot_recipients(current, limit)
         if reason:
             logger.info("notification_slot_skipped schedule_id=%s reason=%s", current.pk, reason)
@@ -207,18 +206,3 @@ def _reopen(delivery: NotificationDelivery, now: datetime) -> int | None:
             SKIPPED_AS_PROVISIONAL, pk=delivery.pk
         ).update(status=NotificationDeliveryStatus.PENDING, last_error="", available_at=now)
     return delivery.pk if reopened else None
-
-
-def _record_restored(
-    schedule: ReminderSchedule, revision: int, slot: datetime, now: datetime
-) -> int:
-    return NotificationDelivery.objects.create(
-        schedule=schedule,
-        scheduled_for=slot,
-        language=schedule.language,
-        region_revision=revision,
-        preparation_deadline=regular_deadline(slot),
-        available_at=now,
-        status=NotificationDeliveryStatus.SKIPPED,
-        last_error=NotificationDeliveryError.RESTORED,
-    ).pk
