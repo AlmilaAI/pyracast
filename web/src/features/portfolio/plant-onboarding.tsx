@@ -631,6 +631,9 @@ export function PlantOnboarding({
 
     function changePowerUnit(next: PowerUnit) {
         if (next === powerUnit) return;
+        setReviewEditor((editor) =>
+            editor.kind === "inverter" ? NO_EDITOR : editor,
+        );
         changeDraft(() => ({ powerUnit: next, powerUnitExplicit: true }));
         setLocalErrors({});
     }

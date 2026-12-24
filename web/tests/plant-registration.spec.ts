@@ -4382,6 +4382,29 @@ test("a looked at or emptied inverter power stays the assumption", async ({
     expect(calls.createdPayloads[0]).not.toHaveProperty("inverter_capacity_mw");
 });
 
+test("an inverter power being typed goes with the unit it was typed in", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await openOwnSiteReview(page, "1000");
+    await page
+        .getByRole("button", { name: "Change: Inverter capacity" })
+        .click();
+    const input = page.locator('input[name="inverter_capacity"]');
+    await input.fill("1200");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("radio", { name: "MW / MWp" }).check();
+    await page.getByLabel("Panel power (DC)").fill("1.5");
+    await page.locator('input[name="permitted_power_text"]').fill("1");
+    await page.getByRole("button", { name: "Continue" }).click();
+    const send = page.getByRole("button", { name: "Send for approval" });
+    await expect(send).toBeEnabled();
+    await expect(input).toHaveCount(0);
+    await send.click();
+    await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+    expect(calls.createdPayloads[0]).not.toHaveProperty("inverter_capacity_mw");
+});
+
 test("an inverter power answers for an unknown agreement power and survives a reload", async ({
     page,
 }) => {
