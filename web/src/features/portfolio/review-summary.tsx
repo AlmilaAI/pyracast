@@ -3,9 +3,11 @@ import { useLocale, useTranslations } from "next-intl";
 import {
     Fragment,
     useEffect,
+    useId,
     useImperativeHandle,
     useRef,
     useState,
+    type ReactNode,
     type Ref,
 } from "react";
 import { displayMessage } from "@/lib/api/errors";
@@ -15,6 +17,7 @@ import type { components } from "@/lib/schema";
 import { Notice } from "@/ui/ui";
 import { useLabel } from "@/ui/vocabulary";
 import { ContactText } from "@/ui/contact-email";
+import { ThousandsDotWarning } from "@/ui/thousands-dot-warning";
 import {
     formatForecastReason,
     sufficientFileRequest,
@@ -31,8 +34,15 @@ import type {
     DraftAnswers,
     DraftOverride,
     PowerUnit,
+    ReviewCorrections,
 } from "./registration-draft";
-import type { OnboardingStep } from "./onboarding-steps";
+import {
+    ambiguousPower,
+    decimalPowerText,
+    powerInUnit,
+    powerToMw,
+    type OnboardingStep,
+} from "./onboarding-steps";
 
 const UNLICENSED_TECHNICAL_ROWS = ["seller", "grid_level"] as const;
 const UNLICENSED_ASSUMED_ROWS = REGISTRATION_ASSUMED_ROW_ORDER.filter(
@@ -96,7 +106,9 @@ function InlineNumberEditor({
     cancelSubject,
     unit,
     value,
+    describedBy,
     error,
+    readings,
     onChange,
     onSave,
     onCancel,
@@ -107,7 +119,9 @@ function InlineNumberEditor({
     cancelSubject: string;
     unit: string;
     value: string;
+    describedBy?: string;
     error?: string;
+    readings?: ReactNode;
     onChange: (value: string) => void;
     onSave: () => void;
     onCancel: () => void;
@@ -123,6 +137,7 @@ function InlineNumberEditor({
                         inputMode="decimal"
                         name={name}
                         aria-label={ariaLabel}
+                        aria-describedby={describedBy}
                         value={value}
                         onChange={(event) =>
                             onChange(event.currentTarget.value)
@@ -158,11 +173,12 @@ function InlineNumberEditor({
                     {t("cancel")}
                 </button>
             </div>
-            {error && (
-                <span className="field-error" role="alert">
-                    {error}
-                </span>
-            )}
+            {error &&
+                (readings ?? (
+                    <span className="field-error" role="alert">
+                        {error}
+                    </span>
+                ))}
         </div>
     );
 }
@@ -171,13 +187,14 @@ type OpenEditor = (
     | { kind: "tilt"; position: number; text: string }
     | { kind: "direction"; position: number; word: CompassWord }
     | { kind: "share"; firstPercent: string }
+    | { kind: "inverter"; text: string }
 ) & { edited?: true; error?: string; refusals?: number };
 
 export type ReviewEditor = { kind: "none" } | OpenEditor;
 
 function editorRow(editor: OpenEditor): string {
-    return editor.kind === "share"
-        ? "share"
+    return editor.kind === "share" || editor.kind === "inverter"
+        ? editor.kind
         : `${editor.kind}:${editor.position}`;
 }
 
@@ -197,7 +214,7 @@ function withOverride(
 }
 
 function editedOverrides(
-    editor: OpenEditor,
+    editor: Exclude<OpenEditor, { kind: "inverter" }>,
     overrides: readonly DraftOverride[],
 ): DraftOverride[] | "invalidTilt" | "invalidShare" {
     switch (editor.kind) {
@@ -225,16 +242,39 @@ function editedOverrides(
     }
 }
 
+function editedCorrections(
+    editor: OpenEditor,
+    corrections: ReviewCorrections,
+    powerUnit: PowerUnit,
+    locale: string,
+):
+    | ReviewCorrections
+    | "invalidTilt"
+    | "invalidShare"
+    | "positiveNumberRequired" {
+    if (editor.kind === "inverter") {
+        const inverterCapacityMw = powerToMw(editor.text, powerUnit, locale);
+        return Number.isNaN(inverterCapacityMw)
+            ? "positiveNumberRequired"
+            : { ...corrections, inverterCapacityMw };
+    }
+    const overrides = editedOverrides(editor, corrections.overrides);
+    return typeof overrides === "string"
+        ? overrides
+        : { ...corrections, overrides };
+}
+
 export type ReviewHandle = {
-    /** The overrides with the open editor's value, or null while that value is invalid. */
-    saveOpenEditor: () => DraftOverride[] | null;
+    /** The corrections with the open editor's value, or null while that value is invalid. */
+    saveOpenEditor: () => ReviewCorrections | null;
 };
 
 export function ReviewSummary({
     ref,
     preview,
     answers,
-    overrides,
+    corrections,
+    permittedMw,
     editor,
     setEditor,
     existing,
@@ -242,12 +282,13 @@ export function ReviewSummary({
     powerUnit,
     onRetryPreview,
     onEditStep,
-    onChangeOverrides,
+    onChangeCorrections,
 }: {
     ref: Ref<ReviewHandle>;
     preview: PreviewState;
     answers: DraftAnswers;
-    overrides: DraftOverride[];
+    corrections: ReviewCorrections;
+    permittedMw: number | undefined;
     editor: ReviewEditor;
     setEditor: (editor: ReviewEditor) => void;
     existing: boolean;
@@ -255,8 +296,9 @@ export function ReviewSummary({
     powerUnit: PowerUnit;
     onRetryPreview: () => void;
     onEditStep: (step: OnboardingStep, field?: string) => void;
-    onChangeOverrides: (overrides: DraftOverride[]) => void;
+    onChangeCorrections: (corrections: ReviewCorrections) => void;
 }) {
+    const { overrides, inverterCapacityMw } = corrections;
     const t = useTranslations("PlantOnboarding");
     const config = useTranslations("PlantConfiguration");
     const layout = useTranslations("PlantLayout");
@@ -272,6 +314,8 @@ export function ReviewSummary({
     const tiltInputRef = useRef<HTMLInputElement>(null);
     const directionSelectRef = useRef<HTMLSelectElement>(null);
     const shareInputRef = useRef<HTMLInputElement>(null);
+    const inverterInputRef = useRef<HTMLInputElement>(null);
+    const inverterHintId = useId();
     const changeButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
 
     const setChangeRef =
@@ -290,6 +334,7 @@ export function ReviewSummary({
         else if (editor.kind === "direction")
             directionSelectRef.current?.focus();
         else if (editor.kind === "share") shareInputRef.current?.focus();
+        else if (editor.kind === "inverter") inverterInputRef.current?.focus();
         else if (focusRow) {
             changeButtonRefs.current.get(focusRow.key)?.focus();
         }
@@ -309,11 +354,8 @@ export function ReviewSummary({
         surplus ? t(`surplusOption.${surplus}`) : "";
 
     const formatPower = (mw: number, suffix: "" | " AC"): string => {
-        if (powerUnit === "kW") {
-            const kw = Number((mw * 1000).toPrecision(12));
-            return `${format.recorded(kw)}\u00a0kW${suffix}`;
-        }
-        return `${format.recorded(mw)}\u00a0MW${suffix}`;
+        const value = format.recorded(powerInUnit(mw, powerUnit));
+        return `${value}\u00a0${powerUnit}${suffix}`;
     };
 
     const formatEnteredPower = (text: string, unit: string): string => {
@@ -328,9 +370,14 @@ export function ReviewSummary({
         setEditor({ kind: "none" });
     }
 
-    function saveOpenEditor(): DraftOverride[] | null {
-        if (editor.kind === "none") return overrides;
-        const edited = editedOverrides(editor, overrides);
+    function saveOpenEditor(): ReviewCorrections | null {
+        if (editor.kind === "none") return corrections;
+        const edited = editedCorrections(
+            editor,
+            corrections,
+            powerUnit,
+            locale,
+        );
         if (typeof edited === "string") {
             setEditor({
                 ...editor,
@@ -340,13 +387,19 @@ export function ReviewSummary({
             return null;
         }
         const rowKey = editorRow(editor);
-        onChangeOverrides(edited);
+        onChangeCorrections(edited);
         setLastEditedRow(rowKey);
         closeEditor(rowKey);
         return edited;
     }
 
-    useImperativeHandle(ref, () => ({ saveOpenEditor }));
+    useImperativeHandle(ref, () => ({
+        // Sending with the assumed power open but untouched does not confirm it.
+        saveOpenEditor: () =>
+            editor.kind === "inverter" && !editor.edited
+                ? corrections
+                : saveOpenEditor(),
+    }));
 
     function openEditor(next: OpenEditor): boolean {
         const edited = editor.kind !== "none" && editor.edited;
@@ -436,19 +489,66 @@ export function ReviewSummary({
         subject: string,
         onClick: () => void,
         rowKey?: string,
+        action: "add" | "change" = "change",
     ) => (
         <button
             ref={rowKey ? setChangeRef(rowKey) : undefined}
             type="button"
             className="text-button"
             aria-label={t("actionSubject", {
-                action: t("change"),
+                action: t(action),
                 subject,
             })}
             onClick={onClick}
         >
-            {t("change")}
+            {t(action)}
         </button>
+    );
+
+    const renderEditable = ({
+        rowKey,
+        subject,
+        value,
+        action,
+        open,
+        editing,
+        note,
+    }: {
+        rowKey: string;
+        subject: string;
+        value: ReactNode;
+        action?: "add" | "change";
+        open: () => void;
+        editing: ReactNode;
+        note?: ReactNode;
+    }) => (
+        <>
+            {editing || (
+                <span
+                    className={
+                        isRefreshing
+                            ? "review-value-row review-updating"
+                            : "review-value-row"
+                    }
+                    aria-busy={isRefreshing || undefined}
+                >
+                    <span>{value}</span>
+                    {renderChangeButton(subject, open, rowKey, action)}
+                </span>
+            )}
+            {note}
+            {renderInlineUpdating(rowKey)}
+            {renderInlineRefreshError(rowKey)}
+        </>
+    );
+
+    const renderEditableRow = (
+        editable: Parameters<typeof renderEditable>[0],
+    ) => (
+        <div key={editable.rowKey} className="review-row">
+            <dt>{editable.subject}</dt>
+            <dd>{renderEditable(editable)}</dd>
+        </div>
     );
 
     const renderDirectionEditor = (
@@ -725,125 +825,66 @@ export function ReviewSummary({
                         : t("directionLabel");
                     return (
                         <Fragment key={array.position}>
-                            {displayTilt !== null && (
-                                <div className="review-row">
-                                    <dt>{tiltSubject}</dt>
-                                    <dd>
-                                        {editingTilt ? (
-                                            <InlineNumberEditor
-                                                ref={tiltInputRef}
-                                                name="override_tilt"
-                                                ariaLabel={tiltSubject}
-                                                cancelSubject={tiltSubject}
-                                                unit="°"
-                                                value={editor.text}
-                                                error={editor.error}
-                                                onChange={(text) =>
-                                                    setEditor({
-                                                        ...editor,
-                                                        text,
-                                                        edited: true,
-                                                        error: undefined,
-                                                    })
-                                                }
-                                                onSave={saveOpenEditor}
-                                                onCancel={() =>
-                                                    closeEditor(
-                                                        `tilt:${array.position}`,
-                                                    )
-                                                }
-                                            />
-                                        ) : (
-                                            <span
-                                                className={
-                                                    isRefreshing
-                                                        ? "review-value-row review-updating"
-                                                        : "review-value-row"
-                                                }
-                                                aria-busy={
-                                                    isRefreshing || undefined
-                                                }
-                                            >
-                                                <span>
-                                                    {format.recorded(
-                                                        displayTilt,
-                                                    )}
-                                                    °
-                                                </span>
-                                                {renderChangeButton(
-                                                    tiltSubject,
-                                                    () =>
-                                                        openEditor({
-                                                            kind: "tilt",
-                                                            position:
-                                                                array.position,
-                                                            text: String(
-                                                                displayTilt,
-                                                            ),
-                                                        }),
+                            {displayTilt !== null &&
+                                renderEditableRow({
+                                    rowKey: `tilt:${array.position}`,
+                                    subject: tiltSubject,
+                                    value: `${format.recorded(displayTilt)}°`,
+                                    open: () =>
+                                        openEditor({
+                                            kind: "tilt",
+                                            position: array.position,
+                                            text: String(displayTilt),
+                                        }),
+                                    editing: editingTilt && (
+                                        <InlineNumberEditor
+                                            ref={tiltInputRef}
+                                            name="override_tilt"
+                                            ariaLabel={tiltSubject}
+                                            cancelSubject={tiltSubject}
+                                            unit="°"
+                                            value={editor.text}
+                                            error={editor.error}
+                                            onChange={(text) =>
+                                                setEditor({
+                                                    ...editor,
+                                                    text,
+                                                    edited: true,
+                                                    error: undefined,
+                                                })
+                                            }
+                                            onSave={saveOpenEditor}
+                                            onCancel={() =>
+                                                closeEditor(
                                                     `tilt:${array.position}`,
-                                                )}
-                                            </span>
-                                        )}
-                                        {renderInlineUpdating(
-                                            `tilt:${array.position}`,
-                                        )}
-                                        {renderInlineRefreshError(
-                                            `tilt:${array.position}`,
-                                        )}
-                                    </dd>
-                                </div>
-                            )}
-                            {showDirectionRow && (
-                                <div className="review-row">
-                                    <dt>{dirSubject}</dt>
-                                    <dd>
-                                        {editingDirection ? (
-                                            renderDirectionEditor(
-                                                array.position,
-                                                dirSubject,
-                                                editor.word,
-                                            )
-                                        ) : (
-                                            <span
-                                                className={
-                                                    isRefreshing
-                                                        ? "review-value-row review-updating"
-                                                        : "review-value-row"
-                                                }
-                                                aria-busy={
-                                                    isRefreshing || undefined
-                                                }
-                                            >
-                                                <span>
-                                                    {t(
-                                                        `directionOption.${azimuthToCompassWord(displayAzimuth)}`,
-                                                    )}
-                                                </span>
-                                                {renderChangeButton(
-                                                    dirSubject,
-                                                    () =>
-                                                        openEditor({
-                                                            kind: "direction",
-                                                            position:
-                                                                array.position,
-                                                            word: azimuthToCompassWord(
-                                                                displayAzimuth,
-                                                            ),
-                                                        }),
-                                                    `direction:${array.position}`,
-                                                )}
-                                            </span>
-                                        )}
-                                        {renderInlineUpdating(
-                                            `direction:${array.position}`,
-                                        )}
-                                        {renderInlineRefreshError(
-                                            `direction:${array.position}`,
-                                        )}
-                                    </dd>
-                                </div>
-                            )}
+                                                )
+                                            }
+                                        />
+                                    ),
+                                })}
+                            {showDirectionRow &&
+                                renderEditableRow({
+                                    rowKey: `direction:${array.position}`,
+                                    subject: dirSubject,
+                                    value: t(
+                                        `directionOption.${azimuthToCompassWord(displayAzimuth)}`,
+                                    ),
+                                    open: () =>
+                                        openEditor({
+                                            kind: "direction",
+                                            position: array.position,
+                                            word: azimuthToCompassWord(
+                                                displayAzimuth,
+                                            ),
+                                        }),
+                                    editing:
+                                        editingDirection &&
+                                        renderDirectionEditor(
+                                            array.position,
+                                            dirSubject,
+                                            editor.word,
+                                        ),
+                                })}
                         </Fragment>
                     );
                 })}
@@ -861,76 +902,126 @@ export function ReviewSummary({
                             ov2 !== undefined
                                 ? Number(ov2)
                                 : Number(arrays[1].dc_share);
-                        return (
-                            <div className="review-row">
-                                <dt>{rowLabels.east_west_share}</dt>
-                                <dd>
-                                    {editor.kind === "share" ? (
-                                        <InlineNumberEditor
-                                            ref={shareInputRef}
-                                            name="override_share"
-                                            ariaLabel={t(
-                                                "eastSharePercentLabel",
-                                            )}
-                                            cancelSubject={
-                                                rowLabels.east_west_share
-                                            }
-                                            unit="%"
-                                            value={editor.firstPercent}
-                                            error={editor.error}
-                                            onChange={(firstPercent) =>
-                                                setEditor({
-                                                    ...editor,
-                                                    firstPercent,
-                                                    edited: true,
-                                                    error: undefined,
-                                                })
-                                            }
-                                            onSave={saveOpenEditor}
-                                            onCancel={() =>
-                                                closeEditor("share")
-                                            }
-                                        />
-                                    ) : (
-                                        <span
-                                            className={
-                                                isRefreshing
-                                                    ? "review-value-row review-updating"
-                                                    : "review-value-row"
-                                            }
-                                            aria-busy={
-                                                isRefreshing || undefined
-                                            }
-                                        >
-                                            <span>
-                                                {format.percent(firstShare, 2)}{" "}
-                                                /{" "}
-                                                {format.percent(secondShare, 2)}
-                                            </span>
-                                            {renderChangeButton(
-                                                rowLabels.east_west_share,
-                                                () =>
-                                                    openEditor({
-                                                        kind: "share",
-                                                        firstPercent: String(
-                                                            Math.round(
-                                                                firstShare *
-                                                                    100,
-                                                            ),
-                                                        ),
-                                                    }),
-                                                "share",
-                                            )}
-                                        </span>
-                                    )}
-                                    {renderInlineUpdating("share")}
-                                    {renderInlineRefreshError("share")}
-                                </dd>
-                            </div>
-                        );
+                        return renderEditableRow({
+                            rowKey: "share",
+                            subject: rowLabels.east_west_share,
+                            value: `${format.percent(firstShare, 2)} / ${format.percent(secondShare, 2)}`,
+                            open: () =>
+                                openEditor({
+                                    kind: "share",
+                                    firstPercent: String(
+                                        Math.round(firstShare * 100),
+                                    ),
+                                }),
+                            editing: editor.kind === "share" && (
+                                <InlineNumberEditor
+                                    ref={shareInputRef}
+                                    name="override_share"
+                                    ariaLabel={t("eastSharePercentLabel")}
+                                    cancelSubject={rowLabels.east_west_share}
+                                    unit="%"
+                                    value={editor.firstPercent}
+                                    error={editor.error}
+                                    onChange={(firstPercent) =>
+                                        setEditor({
+                                            ...editor,
+                                            firstPercent,
+                                            edited: true,
+                                            error: undefined,
+                                        })
+                                    }
+                                    onSave={saveOpenEditor}
+                                    onCancel={() => closeEditor("share")}
+                                />
+                            ),
+                        });
                     })()}
             </>
         );
+    };
+
+    const renderInverterCapacity = (data: PreviewOutput) => {
+        const subject = rowLabels.inverter_capacity;
+        const shownMw =
+            (preview.kind === "ready" ? undefined : inverterCapacityMw) ??
+            data.inverter_capacity_mw;
+        const editing = editor.kind === "inverter" ? editor : null;
+        const setText = (text: string) =>
+            setEditor({ kind: "inverter", text, edited: true });
+        const ambiguity =
+            editing && ambiguousPower(editing.text, powerUnit, locale);
+        const belowPermitted =
+            inverterCapacityMw !== undefined &&
+            permittedMw !== undefined &&
+            inverterCapacityMw < permittedMw;
+        return renderEditableRow({
+            rowKey: "inverter",
+            subject,
+            value:
+                shownMw === null
+                    ? layout("notKnown")
+                    : formatPower(shownMw, " AC"),
+            action: shownMw === null ? "add" : "change",
+            open: () =>
+                openEditor({
+                    kind: "inverter",
+                    text:
+                        shownMw === null
+                            ? ""
+                            : decimalPowerText(
+                                  powerInUnit(shownMw, powerUnit),
+                                  powerUnit,
+                                  locale,
+                              ),
+                }),
+            editing: editing && (
+                <InlineNumberEditor
+                    ref={inverterInputRef}
+                    name="inverter_capacity"
+                    ariaLabel={subject}
+                    cancelSubject={subject}
+                    unit={`${powerUnit} AC`}
+                    value={editing.text}
+                    describedBy={inverterHintId}
+                    error={editing.error}
+                    readings={
+                        ambiguity && (
+                            <ThousandsDotWarning
+                                issue={ambiguity}
+                                unit={powerUnit}
+                                onUseWhole={setText}
+                                onConfirm={(_typed, decimal) =>
+                                    setText(
+                                        decimalPowerText(
+                                            decimal,
+                                            powerUnit,
+                                            locale,
+                                        ),
+                                    )
+                                }
+                            />
+                        )
+                    }
+                    onChange={setText}
+                    onSave={saveOpenEditor}
+                    onCancel={() => closeEditor("inverter")}
+                />
+            ),
+            note: (
+                <>
+                    <span className="field-hint" id={inverterHintId}>
+                        {t("inverterCapacityHint")}
+                    </span>
+                    {belowPermitted && !editing && (
+                        <span className="field-hint field-warning">
+                            {t("inverterBelowPermitted", {
+                                kind: isLicensed ? "licensed" : "unlicensed",
+                            })}
+                        </span>
+                    )}
+                </>
+            ),
+        });
     };
 
     const renderNotKnown = (data: PreviewOutput) => {
@@ -965,55 +1056,34 @@ export function ReviewSummary({
                 <ul className="review-not-known-list">
                     {undeclared && (
                         <li key="direction" ref={directionRowRef}>
-                            {editor.kind === "direction" &&
-                            editor.position === undeclared.position ? (
-                                renderDirectionEditor(
-                                    undeclared.position,
-                                    dirSubject,
-                                    editor.word,
-                                )
-                            ) : (
-                                <span
-                                    className={
-                                        isRefreshing
-                                            ? "review-value-row review-updating"
-                                            : "review-value-row"
-                                    }
-                                    aria-busy={isRefreshing || undefined}
-                                >
-                                    <span>
-                                        {pendingAz !== undefined
-                                            ? t(
-                                                  `directionOption.${azimuthToCompassWord(pendingAz)}`,
-                                              )
-                                            : t(
-                                                  answers.direction ===
-                                                      "several_directions"
-                                                      ? "severalDirectionsNotKnown"
-                                                      : "directionNotKnown",
-                                              )}
-                                    </span>
-                                    {renderChangeButton(
+                            {renderEditable({
+                                rowKey: `direction:${undeclared.position}`,
+                                subject: dirSubject,
+                                value: t(
+                                    pendingAz !== undefined
+                                        ? `directionOption.${azimuthToCompassWord(pendingAz)}`
+                                        : answers.direction ===
+                                            "several_directions"
+                                          ? "severalDirectionsNotKnown"
+                                          : "directionNotKnown",
+                                ),
+                                open: () =>
+                                    openEditor({
+                                        kind: "direction",
+                                        position: undeclared.position,
+                                        word: azimuthToCompassWord(
+                                            pendingAz ?? undeclared.azimuth,
+                                        ),
+                                    }),
+                                editing:
+                                    editor.kind === "direction" &&
+                                    editor.position === undeclared.position &&
+                                    renderDirectionEditor(
+                                        undeclared.position,
                                         dirSubject,
-                                        () =>
-                                            openEditor({
-                                                kind: "direction",
-                                                position: undeclared.position,
-                                                word: azimuthToCompassWord(
-                                                    pendingAz ??
-                                                        undeclared.azimuth,
-                                                ),
-                                            }),
-                                        `direction:${undeclared.position}`,
-                                    )}
-                                </span>
-                            )}
-                            {renderInlineUpdating(
-                                `direction:${undeclared.position}`,
-                            )}
-                            {renderInlineRefreshError(
-                                `direction:${undeclared.position}`,
-                            )}
+                                        editor.word,
+                                    ),
+                            })}
                         </li>
                     )}
                     {items.map((item) => (
@@ -1159,15 +1229,6 @@ export function ReviewSummary({
                 value: label("GridLevel", data.grid_level),
             };
         if (
-            data.inverter_capacity_source === "assumed" &&
-            data.inverter_capacity_mw !== null
-        )
-            entries.inverter_capacity = {
-                value: formatPower(data.inverter_capacity_mw, " AC"),
-                onChange: () => onEditStep("size", "permitted_power_mw"),
-                changeLabel: t("changeAgreementPower"),
-            };
-        if (
             data.export_limit_source === "assumed" &&
             data.export_limit_mw !== null
         )
@@ -1181,6 +1242,36 @@ export function ReviewSummary({
             return entry ? [{ term: rowLabels[key], ...entry }] : [];
         });
     };
+
+    const renderAssumedRow = ({
+        term,
+        value,
+        onChange,
+        changeLabel,
+    }: ReturnType<typeof assumedRows>[number]) => (
+        <div key={term} className="review-row">
+            <dt>{term}</dt>
+            <dd
+                className={isRefreshing ? "review-updating" : undefined}
+                aria-busy={isRefreshing || undefined}
+            >
+                {onChange ? (
+                    <span className="review-value-row">
+                        <span>{value}</span>
+                        <button
+                            type="button"
+                            className="text-button"
+                            onClick={onChange}
+                        >
+                            {changeLabel}
+                        </button>
+                    </span>
+                ) : (
+                    value
+                )}
+            </dd>
+        </div>
+    );
 
     return (
         <div className="review-summary">
@@ -1245,39 +1336,16 @@ export function ReviewSummary({
                                 : ""}
                         </p>
                         <dl className="review-grid">
-                            {assumedRows(
-                                shownData,
-                                isLicensed
-                                    ? REGISTRATION_ASSUMED_ROW_ORDER
-                                    : UNLICENSED_ASSUMED_ROWS,
-                            ).map(({ term, value, onChange, changeLabel }) => (
-                                <div key={term} className="review-row">
-                                    <dt>{term}</dt>
-                                    <dd
-                                        className={
-                                            isRefreshing
-                                                ? "review-updating"
-                                                : undefined
-                                        }
-                                        aria-busy={isRefreshing || undefined}
-                                    >
-                                        {onChange ? (
-                                            <span className="review-value-row">
-                                                <span>{value}</span>
-                                                <button
-                                                    type="button"
-                                                    className="text-button"
-                                                    onClick={onChange}
-                                                >
-                                                    {changeLabel}
-                                                </button>
-                                            </span>
-                                        ) : (
-                                            value
-                                        )}
-                                    </dd>
-                                </div>
-                            ))}
+                            {(isLicensed
+                                ? REGISTRATION_ASSUMED_ROW_ORDER
+                                : UNLICENSED_ASSUMED_ROWS
+                            ).map((key) =>
+                                key === "inverter_capacity"
+                                    ? renderInverterCapacity(shownData)
+                                    : assumedRows(shownData, [key]).map(
+                                          renderAssumedRow,
+                                      ),
+                            )}
                             {(answers.mount_card === "roof" ||
                                 answers.mount_card === "ground_fixed") &&
                                 renderFixedAssumptions(shownData.arrays)}

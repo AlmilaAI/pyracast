@@ -40,6 +40,7 @@ type PreviewPayload = {
     eic?: string;
     dc_capacity_mw: number;
     permitted_power_mw?: number | null;
+    inverter_capacity_mw?: number | null;
     surplus_to_grid?: "yes" | "no" | "not_sure" | null;
     production_start: string;
     site_equipment: "none" | "storage" | "other_generation" | "both";
@@ -59,9 +60,15 @@ function buildMockPreview(body: PreviewPayload) {
     const isLicensed = body.licence_choice === "licensed";
     const measurement_basis = isOwnSite ? "ac_generation" : "net_export";
     const permitted = body.permitted_power_mw ?? null;
-    const inverter_capacity_mw = isOwnSite ? permitted : null;
+    const declaredInverter = body.inverter_capacity_mw ?? null;
+    const inverter_capacity_mw =
+        declaredInverter ?? (isOwnSite ? permitted : null);
     const inverter_capacity_source =
-        isOwnSite && permitted !== null ? "assumed" : null;
+        inverter_capacity_mw === null
+            ? null
+            : declaredInverter === null
+              ? "assumed"
+              : "declared";
     let export_limit_mw: number | null = permitted;
     let export_limit_source: "declared" | "assumed" | null =
         permitted !== null ? "declared" : null;
@@ -400,7 +407,11 @@ function buildCreatedSite(body: PreviewPayload, siteId = 42, plantId = 52) {
                                 : "unlicensed",
                         licence_power_mwe: null,
                         licence_power_mwm: null,
-                        connection_power_mw: null,
+                        connection_power_mw:
+                            body.licence_choice === "unlicensed_own_site" &&
+                            preview.inverter_capacity_source === "declared"
+                                ? (body.permitted_power_mw ?? null)
+                                : null,
                         seller: preview.seller,
                         aggregator_name: null,
                         aggregator_code: null,
@@ -3662,7 +3673,7 @@ for (const language of ["en", "tr"] as const) {
     });
 
     for (const width of [390, 1280])
-        test(`assumed inverter capacity and grid export limit offer Change opening step 4 at their question (${language}, ${width})`, async ({
+        test(`the review corrects an assumed inverter capacity in place and opens step 4 for the export limit (${language}, ${width})`, async ({
             page,
         }) => {
             await setupRegistrationMock(page, { language });
@@ -3728,40 +3739,41 @@ for (const language of ["en", "tr"] as const) {
                     hasText: tr ? /^İnverter gücü$/ : /^Inverter capacity$/,
                 }),
             });
-            await expect(inverterRow).not.toContainText(
-                tr
-                    ? "Bağlantı anlaşmasındaki güçten alındı."
-                    : "From the power in the connection agreement.",
+            const change = tr ? "Değiştir" : "Change";
+            const inverterName = tr ? "İnverter gücü" : "Inverter capacity";
+            await expect(inverterRow).toContainText(
+                tr ? "1.000\u00a0kW AC" : "1,000\u00a0kW AC",
             );
-            await expect(
-                inverterRow.getByRole("button", {
-                    name: tr
-                        ? "Değiştir: İnverter gücü"
-                        : "Change: Inverter capacity",
-                }),
-            ).toHaveCount(0);
-            const changeInverter = inverterRow.getByRole("button", {
-                name: tr
-                    ? "Anlaşma gücünü değiştir"
-                    : "Change the agreement power",
-            });
-            await expect(changeInverter).toBeVisible();
+            await expect(inverterRow).toContainText(
+                tr ? "tek hat şemasında yazar" : "on the single-line diagram",
+            );
             expect(
                 await page.evaluate(
                     () => document.documentElement.scrollWidth <= innerWidth,
                 ),
             ).toBe(true);
-            expect(await accessibilityViolations(page, "main")).toEqual([]);
-            await changeInverter.click();
-            await expect(
-                page.locator('input[name="permitted_power_text"]'),
-            ).toBeFocused();
-            await page
-                .getByRole("button", { name: tr ? "Devam et" : "Continue" })
+            await inverterRow
+                .getByRole("button", { name: `${change}: ${inverterName}` })
                 .click();
-            await expect(
-                page.getByText(tr ? "Adım 5/5" : "Step 5 of 5"),
-            ).toBeVisible();
+            const inverterInput = page.getByLabel(inverterName, {
+                exact: true,
+            });
+            await expect(inverterInput).toBeFocused();
+            await expect(inverterInput).toHaveValue("1000");
+            expect(await accessibilityViolations(page, "main")).toEqual([]);
+            await inverterInput.fill("800");
+            await inverterInput.press("Enter");
+            await expect(inverterRow).toContainText("800\u00a0kW AC");
+            await expect(inverterRow).toContainText(
+                tr
+                    ? "Bağlantı anlaşmasındaki güçten küçük: tüm inverterlerin toplamı mı?"
+                    : "Below the power in the connection agreement: is this the total of all inverters?",
+            );
+            expect(
+                await page.evaluate(
+                    () => document.documentElement.scrollWidth <= innerWidth,
+                ),
+            ).toBe(true);
 
             const exportLimitRow = page.locator(".review-row").filter({
                 has: page.locator("dt", {
@@ -4049,7 +4061,7 @@ const typedAnswers = [
         typed: "18.5",
         invalid: "95",
         error: "Enter a tilt angle from 0 to 90.",
-        overrides: [{ position: 1, tilt: 18.5 }],
+        sent: { array_overrides: [{ position: 1, tilt: 18.5 }] },
     },
     {
         name: "east share",
@@ -4059,10 +4071,22 @@ const typedAnswers = [
         typed: "60",
         invalid: "0",
         error: "Enter a percentage between 1 and 99.",
-        overrides: [
-            { position: 1, dc_share: "0.600000" },
-            { position: 2, dc_share: "0.400000" },
-        ],
+        sent: {
+            array_overrides: [
+                { position: 1, dc_share: "0.600000" },
+                { position: 2, dc_share: "0.400000" },
+            ],
+        },
+    },
+    {
+        name: "inverter power",
+        direction: /^South$/,
+        change: /(Add|Change): Inverter capacity/,
+        field: "inverter_capacity",
+        typed: "450",
+        invalid: "0",
+        error: "Enter a value above 0.",
+        sent: { inverter_capacity_mw: 0.45 },
     },
 ];
 
@@ -4084,9 +4108,7 @@ for (const answer of typedAnswers) {
 
         await page.getByRole("button", { name: "Send for approval" }).click();
         await expect.poll(() => calls.createdPayloads).toHaveLength(1);
-        expect(calls.createdPayloads[0]!.array_overrides).toEqual(
-            answer.overrides,
-        );
+        expect(calls.createdPayloads[0]).toMatchObject(answer.sent);
     });
 
     test.describe("on a phone", () => {
@@ -4112,9 +4134,7 @@ for (const answer of typedAnswers) {
             await input.fill(answer.typed);
             await send.tap();
             await expect.poll(() => calls.createdPayloads).toHaveLength(1);
-            expect(calls.createdPayloads[0]!.array_overrides).toEqual(
-                answer.overrides,
-            );
+            expect(calls.createdPayloads[0]).toMatchObject(answer.sent);
         });
     });
 }
@@ -4136,9 +4156,7 @@ for (const answer of typedAnswers)
         await expect(input).toHaveValue(answer.typed);
         await page.getByRole("button", { name: "Send for approval" }).click();
         await expect.poll(() => calls.createdPayloads).toHaveLength(1);
-        expect(calls.createdPayloads[0]!.array_overrides).toEqual(
-            answer.overrides,
-        );
+        expect(calls.createdPayloads[0]).toMatchObject(answer.sent);
     });
 
 test("a tilt being typed goes with the panel direction it was typed for", async ({
@@ -4296,4 +4314,116 @@ test("discarding a draft another tab replaced keeps the newer one", async ({
     await expect(
         page.getByText("You started adding a plant: Plant B."),
     ).toBeVisible();
+});
+
+async function openOwnSiteReview(page: Page, agreementKw: string | null) {
+    await page.goto("/app/w/1/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page.getByLabel("Latitude (°)").fill("38.5");
+    await page.getByLabel("Longitude (°)").fill("32.5");
+    await page.getByLabel("Plant name", { exact: true }).fill("Factory roof");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/On a roof/).check();
+    await page.getByLabel(/^South$/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel(/its own site uses the energy first/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByLabel("Panel power (DC)").fill("1500");
+    if (agreementKw === null)
+        await page
+            .locator('input[name="permitted_power_mode"][value="not_sure"]')
+            .check();
+    else {
+        await page.getByLabel("Enter power (kW)").check();
+        await page
+            .locator('input[name="permitted_power_text"]')
+            .fill(agreementKw);
+    }
+    await page
+        .locator('input[name="surplus_to_grid"][value="not_sure"]')
+        .check();
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2025-10-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+    await expect(
+        page.getByRole("button", { name: "Send for approval" }),
+    ).toBeEnabled();
+}
+
+test("a looked at or emptied inverter power stays the assumption", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await openOwnSiteReview(page, "1000");
+    const review = page.locator(".review-summary");
+    const change = page.getByRole("button", {
+        name: "Change: Inverter capacity",
+    });
+    const input = page.locator('input[name="inverter_capacity"]');
+    await change.click();
+    await input.fill("1.200");
+    await input.press("Enter");
+    await expect(review.getByText(/Check the dot in 1\.200/)).toBeVisible();
+    await page.getByRole("button", { name: /1200\skW/ }).click();
+    await expect(input).toHaveValue("1200");
+    await input.press("Enter");
+    await expect(review.getByText("1,200\u00a0kW AC")).toBeVisible();
+
+    await change.click();
+    await input.fill("");
+    await input.press("Enter");
+    await expect(review.getByText("1,000\u00a0kW AC")).toBeVisible();
+
+    await change.click();
+    await expect(input).toHaveValue("1000");
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+    expect(calls.createdPayloads[0]).not.toHaveProperty("inverter_capacity_mw");
+});
+
+test("an inverter power answers for an unknown agreement power and survives a reload", async ({
+    page,
+}) => {
+    const calls = await setupRegistrationMock(page);
+    await openOwnSiteReview(page, null);
+    const waits = page.getByText(/^No forecasts until we know the power/);
+    await expect(waits).toBeVisible();
+    await page.getByRole("button", { name: "Add: Inverter capacity" }).click();
+    await page.locator('input[name="inverter_capacity"]').fill("1200");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(waits).toHaveCount(0);
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(waits).toHaveCount(0);
+    await page.reload();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(
+        page.locator(".review-summary").getByText("1,200\u00a0kW AC"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect.poll(() => calls.createdPayloads).toHaveLength(1);
+    expect(calls.createdPayloads[0]!.inverter_capacity_mw).toBe(1.2);
+});
+
+test("the pending page shows a corrected inverter power beside the agreement power", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await openOwnSiteReview(page, "1000");
+    await page
+        .getByRole("button", { name: "Change: Inverter capacity" })
+        .click();
+    await page.locator('input[name="inverter_capacity"]').fill("1200");
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    const row = (label: string) =>
+        page.locator(".pending-plant-summary .review-row").filter({
+            has: page.locator("dt", { hasText: label }),
+        });
+    await expect(row("Power in the connection agreement")).toContainText(
+        /1,000/,
+    );
+    await expect(row("Inverter capacity")).toContainText(/1,200/);
+    await expect(
+        row("Inverter capacity").locator(".assumed-badge"),
+    ).toHaveCount(0);
 });

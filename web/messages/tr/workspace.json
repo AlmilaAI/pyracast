@@ -147,7 +147,8 @@
         "otherMountForecastNotice": "Bu kurulum şekli için henüz tahmin yapılmıyor. Pyracast açıklamanızı okuyacaktır.",
         "zeroExportLimitForecastNotice": "Şebekeye fazla enerji verilmediğinde henüz tahmin yapılmıyor.",
         "reviewFooter": "İlk tahmin için piyasa sayacından en az 7 günlük üretim gerekir; geçmiş günler de sayılır.",
-        "changeAgreementPower": "Anlaşma gücünü değiştir",
+        "inverterCapacityHint": "Tahmin bu gücü aşmaz, arızada buna göre düşer. Tüm inverterlerin AC toplamı; tek hat şemasında yazar.",
+        "inverterBelowPermitted": "{kind, select, licensed {Lisanstaki} other {Bağlantı anlaşmasındaki}} güçten küçük: tüm inverterlerin toplamı mı?",
         "changeSurplusAnswer": "Fazla enerji yanıtını değiştir"
     },
     "PendingPlant": {
