@@ -29,7 +29,7 @@ from pyracast.outreach.offer_mail import document_of
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.offers import istanbul_day, refuse_second_offer, take_number
 from pyracast.outreach.operations import _log, _operator
-from pyracast.outreach.people import Firm, Person, firm_of
+from pyracast.outreach.people import Person, firm_of
 from pyracast.outreach.queue import lock_day
 from pyracast.outreach.refusals import record_mail_refusal, refused
 from pyracast.plants.models import Plant
@@ -38,12 +38,10 @@ from pyracast.regions.models import active_region
 REMIND_AFTER = timedelta(days=7)
 
 
-def plants_of(firm: Firm) -> models.QuerySet[Plant]:
-    if firm.tenant_id is None:
-        return Plant.objects.none()
-    return Plant.objects.filter(
-        active_region("region__"), region__tenant_id=firm.tenant_id
-    ).order_by("name", "pk")
+def plants_of(tenant_id: int) -> models.QuerySet[Plant]:
+    return Plant.objects.filter(active_region("region__"), region__tenant_id=tenant_id).order_by(
+        "name", "pk"
+    )
 
 
 @dataclass(frozen=True)
@@ -188,6 +186,7 @@ def _accept(offer: Offer, acceptance: Acceptance, today: date) -> None:
 def record_answer(
     access: Platform,
     mail_id: int,
+    revision: int,
     answer: OfferAnswer,
     acceptance: Acceptance | None,
     note: str,
@@ -203,6 +202,12 @@ def record_answer(
     }
     mail = pair.pop(mail_id)
     offer = Offer.objects.select_for_update().get(mail_id=mail_id, mail__status__in=TRANSMITTED)
+    if mail.revision != revision:
+        raise ConflictError(
+            ErrorCode.CONFLICT,
+            _("The answer changed after you opened this page. Open it again."),
+        )
+    mail.revision += 1
     now = timezone.now()
     state, mail.outcome = _RESULTS[answer]
     if state is not None:
@@ -214,7 +219,7 @@ def record_answer(
     if offer.state in HOLDING:
         refuse_second_offer(offer)
     mail.note = note
-    mail.save(update_fields=["outcome", "note"])
+    mail.save(update_fields=["revision", "outcome", "note"])
     offer.save(update_fields=["state", "accepted_by", "accepted_role", "accepted_on", "acceptance"])
     if answer == OfferAnswer.NO_MORE_MAIL:
         record_mail_refusal(mail, RefusalSource.TOLD, now, recorded_by=operator.pk)

@@ -19,7 +19,7 @@
     <details class="disclosure"><summary>{% translate "The email" %}</summary><iframe class="mail-view" sandbox="allow-same-origin" src="{% url 'admin:workspace_email_preview' row.mail.pk %}" title="{% translate "The email as its reader sees it" %}"></iframe></details>
   </section>
   {% if offer.reminder_due %}<form method="post" class="callout" action="{% url 'admin:workspace_email_reminder' row.mail.pk %}">{% csrf_token %}<p>{% translate "No answer is recorded for seven days." %}</p><button type="submit" class="btn">{% translate "Prepare the reminder" %}</button></form>{% endif %}
-  <form method="post" class="panel form">{% csrf_token %}
+  <form method="post" class="panel form">{% csrf_token %}{{ form.revision }}
     {% include "admin/workspace/field.html" with field=form.answer %}
     <fieldset class="group offer-acceptance"><legend>{% translate "Acceptance" %}</legend>
       {% include "admin/workspace/field.html" with field=form.accepted_by %}

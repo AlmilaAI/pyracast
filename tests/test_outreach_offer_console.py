@@ -14,7 +14,7 @@ from django.utils import timezone
 from pypdf import PdfReader
 
 from pyracast.outreach import queue
-from pyracast.outreach.models import Offer, OfferState, OutreachMail
+from pyracast.outreach.models import Contact, Offer, OfferState, OutreachMail
 from pyracast.outreach.people import Firm, team
 from pyracast.platform_admin.outreach_offer_forms import LiraField, OfferForm
 from tests.support.api import verified_admin
@@ -120,6 +120,7 @@ def test_an_offer_goes_from_the_form_to_its_acceptance(console: Client, firm: Fi
     )
     assert console.get(url("email_file", offer.mail_id)).content == file.content
     accepted = {
+        "revision": offer.mail.revision,
         "answer": "accepted",
         "accepted_by": "Ayşe Gök",
         "accepted_role": "Genel Müdür",
@@ -132,11 +133,19 @@ def test_an_offer_goes_from_the_form_to_its_acceptance(console: Client, firm: Fi
     page = text(console.get(url("email_offer_answer", offer.mail_id), headers=TURKISH))
     assert "Kabul edildi" in page
     assert SENTENCE in page
+    assert "Sizi bağlayan teklifler" in text(console.get(url("emails"), headers=TURKISH))
+    # A page opened before the acceptance cannot take it back.
+    old = {"revision": accepted["revision"], "answer": "", "note": "Aradım"}  # noqa: RUF001 -- Turkish copy.
+    refused = console.post(url("email_offer_answer", offer.mail_id), old, headers=TURKISH)
+    assert "Bu sayfayı açtıktan sonra yanıt değişti." in text(refused, 400)  # noqa: RUF001 -- Turkish copy.
+    offer.refresh_from_db()
+    assert offer.state == "accepted"
 
 
 def test_an_acceptance_without_its_evidence_is_not_saved(console: Client, firm: Firm) -> None:
     offer = sent(console, firm)
-    response = console.post(url("email_offer_answer", offer.mail_id), {"answer": "accepted"})
+    answer = {"revision": offer.mail.revision, "answer": "accepted"}
+    response = console.post(url("email_offer_answer", offer.mail_id), answer)
     assert text(response, 400).count("Needed for an acceptance.") >= 4
     offer.refresh_from_db()
     assert offer.state == OfferState.OPEN
@@ -148,6 +157,7 @@ def test_a_late_acceptance_is_told_at_its_field(
     offer = sent(console, firm, valid_until=date(2026, 12, 25))
     monkeypatch.setattr(timezone, "now", lambda: WEEK_LATER)
     data = {
+        "revision": offer.mail.revision,
         "answer": "accepted",
         "accepted_by": "Ayşe Gök",
         "accepted_role": "Genel Müdür",
@@ -160,6 +170,44 @@ def test_a_late_acceptance_is_told_at_its_field(
         response, 400
     )
     assert "Süresi doldu" in text(console.get(page, headers=TURKISH))
+    # The next offer does not start from dates that have passed.
+    query = {"firm": str(firm.tenant_id), "to": team(firm)[0].key}
+    initial = console.get(url("email_offer"), query).context["form"].initial
+    assert initial["valid_until"] == date(2027, 1, 30)
+
+
+def test_an_offer_that_may_have_left_is_told_apart_until_its_answer(
+    console: Client, firm: Firm
+) -> None:
+    offer = sent(console, firm)
+    OutreachMail.objects.filter(pk=offer.mail_id).update(status="uncertain")
+    assert "Not known" in text(console.get(url("emails_sent")))
+    page = url("email_offer_answer", offer.mail_id)
+    console.post(page, {"revision": offer.mail.revision, "answer": "talking"})
+    offer.refresh_from_db()
+    assert offer.state == OfferState.TALKING
+    assert "Not known" not in text(console.get(url("emails_sent")))
+
+
+def test_a_company_without_a_workspace_types_its_plant(console: Client) -> None:
+    typed = typed_firm(operator())
+    contact = Contact.objects.get()
+    query = f"?name={typed.name}&to=contact-{contact.pk}"
+    form = console.get(url("email_offer") + query).context["form"]
+    assert "plant" not in form.initial
+    data = FORM | {"submission": str(uuid4()), "plant_name": "Göl GES"}
+    console.post(url("email_offer") + query, data)
+    offer = Offer.objects.get()
+    assert (offer.typed_firm, offer.plant_name, offer.plant) == (typed.name, "Göl GES", None)
+
+
+def test_a_sent_offer_has_no_draft_pages(console: Client, firm: Firm) -> None:
+    offer = sent(console, firm)
+    submission = offer.mail.submission
+    assert console.get(url("email_offer_edit", submission)).headers["Location"] == url(
+        "email", offer.mail_id
+    )
+    assert console.get(url("email_draft_file", submission)).status_code == 404
 
 
 def test_the_next_offer_starts_from_the_last(console: Client, firm: Firm) -> None:
@@ -239,6 +287,8 @@ def test_a_reminder_that_comes_too_early_is_refused_in_words(console: Client, fi
         ("84,000.50", "84000.50"),
         ("1.250.000", "1250000"),
         ("9.999.999,99", "9999999.99"),
+        ("84.000TL ", "84000"),
+        ("", None),
         ("84.0", None),
         ("8.40.000", None),
         ("84.000.50", None),
@@ -265,6 +315,9 @@ def test_a_price_is_read_as_it_is_written(typed: str, price: str | None) -> None
         ({"ends_on": "2027-01-15"}, "valid_until"),
         ({"opening": "Hatayı %40 azaltır."}, "opening"),  # noqa: RUF001 -- Turkish copy.
         ({"opening": "Bedel 70.000 TL olur."}, "opening"),
+        ({"opening": "Bedel 70.000TL olur."}, "opening"),
+        ({"opening": "Bedel yetmiş bin lira olur."}, "opening"),
+        ({"opening": "Tahmin her gün 09:00'da gelir."}, "opening"),
     ],
 )
 def test_an_offer_that_cannot_hold_is_refused_at_its_field(

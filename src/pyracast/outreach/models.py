@@ -135,8 +135,8 @@ class OutreachMail(models.Model):
     html = models.TextField(blank=True, default="")
     status = models.CharField(max_length=9, choices=OutreachStatus, default=OutreachStatus.DRAFT)
     held_back = models.CharField(max_length=18, choices=HeldBack, blank=True, default="")
-    # Raised by each change of the text and each return to a draft; a form of an older revision
-    # sends nothing.
+    # Raised by each change of the text or of an offer's answer and by each return to a draft; a
+    # form of an older revision sends and records nothing.
     revision = models.PositiveIntegerField(default=1)
     planned_at = models.DateTimeField(null=True)
     published_at = models.DateTimeField(null=True)

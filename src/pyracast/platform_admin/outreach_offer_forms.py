@@ -12,7 +12,7 @@ from django.utils.translation import gettext_lazy
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, OfferTerms, plants_of
 from pyracast.outreach.people import Firm
-from pyracast.outreach.wording import refuse_figures
+from pyracast.outreach.wording import readable, refuse_figures
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.outreach_forms import LineField, SendForm
 
@@ -29,14 +29,14 @@ _PRICE = re.compile(
     r"(?P<whole>\d{1,3}(?P<group>[.,])\d{3}(?:(?P=group)\d{3})*|\d+)"
     r"(?:(?!(?P=group))[.,](?P<cents>\d{2}))?"
 )
-_MONEY = re.compile(r"\b(?:TL|TRY|lira\w*)\b|₺", re.IGNORECASE)
+_NUMBER_OR_MONEY = re.compile(r"\d[\d.,:]*|\b(?:TL|TRY|lira\w*)\b|₺", re.IGNORECASE)
 
 
 class LiraField(forms.Field):
     widget = forms.TextInput(attrs={"inputmode": "decimal", "maxlength": 20})
 
     def to_python(self, value: Any) -> Decimal | None:
-        text = re.sub(r"\s|TL$", "", str(value or ""))
+        text = "".join(str(value or "").split()).removesuffix("TL")
         if not text:
             return None
         if (found := _PRICE.fullmatch(text)) is None:
@@ -80,7 +80,7 @@ class OfferForm(forms.Form):
         required=False,
         max_length=300,
         label=gettext_lazy("A sentence of your own"),
-        help_text=gettext_lazy("Optional; stands before the offer in the email."),
+        help_text=gettext_lazy("Optional, without numbers; stands before the offer in the email."),
     )
 
     def __init__(self, firm: Firm, *args: Any, **kwargs: Any) -> None:
@@ -89,14 +89,14 @@ class OfferForm(forms.Form):
             del self.fields["plant"]
         else:
             del self.fields["plant_name"]
-            cast(PlantField, self.fields["plant"]).queryset = plants_of(firm)
+            cast(PlantField, self.fields["plant"]).queryset = plants_of(firm.tenant_id)
 
     def clean_opening(self) -> str:
         opening: str = self.cleaned_data["opening"]
-        if found := _MONEY.search(opening):
+        if found := _NUMBER_OR_MONEY.search(readable(opening)):
             raise ValidationError(
-                _("“%(word)s” stands only in the offer itself; it takes the price from above."),
-                code="price",
+                _("“%(word)s” cannot stand here. Write this sentence without numbers and prices."),
+                code="number",
                 params={"word": found[0]},
             )
         return opening
@@ -144,6 +144,7 @@ class ReminderSendForm(SendForm):
 
 
 class OfferAnswerForm(forms.Form):
+    revision = forms.IntegerField(widget=forms.HiddenInput)
     answer = forms.ChoiceField(
         required=False,
         choices=(
@@ -181,7 +182,7 @@ class OfferAnswerForm(forms.Form):
         help_text=gettext_lazy("Only you see it."),
     )
 
-    ACCEPTANCE = ("accepted_by", "accepted_role", "accepted_on", "acceptance")
+    EVIDENCE = ("accepted_by", "accepted_role", "accepted_on", "acceptance")
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
@@ -190,7 +191,7 @@ class OfferAnswerForm(forms.Form):
     def clean(self) -> dict[str, Any] | None:
         data = super().clean()
         if self.cleaned_data.get("answer") == OfferAnswer.ACCEPTED:
-            for field in self.ACCEPTANCE:
+            for field in self.EVIDENCE:
                 if not self.cleaned_data.get(field) and field not in self.errors:
                     self.add_error(field, _("Needed for an acceptance."))
         return data

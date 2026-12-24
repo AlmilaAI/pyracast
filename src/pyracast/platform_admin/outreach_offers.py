@@ -67,7 +67,7 @@ def _initial(firm: Firm, today: date) -> dict[str, Any]:
         initial["legal_name"], initial["plant_name"] = before.legal_name, before.plant_name
         initial["plant"] = before.plant_id
     elif firm.tenant_id is not None:
-        initial["plant"] = plants_of(firm).values_list("pk", flat=True).first()
+        initial["plant"] = plants_of(firm.tenant_id).values_list("pk", flat=True).first()
     return initial
 
 
@@ -175,8 +175,9 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
     mail = offer.mail
     if mail.status not in TRANSMITTED:
         return redirect("admin:workspace_email", mail_id=mail.pk)
-    fields = OfferAnswerForm.ACCEPTANCE
+    fields = OfferAnswerForm.EVIDENCE
     initial = {field: getattr(offer, field) for field in fields} | {
+        "revision": mail.revision,
         "answer": answer_of(offer),
         "note": mail.note,
     }
@@ -186,6 +187,7 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
         offer_operations.record_answer(
             emails._platform(request),
             mail.pk,
+            form.cleaned_data["revision"],
             form.recorded(),
             form.accepted(),
             form.cleaned_data["note"],

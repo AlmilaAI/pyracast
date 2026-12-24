@@ -88,7 +88,9 @@ HELD_BACK: dict[str, StrPromise] = {
         "Not sent: this address no longer belongs to the company's people."
     ),
     HeldBack.SENDER_INCOMPLETE: gettext_lazy("Not sent: the sender's details are missing."),
-    HeldBack.NOT_CONNECTED: gettext_lazy("Not sent: the mailbox is not connected."),
+    HeldBack.NOT_CONNECTED: gettext_lazy(
+        "Not sent: the mailbox is not connected or is another one now."
+    ),
     HeldBack.CREDENTIAL_REFUSED: gettext_lazy(
         "Not sent: Google refused the mailbox. Connect it again."
     ),

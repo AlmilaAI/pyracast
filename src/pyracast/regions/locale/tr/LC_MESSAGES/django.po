@@ -3498,8 +3498,8 @@ msgstr "Gitmedi: gideceği gün bitti."
 msgid "Not sent: the mail server could not be reached."
 msgstr "Gitmedi: posta sunucusuna ulaşılamadı."
 
-msgid "Not sent: the mailbox is not connected."
-msgstr "Gitmedi: posta kutusu bağlı değil."
+msgid "Not sent: the mailbox is not connected or is another one now."
+msgstr "Gitmedi: posta kutusu bağlı değil ya da değişti."
 
 msgid "Not sent: the offer's last day has passed."
 msgstr "Gitmedi: teklifin süresi doldu."
@@ -3745,8 +3745,8 @@ msgstr "İşlemler"
 msgid "Operations (mornings and scans): %(calls)s calls · %(weight)s weight"
 msgstr "İşletme (sabahlar ve taramalar): %(calls)s çağrı · %(weight)s ağırlık"
 
-msgid "Optional; stands before the offer in the email."
-msgstr "İsteğe bağlı; e-postada tekliften önce durur."
+msgid "Optional, without numbers; stands before the offer in the email."
+msgstr "İsteğe bağlı, rakam içermez; e-postada tekliften önce durur."
 
 msgid "Ordinary"
 msgstr "Normal"
@@ -5674,6 +5674,9 @@ msgstr ""
 msgid "The answer came between the day of the offer and today."
 msgstr "Yanıtın tarihi teklif günü ile bugün arasında olmalı."
 
+msgid "The answer changed after you opened this page. Open it again."
+msgstr "Bu sayfayı açtıktan sonra yanıt değişti. Sayfayı yeniden açın."
+
 msgid ""
 "The calibration in use changed after this one was calculated. Calculate a "
 "new calibration."
@@ -7452,5 +7455,6 @@ msgstr "“%(figure)s” elle yazılamaz. Cümleyi rakamsız yazın."
 
 #, python-format
 msgid ""
-"“%(word)s” stands only in the offer itself; it takes the price from above."
-msgstr "“%(word)s” buraya yazılamaz; bedel yukarıdaki alandan alınır."
+"“%(word)s” cannot stand here. Write this sentence without numbers and "
+"prices."
+msgstr "“%(word)s” buraya yazılamaz. Cümleyi sayı ve bedel olmadan yazın."

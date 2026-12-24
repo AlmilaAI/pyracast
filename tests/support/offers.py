@@ -90,4 +90,5 @@ def answer(
     note: str = "",
 ) -> None:
     acceptance = Acceptance("Ayşe Gök", "Genel Müdür", on, SENTENCE) if on else None
-    offer_operations.record_answer(Platform(operator), mail.pk, result, acceptance, note)
+    revision = OutreachMail.objects.get(pk=mail.pk).revision
+    offer_operations.record_answer(Platform(operator), mail.pk, revision, result, acceptance, note)
