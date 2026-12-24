@@ -716,11 +716,12 @@ def expire_requirements(now: datetime) -> None:
         )
         | Q(status=RequirementState.PENDING, retry_until__lte=now)
     )
-    for identifier in due.order_by("pk").values_list("pk", flat=True)[:100]:
+
+    def expire(identifier: int) -> None:
         with transaction.atomic():
             req = _locked(identifier)
             if not due.filter(pk=identifier).exists():
-                continue
+                return
             pages = MeterTransmission.objects.filter(requirement=req, generation=req.generation)
             pages.filter(status=TransmissionState.RESERVED).update(
                 status=TransmissionState.ABANDONED
@@ -729,7 +730,7 @@ def expire_requirements(now: datetime) -> None:
                 status=TransmissionState.EXPIRED, expired_at=now
             )
             if _recover(req, now):
-                continue
+                return
             if (
                 req.status == RequirementState.RUNNING
                 and not pages.filter(call_kind=CallKind.PAGE, armed_at__isnull=False).exists()
@@ -752,3 +753,12 @@ def expire_requirements(now: datetime) -> None:
                 retry,
                 terminal=bool(req.retry_until and now >= req.retry_until),
             )
+
+    isolate(
+        due.order_by("pk").values_list("pk", flat=True)[:100],
+        expire,
+        logger=logger,
+        event="meter_requirement_expiry_failed",
+        name=str,
+        back_off=lambda _: None,
+    )

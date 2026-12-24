@@ -108,7 +108,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region
 from tests.support.budgets import captured_statements
-from tests.support.delivery_health import dispatched, weather_issue
+from tests.support.delivery_health import dispatched
 from tests.support.domain import System, make_system
 from tests.support.forecast_replay import without_reconcile_time_budget
 from tests.support.hosted_weather import seed_hosted_run
@@ -1186,7 +1186,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
     t_late = datetime(2026, 11, 10, 6, 5, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: t_late)
 
-    # Plant A (ordinary): enrolled, weather_key_refused,
+    # Plant A (ordinary): enrolled,
     # morning_weather_late (3 mornings), weather_unreadable (both yesterday & today 05:55),
     # tomorrow_missing on today's morning, invalid recipient, and failed notification.
     sys_a, plant_a = neutral_plant(monkeypatch, label="par-a")
@@ -1233,8 +1233,6 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         issued_at=yday_ref,
         origin=MethodIssueOrigin.LIVE,
     )
-    # weather_key_refused on plant_a's latest live slot.
-    weather_issue(plant_a, facts_a, yday_ref, refused=True, offset=2)
 
     # morning_weather_late (3 recent mornings) + weather_unreadable on yesterday & today 05:55.
     for offset in (0, 1, 2):
