@@ -449,6 +449,19 @@ def test_issue_power_intervals_validates_its_input() -> None:
             15,
         )
 
+    broken_days: tuple[tuple[str, list[dict[str, object]]], ...] = (
+        ("nonempty array", []),
+        ("must tile the day", [valid_q2]),
+        ("finite and nonnegative", [{**valid_q1, "energy_mwh": -1.0}, valid_q2]),
+        ("must equal", [{**valid_q1, "mean_power_mw": 5.0}, valid_q2]),
+        ("cover the full day", [valid_q1]),
+    )
+    for reason, intervals in broken_days:
+        with pytest.raises(ValueError, match=reason):
+            issue_power_intervals(
+                {"start": start.isoformat(), "end": end.isoformat(), "intervals": intervals}, 15
+            )
+
     day = {"start": start.isoformat(), "end": end.isoformat(), "intervals": [valid_q1, valid_q2]}
     assert issue_power_intervals(day, 15) == (
         PowerInterval(start, q1_end, 4.0),
