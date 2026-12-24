@@ -1,5 +1,5 @@
 import { RequireUser } from "@/features/session/require-user";
-import { WorkspaceIndex } from "@/features/workspace/workspace-pages";
+import { WorkspaceIndex } from "@/features/workspace/workspace-index";
 import { WorkspaceShell } from "@/features/workspace/workspace-shell";
 
 export default function WorkspacesPage() {

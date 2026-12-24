@@ -185,7 +185,9 @@ export function ForecastSummary({
             {forecast.freshness === "stale" && (
                 <Notice warning>{freshness("stale")}</Notice>
             )}
-            {forecast.old_production_day ? (
+            {forecast.readings_unavailable ? (
+                <Notice>{t("readingsUnavailable")}</Notice>
+            ) : forecast.old_production_day ? (
                 <OldProductionRecordNotice day={forecast.old_production_day} />
             ) : (
                 !forecast.production_by_upload && (
