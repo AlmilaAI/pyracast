@@ -18,7 +18,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedules import production_plant_code
 from pyracast.outreach.people import Firm
-from pyracast.plants.models import MeasurementBasis, PlantConfiguration
+from pyracast.plants.models import MeasurementBasis, MethodIssue, PlantConfiguration
 from tests.support.meter_periods import meter_source
 from tests.support.official_schedule import record_link
 from tests.support.provisional_measurements import acquisition
@@ -50,18 +50,25 @@ class ComparedPlant:
     def firm(self) -> Firm:
         return Firm(self.read.system.tenant.name, self.read.system.tenant.pk)
 
-    def measure(self, day: date, energy: Mapping[int, int], *, minute: int = 0) -> None:
+    def measure(
+        self,
+        day: date,
+        energy: Mapping[int, int],
+        *,
+        minute: int = 0,
+        kind: str = "realtime_generation",
+    ) -> None:
         values: list[str | None] = [str(energy.get(hour, 0)) for hour in range(24)]
-        acquisition(self.source, day=day, minute=minute, values=values)
+        acquisition(self.source, kind, day=day, minute=minute, values=values)
 
-    def recalculate(self, day: date, energy: Mapping[int, int]) -> None:
+    def recalculate(self, day: date, energy: Mapping[int, int]) -> MethodIssue:
         def edit(hourly: dict[str, object]) -> None:
             intervals = hourly["intervals"]
             assert isinstance(intervals, list)
             for hour, interval in enumerate(intervals):
                 interval["energy_mwh"] = energy.get(hour, 0)
 
-        self.read.retrospective(_offset(day), time(8), edit_hourly_result=edit)
+        return self.read.retrospective(_offset(day), time(8), edit_hourly_result=edit)
 
     def issue(self, day: date, energy: Mapping[int, int], *, clock: time = time(8)) -> None:
         start, _ = local_day_bounds(day - timedelta(days=1), "Europe/Istanbul")

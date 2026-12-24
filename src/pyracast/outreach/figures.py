@@ -151,8 +151,21 @@ class Period:
         return self.months[-1].first
 
     @property
+    def span(self) -> tuple[date, date]:
+        return self.first, self.last
+
+    @property
     def origin(self) -> Origin:
         return self.months[-1].origin
+
+    @property
+    def clock_doubted(self) -> bool:
+        return any(hour.unusable == LeftOut.CLOCK for hour in self.hours)
+
+    @property
+    def comparable(self) -> bool:
+        """Whether its figures may be shown at all, whoever leads."""
+        return bool(self.counted) and self.reason not in _NOTHING_TO_SHOW and not self.clock_doubted
 
     @property
     def hours(self) -> tuple[Hour, ...]:
@@ -208,9 +221,7 @@ class Period:
 
     def may_be_sent(self, *, to_a_user: bool) -> bool:
         """A firm that uses the product gets its report in bad months too, with the verdict."""
-        if to_a_user:
-            return bool(self.counted) and self.reason not in _NOTHING_TO_SHOW
-        return self.reason is None
+        return self.comparable if to_a_user else self.reason is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,14 +249,18 @@ def compare(months: Sequence[Month]) -> Figures:
     )
 
 
-def _metered_days(months: Sequence[Month]) -> int:
-    return len({hour.day for m in months for hour in m.hours if hour.production is not None})
+def _metered_days(month: Month) -> int:
+    return len({hour.day for hour in month.hours if hour.production is not None})
+
+
+def _counted_days(month: Month) -> int:
+    return len({hour.day for hour in _counted((month,))})
 
 
 def _since_it_was_metered(window: tuple[Month, ...]) -> tuple[Month, ...]:
-    """Without the months before a young plant's own data; one with data stays, good or bad."""
+    """From the first month with enough output; a later month stays, good or bad."""
     for index, month in enumerate(window):
-        if _counted((month,)) or _metered_days((month,)) >= DAYS_A_MONTH:
+        if _metered_days(month) >= DAYS_A_MONTH:
             return window[index:]
     return window
 
@@ -280,12 +295,13 @@ def _reason(
         return Reason.TWO_ORIGINS
     if all(hour.plan is None for hour in hours):
         return Reason.NO_PLAN
-    if _metered_days(months) < DAYS_A_MONTH * len(months):
+    if any(_metered_days(month) < DAYS_A_MONTH for month in months):
         return Reason.MISSING
     if any(hour.unusable == LeftOut.CLOCK for hour in hours):
         return Reason.CLOCK
-    days = len({hour.day for hour in counted})
-    if days < DAYS_A_MONTH * len(months) or len(counted) < _COUNTED_SHARE * len(hours):
+    if any(_counted_days(month) < DAYS_A_MONTH for month in months) or len(
+        counted
+    ) < _COUNTED_SHARE * len(hours):
         return Reason.MISSING
     if sum(hour.stopped for hour in counted) > _STOPPED_SHARE * len(counted):
         return Reason.STOPPED

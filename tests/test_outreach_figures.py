@@ -17,9 +17,10 @@ from pyracast.outreach.figures import (
     Verdict,
     compare,
 )
-from pyracast.outreach.statement import span_name, verdict_text, write_statement
+from pyracast.outreach.statement import shown_periods, span_name, verdict_text, write_statement
 
 HOURS_A_DAY = 10
+PLANT = "Örnek GES"
 type Change = Callable[[Hour], Hour]
 
 
@@ -68,6 +69,20 @@ NOVEMBER = date(2026, 11, 1)
 
 def without_output(day_from: int) -> Change:
     return lambda hour: replace(hour, production=None) if hour.day.day >= day_from else hour
+
+
+def without_plan(day_from: int) -> Change:
+    return lambda hour: replace(hour, plan=None) if hour.day.day >= day_from else hour
+
+
+def wrong_reading(day_from: int) -> Change:
+    return lambda hour: (
+        replace(hour, unusable=LeftOut.WRONG_READING) if hour.day.day >= day_from else hour
+    )
+
+
+def gone(hour: Hour) -> Hour:
+    return replace(hour, production=None)
 
 
 def test_a_clear_month_counts_every_hour() -> None:
@@ -195,6 +210,42 @@ def test_the_months_before_a_young_plant_do_not_count_against_it() -> None:
     assert (compared.longest.first, compared.longest.reason) == (date(2026, 9, 1), None)
 
 
+def test_one_short_month_is_not_made_up_by_the_others() -> None:
+    short = month(NOVEMBER, days=26, change=without_output(25))
+    for months in (
+        [month(date(2026, 9, 1)), month(date(2026, 10, 1), days=31), short],
+        [
+            month(date(2026, 9, 1)),
+            month(date(2026, 10, 1), days=31),
+            month(NOVEMBER, days=26, change=without_plan(25)),
+        ],
+    ):
+        quarter = compare(months).quarter
+        assert quarter.counted_days >= 75
+        assert quarter.reason == Reason.MISSING
+        assert not quarter.may_be_sent(to_a_user=False)
+
+
+def test_the_longest_period_begins_with_the_first_full_month() -> None:
+    begun = month(date(2026, 8, 1), days=31, change=lambda h: h if h.day.day > 15 else gone(h))
+    compared = compare([begun, *(month(first) for first in firsts(3))])
+    assert (compared.longest.first, compared.longest.reason) == (date(2026, 9, 1), None)
+
+
+def test_a_period_with_a_shifted_clock_shows_its_reason_and_no_errors() -> None:
+    shifted = month(date(2026, 8, 1), change=lambda h: replace(h, unusable=LeftOut.CLOCK))
+    compared = compare([shifted, *(month(first) for first in firsts(3))])
+    longest = compared.longest
+    assert (longest.reason, bool(longest.counted)) == (Reason.CLOCK, True)
+    assert not longest.may_be_sent(to_a_user=True)
+    assert shown_periods(compared.month, longest) == [compared.month]
+    statement = write_statement(PLANT, compared.month, longest, public=True)
+    chosen, second = statement["blocks"]
+    assert chosen["plan"] == "4,00 MWh"
+    assert second["title"].startswith("Ağustos – Kasım 2026: üretim saatleri güneşe")  # noqa: RUF001 -- Turkish copy.
+    assert (second["plan"], second["ours"], second["coverage"]) == ("", "", "")
+
+
 def test_a_reader_who_uses_us_gets_every_verdict_and_a_stranger_only_a_lead() -> None:
     lost = alone(month(NOVEMBER, "4", plan="3")).month
     assert lost.verdict == Verdict.PLAN_CLOSER
@@ -226,7 +277,8 @@ def test_the_words_and_figures_come_from_the_period() -> None:
     months = [month(first) for first in firsts(6, last=10)]
     chosen = month(NOVEMBER, change=without_output(29))
     compared = compare([*months, replace(chosen, later_outages=(date(2026, 11, 3),))])
-    statement = write_statement(compared.month, compared.longest, public=True)
+    statement = write_statement(PLANT, compared.month, compared.longest, public=True)
+    assert statement["heading"].startswith("Örnek GES, gündüz saatlerinde")
     first, second = statement["blocks"]
     assert first["title"] == "Kasım 2026: hatamız %25 daha az"  # noqa: RUF001 -- Turkish copy.
     assert (first["plan"], first["ours"]) == ("4,00 MWh", "3,00 MWh")
@@ -240,7 +292,7 @@ def test_the_words_and_figures_come_from_the_period() -> None:
 
 def test_an_issued_month_says_so_beside_recalculated_ones() -> None:
     compared = compare([*(month(first) for first in firsts(7)), issued(date(2027, 1, 1), 31)])
-    statement = write_statement(compared.month, compared.longest, public=False)
+    statement = write_statement(PLANT, compared.month, compared.longest, public=False)
     assert statement["origin"] == ""
     ours, recalculated = statement["blocks"]
     assert "saat 12.00’den önce" in ours["origin"]  # noqa: RUF001 -- Turkish copy.
@@ -250,7 +302,7 @@ def test_an_issued_month_says_so_beside_recalculated_ones() -> None:
 
 def test_a_small_plants_errors_keep_whole_kilowatt_hours() -> None:
     compared = compare([month(first, "0.0315", plan="0.0420") for first in firsts(3)])
-    (block, *_) = write_statement(compared.month, compared.longest, public=True)["blocks"]
+    (block, *_) = write_statement(PLANT, compared.month, compared.longest, public=True)["blocks"]
     assert (block["plan"], block["ours"]) == ("0,042 MWh", "0,032 MWh")
 
 
@@ -278,6 +330,16 @@ def test_a_period_over_new_year_names_both_years() -> None:
             "Production data is missing on 11 of 30 days.",
             "bir sonuç için veri yeterli değil",
         ),
+        (
+            month(NOVEMBER, change=without_plan(20)),
+            "The first KGÜP is missing on 11 of 30 days.",
+            "bir sonuç için veri yeterli değil",
+        ),
+        (
+            month(NOVEMBER, change=wrong_reading(20)),
+            "Production readings are wrong on 11 of 30 days.",
+            "bir sonuç için veri yeterli değil",
+        ),
     ],
 )
 def test_the_operator_reads_the_reason_and_the_company_the_verdict(
@@ -297,5 +359,5 @@ def test_days_of_a_later_outage_are_written_as_spans() -> None:
     days = (date(2026, 11, 3), date(2026, 11, 4), date(2026, 11, 8))
     compared = compare([month(first) for first in firsts(3)])
     period = replace(compared.month, months=(replace(month(NOVEMBER), later_outages=days),))
-    (block, *_) = write_statement(period, period, public=True)["blocks"]
+    (block, *_) = write_statement(PLANT, period, period, public=True)["blocks"]
     assert block["later_outages"].endswith("3 Kasım – 4 Kasım, 8 Kasım.")  # noqa: RUF001 -- Turkish copy.

@@ -1,11 +1,13 @@
 """The closed months of one plant as the comparison counts them, read once and as known now."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections import Counter
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from pyracast.db import limited_savepoint, read_snapshot
+from pyracast.db import limited_savepoint, no_query_after, read_snapshot
+from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import (
@@ -17,10 +19,15 @@ from pyracast.method_forecasts.as_issued_reads import (
 )
 from pyracast.method_forecasts.as_issued_scores import Meter
 from pyracast.outreach.departure import ZONE
-from pyracast.outreach.figures import Hour, LeftOut, Month, Origin
+from pyracast.outreach.figures import DAYS_A_MONTH, Hour, LeftOut, Month, Origin
 from pyracast.plants.capacity import Row, in_force, plant_capacity
 from pyracast.plants.compared_hours import as_decimal
-from pyracast.plants.issued_forecasts import day_ahead_issues, recalculated_issues
+from pyracast.plants.issued_forecasts import (
+    counted_outage_ids,
+    day_ahead_issues,
+    recalculated_issues,
+)
+from pyracast.plants.measurements import MeterHoursBySource
 from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
@@ -83,17 +90,50 @@ def read_evidence(plant: Plant, now: datetime) -> Evidence:
     today = now.astimezone(ZONE).date()
     months = closed_months(today)
     first, last = months[0], month_after(months[-1]) - timedelta(days=1)
-    with read_snapshot(), limited_savepoint(READ_LIMIT):
+    with read_snapshot(), limited_savepoint(READ_LIMIT), no_query_after(READ_LIMIT):
         truth = span_truth(plant, first, last, now)
         issued = day_ahead_issues(
             plant.pk, {day: day_ahead_decision_cutoff(day) for day in _days(first, last)}
         )
         recalculated = recalculated_issues(plant.pk, first, last, today, known_by=now)
-        meter: Meter = "provisional" if truth.meters.provisional else "settlement"
+        meter = _covering_meter(truth.meters)
         reading = _Reading(
-            truth, meter, issued, recalculated, plant_capacity(plant)[1], min(issued, default=None)
+            truth,
+            meter,
+            issued,
+            recalculated,
+            _counted_outages(plant.pk, recalculated.values()),
+            plant_capacity(plant)[1],
+            min(issued, default=None),
         )
         return Evidence(tuple(map(reading.month, months)), public=meter == "provisional")
+
+
+def _covering_meter(meters: MeterHoursBySource) -> Meter:
+    """The public meter, unless only the settlement meter covers the newest month."""
+    newest_public, newest_settled = (
+        max(_covered_months(readings), default=date.min)
+        for readings in (meters.provisional, meters.settlement)
+    )
+    if not meters.provisional or newest_settled > newest_public:
+        return "settlement"
+    return "provisional"
+
+
+def _covered_months(readings: Collection[datetime]) -> list[date]:
+    days = {hour.astimezone(ZONE).date() for hour in readings}
+    by_month = Counter(day.replace(day=1) for day in days)
+    return [month for month, count in by_month.items() if count >= DAYS_A_MONTH]
+
+
+def _counted_outages(
+    plant_id: int, estimates: Collection[MethodIssue]
+) -> dict[date, tuple[IncidentEvidence, ...]]:
+    """The outages as each estimate read them; the records can have changed since."""
+    ids_by_day = counted_outage_ids(estimates)
+    revisions = sorted({pk for ids in ids_by_day.values() for pk in ids})
+    outages = {row.revision_id: row for row in pinned_incidents(plant_id, revisions)}
+    return {day: tuple(outages[pk] for pk in ids) for day, ids in ids_by_day.items()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +154,7 @@ class _Reading:
     meter: Meter
     issued: Mapping[date, MethodIssue]
     recalculated: Mapping[date, MethodIssue]
+    counted_outages: Mapping[date, tuple[IncidentEvidence, ...]]
     capacity: Sequence[Row]
     first_issued: date | None
 
@@ -131,9 +172,7 @@ class _Reading:
             ),
             began_inside=since is not None and first < since <= days[-1],
             later_outages=tuple(
-                day
-                for day in days
-                if not was_issued and day in issues and self._knew_later_outage(day)
+                day for day in days if not was_issued and self._knew_later_outage(day)
             ),
             methods=frozenset(issues[day].version for day in days if day in issues),
         )
@@ -204,7 +243,7 @@ class _Reading:
             row.effect in PARTIAL_EFFECTS
             and row.recorded_at > day_ahead_decision_cutoff(day)
             and row.overlaps(start, end)
-            for row in self.truth.outages[self.meter]
+            for row in self.counted_outages.get(day, ())
         )
 
 

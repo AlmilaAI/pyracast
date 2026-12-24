@@ -13,7 +13,7 @@ from pyracast.outreach.evidence import read_evidence
 from pyracast.outreach.figures import Figures, LeftOut, Period, Reason, compare
 from pyracast.outreach.models import Comparison, OutreachMail
 from pyracast.outreach.people import Firm, team
-from pyracast.outreach.statement import write_statement
+from pyracast.outreach.statement import shown_periods, write_statement
 from pyracast.plants.models import Plant
 
 
@@ -49,15 +49,14 @@ class Compared:
     def freeze(self, period: Period) -> Comparison:
         """Not saved yet: the mail that shows it saves it."""
         longest = self.figures.longest
-        statement = write_statement(period, longest, public=self.public)
-        shown = [period] if len(statement["blocks"]) == 1 else [period, longest]
+        shown = shown_periods(period, longest)
         return Comparison(
             plant=self.plant,
             plant_name=self.plant.name,
             first_month=period.first,
             last_month=period.last,
             public=self.public,
-            statement=statement,
+            statement=write_statement(self.plant.name, period, longest, public=self.public),
             table=comparison_table(self.plant.name, shown, self.read_at, public=self.public),
             table_name=table_name(self.plant.name, period),
             created_at=self.read_at,

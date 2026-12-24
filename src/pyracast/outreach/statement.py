@@ -11,7 +11,6 @@ from django.utils.formats import date_format, number_format
 
 from pyracast.outreach.figures import Origin, Period, Verdict
 
-HEADING = "Gündüz saatlerinde ortalama mutlak hata:"
 _ORIGINS = {
     Origin.ISSUED: (
         "Buradaki her tahminimiz, ait olduğu günden önceki gün saat 12.00’den önce yaptığımız "  # noqa: RUF001 -- Turkish copy.
@@ -26,6 +25,8 @@ _PLAN_SOURCE = "EPİAŞ Şeffaflık Platformu’ndan."  # noqa: RUF001 -- Turkis
 
 
 class Block(TypedDict):
+    """One period; without errors where the title says why there are none."""
+
     title: str
     # Only where the two rows rest on different forecasts; else one sentence stands before both.
     origin: str
@@ -129,16 +130,36 @@ def _block(period: Period, largest: Decimal, *, with_origin: bool) -> Block:
     )
 
 
-def write_statement(chosen: Period, longest: Period, *, public: bool) -> Statement:
-    same = (chosen.first, chosen.last) == (longest.first, longest.last)
-    periods = [chosen] if same or not longest.counted else [chosen, longest]
+def _block_without_errors(period: Period) -> Block:
+    span = span_name(period.first, period.last)
+    return Block(
+        title=f"{span}: üretim saatleri güneşe uymadığı için hesaplanmadı",  # noqa: RUF001 -- Turkish copy.
+        origin="",
+        plan="",
+        ours="",
+        plan_width=0,
+        ours_width=0,
+        coverage="",
+        later_outages="",
+    )
+
+
+def shown_periods(chosen: Period, longest: Period) -> list[Period]:
+    return [chosen, longest] if longest.span != chosen.span and longest.comparable else [chosen]
+
+
+def write_statement(plant_name: str, chosen: Period, longest: Period, *, public: bool) -> Statement:
+    periods = shown_periods(chosen, longest)
     apart = len({period.origin for period in periods}) > 1
     largest = max(error for period in periods for error in shown_errors(period))
     with translation.override("tr"):
+        blocks = [_block(period, largest, with_origin=apart) for period in periods]
+        if longest.span != chosen.span and longest.clock_doubted:
+            blocks.append(_block_without_errors(longest))
         return Statement(
             origin="" if apart else _ORIGINS[chosen.origin],
-            heading=HEADING,
-            blocks=[_block(period, largest, with_origin=apart) for period in periods],
+            heading=f"{plant_name}, gündüz saatlerinde ortalama mutlak hata:",
+            blocks=blocks,
             source=f"Üretim ve ilk KGÜP, {_PLAN_SOURCE}"
             if public
             else f"Üretim, uzlaştırma sayacınızdan; ilk KGÜP, {_PLAN_SOURCE}",  # noqa: RUF001 -- Turkish copy.
