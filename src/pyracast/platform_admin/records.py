@@ -447,6 +447,12 @@ class StopDecisionAdmin(ReadOnlyAdmin):
 class PlantAdmin(ReadOnlyAdmin):
     list_display = ("name", "region")
     list_select_related = ("region",)
+    exclude = (
+        "automatic_calibration_enabled",
+        "automatic_calibration_enabled_by",
+        "next_calibration_check_at",
+        "calibration_preparation_due_at",
+    )
     search_fields = ("name", "region__name", "region__tenant__name")
     ordering = ("name", "pk")
     show_full_result_count = False
