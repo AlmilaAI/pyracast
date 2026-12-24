@@ -78,6 +78,7 @@ from .assemble import (
 from .assemble import (
     history_refusal as assemble_history_refusal,
 )
+from .centre_weather import CentreReading, read_centre
 from .gate import HOUR, cycle_at, history_candidates
 from .models import RetrospectiveRequest
 from .standing_hours import LeftOut, stood_hours, without_hours
@@ -109,6 +110,16 @@ class Prepared:
     dropped_meter: int
     meter_sources: tuple[Measurement, ...] = ()
     capacity_periods: tuple[CapacityPeriod, ...] = ()
+    # The weather centres' runs that an issue recorded; without them those held are read.
+    centre_runs: Mapping[str, Any] | None = None
+    _centres: dict[date, CentreReading] = field(default_factory=dict, compare=False, repr=False)
+
+    def centre(self, day: date) -> CentreReading:
+        """What a forecast of the day reads of the weather centres."""
+        if day not in self._centres:
+            first = min((run.day for run in self.inputs.history), default=day)
+            self._centres[day] = read_centre(self.inputs.plant.site, first, day, self.centre_runs)
+        return self._centres[day]
 
     @property
     def inverter_ac(self) -> tuple[InverterAcInService, ...]:
@@ -368,6 +379,7 @@ def prepare(
     recorded_left_out: LeftOut | None = None,
     stops_known_at: datetime | None = None,
     capacity_until: date | None = None,
+    centre_runs: Mapping[str, Any] | None = None,
 ) -> Prepared:
     """Capacity rows that begin after `capacity_until`, by default the last target day, are not
     read: they cannot change a figure and one of them may not be computable."""
@@ -509,6 +521,7 @@ def prepare(
         dropped,
         tuple(learnt),
         capacity_timeline(installed, partial_outages(outages), site.plant.timezone).periods,
+        centre_runs,
     )
 
 
@@ -528,6 +541,7 @@ class RecordedCall:
     # An issue made before stops were left out holds none and is replayed with every hour.
     left_out: LeftOut = field(default_factory=LeftOut)
     capacity_until: date | None = None
+    centre_runs: Mapping[str, Any] | None = None
 
     @property
     def window(self) -> MeterWindow:
@@ -573,6 +587,7 @@ class RecordedCall:
             recorded_left_out=self.left_out if stops_known_at is None else None,
             stops_known_at=stops_known_at,
             capacity_until=self.capacity_until,
+            centre_runs=self.centre_runs,
         )
 
 
@@ -657,6 +672,7 @@ def recorded_call(
         pinned_ids(source["meter_withdrawal_ids"]) if "meter_withdrawal_ids" in source else None,
         recorded_left_out(source),
         recorded_capacity_until(source) if capacity is None or stored is not None else None,
+        source.get("centre_runs"),
     )
 
 
@@ -759,7 +775,13 @@ def recorded_weather_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
         )
         and replay.manifest["history_sha256"] == row.inputs["history_sha256"]
         and replay.target_runs[row.target_date.isoformat()] == row.inputs["target_runs"]
+        and _centre_runs_match(row, replay)
     )
+
+
+def _centre_runs_match(row: MethodIssue, replay: Prepared) -> bool:
+    recorded = row.inputs.get("centre_runs")
+    return recorded is None or replay.centre(row.target_date).pins == recorded
 
 
 def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:

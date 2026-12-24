@@ -426,8 +426,8 @@ def _levelled(level_on: Callable[[date], float]) -> Callable[..., MethodOutput]:
         levels = dict.fromkeys(known.levels, level_on(day.day))
         return replace(day, diagnostics=replace(known, levels=levels))
 
-    def forecast(record: BaseRecord) -> MethodOutput:
-        output = open_blend_v5(record)
+    def forecast(record: BaseRecord, days: tuple[date, ...] | None = None) -> MethodOutput:
+        output = open_blend_v5(record, days)
         return replace(output, days=tuple(map(at_level, output.days)))
 
     return forecast

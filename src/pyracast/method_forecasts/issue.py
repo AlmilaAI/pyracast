@@ -2,7 +2,6 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
-from types import MappingProxyType
 
 from django.db import OperationalError
 from django.utils import timezone
@@ -27,7 +26,7 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     PlantConfiguration,
 )
-from pyracast.shared_correction.base_record import BaseRecord
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V6, WithheldError, open_blend_v6
 from pyracast.shared_correction.version import (
     OPEN_BLEND_V5,
     OPEN_BLEND_V5_SHARED,
@@ -46,13 +45,7 @@ from .payloads import day_diagnostics, figures
 logger = logging.getLogger(__name__)
 
 
-VERSIONS = MappingProxyType(
-    {
-        **method.VERSIONS,
-        OPEN_BLEND_V5: open_blend_v5,
-        OPEN_BLEND_V5_SHARED: open_blend_v5_shared,
-    }
-)
+VERSIONS = (*method.VERSIONS, OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED, OPEN_BLEND_V6)
 choose_version = method.choose_version
 HISTORY_THRESHOLDS = HistoryThresholds(
     METER_LAG_DAYS,
@@ -64,6 +57,8 @@ HISTORY_THRESHOLDS = HistoryThresholds(
 LONG_RECORD_DAYS = 180
 # Set to the usual version, new forecasts go back to it; stored ones keep their own.
 LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
+# Of a long record, for the day after the forecast's own. Set to the version above, it goes back.
+TOMORROW_VERSION = OPEN_BLEND_V6
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
 # no lower bound: standstills in a short record push a sound plant to a third.
 MAX_MEAN_LEVEL = 1.05
@@ -90,19 +85,23 @@ def refused_by_level(output: MethodOutput) -> tuple[ComputedDay, ...]:
 
 
 def compute_version(
-    version: str, inputs: MethodInput, prepared: Prepared
+    version: str, prepared: Prepared, days: tuple[date, ...]
 ) -> tuple[ComputedDay, ...]:
-    """`inputs` are those of `prepared`, or a part or a variant of them."""
-    record = (
-        prepared.record if inputs is prepared.inputs else BaseRecord(inputs, prepared.inverter_ac)
-    )
+    """`days` are some of the target days of `prepared`."""
     if version == OPEN_BLEND_V5:
-        output = open_blend_v5(record)
+        output = open_blend_v5(prepared.record, days)
     elif version == OPEN_BLEND_V5_SHARED:
-        output = open_blend_v5_shared(record)
+        output = open_blend_v5_shared(prepared.record, days)
+    elif version == OPEN_BLEND_V6:
+        output = MethodOutput(
+            version,
+            tuple(
+                open_blend_v6(prepared.record, prepared.centre(day).weather, day) for day in days
+            ),
+        )
     else:
-        output = forecast(version, inputs)
-    return refused_by_level(checked_output(output, version, inputs.target_days))
+        output = forecast(version, _inputs_of(prepared.inputs, days))
+    return refused_by_level(checked_output(output, version, days))
 
 
 def site_cutoff(day: date, plant: PlantFacts) -> datetime:
@@ -179,7 +178,9 @@ def failure_rows(
             day,
             now,
             status,
-            {"provider_outcomes": errors} if prepared is None else recorded_inputs(prepared, day),
+            {"provider_outcomes": errors}
+            if prepared is None
+            else recorded_inputs(prepared, day, version),
             {} if prepared is None else recorded_diagnostics(site, prepared, day),
             label,
             origin=origin,
@@ -232,8 +233,11 @@ def _inputs_of(inputs: MethodInput, days: tuple[date, ...]) -> MethodInput:
     )
 
 
-def recorded_inputs(prepared: Prepared, day: date) -> dict[str, object]:
-    return {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
+def recorded_inputs(prepared: Prepared, day: date, version: str) -> dict[str, object]:
+    recorded = {**prepared.manifest, "target_runs": prepared.target_runs[day.isoformat()]}
+    if version == OPEN_BLEND_V6:
+        recorded["centre_runs"] = prepared.centre(day).pins
+    return recorded
 
 
 def recorded_diagnostics(site: WeatherSite, prepared: Prepared, day: date) -> dict[str, object]:
@@ -299,7 +303,7 @@ class _Issuance:
 
     def rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         site, prepared = self.site, self.prepared
-        computed = compute_version(version, _inputs_of(prepared.inputs, days), prepared)
+        computed = compute_version(version, prepared, days)
         issued_at = max(timezone.now(), self.label)
         capacity = capacity_rows(site.capacity)
         rows = []
@@ -315,7 +319,7 @@ class _Issuance:
                     day.day,
                     issued_at,
                     day.status,
-                    recorded_inputs(prepared, day.day),
+                    recorded_inputs(prepared, day.day, version),
                     recorded_diagnostics(site, prepared, day.day) | day_diagnostics(day),
                     self.label,
                     origin=self.origin,
@@ -334,6 +338,14 @@ class _Issuance:
             error,
             plant_id=self.site.facts.plant_id,
             version=version,
+        )
+
+    def log_withheld(self, version: str, reasons: str) -> None:
+        logger.warning(
+            "method_version_withheld plant_id=%s version=%s statuses=%s",
+            self.site.facts.plant_id,
+            version,
+            reasons,
         )
 
     def failed_rows(
@@ -358,6 +370,9 @@ class _Issuance:
             return compute()
         except OperationalError:
             raise
+        except WithheldError as reason:
+            self.log_withheld(version, str(reason))
+            return None
         except Exception as error:
             self.log_failure(version, error)
             return None
@@ -387,16 +402,20 @@ class _Issuance:
     def issued_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         rows = self.rows(version, days)
         if withheld := {row.status for row in rows if row.status != MethodIssueStatus.ISSUED}:
-            logger.warning(
-                "method_version_withheld plant_id=%s version=%s statuses=%s",
-                self.site.facts.plant_id,
-                version,
-                ",".join(sorted(withheld)),
-            )
+            self.log_withheld(version, ",".join(sorted(withheld)))
         return [row for row in rows if row.status == MethodIssueStatus.ISSUED]
 
-    def long_record_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
+    def long_record_rows(self, days: tuple[date, ...]) -> list[MethodIssue]:
         """None for a day the usual version answers for."""
+        tomorrow = horizons(self.site.slot, self.prepared.inputs.plant.timezone)[0]
+        rows: list[MethodIssue] = []
+        if tomorrow in days and self.origin != MethodIssueOrigin.RETROSPECTIVE:
+            rows += self._issued_or_none(TOMORROW_VERSION, (tomorrow,))
+        done = {row.target_date for row in rows}
+        left = tuple(day for day in days if day not in done)
+        return rows + self._issued_or_none(LONG_RECORD_VERSION, left)
+
+    def _issued_or_none(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         if not days:
             return []
         return self._or_none(version, lambda: self.issued_rows(version, days)) or []
@@ -435,7 +454,7 @@ def compute_rows(
             short, long = issuance.days_by_record()
             rows += [] if past else issuance.short_record_rows(short)
             if usual != LONG_RECORD_VERSION:
-                rows += issuance.long_record_rows(LONG_RECORD_VERSION, long)
+                rows += issuance.long_record_rows(long)
         done = {row.target_date for row in rows}
         if days := tuple(day for day in target_days if day not in done):
             rows += issuance.usual_rows(usual, days)

@@ -62,32 +62,35 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   computed the day is still issued without them.
 
 ## By the record
-`src/pyracast/shared_correction/` holds two versions. `open-blend-v5` issues the days with fewer than
-`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days behind them, `open-blend-v5-shared` those with
-more. Where the latter fails or withholds a day, `open-blend-v4` answers.
-- `pyracast.method_forecasts.issue.LONG_RECORD_VERSION`, set to `open-blend-v4`, returns every plant to it;
-  stored days keep theirs.
+`src/pyracast/shared_correction/` holds three versions. `open-blend-v5` issues the days with fewer than
+`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days behind them. With more, `open-blend-v6` issues
+tomorrow and `open-blend-v5-shared` today and the day after. Where one fails or withholds a day the next
+answers: v6, v5-shared, `open-blend-v4`.
+- `TOMORROW_VERSION` and `LONG_RECORD_VERSION` in `pyracast.method_forecasts.issue`, set to an earlier version,
+  return every plant to it; stored days keep theirs.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
-  daylight hours for two weather models. Up to that many days both runs are the same.
+  daylight hours for two weather models.
 - The step is that of `open-blend-v4` with the first level also held for the days before it, and an eighth of
   the record's hours as neighbours, 30 to 300. Under
   `pyracast.shared_correction.repaired_base.MIN_SIMILAR_HOURS` hours the levelled blend is issued, so only a
   day without two models or two levels is refused.
 - A mean level above `pyracast.method_forecasts.issue.MAX_MEAN_LEVEL` says that the declared power is too low,
-  or a direction, unit or meter point wrong: the day is not issued. A low level is no refusal, because
-  standstills in a short record lower it. A wrong panel direction does not show in the level.
+  or a direction, unit or meter point wrong: the day is not issued.
 - In an hour with stations recorded out its power cap is at most the inverter AC still in service
   (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
   with only panels out, the cap stays. `open-blend-v4` always keeps the full cap.
 - `open-blend-v5-shared` adds the miss that decision trees learnt from other solar plants, as a share of the cap
-  in service, held between zero and that cap. It needs two weather models that each have three usable daylight
-  hours on 60 days. The trees read the weather models' cloudiness and disagreement, the sun, the
-  forecast itself and how far `open-blend-v5` missed this plant's meter over the last 14 and 60 days.
-- An hour with the sun under 5 degrees, a needed input missing or an input outside what the trees were fitted
-  to, such as a DC-to-cap ratio outside 1.13 to 1.80, keeps `open-blend-v5`.
-- One version keeps one file of trees for good, named with its SHA-256 in
-  `src/pyracast/shared_correction/correction_file.py`. A new fit is a new file and a new version; a changed or
+  in service, held between zero and that cap. The trees read the weather models' cloudiness and disagreement,
+  the sun, the forecast itself and how far `open-blend-v5` missed this plant's meter over the last 14 and 60
+  days. An hour with the sun under 5 degrees or an input outside what they were fitted to, such as a DC-to-cap
+  ratio outside 1.13 to 1.80, keeps `open-blend-v5`.
+- `open-blend-v6` adds the ECMWF ensemble's mean power and the Met Office run to the models of `open-blend-v5`;
+  the latter replaces the American model where held. It issues the mean of what trees and a small net make
+  of that base; the net sees the whole day, each model's power and light, and the clouds.
+- It waits for no [run](flows/weather-centres.md). One missing source changes the mix; without either source of
+  light, or with an input outside what was learnt, it withholds the day.
+- A version keeps its files for good, each named with its SHA-256 in the code. A new fit is a new version; a
   damaged file is refused.
 
 ## Weather-to-power chain

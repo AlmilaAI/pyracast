@@ -13,9 +13,9 @@ from .values import Values, unpacked
 
 
 def runs_by_day(source: Source, first: date, last: date) -> dict[date, CentreRun]:
-    """The newest run for each day, without the days that have none."""
+    """The newest run held for each day, without the days that have none and without the values."""
     held = CentreRun.objects.filter(source=source, day__range=(first, last), gap="")
-    return {run.day: run for run in held.order_by("starts_at")}
+    return {run.day: run for run in held.defer("content").order_by("starts_at")}
 
 
 @dataclass(frozen=True)

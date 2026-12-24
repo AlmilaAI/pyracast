@@ -3,7 +3,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import cast
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -516,11 +516,18 @@ def _record_transient_failure(
     log_failure(logger, "forecast_update_failed", error, plant_id=plant.pk, state_id=state_id)
 
 
+def _days_by_version(call_issues: list[MethodIssue]) -> dict[str, tuple[date, ...]]:
+    days: dict[str, set[date]] = {}
+    for row in call_issues:
+        days.setdefault(row.version, set()).add(row.target_date)
+    return {version: tuple(sorted(days[version])) for version in sorted(days)}
+
+
 def _computed_days(call_issues: list[MethodIssue], prepared: Prepared) -> dict[int, DayForecast]:
     """The day of each issue by the version it was issued with."""
     by_version = {
-        version: {day.day: day for day in issue.compute_version(version, prepared.inputs, prepared)}
-        for version in sorted({row.version for row in call_issues})
+        version: {day.day: day for day in issue.compute_version(version, prepared, days)}
+        for version, days in _days_by_version(call_issues).items()
     }
     computed = {}
     for row in call_issues:
@@ -540,9 +547,10 @@ def _computed_days(call_issues: list[MethodIssue], prepared: Prepared) -> dict[i
 
 def _prepared_together(call_issues: list[MethodIssue]) -> list[list[MethodIssue]]:
     """The issues of a call by the target days they recorded: days whose weather came at different
-    checks were prepared apart and hold different inputs."""
+    checks were prepared apart and hold different inputs. The first issue of a group stands for
+    it, so one that recorded runs of the weather centres leads."""
     groups: dict[tuple[str, ...], list[MethodIssue]] = {}
-    for row in call_issues:
+    for row in sorted(call_issues, key=lambda row: "centre_runs" not in row.inputs):
         groups.setdefault(tuple(row.inputs.get("target_days", ())), []).append(row)
     return list(groups.values())
 
@@ -613,7 +621,7 @@ def _recalculate(
             row.slot_at,
         )
         recalculated[row.pk] = _Recalculated(
-            issue.recorded_inputs(prepared, row.target_date),
+            issue.recorded_inputs(prepared, row.target_date, row.version),
             {
                 **issue.recorded_diagnostics(call.site, prepared, row.target_date),
                 **day_diagnostics(day),
