@@ -60,12 +60,20 @@ _VERDICTS = {
     Verdict.CLOSER: "hatamız %{percent} daha az",  # noqa: RUF001 -- Turkish copy.
     Verdict.NO_CLEAR_DIFFERENCE: "belirgin bir fark yok",
     Verdict.PLAN_CLOSER: "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
+    Verdict.STOPPED: (
+        "hesaba katılan {counted} saatin {stopped} saatinde santral durdu ya da kısıtlandı, "  # noqa: RUF001 -- Turkish copy.
+        "bu yüzden bir sonuç çıkarmıyoruz"  # noqa: RUF001 -- Turkish copy.
+    ),
     Verdict.UNDECIDED: "bir sonuç için veri yeterli değil",
 }
 
 
 def verdict_text(period: Period) -> str:
-    return _VERDICTS[period.verdict].format(percent=period.percent)
+    return _VERDICTS[period.verdict].format(
+        percent=period.percent,
+        counted=_number(len(period.counted)),
+        stopped=_number(period.stopped_hours),
+    )
 
 
 def shown_errors(period: Period) -> tuple[Decimal, Decimal]:

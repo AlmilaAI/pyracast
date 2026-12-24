@@ -325,6 +325,13 @@ msgstr ""
 msgid "A service authorization reference is required."
 msgstr "Hizmet yetkilendirme referansı gereklidir."
 
+msgid ""
+"A tenth of the plant or more was stopped or limited in more than 2% of the "
+"hours."
+msgstr ""
+"Santralin en az onda biri, saatlerin %2’sinden fazlasında durdu veya "
+"kısıtlandı."
+
 msgid "A value cannot run past midnight in plant time."
 msgstr "Bir değer santral saatine göre gece yarısını aşamaz."
 
@@ -5906,9 +5913,6 @@ msgstr ""
 
 msgid "The plant starts in review."
 msgstr "Santral incelemede başlar."
-
-msgid "The plant was stopped or limited in more than 2% of the hours."
-msgstr "Santral, saatlerin %2’sinden fazlasında durdu veya kısıtlandı."
 
 msgid "The plant will need approval again at its new location."
 msgstr "Santralin yeni konumunda yeniden onaylanması gerekir."

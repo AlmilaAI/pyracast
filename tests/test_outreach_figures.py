@@ -13,10 +13,12 @@ from pyracast.outreach.figures import (
     LeftOut,
     Month,
     Origin,
+    PowerOut,
     Reason,
     Verdict,
     compare,
 )
+from pyracast.outreach.moved_output import stands_an_hour_off
 from pyracast.outreach.statement import shown_periods, span_name, verdict_text, write_statement
 
 HOURS_A_DAY = 10
@@ -81,6 +83,10 @@ def wrong_reading(day_from: int) -> Change:
     )
 
 
+def stopped_from(day: int) -> Change:
+    return lambda hour: replace(hour, power_out=PowerOut()) if hour.day.day >= day else hour
+
+
 def gone(hour: Hour) -> Hour:
     return replace(hour, production=None)
 
@@ -128,8 +134,45 @@ def test_each_border_of_the_rule(chosen: Month, reason: Reason | None) -> None:
 @pytest.mark.parametrize(("stopped", "reason"), [(6, None), (7, Reason.STOPPED)])
 def test_two_percent_of_the_hours_may_be_stops(stopped: int, reason: Reason | None) -> None:
     whole = month(NOVEMBER)
-    hours = [replace(hour, stopped=index < stopped) for index, hour in enumerate(whole.hours)]
+    hours = [
+        replace(hour, power_out=PowerOut() if index < stopped else None)
+        for index, hour in enumerate(whole.hours)
+    ]
     assert alone(replace(whole, hours=tuple(hours))).month.reason == reason
+
+
+@pytest.mark.parametrize(
+    ("share", "reason"),
+    [("0.099", None), ("0.1", Reason.STOPPED), ("1", Reason.STOPPED), (None, Reason.STOPPED)],
+)
+def test_a_stop_takes_a_tenth_of_the_power(share: str | None, reason: Reason | None) -> None:
+    out = PowerOut(share=None if share is None else Decimal(share))
+    chosen = month(NOVEMBER, change=lambda hour: replace(hour, power_out=out))
+    assert alone(chosen).month.reason == reason
+
+
+def bell(hour: int, day: int = 1) -> Decimal:
+    """Output with its middle at 9 UTC, higher or lower by the day."""
+    return Decimal(max(0, 36 - 4 * (hour - 9) ** 2)) * (1 + day % 3)
+
+
+@pytest.mark.parametrize("late", [-1, 1])
+@pytest.mark.parametrize(
+    ("days", "off"), [(range(1, 31), True), (range(12, 17), True), (range(12, 14), False)]
+)
+def test_output_an_hour_off_lies_nearer_to_plan_and_forecast_once_moved(
+    late: int, days: range, *, off: bool
+) -> None:
+    def at_its_hour(hour: Hour) -> Hour:
+        right, day = bell(hour.start.hour, hour.day.day), hour.day.day
+        read = bell(hour.start.hour - late, day) if day in days else right
+        return replace(hour, production=read, plan=right + 2, forecast=right + 1)
+
+    hours = month(NOVEMBER, change=at_its_hour).hours
+    output = {hour.start: float(hour.production or 0) for hour in hours}
+    assert stands_an_hour_off(hours, output) == off
+    forecast_alone = [replace(hour, plan=hour.production) for hour in hours]
+    assert not stands_an_hour_off(forecast_alone, output)
 
 
 @pytest.mark.parametrize(("good_days", "reason"), [(3, Reason.FEW_DAYS), (4, None)])
@@ -324,6 +367,12 @@ def test_a_period_over_new_year_names_both_years() -> None:
             month(NOVEMBER, "4", plan="3"),
             "The KGÜP was closer to the production than we were.",
             "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
+        ),
+        (
+            month(NOVEMBER, change=stopped_from(28)),
+            "A tenth of the plant or more was stopped or limited in more than 2% of the hours.",
+            "hesaba katılan 300 saatin 30 saatinde santral durdu ya da kısıtlandı, "  # noqa: RUF001 -- Turkish copy.
+            "bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
         ),
         (
             month(NOVEMBER, change=without_output(20)),

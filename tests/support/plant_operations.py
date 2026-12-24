@@ -16,6 +16,7 @@ from pyracast.incidents.operations import create_incident, record_open_loss_answ
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.plant_codes import propose_code
 from pyracast.plants.capacity import (
+    Row,
     Values,
     assumed_array_for_mounting,
     capacity_rows,
@@ -283,7 +284,14 @@ def set_plant_mounting(plant: Plant, mounting_type: str) -> None:
     latest = latest_capacity(plant.pk)
     assert latest is not None
     array = assumed_array_for_mounting(mounting_type)
-    rows = tuple(replace(row, arrays=(array,)) for row in capacity_rows(latest))
+    replace_capacity_rows(
+        plant, tuple(replace(row, arrays=(array,)) for row in capacity_rows(latest))
+    )
+
+
+def replace_capacity_rows(plant: Plant, rows: tuple[Row, ...]) -> None:
+    latest = latest_capacity(plant.pk)
+    assert latest is not None
     record_capacity(
         plant,
         rows,
@@ -297,16 +305,11 @@ def set_plant_mounting(plant: Plant, mounting_type: str) -> None:
 def set_plant_inverter(plant: Plant, inverter_capacity_mw: float | None) -> None:
     latest = latest_capacity(plant.pk)
     assert latest is not None
-    rows = tuple(
-        replace(row, inverter_capacity_mw=inverter_capacity_mw) for row in capacity_rows(latest)
-    )
-    record_capacity(
+    replace_capacity_rows(
         plant,
-        rows,
-        actor=latest.actor,
-        origin=CapacityOrigin.SYSTEM,
-        revision=latest.revision + 1,
-        recorded_at=latest.recorded_at,
+        tuple(
+            replace(row, inverter_capacity_mw=inverter_capacity_mw) for row in capacity_rows(latest)
+        ),
     )
 
 

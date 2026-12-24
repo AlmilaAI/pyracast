@@ -2,11 +2,13 @@
 
 from collections import Counter
 from collections.abc import Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from pyracast.db import limited_savepoint, no_query_after, read_snapshot
+from pyracast.incidents.capacity_in_service import partial_outages
+from pyracast.incidents.capacity_timeline import CapacityInService
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.local_time import local_day_bounds
@@ -19,7 +21,15 @@ from pyracast.method_forecasts.as_issued_reads import (
 )
 from pyracast.method_forecasts.as_issued_scores import Meter
 from pyracast.outreach.departure import ZONE
-from pyracast.outreach.figures import DAYS_A_MONTH, Hour, LeftOut, Month, Origin
+from pyracast.outreach.figures import (
+    DAYS_A_MONTH,
+    Hour,
+    LeftOut,
+    Month,
+    Origin,
+    PowerOut,
+)
+from pyracast.outreach.moved_output import stands_an_hour_off
 from pyracast.plants.capacity import Row, in_force, plant_capacity
 from pyracast.plants.compared_hours import as_decimal
 from pyracast.plants.issued_forecasts import (
@@ -163,13 +173,13 @@ class _Reading:
         since = self.first_issued
         was_issued = since is not None and since <= days[-1]
         issues = self.issued if was_issued else self.recalculated
-        doubted = not self._clock_proven(days)
+        hours = tuple(hour for day in days for hour in self._hours(day, issues.get(day)))
+        if not self._clock_proven(days, hours):
+            hours = tuple(replace(h, unusable=h.unusable or LeftOut.CLOCK) for h in hours)
         return Month(
             first=first,
             origin=Origin.ISSUED if was_issued else Origin.RECALCULATED,
-            hours=tuple(
-                hour for day in days for hour in self._hours(day, issues.get(day), doubted=doubted)
-            ),
+            hours=hours,
             began_inside=since is not None and first < since <= days[-1],
             later_outages=tuple(
                 day for day in days if not was_issued and self._knew_later_outage(day)
@@ -177,7 +187,7 @@ class _Reading:
             methods=frozenset(issues[day].version for day in days if day in issues),
         )
 
-    def _hours(self, day: date, issue: MethodIssue | None, *, doubted: bool) -> Iterator[Hour]:
+    def _hours(self, day: date, issue: MethodIssue | None) -> Iterator[Hour]:
         evidence = day_evidence(
             self.truth, day, None, counted_figure(issue, context="company_comparison")
         )
@@ -189,7 +199,6 @@ class _Reading:
         )
         wrong = evidence.false_zero_hours.get(self.meter, frozenset())
         for start in evidence.scored_hours:
-            unusable = LeftOut.CLOCK if doubted else None
             yield Hour(
                 day=day,
                 start=start,
@@ -197,32 +206,48 @@ class _Reading:
                 plan=_decimal(plan.get(start)),
                 forecast=_decimal(evidence.forecast.get(start)),
                 issued_at=issued_at,
-                stopped=start in evidence.outage_hours[self.meter]
-                or start in evidence.curtailed_hours,
-                unusable=LeftOut.WRONG_READING if start in wrong else unusable,
+                power_out=self._power_out(day, start, limited=start in evidence.curtailed_hours),
+                unusable=LeftOut.WRONG_READING if start in wrong else None,
             )
+
+    def _power_out(self, day: date, start: datetime, *, limited: bool) -> PowerOut | None:
+        outages = self.truth.outages_in(self.meter, start)
+        if not outages and not limited:
+            return None
+        installed, partial = in_force(self.capacity, day), partial_outages(outages)
+        stopped = any(row.stops_plant for row in outages)
+        if installed is None or (not stopped and (limited or len(partial) < len(outages))):
+            return PowerOut()
+        share = 1 if stopped else CapacityInService(day, installed, partial).share_out
+        return PowerOut(
+            mwp=_decimal(round(share * installed.dc_capacity_mw, 3)),
+            # One station of ten is a tenth, whatever binary fractions make of it.
+            share=_decimal(round(share, 6)),
+        )
 
     @property
     def _production(self) -> Mapping[datetime, float]:
         meters = self.truth.meters
         return meters.provisional if self.meter == "provisional" else meters.settlement
 
-    def _clock_proven(self, days: Sequence[date]) -> bool:
+    def _clock_proven(self, days: Sequence[date], hours: Sequence[Hour]) -> bool:
         """The platform prints the output of some plants an hour early or late."""
         location = self.truth.location
-        installed = {day: row for day in days if (row := in_force(self.capacity, day)) is not None}
-        readings = {
-            day: rows for day in installed if (rows := self._readings(day, location.timezone))
-        }
-        if not readings or not isinstance(location, PlantConfiguration):
+        readings = {day: rows for day in days if (rows := self._readings(day, location.timezone))}
+        if not readings:
             return True
+        installed = {
+            day: row for day in readings if (row := in_force(self.capacity, day)) is not None
+        }
+        if (
+            not isinstance(location, PlantConfiguration)
+            or len(installed) < len(readings)
+            or stands_an_hour_off(hours, self._production)
+        ):
+            return False
         site = Site(location.timezone, float(location.latitude), float(location.longitude))
         conditions = day_conditions(
-            location,
-            {day: installed[day] for day in readings},
-            site.timezone,
-            site.latitude,
-            site.longitude,
+            location, installed, site.timezone, site.latitude, site.longitude
         )
         shift = time_shift(readings, conditions, site)
         return shift is not None and abs(shift.minutes) < WARNED_MINUTES

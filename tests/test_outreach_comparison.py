@@ -12,15 +12,18 @@ from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import ConflictError, DomainError
+from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import SpanTruth
 from pyracast.outreach import evidence, operations, queue
 from pyracast.outreach.comparisons import compare_plant, drop_unused_comparisons
-from pyracast.outreach.figures import LeftOut, Origin, Reason
+from pyracast.outreach.figures import LeftOut, Origin, PowerOut, Reason
 from pyracast.outreach.models import Comparison, OutreachKind, OutreachMail
 from pyracast.outreach.people import Person, team
+from pyracast.outreach.statement import verdict_text
+from pyracast.plants.capacity import Row, plant_capacity
 from pyracast.plants.measurements import MeterHoursBySource
 from pyracast.plants.models import MethodIssue, PlantConfiguration
 from tests.support.compared_month import (
@@ -45,6 +48,7 @@ from tests.support.outreach import (
     sender,
 )
 from tests.support.pinned_losses import pinned
+from tests.support.plant_operations import replace_capacity_rows
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -88,7 +92,9 @@ def operator_of_the_test() -> User:
     return User.objects.filter(username="deniz").first() or platform_operator()
 
 
-def partial_outage(read: SeriesReads, day: date) -> PlantIncident:
+def partial_outage(
+    read: SeriesReads, day: date, *, days: int = 1, left_mwp: float = 50
+) -> PlantIncident:
     start, _ = local_day_bounds(day, "Europe/Istanbul")
     return save_incident(
         Member(read.system.member),
@@ -99,10 +105,10 @@ def partial_outage(read: SeriesReads, day: date) -> PlantIncident:
         title="Less capacity",
         notes="",
         starts_at=start,
-        ends_at=start + timedelta(days=1),
+        ends_at=start + timedelta(days=days),
         effect=OutageEffect.REDUCED_CAPACITY,
         stations_out=[],
-        available_dc_mw=50,
+        available_dc_mw=left_mwp,
     )
 
 
@@ -155,6 +161,7 @@ def test_mail_table_and_record_say_the_same_and_no_correction_changes_them(
     errors = [(Decimal(str(r[4])), Decimal(str(r[5]))) for r in rows if r[4] is not None]
     assert len(rows) == len(month.hours)
     assert len(errors) == len(month.counted)
+    assert {(str(r[0])[:10], r[8]) for r in rows if r[8] is not None} == {("2026-10-08", 42)}
     plan_error = sum((error for error, _ in errors), Decimal()) / len(errors)
     our_error = sum((error for _, error in errors), Decimal()) / len(errors)
     text = OutreachMail.objects.get().text
@@ -216,12 +223,22 @@ def test_an_issued_month_counts_the_last_forecast_before_noon(series_reads: Seri
     assert table["G2"].value == datetime(2026, 9, 30, 8)
 
 
-def test_output_two_hours_late_is_no_comparison(series_reads: SeriesReads) -> None:
+@pytest.mark.parametrize(
+    ("hours", "days"),
+    [
+        pytest.param(2, 31, id="two hours"),
+        pytest.param(1, 31, id="one hour, which reads as 41 minutes here"),
+        pytest.param(1, 8, id="a clock that changed inside the month"),
+    ],
+)
+def test_output_that_comes_late_is_no_comparison(
+    series_reads: SeriesReads, hours: int, days: int
+) -> None:
     plant = planned_plant(series_reads)
-    late = {hour + 2: value for hour, value in energies().items()}
+    late = {hour + hours: value for hour, value in energies().items()}
     for day in DAYS:
         plant.recalculate(day, energies(3))
-        plant.measure(day, late)
+        plant.measure(day, late if day in DAYS[:days] else energies())
     figures = compare_plant(series_reads.plant, NOW).figures
     assert figures.month.reason == Reason.CLOCK
     assert not figures.month.may_be_sent(to_a_user=True)
@@ -275,6 +292,61 @@ def test_an_outage_is_named_only_where_the_estimate_counted_it(series_reads: Ser
         cancel=True,
     )
     assert named() == (DAYS[7],)
+
+
+def test_a_small_part_out_all_month_is_named_and_no_stop(series_reads: SeriesReads) -> None:
+    plant = recalculated_plant(series_reads)
+    outage = partial_outage(series_reads, OCTOBER, days=31, left_mwp=83)
+    pinned(estimate_of(series_reads, DAYS[7]), outage)
+    month = compare_plant(series_reads.plant, NOW).figures.month
+    assert (month.reason, month.stopped_hours) == (None, 0)
+    assert month.later_outages == (DAYS[7],)
+    comparison = freeze(plant)
+    assert "8 Ekim" in comparison.statement["blocks"][0]["later_outages"]
+    sheet = load_workbook(BytesIO(bytes(comparison.table)))["Saatler"]
+    title, *out = (row[0] for row in sheet.iter_rows(min_col=9, max_col=9, values_only=True))
+    assert title == "Devre dışı panel gücü (MWp)"  # noqa: RUF001 -- Turkish copy.
+    assert set(out) == {9}
+
+
+@pytest.mark.parametrize(
+    ("effect", "out"), [(OutageEffect.PLANT_STOPPED, 92), (OutageEffect.UNKNOWN, "Bilinmiyor")]
+)
+def test_a_stop_is_told_with_its_hours(
+    series_reads: SeriesReads, effect: OutageEffect, out: object
+) -> None:
+    plant = recalculated_plant(series_reads)
+    start, _ = local_day_bounds(DAYS[7], "Europe/Istanbul")
+    save_incident(
+        Member(series_reads.system.member),
+        series_reads.system.tenant.pk,
+        series_reads.system.region.pk,
+        series_reads.plant.pk,
+        kind="grid",
+        title="Out",
+        notes="",
+        starts_at=start,
+        ends_at=start + timedelta(days=1),
+        effect=effect,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    month = compare_plant(series_reads.plant, NOW).figures.month
+    stopped = sum(hour.day == DAYS[7] for hour in month.counted)
+    assert (month.reason, month.stopped_hours) == (Reason.STOPPED, stopped)
+    assert f"{len(month.counted)} saatin {stopped} saatinde santral durdu" in verdict_text(month)
+    table = load_workbook(BytesIO(bytes(freeze(plant).table)))["Saatler"]
+    assert {row[8] for row in table.iter_rows(min_row=2, values_only=True)} == {None, out}
+
+
+def test_without_a_capacity_row_the_clock_is_not_proven(series_reads: SeriesReads) -> None:
+    recalculated_plant(series_reads)
+    assert compare_plant(series_reads.plant, NOW).figures.month.reason is None
+    first, *later = plant_capacity(series_reads.plant)[1]
+    replace_capacity_rows(series_reads.plant, (replace(first, first_day=DAYS[1]), *later))
+    month = compare_plant(series_reads.plant, NOW).figures.month
+    assert month.reason == Reason.CLOCK
+    assert not month.may_be_sent(to_a_user=True)
 
 
 def test_one_public_reading_does_not_hide_a_settled_month(series_reads: SeriesReads) -> None:
@@ -395,12 +467,49 @@ def test_the_day_of_a_clock_change_keeps_each_daylight_hour_once() -> None:
     )
     reading = evidence._Reading(truth, "provisional", {}, {}, {}, (), None)
     assert len(hours) == len(reading._readings(sunday, berlin.timezone)) == 25
-    counted = list(reading._hours(sunday, None, doubted=False))
+    counted = list(reading._hours(sunday, None))
     starts = [hour.start for hour in counted]
     assert starts == sorted(set(starts))
     assert 10 <= len(starts) <= 12
     assert all(hour.plan == 2 and hour.production == 1 for hour in counted)
     assert replace(counted[0], forecast=Decimal(1)).errors is not None
+
+
+def test_one_station_of_ten_is_a_tenth_and_a_limit_has_no_size() -> None:
+    plant = PlantConfiguration(timezone="Europe/Istanbul", latitude=39, longitude=33)
+    day = DAYS[0]
+    start, end = local_day_bounds(day, plant.timezone)
+    noon = start + timedelta(hours=12)
+    station_out = IncidentEvidence(
+        incident_id=1,
+        revision_id=1,
+        revision=1,
+        recorded_at=start,
+        kind="inverter",
+        title="",
+        notes="",
+        starts_at=start,
+        ends_at=end,
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=(3,),
+        available_dc_mw=None,
+        declared_configuration_id=1,
+        cancelled_at=None,
+    )
+    truth = SpanTruth(
+        location=plant,
+        meters=MeterHoursBySource({}, {}),
+        plans={},
+        outages={"provisional": (station_out,), "settlement": ()},
+        curtailed=((noon, noon + timedelta(hours=1)),),
+        false_zeros={},
+    )
+    rows = (Row(1, day, 100, 120, 10),)
+    hours = evidence._Reading(truth, "provisional", {}, {}, {}, rows, None)._hours(day, None)
+    by_start = {hour.start: hour for hour in hours}
+    assert by_start[noon].power_out == PowerOut()
+    assert by_start[start + timedelta(hours=9)].power_out == PowerOut(Decimal(12), Decimal("0.1"))
+    assert all(hour.stopped for hour in by_start.values())
 
 
 def test_the_plants_day_has_a_noon() -> None:

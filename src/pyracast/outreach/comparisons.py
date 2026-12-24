@@ -95,7 +95,9 @@ _REASONS = {
     Reason.TWO_ORIGINS: gettext_lazy("Our forecasts began within this month."),
     Reason.NO_PLAN: gettext_lazy("There is no first KGÜP to compare with."),
     Reason.CLOCK: gettext_lazy("The hours of the production data do not match the sun."),
-    Reason.STOPPED: gettext_lazy("The plant was stopped or limited in more than 2% of the hours."),
+    Reason.STOPPED: gettext_lazy(
+        "A tenth of the plant or more was stopped or limited in more than 2% of the hours."
+    ),
     Reason.PLAN_CLOSER: gettext_lazy("The KGÜP was closer to the production than we were."),
     Reason.SMALL: gettext_lazy("The difference is only %(percent)s percent; it may be chance."),
     Reason.FEW_DAYS: gettext_lazy("The lead comes from only a few days."),
