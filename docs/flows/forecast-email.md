@@ -12,16 +12,16 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
 - Turning email on sends no past email; off cancels open ones.
 - `pyracast preview_forecast_email` mails a preview to the administrator only.
 - Approval, recipients and the [console](platform-console.md) limit are checked again before sending. A
-  plant over the limit skips until its list fits. Internal recipients are
-  active platform administrators with a unique verified primary address.
+  plant over the limit skips until its list fits. Internal recipients are active
+  platform administrators with a unique verified primary address.
 
 ## The daily email
-- The email never waits for a late weather run. Only a calculation still running, or a failed one about to
-  be repeated, holds it, at most six minutes, so that a refused send can be repeated within ten. One held
+- The email never waits for a late weather run. Only this morning's forecast still being calculated, or
+  about to be, holds it, at most six minutes, so that a refused send can be repeated within ten. One held
   up longer leaves as soon as possible until midnight.
 - Without this morning's forecast it carries the saved one with a note. Without a total for tomorrow it
   says what the plant lacks, else by when an update can follow; without figures, no file.
-- A [provisional](forecast-and-comparison.md) day is in no email; for today the block is left out. While
+- A [provisional](forecast-and-comparison.md) day is in no email; today's block is left out. While
   tomorrow is one, or the plant never had a settled forecast, the email is skipped as
   `provisional_forecast`; it leaves if tomorrow settles by 15:25.
 - An email proven unsent is tried again, at most ten minutes apart, until its window closes, also when
@@ -48,10 +48,10 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   After an uncertain send it does not claim that one arrived.
 
 ## Contents
-- Use Forecast's issued figures, overlays, names,
-  [display units](plant-details.md#display-units) and rounding in every format. Show tomorrow first,
-  stopped hours as zero, incomplete ones as "—" and a stop not yet begun as planned. The body leaves
-  out the night; the workbook lists every hour of tomorrow, empty without a forecast. Name
+- Use Forecast's issued figures, overlays, names, [display units](plant-details.md#display-units) and
+  rounding in every format. Show tomorrow first,
+  stopped hours as zero, incomplete ones as "—" and a stop not yet begun as planned. Neither
+  body nor workbook lists the night; a daylight hour without a forecast stays, empty. Name
   unknown effects beside a full stop. Body tables stay hourly.
 - Only the morning issue is current; note stale, incomplete, updating or failed figures. When production
   is behind, both emails repeat Forecast's warning; for a plant fed by files only

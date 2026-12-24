@@ -2278,8 +2278,7 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
         if not rows[idx] or not isinstance(rows[idx][0], datetime):
             break
         hourly_values.append(rows[idx][2])
-    assert len(hourly_values) == hours_count
-    assert [value for value in hourly_values if value] == [pytest.approx(50.0)] * 2
+    assert hourly_values == [pytest.approx(50.0)] * 2
     assert any(row and row[0] == "15-minute values" for row in rows[:quarter_block_idx])
     quarter_header = next(
         idx for idx in range(quarter_block_idx, len(rows)) if rows[idx] and rows[idx][0] == "From"

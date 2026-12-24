@@ -42,11 +42,9 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
         assert selection.issue.payloads is not None
         normal = selection.issue.payloads["60"]
         day = datetime.combine(expected.target_date, datetime.min.time())
-        summary, block, *_midnight = (
-            i for i, cell in enumerate(sheet["A"], 1) if cell.value == day
-        )
+        summary, block = (i for i, cell in enumerate(sheet["A"], 1) if cell.value == day)
         assert sheet.cell(summary, 3).value == normal["daylight"]["energy_mwh"]
-        rows = normal["intervals"] if expected == tomorrow else normal["intervals"][9:11]
+        rows = normal["intervals"][9:11]
         for offset, row in enumerate(rows, 2):
             for column, key in ((1, "start"), (2, "end")):
                 local = datetime.fromisoformat(row[key]).astimezone(zone).replace(tzinfo=None)
@@ -88,13 +86,13 @@ def test_workbook_matches_the_published_issue_before_the_next_update_completes(
     sheet = attached_sheet(build_message(second))
     assert sheet["C7"].value == 0
     assert sheet["D7"].value == 184
-    midnight = max(
+    block = max(
         index
         for index, cell in enumerate(sheet["A"], 1)
         if cell.value == datetime.combine(TOMORROW, datetime.min.time())
     )
-    assert [sheet.cell(midnight + hour, 3).value for hour in (9, 10)] == [0, 0]
-    assert [sheet.cell(midnight + hour, 4).value for hour in (9, 10)] == [92, 92]
+    assert [sheet.cell(block + row, 3).value for row in (2, 3)] == [0, 0]
+    assert [sheet.cell(block + row, 4).value for row in (2, 3)] == [92, 92]
 
 
 @pytest.mark.parametrize("own_issue", [True, False])
@@ -131,7 +129,7 @@ def test_an_update_labelled_after_composition_does_not_replace_the_emails_issue(
     assert row.get("issue_id") == preferred.pk
     assert delivery.forecast_kind == ("current" if own_issue else "saved_complete")
     message = build_message(delivery)
-    note = "The forecast could not be updated. Last update: 10 Nov 2026, 08:30"
+    note = "The forecast could not be updated. Last update: 10 Nov 2026, 08:00"
     assert (note in message.body) is not own_issue
     assert ("Last update:" in message.body) is not own_issue
     sheet = attached_sheet(message)

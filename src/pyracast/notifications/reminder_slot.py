@@ -8,7 +8,7 @@ from pyracast.forecasts.timing import update_start
 from pyracast.irradiance import local_day_bounds
 from pyracast.method_forecasts.assemble import morning_day_over
 from pyracast.method_forecasts.issued_days import forward_identity
-from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.slots import WAITING, plant_morning_to_open
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -140,11 +140,10 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
         and published.issue is not None
         and published.issue.reference_at == reference
     )
-    # After the window a job without a failure looks for late weather, which holds no daily email.
-    unfinished = job.phase == SlotPhase.WINDOW or bool(job.last_error)
-    if not issued_this_morning and (delivery.is_update or unfinished):
-        return _due_in_time(job, delivery)
-    return job.available_at <= now
+    if issued_this_morning:
+        # What is left is a look for late weather, which holds no daily email.
+        return delivery.is_update and job.available_at <= now
+    return _due_in_time(job, delivery)
 
 
 def _due_in_time(job: MethodSlotJob, delivery: NotificationDelivery) -> bool:

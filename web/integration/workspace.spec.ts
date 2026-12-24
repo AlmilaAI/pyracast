@@ -34,6 +34,14 @@ async function expectShownTotal(shown: Locator, energyMwh: number) {
     expect(Math.abs(figure - energyMwh)).toBeLessThanOrEqual(0.005);
 }
 
+function plantClock(instant: string): string {
+    return new Intl.DateTimeFormat("sv-SE", {
+        timeZone: "Europe/Istanbul",
+        dateStyle: "short",
+        timeStyle: "short",
+    }).format(new Date(instant));
+}
+
 test("a customer manages one plant site through the real API", async ({
     page,
 }, testInfo) => {
@@ -176,7 +184,13 @@ test("a customer manages one plant site through the real API", async ({
                     complete: boolean;
                     coverage_fraction: number;
                     energy_mwh: number;
+                    windows: { start: string; end: string }[];
                 };
+                intervals: {
+                    start: string;
+                    end: string;
+                    energy_mwh: number;
+                }[];
             };
         };
         expect(forecast.result.daylight.complete).toBe(true);
@@ -193,26 +207,38 @@ test("a customer manages one plant site through the real API", async ({
         .locator("strong");
     await expectShownTotal(dailyTotal, hourlyDaylight.energy_mwh);
     await expect(page.locator(".day-total")).toHaveCount(1);
-    async function expectFullForecastFile() {
+    async function expectDaylightForecastFile() {
         const download = page.waitForEvent("download");
         await page
             .getByRole("button", { name: "Download Excel", exact: true })
             .first()
             .click();
         const rows = await downloadedRecords(await download);
-        expect(rows).toHaveLength(24);
-        const positive = rows.filter(
-            (row) => Number(row["Forecast (MWh)"]) > 0,
+        const daylightHours = hourlyForecast.intervals.filter((row) =>
+            hourlyDaylight.windows.some(
+                (window) =>
+                    Date.parse(row.start) < Date.parse(window.end) &&
+                    Date.parse(row.end) > Date.parse(window.start),
+            ),
         );
-        expect(positive).toHaveLength(12);
-        expect(rows[0]?.["Forecast (MWh)"]).toBe(0);
-        expect(rows.at(-1)?.["Forecast (MWh)"]).toBe(0);
-        expect(rows[0]?.Start).toMatch(/ 00:00$/);
-        expect(rows.at(-1)?.End).toMatch(/ 00:00$/);
-        expect(positive[0]?.Start).toMatch(/ 06:00$/);
-        expect(positive.at(-1)?.End).toMatch(/ 18:00$/);
+        expect(daylightHours.length).toBeGreaterThan(0);
+        expect(daylightHours.length).toBeLessThan(
+            hourlyForecast.intervals.length,
+        );
+        expect(rows.map((row) => [row.Start, row.End])).toEqual(
+            daylightHours.map((row) => [
+                plantClock(row.start),
+                plantClock(row.end),
+            ]),
+        );
+        for (const [index, row] of daylightHours.entries())
+            expect(rows[index]?.["Forecast (MWh)"]).toBeCloseTo(
+                row.energy_mwh,
+                2,
+            );
+        return rows.length;
     }
-    await expectFullForecastFile();
+    const fileHours = await expectDaylightForecastFile();
     const quarterFallback = await daylightForecast(15);
     expect(quarterFallback.resolution_minutes).toBe(60);
     expect(quarterFallback.daylight.energy_mwh).toBe(hourlyDaylight.energy_mwh);
@@ -280,7 +306,7 @@ test("a customer manages one plant site through the real API", async ({
         .first()
         .click();
     const outageRows = await downloadedRecords(await outageDownload);
-    expect(outageRows).toHaveLength(24);
+    expect(outageRows).toHaveLength(fileHours);
     expect(
         outageRows.some((row) => Number(row["Without full outage (MWh)"]) > 0),
     ).toBe(true);
@@ -367,7 +393,7 @@ test("a customer manages one plant site through the real API", async ({
             .locator(".day-total")
             .getByText("With full outage", { exact: true }),
     ).toHaveCount(0);
-    await expectFullForecastFile();
+    await expectDaylightForecastFile();
     await page
         .getByLabel("Day", { exact: true })
         .fill(process.env.BROWSER_TODAY!);
