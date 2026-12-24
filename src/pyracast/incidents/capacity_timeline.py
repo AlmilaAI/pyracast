@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from math import fsum, isclose, isfinite
 from statistics import fmean
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import AC_MATCH_TOLERANCE, Row, covering, local_day
 
 DAY = timedelta(days=1)

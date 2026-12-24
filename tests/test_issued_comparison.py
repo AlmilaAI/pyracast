@@ -8,7 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants import performance
 from pyracast.plants.models import (
     MethodIssue,
@@ -35,10 +35,10 @@ def _slot(offset: int, hour: int, minute: int = 50) -> datetime:
 def _issue(
     read: SeriesReads, offset: int, slot: datetime, total: float, *, delay: int = 0
 ) -> MethodIssue:
-    binding = read.system.binding
-    start, end = local_day_bounds(local_day(offset), binding.timezone)
+    region = read.system.region
+    start, end = local_day_bounds(local_day(offset), region.timezone)
     daylight = daylight_window(
-        local_day(offset), binding.timezone, binding.latitude, binding.longitude
+        local_day(offset), region.timezone, region.latitude, region.longitude
     )
     hour = timedelta(hours=1)
     hours = sum(
@@ -61,10 +61,10 @@ def _meter_day(read: SeriesReads, offset: int, total: float) -> None:
 
 
 def _meter_daylight(read: SeriesReads, offset: int, total: float) -> None:
-    binding = read.system.binding
-    start, end = local_day_bounds(local_day(offset), binding.timezone)
+    region = read.system.region
+    start, end = local_day_bounds(local_day(offset), region.timezone)
     daylight = daylight_window(
-        local_day(offset), binding.timezone, binding.latitude, binding.longitude
+        local_day(offset), region.timezone, region.latitude, region.longitude
     )
     hour = timedelta(hours=1)
     daylight_hours = [
@@ -94,7 +94,6 @@ def offered_issues(series_reads: SeriesReads) -> tuple[MethodIssue, MethodIssue,
 def test_comparison_uses_current_series_for_each_past_day(series_reads: SeriesReads) -> None:
     for offset in range(-5, 0):
         series_reads.meter(offset)
-        series_reads.snapshot(offset)
     series_reads.issue(-4)
     series_reads.issue(-2, damage=True)
     series_reads.issue(-1, partial=True)
@@ -313,7 +312,6 @@ def test_comparison_excludes_an_incomplete_forecast_missing_a_scored_hour(
 def test_comparison_fetches_issued_options_and_picks_once_per_range(
     series_reads: SeriesReads, period: int, chosen: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    series_reads.snapshot(-5)
     for offset in range(-4, 0):
         _meter_day(series_reads, offset, 20)
         for clock in (time(8, 50), time(9, 50), time(9, 50, 30)):
@@ -366,9 +364,9 @@ def test_comparison_fetches_issued_options_and_picks_once_per_range(
 def _daylight_intervals(
     read: SeriesReads, offset: int, intervals: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    binding = read.system.binding
+    region = read.system.region
     windows = daylight_window(
-        local_day(offset), binding.timezone, binding.latitude, binding.longitude
+        local_day(offset), region.timezone, region.latitude, region.longitude
     ).windows
     return [
         row
@@ -462,7 +460,7 @@ def test_comparison_excludes_day_when_issued_hours_overlap(
     read.meter(-2, 4)
     read.meter(-1, 4)
 
-    logger = "pyracast.forecasts.faults"
+    logger = "pyracast.stored_data"
     with caplog.at_level(logging.WARNING, logger=logger):
         answer = _comparison(read)
     assert any(
@@ -797,7 +795,6 @@ def test_comparison_offers_only_day_before_update_times_in_the_plant_timezone(
 def test_comparison_does_not_offer_update_times_for_saved_forecasts(
     series_reads: SeriesReads,
 ) -> None:
-    series_reads.snapshot(-1)
     answer = _comparison(series_reads)
     assert answer["forecast_times"] == []
     assert answer["forecast_time"] is None
@@ -809,7 +806,6 @@ def test_a_chosen_time_skips_saved_forecasts_without_reading_their_issuances(
     read = series_reads
     read.meter(-2)
     read.meter(-1)
-    read.snapshot(-2)
     read.issue(-1, issued_at=_slot(-2, 9))
 
     with CaptureQueriesContext(connection) as queries:

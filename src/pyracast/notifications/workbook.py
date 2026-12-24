@@ -16,7 +16,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 from openpyxl.worksheet.worksheet import Worksheet
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.formats import day_text, utc_offset
 from pyracast.notifications.presentation import Figure, figure, interval_value
 from pyracast.notifications.report_notes import (

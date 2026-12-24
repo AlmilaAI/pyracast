@@ -6,7 +6,7 @@ import pytest
 from pyracast.accounts.authorization import Platform
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants import tracking
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.calibration_data import build_calibration_dataset
@@ -18,11 +18,11 @@ from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.tracking import MODEL_V1, MODEL_V2
 from pyracast.plants.training import run_calibration
 from pyracast.plants.transfer import reference_power_mw, transfer_model
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.incident_calibration import incident
 from tests.support.method_issues import rows_at
 from tests.support.plant_operations import (
-    make_plant,
+    make_provider_plant,
     publish_snapshot,
     ready_run,
     request_run,
@@ -36,8 +36,10 @@ DAY = date(2026, 11, 10)
 VERSIONS = [MODEL_V1, MODEL_V2]
 
 
-def _tracking_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, PlantConfiguration]:
-    system, plant = make_plant(monkeypatch, mounting_type="tracking")
+def _tracking_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[ProviderSystem, Plant, PlantConfiguration]:
+    system, plant = make_provider_plant(monkeypatch, mounting_type="tracking")
     SiteBinding.objects.filter(pk=system.binding.pk).update(dc_capacity_kw=1)
     return system, plant, _configuration(plant)
 
@@ -50,14 +52,14 @@ def _default(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
     monkeypatch.setattr(tracking, "DEFAULT_MODEL", model)
 
 
-def _calibration(system: System, plant: Plant, model: str) -> CalibrationRun:
+def _calibration(system: ProviderSystem, plant: Plant, model: str) -> CalibrationRun:
     run = ready_run(system, plant)
     run.result["transfer_model"] = model
     run.save(update_fields=("result",))
     return run
 
 
-def _activate(system: System, plant: Plant, run: CalibrationRun) -> None:
+def _activate(system: ProviderSystem, plant: Plant, run: CalibrationRun) -> None:
     activate_calibration(
         Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, run.pk
     )
@@ -265,7 +267,7 @@ def test_a_refit_is_compared_only_with_an_incumbent_fitted_under_its_own_version
 def test_fixed_plants_are_identical_under_both_default_versions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = _configuration(plant)
     history(system, plant)
     snapshot = snapshot_for(system, DAY, collected_at=NOW)

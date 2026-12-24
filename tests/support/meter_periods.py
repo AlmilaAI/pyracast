@@ -13,7 +13,6 @@ from psycopg import sql
 
 from pyracast.accounts.authorization import Member
 from pyracast.epias import EpiasPlant
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -26,9 +25,10 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import submit_region
-from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, seed_binding
+from pyracast.regions.review import set_review_status
+from tests.support.domain import NOW, System
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connect
 from tests.support.provisional_measurements import hourly_readings
 
@@ -270,15 +270,7 @@ def second_plant(
             latitude=latitude,
             longitude=longitude,
         )
-        binding = seed_binding(
-            system.admin,
-            region.pk,
-            provider_account_id=system.account.pk,
-            site_id=f"site-{name}",
-            capacity_kw=1,
-        )
-        validate_binding(system.admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-        approve_region(system.admin, region.pk, binding.pk, NOW, verified_market_code=False)
+        set_review_status(region, RegionStatus.APPROVED, now=NOW)
         clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
         return create_plant(
             Member(system.member),

@@ -9,7 +9,7 @@ from django.apps import apps
 from django.conf import LazySettings
 from django.core.management import call_command
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import as_issued_report
 from pyracast.method_forecasts.intraday_reads import intraday_accuracy_report
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
@@ -54,7 +54,7 @@ def _make_delivery(rp: ReplayPlant, scheduled_for: datetime) -> NotificationDeli
         },
     )
     return NotificationDelivery.objects.create(
-        region_revision=rp.system.binding.region_revision,
+        region_revision=rp.system.region.revision,
         schedule=schedule,
         language="en",
         scheduled_for=scheduled_for,

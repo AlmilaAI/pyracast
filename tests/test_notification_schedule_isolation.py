@@ -15,17 +15,15 @@ from rest_framework.test import APIClient
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.background.failures import ItemsFailedError
-from pyracast.connections.models import ProviderAccount
-from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications import runtime
 from pyracast.notifications import scheduler as notification_scheduler
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders, invalid_recipient_region_ids
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import submit_region
-from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, seed_binding
+from pyracast.regions.review import set_review_status
+from tests.support.domain import NOW
 from tests.support.notification_recipient_validation import recipient
 from tests.support.notifications import (
     SLOT,
@@ -40,7 +38,7 @@ from tests.support.notifications import (
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def another_tenant_schedule(system: System) -> ReminderSchedule:
+def another_tenant_schedule() -> ReminderSchedule:
     user = User.objects.create(username="healthy", email="healthy@example.com")
     tenant = Tenant.objects.create(name="Healthy tenant")
     Membership.objects.create(user=user, tenant=tenant, role=WorkspaceRole.ADMIN)
@@ -51,16 +49,7 @@ def another_tenant_schedule(system: System) -> ReminderSchedule:
         latitude=41,
         longitude=30,
     )
-    binding = seed_binding(
-        system.admin,
-        region.pk,
-        provider_account_id=system.account.pk,
-        site_id="healthy-site",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-    validate_binding(system.admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(system.admin, region.pk, binding.pk, NOW, verified_market_code=False)
+    set_review_status(region, RegionStatus.APPROVED, now=NOW)
     return configure_reminders(
         Member(user),
         tenant.pk,
@@ -114,8 +103,8 @@ def test_invalid_saved_recipient_records_a_skipped_slot_without_blocking_another
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    system, broken = configured()
-    healthy = another_tenant_schedule(system)
+    _system, broken = configured()
+    healthy = another_tenant_schedule()
     address = recipient(255)
     store(broken, [address])
     actor = MagicMock()
@@ -152,7 +141,7 @@ def test_slot_database_failure_rolls_back_its_recipients_before_another_tenant_c
         recipients=["first@example.com", "second@example.com"],
         now=NOW,
     )
-    healthy = another_tenant_schedule(system)
+    healthy = another_tenant_schedule()
     original = QuerySet.create
 
     def create(queryset: QuerySet[Any], **kwargs: Any) -> Any:
@@ -188,8 +177,6 @@ def test_invalid_recipient_health_count_only_includes_current_approved_schedules
     Membership.objects.filter(user=system.member, tenant=system.tenant).delete()
     assert len(invalid_recipient_region_ids()) == 1
     Membership.objects.create(user=system.member, tenant=system.tenant, role=WorkspaceRole.ADMIN)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
-    assert len(invalid_recipient_region_ids()) == 1
     Region.objects.filter(pk=system.region.pk).update(revision=F("revision") + 1)
     assert len(invalid_recipient_region_ids()) == 0
 
@@ -197,8 +184,8 @@ def test_invalid_recipient_health_count_only_includes_current_approved_schedules
 def test_a_terminated_connection_is_recovered_before_processing_another_tenant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, broken = configured()
-    healthy = another_tenant_schedule(system)
+    _system, broken = configured()
+    healthy = another_tenant_schedule()
     original = notification_scheduler._enqueue_schedule
 
     def interrupt(
@@ -228,8 +215,8 @@ def test_a_terminated_connection_is_recovered_before_processing_another_tenant(
 def test_a_failing_schedule_is_logged_with_its_origin_and_the_others_are_published(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system, broken = configured()
-    healthy = another_tenant_schedule(system)
+    _system, broken = configured()
+    healthy = another_tenant_schedule()
     original = notification_scheduler._enqueue_schedule
 
     def enqueue(
@@ -256,8 +243,8 @@ def test_a_failing_schedule_leaves_the_mail_publication_and_code_erasure_of_its_
     from pyracast.accounts.mail_intents import enqueue_mail
     from pyracast.accounts.models import OutboundMail, OutboundMailKind
 
-    system, broken = configured()
-    healthy = another_tenant_schedule(system)
+    _system, broken = configured()
+    healthy = another_tenant_schedule()
     original = notification_scheduler._enqueue_schedule
 
     def enqueue(

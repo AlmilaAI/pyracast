@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Literal
 
 import pytest
@@ -19,7 +19,6 @@ from pyracast.accounts.models import (
     WorkspaceMemberRemoval,
 )
 from pyracast.erasure import erase_account, is_erased
-from pyracast.forecasts.validation import validate_binding
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import (
@@ -34,11 +33,12 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.operations import AddressChoice, MemberChoice
 from pyracast.notifications.recipients import Headers
+from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import submit_region
+from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
-from tests.support.approvals import approve_region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, FakeAdapter, System, make_system, seed_binding
+from tests.support.domain import NOW, System, make_system
 from tests.support.notification_groups import member, second_workspace
 from tests.support.notification_transmission import assert_wire, replying, transmit_forecast
 from tests.support.notifications import (
@@ -133,16 +133,8 @@ def second_plant(system: System) -> System:
     region = submit_region(
         Member(system.member), system.tenant.pk, name="Second plant", latitude=41, longitude=30
     )
-    binding = seed_binding(
-        system.admin,
-        region.pk,
-        provider_account_id=system.account.pk,
-        site_id="second-plant",
-        capacity_kw=1,
-    )
-    validate_binding(system.admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(system.admin, region.pk, binding.pk, NOW, verified_market_code=False)
-    return System(system.member, system.admin, system.tenant, region, system.account, binding)
+    set_review_status(region, RegionStatus.APPROVED, now=NOW)
+    return System(system.member, system.admin, system.tenant, region)
 
 
 def verified_outsider(address: str) -> User:

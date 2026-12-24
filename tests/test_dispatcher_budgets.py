@@ -114,14 +114,14 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from tests.support.budgets import captured_statements
 from tests.support.delivery_health import dispatched, recent_forecast, weather_issue
-from tests.support.domain import System, make_system, provider_key
+from tests.support.domain import System, make_system, provider_key, with_provider_site
 from tests.support.forecast_replay import without_reconcile_time_budget
 from tests.support.hosted_weather import seed_hosted_run
 from tests.support.meter_periods import seed_activation
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.notifications import store
 from tests.support.official_schedule import automatic_mapping
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.retrospective import held_issue
 
 QUIET_AT = datetime(2026, 11, 10, 10, 0, tzinfo=UTC)
@@ -141,7 +141,6 @@ def _hold_reconcile_time_budget() -> Iterator[None]:
 def _seed_idle_plant(at: datetime, monkeypatch: pytest.MonkeyPatch) -> System:
     monkeypatch.setattr(timezone, "now", lambda: at)
     system = make_system(approved=True)
-    recent_forecast(system, at=at)
     dispatched(at)
     schedule = ReminderSchedule.objects.create(
         region=system.region,
@@ -265,7 +264,7 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert LIVE_WORK_LOOKAHEAD == LEASE
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     recent_forecast(system, at=QUIET_AT)
     CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     at = QUIET_AT
@@ -455,7 +454,7 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
     disc.delete()
     MarketAccount.objects.filter(pk=1).update(provider_pause_until=None)
 
-    system_plan, plant_plan = make_plant(monkeypatch, label="official")
+    system_plan, plant_plan = make_provider_plant(monkeypatch, label="official")
     CollectionJob.objects.filter(binding=system_plan.binding).update(status="succeeded")
     mapping = automatic_mapping(system_plan, plant_plan, at.date() - 5 * DAY, at - DAY)
     plan_job = OfficialScheduleJob.objects.create(
@@ -744,6 +743,7 @@ def test_a_cycle_asks_about_live_work_once_however_many_weather_points_it_visits
     with transaction.atomic():
         for latitude in (37.0, 38.0, 39.0):
             ensure_weather_feed(latitude, 33.0, "Europe/Istanbul", at)
+    monkeypatch.setattr(weather_history_reconcile._earlier_days_searches, "_until", {})
     asked: list[datetime] = []
     visited: list[int] = []
     searches: list[datetime] = []
@@ -797,7 +797,6 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
 
     # Case 1: reconcile_completed_meter_jobs recovery invalidates CycleAdmission.
     system1, plant1 = make_plant(monkeypatch)
-    recent_forecast(system1, at=at)
     CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     collection = MeterCollection.objects.create(
         source_kind=EpiasSourceKind.REALTIME_GENERATION,
@@ -923,13 +922,10 @@ def test_reconcile_writes_and_partial_failures_invalidate_cycle_admission(
     # reconcile checks re-evaluate live_work_open fresh and see the newly foreground projection.
     _, plant_ok = neutral_plant(monkeypatch, label="facts-ok")
     assert plant_ok.current_configuration is not None
-    system_bad, plant_bad = neutral_plant(monkeypatch, label="facts-bad")
+    _, plant_bad = neutral_plant(monkeypatch, label="facts-bad")
     monkeypatch.setattr(timezone, "now", lambda: at)
     CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     Region.objects.filter(pk=plant_bad.region_id).update(latitude=37.5, longitude=30.5)
-    system_bad.binding.latitude = 37.5
-    system_bad.binding.longitude = 30.5
-    system_bad.binding.save(update_fields=("latitude", "longitude"))
     assert plant_bad.current_configuration is not None
     plant_bad.current_configuration.latitude = 37.5
     plant_bad.current_configuration.longitude = 30.5
@@ -1055,6 +1051,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     at = QUIET_AT
     monkeypatch.setattr(timezone, "now", lambda: at)
     system, plant = make_plant(monkeypatch)
+    system = with_provider_site(system)
     # Keep the approval job settled so phase 3 (collection) creates today's due forecast job.
     CollectionJob.objects.update(status="succeeded", lease_token=None, lease_expires_at=None)
     dispatched(at)
@@ -1268,6 +1265,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
     # morning_weather_late (3 mornings), weather_unreadable (both yesterday & today 05:55),
     # tomorrow_missing on today's morning, invalid recipient, and failed notification.
     sys_a, plant_a = neutral_plant(monkeypatch, label="par-a")
+    sys_a = with_provider_site(sys_a)
     facts_a = enroll(sys_a, plant_a, monkeypatch, at=t_late - 20 * DAY)
     monkeypatch.setattr(timezone, "now", lambda: t_late)
     recent_forecast(sys_a, at=t_late)
@@ -1328,7 +1326,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
     )
 
     # Plant D (ordinary, no approved_binding): LEFT OUTER JOIN never drops bindingless rows.
-    sys_d = make_system(approved=True, label="par-d")
+    sys_d = with_provider_site(make_system(approved=True, label="par-d"))
     Region.objects.filter(pk=sys_d.region.pk).update(approved_binding=None)
 
     # Block sys_a.account credentials & set cooldown (2 ordinary plants + 1 internal on 1 account).

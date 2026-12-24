@@ -10,7 +10,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_saved_day_uses_the_hourly_issue_and_its_issue_time(series_reads: SeriesReads) -> None:
-    series_reads.snapshot(1)
     series_reads.issue(1)
 
     day = days_by_date(series_reads)[local_day(1).isoformat()]
@@ -59,7 +58,6 @@ def test_saved_forecasts_fetch_issued_options_and_picks_once_per_range(
 def test_damaged_issue_refuses_only_its_day_and_logs_the_record(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture, damaged_input: str
 ) -> None:
-    series_reads.snapshot(1)
     issue = series_reads.issue(1, damage=damaged_input == "payload")
     series_reads.issue(2)
     if damaged_input == "steps":

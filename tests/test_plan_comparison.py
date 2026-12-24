@@ -26,7 +26,6 @@ from pyracast.epias import (
     OfficialKgupDay,
     OfficialKgupHour,
 )
-from pyracast.forecasts.selection import ForecastOption
 from pyracast.metering.models import (
     EpiasJobStatus,
     MeterRequirement,
@@ -49,6 +48,7 @@ from pyracast.orchestration.kinds import (
     register_actors,
 )
 from pyracast.plants.api import OFFICIAL_PLAN_READ
+from pyracast.plants.forecast_selection import ForecastOption
 from pyracast.plants.models import MeasurementBasis, MethodIssueVersion, ProductionObservation
 from pyracast.plants.performance import plant_production_comparison
 from pyracast.plants.plan_comparison import (

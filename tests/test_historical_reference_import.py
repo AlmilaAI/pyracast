@@ -30,8 +30,8 @@ from pyracast.forecasts.history import select_actual_snapshot
 from pyracast.forecasts.management.commands import import_historical_reference as command
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, HistoricalReferenceImport
 from pyracast.forecasts.trust import PROBLEM_MESSAGES, reference_problems
-from pyracast.irradiance import local_day_bounds
 from pyracast.irradiance.solcast_export import read_trusted_file
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Values
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters

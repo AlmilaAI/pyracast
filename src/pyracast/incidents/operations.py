@@ -44,7 +44,7 @@ from pyracast.incidents.open_losses import (
     is_open_stop,
 )
 from pyracast.incidents.stop_decisions import whole_plant_record_changed
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import (
     BEFORE_PRODUCTION,
     capacity_rows,

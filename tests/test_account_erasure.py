@@ -103,8 +103,16 @@ from tests.support.concurrency import (
     row_locked_elsewhere,
     short_lock_timeout,
 )
-from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, provider_key
-from tests.support.notifications import SLOT, member_set, prepare_without_wait, saved
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    System,
+    make_system,
+    plant_today,
+    provider_key,
+    with_provider_site,
+)
+from tests.support.notifications import SLOT, member_set, prepare_without_wait
 from tests.support.plant_operations import make_plant, record_answered_partial_loss
 from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
 from tests.support.workspaces import administered_workspace, signed_in
@@ -361,7 +369,6 @@ def seeded(monkeypatch: pytest.MonkeyPatch) -> Seeded:
         recipients=[PRIMARY, COLLEAGUE],
         now=NOW,
     )
-    saved(system)
     (delivery_id,) = enqueue_due(SLOT)
     prepare_without_wait(NotificationDelivery.objects.get(pk=delivery_id), NOW)
     record_answered_partial_loss(
@@ -1848,7 +1855,7 @@ def test_the_console_and_the_api_show_kept_history_under_the_anonymized_name(
 
 
 def test_an_erased_provider_account_authorizer_is_shown_only_by_the_anonymized_name() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     person = person_with(PRIMARY, SECONDARY)
     User.objects.filter(pk=person.pk).update(is_staff=True, is_superuser=True)
     person.refresh_from_db()

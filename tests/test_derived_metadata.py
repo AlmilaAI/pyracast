@@ -9,13 +9,13 @@ from pyracast.connections.contracts import ProviderData
 from pyracast.connections.models import SiteBinding
 from pyracast.intervals import NormalizedInterval
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_obsolete_reference_metadata_is_absent_from_models_and_region_api() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     assert "surface" not in RegionOutput(system.region).data
     assert not hasattr(system.region, "surface")
     assert not hasattr(system.binding, "capacity_basis")

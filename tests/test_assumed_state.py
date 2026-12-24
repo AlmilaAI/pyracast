@@ -12,7 +12,7 @@ from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.mail import render_message
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
@@ -545,8 +545,8 @@ def test_return_and_concurrent_morning_claim_pin_assumed_state(morning: Morning)
 def test_invalid_loss_period_effect_or_coverage_cannot_describe_a_forecast(
     series_reads: SeriesReads,
 ) -> None:
-    from pyracast.forecasts.faults import DamagedStoredDataError
     from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
+    from pyracast.stored_data import DamagedStoredDataError
 
     record = loss(series_reads.system, series_reads.plant, NOW.date(), panels=70)
     issue = pinned(series_reads.issue(1), record)

@@ -14,7 +14,7 @@ from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.operations import create_incident, record_open_loss_answer
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.plant_codes import propose_code
 from pyracast.plants.capacity import (
     Values,
@@ -35,7 +35,14 @@ from pyracast.plants.operations import (
 )
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import plant_today
-from tests.support.domain import NOW, System, labelled, make_system
+from tests.support.domain import (
+    NOW,
+    ProviderSystem,
+    System,
+    labelled,
+    make_system,
+    with_provider_site,
+)
 from tests.support.invariants import stored_again
 
 if TYPE_CHECKING:
@@ -56,6 +63,24 @@ def make_plant(
 ) -> tuple[System, ConfiguredPlant]:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system(approved=True, label=label)
+    return system, _add_plant(monkeypatch, system, eic, label, mounting_type)
+
+
+def make_provider_plant(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    eic: str = "",
+    label: str = "",
+    mounting_type: str = "fixed",
+) -> tuple[ProviderSystem, ConfiguredPlant]:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    system = with_provider_site(make_system(approved=True, label=label))
+    return system, _add_plant(monkeypatch, system, eic, label, mounting_type)
+
+
+def _add_plant(
+    monkeypatch: pytest.MonkeyPatch, system: System, eic: str, label: str, mounting_type: str
+) -> ConfiguredPlant:
     with monkeypatch.context() as clock:
         clock.setattr(timezone, "now", lambda: NOW - timedelta(days=100))
         plant = create_plant(
@@ -78,7 +103,7 @@ def make_plant(
                 from_creation=True,
             )
     assert plant.current_configuration is not None
-    return system, cast(ConfiguredPlant, plant)
+    return cast(ConfiguredPlant, plant)
 
 
 def add_capacity_row(system: System, plant: Plant, **values: Any) -> Any:
@@ -107,7 +132,7 @@ def half_hours(start: datetime, end: datetime, power_kw: float) -> list[dict[str
 
 
 def snapshot_for(
-    system: System,
+    system: ProviderSystem,
     day: date,
     *,
     power_kw: float = 0.4,
@@ -119,7 +144,7 @@ def snapshot_for(
 ) -> ForecastSnapshot:
     """An acquisition stored with its coverage, as the collection stores it. Stored snapshots
     refuse updates: another shape is given here through `stored` or by `stored_again`."""
-    start, end = local_day_bounds(day, system.binding.timezone)
+    start, end = local_day_bounds(day, system.region.timezone)
     collected_at = start - timedelta(hours=1) if collected_at is None else collected_at
     job = CollectionJob.objects.create(
         binding=system.binding,
@@ -202,8 +227,8 @@ def request_run(system: System, plant: Plant) -> CalibrationRun:
     )
 
 
-def saved_actuals(system: System, day: date) -> ForecastSnapshot:
-    _, end = local_day_bounds(day, system.binding.timezone)
+def saved_actuals(system: ProviderSystem, day: date) -> ForecastSnapshot:
+    _, end = local_day_bounds(day, system.region.timezone)
     acquired = end + timedelta(hours=1)
     source = snapshot_for(
         system, day, collected_at=acquired, source_kind="estimated_actuals", available_at=acquired

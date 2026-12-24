@@ -22,7 +22,7 @@ from pyracast.provider_retry import (
     next_retry_at,
     retry_after_seconds,
 )
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.jobs import calculate, collect
 
 
@@ -68,7 +68,7 @@ def test_long_throttling_hint_blocks_every_new_account_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail() -> None:
@@ -87,7 +87,7 @@ def test_long_throttling_hint_blocks_every_new_account_request(
 
 @pytest.mark.django_db(transaction=True)
 def test_pathological_throttling_hint_remains_a_durable_safe_deferral() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     delay = retry_after_seconds("9" * 128)
     record_provider_failure(
         system.account, ProviderError("private", status_code=429, retry_after_seconds=delay), NOW

@@ -13,7 +13,7 @@ from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Tenant
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import (
     Plant,
     PlantEvent,
@@ -72,7 +72,7 @@ def test_replayed_production_change_answers_exactly_as_the_first_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     client = admin(system)
     url = production_url(system, plant) + "changes/"
     payload = {
@@ -124,7 +124,7 @@ def test_batch_mixing_an_applied_change_with_a_new_one_is_a_conflict(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     write(system, plant, [edit(start, 2)])
     with raises_code("production_revision_changed"):
         write(system, plant, [edit(start, 2), edit(start + timedelta(hours=1), 5)])
@@ -136,7 +136,7 @@ def test_concurrent_identical_replays_store_one_revision_and_answer_alike(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     first = write(system, plant, [edit(start, 2)])["ids"][0]
     barrier = Barrier(2)
 
@@ -161,7 +161,7 @@ def test_production_preview_does_not_wait_for_row_locks_held_elsewhere(
     monkeypatch: pytest.MonkeyPatch, model: type[Tenant] | type[Region] | type[Plant]
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     client = admin(system)
     pk = {Tenant: system.tenant.pk, Region: system.region.pk, Plant: plant.pk}[model]
     body = {
@@ -192,8 +192,8 @@ def test_month_of_half_hours_commits_with_a_bounded_statement_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    first, _ = local_day_bounds(date(2026, 10, 8), system.binding.timezone)
-    _, last = local_day_bounds(date(2026, 11, 7), system.binding.timezone)
+    first, _ = local_day_bounds(date(2026, 10, 8), system.region.timezone)
+    _, last = local_day_bounds(date(2026, 11, 7), system.region.timezone)
     rows = []
     cursor = first
     while cursor < last:
@@ -211,7 +211,7 @@ def test_production_change_event_records_origin_counts_and_file_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     kept = write(system, plant, [edit(start, 2)])["ids"][0]
     client = admin(system)
     response = client.post(
@@ -243,7 +243,7 @@ def test_energy_above_plant_capacity_needs_confirmation_and_is_previewed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     client = admin(system)
     base = production_url(system, plant)
     from pyracast.plants.production_changes import capacity_warnings, prepare_production_changes
@@ -285,7 +285,7 @@ def test_earlier_configuration_correction_stays_visible_without_entering_totals(
     system, plant = make_plant(monkeypatch)
     declared = plant.current_configuration
     assert declared is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     saved = write(system, plant, [edit(start, 2)])["ids"][0]
     revise_plant(
         Member(system.member),
@@ -340,7 +340,7 @@ def test_production_history_payload_holds_only_declared_fields_within_a_ceiling(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     write(system, plant, [edit(start, 2, minutes=30)])
     client = admin(system)
     response = client.get(
@@ -379,7 +379,7 @@ def test_database_enforces_basis_scoped_keys_concurrent_dual_basis_and_import_fk
     other_plant = sibling_plant(system)
     c1 = plant.current_configuration
     assert c1 is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     end = start + timedelta(hours=1)
 
     # Concurrent dual-basis writes on the same (plant, code_run, interval) both commit.
@@ -521,7 +521,7 @@ def test_quarters_are_saved_and_unsupported_lengths_are_refused(
     system, plant = make_plant(monkeypatch)
     c1 = plant.current_configuration
     assert c1 is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     quarter_end = start + timedelta(minutes=15)
 
     stored = ProductionObservation.objects.create(
@@ -620,13 +620,11 @@ def test_file_imports_are_immutable_and_scoped_to_the_meter_basis(
     from pyracast.platform_admin.production_review import _imported_days
     from pyracast.trash import RETENTION, purge_expired, trash_region
     from tests.support.domain import NOW
-    from tests.support.plant_operations import saved_actuals
 
     system, plant = make_plant(monkeypatch)
     c1 = plant.current_configuration
     assert c1 is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
-    saved_actuals(system, DAY)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     client = admin(system)
     url = production_url(system, plant) + "changes/"
 
@@ -740,16 +738,13 @@ def test_production_import_validation_batch_dedup_and_run_override_edges(
     from pyracast.platform_admin.production_review import _imported_days
     from tests.support.domain import NOW
     from tests.support.metering import connect
-    from tests.support.plant_operations import saved_actuals
 
     system, plant = make_plant(monkeypatch)
     c1 = plant.current_configuration
     assert c1 is not None
     day1 = DAY - timedelta(days=1)
-    saved_actuals(system, day1)
-    saved_actuals(system, DAY)
-    start1 = local_day_bounds(day1, system.binding.timezone)[0] + timedelta(hours=12)
-    start2 = local_day_bounds(DAY, system.binding.timezone)[0] + timedelta(hours=12)
+    start1 = local_day_bounds(day1, system.region.timezone)[0] + timedelta(hours=12)
+    start2 = local_day_bounds(DAY, system.region.timezone)[0] + timedelta(hours=12)
     client = admin(system)
     url = production_url(system, plant) + "changes/"
 
@@ -828,17 +823,15 @@ def test_enter_observations_replays_live_half_hour_over_earlier_reverted_hour_af
         change_production,
     )
     from tests.support.domain import declared_start
-    from tests.support.plant_operations import saved_actuals
     from tests.support.production_changes import revert_token
 
     system, plant = make_plant(monkeypatch)
     c1 = plant.current_configuration
     assert c1 is not None
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     hour_start = start + timedelta(hours=8)
     half = timedelta(minutes=30)
     hour = timedelta(hours=1)
-    saved_actuals(system, DAY)
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
 
     # Save [08:00, 09:00), revert it, then save a live [08:00, 08:30) replacement.

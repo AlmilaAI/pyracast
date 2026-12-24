@@ -41,7 +41,7 @@ from pyracast.plants.regime import (
     save_regime,
     ten_years_after,
 )
-from tests.support.admin_setup import admin_system, submitted_plant
+from tests.support.admin_setup import submitted_plant
 from tests.support.api import verified_admin
 from tests.support.domain import make_system, plant_today
 
@@ -489,7 +489,7 @@ def test_regime_update_without_declaration_fails_with_configuration_unavailable(
 
 
 def test_console_regime_actions_and_operations_error_paths() -> None:
-    system = admin_system("console-errors")
+    system = make_system(label="console-errors")
     admin_client, operator = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
 
@@ -993,7 +993,7 @@ def test_evidence_kinds_match_confirmed_vocabulary() -> None:
         "epias_record",
         "other",
     ]
-    system = admin_system("evidence-kinds")
+    system = make_system(label="evidence-kinds")
     plant = submitted_plant(system)
     _, operator = verified_admin()
     ev1 = record_regime_evidence(
@@ -1232,7 +1232,7 @@ def test_unlicensed_purchase_phase_requires_scheme_and_console_formats_date_and_
     )
     assert unlicensed_purchase_phase(row_none, date(2026, 1, 1)) is None
 
-    system = admin_system("console-ids")
+    system = make_system(label="console-ids")
     plant = submitted_plant(system)
     member_client = Client()
     member_client.force_login(system.member)
@@ -1349,7 +1349,7 @@ def test_regime_entries_never_recycle_deleted_numbers_and_approval_uses_no_code_
             CorrectRegime(_row(entry=2, first_day=day3, seller=SellerKind.AGGREGATOR)),
         )
 
-    admin_sys = admin_system("lock-codes")
+    admin_sys = make_system(label="lock-codes")
     locked_plant = submitted_plant(admin_sys)
     from django.utils import timezone
 
@@ -1382,11 +1382,8 @@ def test_regime_entries_never_recycle_deleted_numbers_and_approval_uses_no_code_
             seen_advisory_locks.append(cursor.fetchone()[0])
         return real_approve(*args, **kwargs)
 
-    from pyracast.forecasts.validation import validate_binding
     from pyracast.platform_admin import plant_review
-    from tests.support.domain import NOW, FakeAdapter
 
-    validate_binding(admin_sys.admin, admin_sys.binding.pk, FakeAdapter(), NOW)
     monkeypatch.setattr(plant_review, "approve_region", spy_approve)
     admin_client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(admin_sys.region.pk,))
@@ -1468,7 +1465,7 @@ def test_model_hardening_invariants_and_viewer_redacts_commercial_terms() -> Non
     assert isinstance(blank_err.value.__cause__, CheckViolation)
 
     # V2 & V4: viewer does not receive commercial terms or warnings on GET /sites/ or GET /plants/.
-    viewer_sys = admin_system("viewer-redaction")
+    viewer_sys = make_system(label="viewer-redaction")
     viewer_plant = submitted_plant(viewer_sys)
     admin_client = Client()
     admin_client.force_login(viewer_sys.member)

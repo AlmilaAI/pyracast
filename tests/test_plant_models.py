@@ -19,13 +19,13 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.regions.operations import submit_region
-from tests.support.domain import NOW, make_system, plant_today
+from tests.support.domain import NOW, make_system, plant_today, with_provider_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     plant = Plant.objects.create(region=system.region, name="One")
     other_region = submit_region(
         Member(system.member),
@@ -44,10 +44,10 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
-        region_revision=system.binding.region_revision,
-        latitude=system.binding.latitude,
-        longitude=system.binding.longitude,
-        timezone=system.binding.timezone,
+        region_revision=system.region.revision,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        timezone=system.region.timezone,
         revision=1,
         created_by=system.member,
     )
@@ -56,10 +56,10 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
-        region_revision=system.binding.region_revision,
-        latitude=system.binding.latitude,
-        longitude=system.binding.longitude,
-        timezone=system.binding.timezone,
+        region_revision=system.region.revision,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        timezone=system.region.timezone,
         revision=2,
         created_by=system.member,
     )
@@ -119,7 +119,7 @@ def test_observation_overlap_is_scoped_to_plant_and_not_configuration() -> None:
 
 
 def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     plant = Plant.objects.create(region=system.region, name="One")
     capacity_rev = PlantCapacity.objects.create(
         plant=plant, revision=1, origin="workspace", recorded_at=NOW, actor=system.member
@@ -138,10 +138,10 @@ def test_database_rejects_invalid_values_and_duplicate_baseline_forecast() -> No
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
-        region_revision=system.binding.region_revision,
-        latitude=system.binding.latitude,
-        longitude=system.binding.longitude,
-        timezone=system.binding.timezone,
+        region_revision=system.region.revision,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        timezone=system.region.timezone,
         revision=1,
         created_by=system.member,
     )

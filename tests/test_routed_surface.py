@@ -17,7 +17,7 @@ from pyracast.notifications.models import NotificationSettings
 from pyracast.platform_admin.forms import ProviderSetupForm
 from pyracast.platform_admin.site import site
 from tests.support.api import verified_admin
-from tests.support.domain import make_system
+from tests.support.domain import make_system, with_provider_site
 
 TENANT = "api/tenants/<int:tenant_id>/"
 REGION = TENANT + "regions/<int:region_id>/"
@@ -365,7 +365,7 @@ def test_unlisted_allauth_routes_answer_404(method: str, route: str) -> None:
     ],
 )
 def test_routes_without_a_product_caller_answer_404(method: str, suffix: str) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     client, _ = verified_admin()
     path = suffix.format(
         account=system.account.pk,

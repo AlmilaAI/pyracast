@@ -32,6 +32,7 @@ from pyracast.plants.models import PlantCapacityRow, PlantConfiguration, PlantEv
 from pyracast.regions.models import RegionStatus
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
+from tests.support.domain import with_provider_site
 from tests.support.method_issues import weather_transport
 from tests.support.plant_capacity import (
     EARLIEST,
@@ -134,6 +135,8 @@ def test_capacity_save_updates_the_list_without_recollecting_data(
 ) -> None:
     site = capacity_site
     assert site.plant.current_configuration_id is not None
+    with_provider_site(site.system)
+    site.plant.refresh_from_db()
     run = request_run(site.system, site.plant)
     counts = (
         PlantConfiguration.objects.count(),

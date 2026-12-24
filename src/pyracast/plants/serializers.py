@@ -1,7 +1,8 @@
+from collections.abc import Mapping
 from dataclasses import fields as dataclass_fields
 from datetime import time
 from math import isfinite
-from typing import Any
+from typing import Any, cast
 
 from django.db import models
 from django.utils import timezone
@@ -9,7 +10,6 @@ from django.utils.dateparse import parse_datetime
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from pyracast.api.public import Allowlist, projected
 from pyracast.api.serializers import (
     DaylightOutput,
     FiniteDecimal,
@@ -23,7 +23,6 @@ from pyracast.api.serializers import (
 )
 from pyracast.change_requests.models import ProductionChangeAction
 from pyracast.errors import ENTER_A_VALUE, UNEXPECTED, UNKNOWN_FORECAST_TIME, DomainError, ErrorCode
-from pyracast.forecasts.selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.local_time import CLOCK_PATTERN
 from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.models import EpiasConnection
@@ -64,6 +63,7 @@ from pyracast.plants.display_units import (
     UNIT_SCALES,
     plant_display_units,
 )
+from pyracast.plants.forecast_selection import REQUESTED_MODES, SELECTION_RULES
 from pyracast.plants.forecasting import SCENARIO_STATUSES
 from pyracast.plants.intervals import (
     FORECAST_INTERVAL_MINUTES,
@@ -117,6 +117,20 @@ from pyracast.plants.registration_rules import (
     SiteEquipmentChoice,
     SurplusToGrid,
 )
+
+type Allowlist = Mapping[str, "Allowlist | None"]
+
+
+def projected(value: Any, allowlist: Allowlist) -> Any:
+    if isinstance(value, list | tuple):
+        return [projected(item, allowlist) for item in value]
+    if not isinstance(value, Mapping):
+        return value
+    return {
+        key: item if (nested := allowlist[key]) is None else projected(item, nested)
+        for key, item in cast(Mapping[str, Any], value).items()
+        if key in allowlist
+    }
 
 
 class AwareDateTime(serializers.DateTimeField):

@@ -18,7 +18,7 @@ from pyracast.forecasts.models import (
     RequestAttempt,
 )
 from pyracast.orchestration.kinds import COLLECTION
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 
 
 @pytest.mark.skipif(
@@ -28,7 +28,7 @@ from tests.support.domain import NOW, make_system
 @pytest.mark.django_db(transaction=True)
 def test_rabbitmq_delivery_publishes_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: NOW))
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     broker = make_broker()
     original = COLLECTION.make_actor(broker)
@@ -62,7 +62,7 @@ def test_rabbitmq_actuals_redelivery_archives_once_with_one_provider_request(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: NOW))
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.create(
         binding=system.binding,
         endpoint="estimated_actuals",

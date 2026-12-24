@@ -20,7 +20,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, with_provider_site
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, ready
 from tests.support.plant_operations import make_plant
@@ -36,7 +36,7 @@ def _expired(system: System, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _location_taken(system: System, monkeypatch: pytest.MonkeyPatch) -> None:
-    other, _ = sibling(system)
+    other = sibling(system)
     Region.objects.filter(pk=other.pk).update(
         latitude=system.region.latitude + 0.0000004, longitude=system.region.longitude
     )
@@ -84,7 +84,7 @@ def test_the_bin_list_and_the_restore_action_name_the_same_blocker(
 
 def test_a_bin_listing_reads_every_blocker_in_one_query(monkeypatch: pytest.MonkeyPatch) -> None:
     system, _ = make_plant(monkeypatch)
-    for region in (system.region, sibling(system)[0]):
+    for region in (system.region, sibling(system)):
         trash.trash_region(Member(system.member), system.tenant.pk, region.pk)
     client = Client()
     client.force_login(system.member)
@@ -101,6 +101,7 @@ def test_a_purge_logs_one_record_naming_what_it_removed_without_names_places_or_
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
+    system = with_provider_site(system)
     Region.objects.filter(pk=system.region.pk).update(
         name="Secret Valley", latitude=12.345678, longitude=98.765432
     )
@@ -141,6 +142,7 @@ def test_a_purge_over_several_cycles_logs_what_its_first_cycle_found(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
+    system = with_provider_site(system)
     trash.trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     caplog.set_level(logging.INFO, logger="pyracast.trash")
     monkeypatch.setattr("pyracast.trash.PURGE_STATEMENT_BUDGET", 1)

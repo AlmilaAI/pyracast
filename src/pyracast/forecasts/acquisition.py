@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.intraday import completed_actual_intervals, native_actual_snapshots
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.forecast_sources import compose_snapshots
 from pyracast.solar import daylight_window
 

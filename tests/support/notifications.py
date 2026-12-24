@@ -52,7 +52,7 @@ from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.notifications.serializers import ReminderOutput
 from tests.smtp_server import Script, loopback_smtp
 from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, ProviderSystem, System, make_system
 
 SLOT = NOW + timedelta(days=1) - timedelta(hours=7)
 SENDER = "Pyracast <reminders@example.com>"
@@ -190,7 +190,7 @@ def configured(
 
 
 def saved(
-    system: System, when: datetime = NOW, *, intervals: list[dict[str, Any]] | None = None
+    system: ProviderSystem, when: datetime = NOW, *, intervals: list[dict[str, Any]] | None = None
 ) -> ForecastSnapshot:
     job = CollectionJob.objects.create(
         binding=system.binding,
@@ -242,8 +242,7 @@ def cache_saved_days(snapshot: ForecastSnapshot, when: datetime = NOW) -> None:
 
 
 def ready(recipients: Sequence[str] = ("default@example.com",)) -> NotificationDelivery:
-    system, _ = configured(recipients)
-    saved(system)
+    _system, _ = configured(recipients)
     ids = enqueue_due(SLOT)
     assert len(ids) == 1
     return NotificationDelivery.objects.get(pk=ids[0])

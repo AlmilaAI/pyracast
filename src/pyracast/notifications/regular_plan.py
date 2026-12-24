@@ -5,7 +5,7 @@ from django.db.models import Max
 from django.db.models.functions import Coalesce
 
 from pyracast.forecasts.models import RestoreHold
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.delivery_ends import OPEN_STATUSES
 from pyracast.notifications.eligibility import region_can_notify
 from pyracast.notifications.models import (

@@ -32,7 +32,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, trash_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System, seed_binding
+from tests.support.domain import NOW, System, seed_binding, with_provider_site
 from tests.support.notifications import LOCAL_MAIL, configured, delivery_at, member_set
 from tests.support.restore_hold import Ticks, dispatch, hold, lift, preview, run
 
@@ -180,6 +180,7 @@ def test_a_backup_taken_during_a_hold_keeps_the_earliest_boundary(clock: Clock) 
 
 def test_the_preview_names_what_the_lift_ends_and_writes_nothing(clock: Clock) -> None:
     system = archive(clock)
+    system = with_provider_site(system)
     operator()
     recovery = hold()
     deleted = Region.objects.create(
@@ -228,6 +229,7 @@ def test_the_preview_names_only_provider_accounts_an_approved_plant_collects_wit
     clock: Clock,
 ) -> None:
     system = archive(clock)
+    system = with_provider_site(system)
     operator()
     create_account(system.admin, provider="fixture", external_account_id="unbound")
     unapproved = create_account(system.admin, provider="fixture", external_account_id="pending")

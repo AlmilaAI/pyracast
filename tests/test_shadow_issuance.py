@@ -15,7 +15,6 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Platform
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.models import (
     HostedRun,
     HostedRunWithdrawal,
@@ -112,7 +111,6 @@ class ShadowScenario:
         self.hold_previous()
         self.received = weather_transport(self.monkeypatch, weather)
         self.cycle(MORNING_REF)
-        CollectionJob.objects.filter(binding=self.system.binding).update(status="succeeded")
         morning_job = MethodSlotJob.objects.get(plant=self.plant, slot_at=MORNING_REF)
         assert morning_job.status == SlotStatus.SUCCEEDED
         live = {
@@ -138,7 +136,6 @@ class ShadowScenario:
 def _build_scenario(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> ShadowScenario:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     recorded_access(monkeypatch, settings)
     scenario = ShadowScenario(system, plant, facts, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: scenario.now)

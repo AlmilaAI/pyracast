@@ -42,7 +42,7 @@ from pyracast.regions.models import Region
 from tests.support.budgets import assert_scale_invariant, captured_statements
 from tests.support.command_output import process_streams
 from tests.support.delivery_health import NOW, AnsweringBroker, dispatched, recent_forecast
-from tests.support.domain import System, make_system
+from tests.support.domain import ProviderSystem, System, make_system, with_provider_site
 from tests.support.notifications import store
 from tests.support.plant_operations import make_plant
 from tests.support.rabbitmq import install_fake_rabbitmq
@@ -78,12 +78,12 @@ def printed(
 
 def healthy_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     system, plant = make_plant(monkeypatch)
-    recent_forecast(system)
     dispatched()
     return system, plant
 
 
-def calibration(system: System, plant: Plant, **fields: Any) -> CalibrationRun:
+def calibration(system: ProviderSystem, plant: Plant, **fields: Any) -> CalibrationRun:
+    recent_forecast(system)
     run = CalibrationRun.objects.create(
         plant=plant,
         configuration=PlantConfiguration.objects.get(plant=plant),
@@ -114,6 +114,7 @@ def test_a_waiting_calibration_is_queued_until_it_waits_longer_than_the_lag(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = healthy_plant(monkeypatch)
+    system = with_provider_site(system)
     run = calibration(system, plant)
     CalibrationRun.objects.filter(pk=run.pk).update(created_at=NOW - LAG)
     report, failed = printed(monkeypatch)
@@ -150,6 +151,7 @@ def test_a_calibration_waiting_for_its_cutoff_is_overdue_a_lag_after_the_claim_m
     monkeypatch: pytest.MonkeyPatch, created_at: datetime, cutoff_at: datetime, overdue: int
 ) -> None:
     system, plant = healthy_plant(monkeypatch)
+    system = with_provider_site(system)
     run = calibration(system, plant)
     CalibrationRun.objects.filter(pk=run.pk).update(created_at=created_at, cutoff_at=cutoff_at)
 
@@ -170,6 +172,7 @@ def test_a_requeued_calibration_is_overdue_a_lag_after_it_was_requeued(
     monkeypatch: pytest.MonkeyPatch, requeued_at: datetime, overdue: int
 ) -> None:
     system, plant = healthy_plant(monkeypatch)
+    system = with_provider_site(system)
     run = calibration(system, plant)
     started = NOW - timedelta(days=1)
     start_run(run, started, LEASE)
@@ -189,6 +192,7 @@ def test_a_running_calibration_is_interrupted_once_its_lease_has_ended(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = healthy_plant(monkeypatch)
+    system = with_provider_site(system)
     run = calibration(
         system,
         plant,
@@ -215,6 +219,7 @@ def test_a_failed_calibration_counts_for_one_day_after_it_ended(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = healthy_plant(monkeypatch)
+    system = with_provider_site(system)
     run = calibration(
         system,
         plant,
@@ -233,7 +238,9 @@ def test_a_failed_calibration_counts_for_one_day_after_it_ended(
     assert failed is False
 
 
-def attempts(system: System, binding: SiteBinding | None, days_ago: int, count: int) -> None:
+def attempts(
+    system: ProviderSystem, binding: SiteBinding | None, days_ago: int, count: int
+) -> None:
     for _ in range(count):
         RequestAttempt.objects.create(
             provider_account=system.account,
@@ -247,7 +254,7 @@ def attempts(system: System, binding: SiteBinding | None, days_ago: int, count: 
 def test_provider_requests_are_reported_per_binding_and_utc_day_over_seven_days(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     recent_forecast(system)
     dispatched()
     other = SiteBinding.objects.create(
@@ -310,8 +317,7 @@ class Channel:
 def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_never_decide_health(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
     channel = Channel(
         {
@@ -360,8 +366,7 @@ def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_n
 def test_a_queue_holding_messages_without_a_consumer_turns_the_report_unhealthy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
     counts = {queue: (0, 1) for queue in QUEUES} | {xq_name(queue): (0, 0) for queue in QUEUES}
     channel = Channel(counts | {"method": (2, 0), "calibration": (0, 0), xq_name("epias"): (5, 0)})
@@ -391,8 +396,7 @@ def test_the_report_detects_when_forecast_or_outage_dispatch_has_not_run(
 def test_a_broker_that_does_not_answer_fails_the_report_while_every_phase_succeeded(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
     broker = Broker(None)
 
@@ -412,8 +416,7 @@ def test_a_broker_that_does_not_answer_fails_the_report_while_every_phase_succee
 def test_the_broker_section_reads_a_lost_connection_again_on_a_fresh_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
     rabbitmq = install_fake_rabbitmq(monkeypatch)
     rabbitmq.declare(*QUEUES, *(xq_name(queue) for queue in QUEUES))
@@ -441,8 +444,7 @@ def test_the_broker_section_reads_a_lost_connection_again_on_a_fresh_one(
 def fake_broker_report(
     monkeypatch: pytest.MonkeyPatch, *declared: str, refusal: int | None = None
 ) -> tuple[dict[str, Any], bool, int]:
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
     rabbitmq = install_fake_rabbitmq(monkeypatch)
     rabbitmq.declare(*declared)
@@ -519,7 +521,7 @@ def test_a_queue_read_the_broker_refuses_for_another_reason_is_a_broker_that_doe
 def test_a_new_plant_waits_for_its_open_first_collection_before_it_is_stale(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     dispatched()
     first = CollectionJob.objects.get(binding=system.binding)
     CollectionJob.objects.filter(pk=first.pk).update(available_at=NOW)
@@ -599,7 +601,7 @@ def test_a_purge_warning_that_fails_an_item_fails_the_retention_phase(
 def test_the_lag_argument_moves_the_overdue_and_dispatch_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     recent_forecast(system)
     dispatched(NOW - timedelta(minutes=7))
     CollectionJob.objects.create(
@@ -624,7 +626,7 @@ def test_the_lag_argument_moves_the_overdue_and_dispatch_boundaries(
 def test_the_whole_report_reads_a_fixed_number_of_statements_whatever_the_tenants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     recent_forecast(system)
     dispatched()
     added = 0

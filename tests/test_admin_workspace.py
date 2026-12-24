@@ -50,7 +50,7 @@ from tests.support.admin_setup import (
 )
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker, recent_forecast
-from tests.support.domain import declared_start, make_system, plant_today
+from tests.support.domain import declared_start, make_system, plant_today, with_provider_site
 from tests.support.notifications import freeze, ready
 from tests.support.plant_operations import make_plant
 from tests.support.weather_accounts import seed_calls
@@ -150,7 +150,7 @@ def test_workspace_search_filters_pagination_and_safe_cross_company_summaries() 
 
 
 def test_connection_validation_and_latest_forecast_are_independent_of_provider_collection() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     recent_forecast(system)
     assert summarize_plant(workspace_regions().get(pk=system.region.pk)).latest_issue_at is None
     assert summarize_plant(workspace_regions().get(pk=system.region.pk)).connection == "Healthy"
@@ -520,7 +520,7 @@ def test_review_decisions_are_csrf_and_revision_protected(action: str, status: s
 
 @pytest.mark.parametrize("approve", [True, False])
 def test_location_review_uses_shared_operation_and_is_scoped_to_the_plant(approve: bool) -> None:
-    system = make_system()
+    system = make_system(approved=True)
     change = request_location_change(
         Member(system.member),
         system.region.pk,
@@ -568,7 +568,7 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     answering_broker(monkeypatch)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     now = timezone.now()
     DispatcherStatus.objects.create(
         phase="notifications",
@@ -590,7 +590,7 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health(
     )
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=now,
         preparation_deadline=now + PREPARATION_GRACE,
         available_at=now,
@@ -634,14 +634,14 @@ def test_current_authorization_is_required_before_the_approval_button_is_enabled
 
 
 def test_recent_work_uses_the_plant_name_with_a_location_fallback() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     now = timezone.now()
     schedule = ReminderSchedule.objects.create(
         configured_by=system.member, region=system.region, effective_from=now
     )
     NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=now,
         preparation_deadline=now + PREPARATION_GRACE,
         available_at=now,
@@ -742,7 +742,7 @@ def test_invalid_new_account_quota_has_one_specific_validation_error(value: str)
 
 
 def test_approved_plant_with_an_unvalidated_key_has_no_unavailable_approval_instruction() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     system.account.credential_revision += 1
     system.account.save(update_fields=("credential_revision",))
     client, _ = verified_admin()
@@ -764,7 +764,7 @@ def test_console_links_open_the_account_route_and_no_customer_workspace_route() 
 
 
 def test_location_review_shows_the_distance_of_the_move() -> None:
-    system = make_system()
+    system = make_system(approved=True)
     request_location_change(
         Member(system.member),
         system.region.pk,
@@ -782,7 +782,7 @@ def test_location_review_shows_the_distance_of_the_move() -> None:
 
 
 def test_a_location_review_within_the_same_zone_states_no_time_zone_change() -> None:
-    system = make_system()
+    system = make_system(approved=True)
     request_location_change(
         Member(system.member),
         system.region.pk,

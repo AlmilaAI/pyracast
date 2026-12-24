@@ -82,6 +82,7 @@ from pyracast.regions.operations import (
     approve_location_change,
     request_location_change,
 )
+from pyracast.regions.review import set_review_status
 from pyracast.trash import restore_region, trash_region
 from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
@@ -95,7 +96,7 @@ from tests.support.concurrency import (
     short_lock_timeout,
 )
 from tests.support.delivery_health import answering_broker
-from tests.support.domain import FakeAdapter, System, make_system, provider_key
+from tests.support.domain import FakeAdapter, System, make_system, provider_key, with_provider_site
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_facts import CELL_A, QUIET_NOW, START, make_site, seed_run
 from tests.support.method_issues import capacity_of
@@ -1164,16 +1165,6 @@ def test_first_morning_waits_for_actual_recording_at_each_point(
     assert plant_morning_to_open(late.pk, slot + DAY) == slot + DAY
 
 
-def _approve_binding(system: System, now: datetime) -> None:
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), now - HOUR)
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, now, verified_market_code=False
-    )
-    CollectionJob.objects.filter(binding=system.binding).update(
-        status=CollectionJobStatus.SUCCEEDED
-    )
-
-
 def _register_tracker(system: System) -> Plant:
     return create_plant(
         WorkspaceMember(system.member),
@@ -1190,7 +1181,7 @@ def test_empty_location_uses_plant_creation_despite_a_later_edit(
     now = datetime(2024, 6, 1, 10, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: now)
     system = make_system()
-    _approve_binding(system, now)
+    set_review_status(system.region, RegionStatus.APPROVED, now=now)
     now = APPROVAL
     plant = _register_tracker(system)
     now += 4 * DAY
@@ -1352,7 +1343,7 @@ def test_training_starts_at_private_midnight_and_preserves_missing_weather(
     monkeypatch.setattr(timezone, "now", lambda: now)
     system = make_system()
     plant = _register_tracker(system)
-    _approve_binding(system, now)
+    approve_region(system.admin, system.region.pk, None, now, verified_market_code=False)
     plant.refresh_from_db()
     now += 4 * DAY
     _archive(plant, now)
@@ -1478,7 +1469,8 @@ def test_same_cell_move_requires_fresh_facts_while_rebinding_keeps_them(
     from pyracast.regions.operations import configure_binding
     from tests.support.method_issues import enroll, neutral_plant
 
-    system, plant = neutral_plant(monkeypatch)
+    plain, plant = neutral_plant(monkeypatch)
+    system = with_provider_site(plain)
     member, admin, tenant, region = system.member, system.admin, system.tenant, system.region
     facts = enroll(system, plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)

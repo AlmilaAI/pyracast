@@ -32,7 +32,7 @@ from pyracast.plants.models import CalibrationRun
 from pyracast.plants.training import pending_calibration_ids
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, with_provider_site
 from tests.support.invariants import lease_violations
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_acquisition import run_meter_job as run_epias_job
@@ -40,7 +40,7 @@ from tests.support.metering import connected, day_data, foreground_jobs_ready_at
 from tests.support.notification_transmission import OpeningBackend, replying
 from tests.support.notifications import SLOT, candidates, member_set, ready
 from tests.support.outbox import pending_mail_ids
-from tests.support.plant_operations import make_plant, request_run
+from tests.support.plant_operations import make_provider_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -68,7 +68,7 @@ def expires_one_lease_after(rows: QuerySet[Any], moment: datetime) -> bool:
 
 
 def test_two_workers_cannot_both_hold_one_collection_job() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.filter(pk=CollectionJob.objects.get().pk)
 
     held, refused = behind_open_transaction(
@@ -82,7 +82,7 @@ def test_two_workers_cannot_both_hold_one_collection_job() -> None:
 
 
 def test_an_interrupted_collection_job_is_reclaimed_and_its_first_owner_is_ignored() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.filter(pk=CollectionJob.objects.get().pk)
     first = claim(job.get().pk, NOW)
     assert first is not None
@@ -189,7 +189,7 @@ def test_trash_supersedes_the_waiting_and_running_epias_jobs_of_its_region(
 def test_two_workers_cannot_both_hold_one_calibration_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stored = request_run(*make_plant(monkeypatch))
+    stored = request_run(*make_provider_plant(monkeypatch))
     run = CalibrationRun.objects.filter(pk=stored.pk)
 
     held, refused = behind_open_transaction(
@@ -205,7 +205,7 @@ def test_two_workers_cannot_both_hold_one_calibration_run(
 def test_an_interrupted_calibration_run_is_reclaimed_and_its_first_owner_is_ignored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stored = request_run(*make_plant(monkeypatch))
+    stored = request_run(*make_provider_plant(monkeypatch))
     run = CalibrationRun.objects.filter(pk=stored.pk)
     first = training._claim(stored.pk, NOW)
     assert first is not None

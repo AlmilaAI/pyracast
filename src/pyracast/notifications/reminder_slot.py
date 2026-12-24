@@ -4,8 +4,7 @@ from zoneinfo import ZoneInfo
 
 from django.db.models import Q
 
-from pyracast.forecasts.timing import update_start
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import morning_day_over
 from pyracast.method_forecasts.issued_days import forward_identity
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -21,6 +20,7 @@ from pyracast.plants.issue_choice import Chosen, current_forward_days
 from pyracast.plants.issued_forecasts import Issued, issued_days
 from pyracast.plants.method_outlook import has_settled_forecast, provisional_record_days
 from pyracast.plants.plan_source import MarketGate, gate_window
+from pyracast.regions.review import update_start
 from pyracast.update_clock import morning_of
 
 _ENDED_UNSENT = Q(

@@ -18,7 +18,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from tests.support.budgets import captured_statements
 from tests.support.domain import NOW
 from tests.support.notification_groups import second_workspace
-from tests.support.notifications import SLOT, configured, member_set, saved
+from tests.support.notifications import SLOT, configured, member_set
 from tests.support.trash_boundaries import _race_before_region_lock
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -39,7 +39,6 @@ def test_a_delivery_in_preparation_holds_back_no_other_workspace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    saved(system)
     other = second_workspace(system)
     (delivery_id,) = enqueue_due(SLOT)
     preparing, release = Event(), Event()

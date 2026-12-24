@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.measurements import select_production_measurements
 from tests.support.production_changes import provider
 from tests.support.production_files import Screen

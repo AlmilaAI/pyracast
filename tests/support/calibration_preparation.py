@@ -2,19 +2,19 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from pyracast.accounts.authorization import Member
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import (
     Plant,
 )
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.solar import daylight_window
-from tests.support.domain import System
+from tests.support.domain import ProviderSystem
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_files import enter_observations
 
 
 def add_days(
-    system: System,
+    system: ProviderSystem,
     plant: Plant,
     first: int,
     count: int,

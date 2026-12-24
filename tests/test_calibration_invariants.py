@@ -6,7 +6,7 @@ from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.models import CalibrationRun, Plant
 from tests.support.domain import NOW
 from tests.support.invariants import CALIBRATION_RUN_RULE, PLANT_AUTOMATION_RULE, violations
-from tests.support.plant_operations import make_plant, request_run
+from tests.support.plant_operations import make_provider_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -22,7 +22,7 @@ def _clean() -> tuple[int, int]:
 def test_a_terminal_calibration_run_carries_its_completion_time(
     status: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = request_run(*make_plant(monkeypatch))
+    run = request_run(*make_provider_plant(monkeypatch))
     rows = CalibrationRun.objects.filter(pk=run.pk)
 
     with (
@@ -38,7 +38,7 @@ def test_a_terminal_calibration_run_carries_its_completion_time(
 def test_a_calibration_assessment_belongs_to_its_vocabulary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run = request_run(*make_plant(monkeypatch))
+    run = request_run(*make_provider_plant(monkeypatch))
     rows = CalibrationRun.objects.filter(pk=run.pk)
 
     with (
@@ -65,7 +65,7 @@ def test_a_calibration_assessment_belongs_to_its_vocabulary(
 def test_plant_automation_is_enabled_with_its_user_and_next_check_or_holds_neither(
     stored: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     rows = Plant.objects.filter(pk=plant.pk)
     values = {
         "automatic_calibration_enabled": "enabled" in stored,
@@ -87,7 +87,7 @@ def test_plant_automation_is_enabled_with_its_user_and_next_check_or_holds_neith
 def test_automation_writers_store_the_whole_automation_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     scope = (Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
 
     enabled = set_calibration_automation(*scope, enabled=True)

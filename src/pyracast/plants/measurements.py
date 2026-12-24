@@ -21,7 +21,7 @@ from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.intraday import completed_actual_intervals
 from pyracast.forecasts.models import CollectionEndpoint
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents, select_incidents
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.meter_periods import current_meter_period_start, meter_identity_at
 from pyracast.metering.models import (
     EpiasCollectionJob,

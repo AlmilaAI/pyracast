@@ -17,7 +17,7 @@ from pyracast.accounts.mfa import MFAAdapter
 from pyracast.connections.models import ProviderAccount
 from pyracast.connections.secrets import KEY_CONTEXT, PREFIX, encrypt_secret
 from pyracast.encryption import secret_cipher
-from tests.support.domain import System, make_system
+from tests.support.domain import ProviderSystem, make_system, with_provider_site
 
 pytestmark = pytest.mark.django_db
 OLD_KEY = "test-only-" + "old-master-key"
@@ -35,8 +35,8 @@ MALFORMED = [
 ]
 
 
-def stored(key: str, value: str = "provider-key") -> tuple[System, Authenticator]:
-    system = make_system()
+def stored(key: str, value: str = "provider-key") -> tuple[ProviderSystem, Authenticator]:
+    system = with_provider_site(make_system())
     with override_settings(SECRET_KEY=key, SECRET_KEY_FALLBACKS=[]):
         system.account.encrypted_api_key = encrypt_secret(value)
         system.account.save(update_fields=["encrypted_api_key"])
@@ -320,7 +320,7 @@ def test_verification_failure_rolls_back_the_reencryption(
 
 
 def test_reencryption_refuses_a_stored_key_it_could_no_longer_write() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     with override_settings(SECRET_KEY=OLD_KEY, SECRET_KEY_FALLBACKS=[]):
         system.account.encrypted_api_key = PREFIX + secret_cipher(KEY_CONTEXT).encrypt(
             b"key with spaces"

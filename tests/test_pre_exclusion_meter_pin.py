@@ -9,7 +9,7 @@ import pytest
 from django.conf import LazySettings
 from django.core.management import call_command
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasSnapshot,
     MeterEdition,

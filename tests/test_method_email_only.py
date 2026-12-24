@@ -18,7 +18,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     PublishedSeries,
 )
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem, System, with_provider_site
 from tests.support.method_email import (
     HOUR,
     TODAY,
@@ -56,7 +56,7 @@ def morning_email(
     return system, plant, delivery, enroll(system, plant, monkeypatch)
 
 
-def add_provider_data(system: System, plant: Plant) -> tuple[ForecastSnapshot, ...]:
+def add_provider_data(system: ProviderSystem, plant: Plant) -> tuple[ForecastSnapshot, ...]:
     configuration = plant.current_configuration
     assert configuration is not None
     training_start = TODAY - timedelta(days=20)
@@ -106,7 +106,7 @@ def test_the_message_depends_only_on_live_issues(
     selected = issue(facts, TOMORROW, slot, 71)
     before = prepared_message(delivery.pk, delivery.scheduled_for)
 
-    add_provider_data(system, plant)
+    add_provider_data(with_provider_site(system), plant)
     retrospective = SeriesReads(system, plant, facts, Client())
     retrospective.retrospective(
         (TODAY - local_day(0)).days, time(10, 50), calculated_at=SLOT - HOUR
@@ -133,7 +133,7 @@ def test_provider_data_cannot_supply_figures_without_an_issue(
     language: str,
 ) -> None:
     system, plant, delivery, _ = morning_email
-    snapshots = add_provider_data(system, plant)
+    snapshots = add_provider_data(with_provider_site(system), plant)
     irradiance_totals = {
         value
         for snapshot in snapshots
@@ -181,7 +181,8 @@ def test_region_without_plant_receives_the_no_figures_message() -> None:
 def test_the_email_sends_the_update_figure_while_provider_jobs_are_pending(
     morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
-    system, _, delivery, facts = morning_email
+    plain, _, delivery, facts = morning_email
+    system = with_provider_site(plain)
     assert not ForecastSnapshot.objects.exists()
     for at in (SLOT - UPDATE_LEAD, SLOT):
         CollectionJob.objects.create(
@@ -202,7 +203,7 @@ def test_enqueue_leaves_the_delivery_without_a_snapshot(
     morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
     system, _, existing, _ = morning_email
-    snapshot = complete_saved(system)
+    snapshot = complete_saved(with_provider_site(system))
     existing.delete()
     delivery = NotificationDelivery.objects.get(pk__in=enqueue_due(SLOT))
     assert snapshot.collected_at < delivery.scheduled_for
@@ -213,7 +214,7 @@ def test_preparing_a_pending_delivery_replaces_its_snapshot_with_an_issue(
     morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
 ) -> None:
     system, _, delivery, facts = morning_email
-    delivery.snapshot = complete_saved(system)
+    delivery.snapshot = complete_saved(with_provider_site(system))
     delivery.save(update_fields=("snapshot",))
     selected = issue(facts, TOMORROW, delivery.scheduled_for - UPDATE_LEAD, 70)
     prepare_without_wait(delivery, delivery.scheduled_for)

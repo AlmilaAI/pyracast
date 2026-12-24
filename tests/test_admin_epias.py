@@ -63,11 +63,11 @@ from pyracast.platform_admin.read_models import waiting_step_actions
 from tests.support.admin_setup import admin_system, form_fields, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, with_provider_site
 from tests.support.market_directory import check_proposal, publish
 from tests.support.meter_periods import attach, release
 from tests.support.metering import PROVIDER_PLANT, FixtureClient
-from tests.support.plant_operations import make_plant, saved_actuals
+from tests.support.plant_operations import make_plant
 from tests.support.production_files import import_file
 from tests.support.sites import submit_site
 
@@ -508,12 +508,11 @@ def test_both_approval_forms_show_current_eic_without_controlling_approval(
         monkeypatch, approved=False, eic="" if outcome == "blank" else CONSOLE_EIC
     )
     if site_bound:
-        SiteBinding.objects.filter(pk=system.binding.pk).update(
+        site = with_provider_site(system)
+        SiteBinding.objects.filter(pk=site.binding.pk).update(
             validated_at=NOW,
-            validated_credential_revision=system.account.credential_revision,
+            validated_credential_revision=site.account.credential_revision,
         )
-    else:
-        system.binding.delete()
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
     provider = FixtureClient(lambda: pytest.fail("Review and approval must not read directories."))
@@ -699,9 +698,7 @@ def test_console_counts_file_days_from_import_records_and_earlier_events(
     hour = timedelta(hours=1)
     first = NOW - timedelta(days=2)
     second = first + timedelta(days=1)
-    zone = ZoneInfo(system.binding.timezone)
-    saved_actuals(system, first.astimezone(zone).date())
-    saved_actuals(system, second.astimezone(zone).date())
+    zone = ZoneInfo(system.region.timezone)
     import_file(
         system,
         plant,

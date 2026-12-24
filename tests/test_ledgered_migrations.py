@@ -23,7 +23,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.forecasts.models import ForecastResult
 from pyracast.hosted_weather.models import WeatherUsage
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
-from tests.support.delivery_health import NOW, recent_forecast
+from tests.support.delivery_health import NOW
 from tests.support.domain import make_system
 from tests.support.interrupt_migrate import LEDGER_INSERT
 from tests.support.weather_accounts import seed_calls
@@ -100,7 +100,6 @@ def ledger_app() -> Iterator[None]:
 
 def written_rows() -> dict[str, list[dict[str, Any]]]:
     system = make_system(approved=True)
-    recent_forecast(system)
     schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
     NotificationDelivery.objects.create(
         schedule=schedule,

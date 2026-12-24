@@ -33,7 +33,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatu
 from pyracast.regions.review import TRANSITIONS, set_review_status
 from tests.support.admin_setup import review_snapshot, submitted_plant
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.method_issues import capacity_of
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -65,7 +65,7 @@ def test_a_review_status_moves_only_along_the_transition_table(
     source: RegionStatus, target: RegionStatus, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system = make_system()
+    system = with_provider_site(make_system())
     Region.objects.filter(pk=system.region.pk).update(
         status=source,
         approved_binding=system.binding if source in KEEP_BINDING else None,
@@ -181,7 +181,7 @@ def test_a_decision_to_the_current_status_writes_no_second_audit_row() -> None:
 
 
 def test_a_repeated_approval_reports_that_nothing_changed() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     submitted_plant(system)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
 
@@ -200,13 +200,11 @@ def test_a_repeated_approval_reports_that_nothing_changed() -> None:
 
 def test_a_rejected_plant_is_not_approved_by_a_program_caller() -> None:
     system = make_system()
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    submitted_plant(system)
     decide_review(system.admin, system.region.pk, ReviewDecision.REJECT, reason=REASON)
 
     with pytest.raises(ConflictError):
-        approve_region(
-            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-        )
+        approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
 
     assert Region.objects.get(pk=system.region.pk).status == S.REJECTED
 
@@ -227,7 +225,6 @@ def test_suspending_a_plant_that_is_not_approved_is_refused() -> None:
 def test_an_edit_committed_while_approval_waits_for_the_plant_lock_refuses_the_approval() -> None:
     system = make_system()
     plant = submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     seen = review_snapshot(system.region.pk)
     approver_pid: list[int] = []
 
@@ -239,7 +236,7 @@ def test_an_edit_committed_while_approval_waits_for_the_plant_lock_refuses_the_a
             return approve_region(
                 system.admin,
                 system.region.pk,
-                system.binding.pk,
+                None,
                 NOW,
                 seen=seen,
                 verified_market_code=False,
@@ -281,7 +278,7 @@ def _blocked(pid: int) -> bool:
 
 
 def test_approval_observes_a_validation_refusal_committed_while_it_waits() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     system.member.email = "admin@example.com"
     system.member.save(update_fields=("email",))
     EmailAddress.objects.create(
@@ -380,7 +377,6 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
 
     system = make_system()
     plant = submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     client = Client()
     client.force_login(system.member)
     url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
@@ -442,7 +438,7 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
             approve_region(
                 system.admin,
                 system.region.pk,
-                system.binding.pk,
+                None,
                 NOW,
                 seen=seen,
                 verified_market_code=False,
@@ -467,7 +463,7 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
         approve_region(
             system.admin,
             system.region.pk,
-            system.binding.pk,
+            None,
             NOW,
             seen=seen,
             verified_market_code=False,
@@ -520,7 +516,7 @@ def test_regime_and_site_changes_alter_declaration_fingerprint_and_refuse_approv
     approval = approve_region(
         system.admin,
         system.region.pk,
-        system.binding.pk,
+        None,
         NOW,
         seen=mid_seen,
         verified_market_code=False,
@@ -538,7 +534,6 @@ def test_concurrent_regime_edit_behind_region_lock_refuses_approval() -> None:
 
     system = make_system()
     plant = submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     client = Client()
     client.force_login(system.member)
     url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/regime/"
@@ -566,7 +561,7 @@ def test_concurrent_regime_edit_behind_region_lock_refuses_approval() -> None:
             return approve_region(
                 system.admin,
                 system.region.pk,
-                system.binding.pk,
+                None,
                 NOW,
                 seen=seen,
                 verified_market_code=False,

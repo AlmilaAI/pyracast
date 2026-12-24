@@ -9,6 +9,7 @@ from pyracast.accounts.audit import SECURITY_EVENT_DETAILS, SecurityEvent
 from pyracast.accounts.authorization import Member
 from pyracast.db import violated_constraint
 from pyracast.event_details import texts
+from pyracast.forecasts.validation import validate_binding
 from pyracast.plants.events import PLANT_EVENT_DETAILS, record_plant_event
 from pyracast.plants.models import PlantEvent, PlantEventAction
 from pyracast.regions.audit import AUDIT_DETAILS, record_audit
@@ -18,7 +19,9 @@ from pyracast.regions.operations import (
     reject_location_change,
     request_location_change,
 )
-from tests.support.domain import make_system
+from tests.support.admin_setup import submitted_plant
+from tests.support.approvals import approve_region
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -155,7 +158,12 @@ def test_a_plant_event_with_identifiers_that_are_not_integers_is_refused(
 
 
 def test_binding_validation_and_approval_events_name_their_binding() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system())
+    submitted_plant(system)
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
+    approve_region(
+        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
+    )
 
     for action in (
         AuditAction.BINDING_CONFIGURED,
@@ -170,7 +178,7 @@ def test_binding_validation_and_approval_events_name_their_binding() -> None:
 
 
 def test_location_change_events_name_their_request() -> None:
-    system = make_system()
+    system = make_system(approved=True)
 
     def requested(latitude: float) -> int:
         system.region.refresh_from_db()
@@ -206,7 +214,7 @@ def test_location_change_events_name_their_request() -> None:
 
 @pytest.mark.parametrize("details", [[], "binding", 1], ids=["list", "text", "number"])
 def test_the_database_refuses_audit_details_that_are_not_an_object(details: object) -> None:
-    make_system()
+    with_provider_site(make_system())
     rows = AuditEvent.objects.filter(action=AuditAction.BINDING_CONFIGURED)
 
     with pytest.raises(IntegrityError) as raised, transaction.atomic():

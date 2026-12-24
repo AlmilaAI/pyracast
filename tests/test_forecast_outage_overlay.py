@@ -17,7 +17,7 @@ from pyracast.forecast_method.contract import (
     MethodInput,
     MethodOutput,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.mail import message_payload, render_message
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -158,7 +158,7 @@ def _compose_mail_figures(
         },
     )
     delivery = NotificationDelivery.objects.create(
-        region_revision=rp.system.binding.region_revision,
+        region_revision=rp.system.region.revision,
         schedule=schedule,
         language="en",
         scheduled_for=mail_time,

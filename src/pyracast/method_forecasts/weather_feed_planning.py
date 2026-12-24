@@ -31,7 +31,7 @@ from pyracast.hosted_weather.plan import (
     run_published_at,
 )
 from pyracast.hosted_weather.selection import HeldItem, active_contracts, evaluate_held_weather
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import HourWindow, Model, Point
 

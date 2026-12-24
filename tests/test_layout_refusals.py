@@ -7,7 +7,7 @@ from django.conf import LazySettings
 from django.utils import timezone
 
 from pyracast.accounts.models import UserLanguagePreference
-from pyracast.forecasts.models import CollectionJob, DispatcherPhase
+from pyracast.forecasts.models import DispatcherPhase
 from pyracast.method_forecasts.models import (
     MethodSlotJob,
     SlotStatus,
@@ -42,7 +42,7 @@ from pyracast.plants.models import (
     ThermalClass,
 )
 from tests.support.api import verified_admin
-from tests.support.delivery_health import answering_broker, recent_forecast
+from tests.support.delivery_health import answering_broker
 from tests.support.domain import System
 from tests.support.method_issues import (
     HISTORY_FROM,
@@ -64,7 +64,6 @@ RETRO_DAY = date(2026, 11, 24)
 
 
 def _healthy_at(system: System, at: datetime) -> None:
-    recent_forecast(system, at)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, at)
 
@@ -273,7 +272,6 @@ def test_every_ruling_3_refusal_stops_before_compute_and_lists_with_reason(
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE + timedelta(seconds=5))
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     retro = start_retrospective(
         system.admin,
         system.region.pk,

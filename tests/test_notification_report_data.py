@@ -265,7 +265,7 @@ def test_the_sent_workbook_lists_the_daylight_of_both_days_under_the_totals(
     (sheet,) = book.worksheets
     cells = [[cell.value for cell in row] for row in sheet.iter_rows()]
     heading = next(row for row, values in enumerate(cells) if values[0] == "Hourly values")
-    zone = ZoneInfo(system.binding.timezone)
+    zone = ZoneInfo(system.region.timezone)
     today = SLOT.astimezone(zone).date()
     tomorrow = today + timedelta(days=1)
     totals = {row[0].date(): row[2] for row in cells[:heading] if isinstance(row[0], datetime)}
@@ -359,7 +359,7 @@ def test_mail_report_serves_quarter_intervals_and_decodes_legacy_context(
 ) -> None:
     from copy import deepcopy
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.notifications.presentation import present_report
     from pyracast.notifications.reminder_slot import published_days
     from pyracast.notifications.report_data import report_context
@@ -428,7 +428,7 @@ def test_report_context_15m_outage_uses_asymmetric_quarter_powers(
 ) -> None:
     from copy import deepcopy
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.notifications.reminder_slot import published_days
     from pyracast.notifications.report_data import report_context
     from tests.support.invariants import stored_again
@@ -506,7 +506,7 @@ def test_report_context_60m_preserves_twilight_mid_hour_incident_daylight_window
 ) -> None:
     from copy import deepcopy
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.notifications.reminder_slot import published_days
     from pyracast.notifications.report_data import report_context
     from pyracast.plants.numerics import PowerInterval, forecast

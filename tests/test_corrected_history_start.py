@@ -11,7 +11,7 @@ from django.db import connections
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import operator
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.operator import proposed_facts, store_facts

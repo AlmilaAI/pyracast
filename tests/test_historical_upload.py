@@ -20,7 +20,7 @@ from pyracast.forecasts.historical_upload import (
     preview_historical_upload,
 )
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, HistoricalReferenceImport
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import CalibrationRun, Plant
@@ -29,7 +29,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import AuditEvent
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.historical_reference_import import system_for_import
 from tests.support.production_files import enter_observations
 
@@ -47,7 +47,7 @@ def document(rows: object | None = None, **metadata: Any) -> bytes:
 
 
 def upload(
-    system: System, content: bytes | None = None, **options: Any
+    system: ProviderSystem, content: bytes | None = None, **options: Any
 ) -> HistoricalReferenceImport:
     return import_historical_upload(
         system.admin,

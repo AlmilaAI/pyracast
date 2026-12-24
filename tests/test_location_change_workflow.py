@@ -31,7 +31,7 @@ from pyracast.regions.models import (
 from pyracast.regions.operations import request_location_change, submit_region
 from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
-from tests.support.domain import System, make_system, plant_today, seed_binding
+from tests.support.domain import System, make_system, plant_today, seed_binding, with_provider_site
 from tests.support.errors import raises_code
 from tests.support.sites import submit_site
 
@@ -96,7 +96,7 @@ def test_an_occupied_target_is_refused_at_submission_through_the_api() -> None:
 
 
 def test_a_target_another_plant_already_requested_is_refused_at_submission() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     other = second_region(system)
     seed_binding(
         system.admin,
@@ -373,6 +373,8 @@ def test_the_administrator_corrects_a_never_approved_plant_without_a_review() ->
 @pytest.mark.parametrize("state", ["connection_configured", "approved_before", "rejected"])
 def test_a_plant_that_is_or_was_in_review_still_needs_an_operator_decision(state: str) -> None:
     system = make_system(approved=state == "approved_before")
+    if state == "connection_configured":
+        with_provider_site(system)
     if state == "approved_before":
         change = request_location_change(
             Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
@@ -483,7 +485,7 @@ def test_the_console_names_why_a_location_decision_was_refused() -> None:
 
 
 def test_a_decision_after_a_binding_change_names_a_setup_change_not_a_location_change() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     change = request_location_change(
         Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
     )

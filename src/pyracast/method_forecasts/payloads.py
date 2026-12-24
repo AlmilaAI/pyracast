@@ -12,7 +12,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method.contract import DayForecast, PlantFacts
 from pyracast.forecast_method.open_blend import in_force_on
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.incident_forecasts import (

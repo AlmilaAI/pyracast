@@ -39,13 +39,20 @@ from tests.support.admin_setup import (
     submitted_plant,
 )
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    ProviderSystem,
+    make_system,
+    plant_today,
+    with_provider_site,
+)
 from tests.support.providers import replace_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def action_input(system: System, action: str, **changes: object) -> dict[str, object]:
+def action_input(system: ProviderSystem, action: str, **changes: object) -> dict[str, object]:
     return {
         "action": action,
         "expected_revision": system.region.revision,
@@ -56,7 +63,7 @@ def action_input(system: System, action: str, **changes: object) -> dict[str, ob
     }
 
 
-def save_setup(form: ProviderSetupForm, system: System) -> SetupOutcome:
+def save_setup(form: ProviderSetupForm, system: ProviderSystem) -> SetupOutcome:
     return save_provider_setup(
         system.admin,
         system.region.pk,
@@ -579,10 +586,10 @@ def test_duplicate_setup_post_does_not_replace_the_binding_at_the_new_location()
     ]
 
 
-def approved_admin_system() -> tuple[System, list[int]]:
+def approved_admin_system() -> tuple[ProviderSystem, list[int]]:
     from pyracast.plants.operations import create_plant
 
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     system.account.provider = "solcast"
     system.account.encrypted_api_key = encrypt_secret("original-fixture-key")
     system.account.save(update_fields=("provider", "encrypted_api_key"))
@@ -604,7 +611,7 @@ def approved_admin_system() -> tuple[System, list[int]]:
     return system, list(PlantConfiguration.objects.order_by("pk").values_list("pk", flat=True))
 
 
-def unchanged_setup_input(system: System, **changes: object) -> dict[str, object]:
+def unchanged_setup_input(system: ProviderSystem, **changes: object) -> dict[str, object]:
     return setup_input(
         system,
         site_id="site",
@@ -614,7 +621,7 @@ def unchanged_setup_input(system: System, **changes: object) -> dict[str, object
     )
 
 
-def assert_setup_kept(system: System, configurations: list[int]) -> None:
+def assert_setup_kept(system: ProviderSystem, configurations: list[int]) -> None:
     system.region.refresh_from_db()
     assert (system.region.revision, system.region.status, system.region.approved_binding_id) == (
         1,

@@ -13,7 +13,7 @@ import pytest
 from django.utils import translation
 from openpyxl import load_workbook
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.formats import energy_number, file_name, utc_offset
 from pyracast.notifications.presentation import present_report
 from pyracast.notifications.rendering import ForecastMail, render_forecast

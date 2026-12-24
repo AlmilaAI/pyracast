@@ -12,7 +12,6 @@ from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.contracts import VALUE_ARRAYS
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -43,6 +42,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.regions.models import Region
+from pyracast.regions.review import update_start
 
 from .assemble import CoverageIndex, daylight_starts, horizons, hours_on
 from .gate import history_candidates

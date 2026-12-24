@@ -81,7 +81,7 @@ def test_a_role_outside_the_vocabulary_is_refused_by_the_database(
     if model is DeliveryRecipient:
         owner = {
             "delivery": schedule.notificationdelivery_set.create(
-                region_revision=system.binding.region_revision,
+                region_revision=system.region.revision,
                 scheduled_for=SLOT,
                 available_at=SLOT,
                 preparation_deadline=SLOT,

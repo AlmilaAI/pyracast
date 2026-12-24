@@ -28,7 +28,15 @@ from pyracast.regions.operations import (
 )
 from pyracast.trash import purge_expired, restore_region, trash_region
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    System,
+    declared_start,
+    make_system,
+    plant_today,
+    with_provider_site,
+)
 from tests.support.errors import raises_code
 from tests.support.sites import submit_site
 
@@ -280,7 +288,7 @@ def test_site_list_prepares_plants_without_per_row_queries(django_assert_num_que
 
 
 def test_approval_materializes_submission_once_and_preserves_customer_declaration() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     plant = pending_plant(system)
     submission = PlantSubmission.objects.get(plant=plant)
     revise_plant(
@@ -328,7 +336,7 @@ def test_approval_materializes_submission_once_and_preserves_customer_declaratio
 
 
 def test_invalid_approval_keeps_submission_and_creates_no_configuration() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     plant = pending_plant(system)
     with pytest.raises(ValidationError, match="Validate the current setup"):
         approve_region(
@@ -341,7 +349,7 @@ def test_invalid_approval_keeps_submission_and_creates_no_configuration() -> Non
 
 
 def test_reapproval_rebinds_current_technical_parameters_without_rewriting_history() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     plant = pending_plant(system)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     approve_region(
@@ -386,7 +394,7 @@ def test_reapproval_rebinds_current_technical_parameters_without_rewriting_histo
 
 
 def test_approval_rejects_missing_technical_declaration_atomically() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     Plant.objects.create(region=system.region, name="Incomplete legacy plant")
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     with raises_code("plant_submission_required"):

@@ -17,12 +17,12 @@ from pyracast.db import violated_constraint
 from pyracast.forecast_method.contract import Member, MeterHour
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.plants.models import PlantConfiguration, ProductionObservation
 from pyracast.solar import daylight_window
 from pyracast.update_clock import window_checks
-from tests.support.domain import provider_key
+from tests.support.domain import provider_key, with_provider_site
 from tests.support.hosted_weather import recorded_history
 from tests.support.method_issues import (
     LIVE_SLOT as SLOT,
@@ -167,18 +167,16 @@ def test_method_issuance_writes_60_and_15_minute_payloads_and_scenarios(
             assert math.fsum(q["energy_mwh"] for q in quarters) == hourly["energy_mwh"]
 
 
-@pytest.mark.parametrize("binding_timezone", ["Europe/Istanbul", "UTC"])
 def test_issued_days_and_outage_scenarios_use_the_region_daylight(
-    monkeypatch: pytest.MonkeyPatch, binding_timezone: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 
     system, plant = neutral_plant(monkeypatch)
-    system.binding.latitude = 51.5
-    system.binding.longitude = 0
-    system.binding.timezone = binding_timezone
-    system.binding.save(update_fields=("latitude", "longitude", "timezone"))
+    system.region.latitude = 51.5
+    system.region.longitude = 0
+    system.region.save(update_fields=("latitude", "longitude"))
     enroll(system, plant, monkeypatch)
     fake_version(monkeypatch)
     weather_transport(monkeypatch)
@@ -720,9 +718,6 @@ def test_a_moved_plant_issues_only_with_an_altitude_recorded_at_its_site(
     enroll(system, plant, monkeypatch)
     latitude, longitude = point
     Region.objects.filter(pk=system.region.pk).update(latitude=latitude, longitude=longitude)
-    type(system.binding).objects.filter(pk=system.binding.pk).update(
-        latitude=latitude, longitude=longitude
-    )
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         latitude=latitude, longitude=longitude
@@ -758,7 +753,7 @@ def test_local_calibration_leaves_the_versioned_forecast_unchanged(
     enroll(system, plant, monkeypatch)
     weather_transport(monkeypatch)
     inputs = fake_version(monkeypatch)
-    _, calibration = meter_and_calibration(system, plant)
+    _, calibration = meter_and_calibration(with_provider_site(system), plant)
     assert calibration.factor == 0.5
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     job = pending_slot(plant)
@@ -884,9 +879,8 @@ def test_an_unqualified_zone_is_not_claimed_or_requested(
     enroll(system, plant, monkeypatch)
     fake_version(monkeypatch)
     sent = weather_transport(monkeypatch)
-    system.region.timezone = system.binding.timezone = "Asia/Kathmandu"
+    system.region.timezone = "Asia/Kathmandu"
     system.region.save(update_fields=("timezone",))
-    system.binding.save(update_fields=("timezone",))
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     deliver_method_issue(pending_slot(plant).pk)
     assert not sent
@@ -900,9 +894,8 @@ def test_a_polar_night_failure_uses_local_midnight_as_cutoff(
     from pyracast.plants.models import MethodIssue
 
     system, plant = neutral_plant(monkeypatch)
-    system.region.latitude = system.binding.latitude = 89
+    system.region.latitude = 89
     system.region.save(update_fields=("latitude",))
-    system.binding.save(update_fields=("latitude",))
     enroll(system, plant, monkeypatch)
     fake_version(monkeypatch)
     assert plant.current_configuration_id is not None

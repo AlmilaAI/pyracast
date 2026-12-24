@@ -42,11 +42,18 @@ from pyracast.plants.models import CalibrationRun
 from pyracast.plants.training import pending_calibration_ids
 from pyracast.regions.models import Region
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    ProviderSystem,
+    make_system,
+    provider_key,
+    with_provider_site,
+)
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.metering import PROVIDER_PLANT, connected, day_data, foreground_jobs_ready_at
 from tests.support.notifications import SLOT, ready
-from tests.support.plant_operations import make_plant, request_run
+from tests.support.plant_operations import make_plant, make_provider_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -105,7 +112,7 @@ def database_error(cause: Exception | None) -> OperationalError:
 def test_a_collection_delivery_behind_a_held_region_lock_ends_and_collects_once_released(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     monkeypatch.setattr(collection_runtime, "datetime", SimpleNamespace(now=lambda _: NOW))
     monkeypatch.setattr(collection_runtime, "adapter_for", lambda binding: FakeAdapter())
@@ -130,7 +137,7 @@ def test_a_collection_delivery_behind_a_held_region_lock_ends_and_collects_once_
 def test_a_calibration_delivery_behind_a_held_workspace_lock_ends_without_claiming(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     before = state(CalibrationRun, run.pk, LEASED[:4])
 
@@ -218,7 +225,7 @@ def test_a_metering_delivery_behind_a_held_region_lock_ends_without_claiming(
     assert job.pk in pending_epias_ids(NOW)
 
 
-def replaced_key_lease(system: System) -> datetime:
+def replaced_key_lease(system: ProviderSystem) -> datetime:
     operations.replace_api_key(
         system.admin, system.account.pk, provider_key("NEW"), expected_revision=1
     )
@@ -232,7 +239,7 @@ def replaced_key_lease(system: System) -> datetime:
 def test_a_revalidation_delivery_behind_a_held_account_lock_keeps_its_dispatch_lease(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     lease = replaced_key_lease(system)
     adapters: list[object] = []
     monkeypatch.setattr("pyracast.providers.adapter_for", adapters.append)
@@ -252,7 +259,7 @@ def test_a_revalidation_delivery_behind_a_held_account_lock_keeps_its_dispatch_l
 def test_a_revalidation_claim_that_failed_for_another_database_reason_still_raises(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     lease = replaced_key_lease(system)
     error = database_error(psycopg.errors.QueryCanceled())
 
@@ -299,7 +306,7 @@ def test_a_claim_that_failed_for_another_database_reason_still_raises(
 def test_a_lock_timeout_after_a_calibration_claim_still_fails_its_delivery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run = request_run(*make_plant(monkeypatch))
+    run = request_run(*make_provider_plant(monkeypatch))
 
     def locked(*args: object, **kwargs: object) -> object:
         raise database_error(psycopg.errors.LockNotAvailable())

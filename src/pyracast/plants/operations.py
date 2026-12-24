@@ -21,7 +21,7 @@ from pyracast.errors import (
     DomainError,
     ErrorCode,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.calibration_runs import (
     OPEN_STATUSES,
     SupersedeReason,
