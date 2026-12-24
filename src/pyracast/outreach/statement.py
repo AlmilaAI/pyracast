@@ -61,8 +61,8 @@ _VERDICTS = {
     Verdict.NO_CLEAR_DIFFERENCE: "belirgin bir fark yok",
     Verdict.PLAN_CLOSER: "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
     Verdict.STOPPED: (
-        "hesaba katılan {counted} saatin {stopped} saatinde santral durdu ya da kısıtlandı, "  # noqa: RUF001 -- Turkish copy.
-        "bu yüzden bir sonuç çıkarmıyoruz"  # noqa: RUF001 -- Turkish copy.
+        "hesaba katılan {counted} saatin {stopped} saatinde santralin en az onda biri durdu "  # noqa: RUF001 -- Turkish copy.
+        "ya da kısıtlandı, bu yüzden bir sonuç çıkarmıyoruz"  # noqa: RUF001 -- Turkish copy.
     ),
     Verdict.UNDECIDED: "bir sonuç için veri yeterli değil",
 }

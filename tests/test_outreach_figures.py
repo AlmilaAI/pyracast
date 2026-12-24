@@ -371,8 +371,8 @@ def test_a_period_over_new_year_names_both_years() -> None:
         (
             month(NOVEMBER, change=stopped_from(28)),
             "A tenth of the plant or more was stopped or limited in more than 2% of the hours.",
-            "hesaba katılan 300 saatin 30 saatinde santral durdu ya da kısıtlandı, "  # noqa: RUF001 -- Turkish copy.
-            "bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
+            "hesaba katılan 300 saatin 30 saatinde santralin en az onda biri durdu "  # noqa: RUF001 -- Turkish copy.
+            "ya da kısıtlandı, bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
         ),
         (
             month(NOVEMBER, change=without_output(20)),

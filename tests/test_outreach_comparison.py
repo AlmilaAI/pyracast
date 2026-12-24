@@ -334,8 +334,11 @@ def test_a_stop_is_told_with_its_hours(
     month = compare_plant(series_reads.plant, NOW).figures.month
     stopped = sum(hour.day == DAYS[7] for hour in month.counted)
     assert (month.reason, month.stopped_hours) == (Reason.STOPPED, stopped)
-    assert f"{len(month.counted)} saatin {stopped} saatinde santral durdu" in verdict_text(month)
-    table = load_workbook(BytesIO(bytes(freeze(plant).table)))["Saatler"]
+    told = f"{len(month.counted)} saatin {stopped} saatinde santralin en az onda biri durdu"
+    assert told in verdict_text(month)
+    comparison = freeze(plant)
+    assert told in comparison.statement["blocks"][0]["title"]
+    table = load_workbook(BytesIO(bytes(comparison.table)))["Saatler"]
     assert {row[8] for row in table.iter_rows(min_row=2, values_only=True)} == {None, out}
 
 
