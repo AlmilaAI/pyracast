@@ -15,8 +15,8 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   active platform administrator account with a unique verified primary address.
 
 ## The daily email
-- The email never waits for a late weather run. Only a calculation still running, or a failed one about to
-  be repeated, holds it, at most until 09:06, so that a refused first send can be repeated by 09:10.
+- The email never waits for a late weather run. Only this morning's forecast still being calculated, or
+  about to be, holds it, at most until 09:06, so that a refused first send can be repeated by 09:10.
   One held up longer leaves as soon as possible until midnight.
 - Without this morning's forecast it carries the saved one with a note. Without a total for tomorrow it
   says what the plant lacks, else by when an update can follow; without figures it has no file.

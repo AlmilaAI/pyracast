@@ -523,7 +523,7 @@ def test_no_notice_ends_the_day_once_no_update_can_follow(morning: Morning) -> N
     assert "100.00 MWh" in str(mail.outbox[0].body)
 
 
-def test_an_email_whose_first_scheduling_failed_is_tried_within_ten_minutes(
+def test_an_email_whose_first_scheduling_failed_leaves_by_ten_past_nine(
     morning: Morning,
 ) -> None:
     m = morning
@@ -532,4 +532,4 @@ def test_an_email_whose_first_scheduling_failed_is_tried_within_ten_minutes(
     with revoked("notifications_reminderrecipient"):
         _dispatch(m, SLOT, SLOT)
     (left,) = _dispatch(m, SLOT + MINUTE, SLOT + timedelta(minutes=30))
-    assert left <= "09:40"
+    assert left < "09:10"
