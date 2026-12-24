@@ -172,15 +172,19 @@ PAGES = (
     ("workspace_email_edit", ("submission",), 200),
     ("workspace_email_draft_preview", ("submission",), 200),
     ("workspace_email_people", (), 200),
-    # Pages of one company; without its name in the address there is nothing to show.
-    ("workspace_email_text", (), 404),
-    ("workspace_email_offer", (), 404),
+    ("workspace_email_draft", ("differing_submission", "differing_mail_id"), 200),
+    ("workspace_email_one_preview", ("differing_submission", "differing_mail_id"), 200),
+    ("workspace_email_one_edit", ("differing_submission", "differing_mail_id"), 200),
+    # Without chosen people the second step leads back to the first.
+    ("workspace_email_text", (), 302),
+    ("workspace_email_offer", (), 302),
+    ("workspace_email_comparison", (), 302),
+    # Without a company in the address there is nothing to show.
     ("workspace_email_firm", (), 404),
     ("workspace_email_offer_edit", ("offer_submission",), 200),
     ("workspace_email_draft_file", ("offer_submission",), 200),
     ("workspace_email_file", ("offer_mail_id",), 200),
     ("workspace_email_offer_answer", ("offer_mail_id",), 302),
-    ("workspace_email_comparison", (), 404),
     ("workspace_email_comparison_table", ("comparison_id",), 200),
     ("workspace_email_sender", (), 200),
     ("workspace_email_refusals", (), 200),
@@ -195,6 +199,7 @@ PAGES = (
 POST_ONLY = {
     "workspace_emails_stop",
     "workspace_email_draft_deletion",
+    "workspace_email_one_deletion",
     "workspace_email_contact_deletion",
     "workspace_email_contact_register",
     "workspace_email_reminder",
@@ -235,22 +240,34 @@ def record_url(model: type[Model], view: str, *args: int | str) -> str:
     return reverse(f"admin:{model._meta.label_lower.replace('.', '_')}_{view}", args=args)
 
 
-def company_mails(system: System) -> tuple[OutreachMail, OutreachMail]:
-    def mail(**state: Any) -> OutreachMail:
-        return OutreachMail.objects.create(
-            submission=uuid4(),
-            tenant=system.tenant,
-            firm_name=system.tenant.name,
-            address="person@company.example",
-            subject="Trial",
-            message="Hello",
-            author=system.admin,
-            created_at=NOW,
-            **state,
-        )
+def company_mail(system: System, **state: Any) -> OutreachMail:
+    written = {
+        "submission": uuid4(),
+        "tenant": system.tenant,
+        "firm_name": system.tenant.name,
+        "address": "person@company.example",
+        "subject": "Trial",
+        "message": "Hello",
+        "author": system.admin,
+        "created_at": NOW,
+    }
+    return OutreachMail.objects.create(**written | state)
 
+
+def company_mails(system: System) -> tuple[OutreachMail, OutreachMail]:
     sent = {"planned_at": NOW, "transmit_started_at": NOW, "finished_at": NOW}
-    return mail(), mail(status=OutreachStatus.SENT, html="<p>Hello</p>", text="Hello", **sent)
+    return company_mail(system), company_mail(
+        system, status=OutreachStatus.SENT, html="<p>Hello</p>", text="Hello", **sent
+    )
+
+
+def mails_that_differ(system: System) -> OutreachMail:
+    """One of two drafts that leave together, each with a text of its own."""
+    first = company_mail(system)
+    company_mail(
+        system, submission=first.submission, address="other@company.example", message="Good day"
+    )
+    return first
 
 
 def company_offer(system: System) -> OutreachMail:
@@ -280,6 +297,7 @@ def console_pages(
     system = records.system
     written, sent = company_mails(system)
     offered = company_offer(system)
+    differing = mails_that_differ(system)
     arguments = {
         "run_id": held_run(NOW.replace(hour=0), fetched_at=NOW).pk,
         "change_id": records.change_id,
@@ -292,6 +310,8 @@ def console_pages(
         "account_id": system.account.pk,
         "submission": written.submission,
         "mail_id": sent.pk,
+        "differing_submission": differing.submission,
+        "differing_mail_id": differing.pk,
         "offer_submission": offered.submission,
         "offer_mail_id": offered.pk,
         "comparison_id": Comparison.objects.create(
