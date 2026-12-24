@@ -530,8 +530,8 @@ def test_restart_skips_elapsed_requests_and_preserves_the_failed_attempt(
     morning.cycle(reclaimed)
     lost.refresh_from_db()
     assert (lost.status, lost.attempts) == ("sealed", 2)
-    assert len(morning.received) == (2 if check == WINDOW[1] else 0)
-    assert all(is_gate(request, ICON) for request in morning.received)
+    asked = [request.url.params["run"] for request in morning.received]
+    assert asked == (["2026-12-03T00:00", "2026-12-02T18:00"] if check == WINDOW[1] else [])
     assert list(morning.rows().values_list("issued_at", flat=True)) == [reclaimed] * 3
     last = morning.checks().get(check_at=WINDOW[-1])
     assert last.late_days == [day.isoformat() for day in DAYS]
