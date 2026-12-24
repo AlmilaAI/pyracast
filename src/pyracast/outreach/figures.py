@@ -66,6 +66,11 @@ class PowerOut:
     mwp: Decimal | None = None
     share: Decimal | None = None
 
+    @property
+    def is_stop(self) -> bool:
+        """An outage of unknown size counts, for it may have been a stop."""
+        return self.share is None or self.share >= _STOP_OF_THE_POWER
+
 
 @dataclass(frozen=True, slots=True)
 class Hour:
@@ -82,9 +87,7 @@ class Hour:
 
     @property
     def stopped(self) -> bool:
-        """An outage of unknown size counts, for it may have been a stop."""
-        out = self.power_out
-        return out is not None and (out.share is None or out.share >= _STOP_OF_THE_POWER)
+        return self.power_out is not None and self.power_out.is_stop
 
     @property
     def left_out(self) -> LeftOut | None:
@@ -143,12 +146,21 @@ class Reason(StrEnum):
 class Verdict(StrEnum):
     CLOSER = "closer"
     NO_CLEAR_DIFFERENCE = "no_clear_difference"
+    FEW_DAYS = "few_days"
+    NOT_LASTING = "not_lasting"
     PLAN_CLOSER = "plan_closer"
     STOPPED = "stopped"
     UNDECIDED = "undecided"
 
 
-_NO_CLEAR_DIFFERENCE = {Reason.SMALL, Reason.FEW_DAYS, Reason.NOT_LASTING}
+_VERDICTS = {
+    None: Verdict.CLOSER,
+    Reason.SMALL: Verdict.NO_CLEAR_DIFFERENCE,
+    Reason.FEW_DAYS: Verdict.FEW_DAYS,
+    Reason.NOT_LASTING: Verdict.NOT_LASTING,
+    Reason.PLAN_CLOSER: Verdict.PLAN_CLOSER,
+    Reason.STOPPED: Verdict.STOPPED,
+}
 _NOTHING_TO_SHOW = {Reason.TWO_ORIGINS, Reason.NO_PLAN, Reason.CLOCK}
 
 
@@ -197,8 +209,10 @@ class Period:
         return len({hour.day for hour in self.counted})
 
     @property
-    def stopped_hours(self) -> int:
-        return sum(hour.stopped for hour in self.counted)
+    def stops(self) -> tuple[PowerOut, ...]:
+        """One for each counted hour in which the plant was stopped or limited."""
+        outs = (hour.power_out for hour in self.counted)
+        return tuple(out for out in outs if out is not None and out.is_stop)
 
     @property
     def later_outages(self) -> tuple[date, ...]:
@@ -214,17 +228,7 @@ class Period:
 
     @property
     def verdict(self) -> Verdict:
-        if self.reason is None:
-            return Verdict.CLOSER
-        if self.reason == Reason.PLAN_CLOSER:
-            return Verdict.PLAN_CLOSER
-        if self.reason == Reason.STOPPED:
-            return Verdict.STOPPED
-        return (
-            Verdict.NO_CLEAR_DIFFERENCE
-            if self.reason in _NO_CLEAR_DIFFERENCE
-            else Verdict.UNDECIDED
-        )
+        return _VERDICTS.get(self.reason, Verdict.UNDECIDED)
 
     @property
     def percent(self) -> int:

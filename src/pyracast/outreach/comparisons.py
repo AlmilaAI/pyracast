@@ -96,7 +96,8 @@ _REASONS = {
     Reason.NO_PLAN: gettext_lazy("There is no first KGÜP to compare with."),
     Reason.CLOCK: gettext_lazy("The hours of the production data do not match the sun."),
     Reason.STOPPED: gettext_lazy(
-        "A tenth of the plant or more was stopped or limited in more than 2% of the hours."
+        "In more than 2% of the hours a tenth of the plant or more, or a part of unknown size, "
+        "was stopped or limited."
     ),
     Reason.PLAN_CLOSER: gettext_lazy("The KGÜP was closer to the production than we were."),
     Reason.SMALL: gettext_lazy("The difference is only %(percent)s percent; it may be chance."),
