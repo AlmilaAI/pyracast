@@ -67,6 +67,8 @@ build-backend = "uv_build"
 [tool.uv]
 prerelease = "disallow"
 no-build = true
+# fpdf2 needs Pillow only for pictures made of pixels; an offer's PDF holds text and a vector logo.
+exclude-dependencies = ["pillow"]
 no-binary-package = ["h5py", "pyyaml"]
 
 [tool.ruff]

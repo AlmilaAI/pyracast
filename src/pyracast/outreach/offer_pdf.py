@@ -1,11 +1,15 @@
+import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 
-from fpdf import FPDF
-from fpdf.enums import XPos, YPos
-
 from pyracast.outreach.offer_document import OfferDocument, day
 from pyracast.outreach.offer_terms import headed, paragraphs
+
+with warnings.catch_warnings():
+    # The lockfile leaves Pillow out (pyproject.toml).
+    warnings.filterwarnings("ignore", "Pillow could not be imported")
+    from fpdf import FPDF
+    from fpdf.enums import XPos, YPos
 
 PACKED = Path(__file__).parent / "offer_files"
 INK, MUTED, DEEP = (23, 47, 42), (92, 109, 101), (9, 56, 58)
