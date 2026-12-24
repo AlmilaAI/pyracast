@@ -345,10 +345,19 @@ def retry_jitter(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], None]:
 
 @pytest.fixture
 def paid_road_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    """For what the paid account does by itself; tests/test_weather_roads.py has both roads."""
-    from pyracast.openmeteo.access import ROADS, Mode
+    """For what the paid account does by itself; tests/test_weather_roads.py has every road."""
+    from pyracast.openmeteo.access import ROADS, Mode, Road
 
-    monkeypatch.setitem(cast("dict[Mode, tuple[Mode, ...]]", ROADS), Mode.PAID, (Mode.PAID,))
+    monkeypatch.setitem(cast("dict[Mode, tuple[Road, ...]]", ROADS), Mode.PAID, (Road.PAID,))
+
+
+@pytest.fixture(autouse=True)
+def silent_weather_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The provider's public store is down unless a test opens it with its own answers."""
+    from pyracast.openmeteo import fetch
+    from tests.support.public_store import store_is_down
+
+    monkeypatch.setattr(fetch, "read_run_apart", store_is_down)
 
 
 @pytest.fixture

@@ -38,9 +38,9 @@ from pyracast.hosted_weather.models import (
     WeatherTerms,
     WeatherUsage,
 )
-from pyracast.hosted_weather.roads import open_road
-from pyracast.openmeteo.access import Access, Mode, configured_access
-from pyracast.openmeteo.client import Endpoint, ExchangeKind
+from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road
+from pyracast.openmeteo.access import Access, Mode, Road, configured_access
+from pyracast.openmeteo.client import ExchangeKind
 
 from .slots import reopen_refused_morning
 from .weather_history_operations import _locked_platform
@@ -481,7 +481,7 @@ def weather_account(now: datetime) -> dict[str, object]:
         credential_generation=service.credential_generation,
         deployment=service.credential_deployment_ref,
         condition=weather_credential_condition(service),
-        by_free_road=open_road(Mode.PAID, Endpoint.SINGLE_RUNS) == Mode.FREE,
+        by_free_road=open_road(Mode.PAID, HISTORY_ENDPOINT) == Road.FREE,
         known=room.known_ops + room.known_other,
         buffer=service.unverified_opening_weight,
         guard=room.guard,

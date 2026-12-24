@@ -49,6 +49,7 @@ def purchase(
     arm: bool = True,
     version: int = 1,
     bucket: str = "",
+    road: str = "paid",
 ) -> WeatherPurchaseAttempt:
     month = at.date().replace(day=1)
     from decimal import Decimal
@@ -56,7 +57,7 @@ def purchase(
     from pyracast.hosted_weather.accounting import reserve_receipt
     from pyracast.hosted_weather.capacity import Admission, active_period, item_spec, lock_service
 
-    service = lock_service("paid")
+    service = lock_service(road)
     terms = service.active_terms
     assert terms
     record = lock_item(point, "paid", item)

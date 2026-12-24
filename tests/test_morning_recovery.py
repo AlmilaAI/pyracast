@@ -125,6 +125,7 @@ def test_a_morning_still_computing_at_local_midnight_stores_nothing(morning: Mor
 
 @pytest.mark.parametrize("single_check", [False, True])
 @pytest.mark.parametrize("before_catch_up", [False, True])
+@pytest.mark.usefixtures("paid_road_only")
 def test_a_window_claim_requests_once_and_issues_every_day_with_the_held_fallback(
     morning: Morning, single_check: bool, before_catch_up: bool
 ) -> None:
@@ -606,6 +607,7 @@ def test_a_day_with_short_history_can_issue_at_a_later_window_check(morning: Mor
     )
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_stale_and_pending_jobs_do_not_clear_the_weather_key_alarm(morning: Morning) -> None:
     morning_version(morning)
     morning.hold_previous()
@@ -716,6 +718,7 @@ def test_a_morning_spent_in_its_window_hands_over_to_the_final_check(morning: Mo
     assert_labels_never_decrease(morning)
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_a_retry_after_from_the_window_still_blocks_requests_after_the_handover(
     morning: Morning,
 ) -> None:

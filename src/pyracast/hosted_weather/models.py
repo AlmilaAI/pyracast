@@ -18,7 +18,7 @@ from django.utils.timezone import now
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.db import choices_check, json_shape, lease_check
-from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.access import Mode, Road
 from pyracast.openmeteo.client import RefusalReasonClass
 from pyracast.openmeteo.series import Model
 
@@ -1014,7 +1014,7 @@ def nonnegative(*names: str) -> models.CheckConstraint:
 
 class WeatherService(models.Model):
     mode = models.CharField(
-        max_length=4, unique=True, choices=[(mode.value, mode.value) for mode in Mode]
+        max_length=5, unique=True, choices=[(road.value, road.value) for road in Road]
     )
     active_terms = models.ForeignKey(
         "WeatherTerms", on_delete=models.PROTECT, null=True, related_name="+"
@@ -1035,7 +1035,7 @@ class WeatherService(models.Model):
         constraints = (
             nonnegative("unverified_opening_weight"),
             models.CheckConstraint(
-                condition=models.Q(mode__in=list(Mode), credential_generation__gte=1),
+                condition=models.Q(mode__in=list(Road), credential_generation__gte=1),
                 name="%(class)s_mode_chk",
             ),
         )

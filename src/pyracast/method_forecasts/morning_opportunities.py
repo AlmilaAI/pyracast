@@ -29,7 +29,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.roads import denied_everywhere, open_road
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
-from pyracast.openmeteo.access import ROADS, Access, Mode
+from pyracast.openmeteo.access import ROADS, Access, Mode, Road
 from pyracast.openmeteo.access import configured_access as configured_access
 from pyracast.openmeteo.client import Endpoint, OpenMeteoError
 from pyracast.openmeteo.series import Point
@@ -165,7 +165,7 @@ def _restore_misses(
     return tuple(restored)
 
 
-def _road_at(mode: Mode, cutoff: datetime) -> tuple[Mode, str]:
+def _road_at(mode: Mode, cutoff: datetime) -> tuple[Road, str]:
     """The road open at the cutoff, or the first one and its denial when none was."""
     denials = []
     for road in ROADS[mode]:

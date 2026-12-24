@@ -3,10 +3,11 @@ from datetime import datetime
 
 import httpx
 
-from .access import Access
+from .access import Access, Road
 from .client import (
     FIXED_PARAMS,
     FORECAST_PATH,
+    HOSTS,
     Endpoint,
     ExchangeKind,
     ExchangeMeter,
@@ -16,6 +17,7 @@ from .client import (
     get_json,
     open_client,
 )
+from .public_store.child import CHILD_SECONDS, read_run_apart
 from .series import (
     HOUR,
     VARIABLES,
@@ -101,15 +103,52 @@ def fetch_run(
     transport: httpx.BaseTransport | None = None,
     meter: ExchangeMeter | None = None,
     before_send: Callable[[], None] | None = None,
+    store_seconds: float = CHILD_SECONDS,
 ) -> ModelSeries:
     validate_utc_hour(run)
     if run > window.start:
         raise ValueError("The run must start at or before the first requested hour.")
     validate_hour_count((window.end - run) // HOUR + 1)
+    if access.road == Road.STORE:
+        return _stored_run(access, model, point, run, window, now, before_send, store_seconds)
     with open_client(transport, before_send=before_send, meter=meter) as client:
         weather, record = _weather(
             client, access, Endpoint.SINGLE_RUNS, model, point, window, now, meter=meter, run=run
         )
+    return _series(access, model, window, weather, (record,), run=run)
+
+
+def _stored_run(
+    access: Access,
+    model: Model,
+    point: Point,
+    run: datetime,
+    window: HourWindow,
+    now: Callable[[], datetime],
+    before_send: Callable[[], None] | None,
+    seconds: float,
+) -> ModelSeries:
+    host = HOSTS[access.road, Endpoint.SINGLE_RUNS]
+    first_stamp, params = weather_parameters(model, point, window, suffix="", run=run)
+    if before_send:
+        before_send()
+    fetched_at = now()
+    payload = read_run_apart(model, point, run, (window.end - run) // HOUR + 1, seconds)
+    try:
+        weather = decode_forecast(payload, window, first_stamp, "")
+    except OpenMeteoError as error:
+        # Only the service can say that a run is empty; here another road is asked.
+        raise OpenMeteoError("invalid_provider_schema", retryable=True) from error
+    record = RequestRecord(
+        access.mode,
+        Endpoint.SINGLE_RUNS,
+        host,
+        FORECAST_PATH,
+        params,
+        fetched_at,
+        max(now(), fetched_at),
+        0.0,
+    )
     return _series(access, model, window, weather, (record,), run=run)
 
 

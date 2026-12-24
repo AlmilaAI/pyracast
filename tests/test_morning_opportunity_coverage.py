@@ -316,6 +316,7 @@ def test_complementary_whole_revisions_need_no_private_repair(morning: Morning) 
     )
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_a_busy_gate_passes_a_rate_limit_to_the_next_opportunity(morning: Morning) -> None:
     from decimal import Decimal
 
