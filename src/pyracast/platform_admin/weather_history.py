@@ -26,6 +26,8 @@ from pyracast.plants.approval import Declarations
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.health import WEATHER_HISTORY_NO_DATA_HELP
 from pyracast.regions.models import RegionLocationChangeRequest
+from pyracast.weather_centres.reads import source_states
+from pyracast.weather_centres.runs import Source
 
 HISTORY_ANCHOR = "weather-history"
 STOP_REASONS = {
@@ -39,6 +41,11 @@ STOP_REASONS = {
     "unreadable_response": gettext_lazy("The response could not be read"),
     "provider_run_empty": gettext_lazy("The weather service returned no data"),
     "processing_failed": gettext_lazy("Weather history could not be processed"),
+}
+SOURCES = {
+    Source.ENSEMBLE: gettext_lazy("ECMWF ensemble"),
+    Source.MET_OFFICE: gettext_lazy("Met Office global model"),
+    Source.CLOUD_LAYERS: gettext_lazy("ECMWF cloud layers"),
 }
 STATES = {
     "queued": gettext_lazy("Scheduled for weather collection"),
@@ -64,6 +71,10 @@ def weather_history_notices(request: HttpRequest) -> dict[str, list[Message]]:
             message for message in get_messages(request) if message.extra_tags == HISTORY_ANCHOR
         ]
     }
+
+
+def collected_sources() -> list[dict[str, object]]:
+    return [{"name": SOURCES[state.source], "state": state} for state in source_states()]
 
 
 def stopped_reason(reason: str) -> str:

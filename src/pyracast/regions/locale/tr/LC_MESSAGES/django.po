@@ -1198,6 +1198,9 @@ msgstr "Kod kayıtlı haliyle onaylandı"
 msgid "Code run changed"
 msgstr "Kod dönemi değişti"
 
+msgid "Collected, not used in forecasts yet"
+msgstr "Toplanıyor, henüz tahminde kullanılmıyor"
+
 msgid "Collecting"
 msgstr "Toplanıyor"
 
@@ -1601,6 +1604,12 @@ msgstr "Dosyada aynı sütun birden fazla kez tanımlanmış."
 
 msgid "Duration"
 msgstr "Süre"
+
+msgid "ECMWF cloud layers"
+msgstr "ECMWF bulut katmanları"
+
+msgid "ECMWF ensemble"
+msgstr "ECMWF topluluk tahmini"
 
 msgid "EIC accepted: %(name)s"
 msgstr "EIC kabul edildi: %(name)s"
@@ -2720,6 +2729,9 @@ msgstr "Son istek"
 msgid "Last review decision"
 msgstr "Son inceleme kararı"
 
+msgid "Last run %(run)s UTC · arrived %(arrival)s UTC"
+msgstr "Son çalıştırma %(run)s UTC · geliş %(arrival)s UTC"
+
 msgid "Last seen"
 msgstr "Son görülme"
 
@@ -3044,6 +3056,9 @@ msgstr "Mesaj kuyruğu yanıt vermiyor"
 
 msgid "Message queues without a worker"
 msgstr "İşçisi olmayan mesaj kuyrukları"
+
+msgid "Met Office global model"
+msgstr "Met Office küresel modeli"
 
 msgid "Meter feeds"
 msgstr "Sayaç akışları"
@@ -3405,6 +3420,9 @@ msgstr "Kayıtlı değişiklik yok."
 
 msgid "No request today."
 msgstr "Bugün istek yok."
+
+msgid "No run yet"
+msgstr "Henüz çalıştırma yok"
 
 msgid "No saved past-day estimate used this observation."
 msgstr "Bu gözlemi kullanan kayıtlı geçmiş gün tahmini yok."
@@ -7476,6 +7494,9 @@ msgstr[1] "ve %(count)s gün daha"
 
 msgid "before %(end)s"
 msgstr "%(end)s öncesi"
+
+msgid "days held: %(days)s · missing: %(missing)s"
+msgstr "eldeki gün: %(days)s · eksik: %(missing)s"
 
 msgid "failed"
 msgstr "başarısız"

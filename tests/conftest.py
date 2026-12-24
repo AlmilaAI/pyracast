@@ -360,6 +360,14 @@ def silent_weather_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fetch, "read_run_apart", store_is_down)
 
 
+@pytest.fixture(autouse=True)
+def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the tests of their collection and of the dispatcher's budget ask for their runs."""
+    from pyracast.weather_centres import collection
+
+    monkeypatch.setattr(collection, "_dispatch", lambda _actor, _now: 0)
+
+
 @pytest.fixture
 def restored_logging() -> Iterator[None]:
     # Request it before `capsys`: the handlers it rebuilds must bind the streams capsys restores.
