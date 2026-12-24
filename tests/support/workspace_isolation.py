@@ -169,6 +169,7 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     PlantEvent,
+    PlantMethodFacts,
     PlantRegime,
     PlantRegimeRow,
     ProductionImport,
@@ -4010,6 +4011,10 @@ class Comparison:
                 for key in ("scope", "input_fingerprint"):
                     if isinstance(work.get(key), str) and work[key]:
                         work[key] = self._digest(work[key])
+        if model is PlantMethodFacts:
+            # Two points fetch side by side; here one waits its second between requests on the
+            # clock of both, so only the minute is the plant's own.
+            row["recorded_at"] = row["recorded_at"][: len("2026-01-01T00:00")]
         if model is OutageReferenceDecision:
             for key in ("scope_sha256", "evidence_sha256"):
                 if isinstance(row.get(key), str) and row[key]:
@@ -4189,7 +4194,6 @@ def _withdrawal_neighbour(patch: pytest.MonkeyPatch, run: HostedRun, now: dateti
     from pyracast.method_forecasts.inputs import current_site_location_change_id
     from pyracast.method_forecasts.retrospective import latest_facts
     from pyracast.plants.approval import ReviewSnapshot, mark_location_error
-    from pyracast.plants.models import PlantMethodFacts
     from pyracast.regions.operations import correct_location
     from tests.support.method_issues import HISTORY_FROM, neutral_plant
     from tests.support.retrospective import held_issue
@@ -4257,7 +4261,7 @@ def _replace_and_purge(plant: Plant, operator: User, run: HostedRun, now: dateti
 
 def _purge_withdrawal_site(plant: Plant, operator: User, now: datetime) -> None:
     from pyracast.accounts.authorization import Platform
-    from pyracast.plants.models import PlantFactsValidity, PlantMethodFacts, WithdrawalIssueImpact
+    from pyracast.plants.models import PlantFactsValidity, WithdrawalIssueImpact
     from pyracast.trash import RETENTION, purge_expired
 
     trash_region(Platform(operator), plant.region.tenant_id, plant.region_id)
