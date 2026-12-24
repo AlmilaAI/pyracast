@@ -25,7 +25,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherUsage,
 )
-from pyracast.hosted_weather.roads import denied_everywhere
+from pyracast.hosted_weather.roads import denied_everywhere, weather_refusal
 from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.fetching import LAST_REQUEST_START
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
@@ -234,13 +234,14 @@ def test_a_key_paused_during_a_check_leaves_the_rest_to_the_free_road(morning: M
     assert (row.all_gates_settled, row.outcomes) == (True, {})
 
 
-def test_a_paused_key_and_a_refused_free_road_leave_no_access(morning: Morning) -> None:
+def test_a_paused_key_and_a_refused_free_road_leave_only_the_store(morning: Morning) -> None:
     morning_version(morning)
     WeatherService.objects.filter(mode="paid").update(admission_paused=True)
     morning.transport(lambda _: key_refusal(403))
     morning.cycle(REFERENCE + TICK)
     assert _roads(morning) == ["free"]
-    assert denied_everywhere(Mode.PAID) == "provider_access_denied"
+    assert not denied_everywhere(Mode.PAID)
+    assert weather_refusal(Mode.PAID)
     assert delivery_health(morning.now).alarms["weather_without_access"] == 1
 
 

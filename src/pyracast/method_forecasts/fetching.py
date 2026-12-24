@@ -247,7 +247,7 @@ class Fetches:
 
     def __post_init__(self) -> None:
         self.roads = [*ROADS[self.access.mode]]
-        self.road = self.access.by(self.roads[0])
+        self.road = self.access
 
     def _buyable(self, held: HeldItem) -> bool:
         if not held.buyable(self.check_at):
