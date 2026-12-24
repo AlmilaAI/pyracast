@@ -59,20 +59,35 @@ def span_name(first: date, last: date) -> str:
 _VERDICTS = {
     Verdict.CLOSER: "hatamız %{percent} daha az",  # noqa: RUF001 -- Turkish copy.
     Verdict.NO_CLEAR_DIFFERENCE: "belirgin bir fark yok",
+    Verdict.FEW_DAYS: (
+        "farkın çoğu birkaç günden geliyor; o günler olmadan belirgin bir fark yok"  # noqa: RUF001 -- Turkish copy.
+    ),
+    Verdict.NOT_LASTING: "hatamız daha azdı, ama bu fark kalıcı değil",  # noqa: RUF001 -- Turkish copy.
     Verdict.PLAN_CLOSER: "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
     Verdict.STOPPED: (
-        "hesaba katılan {counted} saatin {stopped} saatinde santral durdu ya da kısıtlandı, "  # noqa: RUF001 -- Turkish copy.
+        "hesaba katılan {counted} saatin {stopped} saatinde {what}, "  # noqa: RUF001 -- Turkish copy.
         "bu yüzden bir sonuç çıkarmıyoruz"  # noqa: RUF001 -- Turkish copy.
     ),
     Verdict.UNDECIDED: "bir sonuç için veri yeterli değil",
 }
 
 
+def _what_stopped(period: Period) -> str:
+    sizes_known = {out.share is not None for out in period.stops}
+    if sizes_known == {True, False}:
+        part = "santralin en az onda biri veya büyüklüğü bilinmeyen bir bölümü"
+        return f"{part} durdu ya da kısıtlandı"  # noqa: RUF001 -- Turkish copy.
+    if sizes_known == {False}:
+        return "büyüklüğü bilinmeyen bir kesinti ya da kısıtlama vardı"  # noqa: RUF001 -- Turkish copy.
+    return "santralin en az onda biri durdu ya da kısıtlandı"  # noqa: RUF001 -- Turkish copy.
+
+
 def verdict_text(period: Period) -> str:
     return _VERDICTS[period.verdict].format(
         percent=period.percent,
         counted=_number(len(period.counted)),
-        stopped=_number(period.stopped_hours),
+        stopped=_number(len(period.stops)),
+        what=_what_stopped(period),
     )
 
 

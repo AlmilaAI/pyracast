@@ -299,7 +299,7 @@ def test_a_small_part_out_all_month_is_named_and_no_stop(series_reads: SeriesRea
     outage = partial_outage(series_reads, OCTOBER, days=31, left_mwp=83)
     pinned(estimate_of(series_reads, DAYS[7]), outage)
     month = compare_plant(series_reads.plant, NOW).figures.month
-    assert (month.reason, month.stopped_hours) == (None, 0)
+    assert (month.reason, month.stops) == (None, ())
     assert month.later_outages == (DAYS[7],)
     comparison = freeze(plant)
     assert "8 Ekim" in comparison.statement["blocks"][0]["later_outages"]
@@ -310,10 +310,14 @@ def test_a_small_part_out_all_month_is_named_and_no_stop(series_reads: SeriesRea
 
 
 @pytest.mark.parametrize(
-    ("effect", "out"), [(OutageEffect.PLANT_STOPPED, 92), (OutageEffect.UNKNOWN, "Bilinmiyor")]
+    ("effect", "out", "what"),
+    [
+        (OutageEffect.PLANT_STOPPED, 92, "santralin en az onda biri durdu"),
+        (OutageEffect.UNKNOWN, "Bilinmiyor", "büyüklüğü bilinmeyen bir kesinti"),
+    ],
 )
 def test_a_stop_is_told_with_its_hours(
-    series_reads: SeriesReads, effect: OutageEffect, out: object
+    series_reads: SeriesReads, effect: OutageEffect, out: object, what: str
 ) -> None:
     plant = recalculated_plant(series_reads)
     start, _ = local_day_bounds(DAYS[7], "Europe/Istanbul")
@@ -333,9 +337,12 @@ def test_a_stop_is_told_with_its_hours(
     )
     month = compare_plant(series_reads.plant, NOW).figures.month
     stopped = sum(hour.day == DAYS[7] for hour in month.counted)
-    assert (month.reason, month.stopped_hours) == (Reason.STOPPED, stopped)
-    assert f"{len(month.counted)} saatin {stopped} saatinde santral durdu" in verdict_text(month)
-    table = load_workbook(BytesIO(bytes(freeze(plant).table)))["Saatler"]
+    assert (month.reason, len(month.stops)) == (Reason.STOPPED, stopped)
+    told = f"{len(month.counted)} saatin {stopped} saatinde {what}"
+    assert told in verdict_text(month)
+    comparison = freeze(plant)
+    assert told in comparison.statement["blocks"][0]["title"]
+    table = load_workbook(BytesIO(bytes(comparison.table)))["Saatler"]
     assert {row[8] for row in table.iter_rows(min_row=2, values_only=True)} == {None, out}
 
 

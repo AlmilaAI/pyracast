@@ -340,13 +340,6 @@ msgstr "Kendi cümleniz"
 msgid "A service authorization reference is required."
 msgstr "Hizmet yetkilendirme referansı gereklidir."
 
-msgid ""
-"A tenth of the plant or more was stopped or limited in more than 2% of the "
-"hours."
-msgstr ""
-"Santralin en az onda biri, saatlerin %2’sinden fazlasında durdu veya "
-"kısıtlandı."
-
 msgid "A value cannot run past midnight in plant time."
 msgstr "Bir değer santral saatine göre gece yarısını aşamaz."
 
@@ -2449,6 +2442,13 @@ msgstr "Geçmiş Solcast verilerini yükle"
 
 msgid "Import historical data"
 msgstr "Geçmiş verileri yükle"
+
+msgid ""
+"In more than 2% of the hours a tenth of the plant or more, or a part of "
+"unknown size, was stopped or limited."
+msgstr ""
+"Saatlerin %2’sinden fazlasında santralin en az onda biri veya büyüklüğü "
+"bilinmeyen bir bölümü durdu veya kısıtlandı."
 
 msgid "In progress"
 msgstr "Sürüyor"

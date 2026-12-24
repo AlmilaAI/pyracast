@@ -83,8 +83,29 @@ def wrong_reading(day_from: int) -> Change:
     )
 
 
-def stopped_from(day: int) -> Change:
-    return lambda hour: replace(hour, power_out=PowerOut()) if hour.day.day >= day else hour
+A_TENTH = PowerOut(Decimal(12), Decimal("0.1"))
+STOPPED = (
+    "In more than 2% of the hours a tenth of the plant or more, or a part of unknown size, "
+    "was stopped or limited."
+)
+
+
+def stopped_from(day: int, out: PowerOut, last: PowerOut | None = None) -> Change:
+    """`last` is what was out on the 30th."""
+
+    def stopped(hour: Hour) -> Hour:
+        if hour.day.day < day:
+            return hour
+        return replace(hour, power_out=last if last and hour.day.day == 30 else out)
+
+    return stopped
+
+
+def lead_of_days(good_days: int) -> Change:
+    """Clearly ahead on the first days of the month, and as far off as the plan on the others."""
+    return lambda hour: replace(
+        hour, forecast=Decimal(20) if hour.day.day <= good_days else Decimal(16)
+    )
 
 
 def gone(hour: Hour) -> Hour:
@@ -177,11 +198,7 @@ def test_output_an_hour_off_lies_nearer_to_plan_and_forecast_once_moved(
 
 @pytest.mark.parametrize(("good_days", "reason"), [(3, Reason.FEW_DAYS), (4, None)])
 def test_the_lead_must_outlast_its_three_best_days(good_days: int, reason: Reason | None) -> None:
-    def few_good_days(hour: Hour) -> Hour:
-        ours = Decimal(-20) if hour.day.day <= good_days else Decimal(4)
-        return replace(hour, plan=Decimal(44), forecast=Decimal(20) + ours + Decimal(20))
-
-    chosen = month(NOVEMBER, change=few_good_days)
+    chosen = month(NOVEMBER, change=lead_of_days(good_days))
     assert alone(chosen).month.reason == reason
 
 
@@ -196,7 +213,8 @@ def test_a_lead_that_does_not_last_is_no_lead() -> None:
     ]
     compared = compare(behind_for_a_quarter)
     assert compared.month.reason == Reason.NOT_LASTING
-    assert compared.month.verdict == Verdict.NO_CLEAR_DIFFERENCE
+    assert compared.month.verdict == Verdict.NOT_LASTING
+    assert verdict_text(compared.month) == "hatamız daha azdı, ama bu fark kalıcı değil"  # noqa: RUF001 -- Turkish copy.
 
 
 def issued(first: date, days: int = 30, *, began_inside: bool = False) -> Month:
@@ -369,10 +387,27 @@ def test_a_period_over_new_year_names_both_years() -> None:
             "KGÜP üretime bizden yakındı",  # noqa: RUF001 -- Turkish copy.
         ),
         (
-            month(NOVEMBER, change=stopped_from(28)),
-            "A tenth of the plant or more was stopped or limited in more than 2% of the hours.",
-            "hesaba katılan 300 saatin 30 saatinde santral durdu ya da kısıtlandı, "  # noqa: RUF001 -- Turkish copy.
-            "bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
+            month(NOVEMBER, change=lead_of_days(3)),
+            "The lead comes from only a few days.",
+            "farkın çoğu birkaç günden geliyor; o günler olmadan belirgin bir fark yok",  # noqa: RUF001 -- Turkish copy.
+        ),
+        (
+            month(NOVEMBER, change=stopped_from(28, A_TENTH)),
+            STOPPED,
+            "hesaba katılan 300 saatin 30 saatinde santralin en az onda biri durdu "  # noqa: RUF001 -- Turkish copy.
+            "ya da kısıtlandı, bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
+        ),
+        (
+            month(NOVEMBER, change=stopped_from(28, PowerOut())),
+            STOPPED,
+            "hesaba katılan 300 saatin 30 saatinde büyüklüğü bilinmeyen bir kesinti "  # noqa: RUF001 -- Turkish copy.
+            "ya da kısıtlama vardı, bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
+        ),
+        (
+            month(NOVEMBER, change=stopped_from(28, A_TENTH, last=PowerOut())),
+            STOPPED,
+            "hesaba katılan 300 saatin 30 saatinde santralin en az onda biri veya büyüklüğü "  # noqa: RUF001 -- Turkish copy.
+            "bilinmeyen bir bölümü durdu ya da kısıtlandı, bu yüzden bir sonuç çıkarmıyoruz",  # noqa: RUF001 -- Turkish copy.
         ),
         (
             month(NOVEMBER, change=without_output(20)),
