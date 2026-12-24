@@ -744,7 +744,7 @@ test("public home start text and sign-up heading omit workspace wording and dupl
     await page.goto("/");
     await expect(
         page.getByText(
-            "Add your plant. The last 14 days of hourly production are enough for a forecast.",
+            "Add your plant. The last three weeks of hourly production are enough for a forecast.",
             {
                 exact: true,
             },
@@ -754,7 +754,7 @@ test("public home start text and sign-up heading omit workspace wording and dupl
     await page.goto("/tr/");
     await expect(
         page.getByText(
-            "Santralinizi ekleyin. Son 14 günün saatlik üretimi tahmin için yeter.",
+            "Santralinizi ekleyin. Son üç haftanın saatlik üretimi tahmin için yeter.",
             {
                 exact: true,
             },

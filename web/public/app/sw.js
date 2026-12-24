@@ -91,7 +91,8 @@ const TEXTS = {
             "The forecast is corrected with production up to that day. Until newer data arrives, it can become less accurate.",
         provisionalForecast: (days) =>
             `Provisional forecast, based on ${days} days of the plant's production.`,
-        forecastEmailLater: "The forecast email starts after 14 days.",
+        forecastEmailLater:
+            "The forecast email starts with 14 days of production.",
         updatedAt: (when) => `Updated ${when}`,
         checkOnline: "Connect to the internet to check this day's forecast.",
         forecastOverdue: "Newer forecast data was not available.",
@@ -228,7 +229,7 @@ const TEXTS = {
             "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
         provisionalForecast: (days) =>
             `Geçici tahmin: santralin ${days} günlük üretimiyle hesaplandı.`,
-        forecastEmailLater: "Tahmin e-postası 14 günden sonra başlar.",
+        forecastEmailLater: "Tahmin e-postası 14 günlük üretimle başlar.",
         updatedAt: (when) => `Güncellendi ${when}`,
         checkOnline:
             "Bu günün tahminini kontrol etmek için internete bağlanın.",

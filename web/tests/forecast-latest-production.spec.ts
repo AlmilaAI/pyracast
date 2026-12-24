@@ -816,8 +816,8 @@ test("saved offline forecast omits recent line and renders stale warning with ex
 });
 
 const provisionalText = {
-    en: "Provisional forecast, based on 9 days of the plant's production. The forecast email starts after 14 days.",
-    tr: "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı. Tahmin e-postası 14 günden sonra başlar.",
+    en: "Provisional forecast, based on 9 days of the plant's production. The forecast email starts with 14 days of production.",
+    tr: "Geçici tahmin: santralin 9 günlük üretimiyle hesaplandı. Tahmin e-postası 14 günlük üretimle başlar.",
 } as const;
 
 for (const language of ["en", "tr"] as const) {
@@ -880,5 +880,58 @@ for (const language of ["en", "tr"] as const) {
 
         const settled = await savedForecastHtml(language, null);
         expect(settled).not.toMatch(/Provisional forecast|Geçici tahmin/);
+    });
+}
+
+for (const { days, byUpload, asked, role, language } of [
+    { days: 9, byUpload: true, asked: true, role: "admin", language: "tr" },
+    { days: 13, byUpload: true, asked: true, role: "admin", language: "en" },
+    { days: 9, byUpload: false, asked: false, role: "admin", language: "tr" },
+    { days: 13, byUpload: false, asked: false, role: "admin", language: "en" },
+    { days: 9, byUpload: true, asked: false, role: "viewer", language: "en" },
+] as const) {
+    test(`a forecast on ${days} days ${asked ? "asks for a longer file" : "asks for nothing"} (${byUpload ? "files" : "meter"}, ${role}, ${language})`, async ({
+        page,
+    }) => {
+        await setupApp(page, { language, role });
+        await page.route(
+            `**/api/tenants/1/regions/${region.id}/plants/${plant.id}/forecast/**`,
+            (route) =>
+                route.fulfill({
+                    json: forecastWithLatestProduction(
+                        "2026-12-19",
+                        "ac_generation",
+                        {
+                            provisionalRecordDays: days,
+                            productionByUpload: byUpload,
+                        },
+                    ),
+                }),
+        );
+        await openForecast(page);
+        const notice = page.locator("[data-provisional-forecast] .notice");
+        await expect(notice).toContainText(
+            language === "tr" ? `${days} günlük` : `${days} days`,
+        );
+        const upload = notice.getByRole("link", {
+            name:
+                language === "tr"
+                    ? "Üretim dosyası yükle"
+                    : "Upload production file",
+        });
+        const longer =
+            language === "tr"
+                ? "En az son üç haftanın üretim dosyasını yükleyin."
+                : "Upload a production file of at least the last three weeks.";
+        if (asked) {
+            await expect(notice).toContainText(longer);
+            await expect(upload).toHaveAttribute(
+                "href",
+                /\/production\/#production-import$/,
+            );
+        } else {
+            await expect(notice).not.toContainText(longer);
+            await expect(upload).toHaveCount(0);
+        }
     });
 }

@@ -31,6 +31,7 @@ from pyracast.shared_correction.base_record import BaseRecord
 from pyracast.shared_correction.version import NewBaseDiagnostics, open_blend_v5
 from tests.support.api import verified_admin
 from tests.support.forecast_replay import prepare_recorded_issue
+from tests.support.meter_periods import meter_source
 from tests.support.method_issues import TRACKING_ARRAYS, enrol_capacity
 from tests.support.morning_history import (
     AFTER,
@@ -337,6 +338,33 @@ def test_readings_withdrawn_later_leave_the_stored_days(
     later = [row for row in rows if row.reference_at != REFERENCE]
     assert {(row.version, row.status) for row in later} == {(SHORT, "short_meter_history")}
     assert _forecast(member, plant, TOMORROW)["provisional_record_days"] == 8
+
+
+@pytest.mark.parametrize("metered", [False, True])
+@pytest.mark.parametrize("days", [3, 9, 13])
+def test_only_a_plant_fed_by_files_is_told_its_file_is_short(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch, days: int, metered: bool
+) -> None:
+    member, _, plant = seeded(days)
+    _weather_history_downloaded()
+    if metered:
+        meter_source(plant, member)
+    run_morning_schedule(plant, monkeypatch)
+
+    answer = _forecast(member, plant, TOMORROW)
+
+    if days < 7:
+        (reason,) = answer["forecast_reasons"]
+        assert reason["progress"]["meter_days"] == days
+        assert reason["progress"]["required_meter_days"] == 7
+        assert (reason["code"], reason["actor"], reason["remedy"]) == (
+            ("gathering_history", "none", None)
+            if metered
+            else ("gathering_history", "workspace_admin", "production_file")
+        )
+    else:
+        assert answer["provisional_record_days"] == days
+        assert answer["production_by_upload"] is not metered
 
 
 def test_a_plant_that_loses_its_long_record_returns_to_the_short_one(

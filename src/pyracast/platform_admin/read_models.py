@@ -300,6 +300,8 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
             % {"date": date_format(reason.first_day, "j F Y"), "reason": text}
             for text in _layout_texts(reason)
         )
+    if reason.progress is not None:
+        return (_history_text(reason.progress),)
     if reason.remedy is not None:
         return (
             {
@@ -336,8 +338,6 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
                 ),
             }[reason.remedy],
         )
-    if reason.progress is not None:
-        return (_history_text(reason.progress),)
     if reason.mean_level is not None:
         return (
             _(
