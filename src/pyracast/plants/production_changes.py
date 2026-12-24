@@ -284,15 +284,11 @@ def _enforce_hourly_step(
     pairs: list[tuple[Decimal, PreparedChange]],
     now: datetime,
 ) -> None:
-    needs_effective: list[tuple[Decimal, PreparedChange]] = []
-    for raw_mwh, row in pairs:
-        if row.replayed or row.reverted or hourly_units.fits_hourly_step(raw_mwh):
-            continue
-        if row.previous is not None and not row.previous.is_reverted:
-            if raw_mwh == row.previous.energy_mwh:
-                continue
-            raise ValidationError(_step_error(hourly_units))
-        needs_effective.append((raw_mwh, row))
+    needs_effective = [
+        (raw_mwh, row)
+        for raw_mwh, row in pairs
+        if not (row.replayed or row.reverted or hourly_units.fits_hourly_step(raw_mwh))
+    ]
     if not needs_effective:
         return
     effective = select_production_measurements(
@@ -391,7 +387,8 @@ def prepare_production_changes(
             start, end, value, quality, source, change.action == "revert", previous, replayed
         )
         result.append(prepared)
-        step_pairs.append((raw_mwh, prepared))
+        if entry is None or raw_mwh != entry.energy_mwh:
+            step_pairs.append((raw_mwh, prepared))
     if any(row.replayed for row in result) and any(row.writes for row in result):
         raise ConflictError(ErrorCode.PRODUCTION_REVISION_CHANGED)
     if hourly_units is not None:

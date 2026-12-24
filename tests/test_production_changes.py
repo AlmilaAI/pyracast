@@ -3823,7 +3823,7 @@ def test_production_endpoints_parse_raw_json_decimals_strictly_and_refuse_extrem
     assert preview_ok.status_code == 200, preview_ok.content
 
 
-def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_direct_save(
+def test_a_status_change_keeps_the_untouched_energy_of_an_entry_of_an_earlier_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.plants.models import LicenceKind
@@ -3856,26 +3856,35 @@ def test_invalid_earlier_run_single_row_never_earns_off_step_exemption_on_direct
         f"/api/tenants/{sys800.tenant.pk}/regions/{sys800.region.pk}/"
         f"plants/{p800.pk}/production/changes/"
     )
-    refused = client.post(
-        url,
-        {
-            "configuration_id": cfg.pk,
-            "unit": "MWh",
-            "changes": [
-                {
-                    "starts_at": h12.isoformat(),
-                    "ends_at": (h12 + timedelta(hours=1)).isoformat(),
-                    "expected_revision_id": None,
-                    "action": "set",
-                    "energy": 0.123456,
-                    "quality": "curtailed",
-                }
-            ],
-        },
-        content_type="application/json",
-    )
-    assert refused.status_code == 400, refused.content
-    assert "Enter a whole number." in str(refused.json())
+    entry = ProductionObservation.objects.get(plant=p800)
+
+    def mark_valid(energy: float) -> Any:
+        return client.post(
+            url,
+            {
+                "configuration_id": cfg.pk,
+                "unit": "MWh",
+                "changes": [
+                    {
+                        "starts_at": h12.isoformat(),
+                        "ends_at": (h12 + timedelta(hours=1)).isoformat(),
+                        "expected_revision_id": entry.pk,
+                        "action": "set",
+                        "energy": energy,
+                        "quality": "valid",
+                    }
+                ],
+            },
+            content_type="application/json",
+        )
+
+    retyped = mark_valid(0.123457)
+    assert retyped.status_code == 400, retyped.content
+    assert "Enter a whole number." in str(retyped.json())
+    kept = mark_valid(0.123456)
+    assert kept.status_code == 200, kept.content
+    saved = ProductionObservation.objects.get(pk=kept.json()["ids"][0])
+    assert (saved.energy_mwh, saved.quality) == (Decimal("0.123456"), "valid")
 
 
 def test_three_entered_quarters_with_gap_over_provider_hour_can_be_previewed_and_removed_together(
