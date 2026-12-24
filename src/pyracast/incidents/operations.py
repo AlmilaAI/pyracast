@@ -589,7 +589,8 @@ def prepare_incident_finish(
     if row.revision != expected_revision and not overrules:
         raise StaleIncidentError(row)
     now = timezone.now()
-    ended = row.ends_at is not None and row.ends_at <= now
+    # A partial return may be stated before its midnight; only an edit corrects it from then on.
+    ended = row.ends_at is not None and (row.ends_at <= now or row.effect in PARTIAL_EFFECTS)
     if row.cancelled_at is not None or (ended and not cancel and not overrules):
         raise DomainError(ErrorCode.INCIDENT_CLOSED)
     if cancel:

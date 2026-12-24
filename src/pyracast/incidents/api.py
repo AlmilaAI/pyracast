@@ -119,8 +119,9 @@ class ResolveInput(CancelInput):
     # Left out when everything the record names is back.
     stations_back = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=MOST_INVERTER_STATIONS),
+        min_length=1,
         max_length=MOST_INVERTER_STATIONS,
-        default=list,
+        required=False,
     )
 
     def validate_stations_back(self, value: list[int]) -> list[int]:
@@ -401,9 +402,9 @@ class ResolveView(ScopedView[PlantIncident]):
         values = data.validated_data.copy()
         confirm = values.pop("confirm_large_update")
         receipts: list[dict[str, object] | None] = []
-        stations_back = values.pop("stations_back")
+        stations_back = values.pop("stations_back", None)
         with current_on_conflict(access_of(request._request), kwargs["tenant_id"]):
-            if stations_back:
+            if stations_back is not None:
                 row = operations.return_stations(
                     *scope,
                     incident_id=kwargs["incident_id"],

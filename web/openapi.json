@@ -15502,7 +15502,8 @@
                             "maximum": 100,
                             "minimum": 1
                         },
-                        "maxItems": 100
+                        "maxItems": 100,
+                        "minItems": 1
                     }
                 },
                 "required": ["ends_at", "expected_revision"]

@@ -3,28 +3,46 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from django.conf import LazySettings
 from django.contrib.auth.models import User
+from django.test import Client
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member
+from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import ConflictError, DomainError, ErrorCode
+from pyracast.forecast_method.contract import Member
 from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import capacity_timeline
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.operations import create_incident, finish_incident, return_stations
 from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.notifications.mail import render_message
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.preparation import compose
 from pyracast.plants.capacity import Row, capacity_rows, latest_capacity
+from pyracast.plants.models import ForecastUpdateState
 from tests.support.change_request_boundaries import RequestCase, approve
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
-from tests.support.method_issues import HISTORY_FROM, enrol_capacity
+from tests.support.forecast_replay import (
+    HOUR,
+    hourly_method,
+    replay_plant,
+    without_reconcile_time_budget,
+)
+from tests.support.method_issues import (
+    HISTORY_FROM,
+    LIVE_SLOT,
+    VERSION,
+    count_stations,
+    enrol_capacity,
+)
 from tests.support.pinned_losses import pinned
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -57,9 +75,9 @@ def plant_day(series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch) -> Ser
     return read
 
 
-def scope(read: SeriesReads, actor: User | None = None) -> tuple[Member, int, int, int]:
+def scope(read: SeriesReads, actor: User | None = None) -> tuple[WorkspaceMember, int, int, int]:
     return (
-        Member(actor or read.system.member),
+        WorkspaceMember(actor or read.system.member),
         read.system.tenant.pk,
         read.system.region.pk,
         read.plant.pk,
@@ -101,23 +119,26 @@ def resolve(read: SeriesReads, row: PlantIncident, back_on: date, **body: Any) -
     )
 
 
-def tomorrow_as_forecast(read: SeriesReads, *records: PlantIncident) -> tuple[dict[str, Any], str]:
-    """The state tomorrow's forecast counted on, and its line in the Turkish mail."""
-    offset = (TODAY + DAY - NOW.date()).days
-    pinned(read.issue(offset, issued_at=ELEVEN), *records)
+def mail_line(read: SeriesReads, at: datetime) -> str:
+    """What the Turkish mail sent then says about the stations in service."""
+    schedule, _ = ReminderSchedule.objects.get_or_create(
+        region=read.system.region, defaults={"effective_from": at - DAY}
+    )
     delivery = NotificationDelivery(
-        schedule=ReminderSchedule.objects.create(
-            region=read.system.region, effective_from=ELEVEN - DAY
-        ),
-        scheduled_for=ELEVEN,
-        preparation_deadline=ELEVEN + timedelta(minutes=1),
+        schedule=schedule,
+        scheduled_for=at,
+        preparation_deadline=at + timedelta(minutes=1),
         language="tr",
     )
-    message = render_message(
-        delivery, compose(delivery, ELEVEN).context, prepared_at=ELEVEN, stale=False
-    )
-    line = next((line for line in message.body.splitlines() if "istasyon" in line), "")
-    return read.forecast(offset)["assumed_state"], line
+    message = render_message(delivery, compose(delivery, at).context, prepared_at=at, stale=False)
+    return next((line for line in message.body.splitlines() if "istasyon" in line), "")
+
+
+def tomorrow_as_forecast(read: SeriesReads, *records: PlantIncident) -> tuple[dict[str, Any], str]:
+    """The state tomorrow's forecast counted on, and its line in the mail."""
+    offset = (TODAY + DAY - NOW.date()).days
+    pinned(read.issue(offset, issued_at=ELEVEN), *records)
+    return read.forecast(offset)["assumed_state"], mail_line(read, ELEVEN)
 
 
 def test_a_station_back_on_its_first_day_is_out_today_and_counted_tomorrow(
@@ -203,6 +224,48 @@ def test_two_of_five_stations_return_and_the_past_days_keep_all_five(
     assert "25/28" in line
 
 
+def test_a_return_reported_after_the_morning_forecast_reaches_tomorrows_figure_and_mail(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    replay = replay_plant(monkeypatch, settings)
+    today, tomorrow = LIVE_SLOT.date(), LIVE_SLOT.date() + DAY
+    count_stations(replay.plant, replay.system.admin, LIVE_SLOT - 5 * DAY, count=STATIONS)
+    replay.issue_with(hourly_method(VERSION, None))
+    for day in (today, tomorrow):
+        replay.named_runs(day, (Member.ICON_GLOBAL, Member.GFS), LIVE_SLOT - HOUR)
+    row = replay.outage(
+        midnight(today),
+        None,
+        recorded_at=LIVE_SLOT - HOUR,
+        effect="stations_out",
+        stations_out=[3, 4, 9],
+    )
+    replay.morning(LIVE_SLOT)
+    read = SeriesReads(replay.system, replay.plant, replay.facts, Client())
+    read.client.force_login(replay.system.member)
+
+    def told(at: datetime) -> tuple[int, str]:
+        replay.at(at)
+        state = read.read("forecast", date=tomorrow.isoformat(), resolution_minutes=60)
+        return state["assumed_state"]["stations_in_service"], mail_line(read, at)
+
+    in_service, line = told(LIVE_SLOT + HOUR)
+    assert in_service == 25
+    assert "25/28" in line
+
+    reported = LIVE_SLOT + 2 * HOUR
+    replay.at(reported)
+    assert resolve(read, row, tomorrow, stations_back=[3]).status_code == 200
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(reported)
+    for update in ForecastUpdateState.objects.filter(plant=replay.plant):
+        deliver_forecast_update(update.pk, bypass_admission=True)
+
+    in_service, line = told(reported + HOUR)
+    assert in_service == 26
+    assert "26/28" in line
+
+
 def test_the_day_a_return_was_expected_is_answered_by_a_partial_return(
     plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -224,10 +287,23 @@ def test_a_partial_return_names_some_of_the_stations_that_are_out(
     assert PlantIncident.objects.get().revision == 1
 
 
-def test_a_record_whose_return_is_stated_takes_no_partial_return(plant_day: SeriesReads) -> None:
-    row = out(plant_day, TODAY, 3, 4, ends_at=midnight(TODAY + DAY))
-    answered = resolve(plant_day, row, TODAY + DAY, stations_back=[3])
+def test_an_empty_list_of_returned_stations_ends_nothing(plant_day: SeriesReads) -> None:
+    row = out(plant_day, TODAY - DAY, 3, 4)
+    answered = resolve(plant_day, row, TODAY, stations_back=[])
+    assert (answered.status_code, set(answered.json()["fields"])) == (400, {"stations_back"})
+    row.refresh_from_db()
+    assert (row.revision, row.ends_at) == (1, None)
+
+
+@pytest.mark.parametrize("some", [{"stations_back": [3]}, {}], ids=["some", "all"])
+def test_a_stated_return_is_not_stated_again(
+    plant_day: SeriesReads, some: dict[str, list[int]]
+) -> None:
+    row = out(plant_day, TODAY - DAY, 3, 4, ends_at=midnight(TODAY + DAY))
+    answered = resolve(plant_day, row, TODAY, **some)
     assert (answered.status_code, answered.json()["code"]) == (400, "incident_closed")
+    row.refresh_from_db()
+    assert row.ends_at == midnight(TODAY + DAY)
 
 
 def test_the_same_partial_return_sent_twice_is_recorded_once(plant_day: SeriesReads) -> None:

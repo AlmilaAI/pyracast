@@ -28,7 +28,7 @@ found is in [full-stops.md](full-stops.md).
 - Every write adds an immutable revision; past reads see the revision known then.
 - An open outage is asked about until its return is recorded: a full outage by day and hour, a partial loss by
   the first whole day it counts as in service, tomorrow at the latest (the only choice on its first day). A return
-  can be recorded while the question rests.
+  can be recorded while the question rests; recorded partial returns change by edit.
 - When an administrator reports only some of a record's stations back (`stations_back`), one transaction gives
   those an ended record from the same start and leaves the rest in the open one, which counts as answered that
   day. Past days keep every station; a proposed return covers the whole record.
