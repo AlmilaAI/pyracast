@@ -122,9 +122,13 @@ def owns_permit_for_request(row: OfficialRequest, now: datetime) -> bool:
     return bool(permit and owns_permit(permit, now))
 
 
+def _collection_stopped(row: OfficialRequest, resource: OfficialResource | None) -> bool:
+    return resource is not None and resource.state == "stopped" and row.purpose != "recheck"
+
+
 def _return_lost(row: OfficialRequest, now: datetime) -> None:
     """A lost worker is no verdict on the plan and is asked again at once; only several lost
-    attempts in a row count as a failed collection."""
+    attempts in a row count as a failed collection. The caller holds the unit's lock."""
     attempts = OfficialAttempt.objects.filter(request=row)
     attempts.filter(status="started").update(status="uncertain", finished_at=now)
     release(row)
@@ -133,11 +137,13 @@ def _return_lost(row: OfficialRequest, now: datetime) -> None:
     row.available_at = now
     latest = list(attempts.order_by("-pk")[: PROVIDER_JOB.max_attempts])
     lost_in_a_row = sum(1 for _ in takewhile(lambda item: item.status == "uncertain", latest))
-    if PROVIDER_JOB.exhausted(lost_in_a_row):
+    if row.purpose == "console" or _collection_stopped(row, row.resource):
+        row.status = "superseded"
+    elif PROVIDER_JOB.exhausted(lost_in_a_row):
         row.last_error, row.last_call, row.last_call_status = COLLECTION_FAILED, "", ""
         latest[0].request = row
         _collection_failed(latest[0], now)
-        row.finished_at = None if row.status == "pending" else now
+    row.finished_at = None if row.status == "pending" else now
     row.save()
 
 
@@ -260,7 +266,7 @@ def _begin(
             if (
                 locked.status != "pending"
                 or _ready_at(locked, purpose, now) > now
-                or (resource and resource.state == "stopped" and locked.purpose != "recheck")
+                or _collection_stopped(locked, resource)
             ):
                 error = _cancelled()
             else:
@@ -481,12 +487,7 @@ def _finish(
     else:
         row.status = attempt.status = "succeeded"
         row.last_error = row.last_call = row.last_call_status = ""
-    if (
-        resource
-        and resource.state == "stopped"
-        and row.status == "pending"
-        and row.purpose != "recheck"
-    ):
+    if row.status == "pending" and _collection_stopped(row, resource):
         row.status = "superseded"
     attempt.finished_at = now
     attempt.save()

@@ -8,7 +8,9 @@ from typing import Any
 import pytest
 from django.apps import apps
 from django.contrib.admin.models import LogEntry
-from django.db import IntegrityError, connection, transaction
+from django.contrib.auth.models import User
+from django.db import IntegrityError, OperationalError, connection, transaction
+from django.db.models import Model
 
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LEASE
@@ -23,6 +25,7 @@ from pyracast.epias import (
     kgup_day_bounds,
 )
 from pyracast.errors import ConflictError, ForbiddenError
+from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_controls import (
     recheck_official_incident,
     reopen_official_resource,
@@ -131,6 +134,8 @@ class Publications(JobProvider):
             return {"items": None}
         if failure == "unforeseen":
             raise KeyError("toplam")
+        if failure == "database":
+            raise OperationalError("the connection was lost")
         if failure == "lost_worker":
             raise WorkerLost
         count = {"partial": 23, "missing": 0}.get(failure, 24)
@@ -787,14 +792,114 @@ def test_a_plan_request_locked_elsewhere_ends_quietly_and_is_collected_later(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     provider, row = _shared_plan(monkeypatch)
+    assert reserve(NOW) == (PUBLICATION, row.pk)
 
     with row_locked_elsewhere(OfficialRequest, row.pk), short_lock_timeout():
         assert not run_official_publication(row.pk, client=provider, now=NOW)
 
     assert provider.sent == []
     assert not OfficialAttempt.objects.filter(request=row).exists()
-    assert not MarketAccount.objects.get().lease_token
+    account = MarketAccount.objects.get()
+    assert (account.kind, account.reserved_until, account.lease_token) == ("", None, None)
     assert run_official_publication(row.pk, client=provider, now=NOW)
+
+
+@pytest.mark.parametrize("during", ["resolving", "plan_call"])
+def test_a_database_fault_is_no_verdict_on_the_plan(
+    monkeypatch: pytest.MonkeyPatch, during: str
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+
+    def unreachable(*_args: object, **_kwargs: object) -> None:
+        raise OperationalError("the connection was lost")
+
+    with monkeypatch.context() as patch:
+        if during == "resolving":
+            patch.setattr(OfficialPublications, "resolve", unreachable)
+        else:
+            provider.failure = "database"
+        with pytest.raises(OperationalError):
+            run_official_publication(row.pk, client=provider, now=NOW)
+
+    assert not MarketAccount.objects.get().lease_token
+    assert not OfficialIncident.objects.exists()
+    provider.failure = ""
+    at = NOW + LEASE + timedelta(minutes=1)
+    recover_expired(at)
+    assert run_official_publication(row.pk, client=provider, now=at)
+
+
+def _lose_worker(provider: Publications, row: OfficialRequest) -> datetime:
+    provider.failure = "lost_worker"
+    with pytest.raises(WorkerLost):
+        run_official_publication(row.pk, client=provider, now=NOW)
+    return NOW + LEASE + timedelta(minutes=1)
+
+
+@pytest.mark.parametrize("model", [OfficialResource, OfficialRequest])
+def test_a_lost_plan_read_locked_elsewhere_is_recovered_in_a_later_cycle(
+    monkeypatch: pytest.MonkeyPatch, model: type[Model]
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+    at = _lose_worker(provider, row)
+    assert row.resource_id is not None
+    locked = row.resource_id if model is OfficialResource else row.pk
+
+    with row_locked_elsewhere(model, locked), short_lock_timeout():
+        recover_expired(at)
+        row.refresh_from_db()
+        assert row.status == "running"
+
+    recover_expired(at)
+    row.refresh_from_db()
+    assert row.status == "pending"
+
+
+def test_a_lost_plan_read_of_a_stopped_unit_is_not_asked_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider, row = _shared_plan(monkeypatch)
+    at = _lose_worker(provider, row)
+    resource = OfficialResource.objects.get()
+    stop_official_resource(
+        resource.pk,
+        actor=User.objects.get(is_superuser=True),
+        expected_revision=resource.revision,
+        reason="Retired",
+    )
+
+    recover_expired(at)
+
+    row.refresh_from_db()
+    assert (row.status, row.finished_at) == ("superseded", at)
+    assert OfficialAttempt.objects.get(request=row).status == "uncertain"
+    assert not OfficialIncident.objects.exists()
+
+
+def test_a_lost_console_query_is_not_asked_again_and_opens_no_alarm(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
+    system, _ = make_plant(monkeypatch)
+    provider = JobProvider()
+    form = ScheduleCatalogForm({"effective_date": TODAY, "organization_id": 31})
+
+    def lost(*_args: object, **_kwargs: object) -> None:
+        raise WorkerLost
+
+    with monkeypatch.context() as patch:
+        patch.setattr(provider, "schedule_units", lost)
+        with pytest.raises(WorkerLost):
+            form.lookup(actor=system.admin, client=provider)
+    request = OfficialRequest.objects.get(purpose="console", status="running")
+    assert request.lease_expires_at is not None
+
+    recover_expired(request.lease_expires_at)
+
+    request.refresh_from_db()
+    assert request.status == "superseded"
+    assert OfficialAttempt.objects.get(request=request).status == "uncertain"
+    assert not OfficialIncident.objects.exists()
 
 
 def test_only_the_failed_catalogue_can_resolve_its_incident(

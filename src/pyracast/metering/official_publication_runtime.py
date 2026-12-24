@@ -91,13 +91,13 @@ def _collect(
     except Exception as error:
         if isinstance(error, EpiasError) and str(error) != IDENTITY:
             _catalogue_failure(row, token, clock.now(), error, acquisition.retry_at)
-            raise
-        unresolved = error
+        else:
+            unresolved = error
 
-        def refuse() -> None:
-            raise unresolved
+            def refuse() -> None:
+                raise unresolved
 
-        acquisition.acquire(Scope.plan(row.resource, row.target_date), row.purpose, refuse)
+            acquisition.acquire(Scope.plan(row.resource, row.target_date), row.purpose, refuse)
         raise
     return publications.plan(identity, row.target_date, deadline) is not None
 
@@ -112,7 +112,8 @@ def _claim(
         ):
             return None
         row = (
-            OfficialRequest.objects.select_for_update()
+            # A lock timeout here would also undo the release of the account's reservation.
+            OfficialRequest.objects.select_for_update(skip_locked=True)
             .filter(
                 provider_pause_ended(clock.now()),
                 pk=request_id,
