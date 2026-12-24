@@ -107,6 +107,11 @@ class CapacityInService:
         return dc_mw
 
     @property
+    def share_out(self) -> float:
+        """The part of the row's panels that is out of service."""
+        return 1 if self.every_station_out else 1 - self.dc_mw / self.row.dc_capacity_mw
+
+    @property
     def inverter_ac_mw(self) -> float | None:
         """Inverter AC left while stations are out; None where none is out or no AC is on record.
         A share of the export limit is no substitute: a plant can reach it with a station out."""

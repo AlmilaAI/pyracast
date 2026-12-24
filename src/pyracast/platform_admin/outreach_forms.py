@@ -8,7 +8,7 @@ from django.utils.translation import gettext_lazy
 from pyracast.accounts.addresses import plain_address
 from pyracast.outreach.models import ContactReason, OutreachOutcome
 from pyracast.outreach.operations import NewContact, Signature, When
-from pyracast.outreach.wording import refuse_figures
+from pyracast.outreach.wording import refuse_figures_and_verdicts
 
 GREETING = "Merhaba,\n\n"
 
@@ -96,7 +96,7 @@ class TextForm(forms.Form):
 
     def _without_figures(self, field: str) -> str:
         text: str = self.cleaned_data[field]
-        refuse_figures(text)
+        refuse_figures_and_verdicts(text)
         return text
 
 
@@ -151,7 +151,7 @@ class SenderForm(forms.Form):
     def clean(self) -> dict[str, Any] | None:
         for field in ("name", "phone", "address", "registration_number"):
             try:
-                refuse_figures(self.cleaned_data.get(field, ""))
+                refuse_figures_and_verdicts(self.cleaned_data.get(field, ""))
             except ValidationError as refusal:
                 self.add_error(field, refusal)
         return super().clean()
