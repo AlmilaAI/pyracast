@@ -140,8 +140,9 @@ def method_waiting(delivery: NotificationDelivery, plant_id: int, now: datetime)
         and published.issue is not None
         and published.issue.reference_at == reference
     )
-    # The checks after the window look for late weather, which the day's email never waits for.
-    if not issued_this_morning and (delivery.is_update or job.phase == SlotPhase.WINDOW):
+    # After the window a job without a failure looks for late weather, which holds no daily email.
+    unfinished = job.phase == SlotPhase.WINDOW or bool(job.last_error)
+    if not issued_this_morning and (delivery.is_update or unfinished):
         return _due_in_time(job, delivery)
     return job.available_at <= now
 

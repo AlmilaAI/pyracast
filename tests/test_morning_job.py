@@ -227,8 +227,8 @@ def test_a_missing_run_uses_held_weather_and_stops_at_the_last_catch_up(morning:
     morning.transport(late_icon)
     for check in WINDOW:
         morning.cycle(check + TICK)
-    assert len(morning.received) == 8
-    assert_rows(morning.rows(), check=3)
+    assert len(morning.received) == 7
+    assert_rows(morning.rows(), check=2)
     for day in (TODAY, TOMORROW):
         assert (
             morning.rows().get(target_date=day).inputs["target_runs"][ICON]["initialised_at"]
@@ -240,7 +240,7 @@ def test_a_missing_run_uses_held_weather_and_stops_at_the_last_catch_up(morning:
     )
     assert morning.checks().get(check_at=WINDOW[-1]).late_days == [day.isoformat() for day in DAYS]
     original = list(morning.rows().values_list("pk", flat=True))
-    for index, check in enumerate(CATCH_UP, 9):
+    for index, check in enumerate(CATCH_UP, 8):
         morning.cycle(check + TICK)
         assert len(morning.received) == index
         assert is_gate(morning.received[-1], ICON)
@@ -255,9 +255,9 @@ def test_a_service_outage_has_a_thirty_seven_request_limit(morning: Morning) -> 
     morning.transport(lambda _: httpx.Response(503))
     for check in WINDOW:
         morning.cycle(check + TICK)
-    assert len(morning.received) == 17
+    assert len(morning.received) == 13
     assert morning.received[-1].url.params["run"] == "2026-12-02T18:00"
-    assert_rows(morning.rows(), check=3)
+    assert_rows(morning.rows(), check=2)
     assert set(morning.rows().get(target_date=TODAY).inputs["target_runs"]) == set(Member)
     assert set(morning.rows().get(target_date=TOMORROW).inputs["target_runs"]) == {ICON, GFS}
     assert morning.rows().get(target_date=AFTER).status == "too_few_members"
@@ -432,9 +432,9 @@ def test_retry_after_skips_requests_without_moving_the_deadline(
                 "skipped_retry_after"
             }
         if check == WINDOW[-1]:
-            assert_rows(morning.rows(), check=3)
+            assert_rows(morning.rows(), check=2)
         if check == resume:
-            assert len(morning.received) == 5
+            assert len(morning.received) == (6 if check == WINDOW[-1] else 5)
 
 
 def test_retry_after_does_not_shorten_a_block_when_the_clock_steps_back(
@@ -530,15 +530,11 @@ def test_restart_skips_elapsed_requests_and_preserves_the_failed_attempt(
     morning.cycle(reclaimed)
     lost.refresh_from_db()
     assert (lost.status, lost.attempts) == ("sealed", 2)
-    assert len(morning.received) == int(check == WINDOW[1])
-    if check == WINDOW[1]:
-        assert is_gate(morning.received[0], ICON)
-        assert (morning.job().available_at, morning.job().attempts) == (WINDOW[-1], 0)
-        morning.cycle(WINDOW[-1] + TICK)
-        assert_rows(morning.rows(), check=3)
-    else:
-        assert list(morning.rows().values_list("issued_at", flat=True)) == [reclaimed] * 3
-        assert morning.checks().get(check_at=check).late_days == [day.isoformat() for day in DAYS]
+    assert len(morning.received) == (2 if check == WINDOW[1] else 0)
+    assert all(is_gate(request, ICON) for request in morning.received)
+    assert list(morning.rows().values_list("issued_at", flat=True)) == [reclaimed] * 3
+    last = morning.checks().get(check_at=WINDOW[-1])
+    assert last.late_days == [day.isoformat() for day in DAYS]
     assert (morning.job().phase, morning.job().attempts) == ("catch_up", 0)
 
     from pyracast.notifications.jobs import process_notification

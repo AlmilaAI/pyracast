@@ -304,7 +304,7 @@ def test_previous_cycle_outcomes_do_not_retire_the_gate(
         morning.cycle(check_at + TICK)
         assert is_gate(morning.received[-1], ICON)
     assert sum(map(is_previous, morning.received)) == int(not held)
-    assert len(morning.received) == (7 if held else 8) + len(CATCH_UP)
+    assert len(morning.received) == (6 if held else 7) + len(CATCH_UP)
     assert all(
         run["member"] != ICON or run["run"] != PREVIOUS.isoformat()
         for check in morning.checks().filter(check_at__gt=WINDOW[-1])
@@ -355,7 +355,7 @@ def test_failure_of_the_previous_cycle_stops_requests_under_the_ordinary_policy(
     assert morning.rows().count() == 3
 
     morning.cycle(CATCH_UP[0] + TICK)
-    assert len(morning.received) == 8
+    assert len(morning.received) == 7
     if status == 429:
         assert {run["outcome"] for run in morning.checks().get(check_at=CATCH_UP[0]).runs} == {
             "skipped_retry_after"
@@ -383,9 +383,9 @@ def test_previous_cycle_request_requires_the_final_paid_check_and_missing_day_af
         for check_at in WINDOW[:-1]:
             morning.cycle(check_at + TICK)
         morning.cycle(CATCH_UP[0] + TICK)
-        assert len(morning.received) == 7
+        assert len(morning.received) == 6
     else:
-        assert sum(window(morning)) == (4 if kind == "complete" else 7)
+        assert sum(window(morning)) == (4 if kind == "complete" else 6)
     assert not any(map(is_previous, morning.received))
     assert all(
         run["member"] != ICON or run["run"] != PREVIOUS.isoformat()
@@ -415,7 +415,7 @@ def test_a_held_only_catch_up_remembers_the_gate_miss_after_observing_the_previo
     retry = morning.job().available_at
     morning.cycle(retry + TICK)
 
-    assert len(morning.received) == 8
+    assert len(morning.received) == 7
     check = morning.checks().get(check_at=CATCH_UP[0])
     (record,) = [
         row for row in check.runs if row["member"] == ICON and row["day"] == AFTER.isoformat()

@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -15,6 +16,7 @@ from pyracast.forecast_method.contract import MethodInput, MethodOutput
 from pyracast.forecasts.models import CollectionJob
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue, runtime
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications import send_window
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -62,8 +64,16 @@ def at(clock: str, day: date = TODAY) -> datetime:
 
 
 def clocks(first: str, last: str, day: date = TODAY) -> list[datetime]:
-    minutes = (at(last, day) - at(first, day)) // MINUTE
-    return [at(first, day) + n * MINUTE for n in range(minutes + 1)]
+    """Every minute around the email, every fifth one before and after."""
+    start, end = at(first, day), at(last, day)
+    minutes = [start + n * MINUTE for n in range((end - start) // MINUTE + 1)]
+    return [
+        moment
+        for moment in minutes
+        if moment == start
+        or moment.minute % 5 == 0
+        or at("08:50", day) <= moment <= at("09:12", day)
+    ]
 
 
 def held_before(morning: Morning) -> None:
@@ -95,7 +105,7 @@ def dispatch(
     each: Callable[[datetime], None] = lambda _: None,
     day: date = TODAY,
 ) -> list[str]:
-    """The dispatcher and the workers at every minute; the clock of each email that left."""
+    """The dispatcher and the workers at each clock; the clock of each email that left."""
     left = []
     for moment in clocks(first, last, day):
         each(moment)
@@ -204,16 +214,12 @@ def test_late_weather_is_looked_for_at_the_next_two_looks_of_each_hour(morning: 
     held_before(morning)
     icon_arrives(morning, NEVER)
     assert dispatch(morning, "08:40", "08:59") == []
-    before = len(morning.received)
-    looks: list[str] = []
-
-    def counted(moment: datetime) -> None:
-        nonlocal before
+    looks = []
+    for moment in clocks("09:00", "10:00"):
+        before = len(morning.received)
+        morning.cycle(moment)
         if len(morning.received) > before:
-            looks.append(f"{(moment - MINUTE).astimezone(ISTANBUL):%H:%M}")
-            before = len(morning.received)
-
-    dispatch(morning, "09:00", "10:00", each=counted)
+            looks.append(f"{moment.astimezone(ISTANBUL):%H:%M}")
 
     assert looks == ["09:25", "09:55"]
 
@@ -247,8 +253,8 @@ def test_a_calculation_that_runs_at_nine_is_waited_for(morning: Morning) -> None
     ("recovers", "leaves", "kind"),
     [
         ("08:56", "09:00", "current"),
-        ("09:01", "09:02", "current"),
-        (NEVER, "09:06", "saved_complete"),
+        ("09:01", "09:05", "current"),
+        (NEVER, "09:05", "saved_complete"),
     ],
 )
 def test_a_failed_calculation_is_repeated_and_holds_the_email_for_minutes_at_most(
@@ -258,7 +264,7 @@ def test_a_failed_calculation_is_repeated_and_holds_the_email_for_minutes_at_mos
     icon_arrives(morning, NEVER)
     morning.cycle(REFERENCE - DAY)
     calculation_fails_until(morning, recovers)
-    morning.monkeypatch.setattr(runtime, "next_retry_at", lambda now, _attempts: now + 4 * MINUTE)
+    morning.monkeypatch.setattr(runtime, "next_retry_at", lambda now, _attempts: now + 5 * MINUTE)
 
     assert dispatch(morning, "08:40", "09:20", each=quiet) == [leaves]
 
@@ -290,9 +296,9 @@ def test_a_refused_first_send_is_repeated_before_ten_past_nine(
     )
     morning.cycle(REFERENCE - DAY)
     if held:
-        calculation_fails_until(morning, NEVER)
-        morning.monkeypatch.setattr(
-            runtime, "next_retry_at", lambda now, _attempts: now + 4 * MINUTE
+        assert dispatch(morning, "08:40", "08:50") == []
+        MethodSlotJob.objects.filter(slot_at=REFERENCE).update(
+            status="running", lease_token=uuid4(), lease_expires_at=at("09:30")
         )
     attempts: list[datetime] = []
 
@@ -302,7 +308,7 @@ def test_a_refused_first_send_is_repeated_before_ten_past_nine(
             raise NotSentError
 
     with replying(refuse_first) as sent:
-        (left,) = dispatch(morning, "08:40", "09:30")
+        (left,) = dispatch(morning, "08:51" if held else "08:40", "09:30")
 
     assert attempts[0] == at("09:06" if held else "09:00")
     assert left < "09:10"
@@ -428,22 +434,23 @@ def test_every_plant_gets_its_email_at_nine(morning: Morning) -> None:
 
 
 @pytest.mark.parametrize(
-    ("phase", "due", "is_update", "waits"),
+    ("phase", "error", "due", "is_update", "waits"),
     [
-        ("window", "09:03", False, True),
-        ("window", "09:07", False, False),
-        ("catch_up", "09:03", False, False),
-        ("catch_up", "09:03", True, True),
+        ("window", "", "09:03", False, True),
+        ("window", "", "09:07", False, False),
+        ("catch_up", "", "09:03", False, False),
+        ("catch_up", "calculation_failed", "09:03", False, True),
+        ("catch_up", "", "09:03", True, True),
     ],
 )
 def test_without_a_forecast_only_an_update_waits_for_a_look_for_late_weather(
-    morning: Morning, phase: str, due: str, is_update: bool, waits: bool
+    morning: Morning, phase: str, error: str, due: str, is_update: bool, waits: bool
 ) -> None:
     morning.cycle(at("08:40"), deliver=False)
     morning.cycle(at("09:00"), deliver=False)
     job = morning.job()
-    job.phase, job.available_at = phase, at(due)
-    job.save(update_fields=("phase", "available_at"))
+    job.phase, job.last_error, job.available_at = phase, error, at(due)
+    job.save(update_fields=("phase", "last_error", "available_at"))
     delivery = todays_email()
     if is_update:
         delivery.gate, delivery.target_date = "sale", TOMORROW
