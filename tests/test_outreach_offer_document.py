@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
+from django.utils.html import strip_tags
 from pypdf import PageObject, PdfReader
 
 from pyracast.outreach.composition import Composed
@@ -79,7 +80,7 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
     for text in (first, second, mail.text, mail.html):
         assert "31 Ocak 2027 Pazar günü sonuna kadar" in text
         assert "2027 gününe kadar" not in text
-    for text in (first, mail.text, mail.html):
+    for text in (first, mail.text, strip_tags(mail.html)):
         assert "deniz@posta.example adresine" in text
         assert "“2026-13 sayılı teklifi ve hizmet koşullarını kabul ediyoruz”" in text  # noqa: RUF001 -- Turkish copy.
     assert "yıllık bedel olan 84.000 TL’yi aşmaz" in second  # noqa: RUF001 -- Turkish copy.
@@ -104,12 +105,13 @@ def test_silence_ends_only_an_email_the_firm_receives(mailed: bool) -> None:
 
 
 def test_the_link_opens_the_acceptance_ready_to_send() -> None:
-    links = [
+    # One, so its words stay on one line.
+    (link,) = [
         note.get_object()["/A"]["/URI"]
         for note in read(OFFER)[0].annotations or ()
         if "/URI" in note.get_object()["/A"]
     ]
-    assert set(links) == {OFFER.ready_email}
+    assert link == OFFER.ready_email
     assert f'href="{OFFER.ready_email.replace("&", "&amp;")}"' in mail_of(OFFER).html
     opened = urlsplit(OFFER.ready_email)
     assert (opened.scheme, unquote(opened.path)) == ("mailto", "deniz@posta.example")
