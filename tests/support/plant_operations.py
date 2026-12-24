@@ -22,15 +22,18 @@ from pyracast.plants.capacity import (
     latest_capacity,
     record_capacity,
 )
+from pyracast.plants.forecasting import stored_result
 from pyracast.plants.models import (
     CalibrationRun,
     CapacityOrigin,
     ForecastIssuance,
     Plant,
 )
+from pyracast.plants.numerics import MODEL_VERSION, PowerInterval, forecast
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import plant_today
+from pyracast.solar import daylight_window
 from tests.support.domain import (
     NOW,
     ProviderSystem,
@@ -211,13 +214,25 @@ def _archive_forecast(snapshot: ForecastSnapshot, published_at: datetime) -> Non
     capacity = latest_capacity(plant.pk)
     assert capacity is not None
     dc_capacity_mw = capacity_rows(capacity)[-1].dc_capacity_mw
-    intervals = [
-        {"mean_power_mw": power, "energy_mwh": power / 2}
-        | {key: row[key] for key in ("start", "end")}
-        for row in snapshot.normalized_intervals
-        for power in (row["power_kw"] * dc_capacity_mw,)
-    ]
-    energy_mwh = sum(row["energy_mwh"] for row in intervals)
+    binding = snapshot.binding
+    start, end = local_day_bounds(snapshot.job.target_date, binding.timezone)
+    payload = forecast(
+        tuple(
+            PowerInterval(
+                datetime.fromisoformat(row["start"]),
+                datetime.fromisoformat(row["end"]),
+                row["power_kw"] * dc_capacity_mw,
+            )
+            for row in snapshot.normalized_intervals
+        ),
+        start=start,
+        end=end,
+        resolution_minutes=60,
+        limit_mw=None,
+        daylight=daylight_window(
+            snapshot.job.target_date, binding.timezone, binding.latitude, binding.longitude
+        ),
+    )
     ForecastIssuance.objects.create(
         plant=plant,
         configuration_id=plant.current_configuration_id,
@@ -225,15 +240,9 @@ def _archive_forecast(snapshot: ForecastSnapshot, published_at: datetime) -> Non
         target_date=snapshot.job.target_date,
         published_at=published_at,
         cutoff_at=published_at + timedelta(days=2),
-        model_version="provider-1",
+        model_version=MODEL_VERSION,
         factor=1,
-        payloads={
-            "60": {
-                "energy_mwh": energy_mwh,
-                "daylight": {"energy_mwh": energy_mwh},
-                "intervals": intervals,
-            }
-        },
+        payloads={"60": stored_result(payload)},
         outage_scenarios={"60": None},
     )
 

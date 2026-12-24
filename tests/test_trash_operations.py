@@ -36,6 +36,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,
+    ForecastIssuance,
     Plant,
     PlantConfiguration,
     PlantEvent,
@@ -59,6 +60,7 @@ from tests.support.notifications import chosen
 from tests.support.plant_operations import (
     make_plant,
     make_provider_plant,
+    publish_snapshot,
     snapshot_for,
     stored_calibration,
 )
@@ -129,10 +131,8 @@ def linked_records(
     system: ProviderSystem, plant: Plant
 ) -> tuple[ForecastSnapshot, ReminderSchedule]:
     configuration = plant.configurations.get()
-    source = snapshot_for(system, NOW.date(), power_kw=0.4)
-    source.job.status = "succeeded"
-    source.job.save()
-    ForecastResult.objects.create(snapshot=source, payload={"complete": True}, published_at=NOW)
+    source = publish_snapshot(snapshot_for(system, NOW.date(), power_kw=0.4))
+    assert ForecastIssuance.objects.filter(plant=plant, snapshot=source).exists()
     run = stored_calibration(system, plant)
     CalibrationActivation.objects.create(
         plant=plant, configuration=configuration, calibration=run, actor=system.member
@@ -330,6 +330,7 @@ def test_purge_region_removes_owned_dependencies_and_preserves_shared_quota_ledg
     assert not SiteBinding.objects.filter(pk=system.binding.pk).exists()
     assert not ForecastSnapshot.objects.filter(pk=source.pk).exists()
     assert not ForecastResult.objects.exists()
+    assert not ForecastIssuance.objects.exists()
     assert not CalibrationRun.objects.exists()
     assert not CalibrationActivation.objects.exists()
     assert not ProductionObservation.objects.exists()
