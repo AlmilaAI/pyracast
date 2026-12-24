@@ -68,6 +68,7 @@ LICENSED_SCHEMES = frozenset(
     {SchemeKind.MARKET, SchemeKind.YEKDEM, SchemeKind.YEKA, SchemeKind.OTHER}
 )
 UNLICENSED_SCHEMES = frozenset({SchemeKind.UNLICENSED_PURCHASE, SchemeKind.OTHER})
+FIXED_PRICE_SCHEMES = frozenset({SchemeKind.YEKDEM, SchemeKind.YEKA})
 SCHEME_DETAIL_SCHEMES = frozenset({SchemeKind.YEKDEM, SchemeKind.YEKA, SchemeKind.OTHER})
 COMMERCIAL_SELLERS = frozenset({SellerKind.AGGREGATOR, SellerKind.OTHER})
 MAX_SELLER_FEE_PER_MWH = Decimal("100000000")
@@ -312,6 +313,14 @@ class RegimeConflictError(ConflictError):
     def __init__(self, plant: Plant) -> None:
         super().__init__(ErrorCode.REGIME_ENTRY_CHANGED)
         self.current = plant
+
+
+def paid_market_price(row: RegimeRow, day: date) -> bool:
+    """Whether a licensed plant earns the market price; an unknown or other scheme counts as so."""
+    fixed_price = row.scheme in FIXED_PRICE_SCHEMES and (
+        row.scheme_ends_on is None or day <= row.scheme_ends_on
+    )
+    return row.licence_kind == LicenceKind.LICENSED and not fixed_price
 
 
 def ten_years_after(purchase_start: date) -> date:
