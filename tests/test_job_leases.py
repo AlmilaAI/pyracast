@@ -1,4 +1,5 @@
 import uuid
+from contextlib import suppress
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -20,13 +21,16 @@ from pyracast.forecasts.jobs.collect import persist_snapshot
 from pyracast.forecasts.jobs.ready import pending_job_ids
 from pyracast.forecasts.models import CollectionJob, CollectionJobError
 from pyracast.metering import jobs as metering_jobs
-from pyracast.metering.jobs import claim_epias_job, pending_epias_ids
+from pyracast.metering import period_store
+from pyracast.metering.jobs import claim_epias_job, expire_meter_jobs, pending_epias_ids
 from pyracast.metering.market_priority import METER, due_requirements
 from pyracast.metering.models import EpiasCollectionJob, EpiasSnapshot
+from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.notifications import outbox
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
+from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.trash import trash_region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, System, make_system, with_provider_site
@@ -157,6 +161,86 @@ def test_an_interrupted_epias_job_is_reclaimed_and_its_first_owner_is_ignored(
     assert lease_of(job) == ("running", 2, second.token)
     assert expires_one_lease_after(job, EXPIRED)
     assert not EpiasSnapshot.objects.exists()
+
+
+def test_a_reading_that_cannot_be_written_ends_and_comes_in_once_repaired(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, stored, other = epias_jobs(monkeypatch)
+    assert metering_jobs.run_epias_job(other.pk, now=NOW)
+    job = EpiasCollectionJob.objects.filter(pk=stored.pk)
+    written: list[datetime] = []
+    write_days = metering_jobs._write_days
+
+    def broken(_job: EpiasCollectionJob, _receipt: object, now: datetime, **_: object) -> None:
+        written.append(now)
+        raise ValueError("a value nobody foresaw")
+
+    def run_until_ended(at: datetime) -> datetime:
+        written.clear()
+        for _ in range(30):
+            with suppress(ValueError):
+                assert not metering_jobs.run_epias_job(stored.pk, now=at)
+            if job.get().status != "running":
+                break
+            at += LEASE + SECOND
+        return at
+
+    monkeypatch.setattr(metering_jobs, "_write_days", broken)
+    ended_at = run_until_ended(NOW)
+
+    assert len(written) == 5
+    assert (job.get().status, job.get().last_error) == ("failed", "attempts_exhausted")
+    assert delivery_health(ended_at).alarms["failed_metering"] == 1
+    assert not live_work_open(ended_at, market=False)
+    assert lease_violations()["metering_epiascollectionjob"] == 0
+
+    expire_meter_jobs(ended_at)
+    assert job.get().status == "failed"
+
+    next_day = NOW + timedelta(hours=9)
+    expire_meter_jobs(next_day)
+    assert stored.pk in pending_epias_ids(next_day)
+    ended_at = run_until_ended(next_day)
+    assert len(written) == 5
+    expire_meter_jobs(ended_at)
+    assert job.get().status == "failed"
+
+    monkeypatch.setattr(metering_jobs, "_write_days", write_days)
+    repaired = next_day + timedelta(days=1)
+    expire_meter_jobs(repaired)
+    assert metering_jobs.run_epias_job(stored.pk, now=repaired)
+    assert (job.get().status, job.get().last_error) == ("succeeded", "")
+    assert EpiasSnapshot.objects.get(job=stored).complete
+
+
+def test_an_implausible_reading_stays_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    _, stored, _ = epias_jobs(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(pk=stored.pk)
+    job.update(status="failed", last_error="epias_response_changed", attempt_ended_at=NOW)
+
+    expire_meter_jobs(NOW + timedelta(days=1))
+
+    assert job.get().status == "failed"
+
+
+def test_waiting_for_a_reading_spends_none_of_the_tries_of_a_lost_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, stored, _ = epias_jobs(monkeypatch)
+    job = EpiasCollectionJob.objects.filter(pk=stored.pk)
+    at = NOW
+    with monkeypatch.context() as patch:
+        patch.setattr(period_store, "store", None)
+        for _ in range(10):
+            assert not metering_jobs.run_epias_job(stored.pk, now=at)
+            assert job.get().status == "pending"
+            at = job.get().available_at
+
+    assert claim_epias_job(stored.pk, at) is not None
+
+    assert metering_jobs.run_epias_job(stored.pk, now=at + LEASE + SECOND)
+    assert job.get().status == "succeeded"
 
 
 def test_trash_supersedes_the_waiting_and_running_epias_jobs_of_its_region(

@@ -1,22 +1,25 @@
 import hashlib
 import json
+import logging
 import uuid
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from functools import partial
 from typing import TypedDict, cast
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, Max, OuterRef, Q, QuerySet
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
-from pyracast.background.failures import BACK_OFF
+from pyracast.background.failures import BACK_OFF, run_steps
 from pyracast.background.lease import RELEASED, held, holding, owns, release, take
+from pyracast.background.retry_policy import METER_DELIVERY
 from pyracast.epias import (
     TIMEZONE,
     EpiasCall,
@@ -69,6 +72,7 @@ from pyracast.plants.measurements import published_meter_snapshots, winning_mete
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.regions.models import Region
 
+logger = logging.getLogger(__name__)
 LEASE_DURATION = ACTORS["collect_epias"].lease
 # A job awaiting publication waits for EPIAS, not for a worker.
 WAITING = (EpiasJobStatus.PENDING,)
@@ -264,6 +268,19 @@ def _current(job: EpiasCollectionJob, now: datetime | None = None) -> bool:
     return _current_projection(job, now) is not None
 
 
+def _end_unclaimed(job: EpiasCollectionJob, status: EpiasJobStatus) -> None:
+    job.status = status
+    job.active_meter_request = None
+    job.dispatched_at = None
+    release(job)
+    job.save()
+
+
+def _last_stored_attempt(job: EpiasCollectionJob) -> int:
+    stored = EpiasSnapshot.objects.filter(job=job).aggregate(last=Max("attempt"))["last"]
+    return stored or 0
+
+
 def claim_epias_job(
     job_id: int,
     now: datetime,
@@ -297,11 +314,16 @@ def claim_epias_job(
                 job.save(update_fields=("dispatched_at",))
             return None
         if not _current(job, now):
-            job.status = EpiasJobStatus.SUPERSEDED
-            job.active_meter_request = None
-            job.dispatched_at = None
-            release(job)
-            job.save()
+            _end_unclaimed(job, EpiasJobStatus.SUPERSEDED)
+            return None
+        # Every run that ends itself leaves RUNNING, so only lost runs in a row are counted. Stored
+        # days are keyed by their attempt, so the numbers go on after the last one stored.
+        stored = _last_stored_attempt(job)
+        lost = job.attempts - stored if job.status == EpiasJobStatus.RUNNING else 0
+        if METER_DELIVERY.exhausted(lost):
+            job.last_error = EpiasJobError.ATTEMPTS_EXHAUSTED
+            job.attempt_ended_at = now
+            _end_unclaimed(job, EpiasJobStatus.FAILED)
             return None
         classifier = classify or default_projection_priorities
         priority = classifier((job,), now)[job.pk]
@@ -315,6 +337,7 @@ def claim_epias_job(
                 job.save(update_fields=("dispatched_at",))
             return None
         job.dispatched_at = None
+        job.attempts = stored + lost
         token = take(job, EpiasJobStatus.RUNNING, now, LEASE_DURATION)
         job.save()
         return EpiasLease(job, token)
@@ -872,8 +895,18 @@ def release_epias_dispatch(job_id: int, dispatched_at: datetime) -> None:
             row.save(update_fields=("dispatched_at",))
 
 
-def expire_meter_jobs(now: datetime) -> None:
-    expire_requirements(now)
+def _retry_exhausted_jobs(now: datetime) -> None:
+    """Once a day, so that a reading comes in by itself once the fault that ended it is repaired."""
+    today = datetime.combine(now.astimezone(TIMEZONE).date(), time.min, TIMEZONE)
+    eligible_meter_jobs().filter(
+        status=EpiasJobStatus.FAILED,
+        last_error=EpiasJobError.ATTEMPTS_EXHAUSTED,
+        attempt_ended_at__lt=today,
+        subscription__active=True,
+    ).update(status=EpiasJobStatus.PENDING, last_error="", available_at=now, dispatched_at=None)
+
+
+def _supersede_stale_jobs(now: datetime) -> None:
     context = withdrawal_projection_context(now)
     withdrawn = context.withdrawn_editions
     fallbacks = context.fallback_job_ids
@@ -901,3 +934,15 @@ def expire_meter_jobs(now: datetime) -> None:
         status=EpiasJobStatus.PENDING,
         dispatched_at__lte=now - DISPATCH_RESERVATION,
     ).update(dispatched_at=None)
+
+
+def expire_meter_jobs(now: datetime) -> None:
+    run_steps(
+        (
+            ("requirements", partial(expire_requirements, now)),
+            ("exhausted_jobs", partial(_retry_exhausted_jobs, now)),
+            ("stale_jobs", partial(_supersede_stale_jobs, now)),
+        ),
+        logger=logger,
+        phase="meter_expiry",
+    )

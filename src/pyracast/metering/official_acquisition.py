@@ -1,14 +1,18 @@
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
+from itertools import takewhile
 from typing import Any, overload
 from uuid import UUID
 
+from django.db import Error as DatabaseFault
 from django.db import transaction
 
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LEASE
-from pyracast.background.lease import owns, release, take
+from pyracast.background.failures import log_failure
+from pyracast.background.lease import claimable, expired, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import (
     CREDENTIALS_MISSING,
@@ -52,9 +56,11 @@ from pyracast.metering.official_schedule_policy import (
     RETURN_PAUSES,
 )
 
+logger = logging.getLogger(__name__)
 GAPS = ("epias_official_schedule_partial", "unpublished_data")
 IDENTITY = "epias_schedule_identity_mismatch"
 CONFLICT = "epias_revision_conflict"
+COLLECTION_FAILED = "epias_request_failed"
 PUBLIC_ERRORS = RESPONSE_CHANGED_CODES | {
     *GAPS,
     IDENTITY,
@@ -70,6 +76,13 @@ PUBLIC_ERRORS = RESPONSE_CHANGED_CODES | {
     "invalid_epias_json",
     "invalid_epias_ticket",
 }
+
+
+class UnforeseenReadError(EpiasError):
+    """Reading or checking the answer broke on something none of the checks names."""
+
+    def __init__(self, call: EpiasCall) -> None:
+        super().__init__(COLLECTION_FAILED, call=call)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,19 +122,34 @@ def owns_permit_for_request(row: OfficialRequest, now: datetime) -> bool:
     return bool(permit and owns_permit(permit, now))
 
 
+def _return_lost(row: OfficialRequest, now: datetime) -> None:
+    """A lost worker is no verdict on the plan and is asked again at once; only several lost
+    attempts in a row count as a failed collection."""
+    attempts = OfficialAttempt.objects.filter(request=row)
+    attempts.filter(status="started").update(status="uncertain", finished_at=now)
+    release(row)
+    row.dispatched_at = None
+    row.status = "pending"
+    row.available_at = now
+    latest = list(attempts.order_by("-pk")[: PROVIDER_JOB.max_attempts])
+    lost_in_a_row = sum(1 for _ in takewhile(lambda item: item.status == "uncertain", latest))
+    if PROVIDER_JOB.exhausted(lost_in_a_row):
+        row.last_error, row.last_call, row.last_call_status = COLLECTION_FAILED, "", ""
+        latest[0].request = row
+        _collection_failed(latest[0], now)
+        row.finished_at = None if row.status == "pending" else now
+    row.save()
+
+
+@transaction.atomic
 def abandon(row: OfficialRequest, now: datetime) -> None:
-    if OfficialRequest.objects.filter(
-        pk=row.pk, lease_token=row.lease_token, status="running"
-    ).update(
-        status="pending",
-        lease_token=None,
-        lease_expires_at=None,
-        available_at=now,
-        dispatched_at=None,
-    ):
-        OfficialAttempt.objects.filter(request=row, status="started").update(
-            status="uncertain", finished_at=now
-        )
+    locked = (
+        OfficialRequest.objects.select_for_update()
+        .filter(pk=row.pk, lease_token=row.lease_token, status="running")
+        .first()
+    )
+    if locked is not None:
+        _return_lost(locked, now)
 
 
 def _reusable_result(row: OfficialRequest, repair: bool, observed_since: datetime | None) -> bool:
@@ -158,13 +186,13 @@ def demand(
         )
     ):
         raise _cancelled()
-    if previous and previous.status == "running":
-        if previous.lease_expires_at and previous.lease_expires_at <= now:
-            recover_expired(now)
-            previous.refresh_from_db()
-        elif not owns_permit_for_request(previous, now):
-            abandon(previous, now)
-            previous.refresh_from_db()
+    if (
+        previous
+        and previous.status == "running"
+        and (expired(previous, now) or not owns_permit_for_request(previous, now))
+    ):
+        abandon(previous, now)
+        previous.refresh_from_db()
     if previous and previous.status != "superseded":
         if previous.status in ("pending", "running"):
             return previous
@@ -193,23 +221,15 @@ def demand(
 
 
 def recover_expired(now: datetime) -> None:
-    with transaction.atomic():
-        expired = OfficialRequest.objects.filter(status="running", lease_expires_at__lte=now)
-        ids = list(
-            expired.select_for_update(skip_locked=True)
-            .order_by("pk")
-            .values_list("pk", flat=True)[:100]
-        )
-        OfficialAttempt.objects.filter(request_id__in=ids, status="started").update(
-            status="uncertain", finished_at=now
-        )
-        expired.filter(pk__in=ids).update(
-            status="pending",
-            dispatched_at=None,
-            lease_token=None,
-            lease_expires_at=None,
-            available_at=now,
-        )
+    requests = OfficialRequest.objects.filter(claimable("running", now))
+    for request_id, resource_id in requests.order_by("pk").values_list("pk", "resource_id")[:100]:
+        with transaction.atomic():
+            resource = OfficialResource.objects.select_for_update(skip_locked=True)
+            if resource_id is not None and not resource.filter(pk=resource_id).exists():
+                continue
+            row = requests.select_for_update(skip_locked=True).filter(pk=request_id).first()
+            if row is not None:
+                _return_lost(row, now)
 
 
 def _ready_at(row: OfficialRequest, purpose: str, now: datetime) -> datetime:
@@ -376,6 +396,11 @@ def _retry(row: OfficialRequest, now: datetime, gap: bool) -> bool:
     return True
 
 
+def _collection_failed(attempt: OfficialAttempt, now: datetime) -> None:
+    _incident(attempt, "collection_failed", now)
+    attempt.request.status = "pending" if _retry(attempt.request, now, False) else "failed"
+
+
 def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None:
     row = attempt.request
     row.last_call, row.last_call_status = refused_call(error)
@@ -383,7 +408,7 @@ def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None
     row.provider_pause_until, limited = provider_cooldown(now, error)
     code = str(error)
     if code not in PUBLIC_ERRORS:
-        code = "epias_request_failed"
+        code = COLLECTION_FAILED
     row.last_error = attempt.error_code = code
     row.status = "failed"
     attempt.status = "failed"
@@ -418,6 +443,8 @@ def _failure(attempt: OfficialAttempt, error: EpiasError, now: datetime) -> None
     ):
         attempt.status = "partial" if code == GAPS[0] else "unpublished"
         row.status = "pending" if _retry(row, now, True) else "awaiting_publication"
+    elif isinstance(error, UnforeseenReadError):
+        _collection_failed(attempt, now)
     elif error.retryable and _retry(row, now, False):
         row.status = "pending"
     else:
@@ -545,6 +572,11 @@ class Acquisition:
                 error = EpiasError("unpublished_data")
         except EpiasError as failure:
             error = failure
+        except DatabaseFault:
+            raise
+        except Exception as failure:
+            log_failure(logger, "official_publication_failed", failure, request=request.pk)
+            error = UnforeseenReadError(EpiasCall(scope.product))
         edition = _finish(attempt, self.clock.now(), evidence, error, standalone=self.token is None)
         if attempt.request.status == "pending":
             self.retry_at = max(self.retry_at or now, attempt.request.available_at)

@@ -1,9 +1,11 @@
 from datetime import datetime
 from uuid import UUID, uuid4
 
+from django.db import Error as DatabaseFault
 from django.db import transaction
 from django.utils import timezone
 
+from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasError
@@ -84,17 +86,44 @@ def _collect(
         return True
     try:
         identity = publications.resolve(row.resource, row.target_date, deadline)
-    except EpiasError as error:
-        if str(error) == IDENTITY:
-
-            def missing() -> None:
-                raise EpiasError(IDENTITY, retryable=False)
-
-            acquisition.acquire(Scope.plan(row.resource, row.target_date), row.purpose, missing)
-        else:
+    except DatabaseFault:
+        raise
+    except Exception as error:
+        if isinstance(error, EpiasError) and str(error) != IDENTITY:
             _catalogue_failure(row, token, clock.now(), error, acquisition.retry_at)
+            raise
+        unresolved = error
+
+        def refuse() -> None:
+            raise unresolved
+
+        acquisition.acquire(Scope.plan(row.resource, row.target_date), row.purpose, refuse)
         raise
     return publications.plan(identity, row.target_date, deadline) is not None
+
+
+def _claim(
+    request_id: int, token: UUID, clock: Clock, extra_live_due: ExtraLiveDue | None
+) -> OfficialRequest | None:
+    skipped = probe_reserved(PUBLICATION, request_id, clock.now(), extra_live_due=extra_live_due)
+    with transaction.atomic():
+        if not may_claim(
+            PUBLICATION, request_id, clock.now(), extra_live_due=extra_live_due, skipped=skipped
+        ):
+            return None
+        row = (
+            OfficialRequest.objects.select_for_update()
+            .filter(
+                provider_pause_ended(clock.now()),
+                pk=request_id,
+                status="pending",
+                available_at__lte=clock.now(),
+            )
+            .first()
+        )
+        if row is not None:
+            grant(PUBLICATION, request_id, token, clock.entered + LEASE)
+        return row
 
 
 def run_official_publication(
@@ -106,25 +135,11 @@ def run_official_publication(
 ) -> bool:
     clock = Clock(now or timezone.now())
     token = uuid4()
-    skipped = probe_reserved(PUBLICATION, request_id, clock.now(), extra_live_due=extra_live_due)
-    with transaction.atomic():
-        if not may_claim(
-            PUBLICATION,
-            request_id,
-            clock.now(),
-            extra_live_due=extra_live_due,
-            skipped=skipped,
-        ):
-            return False
-        row = OfficialRequest.objects.filter(
-            provider_pause_ended(clock.now()),
-            pk=request_id,
-            status="pending",
-            available_at__lte=clock.now(),
-        ).first()
-        if not row:
-            return False
-        grant(PUBLICATION, request_id, token, clock.entered + LEASE)
+    row = claim_unless_contended(
+        PUBLICATION, request_id, lambda: _claim(request_id, token, clock, extra_live_due)
+    )
+    if row is None:
+        return False
 
     def current() -> bool:
         return (
@@ -133,7 +148,7 @@ def run_official_publication(
             or streams().filter(pk=row.resource_id, state="active").exists()
         )
 
-    failure = None
+    failure: Exception | None = None
     try:
         with request_scope(token, clock, current):
             return _collect(
@@ -146,6 +161,9 @@ def run_official_publication(
     except EpiasError as error:
         failure = error
         return False
+    except Exception as error:
+        failure = error
+        raise
     finally:
         finish_permit(token, clock.now(), failure)
 
