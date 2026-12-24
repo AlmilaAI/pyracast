@@ -134,17 +134,6 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
         recent=False,
     ),
-    "forecast_version_worse": Presentation(
-        gettext_lazy("Forecast worse than the former method"),
-        gettext_lazy(
-            "Over the last 21 metered days the plants on the new method together missed by over 5% "
-            "more than the former method would have. These did worse with it. Ask the developers "
-            "to compare both and decide on going back."
-        ),
-        PLANTS,
-        "action",
-        recent=False,
-    ),
     "overdue_method_jobs": Presentation(
         gettext_lazy("Delayed morning updates"),
         gettext_lazy(

@@ -15,7 +15,6 @@ from pyracast.update_clock import morning_of
 
 from .as_issued_reads import _scored_hours, counted_figure, span_truth
 from .intraday_scores import IntradayAccuracyReport, ShadowPairEvidence, score_intraday_pairs
-from .version_comparison import ERROR_COMPARISON
 
 
 def _config_key(configuration: PlantConfiguration) -> tuple[str, float, float, str]:
@@ -44,7 +43,7 @@ def intraday_accuracy_report(
         status=MethodIssueStatus.ISSUED,
         mode="paid",
         target_date__range=(first, last),
-    ).exclude(diagnostics__has_key=ERROR_COMPARISON)
+    )
     total_shadow_in_span = base_shadow.count()
     shadow_issues = list(
         base_shadow.filter(issue_at_current_basis())

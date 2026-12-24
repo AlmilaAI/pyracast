@@ -19,7 +19,7 @@ from pyracast.forecast_method.contract import DayForecast, MethodOutput
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import recorded_call
-from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus, UsualVersionStay
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -246,7 +246,7 @@ def test_a_database_error_in_one_version_tries_the_whole_call_again(
 ) -> None:
     _, _, plant = seeded(180)
     if (long := USUAL if broken == USUAL else LONG) == USUAL:
-        UsualVersionStay.objects.create(plant=plant)
+        monkeypatch.setattr(issue, "LONG_RECORD_VERSION", USUAL)
     days = {TOMORROW: 179, AFTER: 180}
     monkeypatch.setattr(
         issue, "record_days", lambda inputs: {day: days.get(day, 180) for day in inputs.target_days}

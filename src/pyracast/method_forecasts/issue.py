@@ -3,7 +3,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from types import MappingProxyType
-from typing import cast
 
 from django.db import OperationalError
 from django.utils import timezone
@@ -42,8 +41,7 @@ from pyracast.solar import daylight_window
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
 from .computed_day import ComputedDay, RefusedDay
-from .inputs import Prepared, WeatherSite, recorded_call
-from .models import usual_version_stays
+from .inputs import Prepared, WeatherSite
 from .payloads import day_diagnostics, figures
 
 logger = logging.getLogger(__name__)
@@ -300,12 +298,9 @@ class _Issuance:
     label: datetime
     origin: MethodIssueOrigin
 
-    def computed(self, version: str, days: tuple[date, ...]) -> tuple[ComputedDay, ...]:
-        return compute_version(version, _inputs_of(self.prepared.inputs, days), self.prepared)
-
     def rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         site, prepared = self.site, self.prepared
-        computed = self.computed(version, days)
+        computed = compute_version(version, _inputs_of(prepared.inputs, days), prepared)
         issued_at = max(timezone.now(), self.label)
         capacity = capacity_rows(site.capacity)
         rows = []
@@ -390,16 +385,6 @@ class _Issuance:
             return []
         return self._or_none(OPEN_BLEND_V5, lambda: self.rows(OPEN_BLEND_V5, days)) or []
 
-    def served_version(self, usual: str) -> str:
-        """Of the days with a long record. An estimate of a past day takes the one served now."""
-        if usual == LONG_RECORD_VERSION:
-            return usual
-        now = timezone.now() if self.origin == MethodIssueOrigin.RETROSPECTIVE else self.site.slot
-        day = slot_day(now, self.site.plant.timezone)
-        if usual_version_stays(day).filter(plant_id=self.site.facts.plant_id).exists():
-            return usual
-        return LONG_RECORD_VERSION
-
     def issued_rows(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         rows = self.rows(version, days)
         if withheld := {row.status for row in rows if row.status != MethodIssueStatus.ISSUED}:
@@ -426,22 +411,6 @@ class _Issuance:
             return self.failed_rows(version, days, error)
 
 
-def issue_beside(
-    served: MethodIssue, version: str, prepared: Prepared, elapsed: Callable[[], float]
-) -> MethodIssue | None:
-    """The day of a live issue by another version, from the same inputs, for operators alone;
-    None where that version withholds it."""
-    issuance = _Issuance(
-        recorded_call(served).site,
-        cast(PlantConfiguration, served.configuration),
-        prepared,
-        elapsed,
-        served.slot_at,
-        MethodIssueOrigin.SHADOW,
-    )
-    return next(iter(issuance.issued_rows(version, (served.target_date,))), None)
-
-
 def compute_rows(
     site: WeatherSite,
     configuration: PlantConfiguration,
@@ -452,10 +421,9 @@ def compute_rows(
     label: datetime | None = None,
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
 ) -> list[MethodIssue]:
-    """The version is chosen for each target day by the record behind it, and for a long record by
-    the plant; an estimate of a past day with a short record takes the usual version. A database
-    error fails every day of the call, whichever version met it, so that the whole call is tried
-    again."""
+    """The version is chosen for each target day by the record behind it; an estimate of a past
+    day with a short record takes the usual version. A database error fails every day of the call,
+    whichever version met it, so that the whole call is tried again."""
     issuance = _Issuance(
         site, configuration, prepared, elapsed, site.slot if label is None else label, origin
     )
@@ -464,11 +432,11 @@ def compute_rows(
     target_days = prepared.inputs.target_days
     try:
         rows = []
-        served = issuance.served_version(usual)
-        if not past or (served != usual and issuance.may_have_long_record()):
+        if not past or (usual != LONG_RECORD_VERSION and issuance.may_have_long_record()):
             short, long = issuance.days_by_record()
             rows += [] if past else issuance.short_record_rows(short)
-            rows += [] if served == usual else issuance.long_record_rows(served, long)
+            if usual != LONG_RECORD_VERSION:
+                rows += issuance.long_record_rows(LONG_RECORD_VERSION, long)
         done = {row.target_date for row in rows}
         if days := tuple(day for day in target_days if day not in done):
             rows += issuance.usual_rows(usual, days)

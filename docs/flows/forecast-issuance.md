@@ -14,18 +14,16 @@ per plant for today and the following two days.
   point, and for each day whose newest check found production above the declared power or too few counted
   days. Missing production follows `meter_evidence` in `weather_history_eligibility.py`.
 - Outside live priority, `reconcile` picks the first [eligible altitude](hosted-weather.md) and starts
-  history 365 days before approval or plant creation (whichever is later), bounded by production and
+  history 365 days before approval or, if later, plant creation, bounded by production and
   capacity dates. Moves carry the bounded start and need fresh altitude evidence; administrators can
   correct both.
 - Fewer than seven counted days add no requests, write refusals at window end and keep catch-ups.
-  Reads show a refusal's counts only when it matches current records.
-- `src/pyracast/method_forecasts/issue.py` picks the version of each target day
-  [by its counted days and the plant](../FORECAST_METHOD.md#by-the-record); `open-blend-v4` stands in for a
-  version that fails or withholds a day (`method_version_failed`, `method_version_withheld`) and
-  computes past days on a short record. A short record's level above the declared power is stored as
-  `facts_incomplete`. One customer-visible and one shadow row per plant, slot and day.
-- The shadow job first computes a long record's tomorrow by the other version from the morning's inputs
-  (`src/pyracast/method_forecasts/version_comparison.py`). A changed version serves from the next morning.
+  Reads show a refusal's counts only when it matches current configuration, capacity and facts.
+- `src/pyracast/method_forecasts/issue.py` picks each target day's version
+  [by its record](../FORECAST_METHOD.md#by-the-record). `open-blend-v4` stands in where one fails
+  (`method_version_failed`) or withholds a long record's day (`method_version_withheld`), and for a
+  short record's past days. A short record's level above the declared power is stored as `facts_incomplete`.
+  One customer-visible and one shadow row per plant, slot and day (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
 - One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight).
@@ -51,15 +49,16 @@ per plant for today and the following two days.
   work, not morning fallbacks.
 - Live issues (`origin='live'`) stay immutable for mail and as-issued evaluation readers; later outage or
   capacity changes append `MethodIssueVersion` rows (or `MethodIssueRefusal` rows on permanent refusal) from
-  each live call's recorded weather and pre-exclusion meter inputs without calling weather providers, while
-  bounding same-day replay meters strictly before local midnight. [Past-day estimates](retrospective-values.md)
+  each live call's recorded weather and pre-exclusion meter inputs without provider calls, bounding
+  same-day replay meters before local midnight. [Past-day estimates](retrospective-values.md)
   (`origin='retrospective'`) replace atomically when plant records change. Both pin facts, capacity,
   weather digests, dated facts (`facts_sha256`), canonical layout (`layout_sha256`), meter withdrawals
   and outage revisions known at cutoff.
   Claims and outage/capacity writers share `lock_incident_plant`.
-- The dispatcher rotates through marked plants in bounded pages, newest calls first. The mark survives
-  interruptions and suspension; the last verified page clears it. Approval, configuration activation and
-  restoration wake existing history. See `src/pyracast/method_forecasts/forecast_update_reconcile.py`.
+- The dispatcher rotates through marked plants in bounded pages, newest calls first, and resumes only
+  against unchanged evidence. The mark survives interruptions and suspension; the last verified page
+  clears it. Approval, configuration activation and restoration wake existing history
+  (`src/pyracast/method_forecasts/forecast_update_reconcile.py`).
 - Replay assesses each call over its own evidence window outside write locks, computes days issued at
   different checks apart, and checks target, eligibility and withdrawals before writing. A moved target
   costs no attempt; a timeout on the final one excludes only that target.
@@ -68,7 +67,7 @@ per plant for today and the following two days.
   rows with a refused layout.
 - `forecast_method_status` inspects morning and shadow slots read-only (`--export-inputs --origin shadow`
   replays shadow slots; keep exports out of the repo). `intraday_accuracy` scores morning and shadow
-  issues on common post-lead daylight hours.
+  issues on common post-lead daylight hours, with excess energy under `--tolerance-percent`.
   `day_ahead_accuracy` selects paid live issues on the current basis; other readers keep the recorded one.
   Both leave [false zeros](full-stops.md) and curtailed hours out with outages, and count them.
 - `replay_forecast_method` replays recorded inputs (other days are stand-ins), compares versions or

@@ -244,7 +244,7 @@ def _sample_day(
 
 
 def issue_only_by(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
-    """Any day not on a short record is issued by this version, with none beside it."""
+    """Any day not on a short record is issued by this version."""
     from pyracast.method_forecasts import issue
 
     monkeypatch.setattr(issue, "choose_version", lambda _layouts: version)

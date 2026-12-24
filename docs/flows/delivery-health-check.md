@@ -15,8 +15,6 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   counts plants until a successful projection for that day or a later one.
 - Each check in `pyracast.orchestration.delivery_health.CHECKS` shares one condition for count and
   console list, reads the time only from its window and alarms only when operators must act.
-- `forecast_version_worse`: ten or more plants on `open-blend-v5-shared` together missed by over 5% more than
-  `open-blend-v4` in their last 21 metered days; lists those that lost.
 - Three alarms ask for the result, whatever stopped it: `regular_mail_not_planned` (no delivery 15 minutes after
   a due daily email, outside a restore hold), `full_stops_not_checked` (the first day waiting for
   [its check](full-stops.md) last changed two days ago; an older day reopened during
@@ -34,7 +32,7 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - `unchecked_outage_notifications` counts the day's emails that left with unreadable outages,
   until those are read.
 - The printed report goes to Cloud Logging: counts and names, never tenant data, addresses or keys.
-- Overdue checks compare due times with lag; designed waits move their due time. Morning
+- Overdue checks compare due times with lag; designed waits move their due time without exemption. Morning
   updates share overdue, interrupted and failed checks; morning method alarms exclude shadow
   slots, and `failed_method_jobs` excludes `pyracast.plants.layout.LAYOUT_REFUSALS` while keeping
   `no_configuration`, `facts_incomplete` and runtime faults alarming. `overdue_forecast_updates` leaves
