@@ -1,0 +1,54 @@
+import { errorBody } from "./support/errors";
+import { expect, test } from "./support/test";
+import { answer, mockApi } from "./support/workspace";
+
+const PAGE = "/app/stop-emails/#token=reader-secret";
+
+test("a signed-out reader stops the emails with one press", async ({
+    page,
+}) => {
+    await mockApi(page, { anonymous: true });
+    page.on("request", (request) => {
+        expect(request.url()).not.toContain("reader-secret");
+    });
+    const refusal = { address: "m•••••@ornek.example", refused: false };
+    await page.route("**/api/email-refusals/preview/", (route) =>
+        route.fulfill({ json: answer("MailRefusalOutput", refusal) }),
+    );
+    const refused: unknown[] = [];
+    await page.route("**/api/email-refusals/", (route) => {
+        refused.push(route.request().postDataJSON());
+        return route.fulfill({
+            json: answer("MailRefusalOutput", { ...refusal, refused: true }),
+        });
+    });
+    await page.goto(PAGE);
+    await expect(page.getByRole("main")).toContainText(
+        "We will not write to m•••••@ornek.example again.",
+    );
+    expect(refused).toEqual([]);
+    await page.getByRole("button", { name: "Yes, stop them" }).click();
+    await expect(
+        page.getByRole("heading", { name: "These emails have stopped" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button")).toHaveCount(0);
+    expect(refused).toEqual([{ token: "reader-secret" }]);
+});
+
+test("a link without a usable token offers another way to stop the emails", async ({
+    page,
+}) => {
+    await mockApi(page, { anonymous: true });
+    await page.route("**/api/email-refusals/preview/", (route) =>
+        route.fulfill({
+            status: 404,
+            json: errorBody("not_found", "Not found."),
+        }),
+    );
+    for (const address of [PAGE, "/app/stop-emails/"]) {
+        await page.goto(address);
+        await expect(page.getByRole("alert")).toContainText(
+            "Reply to the email and we stop writing to you.",
+        );
+    }
+});

@@ -939,5 +939,16 @@
         "forecastsUpdatingRange": "Forecasts for {first}–{last} are updating.",
         "forecastUpdatingDay": "The forecast for {day} is updating.",
         "viewForecast": "View forecast"
+    },
+    "EmailRefusal": {
+        "pageTitle": "Stop these emails",
+        "question": "Stop promotional and offer emails?",
+        "stopped": "These emails have stopped",
+        "loading": "Loading…",
+        "unavailable": "This link does not work. Reply to the email and we stop writing to you.",
+        "noMoreTo": "We will not write to {address} again.",
+        "forecastGoesOn": "If you receive forecast emails, they go on.",
+        "failed": "This could not be saved",
+        "confirm": "Yes, stop them"
     }
 }
