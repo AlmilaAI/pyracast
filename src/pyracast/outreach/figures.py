@@ -14,6 +14,8 @@ MONTHS_OF_A_QUARTER = 3
 _CLEAR_SHARE = Decimal("0.10")
 _COUNTED_SHARE = Decimal("0.90")
 _STOPPED_SHARE = Decimal("0.02")
+# One inverter station out for months is no stop: the plan and our forecast both know of it.
+_STOP_OF_THE_POWER = Decimal("0.1")
 BEST_DAYS_A_MONTH = 3
 _ZERO = Decimal(0)
 
@@ -58,6 +60,14 @@ class Errors:
 
 
 @dataclass(frozen=True, slots=True)
+class PowerOut:
+    """What was out of service or limited in an hour; None where nobody stated how much."""
+
+    mwp: Decimal | None = None
+    share: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Hour:
     """One daylight hour, in MWh; None is missing, never zero."""
 
@@ -67,8 +77,14 @@ class Hour:
     plan: Decimal | None
     forecast: Decimal | None
     issued_at: datetime | None = None
-    stopped: bool = False
+    power_out: PowerOut | None = None
     unusable: LeftOut | None = None
+
+    @property
+    def stopped(self) -> bool:
+        """An outage of unknown size counts, for it may have been a stop."""
+        out = self.power_out
+        return out is not None and (out.share is None or out.share >= _STOP_OF_THE_POWER)
 
     @property
     def left_out(self) -> LeftOut | None:
@@ -128,6 +144,7 @@ class Verdict(StrEnum):
     CLOSER = "closer"
     NO_CLEAR_DIFFERENCE = "no_clear_difference"
     PLAN_CLOSER = "plan_closer"
+    STOPPED = "stopped"
     UNDECIDED = "undecided"
 
 
@@ -180,6 +197,10 @@ class Period:
         return len({hour.day for hour in self.counted})
 
     @property
+    def stopped_hours(self) -> int:
+        return sum(hour.stopped for hour in self.counted)
+
+    @property
     def later_outages(self) -> tuple[date, ...]:
         return tuple(day for month in self.months for day in month.later_outages)
 
@@ -197,6 +218,8 @@ class Period:
             return Verdict.CLOSER
         if self.reason == Reason.PLAN_CLOSER:
             return Verdict.PLAN_CLOSER
+        if self.reason == Reason.STOPPED:
+            return Verdict.STOPPED
         return (
             Verdict.NO_CLEAR_DIFFERENCE
             if self.reason in _NO_CLEAR_DIFFERENCE

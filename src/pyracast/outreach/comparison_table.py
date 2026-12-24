@@ -33,7 +33,7 @@ _COLUMNS = (
     ("Pyracast hatası (MWh)", 12, _ENERGY),  # noqa: RUF001 -- Turkish copy.
     ("Tahminin zamanı", 21, _MOMENT),  # noqa: RUF001 -- Turkish copy.
     ("Hesaba katılmadı", 24, ""),  # noqa: RUF001 -- Turkish copy.
-    ("Duruş", 9, ""),
+    ("Devre dışı panel gücü (MWp)", 18, _ENERGY),  # noqa: RUF001 -- Turkish copy.
 )
 _LEFT_OUT = {
     LeftOut.NO_PRODUCTION: "Üretim verisi yok",
@@ -158,5 +158,11 @@ def _row(hour: Hour, origin: Origin) -> tuple[Cell, ...]:
         errors.ours if errors else None,
         made,
         _LEFT_OUT[left_out] if left_out else None,
-        "Evet" if hour.stopped else None,
+        _power_out(hour),
     )
+
+
+def _power_out(hour: Hour) -> Cell:
+    if hour.power_out is None:
+        return None
+    return "Bilinmiyor" if hour.power_out.mwp is None else hour.power_out.mwp
