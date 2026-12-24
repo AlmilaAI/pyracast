@@ -114,7 +114,7 @@ for version, (table, true_key, apparent_key) in versions.items():
         assert abs(model - expected) <= 0.012, (version, case, model, expected)
         print(f"tracker gain {version} {inputs}: pvlib {expected:.4f}, model {model:.4f}")
 
-# The satellite outage reference turns recorded GHI into the tracker plane under v1.
+# The plane gain behind `tracking_gain`, held to pvlib on recorded satellite GHI under v1.
 satellite = json.loads((fixtures / "satellite_tracker_reference.json").read_text("utf-8"))
 assert satellite["hours"], "The satellite tracker reference must contain hours."
 for row in satellite["hours"]:
