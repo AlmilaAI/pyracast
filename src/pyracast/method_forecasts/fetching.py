@@ -42,7 +42,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.hosted_weather.roads import next_open_road, open_road
+from pyracast.hosted_weather.roads import next_open_road
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.hosted_weather.store import publish_availability
@@ -243,7 +243,7 @@ class Fetches:
     road: Access = field(init=False)
 
     def __post_init__(self) -> None:
-        self.road = self.access.by(open_road(self.access.mode, Endpoint.SINGLE_RUNS))
+        self.road = self.access
 
     def _buyable(self, held: HeldItem) -> bool:
         if not held.buyable(self.check_at):
