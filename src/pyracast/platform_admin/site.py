@@ -34,6 +34,7 @@ from pyracast.platform_admin import (
     market_collection,
     outreach,
     outreach_comparison,
+    outreach_offers,
     pages,
     passkeys,
     plant_review,
@@ -304,8 +305,7 @@ class PlatformAdminSite(admin.AdminSite):
                 partial(tenant_views.member_removal, site=self),
                 "workspace_member_removal",
             ),
-            *outreach.routes(self),
-            *outreach_comparison.routes(self),
+            *outreach.routes(self, outreach_comparison.pages(self), outreach_offers.pages(self)),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
             (
                 "provider-accounts/",

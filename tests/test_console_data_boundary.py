@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from html import escape
 from typing import Any
@@ -48,7 +48,15 @@ from pyracast.notifications.models import (
     NotificationSettings,
     ReminderSchedule,
 )
-from pyracast.outreach.models import Comparison, OutreachMail, OutreachStatus
+from pyracast.outreach.models import (
+    Comparison,
+    Offer,
+    OutreachFile,
+    OutreachKind,
+    OutreachMail,
+    OutreachStatus,
+)
+from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.plants import events
 from pyracast.plants.models import (
     MethodIssue,
@@ -166,7 +174,12 @@ PAGES = (
     ("workspace_email_people", (), 200),
     # Pages of one company; without its name in the address there is nothing to show.
     ("workspace_email_text", (), 404),
+    ("workspace_email_offer", (), 404),
     ("workspace_email_firm", (), 404),
+    ("workspace_email_offer_edit", ("offer_submission",), 200),
+    ("workspace_email_draft_file", ("offer_submission",), 200),
+    ("workspace_email_file", ("offer_mail_id",), 200),
+    ("workspace_email_offer_answer", ("offer_mail_id",), 302),
     ("workspace_email_comparison", (), 404),
     ("workspace_email_comparison_table", ("comparison_id",), 200),
     ("workspace_email_sender", (), 200),
@@ -184,6 +197,7 @@ POST_ONLY = {
     "workspace_email_draft_deletion",
     "workspace_email_contact_deletion",
     "workspace_email_contact_register",
+    "workspace_email_reminder",
     "workspace_email_register",
     "workspace_email_table",
     "workspace_market_collection_stop",
@@ -239,11 +253,33 @@ def company_mails(system: System) -> tuple[OutreachMail, OutreachMail]:
     return mail(), mail(status=OutreachStatus.SENT, html="<p>Hello</p>", text="Hello", **sent)
 
 
+def company_offer(system: System) -> OutreachMail:
+    mail, _sent = company_mails(system)
+    OutreachMail.objects.filter(pk=mail.pk).update(kind=OutreachKind.OFFER)
+    Offer.objects.create(
+        year=2026,
+        counter=13,
+        mail=mail,
+        plant_name="Plant",
+        legal_name="Company",
+        net_price=84000,
+        vat_rate=20,
+        total_price=100800,
+        starts_on=NOW.date(),
+        ends_on=NOW.date() + timedelta(days=365),
+        valid_until=NOW.date(),
+        terms_version=TERMS_VERSION,
+    )
+    OutreachFile.objects.create(mail=mail, name="offer.pdf", content=b"%PDF-")
+    return mail
+
+
 def console_pages(
     records: ConsoleRecords, pending_region_id: int, passkey_id: int
 ) -> list[tuple[str, int]]:
     system = records.system
     written, sent = company_mails(system)
+    offered = company_offer(system)
     arguments = {
         "run_id": held_run(NOW.replace(hour=0), fetched_at=NOW).pk,
         "change_id": records.change_id,
@@ -256,6 +292,8 @@ def console_pages(
         "account_id": system.account.pk,
         "submission": written.submission,
         "mail_id": sent.pk,
+        "offer_submission": offered.submission,
+        "offer_mail_id": offered.pk,
         "comparison_id": Comparison.objects.create(
             plant=records.plant,
             plant_name=records.plant.name,
@@ -400,7 +438,7 @@ def test_the_console_keeps_customer_values_out_of_pages_and_records(
         response = client.get(url)
         assert response.status_code == status, url
         assert response.headers["Content-Language"] == language, url
-        html = response.content.decode()
+        html = response.content.decode(errors="replace")
         if url == index_url:
             SimpleTestCase().assertInHTML(bridge_notice, html, count=int(not uses_passkey))
             assert (invitation in html) is (not uses_passkey), url

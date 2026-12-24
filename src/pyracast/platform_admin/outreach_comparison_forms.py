@@ -9,39 +9,47 @@ from django.utils.translation import gettext_lazy
 from pyracast.outreach.wording import refuse_figures_and_verdicts
 from pyracast.plants.models import Plant
 from pyracast.plants.report_identity import truncate_label
-from pyracast.platform_admin.outreach_forms import GREETING, LineField, TextForm
+from pyracast.platform_admin.outreach_forms import LineField, TextForm
 
 # The subject has 120 characters; the rest of each line below is far shorter than the difference.
 _NAME_LENGTH = 70
 
 
-def introduction(plant_name: str) -> dict[str, str]:
+def introduction(greeting: str, plant_name: str, *, reads_plan: bool) -> dict[str, str]:
     """For a plant whose figures say nothing yet; it names none."""
     name = truncate_label(plant_name, _NAME_LENGTH)
+    beside = "KGÜP’ünüzle" if reads_plan else "gerçekleşen üretimle"  # noqa: RUF001 -- Turkish copy.
     return {
         "subject": f"{name}: ertesi günün üretim tahmini",
-        "message": f"{GREETING}Pyracast, güneş santrallerinin ertesi günkü üretimini saat saat "
-        "tahmin eder ve her sabah e-postayla gönderir.\n\n"
-        f"{name} için tahminimizi 30 gün ücretsiz deneyip KGÜP’ünüzle kendiniz karşılaştırmak "  # noqa: RUF001 -- Turkish copy.
-        "ister misiniz?",
+        "message": f"{greeting}\n\nPyracast, güneş santrallerinin ertesi günkü üretimini saat "
+        "saat tahmin eder ve her sabah e-postayla gönderir.\n\n"
+        f"{name} için tahminimizi 30 gün ücretsiz deneyip {beside} kendiniz karşılaştırmak "  # noqa: RUF001 -- Turkish copy.
+        "ister misiniz? Deneme kendiliğinden ücretli hizmete dönüşmez; size borç doğurmaz.",
     }
 
 
-def comparison_text(plant_name: str, period: str) -> tuple[str, str]:
+def comparison_text(
+    greeting: str, plant_name: str, period: str, *, to_a_user: bool
+) -> tuple[str, str]:
     name = truncate_label(plant_name, _NAME_LENGTH)
+    we = (
+        ""
+        if to_a_user
+        else "Güneş santrallerine ertesi günün saatlik üretim tahminini gönderiyoruz; "
+    )
     return (
         f"{name}: {period} tahmin karşılaştırması",  # noqa: RUF001 -- Turkish copy.
-        f"{GREETING}{name} için KGÜP’ü ve bizim tahminimizi, gerçekleşen üretimle saat saat "  # noqa: RUF001 -- Turkish copy.
-        "karşılaştırdım.",  # noqa: RUF001 -- Turkish copy.
+        f"{greeting}\n\n{we}{name} için KGÜP’ü ve bizim tahminimizi, gerçekleşen üretimle saat "  # noqa: RUF001 -- Turkish copy.
+        "saat karşılaştırdım.",  # noqa: RUF001 -- Turkish copy.
     )
 
 
-def table_text(plant_name: str) -> tuple[str, str]:
+def table_text(greeting: str, plant_name: str) -> tuple[str, str]:
     name = truncate_label(plant_name, _NAME_LENGTH)
     return (
         f"{name}: saatlik karşılaştırma tablosu",  # noqa: RUF001 -- Turkish copy.
-        f"{GREETING}{name} için istediğiniz saatlik tablo ekte. Her saatin üretimi, ilk KGÜP’ü ve "  # noqa: RUF001 -- Turkish copy.
-        "bizim tahminimiz içindedir.",
+        f"{greeting}\n\n{name} için istediğiniz saatlik tablo ekte. Her saatin üretimi, "
+        "ilk KGÜP’ü ve bizim tahminimiz içindedir.",  # noqa: RUF001 -- Turkish copy.
     )
 
 
@@ -98,11 +106,23 @@ class OwnTextForm(TextForm):
                 label=gettext_lazy("Add last month's comparison with the KGÜP"),
             )
 
+    def add_error(self, field: str | None, error: Any) -> None:
+        """A refused comparison is no longer chosen: the next press sends the text alone."""
+        super().add_error(field, error)
+        if field == "plant":
+            # Unpacking a QueryDict gives lists; its items are the values.
+            self.data = dict(self.data.items()) | {"plant": ""}
+
 
 class ClosingTextForm(TextForm):
     """The figures stand between the text and this sentence."""
 
-    closing = LineField(max_length=300, required=False, label=gettext_lazy("Last sentence"))
+    closing = LineField(
+        max_length=300,
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        label=gettext_lazy("Last sentence"),
+    )
 
     def clean_closing(self) -> str:
         closing: str = self.cleaned_data["closing"]
