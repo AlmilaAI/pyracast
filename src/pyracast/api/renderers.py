@@ -13,4 +13,8 @@ class CustomerJSONRenderer(JSONRenderer):
         accepted_media_type: str | None = None,
         renderer_context: Mapping[str, Any] | None = None,
     ) -> bytes:
-        return super().render(public_source_data(data), accepted_media_type, renderer_context)
+        answer = super().render(data, accepted_media_type, renderer_context)
+        public = super().render(public_source_data(data), accepted_media_type, renderer_context)
+        if public != answer:
+            raise RuntimeError("The word filter would change this answer.")
+        return answer
