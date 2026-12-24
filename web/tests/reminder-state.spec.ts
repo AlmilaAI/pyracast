@@ -43,6 +43,7 @@ const STATES = [
 ] as const;
 
 const LAST = {
+    is_update: false,
     scheduled_for: "2026-01-01T05:00:00Z",
     status: "failed",
     last_error: "mail_rejected",
@@ -122,6 +123,9 @@ async function reminders(
                 workspace_member_count: 0,
                 recipient_limit_exceeded: false,
                 send_time: "09:00",
+                updates: "plan",
+                next_send_at: null,
+                files_plan: true,
                 deliveries,
             },
         }),
@@ -151,6 +155,7 @@ for (const role of ["admin", "viewer"] as const) {
             await plantList(page, null);
             const saved: Delivery = {
                 id: 1,
+                is_update: false,
                 scheduled_for: "2026-01-01T05:00:00Z",
                 status: "sent",
                 last_error: "",
@@ -167,7 +172,13 @@ for (const role of ["admin", "viewer"] as const) {
             };
             await reminders(page, "sending", role === "admin", [
                 saved,
-                { ...saved, id: 2, forecast_status: "current", stale: false },
+                {
+                    ...saved,
+                    id: 2,
+                    is_update: true,
+                    forecast_status: "current",
+                    stale: false,
+                },
             ]);
             await page.goto(
                 `/app/w/1/plants/${region.id}/settings/?view=reminders`,
@@ -198,6 +209,9 @@ for (const role of ["admin", "viewer"] as const) {
                 language === "en" ? "Sent" : "Gönderildi",
             );
             await expect(savedRow).not.toContainText("07:50");
+            const update = language === "en" ? "Update" : "Güncelleme";
+            await expect(savedRow).not.toContainText(update);
+            await expect(currentRow).toContainText(update);
             await expect(currentRow.locator("details > summary")).toContainText(
                 language === "en" ? "Sent" : "Gönderildi",
             );
@@ -318,6 +332,7 @@ for (const [last_error, status, shown] of [
         await reminders(page, "sending", true, [
             {
                 id: 1,
+                is_update: false,
                 scheduled_for: LAST.scheduled_for,
                 status,
                 last_error,
@@ -496,6 +511,7 @@ for (const role of ["admin", "viewer"] as const) {
             await reminders(page, "sending", role === "admin", [
                 {
                     id: 1,
+                    is_update: false,
                     scheduled_for: "2026-01-01T05:00:00Z",
                     status: "skipped",
                     last_error: "restored",

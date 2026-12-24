@@ -53,6 +53,8 @@ const group = (page: Page, address: string) =>
         name: `How ${address} receives the email`,
         exact: true,
     });
+const roleChoices = (page: Page) =>
+    page.getByRole("group", { name: /receives the email$/ });
 const radio = (page: Page, address: string, label: string) =>
     group(page, address).getByRole("radio", { name: label, exact: true });
 const line = (page: Page | Locator, text: string) =>
@@ -1380,7 +1382,7 @@ test("a hidden result is saved with one PUT, without a preview or a review, and 
     const writes = sent(page, isWrite);
     await openReminders(page);
     await hideBox(page).check();
-    await expect(page.getByRole("radio")).toHaveCount(0);
+    await expect(roleChoices(page)).toHaveCount(0);
     const following = answerLater("GET");
     let body: Record<string, unknown>;
     try {
@@ -2958,7 +2960,7 @@ test("a hidden schedule shows the ordinary summary and keeps the stored choices"
     await expect(savedView(page)).toHaveCount(0);
     await expect(line(savedView(page), DEPARTURE)).toHaveCount(0);
     await expect(hideBox(page)).toBeChecked();
-    await expect(page.getByRole("radio")).toHaveCount(0);
+    await expect(roleChoices(page)).toHaveCount(0);
     await hideBox(page).uncheck();
     await expect(radio(page, MEMBER, "Bcc")).toBeChecked();
     await expect(savedView(page)).toHaveCount(0);

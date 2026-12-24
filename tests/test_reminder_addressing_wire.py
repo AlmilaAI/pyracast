@@ -402,7 +402,7 @@ def prepare_shape(system: System, monkeypatch: pytest.MonkeyPatch, shape: str) -
 NO_FIGURES = (
     "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by 15:25."
 )
-FOOTER = "The workspace administrators choose who receives this email."
+FOOTER = "The workspace administrators choose the send time, the updates and the recipients."
 
 
 def expected_text(system: System, shape: str) -> str:
@@ -425,7 +425,8 @@ def expected_text(system: System, shape: str) -> str:
         ]
     else:
         lines = [*heading, NO_FIGURES, "", "Open plant in Pyracast:", plant]
-    return "\n".join([*lines, "", "--", FOOTER, ""])
+    settings = plant.replace("/forecast/", "/settings/?view=reminders")
+    return "\n".join([*lines, "", "--", FOOTER, settings, ""])
 
 
 def assert_shape(message: WireMessage, shape: str, system: System) -> None:

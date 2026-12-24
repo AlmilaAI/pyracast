@@ -843,6 +843,8 @@ test("a paused schedule may be saved without recipients", async ({ page }) => {
         include_workspace_members: false,
         recipients: [],
         language: "en",
+        send_time: "09:00",
+        updates: "plan",
         expected_revision: 0,
         expected_member_set: expect.stringMatching(/^[0-9a-f]{64}$/),
         hide_recipients: true,

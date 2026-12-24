@@ -126,7 +126,10 @@ def stored_roles(system: System) -> tuple[dict[str, str], dict[str, str]]:
     )
 
 
-def events(system: System) -> list[dict[str, int]]:
+SETTINGS = {"send_time": "09:00", "updates": "plan"}
+
+
+def events(system: System) -> list[dict[str, Any]]:
     return list(
         AuditEvent.objects.filter(region=system.region, action="reminder_schedule_updated")
         .order_by("pk")
@@ -218,7 +221,7 @@ def test_a_save_with_roles_stores_them_and_answers_them_to_the_administrator() -
         {alice.email: "bcc", bob.email: "cc"},
     )
     assert events(system) == [
-        {"schedule_revision": 1, "visible_recipients": 3, "visible_outside": 1}
+        SETTINGS | {"schedule_revision": 1, "visible_recipients": 3, "visible_outside": 1}
     ]
 
 
@@ -234,7 +237,7 @@ def test_a_save_without_the_added_members_saves_hidden_and_keeps_every_choice() 
         {"boss@example.com": "to", "new@example.com": ""},
         {alice.email: "bcc", bob.email: "cc"},
     )
-    assert events(system)[-1] == {
+    assert events(system)[-1] == SETTINGS | {
         "schedule_revision": 2,
         "visible_recipients": 0,
         "visible_outside": 0,
@@ -625,8 +628,8 @@ def test_settings_and_confirmation_each_read_one_committed_recipient_list(
     ]
     assert stored_roles(system)[1] == {"bob.new@example.com": "cc"}
     assert events(system) == [
-        {"schedule_revision": 1, "visible_recipients": 3, "visible_outside": 0},
-        {"schedule_revision": 2, "visible_recipients": 3, "visible_outside": 0},
+        SETTINGS | {"schedule_revision": 1, "visible_recipients": 3, "visible_outside": 0},
+        SETTINGS | {"schedule_revision": 2, "visible_recipients": 3, "visible_outside": 0},
     ]
 
 

@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, time
 
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.auth.models import User
@@ -21,6 +21,7 @@ from pyracast.accounts.models import Language, WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.notifications.cancellation import cancel_open_deliveries
 from pyracast.notifications.models import (
+    ForecastUpdates,
     NotificationDelivery,
     NotificationDeliveryError,
     NotificationSettings,
@@ -52,6 +53,11 @@ from pyracast.notifications.recipients import (
     typed_choices,
     workspace,
     workspaces,
+)
+from pyracast.notifications.regular_plan import (
+    leaves_at_change,
+    plan_regular,
+    record_possibly_sent,
 )
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, Region, active_region, approved_at_current_revision
@@ -220,6 +226,8 @@ class ReminderSettings:
     recipients: tuple[str, ...]
     include_workspace_members: bool
     language: str
+    send_time: time
+    updates: str
 
 
 def get_reminder_schedule(
@@ -339,6 +347,8 @@ def record_schedule_update(actor: User, schedule: ReminderSchedule, resolved: Re
         revision=schedule.region.revision,
         details={
             "schedule_revision": schedule.revision,
+            "send_time": schedule.send_time.strftime("%H:%M"),
+            "updates": schedule.updates,
             "visible_recipients": len(visible),
             "visible_outside": sum(resolved.members.member(address) is None for address in visible),
         },
@@ -358,6 +368,8 @@ def configure_reminders(
     expected_member_set: str | None,
     expected_revision: int | None = None,
     hide_recipients: bool = True,
+    send_time: time | None = None,
+    updates: ForecastUpdates | None = None,
     address_roles: Sequence[AddressChoice] | None = None,
     member_roles: Sequence[MemberChoice] | None = None,
     disclosure: str | None = None,
@@ -366,17 +378,12 @@ def configure_reminders(
     """`expected_revision` and `expected_member_set` are what the administrator's form was
     read at; a schedule changed or a member who left or joined since then is refused instead of
     overwritten. The member set is required: `None` is refused like a stale one. A visible result
-    is saved only with the `disclosure` of its preview; a preview binds nothing."""
+    is saved only with the `disclosure` of its preview; a preview binds nothing. A send time or
+    an answer about updates that is not given stays as it is."""
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
     if language not in Language.values:
         raise ValidationError(gettext("A supported reminder language is required."))
-    submitted = ReminderSettings(
-        enabled,
-        tuple(address.strip() for address in recipients),
-        include_workspace_members,
-        language,
-    )
     with transaction.atomic():
         actor = authorize_change(access, tenant_id, role=WorkspaceRole.ADMIN).user
         limit = recipient_limit(lock=True)
@@ -397,6 +404,16 @@ def configure_reminders(
             tuple(row.address for row in explicit),
             schedule.include_workspace_members,
             schedule.language,
+            schedule.send_time,
+            schedule.updates,
+        )
+        submitted = ReminderSettings(
+            enabled,
+            tuple(address.strip() for address in recipients),
+            include_workspace_members,
+            language,
+            send_time or stored.send_time,
+            updates or stored.updates,
         )
         _check_recipients(submitted)
         if enabled and (created or not stored.enabled):
@@ -429,9 +446,14 @@ def configure_reminders(
                 NotificationDeliveryError.CANCELLED_BY_SETTINGS_CHANGE,
                 now,
             )
-        if enabled and not stored.enabled:
-            schedule.effective_from = now
+        moved = stored.enabled and enabled and submitted.send_time != stored.send_time
+        if moved or (stored.enabled and not enabled):
+            record_possibly_sent(schedule, now)
         schedule.enabled, schedule.language = enabled, language
+        schedule.send_time, schedule.updates = submitted.send_time, submitted.updates
+        leaves_now = moved and leaves_at_change(schedule, stored.send_time, now)
+        if moved or (enabled and not stored.enabled):
+            schedule.effective_from = now
         configured = created or submitted != stored or mode or roles != stored_roles or chosen
         if configured:
             schedule.configured_by = actor
@@ -439,4 +461,6 @@ def configure_reminders(
             schedule.revision += 1
             schedule.save()
             record_schedule_update(actor, schedule, Resolved(planned, members, addresses))
+        if leaves_now:
+            plan_regular(schedule, now, now, addresses, recipient_refusal(addresses, limit))
         return schedule

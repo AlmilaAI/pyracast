@@ -84,7 +84,10 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
         "15:25."
         "\n\nOpen plant in Pyracast:\n"
         f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/forecast/"
-        "\n\n--\nThe workspace administrators choose who receives this email."
+        "\n\n--\n"
+        "The workspace administrators choose the send time, the updates and the recipients.\n"
+        f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/settings/"
+        "?view=reminders"
     )
     load = loader.get_template
 

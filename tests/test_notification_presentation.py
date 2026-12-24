@@ -1037,7 +1037,10 @@ def test_render_forecast_bodies_and_footer_helpers_preserve_rendering(
         assert panels_text(0.4505, display_units_for(0.5, "unlicensed")) == f"450.5{NBSP}kWp"
         assert since_day_text(date(2026, 12, 7)) == f"7{NBSP}Dec{NBSP}2026"
         footer = reminder_footer()
-        assert footer == "The workspace administrators choose who receives this email."
+        assert (
+            footer
+            == "The workspace administrators choose the send time, the updates and the recipients."
+        )
         mail = ForecastMail(footer=footer, plant_url=PLANT_URL)
         for source in (context(payload()), context(None, today=None)):
             explicit = "Frozen subject line"
@@ -1061,8 +1064,8 @@ def test_render_forecast_bodies_and_footer_helpers_preserve_rendering(
     with translation.override("tr"):
         assert since_day_text(date(2026, 12, 7)) == f"7{NBSP}Aral\u0131k{NBSP}2026"
         assert (
-            reminder_footer()
-            == "Al\u0131c\u0131lar\u0131 çal\u0131şma alan\u0131 yöneticileri belirler."
+            reminder_footer() == "Gönderim saatini, güncellemeleri ve al\u0131c\u0131lar\u0131 "
+            "çal\u0131şma alan\u0131 yöneticileri belirler."
         )
 
 

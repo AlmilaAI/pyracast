@@ -91,6 +91,10 @@ from tests.support.step_up import with_proof
 from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
+    "files_plan",
+    "is_update",
+    "next_send_at",
+    "updates",
     "workspace_name",
     "forecast_basis",
     "panel_capacity_mwp",

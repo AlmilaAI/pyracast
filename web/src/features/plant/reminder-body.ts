@@ -23,6 +23,8 @@ export function formOf(answer: Answer, draft: Draft) {
     return {
         enabled: draft.enabled ?? answer.enabled,
         language: draft.language ?? answer.language,
+        sendTime: draft.sendTime ?? answer.send_time,
+        updates: draft.updates ?? answer.updates,
         hide: draft.hide ?? answer.hide_recipients,
         include: draft.include ?? answer.include_workspace_members,
         rows: draft.rows ?? rowsOf(answer.addresses?.recipients ?? []),
@@ -78,6 +80,8 @@ export function reminderBody(
     return {
         enabled: form.enabled,
         language: form.language,
+        send_time: form.sendTime,
+        updates: form.updates,
         include_workspace_members: form.include,
         recipients: entered(form.rows),
         hide_recipients: form.hide,
