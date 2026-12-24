@@ -504,13 +504,11 @@ def _today_changed_at(evidence: Evidence, today: TodayKey) -> datetime | None:
     current_key = (today.issue_id, today.version_id)
     days = pinned_days(plant.pk, [prior_key, current_key])
     prior, current = days.get(prior_key), days[current_key]
-    if prior is None:
-        return None
     told = pinned_incidents(plant.pk, cast(list[int], anchor.today_overlay_revision_ids))
     live = overlay_records(
         plant.pk, *local_day_bounds(current.issue.target_date, key.zone), evidence.at
     )
-    if not material_energy_change(
+    if prior is None or not material_energy_change(
         _report_day(evidence, prior, told, cast(int, anchor.today_served_minutes)),
         _report_day(evidence, current, live, key.interval),
         key.units,

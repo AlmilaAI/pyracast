@@ -11,13 +11,15 @@ from pyracast.notifications import preparation, update_causes
 from pyracast.notifications.mail_changes import UpdateCause
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.plants.models import MethodIssue, Plant
+from tests.support.invariants import stored_again
 from tests.support.mail_day import DAY, Step, at, choose, day_of, earlier_forecast, look
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT
+from tests.support.plant_operations import add_capacity_row
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
-from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version
+from tests.support.updated_forecast_mail import MINUTE, Morning, lowered_version, on_record_days
 from tests.support.updated_forecast_mail import morning as morning
 
 LATER = at("18:00", TOMORROW)
@@ -325,6 +327,65 @@ def test_an_update_leaves_without_hours_that_cannot_be_compared(morning: Morning
     lead, *details = said(last())
     assert lead.startswith("The forecast for ")
     assert details == ["Reason: the outage record changed."]
+
+
+@pytest.mark.parametrize("until", [at("19:00"), None])
+def test_an_email_without_today_is_followed_for_tomorrow_alone(
+    morning: Morning, until: datetime | None
+) -> None:
+    m = morning
+    choose(m, "08:00", updates="day")
+    m.publish(SLOT - 20 * MINUTE)
+
+    left = day_of(m, steps={"14:00": lambda: m.outage(at("14:00"), until=until)})
+
+    assert left == ["09:00", *([] if until else ["14:30"])]
+
+
+def test_a_day_that_turns_provisional_is_neither_followed_nor_named(morning: Morning) -> None:
+    m = morning
+    m.configure(at("08:00"), updates="day")
+    row = on_record_days(today(m, SLOT - 20 * MINUTE), 14)
+    m.publish(SLOT - 20 * MINUTE)
+
+    def turn() -> None:
+        stored_again(lowered_version(row, at("10:00")), diagnostics={"method": {"record_days": 13}})
+        m.publish(at("10:00"), 40)
+
+    assert day_of(m, steps={"10:00": turn}) == ["09:00", "10:15"]
+
+    assert said(last())[1:] == [
+        "Reason: the weather forecast was renewed.",
+        "Changed hours: tomorrow 09:00\u201311:00.",
+    ]
+
+
+def test_a_new_forecast_names_the_records_worked_into_it(morning: Morning) -> None:
+    m = morning
+    begin(m, "plan")
+
+    def renewed() -> None:
+        partial = m.outage(at("10:00"), effect="reduced_capacity")
+        added = add_capacity_row(
+            m.system,
+            m.facts.plant,
+            first_day=str(TODAY),
+            export_limit_mw=100,
+            dc_capacity_mw=90,
+            inverter_station_count=28,
+        )
+        assert added.status_code == 200, added.content
+        row = m.publish(at("10:00"), 40)
+        pinned = {"incident_revision_ids": [partial.revisions.get().pk]}
+        stored_again(row, inputs={**row.inputs, **pinned})
+        Plant.objects.update(forecast_updates_dirty_since=None)
+
+    assert day_of(m, steps={"10:00": renewed}) == ["09:00", "10:15"]
+
+    assert said(last())[1] == (
+        "Reason: the outage record changed, the capacity record changed, "
+        "the weather forecast was renewed."
+    )
 
 
 def test_yesterdays_email_is_no_basis_for_today(morning: Morning) -> None:

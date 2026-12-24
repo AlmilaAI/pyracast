@@ -76,8 +76,6 @@ def changed_hours(
     """Of today only the hours that have not begun when the email leaves."""
     units = DisplayUnits.from_payload(current.get("display_units"))
     (old_today, old_tomorrow), (today, tomorrow) = report_days(told), report_days(current)
-    if old_tomorrow.day != tomorrow.day:
-        raise ValueError("The emails are about different days.")
     changed = _changed(old_tomorrow, tomorrow, units)
     total = units.round_summary(figure(tomorrow).value)
     return ChangedHours(
