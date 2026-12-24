@@ -8,7 +8,7 @@ from django.test import override_settings
 
 from pyracast.accounts.mfa import MFAAdapter
 from pyracast.connections.secrets import decrypt_api_key, encrypt_secret
-from tests.support.domain import make_system
+from tests.support.domain import make_system, with_provider_site
 
 pytestmark = pytest.mark.django_db
 OLD_KEY = "test-only-" + "old-master-key"
@@ -17,7 +17,7 @@ NEW_KEY = "test-only-" + "new-master-key"
 
 @pytest.mark.parametrize("migrated", [False, True])
 def test_secret_rotation_preserves_credentials_and_recovery_code_state(migrated: bool) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     with override_settings(SECRET_KEY=OLD_KEY, SECRET_KEY_FALLBACKS=[]):
         system.account.encrypted_api_key = encrypt_secret("provider-key")
         system.account.save(update_fields=["encrypted_api_key"])
@@ -51,7 +51,7 @@ def test_secret_rotation_preserves_credentials_and_recovery_code_state(migrated:
 
 
 def test_invalid_secret_rolls_back_all_reencryption_without_echoing_values() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     system.account.encrypted_api_key = encrypt_secret("provider-key")
     system.account.save(update_fields=["encrypted_api_key"])
     original = system.account.encrypted_api_key
@@ -64,7 +64,7 @@ def test_invalid_secret_rolls_back_all_reencryption_without_echoing_values() -> 
 
 
 def test_empty_fixture_credentials_are_not_rewritten() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     original = system.account.encrypted_api_key
     output = StringIO()
     call_command("reencrypt_secrets", stdout=output)

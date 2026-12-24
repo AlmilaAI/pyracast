@@ -8,7 +8,6 @@ from django.db import DatabaseError
 
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method.levels import METER_LAG_DAYS
-from pyracast.forecasts.faults import DamagedStoredDataError, decoding, log_fault
 from pyracast.method_forecasts.inputs import meter_window, recorded_call
 from pyracast.method_forecasts.latest_production import (
     LatestProductionCache,
@@ -27,6 +26,7 @@ from pyracast.plants.models import (
     MethodIssueOrigin,
     MethodIssueVersion,
 )
+from pyracast.stored_data import DamagedStoredDataError, decoding, log_fault
 
 type LimitKind = Literal["export_limit", "inverter_capacity"]
 

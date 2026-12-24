@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from pyracast.background.deadlines import HEARTBEAT_LAG
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.models import (
     ForecastUpdates,
     NotificationDelivery,

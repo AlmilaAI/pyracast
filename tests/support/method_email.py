@@ -12,7 +12,7 @@ from django.db import transaction
 from openpyxl.writer import excel
 
 from pyracast.accounts.authorization import Member
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.capacity import Values

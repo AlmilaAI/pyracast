@@ -24,7 +24,7 @@ from pyracast.forecasts.historical_upload import (
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, HistoricalReferenceImport
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
-from tests.support.domain import System
+from tests.support.domain import ProviderSystem
 from tests.support.historical_reference_import import system_for_import
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -48,7 +48,7 @@ def days(count: int) -> bytes:
     )
 
 
-def upload(system: System, content: bytes) -> HistoricalReferenceImport:
+def upload(system: ProviderSystem, content: bytes) -> HistoricalReferenceImport:
     return import_historical_upload(
         system.admin,
         system.tenant.pk,
@@ -60,7 +60,7 @@ def upload(system: System, content: bytes) -> HistoricalReferenceImport:
     )[0]
 
 
-def import_page(system: System) -> str:
+def import_page(system: ProviderSystem) -> str:
     return reverse("admin:workspace_historical_import", args=(system.region.pk,))
 
 
@@ -73,7 +73,7 @@ def preview(client: Client, url: str, content: bytes, name: str = "export.json")
     return cast(dict[str, Any], response.json())
 
 
-def command(system: System, path: Path, *options: str) -> str:
+def command(system: ProviderSystem, path: Path, *options: str) -> str:
     output = StringIO()
     call_command(
         "import_historical_reference",

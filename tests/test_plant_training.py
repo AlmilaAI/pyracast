@@ -33,7 +33,12 @@ from pyracast.regions.models import Region
 from pyracast.solar import DAYLIGHT_POLICY
 from tests.support.domain import NOW, declared_start
 from tests.support.invariants import stored_again
-from tests.support.plant_operations import make_plant, ready_run, request_run, snapshot_for
+from tests.support.plant_operations import (
+    make_provider_plant,
+    ready_run,
+    request_run,
+    snapshot_for,
+)
 from tests.support.plant_training import actual_snapshot_for, history
 from tests.support.production_files import enter_observations
 
@@ -43,7 +48,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_durable_fit_freezes_inputs_and_requires_separate_activation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     sources = history(system, plant)
     run = request_run(system, plant)
     assert pending_calibration_ids(NOW) == [run.pk]
@@ -84,7 +89,7 @@ def test_durable_fit_freezes_inputs_and_requires_separate_activation(
 def test_worker_compares_against_the_activation_at_request_time(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     incumbent = ready_run(system, plant)
     incumbent.factor = 0.8
     incumbent.save(update_fields=("factor",))
@@ -110,7 +115,7 @@ def test_worker_compares_against_the_activation_at_request_time(
 def test_worker_uses_identity_for_pinned_reset_and_retries_invalid_incumbent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     reset = reset_calibration(Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk)
     history(system, plant)
     run = request_run(system, plant)
@@ -135,7 +140,7 @@ def test_worker_uses_identity_for_pinned_reset_and_retries_invalid_incumbent(
 def test_negative_power_outside_matched_days_does_not_break_fit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     sources = history(system, plant)
     source = ForecastSnapshot.objects.get(pk=sources[0])
     first_start = datetime.fromisoformat(source.normalized_intervals[0]["start"])
@@ -162,7 +167,7 @@ def test_negative_power_outside_matched_days_does_not_break_fit(
 def test_archived_forecasts_cannot_replace_missing_estimated_actuals(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     sources = history(system, plant)
     for source in ForecastSnapshot.objects.filter(pk__in=sources):
         stored_again(source, source_kind="forecast")
@@ -180,7 +185,7 @@ def test_archived_forecasts_cannot_replace_missing_estimated_actuals(
 def test_actuals_and_meter_cutoff_exclude_later_information(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     sources = history(system, plant)
     CalibrationRun.objects.all().delete()
     first = ForecastSnapshot.objects.get(pk=sources[0])
@@ -204,7 +209,7 @@ def test_actuals_and_meter_cutoff_exclude_later_information(
 
 
 def test_empty_history_is_audited_insufficient(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     assert run_calibration(run.pk, NOW)
     run.refresh_from_db()
@@ -219,7 +224,7 @@ def test_empty_history_is_audited_insufficient(monkeypatch: pytest.MonkeyPatch) 
 def test_lease_recovery_duplicate_and_old_owner_publication(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     first = training._claim(run.pk, NOW)
     assert first is not None
@@ -238,7 +243,7 @@ def test_lease_recovery_duplicate_and_old_owner_publication(
 
 
 def test_worker_revalidates_binding_and_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
     assert not run_calibration(run.pk, NOW)
@@ -250,7 +255,7 @@ def test_worker_revalidates_binding_and_configuration(monkeypatch: pytest.Monkey
 def test_revision_or_approval_change_during_fit_cannot_publish(
     monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     original = fit_calibration
 
@@ -280,7 +285,7 @@ def test_revision_or_approval_change_during_fit_cannot_publish(
 
 
 def test_source_errors_retry_bounded_and_sanitized(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
 
     def fail(*args: Any, **kwargs: Any) -> FitResult:
@@ -298,7 +303,7 @@ def test_source_errors_retry_bounded_and_sanitized(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.parametrize("case", ["future_cutoff", "exhausted", "expired_lease"])
 def test_invalid_or_interrupted_run_state(monkeypatch: pytest.MonkeyPatch, case: str) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     if case == "future_cutoff":
         run.cutoff_at = NOW + LEASE_DURATION + timedelta(seconds=1)
@@ -314,7 +319,7 @@ def test_invalid_or_interrupted_run_state(monkeypatch: pytest.MonkeyPatch, case:
 
 
 def test_worker_clock_and_dispatch_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     with pytest.raises(ValidationError):
         run_calibration(run.pk, datetime(2026, 11, 9))
@@ -327,7 +332,7 @@ def test_worker_clock_and_dispatch_bounds(monkeypatch: pytest.MonkeyPatch) -> No
 def test_meter_native_intervals_are_frozen_before_hourly_fitting(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = actual_snapshot_for(system, date(2026, 11, 8))
     source.normalized_intervals[0]["power_kw"] = 120 / 130
     source.normalized_intervals[1]["power_kw"] = 80 / 130
@@ -353,7 +358,7 @@ def test_meter_native_intervals_are_frozen_before_hourly_fitting(
 def test_publication_and_failure_include_elapsed_lock_wait(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     lease = training._claim(run.pk, NOW)
     assert lease is not None
@@ -372,7 +377,7 @@ def test_publication_and_failure_include_elapsed_lock_wait(
 def test_training_uses_latest_actuals_available_at_request_cutoff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     sources = history(system, plant)
     intervals = []
     for offset, source_id in enumerate(sources):
@@ -412,7 +417,7 @@ def test_training_uses_latest_actuals_available_at_request_cutoff(
 def test_concurrent_delivery_only_publishes_one_calibration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     fitting, release = Event(), Event()
 
@@ -447,7 +452,7 @@ def test_concurrent_delivery_only_publishes_one_calibration(
 def test_worker_failure_logs_type_and_origin_not_message(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
 
     def fail(*args: Any, **kwargs: Any) -> FitResult:
@@ -471,7 +476,7 @@ def test_worker_failure_logs_type_and_origin_not_message(
 def test_lost_lease_is_logged(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     lease = training._claim(run.pk, NOW)
     assert lease is not None
@@ -494,7 +499,7 @@ def test_terminal_claim_failure_is_logged(
     attempts: int,
     reason: str,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     run.attempts = attempts
     if reason == "invalid_cutoff":
@@ -509,7 +514,7 @@ def test_terminal_claim_failure_is_logged(
 def test_fit_completion_logs_duration(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     run_calibration(run.pk, NOW)
     [message] = [

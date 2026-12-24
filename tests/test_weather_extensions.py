@@ -169,7 +169,7 @@ def test_earlier_recorded_history_start_is_not_clamped_by_approval_window(
 def test_extension_discovery_and_dispatch_acquire_earlier_verified_runs_at_existing_feed(
     weather: WeatherScenario,
 ) -> None:
-    plant = weather.plant(reference_days=(TODAY - 4 * DAY, FIRST))
+    plant = weather.plant()
     _reading(plant, TODAY - 4 * DAY)
     _reading(plant, FIRST)
     seed_held(plant, complete_horizon(ANNUAL_FLOOR))
@@ -334,7 +334,7 @@ def test_approval_and_move_review_quote_extension_demand_and_reject_concealed_gr
 def test_extension_purchases_request_no_recomputed_past_forecasts(
     weather: WeatherScenario,
 ) -> None:
-    plant = weather.plant(reference_days=(FIRST,))
+    plant = weather.plant()
     _reading(plant, FIRST)
     feed = _ready(plant)
     _facts(weather, plant)
@@ -1021,7 +1021,7 @@ def test_inventory_delta_uses_available_daylight_pairs_and_rejects_changed_evide
 ) -> None:
     from pyracast.method_forecasts.management.commands.rehearse_weather_feeds import rehearsal
 
-    plant = weather.plant(reference_days=(FIRST,))
+    plant = weather.plant()
     _reading(plant, FIRST)
     feed = _ready(plant)
     _facts(weather, plant)
@@ -2033,7 +2033,7 @@ def test_inventory_preserves_unserved_and_no_feed_records_without_inventing_pair
     from pyracast.method_forecasts.management.commands.inventory_earlier_weather import inventory
 
     weather.plant("Unsupported", mounting="fixed")
-    plant = weather.plant("Pending rollover", reference_days=(FIRST,))
+    plant = weather.plant("Pending rollover")
     _facts(weather, plant)
     _reading(plant, FIRST)
     weather.feeds(plant).update(contract_sha256="f" * 64)

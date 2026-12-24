@@ -17,9 +17,8 @@ from pyracast.forecast_method.levels import (
     MIN_METER_DAYS,
     MIN_METER_HOURS,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, covering
-from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.layout import plant_version
 from pyracast.plants.models import (
     INVERTER_AC_SERIES,
@@ -37,7 +36,7 @@ from pyracast.shared_correction.version import (
     open_blend_v5_shared,
     record_days,
 )
-from pyracast.solar import daylight_window
+from pyracast.solar import daylight_window, forecast_cutoff
 
 from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
 from .computed_day import ComputedDay, RefusedDay

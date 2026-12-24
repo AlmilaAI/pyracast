@@ -31,8 +31,8 @@ from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.capacity import first_capacity_day
 from pyracast.plants.models import Plant, PlantMethodFacts
-from pyracast.plants.operations import current_configuration, revise_plant
-from pyracast.plants.parameters import PlantParameters
+from pyracast.plants.operations import revise_plant
+from pyracast.plants.parameters import declared_parameters
 from tests.support.domain import NOW
 from tests.support.method_email import (
     MORNING,
@@ -379,12 +379,11 @@ def test_a_plant_renamed_during_composition_keeps_one_name_in_the_email(
     issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     (delivery_id,) = enqueue_due(SLOT)
     rendering, release = held_rendering(monkeypatch)
-    declared = PlantParameters.of(
-        "New name", current_configuration(Plant.objects.get(pk=facts.plant_id))
-    )
+    declared = declared_parameters(Plant.objects.get(pk=facts.plant_id))
+    assert declared is not None
     first_day = first_capacity_day(facts.plant_id)
     assert first_day is not None
-    renamed_parameters = replace(declared, production_start=first_day)
+    renamed_parameters = replace(declared, name="New name", production_start=first_day)
     renamer: list[int] = []
     renaming = Event()
 

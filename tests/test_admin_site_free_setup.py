@@ -23,7 +23,7 @@ from pyracast.regions.operations import configure_binding, correct_location
 from tests.support.admin_setup import admin_system, form_fields, setup_input, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, provider_key
+from tests.support.domain import NOW, FakeAdapter, ProviderSystem, provider_key
 from tests.support.method_email import issue
 from tests.support.method_issues import HISTORY_FROM, enrol_capacity
 from tests.support.ob4 import (
@@ -270,7 +270,7 @@ def test_missing_forecast_details_use_a_plain_waiting_notice(
 
 
 @pytest.fixture
-def provider_plant() -> System:
+def provider_plant() -> ProviderSystem:
     system = admin_system()
     submitted_plant(system)
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
@@ -278,7 +278,7 @@ def provider_plant() -> System:
 
 
 def test_provider_setup_renders_an_account_choice_from_projected_fields(
-    provider_plant: System, unrelated_account: ProviderAccount
+    provider_plant: ProviderSystem, unrelated_account: ProviderAccount
 ) -> None:
     client, _ = verified_admin()
     with CaptureQueriesContext(connection) as queries:
@@ -318,7 +318,7 @@ def test_provider_setup_renders_an_account_choice_from_projected_fields(
     ],
 )
 def test_provider_validation_explains_the_quota_without_promising_a_customer_forecast(
-    provider_plant: System, language: str, quota: str, obsolete: str
+    provider_plant: ProviderSystem, language: str, quota: str, obsolete: str
 ) -> None:
     client, _ = verified_admin()
     html = get_html(client, plant_url(provider_plant.region), language)
@@ -328,7 +328,7 @@ def test_provider_validation_explains_the_quota_without_promising_a_customer_for
 
 
 def test_approved_provider_plant_keeps_validation_and_uses_the_short_approval_message(
-    provider_plant: System,
+    provider_plant: ProviderSystem,
 ) -> None:
     system = provider_plant
     client, _ = verified_admin()
@@ -355,7 +355,7 @@ def test_approved_provider_plant_keeps_validation_and_uses_the_short_approval_me
 
 
 def test_moved_provider_plant_keeps_history_without_an_unusable_validation_action(
-    provider_plant: System,
+    provider_plant: ProviderSystem,
 ) -> None:
     system = provider_plant
     approve_region(
@@ -463,7 +463,7 @@ def test_validating_a_region_without_a_site_is_refused_and_spends_no_provider_re
 
 @pytest.mark.parametrize("action", ["configure", "validate"])
 def test_provider_conflict_hides_approval_and_validation_until_reload(
-    provider_plant: System, action: str
+    provider_plant: ProviderSystem, action: str
 ) -> None:
     system = provider_plant
     client, _ = verified_admin()
@@ -491,7 +491,7 @@ def test_provider_conflict_hides_approval_and_validation_until_reload(
 
 
 def test_saving_setup_from_before_an_account_key_change_requires_reloading(
-    provider_plant: System,
+    provider_plant: ProviderSystem,
 ) -> None:
     system = provider_plant
     client, _ = verified_admin()
@@ -515,7 +515,7 @@ def test_saving_setup_from_before_an_account_key_change_requires_reloading(
 
 
 def test_page_opened_without_a_site_refuses_approval_after_a_replacement_is_saved(
-    provider_plant: System,
+    provider_plant: ProviderSystem,
 ) -> None:
     system = provider_plant
     region = system.region

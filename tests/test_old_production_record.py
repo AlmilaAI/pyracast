@@ -15,7 +15,7 @@ from pyracast.accounts.acting import ActingRole
 from pyracast.accounts.authorization import ActedBy, Member
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue_basis, production_record
 from pyracast.notifications.jobs import process_notification

@@ -4,7 +4,7 @@ import pytest
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion

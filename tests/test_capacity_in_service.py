@@ -20,7 +20,7 @@ from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timelin
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import live_partial_outages
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import MeasurementBasis, MethodIssue, ProductionObservation

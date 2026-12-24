@@ -31,8 +31,8 @@ from pyracast.trash import purge_expired, restore_region, trash_region
 from tests.support.domain import NOW, FakeAdapter
 from tests.support.jobs import calculate, collect, publish
 from tests.support.kinds import stub_actors
-from tests.support.notifications import SLOT, configured, saved
-from tests.support.plant_operations import make_plant, request_run
+from tests.support.notifications import SLOT, configured
+from tests.support.plant_operations import make_plant, make_provider_plant, request_run
 from tests.support.trash_boundaries import _race_before_region_lock
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -41,7 +41,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_trashed_location_blocks_domain_and_restores_access(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -66,7 +66,7 @@ def test_trashed_location_blocks_domain_and_restores_access(
 def test_region_trash_prevents_inflight_publication_and_new_jobs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     job = CollectionJob.objects.get()
     lease = claim(job.pk, NOW)
     assert lease is not None
@@ -162,7 +162,6 @@ def test_collection_candidate_purged_before_region_lock(monkeypatch: pytest.Monk
 def test_reminder_candidate_purged_before_region_lock(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, _ = configured()
-    saved(system)
 
     def purge() -> None:
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
@@ -179,7 +178,7 @@ def test_reminder_candidate_purged_before_region_lock(monkeypatch: pytest.Monkey
 def test_calibration_identity_purged_before_region_lock(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
 
     def purge() -> None:

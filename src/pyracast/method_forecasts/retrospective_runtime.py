@@ -19,7 +19,6 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import RETROSPECTIVE_UNIT
 from pyracast.forecast_method.contract import MethodInput
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.hosted_weather.models import HostedRunWithdrawal
 from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
@@ -34,6 +33,7 @@ from pyracast.plants.models import (
 )
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import RegionStatus
+from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import in_update_window
 
 from . import issue

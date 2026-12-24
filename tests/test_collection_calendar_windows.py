@@ -21,7 +21,7 @@ from pyracast.forecasts.models import (
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.providers import FixtureProvider, SolcastProvider
-from tests.support.domain import make_system
+from tests.support.domain import make_system, with_provider_site
 from tests.support.invariants import stored_again
 from tests.support.jobs import collect
 from tests.support.providers import binding_for
@@ -127,7 +127,7 @@ def actual_job(binding_id: int) -> CollectionJob:
 
 @pytest.mark.django_db(transaction=True)
 def test_archived_daylight_skips_actuals_api_despite_missing_nights() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     snapshot = archive_actuals(system.binding.pk)
     snapshot.normalized_intervals = [
         row
@@ -160,7 +160,7 @@ def test_archived_daylight_skips_actuals_api_despite_missing_nights() -> None:
 def test_actuals_requests_only_contiguous_lookback_needed_for_missing_daylight(
     missing_after: datetime | None, hours: str
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     if missing_after is not None:
         archive_actuals(system.binding.pk, missing_after=missing_after)
     system.account.encrypted_api_key = encrypt_secret("test-credential")
@@ -185,7 +185,7 @@ def test_actuals_requests_only_contiguous_lookback_needed_for_missing_daylight(
 
 @pytest.mark.django_db(transaction=True)
 def test_same_slot_pair_is_durable_and_concurrent_redelivery_uses_one_actuals_request() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     system.account.encrypted_api_key = encrypt_secret("test-credential")
     system.account.save(update_fields=("encrypted_api_key",))
     barrier = Barrier(2)
@@ -235,7 +235,7 @@ def test_same_slot_pair_is_durable_and_concurrent_redelivery_uses_one_actuals_re
 
 @pytest.mark.django_db(transaction=True)
 def test_paired_actuals_cannot_spend_reserved_future_forecast_quota() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     CollectionJob.objects.update(status="succeeded")
     system.account.encrypted_api_key = encrypt_secret("test-credential")
     system.account.daily_quota = 3
@@ -271,7 +271,7 @@ def test_paired_actuals_cannot_spend_reserved_future_forecast_quota() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_the_former_clock_ends_its_paired_actuals_but_leaves_nightly_actuals_due() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     paired = actual_job(system.binding.pk)
     CollectionJob.objects.filter(pk=paired.pk).update(scheduled_for=MORNING + timedelta(minutes=5))
     night = CollectionJob.objects.create(
@@ -290,7 +290,7 @@ def test_the_former_clock_ends_its_paired_actuals_but_leaves_nightly_actuals_due
 
 @pytest.mark.django_db(transaction=True)
 def test_polar_night_does_not_require_archived_nighttime_values() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     system.binding.latitude = 89
     system.binding.longitude = 0
     system.binding.timezone = "UTC"
@@ -307,7 +307,7 @@ def test_polar_night_does_not_require_archived_nighttime_values() -> None:
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("damage", ["null", "gap", "unfinished_native"])
 def test_newer_actuals_coverage_masks_old_valid_rows_when_planning_refresh(damage: str) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     archive_actuals(system.binding.pk)
     job = actual_job(system.binding.pk)
     CollectionJob.objects.filter(pk=job.pk).update(status="succeeded")
@@ -342,7 +342,7 @@ def test_newer_actuals_coverage_masks_old_valid_rows_when_planning_refresh(damag
 
 @pytest.mark.django_db(transaction=True)
 def test_imported_reference_cannot_suppress_native_actuals_collection() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     snapshot = archive_actuals(system.binding.pk)
     reference = HistoricalReferenceImport.objects.create(
         binding=system.binding,
@@ -399,7 +399,7 @@ def test_polar_day_requires_the_full_available_elapsed_window(
 
 @pytest.mark.django_db(transaction=True)
 def test_separate_actuals_jobs_cannot_hold_the_same_binding_lease_concurrently() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     paired = actual_job(system.binding.pk)
     night = CollectionJob.objects.create(
         binding=system.binding,

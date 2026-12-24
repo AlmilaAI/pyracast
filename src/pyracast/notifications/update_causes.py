@@ -5,7 +5,7 @@ from typing import cast
 
 from pyracast.background.failures import limited_read
 from pyracast.incidents.evidence import pinned_incidents
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.issued_days import PinnedDay, forward_identity, pinned_days
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.notifications.delivery_ends import last_told_of_today

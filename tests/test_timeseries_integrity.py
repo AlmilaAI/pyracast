@@ -23,14 +23,21 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, make_system, plant_today, seed_binding
+from tests.support.domain import (
+    NOW,
+    System,
+    make_system,
+    plant_today,
+    seed_binding,
+    with_provider_site,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture
 def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
-    system = make_system()
+    system = with_provider_site(make_system())
     plant = Plant.objects.create(region=system.region, name="First")
     tenant = Tenant.objects.create(name="Other tenant")
     region = Region.objects.create(
@@ -50,10 +57,10 @@ def owners() -> tuple[System, PlantConfiguration, PlantConfiguration]:
         region_id=plant.region_id,
         plant=plant,
         binding=system.binding,
-        region_revision=system.binding.region_revision,
-        latitude=system.binding.latitude,
-        longitude=system.binding.longitude,
-        timezone=system.binding.timezone,
+        region_revision=system.region.revision,
+        latitude=system.region.latitude,
+        longitude=system.region.longitude,
+        timezone=system.region.timezone,
         revision=1,
         created_by=system.member,
     )

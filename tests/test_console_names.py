@@ -29,7 +29,7 @@ from pyracast.regions.models import AuditAction, LocationChangeStatus, Region, R
 from pyracast.regions.operations import request_location_change
 from tests.support.admin_setup import admin_system, setup_url, submitted_plant
 from tests.support.api import verified_admin
-from tests.support.domain import make_system, plant_today
+from tests.support.domain import make_system, plant_today, with_provider_site
 from tests.support.plant_operations import make_plant
 from tests.support.sites import submit_site
 from tests.support.workspaces import verified_account
@@ -274,7 +274,7 @@ def test_an_approved_plant_review_shows_its_technical_details_without_revisions(
     ],
 )
 def test_a_location_review_names_the_new_approval(language: str, warning: str) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     request_location_change(
         Member(system.member),
         system.region.pk,
@@ -450,7 +450,7 @@ def test_the_mail_records_name_the_plant_review_roles_and_outcomes(
 def test_the_record_browser_shows_a_waiting_location_change_in_review(
     language: str, state: str
 ) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     request_location_change(
         Member(system.member),
         system.region.pk,
@@ -488,7 +488,7 @@ def test_the_record_browser_names_the_forecast_email_settings(
 def test_the_provider_account_list_counts_requests_by_the_utc_day(
     language: str, column: str
 ) -> None:
-    make_system()
+    with_provider_site(make_system())
     html = page(reverse("admin:workspace_provider_accounts"), language)
     assert f'<th scope="col" class="cell-fit">{column}</th>' in html
     assert f'<td data-label="{column}">' in html

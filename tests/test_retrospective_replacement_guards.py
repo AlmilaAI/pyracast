@@ -11,7 +11,6 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.background.failures import ItemsFailedError
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.candidates import review_candidate, take_back_refusal
 from pyracast.incidents.evidence import select_incidents
@@ -39,6 +38,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.regions.models import Region
+from pyracast.stored_data import DamagedStoredDataError
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
 from tests.support.incident_calibration import incident
 from tests.support.method_issues import capacity_of, count_stations, fake_version, recorded_access

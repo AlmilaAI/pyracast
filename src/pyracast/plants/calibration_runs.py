@@ -9,7 +9,7 @@ from django.db import models
 from django.utils import timezone
 
 from pyracast.background.lease import release, take
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, covering, limit_changes, local_day
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.incident_policy import pin_incidents

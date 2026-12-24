@@ -8,7 +8,7 @@ from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.validation import validate_binding
 from pyracast.regions.models import Region
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.jobs import calculate, collect
 from tests.support.providers import replace_key
 
@@ -20,7 +20,7 @@ MORNING = NOW.replace(hour=5, minute=40) + timedelta(days=1)
 def test_revalidation_after_cutoff_recovers_tomorrows_job_without_duplicate_requests(
     existing_stale_job: bool,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     initial = CollectionJob.objects.get()
     assert collect(initial.pk, FakeAdapter(), calculate, NOW)
     cutoff = MORNING
@@ -62,7 +62,7 @@ def test_revalidation_after_cutoff_recovers_tomorrows_job_without_duplicate_requ
 
 
 def test_first_approval_after_cutoff_does_not_backfill_a_preapproval_slot() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     approval_time = NOW + timedelta(hours=1)
     initial = approve_region(
@@ -76,7 +76,7 @@ def test_first_approval_after_cutoff_does_not_backfill_a_preapproval_slot() -> N
 
 
 def test_approval_acquisition_runs_outside_the_morning_without_enabling_other_slots() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     initial = approve_region(
         system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
@@ -98,7 +98,7 @@ def test_approval_acquisition_runs_outside_the_morning_without_enabling_other_sl
 
 
 def test_scheduler_requires_durable_approval_history() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
     Region.objects.filter(pk=system.region.pk).update(
         status="approved",
@@ -112,7 +112,7 @@ def test_scheduler_requires_durable_approval_history() -> None:
 
 
 def test_revalidation_does_not_reset_a_failed_jobs_retry_budget() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     cutoff = MORNING
     enqueue_due(cutoff)
     job = CollectionJob.objects.get(scheduled_for=cutoff, endpoint="forecasts")

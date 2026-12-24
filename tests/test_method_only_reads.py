@@ -10,7 +10,7 @@ from django.test import Client
 
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import (
     CalibrationRun,
     ForecastSeries,
@@ -18,9 +18,14 @@ from pyracast.plants.models import (
     ProductionObservation,
     PublishedSeries,
 )
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem, System, with_provider_site
 from tests.support.invariants import stored_again
-from tests.support.performance_history import activated_calibration, estimated_actuals
+from tests.support.performance_history import (
+    ProviderReads,
+    activated_calibration,
+    estimated_actuals,
+    with_provider_archive,
+)
 from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -142,7 +147,7 @@ def _other_answers(read: SeriesReads) -> dict[str, bytes]:
     return answers
 
 
-def _seed_archives(read: SeriesReads) -> None:
+def _seed_archives(read: ProviderReads) -> None:
     configuration = read.plant.current_configuration
     assert configuration is not None
     active = activated_calibration(
@@ -177,10 +182,10 @@ def _seed_archives(read: SeriesReads) -> None:
         )
 
 
-def _store_legacy_forecasts(system: System, plant: Plant) -> None:
+def _store_legacy_forecasts(system: ProviderSystem, plant: Plant) -> None:
     for offset in range(-3, 3):
         day = local_day(offset)
-        start, _ = local_day_bounds(day, system.binding.timezone)
+        start, _ = local_day_bounds(day, system.region.timezone)
         snapshot = publish_snapshot(
             snapshot_for(system, day, collected_at=min(NOW, start) - timedelta(hours=12))
         )
@@ -245,7 +250,7 @@ def test_customer_answers_do_not_change_when_legacy_forecasts_are_stored(
         sum(1 for day in full_perf["days"] if day["reason"] == "full_outage" and day["hours"]) == 3
     )
 
-    _seed_archives(read)
+    _seed_archives(with_provider_archive(read))
     _record_series(read.system, read.plant, ForecastSeries.SOLCAST, NOW - timedelta(seconds=1))
 
     after = _forecast_answers(read)
@@ -262,11 +267,11 @@ def test_legacy_forecasts_alone_leave_customer_figures_empty(
     client: Client, monkeypatch: pytest.MonkeyPatch, role: WorkspaceRole
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    _store_legacy_forecasts(system, plant)
+    _store_legacy_forecasts(with_provider_site(system), plant)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
     for offset in range(-3, 0):
-        start, _ = local_day_bounds(local_day(offset), system.binding.timezone)
+        start, _ = local_day_bounds(local_day(offset), system.region.timezone)
         ProductionObservation.objects.bulk_create(
             ProductionObservation(
                 plant=plant,
@@ -312,7 +317,7 @@ def test_legacy_forecasts_alone_leave_customer_figures_empty(
         ] * 3
 
 
-def _legacy_forecast(read: SeriesReads) -> int:
+def _legacy_forecast(read: ProviderReads) -> int:
     snapshot = read.snapshot(-1)
     issuance = read.plant.forecastissuance_set.get(snapshot=snapshot, target_date=local_day(-1))
     for result in issuance.payloads.values():
@@ -327,7 +332,7 @@ def _legacy_forecast(read: SeriesReads) -> int:
 def test_a_saved_forecast_supplies_no_customer_figures(
     series_reads: SeriesReads, recorded: bool
 ) -> None:
-    forecast_id = _legacy_forecast(series_reads)
+    forecast_id = _legacy_forecast(with_provider_archive(series_reads))
     if recorded:
         _record_series(
             series_reads.system,
@@ -361,7 +366,7 @@ def test_a_saved_forecast_supplies_no_customer_figures(
 
 @pytest.mark.parametrize("endpoint", ["forecast", "days", "performance"])
 def test_each_day_read_has_its_own_figure_states(series_reads: SeriesReads, endpoint: str) -> None:
-    _legacy_forecast(series_reads)
+    _legacy_forecast(with_provider_archive(series_reads))
     series_reads.issue(-3)
     series_reads.meter(-3)
     if endpoint == "forecast":

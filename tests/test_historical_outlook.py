@@ -5,12 +5,12 @@ import pytest
 
 from pyracast.forecasts.history import select_actual_snapshot
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import (
-    make_plant,
+    make_provider_plant,
     snapshot_for,
 )
 
@@ -18,7 +18,9 @@ pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 8)
 
 
-def actuals(system: System, *, acquired: datetime = NOW - timedelta(hours=1)) -> ForecastSnapshot:
+def actuals(
+    system: ProviderSystem, *, acquired: datetime = NOW - timedelta(hours=1)
+) -> ForecastSnapshot:
     snapshot = snapshot_for(system, DAY, collected_at=acquired, source_kind="estimated_actuals")
     start, end = local_day_bounds(DAY, system.binding.timezone)
     snapshot.available_at = acquired
@@ -48,7 +50,7 @@ def actuals(system: System, *, acquired: datetime = NOW - timedelta(hours=1)) ->
 def test_history_selection_excludes_unavailable_or_unmatched_revisions(
     monkeypatch: pytest.MonkeyPatch, changes: dict[str, Any]
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     original = actuals(system, acquired=NOW - timedelta(hours=2))
     changed = actuals(system)
     stored_again(ForecastSnapshot.objects.get(pk=changed.pk), **changes)
@@ -60,7 +62,7 @@ def test_history_selection_excludes_unavailable_or_unmatched_revisions(
 def test_history_selection_keeps_acquisition_and_publication_cutoffs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     first = actuals(system, acquired=NOW - timedelta(hours=2))
     second = actuals(system)
     second.available_at = NOW
@@ -78,7 +80,7 @@ def test_history_selection_keeps_acquisition_and_publication_cutoffs(
 def test_history_selection_preserves_complete_day_when_newer_rolling_window_is_partial(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     complete = actuals(system, acquired=NOW - timedelta(hours=2))
     partial = actuals(system)
     partial.normalized_intervals = partial.normalized_intervals[6:]

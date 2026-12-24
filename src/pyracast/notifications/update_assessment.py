@@ -8,7 +8,7 @@ from django.db.models import F, Q
 
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.models import PARTIAL_EFFECTS, WHOLE_PLANT_EFFECTS, IncidentRevision
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.forecast_update_scope import (
     FORECAST_UPDATE_MAX_ATTEMPTS,
     assess_plant_calls,

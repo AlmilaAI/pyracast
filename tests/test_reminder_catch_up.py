@@ -65,7 +65,6 @@ from tests.support.notifications import (
     member_set,
     parsed,
     reminder_schedule_payload,
-    saved,
     smtp_wire,
 )
 
@@ -1069,8 +1068,7 @@ def test_a_temporary_refusal_then_an_acceptance_sends_one_late_email() -> None:
 def test_the_release_day_ends_with_one_email(
     earlier: str | None, emails: int, rows: int, released: str
 ) -> None:
-    system, schedule = configured()
-    saved(system)
+    _system, schedule = configured()
     if earlier:
         row = delivery_at(schedule, SLOT + 30 * MINUTE)
         NotificationDelivery.objects.filter(pk=row.pk).update(status=earlier)

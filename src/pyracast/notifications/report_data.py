@@ -7,14 +7,13 @@ from django.db import DatabaseError
 from django.utils import translation
 
 from pyracast.background.failures import log_failure
-from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.open_losses import (
     OpenLossPrompt,
     StopQuestionKind,
     open_loss_prompts_known_at,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
@@ -35,6 +34,7 @@ from pyracast.plants.method_outlook import issued_overlays, overlay_method_figur
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.regime import with_latest_regime
 from pyracast.plants.report_identity import mail_plant_name
+from pyracast.stored_data import DamagedStoredDataError, log_fault
 
 logger = logging.getLogger(__name__)
 OPEN_LOSS_PROMPT_FAILED = "notification_open_loss_prompt_failed"

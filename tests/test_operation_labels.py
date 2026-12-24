@@ -32,6 +32,7 @@ from pyracast.plants.models import (
 )
 from tests.support.api import verified_admin
 from tests.support.delivery_health import NOW
+from tests.support.domain import with_provider_site
 from tests.support.metering import connected
 from tests.support.notifications import freeze
 
@@ -73,6 +74,7 @@ def test_the_operations_tables_label_statuses_and_errors_in_turkish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant, _ = connected(monkeypatch)
+    system = with_provider_site(system)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     for status, error in (("superseded", ""), ("failed", "attempt_limit")):
         CalibrationRun.objects.create(
@@ -98,7 +100,7 @@ def test_the_operations_tables_label_statuses_and_errors_in_turkish(
     schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=NOW + timedelta(minutes=1),
         preparation_deadline=NOW + PREPARATION_GRACE,
         available_at=NOW,

@@ -11,7 +11,7 @@ from pyracast.plants.models import (
     PlantEvent,
 )
 from tests.support.calibration_automation import declare_native_sources, evaluated_run, promote
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_provider_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -48,7 +48,7 @@ def _suspect(run: CalibrationRun, **changes: object) -> None:
 def test_first_calibration_is_promoted_despite_a_suspected_derating(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = evaluated_run(system, plant)
     _suspect(run)
     set_calibration_automation(
@@ -60,7 +60,7 @@ def test_first_calibration_is_promoted_despite_a_suspected_derating(
 def test_suspected_derating_pauses_promotion_over_an_active_calibration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     first = evaluated_run(system, plant)
     first.window_start, first.window_end = date(2026, 10, 1), date(2026, 10, 30)
     first.result["holdout_day_dates"] = [date(2026, 10, day).isoformat() for day in range(24, 31)]

@@ -4,7 +4,7 @@ from django.utils import timezone
 from pyracast.connections.contracts import ProviderError
 from pyracast.forecasts.validation import validate_binding
 from pyracast.regions.models import AuditEvent
-from tests.support.domain import FakeAdapter, make_system
+from tests.support.domain import FakeAdapter, make_system, with_provider_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -14,7 +14,7 @@ def refuse() -> None:
 
 
 def test_a_failed_validation_writes_one_audit_line_naming_its_binding_and_cause() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
 
     with pytest.raises(ProviderError):
         validate_binding(system.admin, system.binding.pk, FakeAdapter(refuse), timezone.now())
@@ -34,7 +34,7 @@ def test_a_failed_validation_writes_one_audit_line_naming_its_binding_and_cause(
 
 
 def test_a_successful_validation_writes_only_its_own_audit_line() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
 
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
 

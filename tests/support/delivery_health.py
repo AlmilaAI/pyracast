@@ -11,7 +11,7 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
 )
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
-from tests.support.domain import System
+from tests.support.domain import ProviderSystem
 from tests.support.method_issues import capacity_of
 
 NOW = datetime(2026, 11, 12, 13, tzinfo=UTC)
@@ -54,7 +54,7 @@ def weather_issue(
     )
 
 
-def recent_forecast(system: System, at: datetime = NOW) -> ForecastSnapshot:
+def recent_forecast(system: ProviderSystem, at: datetime = NOW) -> ForecastSnapshot:
     job = CollectionJob.objects.get(binding=system.binding)
     job.status = "succeeded"
     job.save(update_fields=("status",))

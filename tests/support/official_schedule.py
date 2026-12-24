@@ -13,7 +13,6 @@ from pyracast.epias import (
     kgup_items,
     publication_digest,
 )
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.market_admission import manual_request
 from pyracast.metering.models import (
     EpiasConnection,
@@ -30,7 +29,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.approvals import approve_region
-from tests.support.domain import FakeAdapter, System, plant_today, seed_binding
+from tests.support.domain import System, plant_today
 from tests.support.meter_periods import seed_activation
 from tests.support.sites import submit_site
 
@@ -144,7 +143,6 @@ def verified_schedule(
     now: datetime,
     *,
     name: str,
-    site_id: str,
     latitude: float,
     provider_plant_id: int,
     plant_eic: str,
@@ -158,16 +156,7 @@ def verified_schedule(
         latitude=latitude,
         longitude=29,
     )
-    binding = seed_binding(
-        system.admin,
-        region.pk,
-        provider_account_id=system.account.pk,
-        site_id=site_id,
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-    validate_binding(system.admin, binding.pk, FakeAdapter(), now)
-    approve_region(system.admin, region.pk, binding.pk, now, verified_market_code=False)
+    approve_region(system.admin, region.pk, None, now, verified_market_code=False)
     return automatic_mapping(
         system,
         Plant.objects.get(region=region),

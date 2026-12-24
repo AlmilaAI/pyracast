@@ -17,8 +17,7 @@ from django.test.utils import CaptureQueriesContext
 from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member
-from pyracast.forecasts.faults import DamagedStoredDataError
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.api import OFFICIAL_PLAN_READ
 from pyracast.plants.capacity import Row
 from pyracast.plants.compared_hours import rounded_mwh
@@ -37,6 +36,7 @@ from pyracast.plants.performance import plant_production_comparison, production_
 from pyracast.plants.plan_source import plan_submission_deadline
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.solar import daylight_window
+from pyracast.stored_data import DamagedStoredDataError
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.meter_periods import meter_source

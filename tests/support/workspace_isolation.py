@@ -4189,7 +4189,6 @@ def retained_market_rows() -> str:
 
 def _withdrawal_neighbour(patch: pytest.MonkeyPatch, run: HostedRun, now: datetime) -> Plant:
     from pyracast.accounts.authorization import Platform
-    from pyracast.forecasts.models import CollectionJob
     from pyracast.method_forecasts.inputs import current_site_location_change_id
     from pyracast.method_forecasts.retrospective import latest_facts
     from pyracast.plants.approval import ReviewSnapshot, mark_location_error
@@ -4199,7 +4198,6 @@ def _withdrawal_neighbour(patch: pytest.MonkeyPatch, run: HostedRun, now: dateti
 
     with patch.context() as neighbour:
         system, plant = neutral_plant(neighbour, label="Neighbour")
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     old = enroll(system, plant, patch, at=now - timedelta(days=2))
     access = Platform(system.admin)
     for coordinate in (39.004, 40, 39):
@@ -4281,7 +4279,6 @@ def withdrawal_twin(
 
     from pyracast.accounts.authorization import Platform
     from pyracast.forecast_method.contract import Member as WeatherMember
-    from pyracast.forecasts.models import CollectionJob
     from pyracast.hosted_weather.models import HostedRunWithdrawal, WeatherPointSpend
     from pyracast.method_forecasts.status import export_inputs
     from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
@@ -4307,9 +4304,6 @@ def withdrawal_twin(
         scenario.cycle(at)
         delivery = NotificationDelivery.objects.get(scheduled_for=at)
         before = prepared_message(delivery.pk, at)
-        CollectionJob.objects.filter(status="pending", binding=scenario.system.binding).update(
-            status="succeeded"
-        )
         scenario.now = now = REFERENCE + timedelta(hours=5)
         region = scenario.plant.region
         with transaction.atomic():

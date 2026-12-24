@@ -20,7 +20,7 @@ from pyracast.forecast_method.contract import (
     MethodOutput,
 )
 from pyracast.incidents.models import OutageEffect, PlantIncident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import forecast_update_reconcile as reconcile_mod
 from pyracast.method_forecasts import forecast_update_runtime as runtime_mod
 from pyracast.method_forecasts import issue as issue_mod

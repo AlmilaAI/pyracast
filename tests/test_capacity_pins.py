@@ -8,7 +8,6 @@ from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import DatedFacts, MethodInput
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.models import (
     RequestStatus,
@@ -371,9 +370,6 @@ def test_retrospective_uses_its_original_capacity_after_a_correction(
     )
     saved = site.save("correct", entry=2, **(SECOND | {"dc_capacity_mw": 131}))
     assert saved.status_code == 200, saved.content
-    CollectionJob.objects.filter(binding=site.system.binding).update(
-        status=CollectionJobStatus.SUCCEEDED
-    )
     delivery = MORNING.replace(hour=12, minute=0)
     monkeypatch.setattr(timezone, "now", lambda: delivery)
     unit = request.units.get()

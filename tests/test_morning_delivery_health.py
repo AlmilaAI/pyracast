@@ -17,6 +17,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, delivery_health
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import COLLECTION, KINDS, METHOD_ISSUE, register_actors
+from tests.support.domain import with_provider_site
 from tests.support.history_provider import HistoricalFixture
 from tests.support.jobs import calculate, collect
 from tests.support.late_morning import SECOND, SEND
@@ -121,7 +122,7 @@ def walk(
 
 def morning_slot_collections(morning: Morning) -> list[CollectionJob]:
     return list(
-        CollectionJob.objects.filter(binding=morning.system.binding, scheduled_for=REFERENCE)
+        CollectionJob.objects.filter(binding__region=morning.system.region, scheduled_for=REFERENCE)
     )
 
 
@@ -134,6 +135,7 @@ def morning_slot_collections(morning: Morning) -> list[CollectionJob]:
 def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
     morning: Morning, weather_run: str, first_issue_at: datetime, phase: str
 ) -> None:
+    provider = with_provider_site(morning.system)
     worker = HealthyWorker(morning)
     morning_version(morning)
     last_day = WALK_START.date() - 2 * DAY
@@ -145,9 +147,7 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
     # Prepare yesterday at the window checks and the send time. Poll today at production cadence.
     for at in every(5 * MINUTE, WALK_START - DAY, WALK_END - DAY):
         worker.cycle(at)
-    previous = CollectionJob.objects.filter(
-        binding=morning.system.binding, scheduled_for=REFERENCE - DAY
-    )
+    previous = CollectionJob.objects.filter(binding=provider.binding, scheduled_for=REFERENCE - DAY)
     assert dict(previous.values_list("endpoint", "status")) == {
         "forecasts": "succeeded",
         "estimated_actuals": "succeeded",
@@ -202,6 +202,8 @@ def lease_the_morning_job(morning: Morning, until: datetime) -> None:
 def test_a_stalled_morning_collection_is_overdue_one_lag_after_its_last_held_cycle(
     morning: Morning, stall: str, last_held_cycle: datetime
 ) -> None:
+    with_provider_site(morning.system)
+    CollectionJob.objects.update(status="succeeded")
     morning_version(morning)
     morning.transport(late_icon_gate(morning))
     if stall == "hold_bound":

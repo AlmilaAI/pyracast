@@ -48,7 +48,15 @@ from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.operations import configure_binding
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, FakeAdapter, System, declared_start, make_system, plant_today
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    System,
+    declared_start,
+    make_system,
+    plant_today,
+    with_provider_site,
+)
 from tests.support.method_issues import capacity_of
 from tests.support.plant_api import layout_codes
 
@@ -244,7 +252,8 @@ def test_a_parameter_edit_refuses_a_production_start_after_today(approved: bool)
 
 
 def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_approval() -> None:
-    system, plant = declared_plant(approved=True)
+    plain, plant = declared_plant(approved=True)
+    system = with_provider_site(plain)
     replacement = configure_binding(
         system.admin,
         system.region.pk,
@@ -602,11 +611,10 @@ def test_stored_checks_the_input_and_the_operation_accept_the_same_plant_values(
             lambda: PlantConfiguration.objects.create(
                 plant=plant,
                 region=system.region,
-                binding=system.binding,
-                region_revision=system.binding.region_revision,
-                latitude=system.binding.latitude,
-                longitude=system.binding.longitude,
-                timezone=system.binding.timezone,
+                region_revision=system.region.revision,
+                latitude=system.region.latitude,
+                longitude=system.region.longitude,
+                timezone=system.region.timezone,
                 revision=99,
                 created_by=system.member,
                 **values,

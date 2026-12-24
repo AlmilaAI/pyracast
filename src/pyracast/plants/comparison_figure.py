@@ -3,10 +3,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
-from pyracast.forecasts.faults import CALCULATION_FAULTS, log_fault
-from pyracast.forecasts.selection import day_total
 from pyracast.plants.compared_hours import hourly_forecast_values
 from pyracast.plants.day_reason import DayReason
+from pyracast.plants.forecast_selection import day_total
 from pyracast.plants.forecasting import require_resolution
 from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
@@ -18,6 +17,7 @@ from pyracast.plants.method_outlook import (
     retrospective_value,
 )
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
+from pyracast.stored_data import CALCULATION_FAULTS, log_fault
 
 # Days are compared at the forecast screen's default resolution, so they compare its figures.
 RESOLUTION_MINUTES = DEFAULT_FORECAST_INTERVAL_MINUTES

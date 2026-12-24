@@ -16,7 +16,7 @@ from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.forecasts.revalidation import revalidate_account, stale_bindings
 from pyracast.forecasts.timing import forecast_timing
 from pyracast.provider_retry import next_provider_day
-from tests.support.domain import NOW, FakeAdapter, System, provider_key
+from tests.support.domain import NOW, FakeAdapter, ProviderSystem, provider_key
 from tests.support.history_provider import HistoricalFixture
 from tests.support.providers import replace_key
 from tests.support.revalidation import (
@@ -193,7 +193,7 @@ def assert_every_slot_after_a_carried_forecast_is_collected_at_its_time(
 
 
 def assert_no_forecast_was_refused_for_a_used_up_quota(
-    system: System,
+    system: ProviderSystem,
     plants: list[SiteBinding],
     case: Case,
     moment: datetime,
@@ -237,7 +237,7 @@ def assert_no_forecast_was_refused_for_a_used_up_quota(
         )
 
 
-def assert_no_provider_day_exceeds_the_quota(system: System) -> None:
+def assert_no_provider_day_exceeds_the_quota(system: ProviderSystem) -> None:
     days = Counter(
         RequestAttempt.objects.filter(provider_account=system.account).values_list(
             "utc_day", flat=True
@@ -259,7 +259,7 @@ def assert_the_jobs_ended(plants: list[SiteBinding], endings: tuple[Ending, ...]
 
 
 def assert_the_expected_quota_delay(
-    system: System, plants: list[SiteBinding], case: Case, refused: dict[int, datetime]
+    system: ProviderSystem, plants: list[SiteBinding], case: Case, refused: dict[int, datetime]
 ) -> None:
     if case.failing_at is None:
         return
@@ -331,7 +331,7 @@ def test_the_scheduler_claim_and_revalidation_keep_the_reserve_over_three_provid
     assert_the_jobs_ended(plants, (*case.endings, *case.reopened))
 
 
-def collected_with_a_server_error() -> System:
+def collected_with_a_server_error() -> ProviderSystem:
     system, _ = collecting_account(1, replaced=False)
     slot = morning(D1)
     failing = Case("Europe/Istanbul", 1, 10, END, failing_at=slot)

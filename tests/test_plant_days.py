@@ -22,10 +22,8 @@ from django.utils import timezone
 from pyracast.accounts.audit import logger as security_logger
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.connections.models import SiteBinding
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Values
 from pyracast.plants.history import day_outlook
 from pyracast.plants.models import (
@@ -41,7 +39,7 @@ from pyracast.regions.operations import submit_region
 from tests.support.domain import NOW, System, plant_today
 from tests.support.incident_calibration import incident
 from tests.support.invariants import stored_again
-from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
+from tests.support.plant_operations import make_plant
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY as PROVISIONAL_DAY
 from tests.support.provisional_measurements import acquisition
@@ -51,7 +49,7 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 pytestmark = pytest.mark.django_db(transaction=True)
 
 TODAY = date(2026, 11, 9)
-FAULTS = "pyracast.forecasts.faults"
+FAULTS = "pyracast.stored_data"
 MISSING = object()
 ANSWER = {
     "tenant_id",
@@ -232,32 +230,6 @@ def window_instants(windows: list[dict[str, str]] | None) -> list[dict[str, date
     return [{key: datetime.fromisoformat(value) for key, value in row.items()} for row in windows]
 
 
-def forecast_window(system: System) -> None:
-    """A forecast saved before sunrise for the 7 past days and one for today and the 14 after."""
-    for offset in range(-7, 0):
-        saved_before_sunrise(system, TODAY + timedelta(days=offset))
-    for offset in range(15):
-        publish_snapshot(
-            snapshot_for(
-                system, TODAY + timedelta(days=offset), collected_at=NOW - timedelta(hours=1)
-            )
-        )
-
-
-def saved_before_sunrise(
-    system: System, day: date, *, power_kw: float = 0.3, minutes: int = 0
-) -> ForecastSnapshot:
-    start, _ = local_day_bounds(day, system.binding.timezone)
-    return publish_snapshot(
-        snapshot_for(
-            system,
-            day,
-            power_kw=power_kw,
-            collected_at=start - timedelta(hours=3, minutes=minutes),
-        )
-    )
-
-
 def metered(
     system: System,
     plant: Plant,
@@ -267,7 +239,7 @@ def metered(
     hours: int | None = None,
     mwh: float | None = None,
 ) -> None:
-    start, end = local_day_bounds(day, system.binding.timezone)
+    start, end = local_day_bounds(day, system.region.timezone)
     stop = end if hours is None else start + timedelta(hours=hours)
     step = timedelta(minutes=minutes)
     configuration = plant.current_configuration
@@ -373,8 +345,7 @@ def test_a_daylight_saving_day_has_one_row_per_local_hour(
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
-    SiteBinding.objects.filter(pk=system.binding.pk).update(timezone="Europe/Berlin")
-    system.binding.timezone = "Europe/Berlin"
+    system.region.timezone = "Europe/Berlin"
     PlantConfiguration.objects.filter(plant=plant).update(
         created_at=datetime(2025, 6, 1, tzinfo=UTC), timezone="Europe/Berlin"
     )
@@ -452,7 +423,6 @@ def test_a_plant_without_a_configuration_answers_each_day_as_its_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    forecast_window(system)
     Plant.objects.filter(pk=plant.pk).update(current_configuration=None)
     PlantConfiguration.objects.filter(plant=plant).update(created_at=NOW + timedelta(days=3))
     body = days_of(system, plant)
@@ -474,7 +444,7 @@ def test_an_outage_day_carries_its_affected_figures(
     series_reads: SeriesReads, caps: dict[str, Any], status: str
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
-    start, _ = local_day_bounds(TODAY, system.binding.timezone)
+    start, _ = local_day_bounds(TODAY, system.region.timezone)
     series_reads.issue(0)
     series_reads.issue(-2)
     incident(system, plant, start + timedelta(hours=9, minutes=15), None, **caps)
@@ -684,10 +654,9 @@ def test_an_outage_revision_without_a_start_refuses_only_the_days_it_can_reach(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    forecast_window(system)
     for offset in range(1, 31):
         metered(system, plant, TODAY - timedelta(days=offset))
-    zone = system.binding.timezone
+    zone = system.region.timezone
     ended = TODAY - timedelta(days=20)
     old_start, _ = local_day_bounds(TODAY - timedelta(days=60), zone)
     start, _ = local_day_bounds(ended, zone)
@@ -740,7 +709,7 @@ def test_a_refused_production_day_carries_the_timezone_of_the_answered_days(
     for offset in range(1, 31):
         metered(system, plant, TODAY - timedelta(days=offset))
     ended = TODAY - timedelta(days=20)
-    start, _ = local_day_bounds(ended, system.binding.timezone)
+    start, _ = local_day_bounds(ended, system.region.timezone)
     outage = incident(system, plant, start + timedelta(hours=9), start + timedelta(hours=15))
     revision = outage.revisions.get()
     recorded = dict(revision.snapshot)
@@ -752,14 +721,13 @@ def test_a_refused_production_day_carries_the_timezone_of_the_answered_days(
     assert refused["rows"] == []
     assert refused["total_mwh"] is None
     assert answered["rows"]
-    assert refused["timezone"] == answered["timezone"] == system.binding.timezone
+    assert refused["timezone"] == answered["timezone"] == system.region.timezone
 
 
 def test_a_programming_error_inside_a_day_fails_the_read_without_a_damage_warning(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
     system, plant = make_plant(monkeypatch)
-    forecast_window(system)
 
     failing_on(monkeypatch, TODAY, KeyError("energy_mwh"))
     client = Client(raise_request_exception=False)
@@ -862,8 +830,7 @@ def test_a_26_hour_day_answers_all_52_half_hourly_rows_of_its_native_read(
     system, plant = make_plant(monkeypatch)
     zone, day = "Antarctica/Troll", date(2026, 10, 25)
     Region.objects.filter(pk=system.region.pk).update(timezone=zone)
-    SiteBinding.objects.filter(pk=system.binding.pk).update(timezone=zone)
-    system.binding.timezone = zone
+    system.region.timezone = zone
     PlantConfiguration.objects.filter(plant=plant).update(timezone=zone)
     start, end = local_day_bounds(day, zone)
     assert end - start == timedelta(hours=26)
@@ -889,7 +856,7 @@ def test_production_days_are_the_reduced_native_production_read(
     metered(system, plant, zero, mwh=0)
     configuration = plant.current_configuration
     assert configuration is not None
-    _, midnight = local_day_bounds(before_midnight, system.binding.timezone)
+    _, midnight = local_day_bounds(before_midnight, system.region.timezone)
     ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,
@@ -939,7 +906,7 @@ def test_members_get_one_answer_without_configuration_calibration_or_snapshot_id
     system, plant = series_reads.system, series_reads.plant
     series_reads.issue(0)
     metered(system, plant, TODAY - timedelta(days=1))
-    start, _ = local_day_bounds(TODAY, system.binding.timezone)
+    start, _ = local_day_bounds(TODAY, system.region.timezone)
     incident(system, plant, start + timedelta(hours=9), None)
     admin = client_for(system.member).get(plant_path(system, plant))
     viewer = client_for(viewer_of(system)).get(plant_path(system, plant))
@@ -1479,13 +1446,11 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
     Region.objects.filter(pk=system.region.pk).update(
         timezone=timezone_name, approved_at=datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
     )
-    SiteBinding.objects.filter(pk=system.binding.pk).update(timezone=timezone_name)
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(
         timezone=timezone_name
     )
     system.region.timezone = timezone_name
-    system.binding.timezone = timezone_name
     plant.refresh_from_db()
 
     facts = enroll(system, plant, monkeypatch, at=datetime(2026, 1, 10, 9, 0, tzinfo=UTC))

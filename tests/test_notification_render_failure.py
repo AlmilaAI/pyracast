@@ -7,16 +7,16 @@ from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import OperationalError
 from django.template import TemplateSyntaxError, loader
 
-from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications import jobs
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.preparation import ProductionDays, prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
+from tests.support.domain import with_provider_site
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
-from tests.support.notifications import SLOT, configured, prepare_without_wait, ready
+from tests.support.notifications import SLOT, configured, prepare_without_wait, ready, saved
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -162,12 +162,12 @@ def test_database_failures_during_preparation_spend_one_attempt_each_and_are_tri
 def test_render_failure_on_retry_keeps_the_prepared_forecast_vintage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    delivery = ready()
+    system, _ = configured()
+    snapshot = saved(with_provider_site(system))
+    (delivery_id,) = enqueue_due(SLOT)
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
     prepare_without_wait(delivery, SLOT)
-    delivery.snapshot = ForecastSnapshot.objects.get(
-        binding__region_id=delivery.schedule.region_id,
-        binding__region_revision=delivery.region_revision,
-    )
+    delivery.snapshot = snapshot
     delivery.save(update_fields=("snapshot",))
     prepared = delivery.prepared_message
     assert isinstance(prepared, dict)
@@ -273,7 +273,7 @@ def test_open_loss_refresh_non_database_failure_keeps_frozen_forecast_and_logs(
     from pyracast.accounts.authorization import Member
     from pyracast.incidents.open_losses import OpenLossQuestionKind
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.plants.models import Plant
     from tests.support.invariants import stored_again
     from tests.support.method_issues import count_stations
@@ -389,7 +389,7 @@ def test_open_loss_refresh_database_failure_aborts_preparation_and_is_tried_agai
 ) -> None:
     from pyracast.accounts.authorization import Member
     from pyracast.incidents.operations import save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from tests.support.method_issues import count_stations
 
     system, _ = configured()
@@ -462,7 +462,7 @@ def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
     from pyracast.accounts.authorization import Member
     from pyracast.incidents.open_losses import OpenLossQuestionKind
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from tests.support.method_issues import count_stations
 
     system, _ = configured()
@@ -563,7 +563,7 @@ def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
     from pyracast.incidents.models import OpenLossAnswer
     from pyracast.incidents.open_losses import OpenLossQuestionKind
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from tests.support.method_email import WorkbookZip
     from tests.support.method_issues import count_stations
 
@@ -671,7 +671,7 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
         open_loss_prompts_known_at,
     )
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from tests.support.method_issues import count_stations
 
     system, _ = configured()

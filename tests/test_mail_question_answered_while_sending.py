@@ -17,7 +17,7 @@ from pyracast.incidents.candidates import RejectCandidate, review_candidate
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import OpenLossQuestionKind
 from pyracast.incidents.operations import finish_incident, record_open_loss_answer, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications import preparation
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import message_id

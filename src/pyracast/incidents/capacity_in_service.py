@@ -19,7 +19,7 @@ from pyracast.incidents.capacity_timeline import (
 )
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import PARTIAL_EFFECTS
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.display_units import DisplayUnits, display_units_for
 from pyracast.plants.layout import method_cap_mw

@@ -54,7 +54,15 @@ from tests.support.admin_setup import form_fields
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction, committed_elsewhere
-from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today, seed_binding
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    System,
+    make_system,
+    plant_today,
+    seed_binding,
+    with_provider_site,
+)
 from tests.support.ob4 import SiteFree, site_free_approval
 from tests.support.ob4 import site_free as site_free
 from tests.support.plant_api import layout_codes
@@ -359,8 +367,8 @@ def test_console_add_asks_for_production_start_and_the_mounting_without_defaults
 def test_fixed_panels_show_forecast_availability_before_approval(with_site: bool) -> None:
     start = plant_today()
     system = make_system()
-    if not with_site:
-        system.binding.delete()
+    if with_site:
+        with_provider_site(system)
     create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -1169,6 +1177,7 @@ def test_a_location_correction_returns_the_plant_to_review_with_both_audit_event
 
 def test_a_waiting_location_request_blocks_a_correction_and_is_linked() -> None:
     system, _ = console_plant(approved=False)
+    with_provider_site(system)
     request_location_change(
         Member(system.member),
         system.region.pk,
@@ -1345,10 +1354,7 @@ def test_a_details_page_opened_before_an_approval_cannot_save_onto_the_console_p
     )
     client, _ = verified_admin()
     opened = details(client, system.region, inverter_capacity_mw="140")
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
 
     refused = client.post(f"/admin/plants/{system.region.pk}/details/", opened)
 
@@ -1371,10 +1377,7 @@ def test_a_details_save_that_finds_the_plant_approved_under_its_lock_answers_not
     )
     client, operator = verified_admin()
     form = PlantDetailsForm(details(client, system.region, inverter_capacity_mw="140"))
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
 
     with pytest.raises(Http404):
         save_plant_details(operator, system.region.pk, form)
@@ -2142,7 +2145,6 @@ def test_console_corrects_unlicensed_grid_level_before_and_after_approval() -> N
     assert PlantEvent.objects.filter(plant=plant).count() == events_before + 1
 
     # Record evidence and approve, then verify grid-level correction still works after approval.
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
     rec = admin_client.post(
         review_url,
         {
@@ -2153,9 +2155,7 @@ def test_console_corrects_unlicensed_grid_level_before_and_after_approval() -> N
         },
     )
     assert rec.status_code == 302
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
 
     after_approval = admin_client.post(
         review_url,

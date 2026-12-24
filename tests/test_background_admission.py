@@ -55,7 +55,7 @@ from pyracast.plants.models import CalibrationRun, MethodIssueOrigin, Plant, Pla
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, System, with_provider_site
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.job_states import (
     complete_meter_requirement,
@@ -189,7 +189,6 @@ def projection_job(
 def tracking_site(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> tuple[System, Plant]:
     with monkeypatch.context() as clock:
         system, plant = neutral_plant(clock, label=label)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     plant.refresh_from_db()
     return system, plant
 
@@ -197,7 +196,6 @@ def tracking_site(monkeypatch: pytest.MonkeyPatch, *, label: str = "") -> tuple[
 def fixed_site(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     with monkeypatch.context() as clock:
         system, plant = make_plant(clock)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     return system, plant
 
 
@@ -584,6 +582,8 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, work: str
 ) -> None:
     system, plant = fixed_site(monkeypatch)
+    system = with_provider_site(system)
+    CollectionJob.objects.update(status="succeeded")
     linked = meter(system, plant)
     background = production_job(linked, NOW, day=NOW.date() - 2 * DAY)
     assert take_phase(cycle, "background") == PhaseOutcome(published=1)
@@ -1868,7 +1868,7 @@ def _install_paginated_epias(
 def test_complete_settlement_correction_in_incomplete_month_runs_before_0840(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering import period_store
     from pyracast.metering.jobs import run_epias_job
     from pyracast.metering.models import MeterSubscription
@@ -2048,7 +2048,7 @@ def test_complete_settlement_correction_in_incomplete_month_runs_before_0840(
 def test_settlement_restores_precedence_across_configurations_before_0840(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering import period_store
     from pyracast.metering.jobs import run_epias_job
     from pyracast.metering.models import MeterSubscription
@@ -2247,7 +2247,7 @@ def test_settlement_restores_precedence_across_configurations_before_0840(
 def test_projection_priority_matches_reader_provider_selection_across_code_runs(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering import period_store
     from pyracast.metering.jobs import run_epias_job
     from pyracast.metering.models import MeterSubscription

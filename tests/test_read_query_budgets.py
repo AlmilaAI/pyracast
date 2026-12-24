@@ -6,7 +6,7 @@ import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import ProductionObservation
 from pyracast.plants.production import production_history
 from tests.support.plant_operations import make_plant
@@ -23,7 +23,7 @@ def test_production_loads_provider_once_and_preserves_original_under_manual_over
     configuration = plant.current_configuration
     assert configuration is not None
     acquisition((configuration, provider(system, plant)))
-    start, _ = local_day_bounds(DAY, system.binding.timezone)
+    start, _ = local_day_bounds(DAY, system.region.timezone)
     observation = ProductionObservation.objects.create(
         plant=plant,
         configuration=configuration,

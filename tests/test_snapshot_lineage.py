@@ -10,13 +10,13 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     ReferenceCapacityNormalization,
 )
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_snapshot_and_normalization_share_the_target_job_binding() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     source_job = CollectionJob.objects.get(binding=system.binding)
     source = ForecastSnapshot.objects.create(
         job=source_job,
@@ -140,7 +140,7 @@ def test_snapshot_and_normalization_share_the_target_job_binding() -> None:
 def test_normalization_preserves_finite_positive_capacity_provenance(
     field: str, value: float, constraint: str
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     source_job = CollectionJob.objects.get(binding=system.binding)
     source = ForecastSnapshot.objects.create(
         job=source_job,

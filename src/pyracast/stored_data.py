@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from datetime import date
 from math import isfinite
 from typing import Literal
@@ -37,12 +37,6 @@ def decoding(kind: str, identity: int) -> Iterator[None]:
     except (KeyError, TypeError, ValueError, OverflowError) as error:
         # Not chained: a traceback would quote the stored value.
         raise DamagedStoredDataError(kind, identity, type(error).__name__) from None
-
-
-def snapshot_row(row: object, snapshot_id: int) -> AbstractContextManager[None]:
-    """The decoding of one interval row; a composed row names the snapshot it came from."""
-    source = row.get("source_snapshot_id") if isinstance(row, dict) else None
-    return decoding("forecast_snapshot", source if isinstance(source, int) else snapshot_id)
 
 
 def finite_numbers(value: object) -> None:

@@ -187,7 +187,7 @@ def test_reminder_settings_reads_do_not_grow_with_delivery_recipients(workspace:
             slot = next(slots)
             delivery = NotificationDelivery.objects.create(
                 schedule=schedule,
-                region_revision=system.binding.region_revision,
+                region_revision=system.region.revision,
                 scheduled_for=slot,
                 available_at=slot,
                 preparation_deadline=slot,

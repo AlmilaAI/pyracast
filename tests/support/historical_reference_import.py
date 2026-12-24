@@ -10,7 +10,7 @@ from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.forecasts.historical_upload import import_historical_upload, parse_historical_upload
 from pyracast.forecasts.models import HistoricalReferenceImport
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, ProviderSystem, make_system, with_provider_site
 
 REFERENCE = "Authorized test historical export; declared model settings verified"
 
@@ -53,7 +53,7 @@ def source_settings(**updates: Any) -> SourceSettings:
     )
 
 
-def allow_import(system: System) -> None:
+def allow_import(system: ProviderSystem) -> None:
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         provider="solcast", encrypted_api_key=encrypt_secret("test-only-solcast-key")
     )
@@ -62,9 +62,9 @@ def allow_import(system: System) -> None:
     )
 
 
-def system_for_import(monkeypatch: pytest.MonkeyPatch) -> System:
+def system_for_import(monkeypatch: pytest.MonkeyPatch) -> ProviderSystem:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     allow_import(system)
     return system
 
@@ -94,7 +94,7 @@ def power_file(tmp_path: Path, rows: object | None = None) -> Path:
 
 
 def archive(
-    system: System, path: Path, *, reference: str = REFERENCE, **metadata: Any
+    system: ProviderSystem, path: Path, *, reference: str = REFERENCE, **metadata: Any
 ) -> HistoricalReferenceImport:
     content = path.read_bytes()
     if metadata:

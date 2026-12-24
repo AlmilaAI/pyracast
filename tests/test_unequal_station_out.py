@@ -2,7 +2,7 @@ import pytest
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.capacity import CapacityStation, Row

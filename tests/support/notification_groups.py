@@ -1,16 +1,14 @@
-from datetime import timedelta
-
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
+from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import submit_region
-from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, seed_binding
+from pyracast.regions.review import set_review_status
+from tests.support.domain import NOW, System
 from tests.support.notifications import member_set
 
 
@@ -36,7 +34,7 @@ def group(system: System, addresses: list[str] | None = None) -> ReminderSchedul
 
 
 def second_workspace(system: System, name: str = "Second") -> System:
-    """An approved plant of another workspace on the same provider account."""
+    """An approved plant of another workspace."""
     administrator = User.objects.create(username=f"{name}-admin", email=f"{name}@example.com")
     tenant = Tenant.objects.create(name=name)
     Membership.objects.create(user=administrator, tenant=tenant, role=WorkspaceRole.ADMIN)
@@ -47,16 +45,6 @@ def second_workspace(system: System, name: str = "Second") -> System:
         latitude=41,
         longitude=30,
     )
-    binding = seed_binding(
-        system.admin,
-        region.pk,
-        provider_account_id=system.account.pk,
-        site_id=name,
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-    validate_binding(system.admin, binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(system.admin, region.pk, binding.pk, NOW, verified_market_code=False)
+    set_review_status(region, RegionStatus.APPROVED, now=NOW)
     region.refresh_from_db()
-    binding.refresh_from_db()
-    return System(administrator, system.admin, tenant, region, system.account, binding)
+    return System(administrator, system.admin, tenant, region)

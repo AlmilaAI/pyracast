@@ -12,7 +12,6 @@ from psycopg.errors import LockNotAvailable
 
 from pyracast.background.failures import BACK_OFF, Deferrals, isolate
 from pyracast.db import violated_constraint
-from pyracast.forecasts.timing import update_start
 from pyracast.incidents.models import IncidentRevision
 from pyracast.plants.capacity import capacity_rows, local_day
 from pyracast.plants.layout import forecast_rows, method_serves_rows
@@ -27,6 +26,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.regions.models import approved_at_current_revision
+from pyracast.regions.review import update_start
 from pyracast.update_clock import QUALIFIED_ZONES
 
 from . import retrospective

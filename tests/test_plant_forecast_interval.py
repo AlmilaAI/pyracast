@@ -16,7 +16,7 @@ from django.test.utils import CaptureQueriesContext
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, SupportChange, Tenant, WorkspaceRole
 from pyracast.errors import ErrorCode
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due

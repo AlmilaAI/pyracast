@@ -10,7 +10,7 @@ from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     OfficialScheduleHour,
     OfficialScheduleMapping,

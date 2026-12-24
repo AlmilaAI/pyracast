@@ -4,11 +4,11 @@ from django.db import transaction
 from django.db.models import Q, QuerySet
 
 from pyracast.background.lease import holding
-from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.roads import denied_everywhere
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.morning_work import available_slots, issuable_plant, morning_phase
+from pyracast.regions.review import update_start
 from pyracast.update_clock import catch_up_checks, morning_of
 
 from .assemble import morning_day_over

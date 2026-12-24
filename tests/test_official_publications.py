@@ -1196,9 +1196,7 @@ def test_returning_subscription_immediately_restores_the_open_alarm(
     if path == "restore":
         restore_region(Member(system.member), system.tenant.pk, system.region.pk)
     elif path == "approval":
-        approve_region(
-            system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-        )
+        approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
     else:
         seed_official_requests(NOW)
     resource.refresh_from_db()

@@ -5,7 +5,6 @@ from decimal import Decimal
 from typing import Any, cast
 
 from pyracast.forecast_method.method import choose_version
-from pyracast.forecasts.faults import DamagedStoredDataError, decoding
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row, capacity_rows, covering, history_start, latest_capacity
@@ -23,6 +22,7 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantMethodFacts,
 )
+from pyracast.stored_data import DamagedStoredDataError, decoding
 
 from .as_issued_reads import (
     DAY_AHEAD_DECISION_RULE,

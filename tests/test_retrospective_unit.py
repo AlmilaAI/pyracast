@@ -11,23 +11,22 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.connections.models import SiteBinding
 from pyracast.forecast_method.contract import Member, PlantFacts, Site
 from pyracast.forecasts.models import CollectionJob
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row, latest_capacity
-from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.models import (
     MethodIssue,
     PlantConfiguration,
     ProductionObservation,
 )
 from pyracast.regions.models import Region
-from pyracast.solar import daylight_window
+from pyracast.solar import daylight_window, forecast_cutoff
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
-from tests.support.domain import plant_today
+from tests.support.domain import plant_today, with_provider_site
 from tests.support.method_issues import (
     accept_any_record,
     capacity_of,
@@ -60,7 +59,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def start(system: System, facts: PlantMethodFacts, *, first: date = DAY) -> RetrospectiveRequest:
     from pyracast.method_forecasts.retrospective import start_retrospective
 
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     return start_retrospective(
         system.admin,
         system.region.pk,
@@ -201,12 +199,13 @@ def test_a_stored_issue_uses_first_daylight_at_the_site_in_force_at_delivery(
 ) -> None:
     from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 
-    system, plant, facts = retrospective_plant(monkeypatch)
+    plain, plant, facts = retrospective_plant(monkeypatch)
+    system = with_provider_site(plain)
     historical = plant.current_configuration
     assert historical is not None
     system.binding.refresh_from_db()
     binding = replacement_binding(system, approved_at=NOW)
-    CollectionJob.objects.filter(binding=binding).update(status="succeeded")
+    CollectionJob.objects.update(status="succeeded")
     earlier_site = {"latitude": 34.05, "longitude": -118.24, "timezone": "America/Los_Angeles"}
     SiteBinding.objects.filter(pk=system.binding.pk).update(**earlier_site)
     PlantConfiguration.objects.filter(pk=historical.pk).update(**earlier_site)

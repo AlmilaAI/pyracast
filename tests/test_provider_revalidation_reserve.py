@@ -35,7 +35,15 @@ from pyracast.forecasts.validation import validate_binding
 from pyracast.platform_admin.provider_accounts import account_context
 from pyracast.regions.operations import submit_region
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key, seed_binding
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    ProviderSystem,
+    make_system,
+    provider_key,
+    seed_binding,
+    with_provider_site,
+)
 from tests.support.jobs import calculate, collect
 from tests.support.providers import replace_key
 from tests.support.revalidation import (
@@ -55,7 +63,7 @@ DAY = NEXT_UTC_DAY.date()
 LATER_DAY = DAY + timedelta(days=1)
 
 
-def another_plant(system: System, name: str, *, approved: bool) -> SiteBinding:
+def another_plant(system: ProviderSystem, name: str, *, approved: bool) -> SiteBinding:
     region = submit_region(
         Member(system.member),
         system.tenant.pk,
@@ -77,17 +85,17 @@ def another_plant(system: System, name: str, *, approved: bool) -> SiteBinding:
     return binding
 
 
-def leave_requests(system: System, left: int) -> None:
+def leave_requests(system: ProviderSystem, left: int) -> None:
     used = RequestAttempt.objects.filter(provider_account=system.account, utc_day=NOW.date())
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=used.count() + left)
 
 
-def account(system: System) -> ProviderAccount:
+def account(system: ProviderSystem) -> ProviderAccount:
     return ProviderAccount.objects.get(pk=system.account.pk)
 
 
 def test_a_replaced_key_keeps_the_forecasts_its_plants_still_need_today() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     before = remaining_forecast_requests(account(system), NOW)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
 
@@ -97,7 +105,7 @@ def test_a_replaced_key_keeps_the_forecasts_its_plants_still_need_today() -> Non
 
 
 def test_revalidating_a_collecting_plant_never_takes_a_request_a_forecast_needs() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     leave_requests(system, 1)
     attempts = RequestAttempt.objects.count()
@@ -109,7 +117,7 @@ def test_revalidating_a_collecting_plant_never_takes_a_request_a_forecast_needs(
 
 
 def test_the_second_plant_keeps_its_forecast_after_the_first_was_revalidated() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = another_plant(system, "second-site", approved=True)
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
@@ -126,7 +134,7 @@ def test_the_second_plant_keeps_its_forecast_after_the_first_was_revalidated() -
 
 
 def test_revalidation_keeps_the_forecast_reserve_and_continues_the_next_utc_day() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     leave_requests(system, 1)
     attempts = RequestAttempt.objects.count()
@@ -145,7 +153,7 @@ def test_revalidation_keeps_the_forecast_reserve_and_continues_the_next_utc_day(
 
 
 def test_revalidating_a_collecting_plant_spends_what_the_forecasts_leave() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     leave_requests(system, 2)
 
@@ -159,19 +167,19 @@ def rejected() -> None:
     raise ProviderError("provider_request_failed", status_code=401, retryable=False)
 
 
-def waiting_plant_with_slots_to_come() -> tuple[System, SiteBinding, datetime]:
+def waiting_plant_with_slots_to_come() -> tuple[ProviderSystem, SiteBinding, datetime]:
     system, (current, _waiting) = collecting_account(2)
     validate_binding(system.admin, current.pk, FakeAdapter(), morning(DAY, -90))
     return system, current, morning(DAY, -40)
 
 
-def waiting_plant_whose_slot_passed() -> tuple[System, SiteBinding, datetime]:
+def waiting_plant_whose_slot_passed() -> tuple[ProviderSystem, SiteBinding, datetime]:
     system, (current, _waiting) = collecting_account(2)
     validate_binding(system.admin, current.pk, FakeAdapter(), morning(DAY, -90))
     return system, current, morning(DAY, 30)
 
 
-def waiting_plant_with_a_job_ended_as_not_current() -> tuple[System, SiteBinding, datetime]:
+def waiting_plant_with_a_job_ended_as_not_current() -> tuple[ProviderSystem, SiteBinding, datetime]:
     system, (current, waiting) = collecting_account(2, replaced=False)
     enqueue_due(morning(DAY))
     job = CollectionJob.objects.get(
@@ -185,7 +193,9 @@ def waiting_plant_with_a_job_ended_as_not_current() -> tuple[System, SiteBinding
     return system, current, morning(DAY, 30)
 
 
-def waiting_plant_with_a_job_its_validation_arms_again() -> tuple[System, SiteBinding, datetime]:
+def waiting_plant_with_a_job_its_validation_arms_again() -> tuple[
+    ProviderSystem, SiteBinding, datetime
+]:
     system, (current, waiting) = collecting_account(2, replaced=False)
     enqueue_due(morning(DAY))
     job = CollectionJob.objects.get(
@@ -209,7 +219,7 @@ def waiting_plant_with_a_job_its_validation_arms_again() -> tuple[System, SiteBi
     ],
 )
 def test_a_history_request_leaves_the_forecast_a_waiting_plant_needs_once_revalidated(
-    arrange: Callable[[], tuple[System, SiteBinding, datetime]],
+    arrange: Callable[[], tuple[ProviderSystem, SiteBinding, datetime]],
 ) -> None:
     system, current, moment = arrange()
     spend_until(system, moment, 8)
@@ -288,7 +298,7 @@ def test_the_due_slot_of_a_current_plant_is_kept_before_its_job_is_created() -> 
 
 
 def test_the_first_validation_of_a_waiting_plant_is_not_held_back_by_the_reserve() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     waiting = another_plant(system, "waiting-site", approved=False)
     leave_requests(system, 1)
     assert remaining_forecast_requests(account(system), NOW) == 1
@@ -305,7 +315,9 @@ def revision(binding: SiteBinding) -> int:
 
 
 @contextmanager
-def validation_in_flight(system: System, binding: SiteBinding, moment: datetime) -> Iterator[None]:
+def validation_in_flight(
+    system: ProviderSystem, binding: SiteBinding, moment: datetime
+) -> Iterator[None]:
     """Keeps another client's validation of the binding waiting for the provider's answer."""
     asked, answered = Event(), Event()
 

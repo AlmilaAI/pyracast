@@ -20,7 +20,7 @@ from pyracast.forecasts.models import (
     HistoricalReferenceImport,
 )
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.historical_reference_import import archive, power_file, system_for_import
 from tests.support.plant_operations import half_hours
 
@@ -70,14 +70,14 @@ def job_fields(job: CollectionJob) -> dict[str, object]:
     return {name: getattr(job, name) for name in JOB_FIELDS}
 
 
-def restore_system(monkeypatch: pytest.MonkeyPatch) -> System:
+def restore_system(monkeypatch: pytest.MonkeyPatch) -> ProviderSystem:
     system = system_for_import(monkeypatch)
     SiteBinding.objects.filter(pk=system.binding.pk).update(site_id=SITE)
     system.binding.refresh_from_db()
     return system
 
 
-def binding_before_reset(system: System, *, site_id: str = SITE) -> SiteBinding:
+def binding_before_reset(system: ProviderSystem, *, site_id: str = SITE) -> SiteBinding:
     tenant = Tenant.objects.create(name="Before the reset")
     region = Region.objects.create(
         tenant=tenant, name="Plant", latitude=40, longitude=29, timezone=ZONE
@@ -221,7 +221,7 @@ def _nightly(binding: SiteBinding, day: date, start: datetime, **job: Any) -> Fo
     )
 
 
-def collections_before_reset(system: System) -> BeforeReset:
+def collections_before_reset(system: ProviderSystem) -> BeforeReset:
     """What the erased binding collected (clocks 08:00 and 10:00 local, approved on
     4 November at 14:23:17 local) beside an import and a scaled copy, exported by the
     reset tool: the approval forecast, forecasts at clocks, a seven-day lookback at 10:00,
@@ -313,7 +313,7 @@ def collections_before_reset(system: System) -> BeforeReset:
     return BeforeReset(approval, lookback, intraday, nights, forecasts, export_content())
 
 
-def replacement_binding(system: System, *, approved_at: datetime = NOW) -> SiteBinding:
+def replacement_binding(system: ProviderSystem, *, approved_at: datetime = NOW) -> SiteBinding:
     region = Region.objects.get(pk=system.region.pk)
     target = system.binding
     fresh = SiteBinding.objects.create(
@@ -342,7 +342,7 @@ def replacement_binding(system: System, *, approved_at: datetime = NOW) -> SiteB
     return fresh
 
 
-def collections_after_reset(system: System, tmp_path: Path) -> ForecastSnapshot:
+def collections_after_reset(system: ProviderSystem, tmp_path: Path) -> ForecastSnapshot:
     """The recreated binding's own data: the historical import up to 31 October 01:00 local
     and its first live collection, the intraday estimated actuals at the default 16:00
     clock of its approval (NOW), reaching seven days back."""

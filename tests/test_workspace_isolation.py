@@ -45,7 +45,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access, Policy, resource_of
 from pyracast.epias import TIMEZONE, EpiasClient
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.directory_models import DirectoryNameNotice, DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
@@ -99,7 +99,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, with_provider_site
 from tests.support.epias import PASSWORD, USERNAME
 from tests.support.meter_periods import CODE, OTHER_CODE, Meter, attach, release
 from tests.support.metering import run_admitted_epias_job
@@ -2565,7 +2565,7 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
         before = visible_weather_snapshot(site, as_of=weather.clock.now)
         assert before
         if neighbor:
-            b = weather.plant("South", first=first, reference_days=(day,))
+            b = weather.plant("South", first=first)
             tenant_id = b.region.tenant_id
             member = Membership.objects.get(tenant_id=tenant_id).user
             start = midnight(day) + 9 * HOUR
@@ -2744,6 +2744,7 @@ def test_workspace_comparison_detects_a_foreign_region_using_the_plants_binding(
     from tests.support.plant_operations import make_plant
 
     system, plant = make_plant(monkeypatch)
+    system = with_provider_site(system)
     a = Applicant(system.member, system.tenant, Client(), plant)
     b = make_system(label="other")
 
@@ -3703,7 +3704,7 @@ def test_meter_history_and_training_stay_local_through_a_handover(
     monkeypatch: pytest.MonkeyPatch, purge: str
 ) -> None:
     from pyracast.accounts.models import Membership, WorkspaceRole
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.models import EpiasCollectionJob, EpiasConnectionRevision
     from pyracast.plants.measurements import (
         production_identity_current,
@@ -3715,12 +3716,12 @@ def test_meter_history_and_training_stay_local_through_a_handover(
     from pyracast.plants.production_changes import ObservationInput
     from pyracast.plants.training import run_calibration
     from tests.support.meter_periods import Meter, collected
-    from tests.support.plant_operations import make_plant
+    from tests.support.plant_operations import make_plant, make_provider_plant
     from tests.support.plant_training import actual_snapshot_for
     from tests.support.production_files import enter_observations, import_file
     from tests.support.settlement_calibration import settlement
 
-    north, a = make_plant(monkeypatch, label="North")
+    north, a = make_provider_plant(monkeypatch, label="North")
     south, b = make_plant(monkeypatch, label="South")
     Membership.objects.create(user=north.member, tenant=south.tenant, role=WorkspaceRole.VIEWER)
     meter = Meter(settlement=77)

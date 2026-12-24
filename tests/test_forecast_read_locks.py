@@ -16,14 +16,14 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.connections.models import ProviderAccount
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
-from tests.support.domain import NOW, System, declared_start
+from tests.support.domain import NOW, System, declared_start, with_provider_site
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -42,7 +42,8 @@ def test_forecast_reads_do_not_wait_for_row_locks_held_elsewhere(
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     series_reads.issue(1)
-    pk = {Region: system.region.pk, Plant: plant.pk, ProviderAccount: system.account.pk}[model]
+    account = with_provider_site(system).account
+    pk = {Region: system.region.pk, Plant: plant.pk, ProviderAccount: account.pk}[model]
     client = Client()
     client.force_login(system.member)
     with row_locked_elsewhere(model, pk), short_lock_timeout():
@@ -67,7 +68,7 @@ def test_forecast_reads_run_on_one_read_only_snapshot_without_row_locks(
 
 
 def _incident(system: System, plant: Plant) -> None:
-    start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
+    start, _ = local_day_bounds(date(2026, 11, 4), system.region.timezone)
     save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -103,9 +104,9 @@ WRITERS: dict[str, Callable[[System, Plant], object]] = {
     "suspension": lambda system, _: Region.objects.filter(pk=system.region.pk).update(
         status="suspended"
     ),
-    "account": lambda system, _: ProviderAccount.objects.filter(pk=system.account.pk).update(
-        enabled=False
-    ),
+    "account": lambda system, _: ProviderAccount.objects.filter(
+        sitebinding__region=system.region
+    ).update(enabled=False),
     "membership": lambda system, _: Membership.objects.filter(
         user=system.member, tenant=system.tenant
     ).delete(),
@@ -138,6 +139,8 @@ def test_open_forecast_read_lets_writers_commit_and_keeps_its_snapshot(
     monkeypatch: pytest.MonkeyPatch, series_reads: SeriesReads, writer: str
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
+    if writer == "account":
+        with_provider_site(system)
     scope = (
         Member(system.member),
         system.tenant.pk,

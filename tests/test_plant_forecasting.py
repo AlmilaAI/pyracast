@@ -7,7 +7,6 @@ from django.core.exceptions import PermissionDenied, ValidationError
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
-from pyracast.forecasts.faults import CalculationOutOfRangeError, DamagedStoredDataError
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants import forecasting
 from pyracast.plants.activation import activate_calibration
@@ -23,10 +22,17 @@ from pyracast.plants.models import (
 from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.stored_data import CalculationOutOfRangeError, DamagedStoredDataError
 from tests.support.domain import NOW, declared_start
 from tests.support.invariants import stored_again
 from tests.support.method_issues import capacity_of, rows_at
-from tests.support.plant_operations import make_plant, publish_snapshot, ready_run, snapshot_for
+from tests.support.plant_operations import (
+    make_plant,
+    make_provider_plant,
+    publish_snapshot,
+    ready_run,
+    snapshot_for,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 8)
@@ -35,7 +41,7 @@ DAY = date(2026, 11, 8)
 def test_native_clipping_zero_missingness_and_immutable_issuance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = snapshot_for(system, DAY, power_kw=0)
     source.normalized_intervals[0]["power_kw"] = 120 / 130
     source.normalized_intervals[1]["power_kw"] = 80 / 130
@@ -131,7 +137,7 @@ def test_forecast_input_bounds(monkeypatch: pytest.MonkeyPatch, arguments: dict[
 def test_active_calibration_is_available_at_issuance(
     monkeypatch: pytest.MonkeyPatch, future_field: str | None
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = snapshot_for(system, DAY)
     run = ready_run(system, plant)
     activation = activate_calibration(
@@ -157,7 +163,7 @@ def test_active_calibration_is_available_at_issuance(
 def test_historical_issuance_survives_revision_at_both_resolutions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     snapshot = publish_snapshot(snapshot_for(system, DAY))
     stored = ForecastIssuance.objects.get(plant=plant, snapshot=snapshot)
     original = stored.payloads
@@ -185,7 +191,7 @@ def test_historical_issuance_survives_revision_at_both_resolutions(
 
 
 def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     configuration = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     capacity = Row(1, DAY, 100.0, 120.0, inverter_capacity_mw=110.0)
@@ -201,7 +207,7 @@ def test_measurement_basis_determines_limits(monkeypatch: pytest.MonkeyPatch) ->
 
 @pytest.mark.parametrize("value", [True, -1, float("inf"), "bad"])
 def test_corrupt_source_power_is_rejected(monkeypatch: pytest.MonkeyPatch, value: object) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     source = snapshot_for(system, DAY)
     source.normalized_intervals[0]["power_kw"] = value
@@ -219,7 +225,7 @@ def test_corrupt_source_power_is_rejected(monkeypatch: pytest.MonkeyPatch, value
 
 
 def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     source = snapshot_for(system, DAY)
     configuration = PlantConfiguration.objects.select_related("binding").get(
@@ -254,7 +260,7 @@ def test_corrupt_source_metadata_and_changed_timezone(monkeypatch: pytest.Monkey
 def test_an_extreme_capacity_cannot_compute_a_new_reference_figure(
     monkeypatch: pytest.MonkeyPatch, power_kw: float
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     day = NOW.date() + timedelta(days=1)
     source = publish_snapshot(snapshot_for(system, day, power_kw=power_kw, collected_at=NOW))
     stored = ForecastIssuance.objects.get(plant=plant, snapshot=source)
@@ -293,7 +299,7 @@ def test_an_extreme_capacity_cannot_compute_a_new_reference_figure(
 def test_pure_projection_claims_archive_selection_only_after_publication(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     source = snapshot_for(system, DAY)

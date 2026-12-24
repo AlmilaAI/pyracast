@@ -14,7 +14,7 @@ from pyracast.forecasts.models import RequestAttempt
 from pyracast.regions.models import AuditAction, AuditEvent
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 from tests.support.providers import replace_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -55,7 +55,7 @@ def test_account_creation_rejects_duplicate_identity_without_rotating_credential
 
 
 def test_rotation_is_write_only_invalidates_validation_and_preserves_account_quota() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     _, actor = verified_admin()
     reference = "test-only-replacement-key"
     attempts = list(RequestAttempt.objects.values())
@@ -83,7 +83,7 @@ def test_rotation_is_write_only_invalidates_validation_and_preserves_account_quo
 
 @pytest.mark.parametrize("identity", ["member", "staff", "superuser"])
 def test_rotation_requires_platform_administrator(identity: str) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     user = (
         system.member
         if identity == "member"
@@ -105,7 +105,7 @@ def test_rotation_requires_platform_administrator(identity: str) -> None:
 
 @pytest.mark.parametrize("api_key", ["", "a b", "x" * 1025])
 def test_invalid_rotation_inputs_remain_private_and_unchanged(api_key: str) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     initial_events = AuditEvent.objects.count()
 
     with pytest.raises(ValidationError, match="without spaces"):
@@ -117,7 +117,7 @@ def test_invalid_rotation_inputs_remain_private_and_unchanged(api_key: str) -> N
 
 
 def test_rotation_of_missing_account_changes_nothing() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     initial_events = AuditEvent.objects.count()
 
     with pytest.raises(ProviderAccount.DoesNotExist):
@@ -130,7 +130,7 @@ def test_rotation_of_missing_account_changes_nothing() -> None:
 def test_account_mutation_rolls_back_if_audit_insert_fails(
     monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     original_reference = system.account.encrypted_api_key
     insert = AuditEvent.objects.create
 
@@ -161,7 +161,7 @@ def test_account_mutation_rolls_back_if_audit_insert_fails(
 
 
 def test_concurrent_replacements_of_the_key_one_page_showed_let_exactly_one_through() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     barrier = Barrier(2)
 
     def rotate(reference: str) -> str:
@@ -194,7 +194,7 @@ def test_concurrent_replacements_of_the_key_one_page_showed_let_exactly_one_thro
 
 @pytest.mark.parametrize("targets", ["none", "both"])
 def test_audit_event_database_constraint_requires_exactly_one_target(targets: str) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
 
     with pytest.raises(IntegrityError, match="auditevent_target_chk"), transaction.atomic():
         AuditEvent.objects.create(

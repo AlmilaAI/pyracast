@@ -10,7 +10,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
 from pyracast.method_forecasts.capacity_save import revise_plant_declaration, save_capacity

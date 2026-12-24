@@ -8,7 +8,7 @@ from astral import Observer, refraction_at_zenith
 from astral.sun import sunrise, sunset, zenith
 from hypothesis import example, given, strategies
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.solar import DAYLIGHT_POLICY, Daylight, daylight_from_events, daylight_window
 
 # Astral's sunrise convention: upper solar limb on the sea-level horizon, with refraction.

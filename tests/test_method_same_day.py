@@ -7,13 +7,13 @@ import pytest
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
 from pyracast.hosted_weather.models import MorningOpportunity
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue, runtime
 from pyracast.method_forecasts.inputs import Prepared, WeatherSite, prepare
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.preparation import compose
-from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.issue_choice import chosen_days
+from pyracast.solar import forecast_cutoff
 from tests.support.late_morning import LATE, LOCAL_MIDNIGHT, reminder
 from tests.support.method_issues import fake_version
 from tests.support.morning import (
@@ -78,7 +78,7 @@ def test_tomorrows_rows_commit_before_today_under_the_same_lease(
             REFERENCE,
             REFERENCE + TICK,
         )
-        assert saved.cutoff_at == forecast_cutoff(TODAY, morning.system.binding) < REFERENCE
+        assert saved.cutoff_at == forecast_cutoff(TODAY, morning.system.region) < REFERENCE
         assert saved.inputs["target_days"] == [TODAY.isoformat()]
         assert saved.steps is not None
         assert len(saved.steps) == 24
