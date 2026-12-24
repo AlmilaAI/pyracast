@@ -18,9 +18,9 @@ from pyracast.plants.numerics import POLICY_VERSION
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.plants.training import run_calibration
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.invariants import stored_again
-from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.plant_operations import make_provider_plant, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_files import enter_observations
 
@@ -29,7 +29,7 @@ DAY = date(2026, 11, 8)
 
 
 def actual_piece(
-    system: System,
+    system: ProviderSystem,
     day: date,
     first_hour: int,
     last_hour: int,
@@ -53,7 +53,7 @@ def actual_piece(
 
 
 def import_day(
-    system: System, plant: Plant, day: date, *, first_hour: int = 7, end_hour: int = 18
+    system: ProviderSystem, plant: Plant, day: date, *, first_hour: int = 7, end_hour: int = 18
 ) -> None:
     start, _ = local_day_bounds(day, system.binding.timezone)
     assert plant.current_configuration_id is not None
@@ -76,7 +76,7 @@ def import_day(
 def test_calibration_pins_disjoint_actual_acquisitions_and_ignores_later_same_timestamp_correction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     morning = actual_piece(system, DAY, 7, 12)
     afternoon = actual_piece(system, DAY, 12, 18)
     import_day(system, plant, DAY)
@@ -114,7 +114,7 @@ def test_calibration_pins_disjoint_actual_acquisitions_and_ignores_later_same_ti
 def test_identical_composite_reacquisition_deduplicates_values_while_preserving_pinned_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     actual_piece(system, DAY, 7, 12)
     actual_piece(system, DAY, 12, 18)
     import_day(system, plant, DAY)
@@ -134,7 +134,7 @@ def test_identical_composite_reacquisition_deduplicates_values_while_preserving_
 def test_full_native_and_composite_representations_share_effective_day_fingerprint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     full = actual_snapshot_for(system, DAY)
     import_day(system, plant, DAY)
     run = CalibrationRun.objects.get(plant=plant)
@@ -176,7 +176,7 @@ def test_full_native_and_composite_representations_share_effective_day_fingerpri
 def test_seven_composite_native_days_fit_without_synthetic_provider_snapshots(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source_ids = []
     for offset in range(7):
         day = date(2026, 11, 2) + timedelta(days=offset)

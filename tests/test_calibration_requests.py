@@ -34,11 +34,11 @@ from pyracast.plants.runtime import dispatch_calibrations
 from pyracast.trash import restore_region, trash_region
 from tests.support.calibration_preparation import add_days
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.historical_reference_import import archive, power_file
 from tests.support.incident_calibration import incident
 from tests.support.jobs import publish
-from tests.support.plant_operations import half_hours, make_plant
+from tests.support.plant_operations import half_hours, make_provider_plant
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_changes import edit, write
 from tests.support.production_files import enter_observations
@@ -54,26 +54,26 @@ def raise_private(*args: object, **kwargs: object) -> None:
     raise RuntimeError("private preparation detail")
 
 
-def write_observations(system: System, plant: Plant, _: Path) -> None:
+def write_observations(system: ProviderSystem, plant: Plant, _: Path) -> None:
     add_days(system, plant, 1, 1)
 
 
-def enable_automation(system: System, plant: Plant, _: Path) -> None:
+def enable_automation(system: ProviderSystem, plant: Plant, _: Path) -> None:
     set_calibration_automation(
         Platform(system.admin), system.tenant.pk, system.region.pk, plant.pk, enabled=True
     )
 
 
-def declare_outage(system: System, plant: Plant, _: Path) -> None:
+def declare_outage(system: ProviderSystem, plant: Plant, _: Path) -> None:
     incident(system, plant, NOW - timedelta(days=2), NOW - timedelta(days=1))
 
 
-def change_production(system: System, plant: Plant, _: Path) -> None:
+def change_production(system: ProviderSystem, plant: Plant, _: Path) -> None:
     start, _end = local_day_bounds(NOW.date() - timedelta(days=2), system.binding.timezone)
     write(system, plant, [edit(start, 2)])
 
 
-def publish_estimated_actuals(system: System, plant: Plant, _: Path) -> None:
+def publish_estimated_actuals(system: ProviderSystem, plant: Plant, _: Path) -> None:
     moment = NOW - timedelta(seconds=1)
     day = NOW.date() - timedelta(days=1)
     start, _end = local_day_bounds(day, system.binding.timezone)
@@ -97,7 +97,7 @@ def publish_estimated_actuals(system: System, plant: Plant, _: Path) -> None:
     assert publish(lease, snapshot, {}, moment)
 
 
-def import_history(system: System, plant: Plant, directory: Path) -> None:
+def import_history(system: ProviderSystem, plant: Plant, directory: Path) -> None:
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         provider="solcast", encrypted_api_key=encrypt_secret("test-only-solcast-key")
     )
@@ -107,7 +107,9 @@ def import_history(system: System, plant: Plant, directory: Path) -> None:
     archive(system, power_file(directory))
 
 
-WRITERS: dict[str, tuple[Callable[[System, Plant, Path], None], Callable[[Plant], bool]]] = {
+WRITERS: dict[
+    str, tuple[Callable[[ProviderSystem, Plant, Path], None], Callable[[Plant], bool]]
+] = {
     "observations": (write_observations, lambda plant: ProductionObservation.objects.exists()),
     "automation": (
         enable_automation,
@@ -153,7 +155,7 @@ def test_each_writer_commits_while_preparation_raises(
     tmp_path: Path,
     writer: str,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     perform, persisted = WRITERS[writer]
     monkeypatch.setattr(preparation, "latest_measurement_day", raise_private)
 
@@ -171,7 +173,7 @@ def test_each_writer_commits_while_preparation_raises(
 def test_a_finished_calibration_persists_while_its_follow_up_raises(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture, step: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7, daylight_only=True)
     run = CalibrationRun.objects.get()
     Plant.objects.filter(pk=plant.pk).update(
@@ -201,7 +203,9 @@ def test_a_finished_calibration_persists_while_its_follow_up_raises(
     assert "private preparation detail" not in pyracast_logs.text
 
 
-def crash_after_write(monkeypatch: pytest.MonkeyPatch, system: System, plant: Plant) -> None:
+def crash_after_write(
+    monkeypatch: pytest.MonkeyPatch, system: ProviderSystem, plant: Plant
+) -> None:
     def crash(*args: object, **kwargs: object) -> None:
         raise Crash
 
@@ -214,7 +218,7 @@ def crash_after_write(monkeypatch: pytest.MonkeyPatch, system: System, plant: Pl
 def test_a_crash_between_the_write_and_its_preparation_loses_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     crash_after_write(monkeypatch, system, plant)
 
     assert ProductionObservation.objects.filter(plant=plant).exists()
@@ -231,7 +235,7 @@ def test_a_crash_between_the_write_and_its_preparation_loses_nothing(
 def test_concurrent_dispatchers_prepare_one_request_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     crash_after_write(monkeypatch, system, plant)
     actor = CALIBRATION.make_actor(StubBroker())
     original = preparation.prepare_calibration
@@ -253,7 +257,7 @@ def test_concurrent_dispatchers_prepare_one_request_once(
     assert committed_request(plant.pk) is None
 
 
-def automated_candidate(system: System, plant: Plant) -> CalibrationRun:
+def automated_candidate(system: ProviderSystem, plant: Plant) -> CalibrationRun:
     enable_automation(system, plant, Path())
     rows: list[ObservationInput] = []
     for offset in range(30):
@@ -304,7 +308,7 @@ def automatic_decisions(plant: Plant) -> list[tuple[str, str | None]]:
 def test_a_failed_automatic_promotion_is_retried_without_a_new_fit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = automated_candidate(system, plant)
     calls = failing_promotions(monkeypatch, 1)
 
@@ -323,7 +327,7 @@ def test_a_failed_automatic_promotion_is_retried_without_a_new_fit(
 def test_a_failed_promotion_is_retried_after_an_unrelated_daily_check_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = automated_candidate(system, plant)
     calls = failing_promotions(monkeypatch, 2)
 
@@ -358,7 +362,7 @@ def test_a_failed_promotion_is_retried_after_an_unrelated_daily_check_failure(
 def test_a_promotion_that_keeps_raising_stops_after_three_recorded_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = automated_candidate(system, plant)
     calls = failing_promotions(monkeypatch, 99)
 
@@ -378,7 +382,7 @@ def test_a_promotion_that_keeps_raising_stops_after_three_recorded_failures(
 def test_a_request_of_a_deleted_plant_waits_for_its_restoration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = automated_candidate(system, plant)
     with monkeypatch.context() as interrupted:
         interrupted.setattr(training, "attempt_promotion", lambda *_: False)
@@ -397,7 +401,7 @@ def test_a_request_of_a_deleted_plant_waits_for_its_restoration(
 
 
 def test_a_request_is_prepared_only_while_it_is_due(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, plant = make_plant(monkeypatch)
+    _, plant = make_provider_plant(monkeypatch)
     assert preparation._prepare_requested(plant.pk + 1000, NOW) is None
     assert preparation._prepare_requested(plant.pk, NOW) is None
     later = NOW + timedelta(hours=1)

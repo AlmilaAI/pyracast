@@ -17,7 +17,7 @@ from pyracast.plants.preparation import prepare_calibration
 from tests.support.calibration_preparation import add_days
 from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW, declared_start
-from tests.support.plant_operations import make_plant, request_run
+from tests.support.plant_operations import make_plant, make_provider_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -36,7 +36,7 @@ def completion(run: CalibrationRun) -> dict[str, object]:
 
 
 def test_a_run_superseded_at_claim_records_its_reason(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     monkeypatch.setattr(training, "production_identity_current", lambda _: False)
 
@@ -66,7 +66,7 @@ def test_a_run_superseded_at_claim_records_its_reason(monkeypatch: pytest.Monkey
 def test_a_run_is_superseded_for_the_first_input_that_changed(
     monkeypatch: pytest.MonkeyPatch, change: str | None, reason: str | None
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     if change == "binding":
         run.binding_id += 1
@@ -79,7 +79,7 @@ def test_a_run_is_superseded_for_the_first_input_that_changed(
 def test_a_run_failed_at_its_attempt_limit_records_its_reason(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     CalibrationRun.objects.filter(pk=run.pk).update(attempts=CALIBRATION.max_attempts)
 
@@ -93,7 +93,7 @@ def test_a_run_failed_at_its_attempt_limit_records_its_reason(
 def test_a_configuration_revision_completes_open_runs_as_superseded(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     scope = (Member(system.member), system.tenant.pk, system.region.pk, plant.pk)
     enabled = set_calibration_automation(Platform(system.admin), *scope[1:], enabled=True)
     run = request_run(system, plant)
@@ -124,7 +124,7 @@ def test_a_configuration_revision_completes_open_runs_as_superseded(
 def test_a_cutoff_ahead_of_the_worker_clock_waits_one_lease_before_failing(
     monkeypatch: pytest.MonkeyPatch, ahead: timedelta, status: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     CalibrationRun.objects.filter(pk=run.pk).update(cutoff_at=NOW + ahead)
 
@@ -147,7 +147,7 @@ def test_a_cutoff_ahead_of_the_worker_clock_waits_one_lease_before_failing(
 def test_preparation_retries_a_run_that_failed_without_a_data_error_once_a_day(
     monkeypatch: pytest.MonkeyPatch, reason: str, age: timedelta, retried: bool
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     failed = CalibrationRun.objects.get()
     CalibrationRun.objects.filter(pk=failed.pk).update(
@@ -162,7 +162,7 @@ def test_preparation_retries_a_run_that_failed_without_a_data_error_once_a_day(
 
 
 def test_concurrent_workers_claim_a_run_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
 
     def claim() -> bool:
@@ -198,7 +198,7 @@ def calibrate(plant: Plant, **options: object) -> None:
 def test_the_calibration_command_names_each_refusal(
     monkeypatch: pytest.MonkeyPatch, options: dict[str, object], message: str
 ) -> None:
-    _, plant = make_plant(monkeypatch)
+    _, plant = make_provider_plant(monkeypatch)
 
     with pytest.raises(CommandError, match=message):
         calibrate(plant, **options)
@@ -209,7 +209,7 @@ def test_the_calibration_command_names_each_refusal(
 def test_the_calibration_command_reports_a_run_it_could_not_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, plant = make_plant(monkeypatch)
+    _, plant = make_provider_plant(monkeypatch)
     monkeypatch.setattr(calibrate_plant, "run_calibration", lambda _: False)
 
     with pytest.raises(CommandError, match="is held by another worker or waits for its cutoff"):
@@ -240,7 +240,7 @@ def test_prepared_and_requested_runs_keep_their_input_fingerprints(
     from pyracast.plants.measurement_policy import LEGACY_MEASUREMENT_POLICY, MEASUREMENT_POLICY
     from pyracast.plants.measurements import select_measurements, selection_fingerprint
 
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     prepared = CalibrationRun.objects.get()
     CalibrationRun.objects.filter(pk=prepared.pk).update(status="insufficient", completed_at=NOW)
@@ -281,7 +281,7 @@ def test_prepared_and_requested_runs_keep_their_input_fingerprints(
 def test_a_requested_and_a_prepared_run_wait_from_their_creation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     prepared = CalibrationRun.objects.get()
     CalibrationRun.objects.filter(pk=prepared.pk).update(status="insufficient", completed_at=NOW)
@@ -295,7 +295,7 @@ def test_a_requested_and_a_prepared_run_wait_from_their_creation(
 def test_requested_and_prepared_runs_pin_the_same_inputs_for_one_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     add_days(system, plant, 1, 7)
     prepared = CalibrationRun.objects.get()
     CalibrationRun.objects.filter(pk=prepared.pk).update(status="insufficient", completed_at=NOW)
@@ -344,7 +344,7 @@ def test_calibration_pins_a_partial_day_even_after_a_complete_replacement(
     from tests.support.production_changes import provider
     from tests.support.provisional_measurements import acquisition
 
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     config = plant.current_configuration
     link = provider(system, plant)
     day = date(2026, 11, 4)
@@ -378,7 +378,7 @@ def test_calibration_prepares_the_same_complete_week_after_partial_rereads(
     from tests.support.production_changes import provider
     from tests.support.provisional_measurements import acquisition
 
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     source = plant.current_configuration, provider(system, plant)
     ids = []
     for index in range(1, 8):

@@ -24,7 +24,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, make_system, seed_binding
+from tests.support.domain import NOW, FakeAdapter, make_system, seed_binding, with_provider_site
 from tests.support.jobs import calculate, collect
 
 
@@ -53,7 +53,7 @@ def test_existing_pending_collections_are_dispatched_after_scheduler_failure(
 def test_dispatch_rechecks_regions_that_change_after_selection(
     change: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     original = scheduler._enqueue_region
     calls: list[tuple[int, datetime]] = []
     monkeypatch.setattr(timezone, "now", lambda: NOW)
@@ -79,7 +79,7 @@ def test_dispatch_rechecks_regions_that_change_after_selection(
 def test_contended_region_does_not_suppress_another_tenants_due_collection(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     member = User.objects.create(username="another-collection-member")
     tenant = Tenant.objects.create(name="Another tenant")
     Membership.objects.create(user=member, tenant=tenant, role=WorkspaceRole.ADMIN)
@@ -140,7 +140,7 @@ def test_contended_region_does_not_suppress_another_tenants_due_collection(
 def test_five_minute_provider_outage_recovers_with_the_third_quota_accounted_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     moment = NOW
     monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
@@ -166,7 +166,7 @@ def test_five_minute_provider_outage_recovers_with_the_third_quota_accounted_att
 
 @pytest.mark.django_db(transaction=True)
 def test_deterministically_invalid_provider_payload_does_not_spend_retry_quota() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def malformed() -> None:

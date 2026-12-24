@@ -56,8 +56,6 @@ def test_the_morning_email_and_customer_reads_agree_on_the_issued_day(
         recipients=["operator@example.com"],
         now=NOW,
     )
-    series_reads.snapshot(offset)
-    series_reads.snapshot(offset + 1)
     series_reads.meter(offset)
     series_reads.issue(offset, issued_at=clock(-1, 8, 50))
     today = series_reads.issue(offset, issued_at=clock(-1, 9, 50))

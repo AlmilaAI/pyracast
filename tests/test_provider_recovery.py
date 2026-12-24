@@ -11,12 +11,12 @@ from pyracast.forecasts.models import RequestAttempt
 from pyracast.regions.models import AuditEvent
 from tests.support.admin_setup import admin_system
 from tests.support.api import verified_admin
-from tests.support.domain import System
+from tests.support.domain import ProviderSystem
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def account_url(system: System, action: str = "") -> str:
+def account_url(system: ProviderSystem, action: str = "") -> str:
     return f"/admin/provider-accounts/{system.account.pk}/{action}"
 
 

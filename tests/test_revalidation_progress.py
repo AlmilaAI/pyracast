@@ -29,7 +29,14 @@ from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.forecasts.validation import validate_binding
 from pyracast.platform_admin.provider_accounts import account_context
 from pyracast.trash import restore_region, trash_region
-from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    ProviderSystem,
+    make_system,
+    provider_key,
+    with_provider_site,
+)
 from tests.support.jobs import calculate, collect
 from tests.support.providers import replace_key
 from tests.support.revalidation import (
@@ -253,7 +260,7 @@ def test_nine_plants_on_quota_ten_revalidate_a_plant_refused_for_the_old_key() -
 
 
 def assert_the_refused_job_stays_ended_at_validation_and_claim(
-    system: System, plant: SiteBinding, refused: CollectionJob, moment: datetime, need: int
+    system: ProviderSystem, plant: SiteBinding, refused: CollectionJob, moment: datetime, need: int
 ) -> None:
     assert remaining_forecast_requests(account(system), moment, validating=plant) == need
     validate_binding(system.admin, plant.pk, FakeAdapter(), moment)
@@ -310,7 +317,7 @@ def test_a_job_refused_for_the_key_at_a_former_moment_stays_ended() -> None:
 
 
 def refused_together_for_the_key(
-    system: System, slot: datetime
+    system: ProviderSystem, slot: datetime
 ) -> tuple[SiteBinding, CollectionJob, SiteBinding, CollectionJob]:
     """The plant revalidated first is refused 401 at the slot; the other's job then ends
     unsent, as the account waits for a new key."""
@@ -363,7 +370,7 @@ def test_a_job_armed_again_earlier_in_the_run_keeps_its_room_from_the_next_plant
     ).exists()
 
 
-def lower_the_quota_to_one(system: System) -> Callable[[], None]:
+def lower_the_quota_to_one(system: ProviderSystem) -> Callable[[], None]:
     def lower() -> None:
         ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
 
@@ -390,7 +397,7 @@ def test_a_validation_arms_again_only_at_a_clock_the_locked_account_quota_keeps(
 
 
 def left_ended_by_a_quota_lowered_during_the_validation(
-    system: System, plant: SiteBinding
+    system: ProviderSystem, plant: SiteBinding
 ) -> CollectionJob:
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=3)
     refused = refused_for_the_key(plant, morning(D1))
@@ -498,7 +505,7 @@ def test_a_run_whose_every_plant_is_refused_for_the_reserve_waits_for_the_next_s
 
 
 def test_a_run_with_only_the_approval_forecast_reserved_waits_for_the_next_utc_day() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replace_key(system.admin, system.account.pk, provider_key("NEW"))
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     lease = account(system).revalidation_due_at

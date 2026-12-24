@@ -23,7 +23,7 @@ from pyracast.plants.training import run_calibration
 from tests.support.domain import NOW
 from tests.support.historical_reference_import import source_settings
 from tests.support.invariants import stored_again
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_provider_plant
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_files import enter_observations
 
@@ -139,7 +139,7 @@ def test_real_fit_distinguishes_imported_product_from_current_hobby_validation(
     monkeypatch: pytest.MonkeyPatch,
     imported_days: str,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     PlantConfiguration.objects.filter(pk=plant.current_configuration_id).update(created_at=NOW)
     set_calibration_automation(

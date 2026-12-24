@@ -7,8 +7,8 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import CalibrationRun, Plant, ProductionObservation
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.training import run_calibration
-from tests.support.domain import NOW, System
-from tests.support.plant_operations import make_plant
+from tests.support.domain import NOW, ProviderSystem
+from tests.support.plant_operations import make_provider_plant
 from tests.support.plant_training import actual_snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -24,8 +24,8 @@ def prepare_cohorts(
     invalid_native_day: bool = False,
     settings_matched: bool | None = None,
     file_product: str | None = None,
-) -> tuple[System, Plant, CalibrationRun]:
-    system, plant = make_plant(monkeypatch)
+) -> tuple[ProviderSystem, Plant, CalibrationRun]:
+    system, plant = make_provider_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     imported = HistoricalReferenceImport.objects.create(
         binding=system.binding,

@@ -37,7 +37,7 @@ from pyracast.plants.models import (
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
 from tests.support.capacity_normalization import normalize, scaled_system
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, FakeAdapter, ProviderSystem, make_system, with_provider_site
 from tests.support.historical_reference_import import archive, power_file, system_for_import
 from tests.support.invariants import (
     OBSERVATION_LINEAGE_RULE,
@@ -49,19 +49,19 @@ from tests.support.invariants import (
 from tests.support.jobs import collect
 from tests.support.metering import connected, day_data, run_admitted_epias_job
 from tests.support.method_issues import SLOT, VERSION, capacity_of, enroll, neutral_plant
-from tests.support.plant_operations import make_plant, saved_actuals, snapshot_for
+from tests.support.plant_operations import make_provider_plant, saved_actuals, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.production_files import enter_observations
 from tests.support.provisional_measurements import DAY, acquisition
-from tests.support.trash_operations import sibling
+from tests.support.trash_operations import provider_sibling
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 IMMUTABLE = "are immutable"
 
 
-def _reference_import(system: System) -> HistoricalReferenceImport:
+def _reference_import(system: ProviderSystem) -> HistoricalReferenceImport:
     return HistoricalReferenceImport.objects.create(
         binding=system.binding,
         content_sha256="a" * 64,
@@ -91,7 +91,7 @@ def _observation(configuration: PlantConfiguration, **values: Any) -> Production
 
 
 def _configuration(monkeypatch: pytest.MonkeyPatch) -> PlantConfiguration:
-    _, plant = make_plant(monkeypatch)
+    _, plant = make_provider_plant(monkeypatch)
     return PlantConfiguration.objects.get(plant=plant)
 
 
@@ -102,8 +102,8 @@ def _member(configuration: PlantConfiguration) -> User:
 def _sibling_configuration(configuration: PlantConfiguration) -> PlantConfiguration:
     source = configuration.binding
     assert source is not None
-    region, binding = sibling(
-        System(
+    region, binding = provider_sibling(
+        ProviderSystem(
             _member(configuration),
             _member(configuration),
             configuration.plant.region.tenant,
@@ -144,7 +144,7 @@ def _sibling_configuration(configuration: PlantConfiguration) -> PlantConfigurat
     "values", [{"source_name": "changed"}, {"interval_count": 2}, {"content_sha256": "b" * 64}]
 )
 def test_a_stored_historical_reference_import_is_never_rewritten(values: dict[str, Any]) -> None:
-    record = _reference_import(make_system())
+    record = _reference_import(with_provider_site(make_system()))
     rows = HistoricalReferenceImport.objects.filter(pk=record.pk)
 
     with pytest.raises(IntegrityError, match=IMMUTABLE), transaction.atomic():
@@ -161,7 +161,7 @@ def test_a_stored_historical_reference_import_is_never_rewritten(values: dict[st
 def test_a_stored_epias_snapshot_is_never_rewritten(
     monkeypatch: pytest.MonkeyPatch, values: dict[str, Any]
 ) -> None:
-    _, plant = make_plant(monkeypatch)
+    _, plant = make_provider_plant(monkeypatch)
     configuration = PlantConfiguration.objects.get(plant=plant)
     connection = EpiasConnection.objects.create(
         plant=plant,
@@ -237,7 +237,7 @@ def test_a_production_revision_supersedes_the_same_plant_and_interval(
 
 
 def _forecast_snapshot(**values: Any) -> ForecastSnapshot:
-    system = make_system()
+    system = with_provider_site(make_system())
     job = CollectionJob.objects.create(
         binding=system.binding, scheduled_for=NOW, target_date=NOW.date(), available_at=NOW
     )
@@ -328,7 +328,7 @@ def test_a_capacity_normalization_stores_the_factor_of_its_capacities(
 def test_only_reference_imports_use_the_historical_import_endpoint(
     values: dict[str, Any], constraint: str
 ) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     job = CollectionJob.objects.create(
         binding=system.binding, scheduled_for=NOW, target_date=NOW.date(), available_at=NOW
     )
@@ -348,7 +348,7 @@ def test_only_reference_imports_use_the_historical_import_endpoint(
 def test_an_imported_reference_day_is_stored_as_a_succeeded_import(
     values: dict[str, Any], constraint: str
 ) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     job = CollectionJob.objects.create(
         binding=system.binding,
         reference_import=_reference_import(system),
@@ -395,7 +395,7 @@ def _epias_acquisition(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Calla
 
 
 def _observation_import(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], object]:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     start = NOW - timedelta(days=2)
     saved_actuals(system, start.astimezone(ZoneInfo(system.binding.timezone)).date())
 
@@ -416,8 +416,10 @@ def _observation_import(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Call
     return lambda: entered(1)
 
 
-def _manual_production(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, datetime, int]:
-    system, plant = make_plant(monkeypatch)
+def _manual_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[ProviderSystem, Plant, datetime, int]:
+    system, plant = make_provider_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     acquisition((configuration, provider(system, plant)))
@@ -473,7 +475,7 @@ def test_archive_writers_append_and_never_rewrite_stored_rows(
 
 
 def test_a_collection_publishes_its_staged_snapshot_without_rewriting_the_acquisition() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
 
     def fail(binding: SiteBinding, day: object, data: ProviderData) -> dict[str, object]:
@@ -571,7 +573,7 @@ def test_method_issue_rows_are_immutable_and_enforce_reference_check(
 def test_forecast_snapshot_publication_guard_allows_publishing_once_and_refuses_unpublishing() -> (
     None
 ):
-    system = make_system()
+    system = with_provider_site(make_system())
     staged = snapshot_for(system, NOW.date())
     published = snapshot_for(system, NOW.date() + timedelta(days=1), available_at=NOW)
     rows = ForecastSnapshot.objects.filter(pk=staged.pk)

@@ -19,7 +19,7 @@ from pyracast.providers import SolcastProvider
 from pyracast.regions.operations import configure_binding
 from tests.support.admin_setup import admin_system, setup_input
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, FakeAdapter, ProviderSystem, make_system, with_provider_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -29,7 +29,7 @@ VALIDATION_RUNNING = (
 )
 
 
-def supersede(system: System) -> SiteBinding:
+def supersede(system: ProviderSystem) -> SiteBinding:
     return configure_binding(
         system.admin,
         system.region.pk,
@@ -40,13 +40,13 @@ def supersede(system: System) -> SiteBinding:
     )
 
 
-def health(system: System) -> str:
+def health(system: ProviderSystem) -> str:
     system.binding.refresh_from_db()
     return system.binding.health
 
 
 def test_validating_a_superseded_binding_spends_no_provider_request() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     supersede(system)
     calls: list[int] = []
 
@@ -58,7 +58,7 @@ def test_validating_a_superseded_binding_spends_no_provider_request() -> None:
 
 
 def test_a_binding_superseded_while_the_provider_answers_keeps_its_answered_attempt() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
 
     def answer_after_a_new_setup() -> None:
         supersede(system)
@@ -73,7 +73,7 @@ def test_a_binding_superseded_while_the_provider_answers_keeps_its_answered_atte
 
 
 def test_a_provider_timeout_keeps_the_stored_health() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
 
     def time_out() -> None:
@@ -95,7 +95,7 @@ def test_a_provider_timeout_keeps_the_stored_health() -> None:
 def test_a_refused_validation_marks_the_binding_unhealthy(
     code: str, status_code: int | None
 ) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW)
 
     def refuse() -> None:
@@ -124,7 +124,7 @@ def test_a_resource_id_the_provider_does_not_use_is_refused_at_setup() -> None:
 
 
 def test_the_binding_operation_refuses_a_resource_id_the_provider_does_not_use() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
 
     with pytest.raises(ValidationError, match=RESOURCE_ID):
         configure_binding(
@@ -140,7 +140,7 @@ def test_the_binding_operation_refuses_a_resource_id_the_provider_does_not_use()
 
 
 def test_a_second_validation_while_the_provider_answers_the_first_spends_no_request() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     refusals: list[str] = []
 
     def validate_from_another_connection() -> None:
@@ -164,7 +164,7 @@ def test_a_second_validation_while_the_provider_answers_the_first_spends_no_requ
 
 
 def test_an_abandoned_validation_blocks_another_only_until_the_request_deadline_passed() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     RequestAttempt.objects.create(
         provider_account=system.account,
         binding=system.binding,
