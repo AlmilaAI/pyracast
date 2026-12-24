@@ -56,14 +56,14 @@ msgstr "Bu karar zamanı için farklı bir plan veya maliyet zaten kayıtlı."
 msgid "A mounting description applies only when mounting is Something else."
 msgstr "Montaj açıklaması yalnızca montaj Başka seçildiğinde geçerlidir."
 
+msgid "AC-coupled"
+msgstr "AC bağlı"
+
 msgid "Absolute difference from production in every 15 minutes"
 msgstr "Her 15 dakikada üretimden farkın mutlak değeri"
 
 msgid "Absolute difference from production in every hour"
 msgstr "Her saatte üretimden farkın mutlak değeri"
-
-msgid "AC-coupled"
-msgstr "AC bağlı"
 
 msgid "Acceptance date"
 msgstr "Kabul tarihi"
@@ -429,12 +429,12 @@ msgstr "MWh başına ücret"
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
 
+msgid "First KGÜP"
+msgstr "İlk KGÜP"
+
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
-
-msgid "First KGÜP"
-msgstr "İlk KGÜP"
 
 msgid "Forecast interval changed"
 msgstr "Tahmin aralığı değiştirildi"
@@ -836,6 +836,9 @@ msgstr ""
 msgid "The end date must be after the start date."
 msgstr "Bitiş tarihi başlangıç tarihinden sonra olmalıdır."
 
+msgid "The first version filed for the day, EPİAŞ Transparency Platform"
+msgstr "Gün için girilen ilk sürüm, EPİAŞ Şeffaflık Platformu"
+
 msgid ""
 "The panel power or export limit from %(date)s is below this inverter "
 "capacity. Write to us so that we can record the inverter capacity of that "
@@ -844,9 +847,6 @@ msgstr ""
 "%(date)s tarihinden itibaren geçerli panel gücü veya şebekeye veriş sınırı "
 "bu inverter gücünün altında. O dönemin inverter gücünü kaydetmemiz için bize"
 " yazın."
-
-msgid "The first version filed for the day, EPİAŞ Transparency Platform"
-msgstr "Gün için girilen ilk sürüm, EPİAŞ Şeffaflık Platformu"
 
 msgid "The plant's own company"
 msgstr "Santralin kendi şirketi"
