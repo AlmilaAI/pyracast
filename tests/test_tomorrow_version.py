@@ -1,6 +1,7 @@
 import logging
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from threading import Barrier
 from types import MappingProxyType
@@ -17,6 +18,7 @@ from pyracast.forecast_method.contract import Site
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import forecast_update_runtime as updates
 from pyracast.method_forecasts import issue
+from pyracast.method_forecasts.centre_weather import read_centre
 from pyracast.method_forecasts.forecast_update_scope import DueCall
 from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
@@ -24,7 +26,8 @@ from pyracast.method_forecasts.replay_reads import run_arm
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
-from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant
+from pyracast.plants.capacity import capacity_rows
+from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantCapacity
 from pyracast.shared_correction import day_net
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
@@ -38,6 +41,7 @@ from pyracast.weather_centres.runs import (
 from tests.support import morning_history
 from tests.support.centre_weather import cloud_of, keep, keep_history, weather_hour
 from tests.support.forecast_replay import prepare_recorded_issue
+from tests.support.method_issues import enrol_capacity
 from tests.support.morning_history import (
     AFTER,
     DAY,
@@ -53,6 +57,7 @@ from tests.support.morning_history import (
     seed_weather_history,
     solar_transport,
 )
+from tests.support.refused_tables import locked
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -139,7 +144,7 @@ def _powers(row: MethodIssue) -> list[float]:
 def test_tomorrow_reads_the_weather_centres_and_the_other_days_do_not(
     owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _keep_tomorrow(ensemble_run, evening_run, morning_run, cloud_run)
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
 
     run_morning_schedule(plant, monkeypatch)
 
@@ -148,11 +153,11 @@ def test_tomorrow_reads_the_weather_centres_and_the_other_days_do_not(
     assert row.slot_at == REFERENCE
     assert set(_target(row)) == {"ensemble", "met_office", "cloud_layers"}
     held = CentreRun.objects.get(
-        source=Source.MET_OFFICE, starts_at=morning_run(TOMORROW).starts_at
+        source=Source.MET_OFFICE, starts_at=evening_run(TOMORROW).starts_at
     )
     assert _target(row)["met_office"] == {
         "id": held.pk,
-        "starts_at": "2026-12-10T00:00:00+00:00",
+        "starts_at": "2026-12-09T18:00:00+00:00",
         "road": "aws",
         "sha256": held.sha256,
     }
@@ -196,17 +201,10 @@ def test_an_issue_is_computed_again_from_the_runs_it_recorded(
     assert not recorded_inputs_match(row, prepared)
 
 
-def test_an_update_computes_each_day_with_its_own_version(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _keep_tomorrow(ensemble_run, morning_run, cloud_run)
-    run_morning_schedule(plant, monkeypatch)
-    rows = list(MethodIssue.objects.filter(target_date__gt=TODAY).order_by("-target_date"))
-    assert [row.version for row in rows] == [SHARED, NEW]
-
+def _updated(rows: list[MethodIssue], capacity: PlantCapacity) -> dict[int, updates._Recalculated]:
     (group,) = updates._prepared_together(rows)
     due = DueCall(
-        call_key=(plant.pk, REFERENCE, REFERENCE),  # type: ignore[arg-type]
+        call_key=(rows[0].plant_id, REFERENCE, REFERENCE),  # type: ignore[arg-type]
         lane="",
         priority_band=0,
         focus_date=TOMORROW,
@@ -218,17 +216,55 @@ def test_an_update_computes_each_day_with_its_own_version(
         issue_ids=tuple(row.pk for row in rows),
         day_fingerprints=MappingProxyType({}),
         incident_revision_ids=(),
-        capacity=rows[0].capacity,
+        capacity=capacity,
     )
-    again = updates._recalculate(
+    return updates._recalculate(
         group, due, "Europe/Istanbul", known_at=REFERENCE + HOUR, started=0.0
     )
+
+
+def _days_ahead() -> list[MethodIssue]:
+    rows = list(MethodIssue.objects.filter(target_date__gt=TODAY).order_by("-target_date"))
+    assert [row.version for row in rows] == [SHARED, NEW]
+    return rows
+
+
+def test_an_update_computes_each_day_with_its_own_version(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    run_morning_schedule(plant, monkeypatch)
+    rows = _days_ahead()
+
+    again = _updated(rows, rows[0].capacity)
 
     for row in rows:
         assert again[row.pk].values["steps"] == row.steps
         assert ("centre_runs" in again[row.pk].inputs) == (row.version == NEW)
     tomorrow = _tomorrow(plant)
     assert again[tomorrow.pk].inputs["centre_runs"] == tomorrow.inputs["centre_runs"]
+
+
+def test_fewer_panels_than_the_version_learnt_update_tomorrow_with_the_one_before(
+    owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    run_morning_schedule(plant, monkeypatch)
+    rows = _days_ahead()
+    (held,) = capacity_rows(rows[0].capacity)
+    fewer = enrol_capacity(plant, owner, REFERENCE + HOUR, (replace(held, dc_capacity_mw=80.0),))
+
+    again = _updated(rows, fewer)
+
+    assert "reason=outside_what_was_learnt:dcac" in caplog.text
+    for row in rows:
+        payloads = again[row.pk].values["payloads"]
+        assert isinstance(payloads, dict)
+        assert payloads["60"]["model_version"] == SHARED
+        assert "centre_runs" not in again[row.pk].inputs
+        steps = again[row.pk].values["steps"]
+        assert isinstance(steps, list)
+        assert 0 < sum(step["power_mw"] for step in steps) < sum(_powers(row))
 
 
 @pytest.mark.parametrize(
@@ -302,6 +338,52 @@ def test_two_workers_issue_tomorrow_once(plant: Plant, monkeypatch: pytest.Monke
     assert job.status != SlotStatus.RUNNING
 
 
+def test_the_clouds_of_a_plant_are_read_at_its_weather_point() -> None:
+    plant_site = Site(39.9334, 32.8597, 900.0)
+    keep(plant_site, cloud_run(TOMORROW))
+
+    weather = read_centre(plant_site, TOMORROW, TOMORROW, known_at=REFERENCE + HOUR).weather
+
+    # An hour takes the instant it ends at, and the run's last is 21 UTC.
+    assert weather.clouds[TOMORROW][:, :21].tolist() == [[40.0] * 21] * 3
+
+
+def test_an_issue_of_the_version_before_is_compared_on_what_had_come_by_then(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _keep_tomorrow(evening_run)
+    with monkeypatch.context() as before:
+        before.setattr(issue, "TOMORROW_VERSION", SHARED)
+        run_morning_schedule(plant, monkeypatch)
+    row = _tomorrow(plant)
+    assert row.version == SHARED
+    _keep_tomorrow(morning_run)
+    prepared = prepare_recorded_issue(row)
+
+    compared = run_arm(NEW, prepared, recorded_call(row).site)
+
+    assert (compared.error, set(compared.days)) == (None, {TOMORROW})
+    target = prepared.centre(TOMORROW).pins["target"]
+    assert isinstance(target, dict)
+    assert target["met_office"]["starts_at"] == "2026-12-09T18:00:00+00:00"
+
+    today = prepare_recorded_issue(MethodIssue.objects.get(target_date=TODAY))
+    assert run_arm(NEW, today, recorded_call(row).site).error == "WithheldError"
+
+
+def test_runs_that_cannot_be_read_in_time_leave_tomorrow_to_the_version_before(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
+    monkeypatch.setattr(issue, "CENTRE_READ_LIMIT", timedelta(milliseconds=200))
+
+    with caplog.at_level(logging.ERROR), locked("weather_centres_"):
+        run_morning_schedule(plant, monkeypatch)
+
+    assert _versions(plant) == _all(SHARED)
+    assert f"version={NEW} error_type=OperationalError" in caplog.text
+
+
 def test_without_any_run_for_tomorrow_the_version_before_answers_at_once(
     plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -318,7 +400,7 @@ def test_without_any_run_for_tomorrow_the_version_before_answers_at_once(
 def test_a_damaged_file_leaves_tomorrow_to_the_version_before(
     plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    _keep_tomorrow(ensemble_run, morning_run, cloud_run)
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
 
     with caplog.at_level(logging.ERROR):
         run_morning_schedule(plant, monkeypatch)
@@ -355,7 +437,7 @@ def test_one_constant_takes_the_version_back(plant: Plant, monkeypatch: pytest.M
 def test_a_past_day_is_estimated_with_the_version_before(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _keep_tomorrow(ensemble_run, morning_run, cloud_run)
+    _keep_tomorrow(ensemble_run, evening_run, cloud_run)
     run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
     assert row.configuration is not None

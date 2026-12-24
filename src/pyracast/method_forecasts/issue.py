@@ -1,12 +1,13 @@
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from django.db import OperationalError
 from django.utils import timezone
 
 from pyracast.background.failures import log_failure
+from pyracast.db import limited_savepoint
 from pyracast.forecast_method import method
 from pyracast.forecast_method.blend import MIN_MEMBERS
 from pyracast.forecast_method.contract import DayForecast, MethodInput, MethodOutput, PlantFacts
@@ -59,6 +60,8 @@ LONG_RECORD_DAYS = 180
 LONG_RECORD_VERSION = OPEN_BLEND_V5_SHARED
 # Of a long record, for the day after the forecast's own. Set to the version above, it goes back.
 TOMORROW_VERSION = OPEN_BLEND_V6
+# Of one statement that reads the weather centres' runs, which a morning can do without.
+CENTRE_READ_LIMIT = timedelta(seconds=5)
 # Above it the declared power is too low, or a direction, unit or meter point is wrong. There is
 # no lower bound: standstills in a short record push a sound plant to a third.
 MAX_MEAN_LEVEL = 1.05
@@ -410,10 +413,20 @@ class _Issuance:
         tomorrow = horizons(self.site.slot, self.prepared.inputs.plant.timezone)[0]
         rows: list[MethodIssue] = []
         if tomorrow in days and self.origin != MethodIssueOrigin.RETROSPECTIVE:
-            rows += self._issued_or_none(TOMORROW_VERSION, (tomorrow,))
+            rows += self.tomorrow_rows(tomorrow)
         done = {row.target_date for row in rows}
         left = tuple(day for day in days if day not in done)
         return rows + self._issued_or_none(LONG_RECORD_VERSION, left)
+
+    def tomorrow_rows(self, tomorrow: date) -> list[MethodIssue]:
+        if TOMORROW_VERSION == OPEN_BLEND_V6:
+            try:
+                with limited_savepoint(CENTRE_READ_LIMIT):
+                    self.prepared.centre(tomorrow)
+            except OperationalError as error:
+                self.log_failure(TOMORROW_VERSION, error)
+                return []
+        return self._issued_or_none(TOMORROW_VERSION, (tomorrow,))
 
     def _issued_or_none(self, version: str, days: tuple[date, ...]) -> list[MethodIssue]:
         if not days:
@@ -441,7 +454,8 @@ def compute_rows(
 ) -> list[MethodIssue]:
     """The version is chosen for each target day by the record behind it; an estimate of a past
     day with a short record takes the usual version. A database error fails every day of the call,
-    whichever version met it, so that the whole call is tried again."""
+    whichever version met it, so that the whole call is tried again; only the runs of the weather
+    centres may stay unread."""
     issuance = _Issuance(
         site, configuration, prepared, elapsed, site.slot if label is None else label, origin
     )

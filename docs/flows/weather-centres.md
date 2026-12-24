@@ -21,6 +21,8 @@ the plants. All are free public files.
   the light at the stamp. The files do not say so; the stored layout does (`light_is`).
 - A forecast reads the newest run in hand for each day and waits for none
   (`src/pyracast/method_forecasts/centre_weather.py`). Its issue records the runs' ids, one digest over them, and
-  the start, road and digest of tomorrow's; a replay or an update reads those again.
+  the start, road and digest of tomorrow's; a replay or an update reads those again. The replay of an issue
+  without them reads what had come to the sources when it was made. A reading that takes too long leaves
+  tomorrow to the version before.
 - Failures leave a warning in the log and no alarm. Console Settings, under Weather history, names the last
   run of each source, its arrival, and the days held and missing.

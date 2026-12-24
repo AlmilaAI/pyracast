@@ -110,7 +110,7 @@ class Prepared:
     dropped_meter: int
     meter_sources: tuple[Measurement, ...] = ()
     capacity_periods: tuple[CapacityPeriod, ...] = ()
-    # The weather centres' runs that an issue recorded; without them those held are read.
+    # The weather centres' runs that an issue recorded; else those that had come are read.
     centre_runs: Mapping[str, Any] | None = None
     _centres: dict[date, CentreReading] = field(default_factory=dict, compare=False, repr=False)
 
@@ -118,7 +118,13 @@ class Prepared:
         """What a forecast of the day reads of the weather centres."""
         if day not in self._centres:
             first = min((run.day for run in self.inputs.history), default=day)
-            self._centres[day] = read_centre(self.inputs.plant.site, first, day, self.centre_runs)
+            self._centres[day] = read_centre(
+                self.inputs.plant.site,
+                first,
+                day,
+                known_at=datetime.fromisoformat(cast(str, self.manifest["as_of"])),
+                pinned=self.centre_runs,
+            )
         return self._centres[day]
 
     @property

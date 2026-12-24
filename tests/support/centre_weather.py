@@ -7,7 +7,9 @@ from functools import cache
 import numpy as np
 
 from pyracast.forecast_method.contract import FloatArray, Site
+from pyracast.hosted_weather.points import rounded_point
 from pyracast.shared_correction.centre_light import CentreWeather, HourSky, MetOfficeLight
+from pyracast.weather_centres.collection import USUAL_DELAY
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reading.content import EAST, NORTH, SOUTH, WEST
 from pyracast.weather_centres.runs import (
@@ -16,7 +18,6 @@ from pyracast.weather_centres.runs import (
     Source,
     cloud_run,
     ensemble_run,
-    last_look,
     morning_run,
 )
 from pyracast.weather_centres.values import digest, packed
@@ -71,14 +72,15 @@ def _axis(first: float, last: float, step: float) -> dict[str, float]:
 
 def _row(run: Run, values: FloatArray, layout: dict[str, object], per_unit: int) -> CentreRun:
     content = packed(values, per_unit)
+    published_at = run.starts_at + USUAL_DELAY[run.source]
     return CentreRun(
         source=run.source,
         starts_at=run.starts_at,
         day=run.day,
         road=ROADS[run.source][0].value,
-        published_at=last_look(run.day) - timedelta(minutes=5),
-        first_seen_at=last_look(run.day) - timedelta(minutes=4),
-        read_at=last_look(run.day) - timedelta(minutes=3),
+        published_at=published_at,
+        first_seen_at=published_at + timedelta(minutes=1),
+        read_at=published_at + timedelta(minutes=2),
         layout={**layout, "shape": list(values.shape), "per_unit": per_unit},
         sha256=digest(content),
         content=content,
@@ -93,9 +95,10 @@ def _over_the_box(light: FloatArray) -> tuple[FloatArray, dict[str, object]]:
 
 def stored_run(site: Site, run: Run, share: float) -> CentreRun:
     if run.source == Source.CLOUD_LAYERS:
+        point = rounded_point(site.latitude, site.longitude)
         instants = list(range(-3, 22))
         layout: dict[str, object] = {
-            "points": [[site.latitude, site.longitude]],
+            "points": [[point.latitude, point.longitude]],
             "instants_utc": instants,
         }
         return _row(run, np.full((1, 3, len(instants)), 40.0), layout, 1)

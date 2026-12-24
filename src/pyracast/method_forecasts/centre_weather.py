@@ -2,13 +2,14 @@
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from hashlib import sha256
 from typing import Any
 
 import numpy as np
 
 from pyracast.forecast_method.contract import FloatArray, Site
+from pyracast.hosted_weather.points import rounded_point
 from pyracast.shared_correction.centre_light import CentreWeather, MetOfficeLight
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import clouds_at, light_at, runs_by_day
@@ -25,12 +26,12 @@ class CentreReading:
     pins: dict[str, object]
 
 
-def _runs_for(first: date, day: date) -> list[CentreRun]:
-    """The newest in hand; no forecast waits for one. The clouds are read for the day itself."""
+def _runs_for(first: date, day: date, known_at: datetime) -> list[CentreRun]:
+    """No forecast waits for a run. The clouds are read for the day itself."""
     return [
-        *runs_by_day(Source.ENSEMBLE, first, day).values(),
-        *runs_by_day(Source.MET_OFFICE, first, day).values(),
-        *runs_by_day(Source.CLOUD_LAYERS, day, day).values(),
+        *runs_by_day(Source.ENSEMBLE, first, day, known_at).values(),
+        *runs_by_day(Source.MET_OFFICE, first, day, known_at).values(),
+        *runs_by_day(Source.CLOUD_LAYERS, day, day, known_at).values(),
     ]
 
 
@@ -65,7 +66,8 @@ def _met_office_light(run: CentreRun, site: Site) -> MetOfficeLight:
 
 def _cloud_cover(run: CentreRun, site: Site) -> FloatArray | None:
     """By layer and hour of the day; an hour takes the instant it ends at."""
-    clouds = clouds_at(run, site.latitude, site.longitude)
+    point = rounded_point(site.latitude, site.longitude)  # as the weather points are kept
+    clouds = clouds_at(run, point.latitude, point.longitude)
     if clouds is None:
         return None
     ends = np.array(run.layout["instants_utc"])
@@ -76,10 +78,16 @@ def _cloud_cover(run: CentreRun, site: Site) -> FloatArray | None:
 
 
 def read_centre(
-    site: Site, first: date, day: date, pinned: Mapping[str, Any] | None = None
+    site: Site,
+    first: date,
+    day: date,
+    *,
+    known_at: datetime,
+    pinned: Mapping[str, Any] | None = None,
 ) -> CentreReading:
-    """The runs held for the days from `first` until `day`, or those that an issue recorded."""
-    runs = _runs_for(first, day) if pinned is None else _pinned_runs(pinned["ids"])
+    """The newest runs that had come by `known_at` for the days from `first` until `day`, or those
+    that an issue recorded."""
+    runs = _runs_for(first, day, known_at) if pinned is None else _pinned_runs(pinned["ids"])
     ensemble, met_office, clouds = {}, {}, {}
     # With their values the runs of a year are a hundred megabytes.
     held = CentreRun.objects.filter(pk__in=[run.pk for run in runs])

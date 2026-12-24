@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from django.db.models import Count, Q
@@ -12,9 +12,14 @@ from .runs import Source
 from .values import Values, unpacked
 
 
-def runs_by_day(source: Source, first: date, last: date) -> dict[date, CentreRun]:
-    """The newest run held for each day, without the days that have none and without the values."""
-    held = CentreRun.objects.filter(source=source, day__range=(first, last), gap="")
+def runs_by_day(
+    source: Source, first: date, last: date, known_at: datetime
+) -> dict[date, CentreRun]:
+    """The newest run for each day that had come by then, without the days that have none and
+    without the values."""
+    held = CentreRun.objects.filter(
+        source=source, day__range=(first, last), gap="", published_at__lte=known_at
+    )
     return {run.day: run for run in held.defer("content").order_by("starts_at")}
 
 
