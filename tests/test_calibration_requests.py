@@ -18,7 +18,7 @@ from pyracast.forecasts.jobs.collect import persist_snapshot
 from pyracast.forecasts.models import CollectionJob, HistoricalReferenceImport
 from pyracast.incidents.models import PlantIncident
 from pyracast.intervals import NormalizedInterval
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.orchestration.kinds import CALIBRATION
 from pyracast.plants import automation, preparation, training
 from pyracast.plants.automation import set_calibration_automation

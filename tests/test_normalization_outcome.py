@@ -20,7 +20,7 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     ReferenceCapacityNormalization,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.regions.models import AuditEvent, Region
 from tests.support.capacity_normalization import normalize, scaled_system
 from tests.support.domain import ProviderSystem

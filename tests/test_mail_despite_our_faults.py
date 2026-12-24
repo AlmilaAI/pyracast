@@ -13,7 +13,7 @@ from django.db import DatabaseError, connection
 
 from pyracast.background.failures import ItemsFailedError
 from pyracast.incidents.models import IncidentRevision
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications import jobs, preparation

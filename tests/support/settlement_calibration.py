@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from datetime import date, timedelta
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.plants.models import PlantConfiguration
 

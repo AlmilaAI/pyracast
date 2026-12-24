@@ -1906,7 +1906,7 @@ def _install_paginated_epias(
 def test_complete_settlement_correction_in_incomplete_month_runs_before_0840(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering import period_store
     from pyracast.metering.jobs import run_epias_job
     from pyracast.metering.models import MeterSubscription
@@ -2086,7 +2086,7 @@ def test_complete_settlement_correction_in_incomplete_month_runs_before_0840(
 def test_settlement_restores_precedence_across_configurations_before_0840(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering import period_store
     from pyracast.metering.jobs import run_epias_job
     from pyracast.metering.models import MeterSubscription
@@ -2285,7 +2285,7 @@ def test_settlement_restores_precedence_across_configurations_before_0840(
 def test_projection_priority_matches_reader_provider_selection_across_code_runs(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering import period_store
     from pyracast.metering.jobs import run_epias_job
     from pyracast.metering.models import MeterSubscription

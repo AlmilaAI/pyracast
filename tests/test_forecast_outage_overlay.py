@@ -17,7 +17,7 @@ from pyracast.forecast_method.contract import (
     MethodInput,
     MethodOutput,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.mail import message_payload, render_message
 from pyracast.notifications.models import (
     NotificationDelivery,

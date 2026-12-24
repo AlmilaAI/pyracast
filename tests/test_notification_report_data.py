@@ -365,7 +365,7 @@ def test_mail_report_serves_quarter_intervals_and_decodes_legacy_context(
 ) -> None:
     from copy import deepcopy
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.notifications.presentation import present_report
     from pyracast.notifications.reminder_slot import published_days
     from pyracast.notifications.report_data import report_context
@@ -434,7 +434,7 @@ def test_report_context_15m_outage_uses_asymmetric_quarter_powers(
 ) -> None:
     from copy import deepcopy
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.notifications.reminder_slot import published_days
     from pyracast.notifications.report_data import report_context
     from tests.support.invariants import stored_again
@@ -512,7 +512,7 @@ def test_report_context_60m_preserves_twilight_mid_hour_incident_daylight_window
 ) -> None:
     from copy import deepcopy
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.notifications.reminder_slot import published_days
     from pyracast.notifications.report_data import report_context
     from pyracast.plants.numerics import PowerInterval, forecast

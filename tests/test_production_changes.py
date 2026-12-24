@@ -20,7 +20,7 @@ from pyracast.change_requests.operations import submit_production, withdraw_requ
 from pyracast.epias import EpiasPlant
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.operations import finish_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,

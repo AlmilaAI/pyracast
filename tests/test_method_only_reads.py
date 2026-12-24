@@ -10,7 +10,7 @@ from django.test import Client
 
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import (
     CalibrationRun,
     ForecastSeries,

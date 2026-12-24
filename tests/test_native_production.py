@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.test import Client
 
 from pyracast.accounts.authorization import Member
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import ProductionObservation
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters

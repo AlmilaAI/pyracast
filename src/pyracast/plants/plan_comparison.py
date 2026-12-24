@@ -7,13 +7,13 @@ from zoneinfo import ZoneInfo
 
 from pyracast.energy import ENERGY_ROUNDING
 from pyracast.epias import TIMEZONE as MARKET_ZONE
-from pyracast.forecasts.selection import (
+from pyracast.local_time import local_day_bounds
+from pyracast.plants.forecast_selection import (
     ForecastOption,
     IntervalEnergies,
     IntervalKey,
     update_time,
 )
-from pyracast.irradiance import local_day_bounds
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.plan_source import OfficialPlanRead, compatible_plan_hours_by_day
 

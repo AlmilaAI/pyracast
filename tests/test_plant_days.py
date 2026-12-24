@@ -23,7 +23,7 @@ from pyracast.accounts.audit import logger as security_logger
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Values
 from pyracast.plants.history import day_outlook
 from pyracast.plants.models import (
@@ -49,7 +49,7 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 pytestmark = pytest.mark.django_db(transaction=True)
 
 TODAY = date(2026, 11, 9)
-FAULTS = "pyracast.forecasts.faults"
+FAULTS = "pyracast.stored_data"
 MISSING = object()
 ANSWER = {
     "tenant_id",

@@ -9,8 +9,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueStatus, PublishedSeries
+from pyracast.stored_data import DamagedStoredDataError
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import enroll
@@ -262,7 +262,7 @@ def test_quarter_plant_uses_eligible_day_ahead_candidates_for_selection_resoluti
     from copy import deepcopy
     from decimal import Decimal
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.plants.models import ProductionObservation
 
     read = series_reads
@@ -556,7 +556,7 @@ def test_forecast_saved_days_and_comparison_parity_across_plan_and_mixed_quarter
     from copy import deepcopy
     from decimal import Decimal
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.plants.models import (
         LicenceKind,
         MeasurementBasis,

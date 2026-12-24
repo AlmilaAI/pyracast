@@ -20,7 +20,7 @@ from pyracast.forecasts.historical_upload import (
     preview_historical_upload,
 )
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot, HistoricalReferenceImport
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.calibration_data import build_calibration_dataset
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import CalibrationRun, Plant

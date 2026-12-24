@@ -8,13 +8,14 @@ import pytest
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
-from pyracast.api.public import projected, public_source_data
+from pyracast.api.public import public_source_data
 from pyracast.api.renderers import CustomerJSONRenderer
 from pyracast.connections.models import ProviderAccount
 from pyracast.connections.secrets import encrypt_secret
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.plants.serializers import projected
 from tests.support.domain import NOW, with_provider_site
 from tests.support.method_email import TOMORROW, enroll_reminder, issue
 from tests.support.notifications import SLOT, attached_sheet, configured, prepare_without_wait

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import (
     CalibrationActivation,
     CalibrationRun,

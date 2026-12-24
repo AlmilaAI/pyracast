@@ -10,7 +10,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast import update_clock
 from pyracast.background import admission
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.retrospective_throttle import live_work_open

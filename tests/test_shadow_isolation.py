@@ -22,7 +22,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.db import violated_constraint
 from pyracast.forecast_method.contract import Member
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.as_issued_reads import as_issued_report
 from pyracast.method_forecasts.gate import gate_run

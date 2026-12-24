@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pyracast.forecasts.selection import (
+from pyracast.plants.forecast_selection import (
     ForecastOption,
     IntervalKey,
     automatic_selection,

@@ -9,7 +9,7 @@ from django.db import IntegrityError, connection, transaction
 from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.db import violated_constraint
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.issued_forecasts import issued_days
 from pyracast.plants.models import (

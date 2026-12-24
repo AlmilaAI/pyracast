@@ -15,7 +15,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import revise_plant

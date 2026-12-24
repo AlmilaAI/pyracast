@@ -23,7 +23,7 @@ from pyracast.forecasts.models import (
     ReferenceCapacityNormalization,
 )
 from pyracast.forecasts.trust import normalization_problems
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.training import run_calibration

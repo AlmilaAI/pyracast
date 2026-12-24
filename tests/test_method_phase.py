@@ -167,9 +167,9 @@ def test_a_plant_scheduling_failure_keeps_ready_jobs_publishable(
 def test_a_shadow_plant_scheduling_failure_still_schedules_later_plants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.forecasts.timing import update_start as original_update_start
     from pyracast.method_forecasts import slots
     from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase
+    from pyracast.regions.review import update_start as original_update_start
     from tests.support.method_issues import pending_slot
 
     morning_ref = datetime(2026, 12, 20, 5, 40, tzinfo=UTC)

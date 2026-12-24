@@ -9,7 +9,7 @@ from django.db import transaction
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.models import HistoricalReferenceImport
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.calibration_data import current_source_validation
 from pyracast.plants.models import (

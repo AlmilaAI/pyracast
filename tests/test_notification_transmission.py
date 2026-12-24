@@ -9,7 +9,7 @@ from django.db import OperationalError
 from django.test import override_settings
 
 from pyracast.accounts.authorization import Platform
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import MailFailure, NotSentError
 from pyracast.notifications import jobs
 from pyracast.notifications.jobs import LEASE_DURATION, process_notification

@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from tests.support.domain import ProviderSystem
 from tests.support.plant_operations import half_hours, snapshot_for
 

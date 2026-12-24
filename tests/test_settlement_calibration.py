@@ -5,7 +5,7 @@ import pytest
 
 from pyracast.accounts.authorization import Platform
 from pyracast.errors import DomainError
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.plants import training
 from pyracast.plants.activation import activate_calibration

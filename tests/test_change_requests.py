@@ -27,7 +27,7 @@ from pyracast.change_requests.queries import request_detail
 from pyracast.errors import ConflictError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.capacity import Add, Correct, capacity_rows
 from pyracast.plants.measurements import select_measurements, selection_fingerprint

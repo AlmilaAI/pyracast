@@ -24,7 +24,7 @@ from pyracast.change_requests.queries import request_detail
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,

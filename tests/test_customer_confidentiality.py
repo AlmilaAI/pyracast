@@ -39,7 +39,7 @@ from pyracast.forecasts.models import (
     RequestAttempt,
 )
 from pyracast.incidents.detection_state import OutageReferenceSource
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,

@@ -21,7 +21,7 @@ from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.store import store_series
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update

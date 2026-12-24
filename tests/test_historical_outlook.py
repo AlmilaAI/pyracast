@@ -5,7 +5,7 @@ import pytest
 
 from pyracast.forecasts.history import select_actual_snapshot
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.regions.models import Region
 from tests.support.domain import NOW, ProviderSystem
 from tests.support.invariants import stored_again

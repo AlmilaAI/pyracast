@@ -13,7 +13,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.epias import TIMEZONE, EpiasClient, EpiasDay, EpiasPlant
 from pyracast.hosted_weather.points import rounded_point
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (

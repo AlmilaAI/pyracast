@@ -14,7 +14,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import finish_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,

@@ -45,7 +45,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access, Policy, resource_of
 from pyracast.epias import TIMEZONE, EpiasClient
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.directory_models import DirectoryNameNotice, DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
@@ -3704,7 +3704,7 @@ def test_meter_history_and_training_stay_local_through_a_handover(
     monkeypatch: pytest.MonkeyPatch, purge: str
 ) -> None:
     from pyracast.accounts.models import Membership, WorkspaceRole
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.models import EpiasCollectionJob, EpiasConnectionRevision
     from pyracast.plants.measurements import (
         production_identity_current,

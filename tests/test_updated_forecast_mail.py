@@ -26,7 +26,7 @@ from pyracast.incidents.evidence import pinned_incidents
 from pyracast.incidents.models import StopDecision
 from pyracast.incidents.open_losses import OpenLossQuestionKind
 from pyracast.incidents.operations import record_open_loss_answer
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -1059,7 +1059,7 @@ def test_production_is_read_outside_locks_and_a_second_change_defers_the_marker(
 def test_a_production_read_fault_does_not_replace_figures_with_an_error_notice(
     morning: Morning, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from pyracast.forecasts.faults import DamagedStoredDataError
+    from pyracast.stored_data import DamagedStoredDataError
 
     m = morning
     row = m.publish(SLOT - HOUR)

@@ -366,8 +366,8 @@ SPECTACULAR_SETTINGS = {
         "ProductionDataRemedyEnum": "pyracast.method_forecasts.readiness.ProductionDataRemedy",
         "MissingPowerFieldEnum": "pyracast.method_forecasts.readiness.MissingPowerField",
         "ProgressBasisEnum": "pyracast.method_forecasts.readiness.ProgressBasis",
-        "SelectionModeEnum": "pyracast.forecasts.selection.SELECTION_MODES",
-        "SelectionRuleEnum": "pyracast.forecasts.selection.SELECTION_RULES",
+        "SelectionModeEnum": "pyracast.plants.forecast_selection.SELECTION_MODES",
+        "SelectionRuleEnum": "pyracast.plants.forecast_selection.SELECTION_RULES",
     },
 }
 LANGUAGE_CODE = "en"

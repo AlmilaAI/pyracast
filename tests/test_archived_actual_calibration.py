@@ -8,7 +8,7 @@ import pytest
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecasts.actuals import ACTUAL_COMPOSITION_POLICY, ACTUAL_PIN_FORMAT
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.availability import reference_intervals
 from pyracast.plants.calibration_data import build_calibration_dataset, current_source_validation

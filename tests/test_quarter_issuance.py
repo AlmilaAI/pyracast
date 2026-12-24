@@ -28,7 +28,7 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.retrospective import start_retrospective
@@ -905,9 +905,10 @@ def test_archive_quarter_failure_is_isolated_and_preserves_hourly_issuance(
     assert issuance.outage_scenarios["60"] == clean_scenario_60
 
     from pyracast.plants.capacity import capacity_rows
-    from pyracast.plants.forecast_archive import ARCHIVE_SELECTION_POLICY, forecast_cutoff
+    from pyracast.plants.forecast_archive import ARCHIVE_SELECTION_POLICY
     from pyracast.plants.forecasting import forecast_payload
     from pyracast.plants.transfer import transfer_model
+    from pyracast.solar import forecast_cutoff
 
     configuration = plant.current_configuration
     assert configuration is not None

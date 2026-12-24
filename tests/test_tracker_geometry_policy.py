@@ -6,7 +6,7 @@ import pytest
 from pyracast.accounts.authorization import Platform
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants import tracking
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.calibration_data import build_calibration_dataset

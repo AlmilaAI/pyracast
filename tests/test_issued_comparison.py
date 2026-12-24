@@ -8,7 +8,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants import performance
 from pyracast.plants.models import (
     MethodIssue,
@@ -460,7 +460,7 @@ def test_comparison_excludes_day_when_issued_hours_overlap(
     read.meter(-2, 4)
     read.meter(-1, 4)
 
-    logger = "pyracast.forecasts.faults"
+    logger = "pyracast.stored_data"
     with caplog.at_level(logging.WARNING, logger=logger):
         answer = _comparison(read)
     assert any(

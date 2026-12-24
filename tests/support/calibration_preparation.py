@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from pyracast.accounts.authorization import Member
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import (
     Plant,
 )

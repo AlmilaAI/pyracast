@@ -2,9 +2,9 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.forecasts.intraday import completed_actual_intervals, native_actual_snapshots
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
+from pyracast.stored_data import DamagedStoredDataError
 from tests.support.invariants import stored_again
 from tests.support.performance_history import estimated_actuals
 from tests.support.plant_operations import make_provider_plant

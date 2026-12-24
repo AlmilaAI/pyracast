@@ -23,8 +23,7 @@ from pyracast.forecasts.models import (
     CollectionJob,
     RequestAttempt,
 )
-from pyracast.irradiance import local_day_bounds
-from pyracast.local_time import local_slot
+from pyracast.local_time import local_day_bounds, local_slot
 from pyracast.mail.errors import NotSentError, PermanentlyNotSentError
 from pyracast.mail.send import send
 from pyracast.notifications.jobs import (

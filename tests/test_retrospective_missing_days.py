@@ -20,7 +20,7 @@ from pyracast.hosted_weather.models import (
     WeatherFeed,
     WithdrawalReplacementState,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, MeterCollection, MeterRequirement
 from pyracast.metering.requirements import seed_collection
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit

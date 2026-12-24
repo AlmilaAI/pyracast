@@ -17,7 +17,7 @@ from pyracast.db import violated_constraint
 from pyracast.forecast_method.contract import Member, MeterHour
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.plants.models import PlantConfiguration, ProductionObservation
 from pyracast.solar import daylight_window

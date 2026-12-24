@@ -5,10 +5,10 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from pyracast.forecasts.coverage import history_day_complete
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.forecasts.history import select_actual_snapshot
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
+from pyracast.stored_data import DamagedStoredDataError
 from tests.support.invariants import stored_again
 from tests.support.performance_history import estimated_actuals
 from tests.support.plant_operations import make_provider_plant

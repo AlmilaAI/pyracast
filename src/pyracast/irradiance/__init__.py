@@ -1,9 +1,10 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from math import isfinite
 from typing import Literal
-from zoneinfo import ZoneInfo
+
+from pyracast.local_time import local_day_bounds
 
 type PowerBasis = Literal["ac", "dc"]
 type Sunlight = Literal["day", "night", "partial", "unknown"]
@@ -156,15 +157,6 @@ def estimate_intervals(
         configuration,
         vintage,
     )
-
-
-def local_day_bounds(local_date: date, timezone: str) -> tuple[datetime, datetime]:
-    zone = ZoneInfo(timezone)
-    start = datetime.combine(local_date, time.min, zone)
-    end = datetime.combine(local_date + timedelta(days=1), time.min, zone)
-    if end.astimezone(UTC) <= start.astimezone(UTC):
-        raise ValueError("The local date has no positive duration")
-    return start.astimezone(UTC), end.astimezone(UTC)
 
 
 def integrate_day(series: IrradianceSeries, local_date: date, timezone: str) -> DailyEnergy:

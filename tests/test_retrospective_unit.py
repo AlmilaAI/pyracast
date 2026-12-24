@@ -11,20 +11,19 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.connections.models import SiteBinding
 from pyracast.forecast_method.contract import Member, PlantFacts, Site
 from pyracast.forecasts.models import CollectionJob
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.inputs import WeatherSite, prepare
 from pyracast.method_forecasts.models import RetrospectiveRequest
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row, latest_capacity
-from pyracast.plants.forecast_archive import forecast_cutoff
 from pyracast.plants.models import (
     MethodIssue,
     PlantConfiguration,
     ProductionObservation,
 )
 from pyracast.regions.models import Region
-from pyracast.solar import daylight_window
+from pyracast.solar import daylight_window, forecast_cutoff
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere
 from tests.support.domain import plant_today, with_provider_site

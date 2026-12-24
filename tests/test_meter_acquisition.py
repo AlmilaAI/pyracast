@@ -1643,7 +1643,7 @@ def test_projection_equality_guard_compares_against_readers_effective_winner(
     from uuid import uuid4
 
     from pyracast.epias import EpiasDay
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.models import MeterRequest
     from pyracast.metering.periods import publish_meter_edition, store_answer
     from pyracast.metering.subscriptions import project_held
@@ -3042,7 +3042,7 @@ def test_reconnect_projects_earlier_generation_after_full_withdrawal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.jobs import (
         expire_meter_jobs,
         pending_epias_ids,
@@ -3240,7 +3240,7 @@ def test_repeated_empty_answer_cannot_displace_complete_publication(
 ) -> None:
     from datetime import time
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.jobs import expire_meter_jobs, pending_epias_ids
     from pyracast.plants.measurements import select_plant_meter
     from tests.support.plant_operations import make_plant
@@ -3338,7 +3338,7 @@ def test_late_subscriber_receives_withdrawn_month_fallback(
     from datetime import time
     from typing import cast
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.directory_models import DirectoryScope
     from pyracast.metering.jobs import (
         expire_meter_jobs,
@@ -3514,7 +3514,7 @@ def test_withdrawal_restores_skipped_equal_settlement_day(
 ) -> None:
     from datetime import time
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.jobs import (
         expire_meter_jobs,
         pending_epias_ids,
@@ -3721,7 +3721,7 @@ def test_unattested_foreign_receipt_never_leaks_into_withdrawal_fallback_candida
 ) -> None:
     from datetime import UTC, time
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.models import MeterRequest
     from pyracast.metering.periods import (
         publish_meter_edition,
@@ -4185,7 +4185,7 @@ def test_chained_partial_withdrawals_converge_identically_in_either_fallback_ord
     from datetime import time
     from typing import cast
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.metering.directory_models import DirectoryScope
     from pyracast.metering.jobs import (
         expire_meter_jobs,

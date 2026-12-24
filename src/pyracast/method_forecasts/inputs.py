@@ -29,7 +29,7 @@ from pyracast.incidents.evidence import (
     pinned_incidents,
     select_incidents,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.outage_engine.stops import Span

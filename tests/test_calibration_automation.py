@@ -12,7 +12,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.errors import DomainError
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants import training
 from pyracast.plants.activation import activate_calibration, reset_calibration
 from pyracast.plants.automation import (

@@ -15,7 +15,7 @@ from pyracast.forecasts.actuals import (
 )
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_data
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from tests.support.archived_actual_composition_api import DAY, acquired_actuals
 from tests.support.domain import NOW, ProviderSystem, make_system, with_provider_site
 from tests.support.historical_reference_import import archive, power_file, system_for_import

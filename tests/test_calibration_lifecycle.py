@@ -236,7 +236,7 @@ def test_an_operator_command_passes_on_a_database_error_that_is_not_a_held_lock(
 def test_prepared_and_requested_runs_keep_their_input_fingerprints(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.plants.measurement_policy import LEGACY_MEASUREMENT_POLICY, MEASUREMENT_POLICY
     from pyracast.plants.measurements import select_measurements, selection_fingerprint
 
@@ -337,7 +337,7 @@ def test_calibration_pins_a_partial_day_even_after_a_complete_replacement(
     import hashlib
     import json
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.plants.calibration_data import build_calibration_dataset
     from pyracast.plants.measurements import select_measurements
     from tests.support.plant_training import actual_snapshot_for

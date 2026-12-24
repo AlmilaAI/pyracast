@@ -12,7 +12,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.forecasts.intraday import native_actual_snapshots
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants import incident_forecasts
 from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.transfer import transfer_model

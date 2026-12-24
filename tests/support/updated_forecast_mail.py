@@ -10,7 +10,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.background.clock import Clock
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.models import RecipientRole, ReminderSchedule

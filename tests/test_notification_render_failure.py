@@ -270,7 +270,7 @@ def test_open_loss_refresh_non_database_failure_keeps_frozen_forecast_and_logs(
     from pyracast.accounts.authorization import Member
     from pyracast.incidents.open_losses import OpenLossQuestionKind
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.plants.models import Plant
     from tests.support.invariants import stored_again
     from tests.support.method_issues import count_stations
@@ -386,7 +386,7 @@ def test_open_loss_refresh_database_failure_aborts_preparation_and_is_tried_agai
 ) -> None:
     from pyracast.accounts.authorization import Member
     from pyracast.incidents.operations import save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from tests.support.method_issues import count_stations
 
     system, _ = configured()
@@ -459,7 +459,7 @@ def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
     from pyracast.accounts.authorization import Member
     from pyracast.incidents.open_losses import OpenLossQuestionKind
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from tests.support.method_issues import count_stations
 
     system, _ = configured()
@@ -560,7 +560,7 @@ def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
     from pyracast.incidents.models import OpenLossAnswer
     from pyracast.incidents.open_losses import OpenLossQuestionKind
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from tests.support.method_email import WorkbookZip
     from tests.support.method_issues import count_stations
 
@@ -668,7 +668,7 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
         open_loss_prompts_known_at,
     )
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from tests.support.method_issues import count_stations
 
     system, _ = configured()

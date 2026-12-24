@@ -2,7 +2,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, cast
 
-type Allowlist = Mapping[str, "Allowlist | None"]
+from pyracast.plants.serializers import Allowlist, projected
 
 _PRIVATE_FIELDS = frozenset(
     {
@@ -81,18 +81,6 @@ def _public_string(value: str, field: str) -> str | None:
     if field == "quality_flags":
         return re.sub("solcast", "reference", value, flags=re.IGNORECASE)
     return None
-
-
-def projected(value: Any, allowlist: Allowlist) -> Any:
-    if isinstance(value, list | tuple):
-        return [projected(item, allowlist) for item in value]
-    if not isinstance(value, Mapping):
-        return value
-    return {
-        key: item if (nested := allowlist[key]) is None else projected(item, nested)
-        for key, item in cast(Mapping[str, Any], value).items()
-        if key in allowlist
-    }
 
 
 def public_source_data(value: Any, *, technical: bool = False, field: str = "") -> Any:

@@ -11,12 +11,11 @@ from django.urls import reverse
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.forecast_method.contract import DatedFacts
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.capacity_in_service import dated_facts_in_service
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import live_partial_outages, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.retrospective import read_selection
 from pyracast.method_forecasts.runtime import refusal
 from pyracast.method_forecasts.status import retrospective_lines
@@ -46,6 +45,7 @@ from pyracast.plants.production_changes import PreparedChange, capacity_warnings
 from pyracast.plants.training import run_calibration
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
+from pyracast.stored_data import DamagedStoredDataError
 from pyracast.trash import RETENTION, _BudgetSpentError, _delete, purge_expired, trash_region
 from tests.support.api import verified_admin
 from tests.support.domain import with_provider_site

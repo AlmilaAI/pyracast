@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 
 from pyracast.forecast_method.contract import Member
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.measurements import meter_configurations_at, select_configuration_meter
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
 from pyracast.update_clock import catch_up_checks, check_deadline, grid_passed, window_checks

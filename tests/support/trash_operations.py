@@ -7,7 +7,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import OutboundMail
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob, RequestAttempt
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import create_plant

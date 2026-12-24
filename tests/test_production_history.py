@@ -13,8 +13,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.actuals import select_archived_actual_source
-from pyracast.forecasts.faults import DamagedStoredDataError
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.availability import (
     actual_power_intervals,
     reference_intervals,
@@ -26,6 +25,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
+from pyracast.stored_data import DamagedStoredDataError
 from tests.support.domain import NOW, System, declared_start
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import (
@@ -315,11 +315,11 @@ def test_a_damaged_reference_day_leaves_the_production_page_readable(
     url = (
         f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/"
     )
-    with caplog.at_level(logging.WARNING, logger="pyracast.forecasts.faults"):
+    with caplog.at_level(logging.WARNING, logger="pyracast.stored_data"):
         response = client.get(url, {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()})
     assert response.status_code == 200, response.content
     assert len(response.json()["intervals"]) == 24
-    assert not [r for r in caplog.records if r.name == "pyracast.forecasts.faults"]
+    assert not [r for r in caplog.records if r.name == "pyracast.stored_data"]
     with pytest.raises(DamagedStoredDataError) as damage:
         select_archived_actual_source(system.binding, DAY, NOW)
     assert damage.value.identity == source.pk

@@ -9,10 +9,9 @@ from django.db.models import OuterRef, QuerySet, Subquery
 
 from pyracast.errors import UNEXPECTED
 from pyracast.forecasts.capacity_normalization import normalization_provenance
-from pyracast.forecasts.faults import snapshot_row
 from pyracast.forecasts.models import ForecastSnapshot
-from pyracast.forecasts.sources import snapshot_rows
-from pyracast.irradiance import local_day_bounds
+from pyracast.forecasts.sources import snapshot_row, snapshot_rows
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import (
     Row,
     covering,
@@ -33,7 +32,13 @@ from pyracast.plants.transfer import (
     reference_power_mw,
     tracking_modeled,
 )
-from pyracast.solar import Daylight, TimeWindows, daylight_energy_windows, daylight_window
+from pyracast.solar import (
+    Daylight,
+    TimeWindows,
+    daylight_energy_windows,
+    daylight_window,
+    forecast_cutoff,
+)
 
 SCENARIO_STATUSES = ("estimated", "planned", "unknown_impact")
 SUMMARY_FIGURES = ("energy_mwh", "partial_energy_mwh", "coverage_fraction")
@@ -397,8 +402,6 @@ def with_latest_known_configuration(plants: QuerySet[Plant], now: datetime) -> Q
 def _configuration_before_cutoff(
     plant: Plant, target_date: date, now: datetime
 ) -> PlantConfiguration | None:
-    from pyracast.plants.forecast_archive import forecast_cutoff
-
     if plant.current_configuration_id and plant.current_configuration_id == getattr(
         plant, "latest_known_configuration_id", None
     ):

@@ -22,7 +22,7 @@ from pyracast.accounts.models import (
 from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import PRODUCTION_IMPORT
 from pyracast.forecasts.models import DispatcherPhase
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.background_admission import ready_production_imports
 from pyracast.orchestration.delivery_health import (
     Window,

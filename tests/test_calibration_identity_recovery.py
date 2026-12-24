@@ -6,7 +6,7 @@ from django.db import transaction
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Tenant
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.automation import (
     promote_automatic_calibration,

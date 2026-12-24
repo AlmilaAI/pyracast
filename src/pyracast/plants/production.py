@@ -12,8 +12,7 @@ from django.utils.translation import gettext
 
 from pyracast.accounts.authorization import Authority
 from pyracast.errors import UNEXPECTED
-from pyracast.forecasts.faults import stored_data
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
 from pyracast.plants.incident_policy import hides_detection_hours
 from pyracast.plants.intervals import (
@@ -33,6 +32,7 @@ from pyracast.plants.measurements import (
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import configuration_is_current
 from pyracast.solar import TimeWindows, daylight_window
+from pyracast.stored_data import stored_data
 
 
 def _coverage(rows: list[Measurement], start: datetime, end: datetime) -> bool:

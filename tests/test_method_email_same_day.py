@@ -6,7 +6,7 @@ import pytest
 from django.core import mail
 
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue as method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import message_id

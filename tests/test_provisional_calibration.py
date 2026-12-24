@@ -15,7 +15,7 @@ from pyracast.forecasts.jobs.claim import claim
 from pyracast.forecasts.jobs.collect import persist_snapshot
 from pyracast.forecasts.models import CollectionJob
 from pyracast.intervals import NormalizedInterval
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection, EpiasSnapshot
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.calibration_runs import pin_inputs

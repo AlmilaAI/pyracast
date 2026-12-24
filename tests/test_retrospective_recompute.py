@@ -23,7 +23,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import retrospective, retrospective_runtime
 from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.plan_replay import verified_plan_replays
@@ -531,7 +531,7 @@ def test_refusals_retain_the_estimate_until_inputs_change(
         assert damaged_revision is not None
         caplog.clear()
         with (
-            caplog.at_level("WARNING", logger="pyracast.forecasts.faults"),
+            caplog.at_level("WARNING", logger="pyracast.stored_data"),
             pytest.raises(DomainError) as exc_info,
         ):
             comparison(site)

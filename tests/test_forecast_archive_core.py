@@ -11,11 +11,10 @@ from pyracast.accounts.authorization import Member
 from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.plants.forecast_archive import (
     ARCHIVE_SELECTION_POLICY,
-    forecast_cutoff,
     prepare_forecast_issuances,
     save_forecast_issuances,
 )
@@ -25,6 +24,7 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
 )
+from pyracast.solar import forecast_cutoff
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.domain import NOW
 from tests.support.historical_production_identity import record_identity

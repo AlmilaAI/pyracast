@@ -13,7 +13,7 @@ from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.plants.models import (

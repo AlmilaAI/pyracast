@@ -53,7 +53,7 @@ from pyracast.hosted_weather.models import (
     WeatherUsage,
 )
 from pyracast.incidents.operations import create_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.directory_models import (
     DirectoryContent,
     DirectoryEdition,

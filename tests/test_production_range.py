@@ -26,7 +26,7 @@ from pyracast.epias import (
     EpiasDay,
     EpiasPlant,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.directory_models import DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory

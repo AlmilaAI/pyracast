@@ -5,7 +5,6 @@ from typing import Any
 
 from pyracast.forecast_method.contract import Member, Site
 from pyracast.forecast_method.weather_selection import daylight_starts, hours_on, newest_complete
-from pyracast.forecasts.faults import CALCULATION_FAULTS, decoding, log_fault
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
@@ -14,6 +13,7 @@ from pyracast.method_forecasts.inputs import pinned_ids
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.issued_forecasts import plan_replay_issues
 from pyracast.plants.models import MethodIssue
+from pyracast.stored_data import CALCULATION_FAULTS, decoding, log_fault
 from pyracast.update_clock import qualified_zone
 
 

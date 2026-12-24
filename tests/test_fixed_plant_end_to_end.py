@@ -10,7 +10,7 @@ from django.contrib.auth.models import User
 from pyracast.hosted_weather.models import HostedRun, MorningOpportunity
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_planning import quote_weather_history

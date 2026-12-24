@@ -13,7 +13,7 @@ from pyracast.incidents.open_losses import (
     StopQuestionKind,
     decode_optional_day,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
 from pyracast.notifications.event_messages import Step
 from pyracast.plants.display_units import DisplayUnits

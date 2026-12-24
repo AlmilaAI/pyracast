@@ -14,7 +14,7 @@ from pyracast.forecasts.history import HISTORY_SELECTION_POLICY
 from pyracast.forecasts.models import CollectionJob, ForecastResult, ForecastSnapshot
 from pyracast.incidents.models import OpenLossAnswer, PlantIncident
 from pyracast.incidents.operations import create_incident, record_open_loss_answer
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.plant_codes import propose_code
 from pyracast.plants.capacity import (
     Values,

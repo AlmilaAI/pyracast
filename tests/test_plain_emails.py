@@ -32,7 +32,7 @@ from pyracast.accounts.models import (
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.notifications.event_messages import compose_event_mail
 from pyracast.notifications.formats import energy_number
 from pyracast.notifications.jobs import process_notification

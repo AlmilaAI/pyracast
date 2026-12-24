@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from pyracast.forecasts.models import (
     ForecastSnapshot,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from tests.support.domain import NOW, ProviderSystem
 from tests.support.notifications import (
     SLOT,

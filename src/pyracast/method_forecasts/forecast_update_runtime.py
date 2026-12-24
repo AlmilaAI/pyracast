@@ -17,9 +17,8 @@ from pyracast.background.deadlines import LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import holding, owns, release, take
 from pyracast.forecast_method.contract import DayForecast
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import begun_by, capacity_rows, history_start
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
@@ -36,6 +35,7 @@ from pyracast.plants.models import (
     eligible_update_plant,
     plant_is_update_eligible,
 )
+from pyracast.stored_data import DamagedStoredDataError
 
 from . import issue
 from .background_admission import BackgroundKind, mark_background_served, may_claim_background

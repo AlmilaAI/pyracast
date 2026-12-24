@@ -19,7 +19,7 @@ from pyracast.forecasts.models import (
     RequestAttempt,
 )
 from pyracast.forecasts.scheduler import enqueue_due
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.providers import SolcastProvider
 from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.history_provider import HistoricalFixture, no_calculation

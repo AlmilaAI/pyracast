@@ -14,7 +14,7 @@ from pyracast.forecast_method.contract import DatedFacts, DatedLayout, Member, S
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v2, open_blend_v3
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.inputs import recorded_inputs_match
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification

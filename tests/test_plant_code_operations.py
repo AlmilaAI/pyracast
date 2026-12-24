@@ -37,7 +37,7 @@ from pyracast.incidents.models import (
     OutagePriority,
     OutageReviewStatus,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import (
     StalePlantCodeError,
     plant_code_state,

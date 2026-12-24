@@ -7,7 +7,6 @@ from django.core.exceptions import PermissionDenied, ValidationError
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership
-from pyracast.forecasts.faults import CalculationOutOfRangeError, DamagedStoredDataError
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants import forecasting
 from pyracast.plants.activation import activate_calibration
@@ -23,6 +22,7 @@ from pyracast.plants.models import (
 from pyracast.plants.numerics import MODEL_VERSION
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.stored_data import CalculationOutOfRangeError, DamagedStoredDataError
 from tests.support.domain import NOW, declared_start
 from tests.support.invariants import stored_again
 from tests.support.method_issues import capacity_of, rows_at

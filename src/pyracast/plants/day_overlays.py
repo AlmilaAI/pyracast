@@ -1,7 +1,7 @@
 from collections.abc import Collection, Iterable, Mapping
 from datetime import date, datetime
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.incident_forecasts import IncidentEvidence, overlay_records
 from pyracast.plants.meter_outages import meter_outages
 from pyracast.plants.models import Plant

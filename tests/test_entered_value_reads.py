@@ -19,7 +19,7 @@ from pyracast.errors import ConflictError, ErrorCode
 from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.method_forecasts.checking import meter_day_complete

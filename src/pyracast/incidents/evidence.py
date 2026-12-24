@@ -8,7 +8,6 @@ from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import JSONObject
 
-from pyracast.forecasts.faults import DamagedStoredDataError, decoding
 from pyracast.incidents.models import (
     IncidentRevision,
     OutageEffect,
@@ -16,6 +15,7 @@ from pyracast.incidents.models import (
     StopDecision,
 )
 from pyracast.outage_engine.stops import Span
+from pyracast.stored_data import DamagedStoredDataError, decoding
 
 
 @dataclass(frozen=True, slots=True)

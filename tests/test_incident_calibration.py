@@ -9,7 +9,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import finish_incident, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants import training
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.automation import set_calibration_automation

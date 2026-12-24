@@ -34,7 +34,7 @@ from pyracast.incidents.candidates import review_candidate
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import forecast_update_runtime as runtime_mod
 from pyracast.method_forecasts import issue as issue_mod
 from pyracast.method_forecasts.background_admission import (

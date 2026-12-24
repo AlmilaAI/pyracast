@@ -135,7 +135,7 @@ def test_connection_days_count_only_reported_nonnegative_energy_with_valid_bound
 def test_console_reading_days_follow_the_enabled_meter_period_independently_of_basis(
     monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.method_forecasts.weather_history_eligibility import (
         MeterEvidenceWindow,
         batched_meter_evidence,

@@ -12,7 +12,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.errors import DomainError
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.plants.activation import activate_calibration
 from pyracast.plants.capacity import Correct, capacity_rows

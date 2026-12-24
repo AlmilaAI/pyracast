@@ -6,7 +6,6 @@ from typing import Any
 from django.db.models import Q, QuerySet
 
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.faults import decoding
 from pyracast.forecasts.models import (
     CollectionEndpoint,
     CollectionJobStatus,
@@ -15,6 +14,7 @@ from pyracast.forecasts.models import (
 )
 from pyracast.forecasts.sources import covering_snapshots, with_normalization
 from pyracast.solar import Daylight, daylight_energy_windows
+from pyracast.stored_data import decoding
 
 
 def completed_actual_intervals(

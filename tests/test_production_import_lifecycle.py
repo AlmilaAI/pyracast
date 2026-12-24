@@ -9,7 +9,7 @@ from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants import production_import_runtime as runtime
 from pyracast.plants.models import Plant, PlantEvent, ProductionObservation
 from pyracast.plants.production_import_jobs import review_action, upload

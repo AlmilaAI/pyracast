@@ -25,7 +25,6 @@ from pyracast.background.lease import (
     take,
 )
 from pyracast.background.retry_policy import FORECAST_MAIL, MAIL
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.mail.errors import (
     DeliveryUncertainError,
     MailFailure,
@@ -97,6 +96,7 @@ from pyracast.notifications.update_delivery import (
     window_for,
 )
 from pyracast.regions.models import Region
+from pyracast.stored_data import DamagedStoredDataError
 
 LEASE_DURATION = ACTORS["send_forecast_reminder"].lease
 CLAIMED_FIELDS = (

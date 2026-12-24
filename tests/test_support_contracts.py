@@ -5,7 +5,7 @@ import pytest
 
 from pyracast.forecasts.intraday import native_actual_snapshots
 from pyracast.forecasts.models import CollectionJob
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from tests.support.delivery_health import recent_forecast
 from tests.support.domain import NOW, make_system, with_provider_site
 from tests.support.epias_api import archive_source, connected_source

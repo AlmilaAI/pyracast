@@ -5,7 +5,6 @@ from typing import Any, cast
 
 import pytest
 
-from pyracast.forecasts.faults import DamagedStoredDataError, decoding, finite_numbers
 from pyracast.incidents.evidence import (
     _identifier,
     _text,
@@ -17,6 +16,7 @@ from pyracast.incidents.evidence import (
 )
 from pyracast.incidents.models import OutageEffect
 from pyracast.plants.forecasting import _source_row, stored_figure
+from pyracast.stored_data import DamagedStoredDataError, decoding, finite_numbers
 
 
 @pytest.mark.parametrize(
