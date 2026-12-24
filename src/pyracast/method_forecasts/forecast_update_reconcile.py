@@ -60,7 +60,9 @@ _SETTLED_STATUSES = (
 )
 
 
-RECONCILE_SECONDS = 1.0
+# One plant's search takes about a second beside a forecast on the server's two processors, and a
+# search that is cut off starts again: a tight limit keeps an outage out of the morning's email.
+RECONCILE_SECONDS = 5.0
 RECONCILE_LOCK_MILLISECONDS = 1
 CALLS_PER_VISIT = 32
 PLANTS_PER_CYCLE = 8
