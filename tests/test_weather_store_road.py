@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 import pytest
+from django.urls import reverse
 
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -24,6 +25,7 @@ from pyracast.openmeteo import fetch
 from pyracast.openmeteo.access import Road, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.series import HourWindow, Model, Point
+from tests.support.api import verified_admin
 from tests.support.morning import (
     AFTER,
     CATCH_UP,
@@ -106,6 +108,10 @@ def test_the_store_carries_the_morning_when_the_paid_key_is_refused(morning: Mor
     usage = WeatherUsage.objects.get(service__mode="store")
     assert (usage.calls, usage.billed_weight) == (len(Model), Decimal(0))
     assert STORE not in str(list(morning.rows().values("inputs", "payloads")))
+    client, _ = verified_admin()
+    page = client.get(reverse("admin:workspace_settings")).content.decode()
+    assert "The last weather came from the public store on 3 Dec 2026, 08:40." in page
+    assert "with that morning's weather: 1 of 1 plants</p>" in page
 
 
 def test_a_run_that_the_store_lacks_is_asked_at_the_keyless_service_at_once(

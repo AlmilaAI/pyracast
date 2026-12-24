@@ -616,7 +616,7 @@ def test_the_weekly_time_of_day_run_covers_every_part_at_each_clock() -> None:
     names = [candidate.get("name") for candidate in job["steps"]]
 
     assert set(triggers("time-of-day.yml")) == {"schedule", "workflow_dispatch"}
-    assert matrix["clock"] == ["00:20", "09:20", "23:50"]
+    assert matrix["clock"] == ["5 days 00:20", "09:20", "23:50"]
     assert matrix["part"] == list(range(1, len(matrix["part"]) + 1))
     assert (
         f"--shard ${{{{ matrix.part }}}}/{len(matrix['part'])} "

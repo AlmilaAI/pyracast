@@ -153,8 +153,7 @@ def test_a_temporary_failure_sets_the_cooldown_without_spending_an_attempt(
     }
 
 
-def test_a_refusal_during_catch_up_alerts_without_replacing_issued_days(morning: Morning) -> None:
-    from pyracast.method_forecasts.status import regions_with_weather_key_refusal
+def test_a_refusal_during_catch_up_keeps_the_issued_days(morning: Morning) -> None:
     from tests.support.morning import CATCH_UP, weather
 
     morning.hold_previous()
@@ -166,7 +165,6 @@ def test_a_refusal_during_catch_up_alerts_without_replacing_issued_days(morning:
         morning.cycle(at + TICK)
     original = list(morning.rows().values_list("pk", flat=True))
     assert len(original) == 3
-    assert not regions_with_weather_key_refusal(REFERENCE).exists()
 
     morning.transport(lambda _: httpx.Response(403))
     morning.cycle(CATCH_UP[0] + TICK)
@@ -174,4 +172,3 @@ def test_a_refusal_during_catch_up_alerts_without_replacing_issued_days(morning:
     job = morning.job()
     assert (job.status, job.key_refused) == ("succeeded", True)
     assert list(morning.rows().values_list("pk", flat=True)) == original
-    assert list(regions_with_weather_key_refusal(REFERENCE)) == [morning.system.region.pk]

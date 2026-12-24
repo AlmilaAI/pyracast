@@ -886,6 +886,13 @@ msgstr ""
 msgid "Check the notification worker and the dispatcher."
 msgstr "Bildirim çalışanını ve dağıtıcıyı kontrol edin."
 
+msgid ""
+"Check the payment or the key. The paid access returns by itself once the "
+"service accepts the same key."
+msgstr ""
+"Ödemeyi veya anahtarı kontrol edin. Servis aynı anahtarı kabul edince "
+"ücretli erişime kendiliğinden dönülür."
+
 msgid "Check the plant code"
 msgstr "Santral kodunu kontrol edin"
 
@@ -1493,6 +1500,13 @@ msgstr "EPİAŞ doğrulaması şu anda yapılamıyor."
 msgid "Each array must have a share above 0."
 msgstr "Her dizinin payı 0'dan büyük olmalıdır."
 
+msgid ""
+"Each is asked for again once the wait shown is over. The plant has nothing "
+"to do."
+msgstr ""
+"Yazan bekleme bitince kendiliğinden yeniden istenir. Santralin yapacağı bir "
+"şey yok."
+
 msgid "Earlier history is waiting for archive verification."
 msgstr "Daha eski geçmiş arşiv doğrulaması bekliyor."
 
@@ -1823,6 +1837,9 @@ msgstr "Piyasa birimlerini bul"
 
 msgid "Find the missing production readings"
 msgstr "Eksik üretim verisini bulun"
+
+msgid "Finish the change of the weather key."
+msgstr "Hava verisi anahtarının değişimini tamamlayın."
 
 msgid "Finished"
 msgstr "Tamamlandı"
@@ -2731,8 +2748,19 @@ msgstr "Nokta başına aylık onarım çağrı sınırı"
 msgid "Monthly repair limit reached"
 msgstr "Aylık onarım sınırına ulaşıldı"
 
+#, python-format
+msgid "Monthly repair limit reached · Resumes %(date)s"
+msgstr "Aylık onarım sınırına ulaşıldı · %(date)s itibarıyla devam eder"
+
 msgid "Months still missing"
 msgstr "Hâlâ gelmeyen aylar"
+
+msgid ""
+"Morning forecast of %(day)s · with that morning's weather: %(current)s of "
+"%(plants)s plants"
+msgstr ""
+"%(day)s sabah tahmini · o sabahın hava verisiyle: %(plants)s santralden "
+"%(current)s"
 
 #, python-format
 msgid "Morning update of %(slot)s: %(reason)s"
@@ -3280,13 +3308,6 @@ msgstr ""
 msgid "Only active members can be chosen."
 msgstr "Yalnızca etkin üyeler seçilebilir."
 
-msgid ""
-"Only the morning forecasts can still get new weather; past days and "
-"satellite light wait. Check the payment or the key now."
-msgstr ""
-"Yeni hava verisini yalnızca sabah tahminleri alabilir; geçmiş günler ve uydu"
-" ışınımı bekler. Ödemeyi veya anahtarı hemen kontrol edin."
-
 msgid "Only you see it."
 msgstr "Yalnız siz görürsünüz."
 
@@ -3482,6 +3503,15 @@ msgstr "Geçiş anahtarı kaldırıldı."
 
 msgid "Passkeys"
 msgstr "Geçiş anahtarları"
+
+msgid ""
+"Past days and satellite light wait; the morning forecasts have only the "
+"public store left. Settings shows whether they have new weather. Check the "
+"payment or the key now."
+msgstr ""
+"Geçmiş günler ve uydu ışınımı bekler; sabah tahminlerine yalnızca açık veri "
+"deposu kaldı. Yeni hava verisi alıp almadıkları Ayarlar sayfasında yazar. "
+"Ödemeyi veya anahtarı hemen kontrol edin."
 
 msgid "Past plans"
 msgstr "Geçmiş planlar"
@@ -4243,6 +4273,9 @@ msgstr "Sıfırlama saati (UTC)"
 msgid "Resolve incident"
 msgstr "Olayı kapat"
 
+msgid "Resolve the open incident below."
+msgstr "Aşağıdaki açık olayı kapatın."
+
 msgid "Result"
 msgstr "Sonuç"
 
@@ -4627,16 +4660,11 @@ msgid "Settings"
 msgstr "Ayarlar"
 
 msgid ""
-"Settings shows the reason. While the paid access is refused, weather comes "
-"from the free access and forecasts go on. Check the payment or the key; the "
-"paid access returns by itself once the service accepts the same key. Confirm"
-" a changed key or any other incident in Settings."
+"Settings shows which source brought the last weather, whether the morning "
+"forecasts have it and what to do."
 msgstr ""
-"Nedeni Ayarlar sayfasında yazar. Ücretli erişim reddedildiği sürece hava "
-"verisi ücretsiz erişimden gelir ve tahminler sürer. Ödemeyi veya anahtarı "
-"kontrol edin; servis aynı anahtarı kabul edince ücretli erişime "
-"kendiliğinden dönülür. Değişen anahtarı veya diğer olayları Ayarlar "
-"sayfasında onaylayın."
+"Son hava verisinin hangi kaynaktan geldiği, sabah tahminlerinde olup "
+"olmadığı ve ne yapılacağı Ayarlar sayfasında yazar."
 
 msgid "Settlement"
 msgstr "Uzlaştırma"
@@ -5138,15 +5166,6 @@ msgstr ""
 "Önümüzdeki bir günün tahmininde bir kesinti veya kurulu güç değişikliği "
 "eksik. Güncelleme her saat yeniden denenir; çalışanın günlüklerine bakın."
 
-msgid ""
-"The free access did not help either, so forecasts use the weather data "
-"already stored. Check the payment or the key; access opens by itself once "
-"the service accepts the same key. Confirm a changed key in Settings."
-msgstr ""
-"Ücretsiz erişim de yanıt vermedi; tahminler kayıtlı hava verisiyle sürüyor. "
-"Ödemeyi veya anahtarı kontrol edin; servis aynı anahtarı kabul edince erişim"
-" kendiliğinden açılır. Değişen anahtarı Ayarlar sayfasında onaylayın."
-
 msgid "The hourly table (Excel)"
 msgstr "Saatlik tablo (Excel)"
 
@@ -5168,6 +5187,15 @@ msgstr "%(email)s adresine davet gönderiliyor; durumu listede görünür."
 
 msgid "The last day must not be before the first day."
 msgstr "Son gün ilk günden önce olamaz."
+
+msgid "The last weather came from the free access on %(when)s."
+msgstr "Son hava verisi ücretsiz erişimden geldi: %(when)s."
+
+msgid "The last weather came from the paid access on %(when)s."
+msgstr "Son hava verisi ücretli erişimden geldi: %(when)s."
+
+msgid "The last weather came from the public store on %(when)s."
+msgstr "Son hava verisi açık veri deposundan geldi: %(when)s."
 
 msgid "The latest market answer did not match what the collection reads."
 msgstr "Son piyasa yanıtı toplamanın okuduğu biçimle uyuşmadı."
@@ -5443,9 +5471,6 @@ msgstr ""
 
 msgid "The verified market unit mapping changed"
 msgstr "Doğrulanmış piyasa birimi eşlemesi değişti"
-
-msgid "The weather data key was refused at the latest update."
-msgstr "Hava verisi anahtarı son güncellemede reddedildi."
 
 msgid "The weather history call limits are already set to these values."
 msgstr "Hava geçmişi çağrı sınırları zaten bu değerlerde."
@@ -6104,6 +6129,13 @@ msgstr "Hava verisi erişimi reddedildi (neden doğrulanmadı)"
 msgid "Weather access refused or collection stopped"
 msgstr "Hava servisi erişimi reddetti veya toplama durdu"
 
+msgid ""
+"Weather access: nothing to do. A missing run is asked for again at every "
+"source."
+msgstr ""
+"Hava verisi erişimi için yapılacak bir şey yok. Eksik veri bütün "
+"kaynaklardan yeniden istenir."
+
 msgid "Weather account"
 msgstr "Hava verisi hesabı"
 
@@ -6141,9 +6173,6 @@ msgstr "Hava verisi kimlik bilgisi doğrulanmalı"
 
 msgid "Weather credential rejected"
 msgstr "Hava verisi kimlik bilgisi reddedildi"
-
-msgid "Weather data key refused"
-msgstr "Hava verisi anahtarı reddedildi"
 
 msgid ""
 "Weather data late on %(count)s mornings in the last 14 days: %(models)s"
@@ -6185,9 +6214,6 @@ msgstr "%(generation)s numaralı hava verisi olayı kapatıldı."
 
 msgid "Weather model"
 msgstr "Hava modeli"
-
-msgid "Weather now comes from the free access."
-msgstr "Hava verisi şu anda ücretsiz erişimden geliyor."
 
 msgid "Weather observation withdrawn from future use."
 msgstr "Hava gözlemi gelecekteki kullanımlardan geri çekildi."
@@ -6446,11 +6472,17 @@ msgstr "şu an gidiyor"
 msgid "location change"
 msgstr "konum değişikliği"
 
+msgid "no forecast: %(missing)s"
+msgstr "tahmin yok: %(missing)s"
+
 msgid "of"
 msgstr "/"
 
 msgid "our error beside the first KGÜP"
 msgstr "ilk KGÜP’e göre hatamız"
+
+msgid "partly or wholly with older weather: %(older)s"
+msgstr "kısmen veya tümüyle eski hava verisiyle: %(older)s"
 
 msgid "plant"
 msgstr "santral"
