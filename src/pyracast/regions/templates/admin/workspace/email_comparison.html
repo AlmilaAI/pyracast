@@ -3,13 +3,13 @@
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{{ back }}">{% translate "Back" %}</a>{% endblock %}
-{% block lead %}<p class="lead">{% translate "Step 2 of 3" %} · {{ names|join:", " }} · {{ firm.name }}</p>{% endblock %}
+{% block lead %}<p class="lead">{% translate "Step 2 of 3" %} · {{ written_to }}</p>{% endblock %}
 {% block content %}<div class="form-page">
   {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
   {% include "admin/workspace/email_kinds.html" %}
   {% if plants|length > 1 %}<form method="get" class="panel form">
     {% for key, value in asked %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
-    <div class="field"><label for="plant">{% translate "Plant" %}:</label><select id="plant" name="plant"{% if compared %} data-compared-plant="{{ plant.pk|unlocalize }}"{% endif %}>{% for each in plants %}<option value="{{ each.pk|unlocalize }}"{% if each.pk == plant.pk %} selected{% endif %}>{{ each.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="plant">{% translate "Plant" %}:</label><select id="plant" name="plant"{% if compared %} data-compared-value="{{ plant.pk|unlocalize }}"{% endif %}>{% for each in plants %}<option value="{{ each.pk|unlocalize }}"{% if each.pk == plant.pk %} selected{% endif %}>{{ each.name }}</option>{% endfor %}</select></div>
     <div class="form-actions"><button type="submit" class="btn">{% translate "Compare" context "console" %}</button></div>
   </form>{% endif %}
   {% if compared %}<form method="post" class="panel form" data-compared-figures>{% csrf_token %}

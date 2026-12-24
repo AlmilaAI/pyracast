@@ -3,7 +3,7 @@ refused during a support visit."""
 
 import hashlib
 import uuid
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -41,6 +41,7 @@ from pyracast.outreach.offer_mail import compose_mail, seller_of
 from pyracast.outreach.people import Firm, Person, firm_of, own_address, team, unfamiliar_domain
 from pyracast.outreach.queue import day_ended, lock_day, return_to_draft
 from pyracast.outreach.refusals import record_mail_refusal, refused
+from pyracast.outreach.shared_text import refuse_names_of_one
 
 DAILY_MAILS = 10
 
@@ -78,6 +79,7 @@ class NewContact:
     address: str
     reason: ContactReason
     request: str = ""
+    source: str = ""
     domain_confirmed: bool = False
 
 
@@ -110,6 +112,7 @@ def add_contact(access: Platform, firm: Firm, entry: NewContact) -> Contact:
         name=entry.name,
         reason=entry.reason,
         request=entry.request,
+        source=entry.source,
         created_by=operator,
         created_at=timezone.now(),
     )
@@ -134,7 +137,17 @@ def delete_contact(access: Platform, contact_id: int) -> None:
     contact.delete()
 
 
-@transaction.atomic
+@dataclass(frozen=True)
+class Letter:
+    """What one person is to read."""
+
+    person: Person
+    subject: str
+    message: str
+    closing: str = ""
+    comparison: Comparison | None = None
+
+
 def write_drafts(
     access: Platform,
     submission: uuid.UUID,
@@ -146,11 +159,29 @@ def write_drafts(
     closing: str = "",
     comparison: Comparison | None = None,
 ) -> uuid.UUID:
+    """The same text for each person."""
+    letters = [Letter(person, subject, message, closing, comparison) for person in people]
+    return write_letters(access, submission, letters, kind=kind)
+
+
+@transaction.atomic
+def write_letters(
+    access: Platform, submission: uuid.UUID, letters: Sequence[Letter], *, kind: OutreachKind
+) -> uuid.UUID:
     """One mail for each person; the same form sent again only changes the text of its drafts."""
     operator = _operator(access)
     lock_day()
-    if comparison is not None:
-        _refuse_foreign_figures(comparison, people)
+    people = [letter.person for letter in letters]
+    for letter in letters:
+        if letter.comparison is not None:
+            _refuse_foreign_figures(letter.comparison, letter.person)
+    if kind == OutreachKind.OWN_TEXT:
+        _refuse_names(
+            {p.firm for p in people},
+            [p.name for p in people],
+            letters[0].subject,
+            letters[0].message,
+        )
     if written := list(_batch(submission)):
         # The same address can be a contact first and a member later, with other rights.
         if {(firm_of(m), m.address, m.member_id, m.contact_id) for m in written} != {
@@ -159,16 +190,24 @@ def write_drafts(
             raise ConflictError(
                 ErrorCode.CONFLICT, _("This page already wrote to other people. Start a new email.")
             )
+        present = {mail.address: mail for mail in written}
         return _rewrite(
             submission,
-            subject=subject,
-            message=message,
-            closing=closing,
-            comparison=_saved(comparison, written[0].comparison),
+            {
+                present[letter.person.address].pk: {
+                    "subject": letter.subject,
+                    "message": letter.message,
+                    "closing": letter.closing,
+                    "comparison": _saved(
+                        letter.comparison, present[letter.person.address].comparison
+                    ),
+                }
+                for letter in letters
+            },
         )
-    comparison = _saved(comparison, None)
     now = timezone.now()
-    for person in people:
+    for letter in letters:
+        person = letter.person
         mail = OutreachMail.objects.create(
             kind=kind,
             submission=submission,
@@ -179,10 +218,10 @@ def write_drafts(
             member_id=person.member_id,
             recipient_name=person.name,
             address=person.address,
-            subject=subject,
-            message=message,
-            closing=closing,
-            comparison=comparison,
+            subject=letter.subject,
+            message=letter.message,
+            closing=letter.closing,
+            comparison=_saved(letter.comparison, None),
             author=operator,
             created_at=now,
         )
@@ -190,12 +229,18 @@ def write_drafts(
     return submission
 
 
-def _refuse_foreign_figures(comparison: Comparison, people: Sequence[Person]) -> None:
+def _refuse_names(
+    firms: Collection[Firm], people: Collection[str], subject: str, message: str
+) -> None:
+    if len(firms) > 1:
+        refuse_names_of_one({"subject": subject, "message": message}, firms=firms, people=people)
+
+
+def _refuse_foreign_figures(comparison: Comparison, person: Person) -> None:
     """The plant is one of the firm's, and production nobody else can read stays in its team."""
-    tenant_id = people[0].firm.tenant_id
-    if not comparison.belongs_to(tenant_id):
+    if not comparison.belongs_to(person.firm.tenant_id):
         raise DomainError(ErrorCode.INVALID_REQUEST, _("This plant is not one of the company's."))
-    if not comparison.public and any(person.member_id is None for person in people):
+    if not comparison.public and person.member_id is None:
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
             _("This plant's production is not public. Only people of the team may get it."),
@@ -220,40 +265,60 @@ def drafts(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
     return _batch(submission).filter(status=OutreachStatus.DRAFT)
 
 
-def _rewrite(submission: uuid.UUID, **content: str | Comparison | None) -> uuid.UUID:
-    """Drafts that share their submission share their text: beside mails that keep the old one,
-    the rewritten drafts move to a submission of their own, which this returns."""
+type _Content = Mapping[str, str | Comparison | None]
+
+
+def _rewrite(submission: uuid.UUID, contents: Mapping[int, _Content]) -> uuid.UUID:
+    """Beside mails that keep their old text, the rewritten drafts move to a submission of their
+    own, which this returns: one look at a shared text must hold for all its drafts."""
     mails = list(_batch(submission).select_for_update())
     changed = [
         mail
         for mail in mails
         if mail.status == OutreachStatus.DRAFT
-        and any(getattr(mail, field) != value for field, value in content.items())
+        and any(getattr(mail, field) != value for field, value in contents.get(mail.pk, {}).items())
     ]
     if changed and any(mail.status != OutreachStatus.DRAFT for mail in mails):
         submission = uuid.uuid4()
     for mail in changed:
         mail.submission = submission
-        for field, value in content.items():
+        for field, value in contents[mail.pk].items():
             setattr(mail, field, value)
         mail.revision += 1
-        mail.save(update_fields=["submission", "revision", *content])
+        mail.save(update_fields=["submission", "revision", *contents[mail.pk]])
     return submission
 
 
 @transaction.atomic
 def rewrite_drafts(
-    access: Platform, submission: uuid.UUID, subject: str, message: str, *, closing: str = ""
+    access: Platform,
+    submission: uuid.UUID,
+    subject: str,
+    message: str,
+    *,
+    closing: str = "",
+    mail_id: int | None = None,
 ) -> uuid.UUID:
+    """All drafts that share a text, or one of those with texts of their own."""
     _operator(access)
     lock_day()
-    return _rewrite(submission, subject=subject, message=message, closing=closing)
+    waiting = list(_chosen_drafts(submission, mail_id))
+    if waiting and waiting[0].kind == OutreachKind.OWN_TEXT:
+        firms, people = {firm_of(m) for m in waiting}, [m.recipient_name for m in waiting]
+        _refuse_names(firms, people, subject, message)
+    content: _Content = {"subject": subject, "message": message, "closing": closing}
+    return _rewrite(submission, {mail.pk: content for mail in waiting})
+
+
+def _chosen_drafts(submission: uuid.UUID, mail_id: int | None) -> models.QuerySet[OutreachMail]:
+    waiting = drafts(submission)
+    return waiting if mail_id is None else waiting.filter(pk=mail_id)
 
 
 @transaction.atomic
-def delete_drafts(access: Platform, submission: uuid.UUID) -> int:
+def delete_drafts(access: Platform, submission: uuid.UUID, mail_id: int | None = None) -> int:
     operator = _operator(access)
-    waiting = list(drafts(submission).select_for_update())
+    waiting = list(_chosen_drafts(submission, mail_id).select_for_update())
     for mail in waiting:
         _log(operator, mail, DELETION, "Deleted a draft.")
         mail.delete()
@@ -265,21 +330,60 @@ class Offer:
     """What the operator looks at before sending; `seen` names exactly this."""
 
     mails: tuple[OutreachMail, ...]
-    composed: Composed
+    # One for each mail.
+    compositions: tuple[Composed, ...]
     workday: datetime
     seen: str
 
+    @property
+    def composed(self) -> Composed:
+        return self.compositions[0]
+
+    @property
+    def unopened(self) -> list[OutreachMail]:
+        """Texts that differ are each opened alone; a shared one stands on the page that sends."""
+        if not texts_differ(self.mails):
+            return []
+        return [
+            mail
+            for mail, composed in zip(self.mails, self.compositions, strict=True)
+            if mail.opened_digest != composed.digest
+        ]
+
+
+def texts_differ(mails: Sequence[OutreachMail]) -> bool:
+    texts = {(mail.subject, mail.message, mail.closing, mail.comparison_id) for mail in mails}
+    return len(texts) > 1
+
 
 def offer(mails: Sequence[OutreachMail], sender: SenderDetails | None, now: datetime) -> Offer:
-    composed = compose_mail(mails[0], sender, now)
+    compositions = tuple(compose_mail(mail, sender, now) for mail in mails)
     workday = departure.next_workday(now)
     shown = (
         *((mail.pk, mail.revision) for mail in mails),
-        composed.html,
-        *((file.name, hashlib.sha256(file.content).hexdigest()) for file in composed.files),
+        *(composed.html for composed in compositions),
+        *(
+            (file.name, hashlib.sha256(file.content).hexdigest())
+            for composed in compositions
+            for file in composed.files
+        ),
         workday.isoformat(),
     )
-    return Offer(tuple(mails), composed, workday, hashlib.sha256(repr(shown).encode()).hexdigest())
+    seen = hashlib.sha256(repr(shown).encode()).hexdigest()
+    return Offer(tuple(mails), compositions, workday, seen)
+
+
+@transaction.atomic
+def open_draft(access: Platform, submission: uuid.UUID, mail_id: int) -> Composed | None:
+    """The mail as it would leave now, recorded as opened."""
+    _operator(access)
+    mail = _chosen_drafts(submission, mail_id).select_for_update().first()
+    if mail is None:
+        return None
+    composed = compose_mail(mail, SenderDetails.objects.filter(pk=1).first(), timezone.now())
+    mail.opened_digest = composed.digest
+    mail.save(update_fields=["opened_digest"])
+    return composed
 
 
 def places_left(moment: datetime) -> int:
@@ -362,6 +466,11 @@ def plan_mails(
         raise ConflictError(
             ErrorCode.CONFLICT, _("The email changed after you opened this page. Look at it again.")
         )
+    if unopened := looked_at.unopened:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Look at every email first: %(count)s left.") % {"count": len(unopened)},
+        )
     if when == When.SOON:
         planned_at = departure.soon(now)
         _refuse_ended_day(sender, planned_at)
@@ -381,9 +490,9 @@ def plan_mails(
             _("At most %(limit)s emails leave on one day; %(left)s places are left on this one.")
             % {"limit": DAILY_MAILS, "left": left},
         )
-    for mail in waiting:
+    for mail, composed in zip(waiting, looked_at.compositions, strict=True):
         _issue_offer(mail, sender, now, planned_at)
-        _plan(mail, looked_at.composed, sender, planned_at)
+        _plan(mail, composed, sender, planned_at)
         _log(operator, mail, CHANGE, f"Planned for {planned_at.isoformat()}.")
     return waiting
 

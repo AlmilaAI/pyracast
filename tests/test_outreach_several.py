@@ -1,0 +1,511 @@
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+from html import unescape
+from typing import Any
+from urllib.parse import urlencode
+from uuid import uuid4
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Platform
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.errors import DomainError, ErrorCode
+from pyracast.outreach import operations, queue, several_firms
+from pyracast.outreach.comparisons import Compared
+from pyracast.outreach.models import (
+    Contact,
+    ContactReason,
+    HeldBack,
+    OutreachKind,
+    OutreachMail,
+    RefusalSource,
+)
+from pyracast.outreach.operations import NewContact, When
+from pyracast.outreach.people import Firm, chosen, one_mail_each, team
+from pyracast.outreach.refusals import record_mail_refusal
+from pyracast.outreach.shared_text import refuse_names_of_one
+from pyracast.plants.models import Plant
+from tests.support.api import verified_admin
+from tests.support.offers import plant_of
+from tests.support.outreach import (
+    CONNECTED,
+    NOON,
+    Mailbox,
+    add_contact,
+    draft,
+    firm_with_team,
+    plan,
+    platform_operator,
+    seen,
+    sender,
+)
+from tests.support.passkeys import PasskeyDevice
+from tests.support.several_firms import ComparedFirms, figures
+from tests.support.step_up import with_proof
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+LEAVES = NOON + timedelta(minutes=5)
+TURKISH = {"accept-language": "tr"}
+OWN_TEXT = "Merhaba,\n\nOcak ayında yeni bir hizmet başlatıyoruz."  # noqa: RUF001 -- Turkish copy.
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    Mailbox.reset()
+    monkeypatch.setattr(timezone, "now", lambda: NOON)
+
+
+@pytest.fixture
+def firms(monkeypatch: pytest.MonkeyPatch) -> ComparedFirms:
+    return ComparedFirms.installed(monkeypatch)
+
+
+@pytest.fixture
+def console() -> Client:
+    client, user = verified_admin()
+    User.objects.filter(pk=user.pk).update(email="deniz@operator.example")
+    factor = PasskeyDevice().seed(user, "Phone")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=factor.type, id=factor.pk)
+    sender(user)
+    return client
+
+
+def operator() -> User:
+    return User.objects.get(is_superuser=True)
+
+
+def url(name: str, *args: object) -> str:
+    return reverse(f"admin:workspace_{name}", args=args)
+
+
+def text(response: Any, status: int = 200) -> str:
+    assert response.status_code == status, response.content[:400]
+    return unescape(response.content.decode())
+
+
+def whole_teams(firms: Sequence[Firm]) -> str:
+    pairs = [pair for firm in firms for pair in (("firm", firm.tenant_id), ("to", "team"))]
+    return f"?{urlencode(pairs)}"
+
+
+def answers(shown: Any, **data: object) -> dict[str, object]:
+    """The form as the page holds it."""
+    plants = {row["field"]: row["plant"].pk for row in shown.context["each"] if row["plant"]}
+    return {
+        "submission": str(uuid4()),
+        "seen": shown.context["seen"],
+        "span": shown.context["span"],
+        "closing": "call",
+        **plants,
+    } | data
+
+
+def compared(console: Client, chosen_firms: Sequence[Firm]) -> str:
+    page = url("email_comparison") + whole_teams(chosen_firms)
+    data = answers(console.get(page))
+    response = console.post(page, data)
+    assert response.status_code == 302, response.content
+    return str(data["submission"])
+
+
+def open_all(console: Client, submission: str) -> None:
+    for mail in OutreachMail.objects.filter(submission=submission):
+        assert console.get(url("email_draft", submission, mail.pk)).status_code == 200
+        preview = console.get(url("email_one_preview", submission, mail.pk))
+        assert mail.message.splitlines()[0] in text(preview)
+
+
+def press(console: Client, submission: str, when: str = "soon") -> Any:
+    page = console.get(url("email_look", submission))
+    return console.post(
+        url("email_look", submission), {"seen": page.context["seen"], "when": when}, follow=True
+    )
+
+
+def write_text(console: Client, chosen_firms: Sequence[Firm], message: str = OWN_TEXT) -> Any:
+    data = {"submission": str(uuid4()), "subject": "Yeni hizmet", "message": message}
+    page = url("email_text") + whole_teams(chosen_firms)
+    return console.post(page, data, headers=TURKISH)
+
+
+def test_a_second_company_joins_the_same_page(console: Client) -> None:
+    first, member = firm_with_team("Örnek Enerji")
+    second, _other = firm_with_team("Bozkır Örnek")  # noqa: RUF001 -- Turkish copy.
+    query = {"firm": str(first.tenant_id), "to": f"member-{member.pk}"}
+    page = text(console.get(url("email_people"), query | {"q": "bozk"}, headers=TURKISH))
+    assert "Başka firma ekle" in page
+    added = f"?{urlencode(query)}&firm={second.tenant_id}"
+    assert f'href="{added}"' in page
+    both = console.get(url("email_people") + added)
+    assert [group.firm for group in both.context["groups"]] == [first, second]
+    assert f'value="member-{member.pk}" checked' in text(both)
+
+    entry = {"name": "Ali Tan", "address": "ali@yayla.example", "reason": "asked"}
+    entry |= {"request": "Telefonda", "company": "1", "domain_confirmed": "on"}
+    # Not followed by the test client, which would sort the address by its keys.
+    chosen_now = console.post(url("email_people") + added, entry)["Location"]
+    contact = Contact.objects.get()
+    assert contact.tenant_id == second.tenant_id
+    assert [group.selected for group in console.get(chosen_now).context["groups"]] == [
+        {f"member-{member.pk}"},
+        {f"contact-{contact.pk}"},
+    ]
+    # An offer still goes to one person of one company.
+    text_page = console.get(
+        chosen_now.replace(url("email_people"), url("email_text")), headers=TURKISH
+    )
+    assert "2 kişi · Örnek Enerji, Bozkır Örnek" in text(text_page)  # noqa: RUF001 -- Turkish copy.
+    assert next(k for k in text_page.context["kinds"] if k.label == "Teklif").address is None
+
+
+def test_more_companies_than_a_day_can_take_are_no_page(console: Client) -> None:
+    query = "&".join(f"name=Firma {index}" for index in range(operations.DAILY_MAILS + 1))
+    assert console.get(f"{url('email_people')}?{query}").status_code == 404
+
+
+def test_people_need_a_company(console: Client) -> None:
+    too_long = f"{url('email_people')}?name={'x' * 121}&to=contact-1"
+    assert console.get(too_long).context["groups"] == []
+    entry = {"name": "Ali Tan", "address": "ali@yayla.example", "reason": "general_address"}
+    assert console.post(too_long, entry).status_code == 404
+    assert not Contact.objects.exists()
+
+
+@override_settings(**CONNECTED)
+def test_each_company_gets_the_figures_of_its_own_plant(
+    console: Client, firms: ComparedFirms
+) -> None:
+    first, _ayse = firms.add("Örnek Enerji", {"Büyük GES": "4", "Orta GES": "3", "Son GES": "2"})
+    second, _other = firms.add("Bozkır Örnek")  # noqa: RUF001 -- Turkish copy.
+    page = console.get(url("email_comparison") + whole_teams([first, second]))
+    # A company that uses us gets its report also where nobody leads.
+    assert [row["plant"].name for row in page.context["sendable"]] == [
+        "Büyük GES",
+        "Bozkır Örnek GES",  # noqa: RUF001 -- Turkish copy.
+    ]
+    submission = compared(console, [first, second])
+    look = console.get(url("email_look", submission), headers=TURKISH)
+    body = text(look)
+    assert "2 e-posta gidecek" in body
+    assert "Önce bütün e-postalara bakın: 2 kaldı." in body  # noqa: RUF001 -- Turkish copy.
+    assert "Bozkır Örnek GES, Kasım 2026: hatamız %25 daha az" in body  # noqa: RUF001 -- Turkish copy.
+    assert 'btn--primary" disabled' in body
+
+    refused = press(console, submission)
+    assert "Look at every email first: 2 left." in text(refused, 400)
+    open_all(console, submission)
+    planned = text(press(console, submission))
+    assert "Stop all" in planned
+    gone = console.get(url("email_draft", submission, OutreachMail.objects.earliest("pk").pk))
+    assert gone["Location"] == url("emails")
+    for mail in OutreachMail.objects.order_by("pk"):
+        assert mail.comparison is not None
+        assert mail.comparison.belongs_to(mail.tenant_id)
+        assert mail.message.startswith("Sayın Ayşe Gök,")  # noqa: RUF001 -- Turkish copy.
+        assert mail.comparison.plant_name in mail.html
+        queue.send_outreach_mail(mail.pk, LEAVES)
+    assert [message.to for message in Mailbox.sent] == [
+        [member.address] for firm in (first, second) for member in team(firm)
+    ]
+
+
+def test_a_stranger_is_offered_the_largest_plant_that_can_be_shown(
+    firms: ComparedFirms, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(several_firms, "uses_us", lambda _firm: False)
+    firm, _member = firms.add("Örnek Enerji", {"Büyük GES": "4", "Orta GES": "3", "Son GES": "2"})
+    people = {firm: team(firm)}
+
+    def read(**plants: str) -> several_firms.FirmFigures:
+        chosen_plants = {firm: plants.get("plant", "")}
+        (found,) = several_firms.figures_of_each(people, several_firms.Span.MONTH, chosen_plants)
+        return found
+
+    found = read()
+    assert found.plant is not None
+    assert (found.plant.name, found.obstacle) == ("Orta GES", "")
+    largest = read(plant=str(Plant.objects.get(name="Büyük GES").pk))
+    assert "only 0 percent" in largest.obstacle
+
+    def refuse(_plant: Plant, _now: datetime) -> Compared:
+        raise DomainError(ErrorCode.INVALID_REQUEST, "Try again.")
+
+    monkeypatch.setattr(several_firms, "compare_plant", refuse)
+    assert (read().obstacle, read().plant) == ("Try again.", None)
+    monkeypatch.setattr(several_firms, "READING_TIME", timedelta(0))
+    assert "took too long" in read().obstacle
+
+
+def test_what_only_the_team_may_see_reaches_no_outsider(firms: ComparedFirms) -> None:
+    firm, member = firms.add("Örnek Enerji")
+    firms.private |= set(firms.by_plant)
+    add_contact(platform_operator(), firm, "mehmet@baska.example")
+    contact = f"contact-{Contact.objects.get().pk}"
+
+    def reached(*keys: str) -> several_firms.FirmFigures:
+        people = {firm: chosen(firm, keys)}
+        (found,) = several_firms.figures_of_each(people, several_firms.Span.MONTH, {})
+        return found
+
+    both = reached(contact, f"member-{member.pk}")
+    assert ([person.address for person in both.people], both.obstacle) == ([member.email], "")
+    assert "not public" in reached(contact).obstacle
+
+
+@override_settings(**CONNECTED)
+def test_a_plant_that_lost_its_figures_is_named_with_its_reason(
+    console: Client, firms: ComparedFirms, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(several_firms, "uses_us", lambda _firm: False)
+    three = [firms.add(name)[0] for name in ("Örnek Enerji", "Bozkır Örnek", "Yayla Örnek")]  # noqa: RUF001 -- Turkish copy.
+    typed = "&name=G%C3%B6l&to=contact-"
+    add_contact(operator(), Firm("Göl"), "ali@gol.example")
+    page = url("email_comparison") + whole_teams(three) + f"{typed}{Contact.objects.get().pk}"
+    shown = console.get(page)
+    assert [row["firm"].name for row in shown.context["left"]] == ["Göl"]
+
+    lost = Plant.objects.get(name="Yayla Örnek GES")
+    firms.by_plant[lost.pk] = figures("4")
+    again = console.post(page, answers(shown))
+    assert "The figures changed" in text(again, 400)
+    assert not OutreachMail.objects.exists()
+    data = answers(again)
+    console.post(page, data)
+    assert OutreachMail.objects.count() == 2
+    look = text(console.get(url("email_look", data["submission"])))
+    assert "Yayla Örnek GES: The difference is only 0 percent" in look
+    assert "No plant of this company can be compared." in look
+
+
+@override_settings(**CONNECTED)
+def test_a_changed_mail_is_opened_again(console: Client, firms: ComparedFirms) -> None:
+    three = [firms.add(name)[0] for name in ("Örnek Enerji", "Bozkır Örnek", "Yayla Örnek")]  # noqa: RUF001 -- Turkish copy.
+    submission = compared(console, three)
+    open_all(console, submission)
+    first, second, third = OutreachMail.objects.order_by("pk")
+    edit = {"submission": submission, "subject": "Yeni konu", "message": "Merhaba,\n\nYeni."}
+    done = console.post(url("email_one_edit", submission, first.pk), edit)
+    assert done["Location"] == url("email_draft", submission, first.pk)
+    # The page for one shared text cannot give all of them the same one.
+    whole = console.post(url("email_edit", submission), edit)
+    assert whole["Location"] == url("email_look", submission)
+    second.refresh_from_db()
+    assert second.subject != "Yeni konu"
+    look = console.get(url("email_look", submission))
+    assert [row.opened for row in look.context["mails"]] == [False, True, True]
+    assert "Look at every email first: 1 left." in text(press(console, submission), 400)
+
+    # Left out one by one, the last mail is shown on the page that sends it.
+    for mail in (first, third):
+        console.post(url("email_one_deletion", submission, mail.pk))
+    alone = console.get(url("email_look", submission))
+    assert alone.context["texts_differ"] is False
+    assert "Send: Ayşe Gök" in text(alone)
+    one = console.get(url("email_draft", submission, second.pk))
+    assert one["Location"] == url("email_look", submission)
+    assert console.get(url("email_one_preview", submission, first.pk)).status_code == 404
+    assert "Leaves today 13:57." in text(press(console, submission))
+
+
+@override_settings(**CONNECTED)
+def test_one_of_three_refuses_between_the_press_and_the_departure(console: Client) -> None:
+    three = [firm_with_team(name)[0] for name in ("Örnek Enerji", "Bozkır Örnek", "Yayla Örnek")]  # noqa: RUF001 -- Turkish copy.
+    submission = write_text(console, three)["Location"].split("/")[-2]
+    look = text(console.get(url("email_look", submission)))
+    assert all(member.address in look for firm in three for member in team(firm))
+    assert "3 emails will leave" in look
+    press(console, submission)
+    mails = list(OutreachMail.objects.order_by("pk"))
+    record_mail_refusal(mails[1], RefusalSource.LINK, NOON)
+    for mail in mails:
+        queue.send_outreach_mail(mail.pk, LEAVES)
+    states = list(OutreachMail.objects.order_by("pk").values_list("status", "held_back"))
+    assert states == [("sent", ""), ("draft", HeldBack.REFUSED), ("sent", "")]
+    assert all(len(message.to) == 1 for message in Mailbox.sent)
+    listed = text(console.get(url("emails"), headers=TURKISH))
+    assert "Bozkır Örnek · Yeni hizmet" in listed  # noqa: RUF001 -- Turkish copy.
+    assert "bu kişi yazmamızı istemiyor" in listed  # noqa: RUF001 -- Turkish copy.
+
+
+@override_settings(**CONNECTED)
+def test_stop_all_while_one_is_leaving(console: Client) -> None:
+    three = [firm_with_team(name)[0] for name in ("Örnek Enerji", "Bozkır Örnek", "Yayla Örnek")]  # noqa: RUF001 -- Turkish copy.
+    press(console, write_text(console, three)["Location"].split("/")[-2])
+    first, *others = OutreachMail.objects.order_by("pk").values_list("pk", flat=True)
+    pages: list[str] = []
+
+    def stop_all() -> None:
+        stopped = console.post(url("emails_stop"), {"mail": [first, *others]}, follow=True)
+        pages.append(text(stopped))
+
+    Mailbox.on_send = stop_all
+    queue.send_outreach_mail(first, LEAVES)
+    assert "2 emails stopped. They wait as drafts." in pages[0]
+    assert "Too late" in pages[0]
+    assert list(OutreachMail.objects.order_by("pk").values_list("status", flat=True)) == [
+        "sent",
+        "draft",
+        "draft",
+    ]
+
+
+@override_settings(**CONNECTED)
+def test_a_second_tab_takes_the_last_places(console: Client) -> None:
+    six = [firm_with_team(f"Firma {index}")[0] for index in range(6)]
+    submission = write_text(console, six)["Location"].split("/")[-2]
+    page = console.get(url("email_look", submission))
+    assert page.context["fits"] == ["soon", "workday"]
+    full = Firm("Göl Örnek")
+    for index in range(6):
+        add_contact(operator(), full, f"kisi{index}@kiyi.example")
+    other = draft(operator(), full)
+    plan(operator(), other, NOON)
+
+    late = console.post(
+        url("email_look", submission), {"seen": page.context["seen"], "when": "soon"}
+    )
+    assert "4 places are left" in text(late, 400)
+    assert set(OutreachMail.objects.filter(submission=submission).values_list("status")) == {
+        ("draft",)
+    }
+    again = console.get(url("email_look", submission))
+    assert again.context["fits"] == ["workday"]
+    assert "4 of the day's 10 places are free" in text(again)
+    OutreachMail.objects.filter(submission=other).update(planned_at=NOON + timedelta(days=1))
+    plan(operator(), draft(operator(), Firm("Göl Örnek")), NOON)
+    assert "No room for 6 emails" in text(console.get(url("email_look", submission)))
+
+
+def test_a_person_of_two_companies_gets_one_mail(console: Client, firms: ComparedFirms) -> None:
+    first, member = firms.add("Örnek Enerji")
+    second, other = firms.add("Bozkır Örnek")  # noqa: RUF001 -- Turkish copy.
+    tenant = Tenant.objects.get(pk=second.tenant_id or 0)
+    Membership.objects.create(tenant=tenant, user=member, role=WorkspaceRole.VIEWER)
+    write_text(console, [first, second])
+    assert sorted(OutreachMail.objects.values_list("firm_name", "address")) == sorted(
+        [(first.name, member.email), (second.name, other.email)]
+    )
+
+    query = f"?firm={first.tenant_id}&to=team&firm={second.tenant_id}&to=member-{member.pk}"
+    (left,) = console.get(url("email_comparison") + query).context["left"]
+    assert left["reason"].endswith("The same person already gets the email of Örnek Enerji.")
+    # Without figures in the first company the mail of the second one goes.
+    del firms.by_plant[Plant.objects.get(name="Örnek Enerji GES").pk]
+    Plant.objects.filter(name="Örnek Enerji GES").delete()
+    (sent,) = console.get(url("email_comparison") + query).context["sendable"]
+    assert sent["firm"] == second
+
+
+@pytest.mark.parametrize(
+    ("message", "named"),
+    [
+        ("Merhaba,\n\nBOZKIR ÖRNEK’in planına baktım.", "BOZKIR ÖRNEK"),  # noqa: RUF001 -- Turkish copy.
+        ("Merhaba,\n\nBozkır Örneğe değil, Bozkır Örneklere.", "Bozkır Örneklere"),  # noqa: RUF001 -- Turkish copy.
+        ("Merhaba,\n\nINCIRLI GES için yazıyorum.", "INCIRLI GES"),  # noqa: RUF001 -- Turkish copy.
+        ("Merhaba,\n\ni\u0307ncirli̇ ges için yazıyorum.", "incirli ges"),  # noqa: RUF001 -- Turkish copy.
+        ("Merhaba,\n\nAyşe Gök ile konuştum.", "Ayşe Gök"),
+        ("Merhaba Ayşe,\n\nYeni bir hizmet.", "Merhaba Ayşe"),
+        ("Merhaba,\n\nAyşe Hanım, yeni bir hizmet.", "Ayşe Hanım"),  # noqa: RUF001 -- Turkish copy.
+        ("Merhaba,\n\nGüneş ile konuştuk.", "Güneş"),
+    ],
+)
+def test_a_text_for_several_companies_names_none(console: Client, message: str, named: str) -> None:
+    both = [firm_with_team(name)[0] for name in ("Örnek Enerji", "Bozkır Örnek")]  # noqa: RUF001 -- Turkish copy.
+    # Also a company that gets no mail, and its plant.
+    other, _member = firm_with_team("Güneş")
+    plant_of(other, "İncirli GES")
+    page = text(write_text(console, both, message), 400)
+    assert f"“{named}” bir ad." in page
+    assert not OutreachMail.objects.exists()
+
+    submission = write_text(console, both)["Location"].split("/")[-2]
+    edit = {"submission": submission, "subject": "Yeni", "message": message}
+    changed = console.post(url("email_edit", submission), edit, headers=TURKISH)
+    assert f"“{named}” bir ad." in text(changed, 400)
+    # One company may read its own name.
+    assert write_text(console, both[:1], message).status_code == 302
+
+
+def test_ordinary_words_are_no_names() -> None:
+    other, _member = firm_with_team("Güneş")
+    add_contact(platform_operator(), other, "mehmet@baska.example")
+    refuse_names_of_one(
+        {"message": "Merhaba,\n\nDeniz yanında bir güneş santrali, umut veren bir santral."},  # noqa: RUF001 -- Turkish copy.
+        firms=[other],
+        people=["Santral", "Umut Gök", "Deniz Kaya"],
+    )
+
+
+@override_settings(**CONNECTED)
+def test_the_first_mail_says_where_the_address_came_from(console: Client) -> None:
+    page = f"{url('email_people')}?name=G%C3%B6l"
+    entry = {"name": "Mehmet Demir", "address": "mehmet@gol.example", "reason": "asked"}
+    entry |= {"request": "Telefonda", "source": "%40 daha az"}
+    assert "cannot be typed by hand" in text(console.post(page, entry), 400)
+    console.post(page, entry | {"source": "Solar Fuarı"})  # noqa: RUF001 -- Turkish copy.
+    line = "Adresinizi Solar Fuarı üzerinden aldık."  # noqa: RUF001 -- Turkish copy.
+    for told in (True, False):
+        plan(operator(), draft(operator(), Firm("Göl")), NOON)
+        mail = OutreachMail.objects.latest("pk")
+        assert (line in mail.text, line in mail.html) == (told, told)
+        queue.send_outreach_mail(mail.pk, LEAVES)
+
+
+def test_a_form_sent_again_changes_only_its_own_drafts(firms: ComparedFirms) -> None:
+    access = Platform(platform_operator())
+    people = one_mail_each(p for name in ("A Enerji", "B Enerji") for p in team(firms.add(name)[0]))
+    submission = uuid4()
+
+    def write(last: str) -> None:
+        letters = [
+            operations.Letter(person, "Konu", f"Merhaba {index} {last}")
+            for index, person in enumerate(people)
+        ]
+        operations.write_letters(access, submission, letters, kind=OutreachKind.OWN_TEXT)
+
+    write("eski")
+    write("yeni")
+    drafts = operations.drafts(submission)
+    assert [mail.message for mail in drafts] == ["Merhaba 0 yeni", "Merhaba 1 yeni"]
+    mail = drafts[0]
+    operations.rewrite_drafts(access, submission, "Konu", "Merhaba", mail_id=mail.pk)
+    assert [mail.message for mail in operations.drafts(submission)] == ["Merhaba", "Merhaba 1 yeni"]
+
+
+@override_settings(**CONNECTED)
+def test_a_forged_press_with_an_unopened_mail_plans_nothing(firms: ComparedFirms) -> None:
+    operator_ = platform_operator()
+    sender(operator_)
+    access, submission = Platform(operator_), uuid4()
+    letters = [
+        operations.Letter(person, "Konu", f"Merhaba {person.firm.tenant_id}")
+        for name in ("A Enerji", "B Enerji")
+        for person in team(firms.add(name)[0])
+    ]
+    operations.write_letters(access, submission, letters, kind=OutreachKind.OWN_TEXT)
+    first, second = operations.drafts(submission)
+    assert operations.open_draft(access, submission, first.pk) is not None
+    with pytest.raises(DomainError, match="1 left"):
+        operations.plan_mails(access, submission, seen(submission, NOON), When.SOON)
+    assert operations.open_draft(access, submission, second.pk) is not None
+    # The signature is a part of what he looked at.
+    operations.save_sender(access, operations.Signature("Deniz Örnek", "0500", "Yeni Mah."))
+    with pytest.raises(DomainError, match="2 left"):
+        operations.plan_mails(access, submission, seen(submission, NOON), When.SOON)
+    for mail in (first, second):
+        operations.open_draft(access, submission, mail.pk)
+    planned = operations.plan_mails(access, submission, seen(submission, NOON), When.SOON)
+    assert len(planned) == 2
+
+
+def test_a_known_contact_keeps_its_source() -> None:
+    operator_, firm = platform_operator(), Firm("Göl")
+    entry = NewContact(
+        "Ali", "info@gol.example", ContactReason.GENERAL_ADDRESS, source="web siteniz"
+    )
+    contact = operations.add_contact(Platform(operator_), firm, entry)
+    assert contact.source == "web siteniz"

@@ -1,6 +1,5 @@
-from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -20,41 +19,9 @@ from pyracast.outreach.figures import (
 )
 from pyracast.outreach.moved_output import stands_an_hour_off
 from pyracast.outreach.statement import shown_periods, span_name, verdict_text, write_statement
+from tests.support.figures import Change, month
 
-HOURS_A_DAY = 10
 PLANT = "Örnek GES"
-type Change = Callable[[Hour], Hour]
-
-
-def as_it_is(hour: Hour) -> Hour:
-    return hour
-
-
-def month(
-    first: date,
-    ours: str = "3",
-    *,
-    plan: str = "4",
-    days: int = 30,
-    origin: Origin = Origin.RECALCULATED,
-    began_inside: bool = False,
-    change: Change = as_it_is,
-) -> Month:
-    """Ten daylight hours a day; `ours` and `plan` are the errors of each hour in MWh."""
-    hours = [
-        change(
-            Hour(
-                day=day,
-                start=datetime(day.year, day.month, day.day, 5 + index, tzinfo=UTC),
-                production=Decimal(20),
-                plan=Decimal(20) + Decimal(plan),
-                forecast=Decimal(20) - Decimal(ours),
-            )
-        )
-        for day in (first + timedelta(days=offset) for offset in range(days))
-        for index in range(HOURS_A_DAY)
-    ]
-    return Month(first, origin, tuple(hours), began_inside=began_inside)
 
 
 def firsts(count: int, last: int = 11) -> list[date]:

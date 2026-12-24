@@ -32,10 +32,12 @@ from pyracast.platform_admin.outreach import (
     SECTION,
     Pages,
     _addressees,
-    _chosen_firm,
+    _asked,
+    _chosen_people,
+    _first_step,
     _platform,
     _same_people,
-    firm_query,
+    _written_to,
     kind_choices,
 )
 from pyracast.platform_admin.outreach_comparison_forms import (
@@ -45,6 +47,7 @@ from pyracast.platform_admin.outreach_comparison_forms import (
     comparison_text,
     table_text,
 )
+from pyracast.platform_admin.outreach_several import new_comparisons
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -83,12 +86,13 @@ def _period_rows(compared: Compared | None, *, to_a_user: bool) -> list[PeriodRo
 
 @require_http_methods(["GET", "POST"])
 def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    firm = _chosen_firm(request)
-    addressees = _addressees(request, firm)
-    whom = f"{reverse('admin:workspace_email_people')}?{firm_query(firm)}"
+    addressees = _addressees(request)
     if not addressees:
         messages.error(request, _("Choose at least one person."))
-        return redirect(whom)
+        return redirect(_first_step(request))
+    firm, *others = _chosen_people(request)
+    if others:
+        return new_comparisons(request, site=site)
     plants = list(comparable_plants(firm))
     asked = request.GET.get("plant", "")
     plant = next((plant for plant in plants if str(plant.pk) == asked), None)
@@ -107,7 +111,7 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
     form = ComparisonForm(
         form_data(request),
         sendable=sendable,
-        to_a_user=to_a_user,
+        to_users=[to_a_user],
         initial={
             "submission": uuid.uuid4(),
             "seen": compared.seen if compared else "",
@@ -151,11 +155,10 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
         {
             "form": form,
             "seen": compared.seen if compared else "",
-            "firm": firm,
-            "names": [person.label for person in addressees],
+            "written_to": _written_to(addressees),
             "plants": plants,
             "plant": plant,
-            "asked": [(key, value) for key in ("firm", "to") for value in request.GET.getlist(key)],
+            "asked": _asked(request),
             "compared": compared,
             "rows": rows,
             "sendable": bool(sendable),
@@ -164,8 +167,8 @@ def new_comparison(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResp
             ),
             "next_month": month_name(next_month),
             "closes_on": closes_on,
-            "back": whom,
-            "kinds": kind_choices(request, firm, OutreachKind.COMPARISON, len(addressees)),
+            "back": _first_step(request),
+            "kinds": kind_choices(request, addressees, OutreachKind.COMPARISON),
             "introduction": f"{text_page}&introduce={plant.pk}" if plant else "",
         },
         status=400 if request.method == "POST" else 200,

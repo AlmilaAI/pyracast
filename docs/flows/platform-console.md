@@ -16,11 +16,10 @@ review plants and workspaces, change settings and read records.
   require fresh confirmation and log each action. Stop and Reopen need a reason and the displayed revision;
   Stop needs zero subscribers. Rechecking a stopped unit keeps daily collection stopped; returning subscribers
   reopen it automatically. Plant schedules show active capacity refusals.
-- It shows shared meter feeds, subscriptions, coverage gaps, scheduled checks and incidents with request outcome
-  and HTTP status. Check again queues one check per affected period,
-  unless one is pending or under an hour old.
+- It shows shared meter feeds, subscriptions, gaps, scheduled checks and incidents with their outcome.
+  Check again queues one check per affected period, unless one is pending or under an hour old.
 - Stop needs zero active subscriptions, preserves history and incidents, and leaves other feeds, plans and
-  email untouched. Reopen resumes collection. Both require the displayed version and a reason. All three need
+  email untouched. Both require the displayed version and a reason. All three need
   recent confirmation, audit public identity and are unavailable during support visits.
 
 ## Records and pages
@@ -32,9 +31,10 @@ review plants and workspaces, change settings and read records.
 - Overview, plant list and Operations are read-only without provider or mail calls, counting from
   the [health report](delivery-health-check.md): action first, then delays, waiting work and reviews. Operations lists production imports without file names or contents,
   open forecast updates of eligible workspaces and links to every record list.
-- Emails writes to chosen people of one company: the operator's own text, a plant's hourly error beside
+- Emails writes to chosen people: the operator's own text, a plant's hourly error beside
   that of its first KGÜP ([email-transport](email-transport.md#emails-to-companies)), or a numbered
-  [offer](company-offers.md) to one of them.
+  [offer](company-offers.md) to one person. Several companies get one email per person: its own plant's
+  comparison, sent only after each was opened as it will leave, or one text that names no customer.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the

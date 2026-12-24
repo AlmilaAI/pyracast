@@ -177,7 +177,7 @@ test("figures of one plant are hidden once another is chosen", async ({
         await serveConsolePage(`<!doctype html><html lang="en"><title>Figures</title>
           <link rel="stylesheet" href="/admin-workspace.css">
           <label for="plant">Plant</label>
-          <select id="plant" data-compared-plant="7">
+          <select id="plant" data-compared-value="7">
             <option value="7" selected>Lake</option><option value="8">Hill</option>
           </select>
           <form class="panel form" data-compared-figures><button>Look at the email</button></form>

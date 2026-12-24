@@ -148,6 +148,27 @@ def test_a_comparison_goes_from_the_choice_to_its_table(series_reads: SeriesRead
     assert OutreachMail.objects.count() == 1
 
 
+def test_the_stored_hours_of_a_plant_stand_beside_a_company_without_one(
+    series_reads: SeriesReads,
+) -> None:
+    plant = recalculated_plant(series_reads)
+    client, member, whom = opened(plant)
+    add_contact(User.objects.get(email="deniz@operator.example"), Firm("Göl"), "ali@gol.example")
+    typed = f"&name=G%C3%B6l&to=contact-{Contact.objects.get().pk}"
+    shown = client.get(page("email_comparison", **whom) + typed)
+    (sendable,), (left,) = shown.context["sendable"], shown.context["left"]
+    assert (sendable["plant"], sendable["verdict"]) == (
+        series_reads.plant,
+        "hatamız %25 daha az",  # noqa: RUF001 -- Turkish copy.
+    )
+    assert left["firm"] == Firm("Göl")
+    data = {"submission": str(uuid4()), "seen": shown.context["seen"], "closing": "table"}
+    client.post(page("email_comparison", **whom) + typed, data)
+    mail = OutreachMail.objects.get()
+    assert (mail.address, mail.kind) == (member.email, OutreachKind.COMPARISON)
+    assert "No plant of this company" in text(client.get(page("email_look", mail.submission)))
+
+
 def test_figures_that_changed_after_the_page_opened_are_not_sent(
     series_reads: SeriesReads,
 ) -> None:

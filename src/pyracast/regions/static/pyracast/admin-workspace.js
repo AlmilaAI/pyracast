@@ -247,14 +247,14 @@ document.querySelectorAll("[data-coordinate-fields]").forEach((group) => {
   });
 });
 
-// The figures belong to the plant they were read for: another choice hides them.
-const comparedPlant = document.querySelector("[data-compared-plant]");
-if (comparedPlant instanceof HTMLSelectElement) {
+// The figures belong to the choices they were read for: another choice hides them.
+const comparedChoices = [...document.querySelectorAll("select[data-compared-value]")];
+if (comparedChoices.length > 0) {
   const figures = document.querySelector("[data-compared-figures]");
   const syncFigures = () => {
-    figures.hidden = comparedPlant.value !== comparedPlant.dataset.comparedPlant;
+    figures.hidden = comparedChoices.some((choice) => choice.value !== choice.dataset.comparedValue);
   };
-  comparedPlant.addEventListener("change", syncFigures);
+  comparedChoices.forEach((choice) => choice.addEventListener("change", syncFigures));
   // The browser may keep the other choice when it returns to this page.
   window.addEventListener("pageshow", syncFigures);
 }

@@ -1,4 +1,4 @@
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from email.utils import parseaddr
 
@@ -56,6 +56,17 @@ class Person:
         return self.name or self.address
 
 
+def person_of(mail: OutreachMail) -> Person:
+    return Person(
+        firm_of(mail),
+        mail.recipient_name,
+        mail.address,
+        refused=False,
+        member_id=mail.member_id,
+        contact=mail.contact,
+    )
+
+
 def greeting(name: str, contact: Contact | None) -> str:
     general = contact is not None and contact.reason == ContactReason.GENERAL_ADDRESS
     return "Merhaba," if general or not name else f"Sayın {name},"  # noqa: RUF001 -- Turkish copy.
@@ -66,6 +77,14 @@ def greeting_of_all(people: Sequence[Person]) -> str:
     if len(people) > 1:
         return greeting("", None)
     return greeting(people[0].name, people[0].contact)
+
+
+def one_mail_each(people: Iterable[Person]) -> list[Person]:
+    """Who belongs to two firms is written to for the first of them."""
+    first: dict[str, Person] = {}
+    for person in people:
+        first.setdefault(person.address, person)
+    return list(first.values())
 
 
 def _domain(address: str) -> str:

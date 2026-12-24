@@ -103,13 +103,13 @@ def _page(
 
 @require_http_methods(["GET", "POST"])
 def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    firm = emails._chosen_firm(request)
-    addressees = emails._addressees(request, firm)
-    whom = f"{reverse('admin:workspace_email_people')}?{emails.firm_query(firm)}"
+    addressees = emails._addressees(request)
+    whom = emails._first_step(request)
     if len(addressees) != 1:
         messages.error(request, _("An offer goes to one person. Choose one."))
         return redirect(whom)
     (person,) = addressees
+    firm = person.firm
     form = OfferForm(firm, form_data(request), initial=_initial(firm, timezone.localdate()))
 
     def write() -> HttpResponse:
@@ -117,7 +117,7 @@ def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         offer_operations.write_offer(emails._platform(request), submission, person, form.terms())
         return redirect("admin:workspace_email_look", submission=submission)
 
-    kinds = emails.kind_choices(request, firm, OutreachKind.OFFER, len(addressees))
+    kinds = emails.kind_choices(request, addressees, OutreachKind.OFFER)
     return submitted(request, form, write) or _page(
         request, site, form, firm, person.label, whom, kinds
     )
