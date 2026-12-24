@@ -13,12 +13,14 @@ from django.db import DatabaseError
 
 from pyracast import provider_retry
 from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.forecast_method.contract import MethodInput, MethodOutput
 from pyracast.forecasts.models import CollectionJob
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue, runtime
 from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.method_forecasts.weather_accounts import resolve_weather_incident
 from pyracast.notifications import jobs, preparation, send_window
 from pyracast.notifications.jobs import pending_notification_ids, process_notification
 from pyracast.notifications.models import DEFAULT_SEND_TIME, NotificationDelivery, ReminderSchedule
@@ -28,6 +30,7 @@ from pyracast.notifications.reminder_slot import method_waiting
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import regular_deadline, regular_slot
 from pyracast.orchestration.delivery_health import Window, check, listed
+from tests.support.api import verified_admin
 from tests.support.deferrals import reset_deferrals
 from tests.support.late_morning import plant_at_the_same_point
 from tests.support.method_issues import VERSION
@@ -47,6 +50,7 @@ from tests.support.morning import (
 from tests.support.morning import morning as morning
 from tests.support.notification_transmission import replying
 from tests.support.notifications import member_set
+from tests.support.weather_accounts import refuse_account
 from tests.support.weather_loads import verified_absence
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -370,6 +374,35 @@ def test_a_worker_lost_just_before_nine_and_a_restart_cost_neither_forecast_nor_
     (left,) = dispatch(morning, "09:00", "10:00")
 
     assert left <= "09:06"
+    assert regular_email().forecast_kind == "current"
+
+
+@pytest.mark.usefixtures("paid_road_only")
+@pytest.mark.parametrize("send_time", ["09:00", "09:30"])
+def test_a_forecast_that_nobody_calculates_after_a_cleared_refusal_does_not_hold_the_email(
+    morning: Morning, send_time: str
+) -> None:
+    held_before(morning)
+    ReminderSchedule.objects.update(send_time=time.fromisoformat(send_time))
+    morning.now = at("08:30")
+    incident = refuse_account(morning.now)
+    _, admin = verified_admin()
+    assert dispatch(morning, "08:40", "08:55") == []
+    morning.now = at("08:56")
+    assert resolve_weather_incident(
+        Platform(admin),
+        incident.pk,
+        expected_generation=incident.generation,
+        evidence_kind="provider_clarification",
+        evidence_at=morning.now,
+        evidence_reference="Ticket 18",
+        remedy_note="Provider confirmed access restored.",
+    )
+    assert (morning.job().status, morning.job().available_at) == ("retry", at("09:25"))
+
+    left = [clock for moment in clocks("08:56", "09:40") for clock in mails(moment)]
+
+    assert left == [send_time]
     assert regular_email().forecast_kind == "current"
 
 

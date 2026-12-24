@@ -1,4 +1,4 @@
-import { TrashPage } from "@/features/workspace/workspace-pages";
+import { TrashPage } from "@/features/workspace/trash-page";
 
 export default function Trash() {
     return <TrashPage />;

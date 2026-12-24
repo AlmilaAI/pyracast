@@ -286,13 +286,12 @@ export function useApiList<P extends ListPath>(
     );
 }
 
-export function readListOnce<P extends ListPath>(
-    client: QueryClient,
+function listQuery<P extends ListPath>(
     owner: string,
     path: P,
     options: RequestOptions<P, "get">,
 ) {
-    return client.query<Stored<Answer<P, "get">>>({
+    return {
         queryKey: keys.request(owner, path, options),
         queryFn: answered(() =>
             withSentAt(
@@ -300,6 +299,29 @@ export function readListOnce<P extends ListPath>(
                 buildUrl(path, options),
             ),
         ),
+    };
+}
+
+// Starts a read that a screen not shown yet will ask for; `useApiList` there takes its answer.
+export function prefetchList<P extends ListPath>(
+    client: QueryClient,
+    owner: string,
+    path: P,
+    options: RequestOptions<P, "get">,
+) {
+    const query = listQuery(owner, path, options);
+    if (client.getQueryState(query.queryKey)) return;
+    void client.query<Stored<Answer<P, "get">>>(query).catch(() => {});
+}
+
+export function readListOnce<P extends ListPath>(
+    client: QueryClient,
+    owner: string,
+    path: P,
+    options: RequestOptions<P, "get">,
+) {
+    return client.query<Stored<Answer<P, "get">>>({
+        ...listQuery(owner, path, options),
         staleTime: cadence.live,
     });
 }
