@@ -16,11 +16,10 @@ from pyracast.change_requests.operations import submit_incident
 from pyracast.change_requests.queries import request_detail
 from pyracast.connections.models import SiteBinding
 from pyracast.errors import ForbiddenError
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.evidence import IncidentEvidence, incident_evidence
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import create_incidents, finish_incident, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import span_truth
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_scope import (
@@ -43,6 +42,7 @@ from pyracast.plants.measurements import (
 from pyracast.plants.meter_outages import MeterOutages
 from pyracast.plants.models import CalibrationRun, MethodIssue, ProductionObservation
 from pyracast.regions.models import Region
+from pyracast.stored_data import DamagedStoredDataError
 from tests.support.change_request_boundaries import approve, incident_values, make_request_case
 from tests.support.domain import NOW
 from tests.support.forecast_replay import without_reconcile_time_budget

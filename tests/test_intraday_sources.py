@@ -2,12 +2,12 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.forecasts.intraday import completed_actual_intervals, native_actual_snapshots
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
+from pyracast.stored_data import DamagedStoredDataError
 from tests.support.invariants import stored_again
 from tests.support.performance_history import estimated_actuals
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_provider_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 9)
@@ -17,7 +17,7 @@ DAY = date(2026, 11, 9)
 def test_native_actuals_respect_knowledge_and_source_boundaries(
     monkeypatch: pytest.MonkeyPatch, ineligible: str
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     start, end = local_day_bounds(DAY, system.binding.timezone)
     at = start + timedelta(hours=12)
     actual = estimated_actuals(system, DAY, 0.4, at - timedelta(minutes=1))
@@ -36,7 +36,7 @@ def test_native_actuals_respect_knowledge_and_source_boundaries(
 def test_interval_clipping_requires_the_native_actual_to_have_ended(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     start, _ = local_day_bounds(DAY, system.binding.timezone)
     at = start + timedelta(minutes=30)
     actual = estimated_actuals(system, DAY, 0.4, at)

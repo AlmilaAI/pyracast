@@ -36,7 +36,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
-from tests.support.domain import System, make_system
+from tests.support.domain import System, make_system, with_provider_site
 from tests.support.method_issues import (
     capacity_at,
     capacity_of,
@@ -613,14 +613,7 @@ def test_a_running_calculation_shows_stored_progress_and_keeps_its_address(
     set_plant_mounting(other, MountingType.TRACKING)
     other.refresh_from_db()
     other_facts = enroll(system, other, monkeypatch, at=NOW)
-    other_binding = other.region.approved_binding
-    assert other_binding is not None
-    CollectionJob.objects.create(
-        binding=other_binding,
-        scheduled_for=NOW,
-        available_at=NOW,
-        target_date=NOW.date() + timedelta(days=1),
-    )
+    pending_slot(other, NOW)
     another = start(system, other_facts, times=TIMES[:1])
     client, _ = verified_admin()
     query = {"request": request.pk}
@@ -899,6 +892,7 @@ def test_the_plant_links_to_past_calculations_when_days_or_results_exist(
         system = make_system()
     else:
         system, _, facts = retrospective_plant(monkeypatch)
+        with_provider_site(system)
         if availability == "history":
             finish(start(system, facts))
             Region.objects.filter(pk=system.region.pk).update(status="suspended")
@@ -943,7 +937,6 @@ def test_the_open_card_shows_the_current_calculation_and_grouped_failures(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     request = start(system, facts, date(2026, 6, 17), LAST)
     sample = datetime(2026, 12, 1, 11, 30, tzinfo=UTC)
     monkeypatch.setattr(timezone, "now", lambda: sample)

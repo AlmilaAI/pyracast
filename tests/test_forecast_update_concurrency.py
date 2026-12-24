@@ -19,7 +19,7 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.incidents.models import IncidentRevision
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue as issue_mod
 from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates

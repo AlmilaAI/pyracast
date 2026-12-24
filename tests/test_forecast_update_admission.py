@@ -9,8 +9,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast import update_clock
 from pyracast.background import admission
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
@@ -110,20 +109,15 @@ def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_be
     actors = register_actors(broker)
 
     # Reconcile at 05:35 UTC (QUIET_BEFORE): forward lane must yield even with no live work open.
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED,
-        lease_token=None,
-        lease_expires_at=None,
-    )
     reconcile_forecast_updates(pre_quiet)
     assert live_work_open(pre_quiet) is False
     assert (
         dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=pre_quiet) == 0
     )
 
-    # At 05:50 UTC (QUIET_AFTER) it runs beside the import and other live collection.
+    # At 05:50 UTC (QUIET_AFTER) it runs beside the import and a forecast that is due later.
     rp.at(now)
-    CollectionJob.objects.update(status=CollectionJobStatus.PENDING)
+    pending_slot(rp.plant, now + timedelta(minutes=5))
     assert live_work_open(now) is True
     dispatch_cycle(actors, now)
     forward_states = state_model.objects.filter(plant=rp.plant, lane="forward")

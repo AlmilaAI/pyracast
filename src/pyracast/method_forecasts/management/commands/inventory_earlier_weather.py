@@ -15,7 +15,7 @@ from pyracast.forecast_method.weather_selection import daylight_starts
 from pyracast.hosted_weather.models import WeatherFeed, WeatherHistorySettings, WeatherPointSpend
 from pyracast.hosted_weather.plan import DAY
 from pyracast.hosted_weather.points import coordinate_decimal, coordinate_decimal_sql
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.operator_commands import operator
 from pyracast.plants.measurements import select_plant_meter
 from pyracast.plants.models import Plant, PlantMethodFacts

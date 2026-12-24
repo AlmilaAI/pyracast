@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity
 from pyracast.plants.compared_hours import actual_interval_decimal
 from pyracast.plants.day_overlays import Overlays

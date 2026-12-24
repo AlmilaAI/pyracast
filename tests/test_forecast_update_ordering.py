@@ -17,7 +17,7 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import WeatherFeed
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update

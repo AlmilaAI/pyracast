@@ -11,7 +11,6 @@ from zoneinfo import ZoneInfo
 from django.db.models import F, Max, Q
 from django.db.models.functions import TruncDate
 
-from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
 from pyracast.incidents.evidence import (
     IncidentInterval,
     false_zeros,
@@ -19,8 +18,8 @@ from pyracast.incidents.evidence import (
     newest_incident_intervals,
 )
 from pyracast.incidents.models import IncidentRevision
-from pyracast.irradiance import local_day_bounds
 from pyracast.json_transforms import KeyTransform
+from pyracast.local_time import local_day_bounds
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import history_start
 from pyracast.plants.models import (
@@ -32,6 +31,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
+from pyracast.stored_data import DamagedStoredDataError, log_fault
 
 from .assemble import canonical_json, slot_day
 from .inputs import recorded_left_out

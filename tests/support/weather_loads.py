@@ -18,10 +18,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.connections.operations import create_account
 from pyracast.epias import EpiasPlant
-from pyracast.forecasts.models import CollectionJobStatus
-from pyracast.forecasts.validation import validate_binding
 from pyracast.hosted_weather.models import HostedRun, WeatherFeed, WeatherPointSpend
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
@@ -40,13 +37,11 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
-from tests.support.domain import FakeAdapter, System, seed_binding
 from tests.support.hosted_weather import refuse_socket, seed_hosted_runs
 from tests.support.meter_periods import collected
 from tests.support.metering import FixtureClient, connect
 from tests.support.method_issues import recorded_access
 from tests.support.openmeteo import body
-from tests.support.plant_operations import saved_actuals
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -282,7 +277,6 @@ class WeatherScenario:
         approved: bool = True,
         mounting: str = "tracking",
         eic: str = "",
-        reference_days: tuple[date, ...] = (),
     ) -> Plant:
         tenant = Tenant.objects.create(name=name)
         user = User.objects.create(username=f"workspace-{tenant.pk}")
@@ -298,29 +292,8 @@ class WeatherScenario:
         )
         if eic:
             propose_code(access, tenant.pk, region.pk, plant.pk, code=eic, from_creation=True)
-        binding = None
-        if reference_days:
-            account = create_account(
-                self.admin, provider="fixture", external_account_id=f"plant-{plant.pk}", api_key=""
-            )
-            binding = seed_binding(
-                self.admin, region.pk, provider_account_id=account.pk, site_id="site", capacity_kw=1
-            )
-            validate_binding(self.admin, binding.pk, FakeAdapter(), self.clock.now)
-            system = System(user, self.admin, tenant, region, account, binding)
-            for day in reference_days:
-                saved_actuals(system, day)
         if approved:
-            approval = approve_region(
-                self.admin,
-                region.pk,
-                binding.pk if binding else None,
-                self.clock.now,
-                verified_market_code=False,
-            )
-            if approval.job is not None:
-                approval.job.status = CollectionJobStatus.SUCCEEDED
-                approval.job.save(update_fields=("status",))
+            approve_region(self.admin, region.pk, None, self.clock.now, verified_market_code=False)
             plant.refresh_from_db()
         return plant
 

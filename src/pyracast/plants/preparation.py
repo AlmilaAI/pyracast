@@ -14,7 +14,7 @@ from django.utils import timezone
 from pyracast.accounts.models import Tenant
 from pyracast.background.failures import ItemsFailedError, isolate
 from pyracast.connections.currency import binding_is_current
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.availability import reference_intervals
 from pyracast.plants.calibration_runs import (
     OPEN_STATUSES,

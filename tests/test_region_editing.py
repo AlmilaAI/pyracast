@@ -27,14 +27,21 @@ from pyracast.regions.operations import (
 from pyracast.regions.review import SETUP_CHANGED
 from pyracast.trash import purge_expired, trash_region
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    ProviderSystem,
+    System,
+    make_system,
+    with_provider_site,
+)
 from tests.support.errors import raises_code
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_location_request_api_tenant_boundary_validation_and_soft_deletion() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     client = Client()
     client.force_login(system.member)
     base = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/"
@@ -90,7 +97,7 @@ def test_location_request_api_tenant_boundary_validation_and_soft_deletion() -> 
 
 
 def test_location_review_requires_new_binding_and_follows_binding_revisions() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     change = request_location_change(
         Member(system.member),
         system.region.pk,
@@ -179,7 +186,7 @@ def test_location_review_requires_new_binding_and_follows_binding_revisions() ->
 
 
 def test_approved_location_requires_validated_replacement_before_collection_resumes() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     change = request_location_change(
         Member(system.member),
         system.region.pk,
@@ -217,7 +224,7 @@ def test_approved_location_requires_validated_replacement_before_collection_resu
 
 
 def test_request_operation_validation_permissions_and_rejection_keep_active_region() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     with pytest.raises(ValidationError, match="1,000"):
         request_location_change(
             Member(system.member),
@@ -349,7 +356,7 @@ def test_purge_removes_location_requests_without_deleting_review_actors() -> Non
 
     from django.utils import timezone
 
-    system = make_system()
+    system = make_system(approved=True)
     change = request_location_change(
         Member(system.member),
         system.region.pk,
@@ -368,7 +375,7 @@ def test_purge_removes_location_requests_without_deleting_review_actors() -> Non
 BINDING_SUBMISSION: dict[str, Any] = {"site_id": "site", "capacity_kw": 1}
 
 
-def submit_binding(system: System, **changes: Any) -> SiteBinding:
+def submit_binding(system: ProviderSystem, **changes: Any) -> SiteBinding:
     return configure_binding(
         system.admin,
         system.region.pk,
@@ -382,7 +389,7 @@ def submit_binding(system: System, **changes: Any) -> SiteBinding:
 
 
 def test_identical_binding_save_returns_the_existing_binding() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     events = AuditEvent.objects.count()
     assert submit_binding(system, site_id=" site ", capacity_kw=1.0).pk == system.binding.pk
     system.region.refresh_from_db()
@@ -395,8 +402,8 @@ def test_identical_binding_save_returns_the_existing_binding() -> None:
     assert AuditEvent.objects.count() == events
 
 
-def _stored(field: str, value: object) -> Callable[[System], dict[str, Any]]:
-    def change(system: System) -> dict[str, Any]:
+def _stored(field: str, value: object) -> Callable[[ProviderSystem], dict[str, Any]]:
+    def change(system: ProviderSystem) -> dict[str, Any]:
         SiteBinding.objects.filter(pk=system.binding.pk).update(**{field: value})
         return {}
 
@@ -419,7 +426,7 @@ BINDING_FIELDS_OUTSIDE_SETUP = {
     "health",
     "created_at",
 }
-BINDING_FIELD_CHANGES: dict[str, Callable[[System], dict[str, Any]]] = {
+BINDING_FIELD_CHANGES: dict[str, Callable[[ProviderSystem], dict[str, Any]]] = {
     "provider_account": _other_account,
     "site_id": lambda system: {"site_id": "other"},
     "capacity_kw": lambda system: {"capacity_kw": 2},
@@ -447,7 +454,7 @@ BINDING_FIELD_CHANGES: dict[str, Callable[[System], dict[str, Any]]] = {
     ],
 )
 def test_a_change_of_any_binding_setup_field_replaces_the_binding(field: str) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replacement = submit_binding(system, **BINDING_FIELD_CHANGES[field](system))
     assert replacement.pk != system.binding.pk
     system.region.refresh_from_db()
@@ -471,7 +478,7 @@ def _pending_location_request(system: System) -> RegionLocationChangeRequest:
 
 
 def test_binding_replacement_rebases_pending_location_request() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     change = _pending_location_request(system)
     submit_binding(system)
     change.refresh_from_db()
@@ -514,7 +521,7 @@ def test_binding_replacement_rebases_pending_location_request() -> None:
 
 
 def test_concurrent_location_request_and_binding_replacement_leave_no_stale_request() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     barrier = Barrier(2)
 
     def request() -> str:
@@ -586,7 +593,7 @@ def _move_by_operator(system: System) -> CaptureQueriesContext:
     return queries
 
 
-def _move_by_administrator(system: System) -> CaptureQueriesContext:
+def _move_by_administrator(system: ProviderSystem) -> CaptureQueriesContext:
     Region.objects.filter(pk=system.region.pk).update(revision=2, approved_binding=system.binding)
     system.region.refresh_from_db()
     with CaptureQueriesContext(connection) as queries:
@@ -600,9 +607,9 @@ def _move_by_administrator(system: System) -> CaptureQueriesContext:
     ids=["operator-approval", "administrator-move"],
 )
 def test_a_pending_plant_moves_without_its_earlier_approved_binding_in_one_update(
-    approved: bool, move: Callable[[System], CaptureQueriesContext]
+    approved: bool, move: Callable[[ProviderSystem], CaptureQueriesContext]
 ) -> None:
-    system = make_system(approved=approved)
+    system = with_provider_site(make_system(approved=approved))
     queries = move(system)
     system.region.refresh_from_db()
     assert (system.region.latitude, system.region.longitude, system.region.timezone) == (
@@ -617,7 +624,7 @@ def test_a_pending_plant_moves_without_its_earlier_approved_binding_in_one_updat
 
 
 def test_a_binding_replacement_on_a_pending_plant_drops_its_earlier_approved_binding() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     Region.objects.filter(pk=system.region.pk).update(status="pending")
     with CaptureQueriesContext(connection) as queries:
         replacement = submit_binding(system, site_id="replacement")

@@ -3,7 +3,7 @@ from datetime import date, datetime
 from pyracast.accounts.authorization import Member
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import create_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
 from tests.support.domain import System
 

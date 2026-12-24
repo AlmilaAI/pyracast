@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from pyracast.forecast_method import blend, levels
 from pyracast.hosted_weather.points import coordinate_decimal_sql
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import MarketCodeReadiness, batched_workspace_code_readiness
 from pyracast.metering.models import PlantCodeProposal
 from pyracast.plants.capacity import (

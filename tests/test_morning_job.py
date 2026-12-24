@@ -27,6 +27,7 @@ from pyracast.orchestration.kinds import COLLECTION
 from pyracast.plants.models import MethodIssue
 from pyracast.regions.operations import correct_location
 from pyracast.solar import daylight_window
+from tests.support.domain import with_provider_site
 from tests.support.late_morning import (
     FINAL,
     LATE,
@@ -464,13 +465,6 @@ def test_a_refused_weather_key_ends_the_morning_using_held_runs(
 ) -> None:
     morning.hold_previous()
     morning_version(morning)
-    CollectionJob.objects.create(
-        binding=morning.system.binding,
-        status="succeeded",
-        scheduled_for=REFERENCE,
-        available_at=REFERENCE,
-        target_date=TOMORROW,
-    )
     morning.transport(lambda _: key_refusal(status))
     morning.cycle(REFERENCE + TICK)
     assert len(morning.received) == 1
@@ -705,14 +699,13 @@ def test_a_calculation_failure_after_a_location_move_ends_the_job_without_failur
 
 
 def test_a_provider_job_is_held_only_during_the_morning_window(morning: Morning) -> None:
+    provider = with_provider_site(morning.system)
     morning_version(morning)
     morning.transport(late_icon)
     morning.cycle(REFERENCE + TICK)
     morning.cycle(WINDOW[1] + TICK)
     sent = morning.cycle(WINDOW[2] + TICK)
-    provider_jobs = CollectionJob.objects.filter(
-        binding=morning.system.binding, scheduled_for=REFERENCE
-    )
+    provider_jobs = CollectionJob.objects.filter(binding=provider.binding, scheduled_for=REFERENCE)
     assert set(provider_jobs.values_list("endpoint", flat=True)) == {
         "forecasts",
         "estimated_actuals",
@@ -726,9 +719,7 @@ def test_a_provider_job_is_held_only_during_the_morning_window(morning: Morning)
     sent = morning.cycle(later + TICK)
     forecast = provider_jobs.get(endpoint="forecasts")
     assert forecast.pk in sent[COLLECTION.queue]
-    assert not CollectionJob.objects.filter(
-        binding=morning.system.binding, scheduled_for=later
-    ).exists()
+    assert not CollectionJob.objects.filter(binding=provider.binding, scheduled_for=later).exists()
 
 
 @pytest.mark.parametrize("missing", [False, True])

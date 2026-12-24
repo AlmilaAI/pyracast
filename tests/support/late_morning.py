@@ -121,8 +121,6 @@ def plant_at_the_same_point(morning: Morning) -> Plant:
     system.member.save(update_fields=("username",))
     system.admin.username = "first-admin"
     system.admin.save(update_fields=("username",))
-    system.account.external_account_id = "first-customer"
-    system.account.save(update_fields=("external_account_id",))
     with morning.monkeypatch.context() as clock:
         other, plant = neutral_plant(clock)
         enroll(other, plant, clock, at=REFERENCE - 4 * DAY)

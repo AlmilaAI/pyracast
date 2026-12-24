@@ -36,9 +36,9 @@ from pyracast.platform_admin import read_models
 from tests.support.api import verified_admin
 from tests.support.budgets import assert_scale_invariant
 from tests.support.delivery_health import NOW, recent_forecast
-from tests.support.domain import System, make_system
+from tests.support.domain import ProviderSystem, System, make_system, with_provider_site
 from tests.support.metering import connected
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.rabbitmq import install_fake_rabbitmq
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -121,7 +121,7 @@ def broker(monkeypatch: pytest.MonkeyPatch, reachable: bool) -> None:
     monkeypatch.setattr("pyracast.background.broker.make_broker", make)
 
 
-def failed_calibration(system: System, plant: Plant) -> CalibrationRun:
+def failed_calibration(system: ProviderSystem, plant: Plant) -> CalibrationRun:
     return CalibrationRun.objects.create(
         plant=plant,
         configuration=PlantConfiguration.objects.get(plant=plant),
@@ -141,7 +141,7 @@ def failed_calibration(system: System, plant: Plant) -> CalibrationRun:
 def test_operations_lists_calibrations_behind_their_health_check(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
-    system, plant = make_plant(monkeypatch, mounting_type="tracking")
+    system, plant = make_provider_plant(monkeypatch, mounting_type="tracking")
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
     recent_forecast(system)
@@ -173,7 +173,7 @@ def test_the_workers_panel_shows_phase_timing_queues_and_provider_requests(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=True)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     recent_forecast(system)
     dispatched(duration_ms=1250, published=4)
     for _ in range(3):
@@ -239,8 +239,7 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
         "pyracast.background.broker.make_broker",
         lambda: RabbitmqBroker(url="amqp://broker.invalid/", confirm_delivery=True),
     )
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
 
     page = console(language).get("/admin/operations/")
@@ -271,7 +270,7 @@ def test_the_plant_drill_down_says_why_each_plant_is_listed(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     CollectionJob.objects.filter(binding=system.binding).update(status="failed")
     dispatched()
     blocked_until = NOW + timedelta(hours=2)
@@ -313,8 +312,7 @@ def test_a_check_without_matching_plants_shows_an_empty_filtered_list(
     monkeypatch: pytest.MonkeyPatch, language: str
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
     client = console(language)
 
@@ -328,7 +326,7 @@ def test_a_check_without_matching_plants_shows_an_empty_filtered_list(
 def test_each_console_page_accepts_only_its_own_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     CollectionJob.objects.filter(binding=system.binding).update(status="failed", scheduled_for=NOW)
     system.account.request_blocked_until = NOW + timedelta(hours=1)
     system.account.save(update_fields=("request_blocked_until",))
@@ -350,7 +348,7 @@ def test_a_filtered_operations_section_says_how_many_rows_it_shows(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     recent_forecast(system)
     dispatched()
     for index in range(25):
@@ -378,7 +376,7 @@ def test_a_filtered_operations_section_says_how_many_rows_it_shows(
     assert "collections_page=3" not in content
 
 
-def failed_jobs(system: System, count: int, created_at: datetime) -> None:
+def failed_jobs(system: ProviderSystem, count: int, created_at: datetime) -> None:
     first = CollectionJob.objects.count()
     jobs = [
         CollectionJob.objects.create(
@@ -400,7 +398,7 @@ def test_operations_lists_show_the_last_24_hours_until_all_work_is_asked_for(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     dispatched()
     CollectionJob.objects.filter(binding=system.binding).delete()
     failed_jobs(system, 2, NOW - timedelta(hours=24))
@@ -431,7 +429,7 @@ def test_a_selected_check_lists_its_rows_whatever_their_age(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     dispatched()
     CollectionJob.objects.filter(binding=system.binding).delete()
     job = CollectionJob.objects.create(
@@ -449,7 +447,7 @@ def test_a_selected_check_lists_its_rows_whatever_their_age(
     assert "Show all work" not in page.content.decode()
 
 
-def old_collections(system: System, _plant: Plant, old: datetime) -> list[int]:
+def old_collections(system: ProviderSystem, _plant: Plant, old: datetime) -> list[int]:
     jobs = [
         CollectionJob.objects.create(
             binding=system.binding,
@@ -472,7 +470,7 @@ def old_deliveries(system: System, _plant: Plant, old: datetime) -> list[int]:
     return [
         NotificationDelivery.objects.create(
             schedule=schedule,
-            region_revision=system.binding.region_revision,
+            region_revision=system.region.revision,
             scheduled_for=old + timedelta(minutes=index),
             preparation_deadline=old + PREPARATION_GRACE,
             available_at=old,
@@ -497,7 +495,7 @@ def old_metering(_system: System, _plant: Plant, old: datetime) -> list[int]:
     return jobs
 
 
-def old_calibrations(system: System, plant: Plant, old: datetime) -> list[int]:
+def old_calibrations(system: ProviderSystem, plant: Plant, old: datetime) -> list[int]:
     waiting = CalibrationRun.objects.create(
         plant=plant,
         configuration=PlantConfiguration.objects.get(plant=plant),
@@ -524,13 +522,13 @@ def old_calibrations(system: System, plant: Plant, old: datetime) -> list[int]:
 def test_open_work_older_than_a_day_stays_listed_until_it_ends(
     monkeypatch: pytest.MonkeyPatch,
     scope: str,
-    rows: Callable[[System, Plant, datetime], list[int]],
+    rows: Callable[[ProviderSystem, Plant, datetime], list[int]],
 ) -> None:
     system, plant, _ = connected(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
     dispatched()
-    open_row, finished = rows(system, plant, NOW - timedelta(hours=48))
+    open_row, finished = rows(with_provider_site(system), plant, NOW - timedelta(hours=48))
 
     page = console("en").get("/admin/operations/")
 
@@ -615,7 +613,7 @@ def test_the_window_links_keep_the_rest_of_the_query_and_start_each_list_again(
 def test_the_operations_page_reads_a_fixed_number_of_statements_whatever_it_lists(
     monkeypatch: pytest.MonkeyPatch, query: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
     dispatched()
@@ -637,8 +635,7 @@ def test_a_healthy_panel_says_when_it_was_checked(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=True)
-    system = make_system(approved=True)
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
     client = console(language)
 
@@ -656,7 +653,6 @@ def test_a_stopped_message_broker_is_an_alarm_on_the_overview(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
-    recent_forecast(make_system(approved=True))
     dispatched()
 
     page = console("en").get("/admin/")
@@ -668,7 +664,7 @@ def test_a_stopped_message_broker_is_an_alarm_on_the_overview(
 
 
 def test_running_calibrations_are_not_a_health_problem(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_plant(monkeypatch, mounting_type="tracking")
+    system, plant = make_provider_plant(monkeypatch, mounting_type="tracking")
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=True)
     recent_forecast(system)

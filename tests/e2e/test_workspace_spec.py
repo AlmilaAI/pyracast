@@ -1,9 +1,8 @@
-from datetime import date, timedelta
+from datetime import date
 
 import pytest
 
 from pyracast.accounts.authorization import WorkspaceAccess
-from pyracast.forecasts.validation import validate_binding
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants import operations
 from pyracast.plants.capacity import Values
@@ -16,16 +15,16 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.regime import InitialRegime
-from tests.support.approvals import approve_region
+from pyracast.regions.models import RegionStatus
+from pyracast.regions.review import set_review_status
 from tests.support.browser import (
     issue_forecast_days,
     run_spec,
     seed_accounts,
     seed_forecast_days,
     seed_other_workspace,
-    seeded_hourly_rows,
 )
-from tests.support.domain import NOW, FakeAdapter
+from tests.support.domain import NOW
 from tests.support.gateway import Gateway
 from tests.support.method_issues import capacity_of
 from tests.support.notifications import schedule_addresses
@@ -65,8 +64,8 @@ def test_a_member_configures_plants_production_and_forecast_mail(
         BROWSER_NOW=days.now.isoformat(),
         BROWSER_DATE=days.target.isoformat(),
         BROWSER_TODAY=days.today.isoformat(),
-        BROWSER_DATE_ROWS=str(seeded_hourly_rows(system.binding, days.target)),
-        BROWSER_TODAY_ROWS=str(seeded_hourly_rows(system.binding, days.today)),
+        BROWSER_DATE_ROWS="12",
+        BROWSER_TODAY_ROWS="24",
         BROWSER_HISTORY_DATE=days.history.isoformat(),
         BROWSER_OTHER_TENANT=str(other.tenant.pk),
         BROWSER_OTHER_REGION=str(other.region.pk),
@@ -120,10 +119,7 @@ def test_a_member_configures_plants_production_and_forecast_mail(
 def test_a_customer_opens_workspaces_in_en_and_tr(web_gateway: Gateway) -> None:
     accounts = seed_accounts()
     system = accounts.system
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
+    set_review_status(system.region, RegionStatus.APPROVED, now=NOW)
 
     run_spec(
         "workspace-opening.spec.ts",

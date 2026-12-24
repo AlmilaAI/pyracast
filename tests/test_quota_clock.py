@@ -17,7 +17,7 @@ from pyracast.forecasts.quota import (
     reserve_request,
 )
 from pyracast.regions.operations import configure_binding
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -26,7 +26,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_quota_uses_utc_day_after_account_lock_wait(
     monkeypatch: pytest.MonkeyPatch, next_day_full: bool
 ) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     started = datetime(2026, 11, 9, 23, 59, 59, tzinfo=UTC)
     reserved = started + timedelta(seconds=2)
@@ -46,7 +46,7 @@ def test_quota_uses_utc_day_after_account_lock_wait(
 
 
 def test_prebinding_requests_share_the_account_ledger() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     attempt = reserve_account_request(system.account, NOW, purpose=RequestPurpose.INSPECT_SETTINGS)
     assert attempt.binding_id is None
@@ -59,7 +59,7 @@ def test_prebinding_requests_share_the_account_ledger() -> None:
 
 
 def test_prebinding_and_forecast_reservations_serialize_one_budget() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1)
     barrier = Barrier(2)
 
@@ -87,7 +87,7 @@ def test_prebinding_and_forecast_reservations_serialize_one_budget() -> None:
 
 @pytest.mark.parametrize("state", ["disabled", "unauthorized"])
 def test_prebinding_reservations_recheck_account_authorization(state: str) -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     if state == "disabled":
         ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
     else:
@@ -98,7 +98,7 @@ def test_prebinding_reservations_recheck_account_authorization(state: str) -> No
 
 
 def test_reservations_reject_mismatched_account_binding_and_job() -> None:
-    system = make_system()
+    system = with_provider_site(make_system())
     other_account = ProviderAccount.objects.create(
         provider="fixture", external_account_id="another"
     )
@@ -130,7 +130,7 @@ def test_reservations_reject_mismatched_account_binding_and_job() -> None:
 
 
 def test_a_forecast_job_removed_before_reservation_spends_no_quota() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get(binding=system.binding)
     CollectionJob.objects.filter(pk=job.pk).delete()
     attempts = RequestAttempt.objects.count()

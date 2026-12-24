@@ -17,7 +17,7 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.send_window import PREPARATION_GRACE
 from pyracast.orchestration.delivery_health import TABLES, Window, check, delivery_health, listed
 from pyracast.regions.models import Region
-from tests.support.domain import System, make_system
+from tests.support.domain import ProviderSystem, make_system, with_provider_site
 from tests.support.metering import connected
 from tests.support.notifications import store
 
@@ -34,7 +34,7 @@ def listed_for(issue: str, lag: timedelta = LAG) -> QuerySet[Any]:
 
 
 def another_region(
-    system: System, name: str, *, account: ProviderAccount | None = None
+    system: ProviderSystem, name: str, *, account: ProviderAccount | None = None
 ) -> tuple[Region, SiteBinding]:
     region = Region.objects.create(
         tenant=system.tenant,
@@ -89,7 +89,7 @@ def collection(
 def test_collection_filters_match_counter_boundaries_and_find_failures_behind_new_successes(
     issue: str,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     CollectionJob.objects.all().delete()
     rows = {
         "pending": collection(system.binding, "pending", available=NOW - LAG - BEFORE),
@@ -176,7 +176,7 @@ def delivery(
 def test_notification_filters_match_counter_boundaries_across_schedules(
     issue: str,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
     rows = {
         "pending": delivery(schedule, "pending", available=NOW - LAG - BEFORE),
@@ -314,7 +314,7 @@ def test_account_issue_filters_show_every_affected_region_and_exclude_inactive_a
     issue: str,
 ) -> None:
     assert connection.vendor == "postgresql"
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     system.account.authentication_failed_revision = system.account.credential_revision
     system.account.request_blocked_until = NOW + BEFORE
     system.account.save()
@@ -352,7 +352,7 @@ def test_account_issue_filters_show_every_affected_region_and_exclude_inactive_a
 
 
 def test_unvalidated_region_filter_matches_revision_and_collection_scope() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     system.account.credential_revision = 2
     system.account.save(update_fields=["credential_revision"])
     null_validation, binding = another_region(system, "Null validation")
@@ -396,7 +396,7 @@ def saved_forecast(
 
 
 def test_stale_region_filter_uses_successful_published_current_binding_forecast_age() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     boundary, binding = another_region(system, "At boundary")
     saved_forecast(binding, NOW - timedelta(hours=26))
     stale, binding = another_region(system, "Before boundary")
@@ -434,7 +434,7 @@ def test_stale_region_filter_uses_successful_published_current_binding_forecast_
 def test_invalid_recipient_filter_requires_current_approval_and_an_enabled_schedule(
     recipients: list[str],
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     target = ReminderSchedule.objects.create(region=system.region, effective_from=NOW, enabled=True)
     store(target, recipients)
     disabled, _ = another_region(system, "Disabled schedule")

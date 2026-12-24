@@ -14,7 +14,7 @@ from pyracast.forecast_method.contract import DatedFacts, DatedLayout, Member, S
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v2, open_blend_v3
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.inputs import recorded_inputs_match
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
@@ -25,6 +25,7 @@ from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.models import MethodIssue, PlantMethodFacts
 from pyracast.plants.transfer import transfer_model
+from tests.support.domain import with_provider_site
 from tests.support.forecast_replay import prepare_recorded_issue
 from tests.support.method_issues import HISTORY_FROM, fake_version
 from tests.support.morning import (
@@ -222,7 +223,9 @@ def test_live_tracker_morning_issue_email_shadow_and_reference_stay_unchanged(
     morning.cycle(email_at)
     email = _sent_email(email_at, morning.system.region.pk)
 
-    snapshot = snapshot_for(morning.system, TOMORROW, collected_at=REFERENCE)
+    provider = with_provider_site(morning.system)
+    configuration.binding = provider.binding
+    snapshot = snapshot_for(provider, TOMORROW, collected_at=REFERENCE)
     model_version = transfer_model(configuration, None, rows)
     reference_payload = json.loads(
         json.dumps(

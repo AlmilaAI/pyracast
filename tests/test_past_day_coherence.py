@@ -226,7 +226,7 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
     from django.test import Client
     from openpyxl import load_workbook
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.method_forecasts.forecast_update_reconcile import (
         forecast_update_summary,
         reconcile_forecast_updates,
@@ -344,7 +344,7 @@ def test_exhausted_tail_sibling_leaves_the_unaffected_original_as_the_only_candi
 ) -> None:
     from unittest.mock import patch
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
     from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
     from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
@@ -436,7 +436,7 @@ def test_past_day_keeps_as_issued_until_refusal_settles_then_excludes_refused_ca
 def test_dirty_past_day_with_prior_versions_keeps_coherent_versions_while_new_update_is_pending(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
     from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
     from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
     from pyracast.method_forecasts.forecast_update_scope import due_call_keys

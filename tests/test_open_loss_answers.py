@@ -36,7 +36,7 @@ from pyracast.incidents.open_losses import (
     unchanged_loss_state_revisions,
 )
 from pyracast.incidents.operations import finish_incident, record_open_loss_answer, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
 from pyracast.plants.capacity import Row, Values, capacity_rows

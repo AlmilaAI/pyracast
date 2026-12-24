@@ -14,7 +14,7 @@ from pyracast.plants.automation import set_calibration_automation
 from pyracast.plants.models import CalibrationActivation, CalibrationRun, Plant, PlantEvent
 from pyracast.plants.operations import request_calibration
 from tests.support.domain import NOW, System
-from tests.support.plant_operations import make_plant, ready_run
+from tests.support.plant_operations import make_provider_plant, ready_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -70,7 +70,7 @@ Operation = Callable[[User, System, Plant, CalibrationRun], None]
 def test_only_platform_administrators_can_change_calibration(
     monkeypatch: pytest.MonkeyPatch, operation: Operation, role: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = ready_run(system, plant)
     if role == "administrator":
         actor = system.member
@@ -112,7 +112,7 @@ def test_only_platform_administrators_can_change_calibration(
 def test_platform_administrator_can_change_calibration_without_a_membership(
     monkeypatch: pytest.MonkeyPatch, operation: Operation
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     if operation is disable:
         enabler = User.objects.create_user("enabler", is_staff=True, is_superuser=True)
         set_calibration_automation(

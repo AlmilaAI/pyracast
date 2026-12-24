@@ -36,14 +36,23 @@ from pyracast.orchestration.kinds import REVALIDATION
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.review import SETUP_CHANGED
 from pyracast.trash import restore_region, trash_region
-from tests.support.domain import NOW, FakeAdapter, System, make_system, provider_key
+from tests.support.domain import (
+    NOW,
+    FakeAdapter,
+    ProviderSystem,
+    make_system,
+    provider_key,
+    with_provider_site,
+)
 from tests.support.providers import replace_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
 NEXT_UTC_DAY = datetime.combine(NOW.date() + timedelta(days=1), datetime.min.time(), UTC)
 
 
-def second_plant(system: System, name: str = "Second site", longitude: int = 30) -> SiteBinding:
+def second_plant(
+    system: ProviderSystem, name: str = "Second site", longitude: int = 30
+) -> SiteBinding:
     region = Region.objects.create(
         tenant=system.tenant,
         name=name,
@@ -73,7 +82,7 @@ def second_plant(system: System, name: str = "Second site", longitude: int = 30)
     return binding
 
 
-def replaced(system: System) -> ProviderAccount:
+def replaced(system: ProviderSystem) -> ProviderAccount:
     operations.replace_api_key(
         system.admin, system.account.pk, provider_key("NEW"), expected_revision=1
     )
@@ -84,12 +93,12 @@ def adapters(adapter: ProviderAdapter) -> MagicMock:
     return MagicMock(return_value=adapter)
 
 
-def due(system: System) -> datetime | None:
+def due(system: ProviderSystem) -> datetime | None:
     return ProviderAccount.objects.get(pk=system.account.pk).revalidation_due_at
 
 
 def revalidate(
-    system: System,
+    system: ProviderSystem,
     adapter_for: Callable[[SiteBinding], ProviderAdapter],
     *,
     claim: datetime | None = None,
@@ -110,7 +119,7 @@ def from_another_client(action: Callable[[], object]) -> None:
         pool.submit(run).result(timeout=30)
 
 
-def another_due_account(system: System) -> ProviderAccount:
+def another_due_account(system: ProviderSystem) -> ProviderAccount:
     account = operations.create_account(
         system.admin, provider="fixture", external_account_id="second-customer", api_key=""
     )
@@ -123,7 +132,7 @@ def validation_attempts(binding: SiteBinding) -> int:
 
 
 def test_a_key_replacement_queues_the_accounts_plants_once() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     account = replaced(system)
 
     assert account.revalidation_due_at is not None
@@ -133,7 +142,7 @@ def test_a_key_replacement_queues_the_accounts_plants_once() -> None:
 
 
 def test_revalidation_validates_every_stale_plant_as_the_replacing_operator() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = second_plant(system)
     replaced(system)
 
@@ -149,7 +158,7 @@ def test_revalidation_validates_every_stale_plant_as_the_replacing_operator() ->
 
 
 def test_a_rejected_new_key_stops_revalidation_of_the_other_plants() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second_plant(system)
     replaced(system)
 
@@ -166,7 +175,7 @@ def test_a_rejected_new_key_stops_revalidation_of_the_other_plants() -> None:
 
 
 def test_a_site_the_new_key_cannot_read_does_not_stop_the_other_plants() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = second_plant(system)
     replaced(system)
 
@@ -186,7 +195,7 @@ def test_a_site_the_new_key_cannot_read_does_not_stop_the_other_plants() -> None
 
 
 def test_an_unreachable_provider_retries_revalidation_later() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
 
     def unreachable() -> None:
@@ -207,7 +216,7 @@ def test_an_unreachable_provider_retries_revalidation_later() -> None:
 def test_a_revalidation_past_its_last_request_start_leaves_the_rest_to_the_next_dispatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = second_plant(system)
     replaced(system)
     ticks = [0.0]
@@ -237,7 +246,7 @@ def test_a_revalidation_past_its_last_request_start_leaves_the_rest_to_the_next_
 
 
 def test_a_provider_delay_postpones_revalidation_until_it_ends() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         request_blocked_until=NOW + timedelta(hours=2)
@@ -250,7 +259,7 @@ def test_a_provider_delay_postpones_revalidation_until_it_ends() -> None:
 
 
 def test_an_operator_who_lost_platform_access_ends_the_revalidation() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     system.admin.is_superuser = False
     system.admin.save(update_fields=("is_superuser",))
@@ -263,7 +272,7 @@ def test_an_operator_who_lost_platform_access_ends_the_revalidation() -> None:
 
 
 def test_an_account_without_a_replacement_is_left_alone() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(revalidation_due_at=NOW)
 
     outcome = revalidate(system, adapters(FakeAdapter()))
@@ -276,7 +285,7 @@ def test_an_account_without_a_replacement_is_left_alone() -> None:
 def test_the_dispatcher_sends_each_due_account_with_its_lease_to_the_worker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     broker = StubBroker()
     actor = REVALIDATION.make_actor(broker)
@@ -295,7 +304,7 @@ def test_the_dispatcher_sends_each_due_account_with_its_lease_to_the_worker(
 def test_the_worker_revalidates_with_the_configured_provider(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     monkeypatch.setattr("pyracast.providers.adapter_for", adapters(FakeAdapter()))
     lease = due(system)
@@ -311,7 +320,7 @@ def test_the_worker_revalidates_with_the_configured_provider(
 def test_a_message_without_a_lease_runs_nothing(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     adapter_for = adapters(FakeAdapter())
     monkeypatch.setattr("pyracast.providers.adapter_for", adapter_for)
@@ -347,7 +356,7 @@ def test_the_collection_phase_reports_revalidations_with_its_jobs(
 
 
 def test_without_a_recorded_replacement_nobody_revalidates() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         credential_revision=2, revalidation_due_at=NOW
     )
@@ -359,7 +368,7 @@ def test_without_a_recorded_replacement_nobody_revalidates() -> None:
 
 
 def test_a_key_already_rejected_stops_revalidation_before_any_request() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     ProviderAccount.objects.filter(pk=system.account.pk).update(authentication_failed_revision=2)
     attempts = RequestAttempt.objects.count()
@@ -371,7 +380,7 @@ def test_a_key_already_rejected_stops_revalidation_before_any_request() -> None:
 
 
 def test_a_plant_changed_meanwhile_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
 
     def changed(*args: object, **kwargs: object) -> None:
@@ -385,7 +394,7 @@ def test_a_plant_changed_meanwhile_is_skipped(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_a_replacement_during_revalidation_keeps_its_own_due_time() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
 
     def replaced_again() -> None:
@@ -399,7 +408,7 @@ def test_a_replacement_during_revalidation_keeps_its_own_due_time() -> None:
 
 
 def test_a_key_replaced_during_one_plants_validation_ends_the_run() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = second_plant(system)
     replaced(system)
     attempts = {binding.pk: validation_attempts(binding) for binding in (system.binding, second)}
@@ -430,7 +439,7 @@ def test_a_key_replaced_during_one_plants_validation_ends_the_run() -> None:
 
 
 def test_a_key_replaced_between_two_plants_ends_the_run() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = second_plant(system)
     replaced(system)
     attempts = {binding.pk: validation_attempts(binding) for binding in (system.binding, second)}
@@ -455,7 +464,7 @@ def test_a_key_replaced_between_two_plants_ends_the_run() -> None:
 
 
 def test_the_worker_takes_the_lease_when_it_starts() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     ProviderAccount.objects.filter(pk=system.account.pk).update(revalidation_due_at=NOW)
     during: list[datetime | None] = []
@@ -467,7 +476,7 @@ def test_the_worker_takes_the_lease_when_it_starts() -> None:
 
 
 def test_a_message_whose_lease_the_dispatcher_took_again_runs_nothing() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     first_dispatch = timezone.now()
     assert claim_due_revalidations(first_dispatch) == [system.account.pk]
@@ -482,7 +491,7 @@ def test_a_message_whose_lease_the_dispatcher_took_again_runs_nothing() -> None:
 
 
 def test_a_duplicate_message_after_a_back_off_runs_nothing() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     claim = due(system)
     assert claim is not None
@@ -500,7 +509,7 @@ def test_a_duplicate_message_after_a_back_off_runs_nothing() -> None:
 
 
 def test_two_workers_given_the_same_lease_run_it_once() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     claim = due(system)
     assert claim is not None
@@ -523,7 +532,7 @@ def test_two_workers_given_the_same_lease_run_it_once() -> None:
 
 
 def test_a_full_queue_publishes_nothing_and_claims_nothing() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     broker = StubBroker()
     actor = REVALIDATION.make_actor(broker)
@@ -538,7 +547,7 @@ def test_a_full_queue_publishes_nothing_and_claims_nothing() -> None:
 
 
 def test_a_failed_publish_leaves_the_account_due_for_the_next_dispatch() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = another_due_account(system)
     replaced(system)
     actor = MagicMock()
@@ -553,7 +562,7 @@ def test_a_failed_publish_leaves_the_account_due_for_the_next_dispatch() -> None
 
 
 class ReplacedWhilePreparing(FakeAdapter):
-    def __init__(self, system: System, sent: list[int]) -> None:
+    def __init__(self, system: ProviderSystem, sent: list[int]) -> None:
         super().__init__(lambda: sent.append(1))
         self.system = system
 
@@ -567,7 +576,7 @@ class ReplacedWhilePreparing(FakeAdapter):
 def test_a_key_replaced_before_the_reservation_spends_and_sends_nothing(
     credential_revision: int | None,
 ) -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     attempts = validation_attempts(system.binding)
     sent: list[int] = []
@@ -586,7 +595,7 @@ def test_a_key_replaced_before_the_reservation_spends_and_sends_nothing(
 
 
 def test_a_late_refusal_of_a_superseded_key_keeps_the_health_a_newer_key_established() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
 
     def newer_key_validated() -> None:
@@ -609,7 +618,7 @@ def test_a_late_refusal_of_a_superseded_key_keeps_the_health_a_newer_key_establi
 
 
 def test_a_worker_whose_start_plus_lease_equals_its_claim_still_holds_the_lease_alone() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     replaced(system)
     claim = NOW + revalidation.LEASE
     ProviderAccount.objects.filter(pk=system.account.pk).update(revalidation_due_at=claim)
@@ -638,7 +647,7 @@ def test_a_worker_whose_start_plus_lease_equals_its_claim_still_holds_the_lease_
 
 
 def test_a_run_whose_lease_the_dispatcher_took_again_starts_no_further_plant() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = second_plant(system)
     replaced(system)
     asked: list[int] = []
@@ -666,7 +675,7 @@ def test_a_run_whose_lease_the_dispatcher_took_again_starts_no_further_plant() -
 
 
 def test_a_key_replaced_while_a_site_was_refused_starts_no_further_plant() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = second_plant(system)
     replaced(system)
     attempts = {binding.pk: validation_attempts(binding) for binding in (system.binding, second)}
@@ -695,13 +704,13 @@ def test_a_key_replaced_while_a_site_was_refused_starts_no_further_plant() -> No
     assert ProviderAccount.objects.get(pk=system.account.pk).revalidation_due_at is not None
 
 
-def trashed_plant(system: System) -> SiteBinding:
+def trashed_plant(system: ProviderSystem) -> SiteBinding:
     binding = second_plant(system, "Trashed site", 31)
     trash_region(Member(system.member), system.tenant.pk, binding.region_id)
     return binding
 
 
-def restore(system: System, binding: SiteBinding) -> None:
+def restore(system: ProviderSystem, binding: SiteBinding) -> None:
     restore_region(Member(system.member), system.tenant.pk, binding.region_id)
 
 
@@ -711,7 +720,7 @@ def revision(binding: SiteBinding) -> int:
 
 
 def test_a_plant_restored_after_its_accounts_revalidation_is_revalidated_by_the_next_run() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     trashed = trashed_plant(system)
     replaced(system)
     assert revalidate(system, adapters(FakeAdapter())) == RevalidationOutcome.DONE
@@ -726,7 +735,7 @@ def test_a_plant_restored_after_its_accounts_revalidation_is_revalidated_by_the_
 
 
 def test_a_plant_restored_before_its_approval_queues_no_revalidation() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     pending = second_plant(system, "Pending site", 31)
     Region.objects.filter(pk=pending.region_id).update(status="pending", approved_binding=None)
     trash_region(Member(system.member), system.tenant.pk, pending.region_id)
@@ -740,7 +749,7 @@ def test_a_plant_restored_before_its_approval_queues_no_revalidation() -> None:
 
 
 def test_a_plant_restored_while_a_run_holds_the_lease_is_taken_by_the_next_dispatch() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     second = second_plant(system)
     trashed = trashed_plant(system)
     replaced(system)

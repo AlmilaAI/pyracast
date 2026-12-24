@@ -5,14 +5,13 @@ from math import fsum
 from typing import Any
 
 from pyracast.change_requests.queries import price_stop_proposed
-from pyracast.forecasts.faults import DamagedStoredDataError, log_fault
-from pyracast.forecasts.selection import day_total
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import IncidentKind
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.market_calendar import newest_priced_day
 from pyracast.metering.market_prices import day_ahead_prices
 from pyracast.plants.capacity import Row, in_force, plant_capacity
+from pyracast.plants.forecast_selection import day_total
 from pyracast.plants.forecasting import stored_instant
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.issue_choice import current_forward_days
@@ -21,6 +20,7 @@ from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE, plan_submission_deadline
 from pyracast.plants.regime import paid_market_price, plant_regime
 from pyracast.plants.standing import produced
+from pyracast.stored_data import DamagedStoredDataError, log_fault
 
 # Below this the live licensed plant never stopped for the price in 13 months.
 HOURS_WORTH_ASKING = 7

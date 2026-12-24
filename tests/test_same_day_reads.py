@@ -7,7 +7,7 @@ from django.conf import LazySettings
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Member
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.issued_forecasts import issued_days

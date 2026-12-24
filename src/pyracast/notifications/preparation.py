@@ -13,11 +13,10 @@ from django.utils.translation import pgettext
 
 from pyracast.background.failures import limited_read, log_failure
 from pyracast.db import limited_savepoint, limited_transaction
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.open_losses import open_loss_prompts_known_at
-from pyracast.irradiance import local_day_bounds
 from pyracast.json_transforms import KT
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState, limited_assumed_state
 from pyracast.method_forecasts.issue_basis import safe_latest_usable_production_day
 from pyracast.method_forecasts.issued_days import forward_identity, pinned_days
@@ -86,6 +85,7 @@ from pyracast.plants.intervals import (
 from pyracast.plants.issue_choice import Chosen
 from pyracast.plants.method_outlook import issued_overlays
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant, PlantConfiguration
+from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import morning_of
 
 logger = logging.getLogger(__name__)

@@ -2,7 +2,7 @@ import logging
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Protocol, cast
+from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.db.models import F
@@ -11,7 +11,7 @@ from pyracast.background.failures import log_failure
 from pyracast.forecast_method.contract import DatedFacts, Site
 from pyracast.forecasts.models import ForecastSnapshot
 from pyracast.forecasts.sources import snapshot_rows
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import capacity_rows, in_force, latest_capacity
 from pyracast.plants.forecasting import (
     calibration_at,
@@ -33,7 +33,7 @@ from pyracast.plants.measurements import production_identity_at
 from pyracast.plants.models import ForecastIssuance, Plant, PlantConfiguration
 from pyracast.plants.quarter_forecast import quarter_payload
 from pyracast.plants.transfer import transfer_model
-from pyracast.solar import daylight_window
+from pyracast.solar import forecast_cutoff
 
 logger = logging.getLogger(__name__)
 
@@ -55,23 +55,6 @@ class PreparedForecastIssuance:
     factor: float
     payloads: dict[str, dict[str, object]]
     outage_scenarios: dict[str, dict[str, object] | None]
-
-
-class Located(Protocol):
-    @property
-    def timezone(self) -> str: ...
-
-    @property
-    def latitude(self) -> float: ...
-
-    @property
-    def longitude(self) -> float: ...
-
-
-def forecast_cutoff(day: date, located: Located) -> datetime:
-    daylight = daylight_window(day, located.timezone, located.latitude, located.longitude)
-    start, _ = local_day_bounds(day, located.timezone)
-    return daylight.windows[0][0] if daylight.windows else start
 
 
 def prepare_forecast_issuances(snapshot: ForecastSnapshot) -> tuple[PreparedForecastIssuance, ...]:

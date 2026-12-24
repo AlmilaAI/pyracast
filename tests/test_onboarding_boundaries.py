@@ -4,7 +4,7 @@ from django.test import Client
 from pyracast.plants.models import PlantCapacity, PlantConfiguration, PlantEvent, PlantSubmission
 from pyracast.plants.operations import EDIT_BLOCK_MESSAGES, PlantEditBlock
 from pyracast.regions.models import Region
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_provider_plant
 from tests.support.providers import replace_key
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -14,7 +14,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_suspension_blocks_edits_and_provider_key_rotation_keeps_the_plant_editable(
     monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
     previous_configuration = PlantConfiguration.objects.values().get(pk=configuration_id)

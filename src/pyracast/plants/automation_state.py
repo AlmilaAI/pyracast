@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth.models import User
 from django.db import models
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.events import record_plant_event
 from pyracast.plants.models import Plant, PlantEventAction
 

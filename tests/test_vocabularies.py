@@ -46,11 +46,11 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 from tests.support.epias_api import archive_source
 from tests.support.incident_calibration import incident
 from tests.support.metering import connected
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.vocabularies import (
     COVERED_APPS,
     FAILURE_CODES,
@@ -234,7 +234,7 @@ def refused_by(row: models.Model, **values: object) -> str | None:
 
 
 def test_the_database_stores_every_audit_action_mail_kind_and_mail_error_and_no_other() -> None:
-    system = make_system()
+    system = make_system(approved=True)
     invite_workspace_member(Member(system.member), system.tenant.pk, "guest@example.com")
     event = (
         AuditEvent.objects.filter(region=system.region)
@@ -277,7 +277,7 @@ def test_the_database_stores_every_audit_action_mail_kind_and_mail_error_and_no_
 
 def _slot_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     return CollectionJob.objects.create(
-        binding=make_system().binding,
+        binding=with_provider_site(make_system()).binding,
         scheduled_for=SLOT,
         target_date=SLOT.date(),
         available_at=SLOT,
@@ -285,7 +285,7 @@ def _slot_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _validation_attempt(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system = make_system()
+    system = with_provider_site(make_system())
     return RequestAttempt.objects.create(
         provider_account=system.account,
         binding=system.binding,
@@ -304,7 +304,7 @@ def _first_plant_event(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _failed_calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     return CalibrationRun.objects.create(
         plant=plant,
         configuration=PlantConfiguration.objects.get(plant=plant),
@@ -348,7 +348,7 @@ def _failed_prepared_delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
         schedule=ReminderSchedule.objects.create(region=system.region, effective_from=SLOT),
         scheduled_for=SLOT,
         available_at=SLOT,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         preparation_deadline=SLOT,
         status="failed",
         last_error="mail_rejected",

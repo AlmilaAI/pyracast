@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 
 from django.db.models import BooleanField, Case, F, OuterRef, Q, QuerySet, Subquery, Value, When
 
-from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.capacity_timeline import CapacityTimeline, capacity_timeline
 from pyracast.incidents.evidence import (
@@ -21,7 +20,7 @@ from pyracast.incidents.evidence import (
     select_incidents_from_revisions,
 )
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import (
     Row,
@@ -50,6 +49,7 @@ from pyracast.plants.models import (
     PlantCapacity,
     plant_is_update_eligible,
 )
+from pyracast.stored_data import DamagedStoredDataError
 
 from .assemble import canonical_json, slot_day
 from .inputs import (

@@ -14,7 +14,7 @@ from pyracast.hosted_weather.models import (
     WeatherFeed,
     WeatherPointSpend,
 )
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
 from pyracast.regions.models import Region

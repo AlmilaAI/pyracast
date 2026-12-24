@@ -1015,7 +1015,7 @@ def _seed_quarter_day_for_workbook(
 ) -> Any:
     from copy import deepcopy
 
-    from pyracast.irradiance import local_day_bounds
+    from pyracast.local_time import local_day_bounds
 
     config = read.plant.current_configuration
     assert config is not None

@@ -12,14 +12,14 @@ from pyracast.accounts.authorization import Member
 from pyracast.forecasts.intraday import native_actual_snapshots
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants import incident_forecasts
 from pyracast.plants.forecasting import forecast_payload
 from pyracast.plants.transfer import transfer_model
 from tests.support.domain import NOW
 from tests.support.errors import raises_code
 from tests.support.method_issues import rows_at
-from tests.support.plant_operations import make_plant, publish_snapshot, snapshot_for
+from tests.support.plant_operations import make_provider_plant, publish_snapshot, snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 10)
@@ -29,7 +29,7 @@ DAY = date(2026, 11, 10)
 def test_snapshot_selection_loads_only_coverage_owners(
     monkeypatch: pytest.MonkeyPatch, snapshot_count: int
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     snapshots = []
     for index in range(snapshot_count):
         snapshot = snapshot_for(
@@ -56,7 +56,7 @@ def test_snapshot_selection_loads_only_coverage_owners(
 def test_selection_outside_a_snapshot_rejects_a_source_revoked_between_its_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     snapshot = snapshot_for(system, DAY, collected_at=NOW, source_kind="estimated_actuals")
     snapshot.job.endpoint = "estimated_actuals"
     snapshot.job.save(update_fields=("endpoint",))
@@ -91,7 +91,7 @@ def test_selection_outside_a_snapshot_rejects_a_source_revoked_between_its_reads
 def test_ended_incident_still_produces_completed_day_scenario(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     day = NOW.date() - timedelta(days=1)
     snapshot = publish_snapshot(snapshot_for(system, day, power_kw=0.2))
     start, _ = local_day_bounds(day, system.binding.timezone)

@@ -13,7 +13,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.open_losses import OpenLossQuestionKind
 from pyracast.incidents.operations import record_open_loss_answer, save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import assumed_state
 from pyracast.notifications.jobs import process_notification

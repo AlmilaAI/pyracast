@@ -26,7 +26,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.event_mail import enqueue_review_mail
 from pyracast.accounts.models import OutboundMail
 from pyracast.epias import EpiasClient, EpiasPlant
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
+from pyracast.forecasts.models import CollectionJob
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -53,7 +53,7 @@ from pyracast.hosted_weather.models import (
     WeatherUsage,
 )
 from pyracast.incidents.operations import create_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.directory_models import (
     DirectoryContent,
     DirectoryEdition,
@@ -120,7 +120,7 @@ from tests.support.method_issues import VERSION, capacity_of, enroll, pending_sl
 from tests.support.notification_groups import group, member
 from tests.support.notifications import SLOT, chosen
 from tests.support.official_schedule_jobs import TODAY, JobProvider, manual_mapping
-from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.plant_operations import make_plant, make_provider_plant, snapshot_for
 from tests.support.production_files import import_file
 from tests.support.provisional_measurements import DAY, acquisition
 from tests.support.trash_operations import DETACHED, PURGED, revised_observation
@@ -411,7 +411,7 @@ def test_every_purge_statement_keeps_the_stated_references_consistent(
     from tests.support.method_email import issue as held_issue
     from tests.support.plant_operations import record_answered_partial_loss
 
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     publication = PublishedSeries.objects.create(
         plant=plant,
         series=VERSION,
@@ -949,9 +949,6 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     settings.PYRACAST_OPENMETEO_API_KEY = provider_key("WEATHER")
     if keep_neighbor:
         neighbor, remaining = make_plant(monkeypatch, label="retained")
-        CollectionJob.objects.filter(binding=neighbor.binding).update(
-            status=CollectionJobStatus.SUCCEEDED
-        )
         revised_observation(neighbor, remaining, 2)
         _market_records(neighbor, remaining, "remaining", OTHER_CODE)
         client = client_for(neighbor.member)
@@ -970,9 +967,6 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         kind=run.kind,
         first_hour=run.first_hour,
         recorded_at=NOW,
-    )
-    CollectionJob.objects.filter(binding=system.binding).update(
-        status=CollectionJobStatus.SUCCEEDED
     )
     (facts,) = reconcile_method_facts(NOW)
     assert (facts.plant_id, facts.origin, facts.source_run_id) == (plant.pk, "system", run.pk)
@@ -1012,7 +1006,7 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
     assert MeterIncident.objects.filter(
         collection=feed, period=period, fault_kind="response_changed"
     ).exists()
-    start, _ = local_day_bounds(facts.history_from, system.binding.timezone)
+    start, _ = local_day_bounds(facts.history_from, system.region.timezone)
     hour = timedelta(hours=1)
     import_file(
         system,
@@ -1333,7 +1327,6 @@ def test_purge_preserves_a_live_reader_of_the_same_market_code(
 def test_purging_a_plant_removes_automatic_replacement_records(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.forecasts.models import CollectionJob
     from pyracast.method_forecasts.models import RetrospectiveUnit
     from pyracast.orchestration.reconcile import reconcile
     from tests.support.method_issues import count_stations

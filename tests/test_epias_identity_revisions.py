@@ -8,7 +8,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from pyracast.epias import EpiasClient, EpiasPlant
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.models import (
     EicVerification,

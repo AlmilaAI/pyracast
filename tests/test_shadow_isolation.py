@@ -22,8 +22,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.db import violated_constraint
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import retrospective_runtime
 from pyracast.method_forecasts.as_issued_reads import as_issued_report
 from pyracast.method_forecasts.gate import gate_run
@@ -173,7 +172,8 @@ def test_every_customer_reader_api_export_and_tenant_boundary_excludes_shadow_is
 ) -> None:
     read_a = _make_read(monkeypatch)
     read_b = _make_read(monkeypatch, label="tenant-b")
-    read_a.seed_readings()
+    for offset in (-4, -3, -2, -1):
+        read_a.meter(offset)
 
     # Seed morning LIVE (10 MW -> distinct energy) and later SHADOW (75 MW -> distinct energy)
     # on yesterday (-1) and tomorrow (+1).
@@ -557,7 +557,6 @@ def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     system.member.email = "owner@example.com"
     system.member.save(update_fields=("email",))
     EmailAddress.objects.create(
@@ -736,7 +735,6 @@ def test_weather_withdrawal_preview_digest_is_unchanged_by_shadow_issues(
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     recorded_access(monkeypatch, settings)
     now = MORNING_REF
     monkeypatch.setattr(timezone, "now", lambda: now)

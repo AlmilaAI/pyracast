@@ -21,7 +21,7 @@ from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.orchestration.kinds import COLLECTION
 from pyracast.retention import SWEEP_BATCH, Retention
 from pyracast.shutdown import ShutdownRequest
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 from tests.support.kinds import stub_actors
 
 
@@ -51,7 +51,7 @@ def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_stub_queue_duplicate_delivery_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     monkeypatch.setattr(
         runtime, "datetime", MagicMock(now=MagicMock(return_value=job.scheduled_for))

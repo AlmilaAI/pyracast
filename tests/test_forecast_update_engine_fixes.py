@@ -17,7 +17,7 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import canonical_json
 from pyracast.method_forecasts.forecast_update_reconcile import (
     forecast_update_summary,

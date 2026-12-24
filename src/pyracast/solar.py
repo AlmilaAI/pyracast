@@ -4,12 +4,12 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from math import cos, isfinite, radians
-from typing import Literal
+from typing import Literal, Protocol
 
 from astral import Observer, refraction_at_zenith
 from astral.sun import sunrise, sunset, zenith
 
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 
 DAYLIGHT_POLICY = "astral-3.2-sea-level-v1"
 _SOLAR_RADIUS = 32 / 120
@@ -152,6 +152,23 @@ def daylight_window(day: date, timezone: str, latitude: float, longitude: float)
         end,
         sun_up=_sun_is_up(observer, start + (end - start) / 2),
     )
+
+
+class Located(Protocol):
+    @property
+    def timezone(self) -> str: ...
+
+    @property
+    def latitude(self) -> float: ...
+
+    @property
+    def longitude(self) -> float: ...
+
+
+def forecast_cutoff(day: date, located: Located) -> datetime:
+    daylight = daylight_window(day, located.timezone, located.latitude, located.longitude)
+    start, _ = local_day_bounds(day, located.timezone)
+    return daylight.windows[0][0] if daylight.windows else start
 
 
 def sun_degrees(latitude: float, longitude: float, moment: datetime) -> float:

@@ -9,7 +9,7 @@ from django.utils import timezone
 from psycopg import sql
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row
 from pyracast.plants.models import MethodIssue, Plant
 from tests.support.domain import NOW
@@ -25,7 +25,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 def test_forecast_uses_the_published_issue_at_each_resolution(
     series_reads: SeriesReads, resolution: int
 ) -> None:
-    series_reads.snapshot(1)
     issue = series_reads.issue(1)
 
     answer = series_reads.forecast(1, resolution)
@@ -181,7 +180,6 @@ def test_issue_becomes_stale_strictly_after_one_day_and_fifteen_minutes(
 
 @pytest.mark.parametrize("mode", ["auto", "best"])
 def test_days_beyond_the_issue_horizon_are_refused(series_reads: SeriesReads, mode: str) -> None:
-    series_reads.snapshot(3)
     response = series_reads.client.get(
         series_reads.path("forecast"), {"date": local_day(3).isoformat(), "selection_mode": mode}
     )
@@ -791,12 +789,12 @@ def test_fallback_never_masks_genuine_stored_data_damage(
         query,
     )
     if damage in {"missing_60", "payloads_not_object"}:
-        from pyracast.forecasts.faults import DamagedStoredDataError
         from pyracast.plants.method_outlook import (
             method_outlook,
             past_method_issue,
             retrospective_value,
         )
+        from pyracast.stored_data import DamagedStoredDataError
 
         assert response.status_code == 200
         body = response.json()
@@ -944,8 +942,8 @@ def test_mismatched_stored_resolution_in_payload_or_frozen_scenario_is_damaged(
     expected_fault: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from pyracast.forecasts.faults import DamagedStoredDataError
     from pyracast.plants.method_outlook import retrospective_value
+    from pyracast.stored_data import DamagedStoredDataError
 
     zone = series_reads.system.region.timezone
     issue = series_reads.issue(offset, frozen=offset < 0)
@@ -1021,7 +1019,6 @@ def test_mismatched_stored_resolution_in_payload_or_frozen_scenario_is_damaged(
 def test_issue_without_valid_60_payload_is_damaged_at_both_15_and_60(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from pyracast.forecasts.faults import DamagedStoredDataError
     from pyracast.plants.comparison_figure import comparison_figure
     from pyracast.plants.day_reason import DayReason
     from pyracast.plants.intervals import select_interval_payload
@@ -1030,6 +1027,7 @@ def test_issue_without_valid_60_payload_is_damaged_at_both_15_and_60(
         past_method_issue,
         retrospective_value,
     )
+    from pyracast.stored_data import DamagedStoredDataError
 
     zone = series_reads.system.region.timezone
     issue = series_reads.issue(-1, frozen=True)

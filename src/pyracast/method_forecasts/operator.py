@@ -25,7 +25,6 @@ from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.contract import Site
 from pyracast.forecast_method.weather_selection import HOUR, daylight_starts
-from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -59,6 +58,7 @@ from pyracast.plants.models import (
 from pyracast.plants.parameters import declaration
 from pyracast.plants.production import plant_today, production_timezone
 from pyracast.regions.models import Region, approved_at_current_revision
+from pyracast.regions.review import update_start
 from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .background_admission import CycleAdmission, quiet_for_planning

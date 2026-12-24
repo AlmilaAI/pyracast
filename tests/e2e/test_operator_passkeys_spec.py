@@ -31,7 +31,7 @@ from pyracast.regions.models import Region
 from tests.support.account_sessions import account, with_totp
 from tests.support.auth_lifecycle import PASSWORD
 from tests.support.browser import live_settings, run_spec
-from tests.support.domain import FakeAdapter, seed_binding
+from tests.support.domain import FakeAdapter, seed_binding, with_provider_site
 from tests.support.gateway import Gateway
 from tests.support.historical_reference_import import allow_import
 from tests.support.notifications import store
@@ -89,7 +89,8 @@ def test_an_operator_uses_passkeys_in_the_console_under_csp(
     key_id, credential = browser_credential()
     tenant = Tenant.objects.create(name="Support workspace")
     with monkeypatch.context() as fixture_clock:
-        system, plant, _facts = retrospective_plant(fixture_clock)
+        plain, plant, _facts = retrospective_plant(fixture_clock)
+        system = with_provider_site(plain)
     review = submit_site(
         Member(system.member),
         system.tenant.pk,

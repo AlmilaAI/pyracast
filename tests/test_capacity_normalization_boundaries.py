@@ -23,14 +23,14 @@ from pyracast.forecasts.models import (
     ReferenceCapacityNormalization,
 )
 from pyracast.forecasts.trust import normalization_problems
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.preparation import prepare_calibration
 from pyracast.plants.training import run_calibration
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.capacity_normalization import normalize, scaled_system
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW, ProviderSystem
 from tests.support.invariants import stored_again
 from tests.support.plant_operations import publish_snapshot, snapshot_for
 from tests.support.plant_training import actual_snapshot_for
@@ -365,7 +365,7 @@ def test_a_copy_written_between_reading_and_planning_is_reported_as_reused(
     assert ReferenceCapacityNormalization.objects.count() == 1
 
 
-def invoke_elsewhere(system: System, target: SiteBinding) -> tuple[int, ...]:
+def invoke_elsewhere(system: ProviderSystem, target: SiteBinding) -> tuple[int, ...]:
     try:
         return normalize(system, target)
     finally:

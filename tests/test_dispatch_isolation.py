@@ -58,8 +58,9 @@ from tests.support.market_prices import leave_out_prices
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.meter_periods import Meter, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected, day_data
-from tests.support.plant_operations import make_plant, snapshot_for
+from tests.support.plant_operations import make_plant, make_provider_plant, snapshot_for
 from tests.support.trash_operations import (
+    provider_sibling_plant,
     remaining_purge_work,
     revised_observation,
     sibling,
@@ -95,8 +96,8 @@ def automate(plant: Plant, system: System, due: datetime) -> None:
 def test_one_dispatch_run_publishes_other_plants_and_backs_off_a_failing_plant(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    system, failing = make_plant(monkeypatch)
-    healthy = sibling_plant(system)
+    system, failing = make_provider_plant(monkeypatch)
+    healthy = provider_sibling_plant(system)
     assert healthy.current_configuration_id is not None
     run = request_calibration(
         Platform(system.admin),
@@ -147,7 +148,7 @@ def test_a_failing_region_purge_does_not_stop_later_regions_and_is_deferred(
     monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
     system, _ = make_plant(monkeypatch)
-    other, _ = sibling(system)
+    other = sibling(system)
     trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     trash_region(Member(system.member), system.tenant.pk, other.pk)
     Region.objects.update(deleted_at=NOW - RETENTION - timedelta(days=1))
@@ -177,7 +178,7 @@ def test_a_failing_region_purge_does_not_stop_later_regions_and_is_deferred(
 def test_a_purge_beyond_its_budget_resumes_next_run_and_later_phases_still_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     for offset in range(3):
         snapshot_for(system, NOW.date() - timedelta(days=offset + 1))
     revised_observation(system, plant, 2)

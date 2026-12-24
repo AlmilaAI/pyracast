@@ -17,8 +17,8 @@ from pyracast.irradiance import (
     Sunlight,
     estimate_intervals,
     integrate_day,
-    local_day_bounds,
 )
+from pyracast.local_time import local_day_bounds
 
 START = datetime(2026, 11, 10, tzinfo=UTC)
 CONFIG = BaselineConfiguration(2, "ac", "ac", True)

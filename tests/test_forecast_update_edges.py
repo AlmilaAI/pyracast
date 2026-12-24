@@ -28,13 +28,12 @@ from pyracast.forecast_method.contract import (
     MethodInput,
     MethodOutput,
 )
-from pyracast.forecasts.models import CollectionJob, CollectionJobStatus
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, WeatherFeed
 from pyracast.incidents.candidates import review_candidate
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import forecast_update_runtime as runtime_mod
 from pyracast.method_forecasts import issue as issue_mod
 from pyracast.method_forecasts.background_admission import (
@@ -1002,9 +1001,6 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     fwd_actor = actors[FORECAST_UPDATE_FORWARD.actor]
     bg_actors = {BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor]}
     now = LIVE_SLOT + timedelta(hours=6, minutes=20)
-    CollectionJob.objects.update(
-        status=CollectionJobStatus.SUCCEEDED, lease_token=None, lease_expires_at=None
-    )
     WeatherFeed.objects.all().delete()
 
     # Reconcile with CycleAdmission: forward detected, dirty resets hint, idle caches False.

@@ -10,7 +10,7 @@ from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob
 from pyracast.forecasts.scheduler import enqueue_due
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, make_system
+from tests.support.domain import NOW, make_system, with_provider_site
 
 
 @pytest.mark.parametrize("value", ["1:30", "24:00", "16:60", "16:00:00", ""])
@@ -30,7 +30,7 @@ def test_cutoff_environment_parses_minutes(monkeypatch: pytest.MonkeyPatch) -> N
 @pytest.mark.django_db(transaction=True)
 @override_settings(PYRACAST_CUTOFF_LOCAL=time(16, 30))
 def test_host_cutoff_setting_leaves_collection_at_the_utc_morning() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     assert enqueue_due(NOW + timedelta(minutes=29)) == []
     assert enqueue_due(NOW + timedelta(minutes=30)) == []
     morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
@@ -47,7 +47,7 @@ def test_host_cutoff_setting_leaves_collection_at_the_utc_morning() -> None:
 @pytest.mark.django_db(transaction=True)
 @override_settings(PYRACAST_CUTOFF_LOCAL=time(2, 30))
 def test_spring_gap_keeps_night_history_and_does_not_move_the_morning() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     SiteBinding.objects.filter(pk=system.binding.pk).update(
         validated_at=datetime(2026, 3, 28, 12, tzinfo=UTC), timezone="Europe/Berlin"
@@ -69,7 +69,7 @@ def test_spring_gap_keeps_night_history_and_does_not_move_the_morning() -> None:
 @pytest.mark.django_db(transaction=True)
 @override_settings(PYRACAST_CUTOFF_LOCAL=time(2, 30))
 def test_fall_fold_keeps_night_history_and_a_single_utc_morning() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     Region.objects.filter(pk=system.region.pk).update(timezone="Europe/Berlin")
     SiteBinding.objects.filter(pk=system.binding.pk).update(
         validated_at=datetime(2026, 10, 24, 12, tzinfo=UTC), timezone="Europe/Berlin"

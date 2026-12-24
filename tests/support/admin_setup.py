@@ -11,7 +11,13 @@ from pyracast.plants.models import CapacityOrigin, Plant, PlantSubmission
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
-from tests.support.domain import System, make_system, plant_today
+from tests.support.domain import (
+    ProviderSystem,
+    System,
+    make_system,
+    plant_today,
+    with_provider_site,
+)
 
 
 def review_snapshot(region_id: int) -> ReviewSnapshot:
@@ -75,8 +81,8 @@ VALIDATION_FAILURES: tuple[tuple[str, int | None, str], ...] = (
 )
 
 
-def admin_system(label: str = "") -> System:
-    system = make_system(label=label)
+def admin_system(label: str = "") -> ProviderSystem:
+    system = with_provider_site(make_system(label=label))
     system.account.provider = "solcast"
     system.account.encrypted_api_key = encrypt_secret("original-fixture-key")
     system.account.save(update_fields=("provider", "encrypted_api_key"))
@@ -131,7 +137,7 @@ def setup_url(system: System) -> str:
     return reverse("admin:workspace_plant", args=(system.region.pk,))
 
 
-def setup_input(system: System, **changes: object) -> dict[str, object]:
+def setup_input(system: ProviderSystem, **changes: object) -> dict[str, object]:
     return {
         "action": "configure",
         "expected_revision": system.region.revision,

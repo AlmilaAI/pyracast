@@ -12,7 +12,6 @@ from rest_framework.exceptions import ValidationError
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.api.serializers import FiniteFloat
-from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
 from pyracast.plants.models import (
     CapacityOrigin,
@@ -27,9 +26,8 @@ from pyracast.regions.models import Region
 from tests.support.browser import (
     issue_forecast_days,
     seed_forecast_days,
-    seeded_hourly_rows,
 )
-from tests.support.domain import make_system, plant_today
+from tests.support.domain import make_system, plant_today, with_provider_site
 from tests.support.method_issues import capacity_of
 from tests.support.plant_api import setup_plant
 from tests.support.plant_operations import publish_snapshot
@@ -233,25 +231,15 @@ def test_tenant_scope_and_production_input_validation() -> None:
         longitude=30,
         timezone="UTC",
     )
-    binding_id = configuration.binding_id
-    assert binding_id is not None
-    other_binding = SiteBinding.objects.get(pk=binding_id)
-    other_binding.pk = None
-    other_binding.region = other_region
-    other_binding.latitude = other_region.latitude
-    other_binding.longitude = other_region.longitude
-    other_binding.timezone = other_region.timezone
-    other_binding.save()
     other_plant = Plant.objects.create(region=other_region, name="Other PV")
     foreign_configuration = PlantConfiguration.objects.create(
         production_start=plant_today(),
         plant=other_plant,
         region=other_region,
-        binding=other_binding,
-        region_revision=other_binding.region_revision,
-        latitude=other_binding.latitude,
-        longitude=other_binding.longitude,
-        timezone=other_binding.timezone,
+        region_revision=other_region.revision,
+        latitude=other_region.latitude,
+        longitude=other_region.longitude,
+        timezone=other_region.timezone,
         revision=1,
         created_by=configuration.created_by,
     )
@@ -342,7 +330,7 @@ def test_forecast_query_validation_and_plant_edit_csrf() -> None:
 
 
 def test_provider_archive_keeps_the_clipped_figures_at_each_resolution() -> None:
-    client, base, plant = setup_plant()
+    client, base, plant = setup_plant(system=with_provider_site(make_system(approved=True)))
     detail = f"{base}{plant['id']}/"
     row = plant["capacity"]["rows"][0]
     response = client.post(
@@ -525,9 +513,6 @@ def test_browser_seeded_forecast_reads_without_faults_or_malformed_evidence(
     assert created.status_code == 201, created.content
     plant = Plant.objects.select_related("current_configuration").get(pk=created.json()["id"])
     issue_forecast_days(plant, days, system.admin)
-
-    assert seeded_hourly_rows(system.binding, days.target) == 12
-    assert seeded_hourly_rows(system.binding, days.today) == 24
 
     with caplog.at_level("WARNING"):
         for target_day in (days.target, days.today):

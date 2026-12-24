@@ -16,10 +16,9 @@ from pyracast.background.lease import claimable
 from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.levels import METER_LAG_DAYS
-from pyracast.forecasts.timing import update_start
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.subscriptions import expected_meter_delivery_days
 from pyracast.plants.capacity import capacity_rows, history_start, latest_capacity
@@ -43,6 +42,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.morning_work import morning_phase
 from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.review import update_start
 from pyracast.update_clock import MORNING_UTC, morning_clock
 
 from .gate import DAY

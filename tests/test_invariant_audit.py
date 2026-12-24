@@ -46,7 +46,7 @@ from tests.support.change_request_boundaries import (
     make_request_case,
     production_request,
 )
-from tests.support.domain import NOW, FakeAdapter, System, make_system
+from tests.support.domain import NOW, FakeAdapter, System, make_system, with_provider_site
 from tests.support.invariants import (
     ADMINISTRATOR_CHANGE_RULE,
     AUDIT_DETAILS_RULE,
@@ -76,7 +76,7 @@ from tests.support.invariants import (
     stored_violations,
 )
 from tests.support.metering import PROVIDER_PLANT, FixtureClient, connected
-from tests.support.plant_operations import make_plant, request_run
+from tests.support.plant_operations import make_plant, make_provider_plant, request_run
 from tests.support.plant_training import actual_snapshot_for
 from tests.support.trash_operations import sibling_plant
 
@@ -152,7 +152,7 @@ def changing(stored: Callable[[pytest.MonkeyPatch], Rows], **values: object) -> 
 
 
 def collection_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    system = make_system()
+    system = with_provider_site(make_system())
     job = CollectionJob.objects.create(
         binding=system.binding, scheduled_for=NOW, target_date=NOW.date(), available_at=NOW
     )
@@ -160,7 +160,7 @@ def collection_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
 
 
 def reference_import_job(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    system = make_system()
+    system = with_provider_site(make_system())
     record = HistoricalReferenceImport.objects.create(
         binding=system.binding,
         content_sha256="a" * 64,
@@ -226,12 +226,12 @@ def meter_period_continued_over(**identity: object) -> Stage:
 
 
 def calibration_run(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    run = request_run(*make_plant(monkeypatch))
+    run = request_run(*make_provider_plant(monkeypatch))
     return CalibrationRun.objects.filter(pk=run.pk)
 
 
 def finished_run(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = CalibrationRun.objects.create(
         plant=plant,
         configuration=PlantConfiguration.objects.get(plant=plant),
@@ -253,7 +253,7 @@ def delivery(monkeypatch: pytest.MonkeyPatch) -> Rows:
         schedule=ReminderSchedule.objects.create(region=system.region, effective_from=NOW),
         scheduled_for=NOW,
         available_at=NOW,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         preparation_deadline=NOW,
         status="failed",
         last_error="mail_rejected",
@@ -360,7 +360,7 @@ def audit_event(monkeypatch: pytest.MonkeyPatch) -> Rows:
 
 def second_slot(endpoint: str) -> Stage:
     def stage(monkeypatch: pytest.MonkeyPatch) -> Write:
-        system = make_system()
+        system = with_provider_site(make_system())
         jobs = [
             CollectionJob.objects.create(
                 binding=system.binding,
@@ -385,21 +385,21 @@ def normalization(monkeypatch: pytest.MonkeyPatch) -> Rows:
 
 
 def provider_account(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    return ProviderAccount.objects.filter(pk=make_system().account.pk)
+    return ProviderAccount.objects.filter(pk=with_provider_site(make_system()).account.pk)
 
 
 def validated_binding(monkeypatch: pytest.MonkeyPatch) -> Rows:
-    return SiteBinding.objects.filter(pk=make_system(approved=True).binding.pk)
+    return SiteBinding.objects.filter(pk=with_provider_site(make_system(approved=True)).binding.pk)
 
 
 def duplicate_binding_revision(monkeypatch: pytest.MonkeyPatch) -> Write:
-    system = make_system()
+    system = with_provider_site(make_system())
     duplicate = SiteBinding.objects.get(pk=system.binding.pk)
     duplicate.pk = None
     duplicate.region_revision += 1
     duplicate.save()
     rows = SiteBinding.objects.filter(pk=duplicate.pk)
-    return lambda: rows.update(region_revision=system.binding.region_revision)
+    return lambda: rows.update(region_revision=system.region.revision)
 
 
 def plant_automation(*, enabled: bool, by_member: bool, next_check: bool) -> Stage:

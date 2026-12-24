@@ -39,7 +39,7 @@ from tests.support.domain import NOW
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
 from tests.support.notifications import SLOT, member_set, saved
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_provider_plant
 from tests.support.support_visits import (
     confirm_with_passkey,
     editing_on,
@@ -54,7 +54,7 @@ DOTLESS_I = "\N{LATIN SMALL LETTER DOTLESS I}"
 
 
 def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], Model]:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     configuration = PlantConfiguration.objects.get(plant=plant)
     run = CalibrationRun.objects.create(
         plant=plant,
@@ -174,7 +174,7 @@ def test_the_record_browser_leaves_out_every_record_of_a_trashed_plant(
 
 
 def test_the_record_browser_keeps_provider_account_events(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     client, _ = verified_admin()
     Region.objects.filter(pk=system.region.pk).update(deleted_at=timezone.now())
 

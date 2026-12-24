@@ -19,6 +19,7 @@ from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import COLLECTION
 from pyracast.plants.models import MethodIssue
 from tests.support import morning as morning_support
+from tests.support.domain import with_provider_site
 from tests.support.late_morning import (
     FINAL,
     LAST_LABEL_DEADLINE,
@@ -242,12 +243,13 @@ def test_a_store_that_locks_after_lease_expiry_leaves_the_job_for_reclaim(
 def test_the_first_cycle_holds_provider_publication_only_until_catch_up(
     morning: Morning, hold: bool
 ) -> None:
+    system = with_provider_site(morning.system)
     if not hold:
         pending_slot(morning.plant, REFERENCE)
     at = WINDOW[2] if hold else CATCH_UP[0]
     published = morning.cycle(at + TICK, deliver=False)
     provider = CollectionJob.objects.get(
-        binding=morning.system.binding, endpoint="forecasts", scheduled_for=REFERENCE
+        binding=system.binding, endpoint="forecasts", scheduled_for=REFERENCE
     )
     assert morning.job().status == "pending"
     assert (provider.pk not in published[COLLECTION.queue]) is hold

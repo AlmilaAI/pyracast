@@ -18,6 +18,7 @@ from pyracast.method_forecasts.retrospective_progress import (
 from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.plants.models import MountingType
 from pyracast.regions.models import Region, RegionStatus
+from tests.support.domain import with_provider_site
 from tests.support.method_issues import capacity_of, enroll
 from tests.support.plant_operations import set_plant_mounting
 from tests.support.retrospective import DAY, ENROLLED, NOW, SLOT, TIMES, retrospective_plant
@@ -52,7 +53,8 @@ def test_the_run_state_follows_the_dispatch_order(
     activity: tuple[date, str] | None,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    system = with_provider_site(system)
+    CollectionJob.objects.update(status="succeeded")
     request = start_retrospective(
         system.admin,
         system.region.pk,
@@ -91,17 +93,6 @@ def test_the_run_state_follows_the_dispatch_order(
         request.units.update(status="retry", available_at=available)
     if scenario in {"other_lease", "other_due"}:
         other = sibling_plant(system)
-        binding_id = other.region.approved_binding_id
-        configuration_id = other.current_configuration_id
-        assert binding_id is not None
-        assert configuration_id is not None
-        CollectionJob.objects.create(
-            binding_id=binding_id,
-            target_date=NOW.date(),
-            scheduled_for=NOW - DAY_STEP,
-            available_at=NOW - DAY_STEP,
-            status="succeeded",
-        )
         set_plant_mounting(other, MountingType.TRACKING)
         other.refresh_from_db()
         other_facts = enroll(system, other, monkeypatch, at=ENROLLED)
@@ -285,7 +276,8 @@ def test_time_left_during_a_pause_requires_a_known_window_without_live_work(
     minutes: int | None,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
+    system = with_provider_site(system)
+    CollectionJob.objects.update(status="succeeded")
     request = start_retrospective(
         system.admin,
         system.region.pk,

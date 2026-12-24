@@ -11,7 +11,7 @@ from django.utils import timezone
 from pyracast.accounts.models import UserLanguagePreference
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.models import CollectionJob, DispatcherPhase
+from pyracast.forecasts.models import DispatcherPhase
 from pyracast.hosted_weather.models import WeatherGridChange
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.metering.jobs import _current
@@ -31,7 +31,7 @@ from pyracast.plants.models import MethodIssueOrigin, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
 from pyracast.update_clock import in_update_window
 from tests.support.api import verified_admin
-from tests.support.delivery_health import answering_broker, recent_forecast, weather_issue
+from tests.support.delivery_health import answering_broker, weather_issue
 from tests.support.domain import System
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
 from tests.support.metering import NEXT_NIGHT, connect, connected, night_jobs
@@ -115,7 +115,6 @@ def test_an_open_past_day_request_keeps_its_stored_reference(
         available_at=at,
     )
     held_issue(facts, day=DAY, slot=slot, issued_at=at)
-    CollectionJob.objects.filter(binding=system.binding).update(status="succeeded")
     monkeypatch.setattr(timezone, "now", lambda: at)
 
     deliver_retrospective_unit(unit.pk)
@@ -226,7 +225,6 @@ def issue_yesterday(facts: PlantMethodFacts) -> None:
 
 
 def healthy_at(system: System, at: datetime) -> None:
-    recent_forecast(system, at)
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, at)
 
@@ -312,10 +310,6 @@ def test_the_morning_alarm_excludes_plants_approved_after_the_reference(
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
     issue_yesterday(facts)
-    assert list(regions_missing_tomorrow(DUE)) == [plant.region_id]
-    CollectionJob.objects.filter(binding=system.binding).update(
-        scheduled_for=REFERENCE + timedelta(seconds=1)
-    )
     assert list(regions_missing_tomorrow(DUE)) == [plant.region_id]
 
     Region.objects.filter(pk=system.region.pk).update(approved_at=REFERENCE + timedelta(seconds=1))
@@ -651,7 +645,7 @@ def test_morning_and_meter_paths_do_not_read_the_customer_schedule(
     )
     reminder = ReminderSchedule(region=plant.region)
     delivery = NotificationDelivery(
-        schedule=reminder, region_revision=system.binding.region_revision, scheduled_for=at
+        schedule=reminder, region_revision=system.region.revision, scheduled_for=at
     )
     with CaptureQueriesContext(connection) as statements:
         _schedule(facts, REFERENCE - timedelta(seconds=1))
@@ -872,7 +866,7 @@ def test_grid_details_link_only_active_approved_regions_with_plants(
 ) -> None:
     trashed = sibling_plant(grid_reversal)
     suspended = sibling_plant(grid_reversal)
-    empty, _ = sibling(grid_reversal)
+    empty = sibling(grid_reversal)
     Region.objects.filter(pk=trashed.region_id).update(
         latitude=39, longitude=35, deleted_at=REFERENCE
     )

@@ -9,7 +9,7 @@ from django.conf import LazySettings
 from django.utils import timezone
 
 from pyracast.hosted_weather.models import HostedRun
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import (
     HISTORY_FROM,
