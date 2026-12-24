@@ -17,7 +17,7 @@ from .client import (
     get_json,
     open_client,
 )
-from .public_store.child import read_run_apart
+from .public_store.child import CHILD_SECONDS, read_run_apart
 from .series import (
     HOUR,
     VARIABLES,
@@ -103,13 +103,14 @@ def fetch_run(
     transport: httpx.BaseTransport | None = None,
     meter: ExchangeMeter | None = None,
     before_send: Callable[[], None] | None = None,
+    store_seconds: float = CHILD_SECONDS,
 ) -> ModelSeries:
     validate_utc_hour(run)
     if run > window.start:
         raise ValueError("The run must start at or before the first requested hour.")
     validate_hour_count((window.end - run) // HOUR + 1)
     if access.road == Road.STORE:
-        return _stored_run(access, model, point, run, window, now, before_send)
+        return _stored_run(access, model, point, run, window, now, before_send, store_seconds)
     with open_client(transport, before_send=before_send, meter=meter) as client:
         weather, record = _weather(
             client, access, Endpoint.SINGLE_RUNS, model, point, window, now, meter=meter, run=run
@@ -125,13 +126,14 @@ def _stored_run(
     window: HourWindow,
     now: Callable[[], datetime],
     before_send: Callable[[], None] | None,
+    seconds: float,
 ) -> ModelSeries:
     host = HOSTS[access.road, Endpoint.SINGLE_RUNS]
     first_stamp, params = weather_parameters(model, point, window, suffix="", run=run)
     if before_send:
         before_send()
     fetched_at = now()
-    payload = read_run_apart(f"https://{host}", model, point, run, (window.end - run) // HOUR + 1)
+    payload = read_run_apart(model, point, run, (window.end - run) // HOUR + 1, seconds)
     try:
         weather = decode_forecast(payload, window, first_stamp, "")
     except OpenMeteoError as error:

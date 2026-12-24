@@ -43,12 +43,16 @@ class RegularGrid:
     latitude_step: np.float32
     longitude_step: np.float32
 
+    @property
+    def shape(self) -> tuple[int, int]:
+        return self.rows, self.columns
+
     def cell(self, objects: StoreObjects, heights: str, site: Site) -> Cell:
         row = _nearest(site.latitude - self.south, self.latitude_step)
         column = _nearest(site.longitude - WEST, self.longitude_step) % self.columns
         rows = np.arange(max(row - 1, 0), min(row + 2, self.rows))
         columns = np.arange(max(column - 1, 0), min(column + 2, self.columns))
-        around = StoredArray(objects, heights).read(
+        around = StoredArray(objects, heights, self.shape).read(
             slice(int(rows[0]), int(rows[-1]) + 1), slice(int(columns[0]), int(columns[-1]) + 1)
         )
         centre = around[row - rows[0], column - columns[0]]
@@ -84,9 +88,13 @@ class NativeGrid:
     cells: int
     bands: int
 
+    @property
+    def shape(self) -> tuple[int, int]:
+        return 1, self.cells
+
     def cell(self, objects: StoreObjects, heights: str, site: Site) -> Cell:
         points = self._around(objects, site)
-        surface = StoredArray(objects, heights)
+        surface = StoredArray(objects, heights, self.shape)
 
         def height(cell: np.uint32) -> np.float32:
             return np.float32(surface.read(0, slice(int(cell), int(cell) + 1)).item())
@@ -162,8 +170,11 @@ def read_site(objects: StoreObjects, latitude: float, longitude: float) -> Site:
     lat, lon = np.float32(latitude), np.float32(longitude)
     degree = int(np.floor(lat))
     row = int(lat * np.float32(1200) + np.float32(90 * 1200)) % 1200
-    column = int((lon + np.float32(180)) * np.float32(_terrain_columns(degree)))
-    heights = StoredArray(objects, f"data/copernicus_dem90/static/lat_{degree}.om")
+    columns = _terrain_columns(degree)
+    column = int((lon + np.float32(180)) * np.float32(columns))
+    heights = StoredArray(
+        objects, f"data/copernicus_dem90/static/lat_{degree}.om", (1200, 360 * columns)
+    )
     ground = heights.read(slice(row, row + 1), slice(column, column + 1)).item()
     return Site(lat, lon, np.float32(ground))
 

@@ -13,7 +13,10 @@ from omfiles import OmFileReader
 from pyracast.background.deadlines import HTTP_BODY_SECONDS
 from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
 
-from ..client import OpenMeteoError
+from ..access import Road
+from ..client import HOSTS, Endpoint, OpenMeteoError
+
+STORE_ADDRESS = f"https://{HOSTS[Road.STORE, Endpoint.SINGLE_RUNS]}"
 
 # One run at one point takes 31 to 57 requests and at most 0.4 MB.
 MAX_REQUESTS = 120
@@ -34,9 +37,9 @@ def _unreachable(status: int | None = None) -> OpenMeteoError:
     return OpenMeteoError("provider_request_failed", retryable=True, status_code=status)
 
 
-def store_client(address: str) -> httpx.Client:
+def store_client() -> httpx.Client:
     return httpx.Client(
-        base_url=address,
+        base_url=STORE_ADDRESS,
         timeout=TIMEOUT,
         follow_redirects=False,
         trust_env=False,
@@ -90,7 +93,9 @@ class StoreObjects:
         if held and start + count > held.size:
             raise unreadable()
         part = self._read(path, f"{start}-{start + count - 1}", held.version if held else "")
-        if (part.start, len(part.body)) != (start, count) or (held and held.size != part.size):
+        if (part.start, len(part.body)) != (start, count) or (
+            held and (held.size, held.version) != (part.size, part.version)
+        ):
             raise unreadable()
         self._held.setdefault(path, part)
         return part.body
@@ -122,9 +127,11 @@ class StoreObjects:
         place = re.fullmatch(
             r"bytes ([0-9]+)-[0-9]+/([0-9]+)", response.headers.get("Content-Range", "")
         )
-        if place is None:
+        served = response.headers.get("ETag", "")
+        # Only a strong tag, which is quoted and has no prefix, can hold the next reads to one file.
+        if place is None or not served.startswith('"'):
             raise unreadable()
-        return _Part(int(place[1]), body, int(place[2]), response.headers.get("ETag", ""))
+        return _Part(int(place[1]), body, int(place[2]), served)
 
 
 class _Files:
@@ -146,11 +153,13 @@ class _Files:
 
 
 class StoredArray:
-    def __init__(self, objects: StoreObjects, path: str) -> None:
+    def __init__(self, objects: StoreObjects, path: str, grid: tuple[int, int]) -> None:
         self._files = _Files(objects)
         self._reader = self._decoded(lambda: OmFileReader.from_fsspec(self._files, path))
         self.shape: tuple[int, ...] = self._reader.shape
-        if not 0 < np.prod(self._reader.chunks, dtype=float) <= _MAX_CHUNK_VALUES:
+        if self.shape[:2] != grid or not (
+            0 < np.prod(self._reader.chunks, dtype=float) <= _MAX_CHUNK_VALUES
+        ):
             raise unreadable()
 
     def read(self, *index: int | slice) -> npt.NDArray[np.float32]:

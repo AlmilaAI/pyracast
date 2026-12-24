@@ -20,7 +20,7 @@ for kind, limit in (
     resource.setrlimit(kind, (limit, limit))
 order = json.load(sys.stdin)
 try:
-    with store_client(order["address"]) as client:
+    with store_client() as client:
         answer = read_named_run(
             client,
             Model(order["model"]),

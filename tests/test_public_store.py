@@ -18,7 +18,7 @@ import pytest
 from omfiles import OmFileWriter
 
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.public_store import child, objects
+from pyracast.openmeteo.public_store import child, named_run, objects
 from pyracast.openmeteo.public_store.cells import NativeGrid, RegularGrid, Site
 from pyracast.openmeteo.public_store.hours import hourly_light, hourly_state
 from pyracast.openmeteo.public_store.named_run import read_named_run
@@ -28,19 +28,23 @@ from pyracast.openmeteo.series import HourWindow, Model, Point, decode_forecast
 from tests.support.public_store import (
     RECORDED,
     PublicStore,
+    reader_of,
     recorded_run,
     recorded_store,
     served,
     whole,
 )
 
-ADDRESS = "https://openmeteo.s3.amazonaws.com"
 ICON_RUN = datetime(2026, 12, 23, tzinfo=UTC)
 ICON_FOLDER = "data_run/dwd_icon_global_native/2026/12/23/0000Z"
 TEMPERATURE = f"{ICON_FOLDER}/temperature_2m.om"
 GRID_FILE = "data/dwd_icon_global_native/static/grid.bin"
 POINT = Point(39, 35)
 SMALL_GRID = RegularGrid(3, 3, np.float32(39), np.float32(0.25), np.float32(0.25))
+
+
+def _client(store: Callable[[httpx.Request], httpx.Response]) -> httpx.Client:
+    return httpx.Client(base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(store))
 
 
 def _heights(folder: Path, values: npt.NDArray[np.float64]) -> PublicStore:
@@ -58,7 +62,9 @@ def _read(
     run: datetime = ICON_RUN,
     hours: int = 73,
 ) -> dict[str, object]:
-    with httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(store)) as client:
+    with httpx.Client(
+        base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(store)
+    ) as client:
         return read_named_run(client, model, point, run, hours)
 
 
@@ -183,6 +189,57 @@ def test_answer_for_other_bytes_is_refused(place: str) -> None:
     assert _refusal(displaced).code == "invalid_provider_schema"
 
 
+@pytest.mark.parametrize("tags", [["", ""], ['W/"a"', 'W/"a"'], ['"a"', '"b"'], ['"a"', ""]])
+def test_parts_without_one_strong_version_are_refused(tags: list[str]) -> None:
+    store = recorded_store()
+    left = iter(tags)
+
+    def versioned(request: httpx.Request) -> httpx.Response:
+        request.headers.pop("If-Match", None)
+        response = store(request)
+        if request.url.path == f"/{TEMPERATURE}":
+            response.headers["ETag"] = next(left, tags[-1])
+        return response
+
+    assert _refusal(versioned).code == "invalid_provider_schema"
+
+
+@pytest.mark.parametrize(
+    "path", [TEMPERATURE, "data/dwd_icon_global_native/static/HSURF.om"], ids=["run", "heights"]
+)
+def test_file_of_another_grid_is_refused(path: str) -> None:
+    store = recorded_store()
+    other = "2026/12/23/0000Z/temperature_2m.om" if path == TEMPERATURE else "static/HSURF.om"
+    store.objects[path] = next(
+        held for name, held in store.objects.items() if "ncep_gfs013" in name and other in name
+    )
+
+    assert _refusal(store).code == "invalid_provider_schema"
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("direct_radiation", -9999), ("diffuse_radiation", 9999), ("cloud_cover", -9999)],
+)
+def test_values_that_no_weather_has_are_refused(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: int
+) -> None:
+    class Damaged(StoredArray):
+        def __init__(self, store: StoreObjects, path: str, grid: tuple[int, int]) -> None:
+            super().__init__(store, path, grid)
+            self._damaged = path.endswith(f"/{name}.om")
+
+        def read(self, *index: int | slice) -> npt.NDArray[np.float32]:
+            values = super().read(*index).copy()
+            if self._damaged:
+                values[12] = value
+            return values
+
+    monkeypatch.setattr(named_run, "StoredArray", Damaged)
+
+    assert _refusal(recorded_store()).code == "invalid_provider_schema"
+
+
 @pytest.mark.parametrize("body", [b"[]", b"{", b'{"reference_time": "2026-12-22T00:00:00Z"}'])
 def test_unknown_run_description_is_refused(body: bytes) -> None:
     store = recorded_store()
@@ -244,7 +301,9 @@ def test_cell_is_land_near_the_height_of_the_site(
     store = _heights(tmp_path, np.array(heights))
     site = Site(np.float32(39.25), np.float32(-179.75), np.float32(300))
 
-    with httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(store)) as client:
+    with httpx.Client(
+        base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(store)
+    ) as client:
         cell = SMALL_GRID.cell(StoreObjects(client), "heights.om", site)
 
     assert (cell.row, cell.column) == (row, column)
@@ -257,7 +316,9 @@ def test_nearest_triangle_is_kept_when_no_neighbour_has_the_height() -> None:
     grid = NativeGrid(GRID_FILE, 2_949_120, 1111)
     site = Site(np.float32(36.8), np.float32(30.4), np.float32(6000))
 
-    with httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(recorded_store())) as client:
+    with httpx.Client(
+        base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(recorded_store())
+    ) as client:
         cell = grid.cell(StoreObjects(client), "data/dwd_icon_global_native/static/HSURF.om", site)
 
     distance = np.hypot(float(cell.latitude) - 36.8, (float(cell.longitude) - 30.4) * 0.8)
@@ -269,7 +330,9 @@ def test_point_without_a_cell_is_refused(tmp_path: Path) -> None:
     site = Site(np.float32(39.25), np.float32(-179.75), np.float32(300))
 
     with (
-        httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(store)) as client,
+        httpx.Client(
+            base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(store)
+        ) as client,
         pytest.raises(OpenMeteoError, match="invalid_provider_schema"),
     ):
         SMALL_GRID.cell(StoreObjects(client), "heights.om", site)
@@ -278,9 +341,11 @@ def test_point_without_a_cell_is_refused(tmp_path: Path) -> None:
 def test_oversized_pieces_are_refused(tmp_path: Path) -> None:
     store = _heights(tmp_path, np.zeros((400, 400)))
 
-    with httpx.Client(base_url=ADDRESS, transport=httpx.MockTransport(store)) as client:
+    with httpx.Client(
+        base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(store)
+    ) as client:
         with pytest.raises(OpenMeteoError, match="invalid_provider_schema"):
-            StoredArray(StoreObjects(client), "heights.om")
+            StoredArray(StoreObjects(client), "heights.om", (400, 400))
         asked = len(store.requests)
         with pytest.raises(OpenMeteoError, match="invalid_provider_schema"):
             StoreObjects(client).part("heights.om", 0, objects.MAX_PART_BYTES + 1)
@@ -347,12 +412,17 @@ def test_light_with_almost_no_sun_is_all_diffuse() -> None:
 
 
 @pytest.fixture
-def reader(pyracast_logs: pytest.LogCaptureFixture) -> Callable[..., dict[str, object]]:
+def reader(
+    pyracast_logs: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> Callable[..., dict[str, object]]:
     def read(
-        store: Callable[[httpx.Request], httpx.Response], run: datetime = ICON_RUN
+        store: Callable[[httpx.Request], httpx.Response],
+        run: datetime = ICON_RUN,
+        seconds: float = child.CHILD_SECONDS,
     ) -> dict[str, object]:
         with served(store) as address:
-            return child.read_run_apart(address, Model.ICON_GLOBAL, POINT, run, 73)
+            monkeypatch.setattr(child, "PROGRAM", reader_of(address))
+            return child.read_run_apart(Model.ICON_GLOBAL, POINT, run, 73, seconds)
 
     return read
 
@@ -397,40 +467,34 @@ def test_missing_and_half_written_runs_are_no_absence(
 
 
 def test_store_that_answers_too_slowly_is_left(
-    reader: Callable[..., dict[str, object]],
-    monkeypatch: pytest.MonkeyPatch,
-    pyracast_logs: pytest.LogCaptureFixture,
+    reader: Callable[..., dict[str, object]], pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(child, "CHILD_SECONDS", 1)
     enough = Event()
 
     def hold(_: httpx.Request) -> httpx.Response:
         enough.wait(30)
         return httpx.Response(503)
 
-    try:
-        with served(hold) as address:
-            started = monotonic()
-            refusal = _failure(
-                lambda: child.read_run_apart(address, Model.ICON_GLOBAL, POINT, ICON_RUN, 73)
-            )
-            took = monotonic() - started
+    def read() -> dict[str, object]:
+        try:
+            return reader(hold, ICON_RUN, 1)
+        finally:
             enough.set()
-    finally:
-        enough.set()
 
-    assert refusal == ("provider_request_failed", True)
-    assert took < 10
+    started = monotonic()
+    assert _failure(read) == ("provider_request_failed", True)
+    assert monotonic() - started < 10
     assert "weather_store_reader_lost reason=TimeoutExpired" in pyracast_logs.text
 
 
-def test_store_that_is_down_is_left() -> None:
+def test_store_that_is_down_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
     with served(recorded_store()) as address:
-        pass
+        monkeypatch.setattr(child, "PROGRAM", reader_of(address))
 
-    assert _failure(
-        lambda: child.read_run_apart(address, Model.ICON_GLOBAL, POINT, ICON_RUN, 73)
-    ) == ("provider_request_failed", True)
+    assert _failure(lambda: child.read_run_apart(Model.ICON_GLOBAL, POINT, ICON_RUN, 73)) == (
+        "provider_request_failed",
+        True,
+    )
 
 
 @pytest.mark.parametrize("held", [True, False])
@@ -448,8 +512,8 @@ def test_reader_limits_itself_before_the_first_byte(
         return store(request)
 
     with served(answer) as address:
+        monkeypatch.setattr(objects, "STORE_ADDRESS", address)
         order = {
-            "address": address,
             "model": "icon_global",
             "latitude": 39,
             "longitude": 35,

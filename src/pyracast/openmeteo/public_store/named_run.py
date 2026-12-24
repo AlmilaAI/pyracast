@@ -9,7 +9,7 @@ import httpx
 import numpy as np
 
 from ..client import OpenMeteoError
-from ..series import HOUR, VARIABLES, Model, Point, Variable, stamp
+from ..series import HOUR, VARIABLES, Model, Point, Variable
 from .cells import Cell, NativeGrid, RegularGrid, Site, read_site
 from .child import NOT_READY
 from .hours import HOUR_SECONDS, hourly_light, hourly_state
@@ -26,6 +26,14 @@ _CLOUDS = (
     Variable.CLOUD_COVER_HIGH,
 )
 _STATES = ("wind_u_component_10m", "wind_v_component_10m", "temperature_2m", *_CLOUDS)
+# Wide of what the models give: the store holds a few hours of light slightly below zero.
+_LIGHT_LIMITS = (-50, 1500)
+_STATE_LIMITS: Mapping[str, tuple[int, int]] = {
+    "wind_u_component_10m": (-150, 150),
+    "wind_v_component_10m": (-150, 150),
+    "temperature_2m": (-100, 70),
+    **{name: (-1, 101) for name in _CLOUDS},
+}
 _DECIMALS = {"W/m²": 1, "°C": 1, "m/s": 2, "%": 0}
 
 
@@ -156,25 +164,34 @@ def read_named_run(
         try:
             complete = pool.submit(_require_complete, objects, domain, run)
             files = pool.map(
-                lambda name: StoredArray(objects, domain.path(run, f"{name}.om")), names
+                lambda name: StoredArray(
+                    objects, domain.path(run, f"{name}.om"), domain.grid.shape
+                ),
+                names,
             )
             site = read_site(objects, point.latitude, point.longitude)
             cell = domain.grid.cell(objects, domain.heights_path, site)
             complete.result()
             steps = pool.map(lambda file: _steps(file, domain, run, hours, cell), files)
-            reading = _Reading(domain, run, hours, cell, dict(zip(names, steps, strict=True)))
+            series = dict(zip(names, steps, strict=True))
         except ObjectMissingError:
             raise _not_ready() from None
+    for name, held in series.items():
+        low, high = _STATE_LIMITS.get(name, _LIGHT_LIMITS)
+        if (held < low).any() or (held > high).any():
+            raise unreadable()
+    reading = _Reading(domain, run, hours, cell, series)
     values = _values(reading, site)
     units = {str(name): name.unit for name in VARIABLES}
     columns = {str(name): _column(values[name], _DECIMALS[name.unit]) for name in VARIABLES}
+    times = np.datetime_as_string(reading.stamps.astype("datetime64[s]"), unit="m").tolist()
     return {
         "latitude": _printed(cell.latitude),
         "longitude": _printed(cell.longitude),
         "elevation": _printed(site.height_m),
         "utc_offset_seconds": 0,
         "hourly_units": {"time": "iso8601", **units},
-        "hourly": {"time": [stamp(run + index * HOUR) for index in range(hours)], **columns},
+        "hourly": {"time": times, **columns},
     }
 
 

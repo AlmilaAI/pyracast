@@ -1,5 +1,6 @@
 import json
 import re
+import sys
 from base64 import b64decode
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -98,6 +99,18 @@ def recorded_run(answer: dict[str, Any]) -> datetime:
 
 def store_is_down(*_: object) -> dict[str, object]:
     raise OpenMeteoError("provider_request_failed", retryable=True)
+
+
+def reader_of(address: str) -> tuple[str, ...]:
+    """The reading process, for a store at another address than the provider's."""
+    package = "pyracast.openmeteo.public_store"
+    return (
+        sys.executable,
+        "-I",
+        "-c",
+        f"import runpy; from {package} import objects; objects.STORE_ADDRESS = {address!r}; "
+        f"runpy.run_module({package!r}, run_name='__main__')",
+    )
 
 
 @contextmanager
