@@ -161,7 +161,7 @@ def test_registration_and_approved_forecast_share_dated_layout_facts(
     PlantRegimeEvidence.objects.create(
         plant=plant, kind="epdk_licence", reference="DOC", checked_by=operator, checked_at=NOW
     )
-    approve_region(operator, plant.region_id, None, NOW, verified_market_code=False)
+    approve_region(operator, plant.region_id, NOW, verified_market_code=False)
     approved = _forecast(client, plant)
     assert approved == _parameters(client, plant)["forecast_reasons"]
     assert [r for r in approved if r["first_day"]] == layout
@@ -636,7 +636,7 @@ def test_open_market_jobs_do_not_add_queries_per_plant(
                 PlantParameters(production_start=first, name=f"Array {index}"),
                 Values(80, 100, first, mounting_type="tracking"),
             )
-            approve_region(operator, region.pk, None, NOW, verified_market_code=False)
+            approve_region(operator, region.pk, NOW, verified_market_code=False)
             plant.refresh_from_db()
             link = connect(plant, operator, directory, identity=identity)
             assert EpiasCollectionJob.objects.filter(connection=link).exists()

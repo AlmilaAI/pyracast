@@ -21,8 +21,9 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.trash import trash_region
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.notifications import SLOT, member_bound, member_set, schedule_addresses, store
+from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -251,7 +252,7 @@ def test_turning_reminders_on_needs_an_approved_plant() -> None:
 
 def test_an_enabled_schedule_remains_sending_when_its_provider_is_disabled() -> None:
     system = approved()
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     save(system)
     ProviderAccount.objects.filter(pk=system.account.pk).update(enabled=False)
 
@@ -320,7 +321,7 @@ def test_the_members_screen_warns_before_a_new_member_pushes_a_plant_over_its_li
 
 
 def test_the_members_warning_counts_only_plants_a_new_member_would_pause() -> None:
-    system = with_provider_site(approved())
+    system = with_provider_rows(approved())
     viewer_of(system)
     save(system, recipients=["ops@example.com"], include_workspace_members=True)
     members = f"/api/tenants/{system.tenant.pk}/members/"

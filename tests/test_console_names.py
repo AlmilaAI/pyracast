@@ -27,9 +27,9 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin.site import site
 from pyracast.regions.models import AuditAction, LocationChangeStatus, Region, RegionStatus
 from pyracast.regions.operations import request_location_change
-from tests.support.admin_setup import admin_system, setup_url, submitted_plant
+from tests.support.admin_setup import setup_url, submitted_plant
 from tests.support.api import verified_admin
-from tests.support.domain import make_system, plant_today, with_provider_site
+from tests.support.domain import make_system, plant_today
 from tests.support.plant_operations import make_plant
 from tests.support.sites import submit_site
 from tests.support.workspaces import verified_account
@@ -54,7 +54,7 @@ def page(path: str, language: str, client: Client | None = None) -> str:
 def test_the_console_calls_itself_the_pyracast_console(
     language: str, name: str, gone: tuple[str, ...]
 ) -> None:
-    admin_system()
+    make_system()
     html = page("/admin/", language)
     assert f"· {name}</title>" in html
     assert f"<span>{name}</span>" in html
@@ -175,7 +175,7 @@ def test_the_workspace_page_names_the_roles_and_their_actions(
 def test_the_plant_review_names_the_technical_details(
     language: str, expected: tuple[str, ...], gone: tuple[str, ...]
 ) -> None:
-    system = admin_system()
+    system = make_system()
     submitted_plant(system)
     html = page(setup_url(system), language)
     for text in expected:
@@ -196,7 +196,7 @@ def test_the_plant_review_names_the_technical_details(
 def test_the_plant_review_shows_its_decision_once_without_a_layout_note(
     language: str, status: str, label: str, note: str
 ) -> None:
-    system = admin_system()
+    system = make_system()
     Region.objects.filter(pk=system.region.pk).update(status=status)
     html = page(setup_url(system), language)
     assert f'<span class="badge badge--{status}">{label}</span>' in html
@@ -243,7 +243,7 @@ LIMIT_HELP = {
     ],
 )
 def test_the_settings_page_names_the_forecast_email(language: str, heading: str, gone: str) -> None:
-    admin_system()
+    make_system()
     html = page(reverse("admin:workspace_settings"), language)
     assert f'<h2 id="reminders-title">{heading}</h2>' in html
     assert f'<p class="callout">{LIMIT_HELP[language]}</p>' in html
@@ -274,7 +274,7 @@ def test_an_approved_plant_review_shows_its_technical_details_without_revisions(
     ],
 )
 def test_a_location_review_names_the_new_approval(language: str, warning: str) -> None:
-    system = with_provider_site(make_system())
+    system = make_system(approved=True)
     request_location_change(
         Member(system.member),
         system.region.pk,
@@ -450,7 +450,7 @@ def test_the_mail_records_name_the_plant_review_roles_and_outcomes(
 def test_the_record_browser_shows_a_waiting_location_change_in_review(
     language: str, state: str
 ) -> None:
-    system = with_provider_site(make_system())
+    system = make_system(approved=True)
     request_location_change(
         Member(system.member),
         system.region.pk,
@@ -479,19 +479,6 @@ def test_the_record_browser_names_the_forecast_email_settings(
     assert f"<h2>{name}</h2>" in html
     assert f"<label>{label}:</label>" in html
     assert f"<div>{LIMIT_HELP[language]}</div>" in html
-
-
-@pytest.mark.parametrize(
-    ("language", "column"),
-    [("en", "Requests today (UTC)"), ("tr", "Bugünkü istekler (UTC)")],
-)
-def test_the_provider_account_list_counts_requests_by_the_utc_day(
-    language: str, column: str
-) -> None:
-    with_provider_site(make_system())
-    html = page(reverse("admin:workspace_provider_accounts"), language)
-    assert f'<th scope="col" class="cell-fit">{column}</th>' in html
-    assert f'<td data-label="{column}">' in html
 
 
 @pytest.mark.parametrize(
@@ -712,15 +699,7 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
     "They no longer receive the forecast emails of this workspace.": (
         "Bu çal\u0131şma alan\u0131n\u0131n tahmin e-postalar\u0131n\u0131 art\u0131k almaz."
     ),
-    "Check the connection, daily quota and recent collections.": (
-        "Bağlant\u0131y\u0131, günlük kotay\u0131 ve son veri toplama işlerini kontrol edin."
-    ),
     "No workspaces yet.": "Henüz çal\u0131şma alan\u0131 yok.",
-    "Each account's key and daily request budget are shared by every plant that uses it.": (
-        "Her hesab\u0131n anahtar\u0131 ve günlük istek bütçesi, onu kullanan "
-        "tüm santrallerce paylaş\u0131l\u0131r."
-    ),
-    "JSON or CSV, up to 7 MiB.": "JSON veya CSV, en fazla 7 MiB.",
     "Plant saved.": "Santral kaydedildi.",
     "Location saved. Plant in review.": "Konum kaydedildi. Santral incelemede.",
     "Show recent and open work": "Yak\u0131n zamandaki ve aç\u0131k işleri göster",
@@ -741,24 +720,6 @@ CATALOGUE: dict[str | tuple[str, str], str] = {
         "Ulaşm\u0131ş olabilirler ve yeniden gönderilmezler. Hesap e-postas\u0131n\u0131 kişi "
         "yeniden isteyebilir. Daveti çal\u0131şma alan\u0131 yöneticisi yeniden gönderebilir; "
         "çal\u0131şma alan\u0131 yöneticisi yokken daveti Pyracast gönderir."
-    ),
-    "Plant time zone": "Santralin saat dilimi",
-    "File time zone": "Dosyan\u0131n saat dilimi",
-    "File time zone, only for timestamps without an offset": (
-        "Dosyan\u0131n saat dilimi (dosyada belirtilmemişse)"
-    ),
-    "Use these only if the file does not declare its time zone or interval. An existing "
-    "timestamp offset is preserved.": (
-        "Yaln\u0131zca dosyada eksikse doldurun. Dosyadaki saat farklar\u0131 korunur."
-    ),
-    "Naive timestamps require an explicit file time zone.": (
-        "Dosyada saat fark\u0131 belirtilmemiş. Dosyan\u0131n saat dilimini seçin."
-    ),
-    "Selected time zone conflicts with the file's time zone.": (
-        "Seçilen saat dilimi dosyadaki saat dilimiyle uyuşmuyor."
-    ),
-    "Naive source timestamps were interpreted using the selected time zone.": (
-        "Saat fark\u0131 bulunmayan kay\u0131tlar seçilen saat dilimine göre yorumland\u0131."
     ),
 }
 

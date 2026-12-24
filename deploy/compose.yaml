@@ -19,7 +19,6 @@ x-process: &process
   environment: &application-environment
     DJANGO_SETTINGS_MODULE: pyracast.production
     PYRACAST_DEBUG: "0"
-    PYRACAST_FIXTURE_PROVIDER: "0"
     PYRACAST_HOSTS: ${SITE_ADDRESS},localhost,127.0.0.1
     PYRACAST_PUBLIC_ORIGIN: https://${SITE_ADDRESS}
     PYRACAST_CSRF_ORIGINS: https://${SITE_ADDRESS}
@@ -173,7 +172,7 @@ services:
 
   worker:
     <<: *process
-    command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, default, epias, method, outages, outreach]
+    command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, epias, method, outages, outreach]
     stop_grace_period: 660s
     mem_limit: 768m
     cpus: 1.0

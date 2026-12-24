@@ -7,9 +7,6 @@
 - Local PostgreSQL runs production's release. Data from an older major needs a verified dump and restore
   before the new server can use it; the PostgreSQL helper never deletes a container or volume.
 - `pyracast fixture_demo --username USER` needs `PYRACAST_DEBUG=1` and an active staff superuser. It creates
-  or resumes a memberless demo workspace with an approved plant and a first synthetic forecast, and prints the
-  console path for a support visit.
-- The demo plant is an ordinary approved plant: a running dispatcher keeps collecting synthetic forecasts for
-  it.
-- The synthetic forecast is a reference-path forecast; the customer Forecast screen shows only issued
-  forecasts ([forecast-issuance.md](forecast-issuance.md)), so it can stay empty.
+  or resumes a memberless demo workspace with an approved plant and prints the console path for a support
+  visit. The plant is an ordinary one: a running dispatcher buys its weather and issues its forecasts
+  ([forecast-issuance.md](forecast-issuance.md)).

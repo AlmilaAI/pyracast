@@ -137,7 +137,7 @@ def waiting_delivery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[Plant, NotificationDelivery, PlantMethodFacts, datetime]:
     """A due delivery at the morning update whose update job is still pending in its window."""
-    system, plant, delivery = report_delivery(monkeypatch, with_snapshot=False)
+    system, plant, delivery = report_delivery(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
     delivery.scheduled_for = delivery.available_at = MORNING
     delivery.preparation_deadline = MORNING + timedelta(minutes=15)

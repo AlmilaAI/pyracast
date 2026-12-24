@@ -40,7 +40,7 @@ def watched_worker(
     directory: Path,
     run: Callable[[], None],
     *,
-    name: str = "collect_forecast",
+    name: str = "collect_epias",
     queued_before_start: bool = False,
     skipped: bool = False,
 ) -> Iterator[Callable[[], None]]:
@@ -140,7 +140,7 @@ def test_a_message_that_raises_or_is_skipped_leaves_no_record(
         finish()
 
     assert list(directory.iterdir()) == []
-    assert check(directory, START + 10 * bound_of("collect_forecast"), monkeypatch) == 0
+    assert check(directory, START + 10 * bound_of("collect_epias"), monkeypatch) == 0
 
 
 def test_a_message_queued_before_the_worker_starts_is_recorded(
@@ -151,7 +151,7 @@ def test_a_message_queued_before_the_worker_starts_is_recorded(
 
     with watched_worker(directory, blocked_until(released), queued_before_start=True) as finish:
         wait_for_record(directory)
-        assert check(directory, START + bound_of("collect_forecast") + 1, monkeypatch) == 1
+        assert check(directory, START + bound_of("collect_epias") + 1, monkeypatch) == 1
         released.set()
         finish()
 
@@ -164,13 +164,13 @@ def test_a_missing_directory_is_unhealthy(tmp_path: Path, monkeypatch: pytest.Mo
 def test_files_that_are_not_finished_records_are_ignored(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / name).write_text('{"actor": "collect_forecast", "deadline": 0}')
+    (tmp_path / name).write_text('{"actor": "collect_epias", "deadline": 0}')
 
     assert check(tmp_path, START, monkeypatch) == 0
 
 
 @pytest.mark.parametrize(
-    ("deadline", "status", "printed"), [(0.0, 1, ["collect_forecast"]), (1e12, 0, [])]
+    ("deadline", "status", "printed"), [(0.0, 1, ["collect_epias"]), (1e12, 0, [])]
 )
 def test_the_container_check_runs_the_module_and_exits_with_its_verdict(
     deadline: float,
@@ -180,7 +180,7 @@ def test_the_container_check_runs_the_module_and_exits_with_its_verdict(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    liveness().mark_busy(tmp_path, 1, "collect_forecast", deadline)
+    liveness().mark_busy(tmp_path, 1, "collect_epias", deadline)
     monkeypatch.setattr(sys, "argv", ["liveness", str(tmp_path)])
     monkeypatch.delitem(sys.modules, "pyracast.background.liveness")
 
@@ -194,7 +194,7 @@ def test_the_container_check_runs_the_module_and_exits_with_its_verdict(
 def test_a_record_removed_while_it_is_read_is_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    liveness().mark_busy(tmp_path, 1, "collect_forecast", 0.0)
+    liveness().mark_busy(tmp_path, 1, "collect_epias", 0.0)
     liveness().mark_busy(tmp_path, 2, "send_outbound_mail", 0.0)
     read = Path.read_text
 

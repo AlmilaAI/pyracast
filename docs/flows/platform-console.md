@@ -26,7 +26,7 @@ review plants and workspaces, change settings and read records.
 ## Records and pages
 - Record lists are read-only for models in `src/pyracast/platform_admin/records.py` (forecast
   issues show metadata and weather runs, never forecast or meter values); accounts, addresses, second
-  factors, sessions and provider keys stay excluded.
+  factors, sessions and the rows of the former weather provider stay excluded.
 - Lists accept declared filters only; plant-location models need trash filters to hide trashed rows.
 - Times are Türkiye time; the weather grid, weather runs and weather account stay in labelled UTC.
 - Overview, plant list and Operations are read-only without provider or mail calls, counting from

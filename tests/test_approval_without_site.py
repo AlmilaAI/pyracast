@@ -10,7 +10,6 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import OutboundMail, OutboundMailKind
-from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.errors import MESSAGES, ConflictError, ErrorCode
 from pyracast.forecasts.models import CollectionJob
 from pyracast.metering.models import EpiasCollectionJob, EpiasConnection
@@ -27,7 +26,7 @@ from pyracast.plants.approval import ReviewSnapshot, decide_review, declaration_
 from pyracast.plants.operations import plant_edit_block, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
-from pyracast.regions.operations import configure_binding, correct_location, submit_region
+from pyracast.regions.operations import correct_location, submit_region
 from pyracast.regions.review import SETUP_CHANGED
 from tests.support.approvals import approve_region
 from tests.support.domain import declared_start
@@ -41,7 +40,6 @@ from tests.support.ob4 import (
     site_free_approval,
 )
 from tests.support.ob4 import site_free as site_free
-from tests.support.plant_operations import make_provider_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -76,7 +74,7 @@ def test_approval_saves_the_submitted_plant_and_sends_one_notice(site_free: Site
     assert configuration.binding_id is None
     events = AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED)
     mail = OutboundMail.objects.filter(kind=OutboundMailKind.PLANT_APPROVED)
-    assert events.get().details == {"binding_id": None, "market_code": None}
+    assert events.get().details == {"market_code": None}
     assert list(mail.values_list("recipient", flat=True)) == [site_free.member.email]
     assert not CollectionJob.objects.exists()
     assert not any(
@@ -140,7 +138,7 @@ def test_an_earlier_location_page_cannot_approve_a_reapproved_plant(site_free: S
 
     with pytest.raises(ConflictError) as refusal:
         approve_region(
-            site_free.operator, region.pk, None, APPROVED_AT, seen=seen, verified_market_code=False
+            site_free.operator, region.pk, APPROVED_AT, seen=seen, verified_market_code=False
         )
 
     assert refusal.value.code == ErrorCode.CONFLICT
@@ -281,68 +279,6 @@ def test_reapproval_keeps_its_time_until_the_location_changes(
     reapproval = approve_without_site(site_free)
     assert reapproval.status_code == 302
     assert approvals.get() == (2, next_approval)
-
-
-def test_a_plant_cannot_gain_its_first_provider_site(site_free: SiteFree) -> None:
-    account = ProviderAccount.objects.create(provider="fixture", external_account_id="existing")
-
-    with pytest.raises(ConflictError) as refusal:
-        configure_binding(
-            site_free.operator,
-            site_free.region.pk,
-            provider_account_id=account.pk,
-            site_id="resource",
-            capacity_kw=1000,
-            capacity_semantics_verified=True,
-        )
-
-    assert (refusal.value.code, str(refusal.value.message)) == (
-        ErrorCode.CONFLICT,
-        str(SETUP_CHANGED),
-    )
-    assert not SiteBinding.objects.filter(region=site_free.region).exists()
-    assert not AuditEvent.objects.filter(
-        region=site_free.region, action=AuditAction.BINDING_CONFIGURED
-    ).exists()
-
-
-def test_a_replacement_site_reopens_a_plant_approved_after_a_move(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    region = system.region
-    correct_location(
-        Platform(system.admin),
-        region.pk,
-        expected_revision=region.revision,
-        latitude=41,
-        longitude=29,
-    )
-    approval = approve_region(
-        system.admin, region.pk, None, timezone.now(), verified_market_code=False
-    )
-    assert approval.changed
-    assert approval.job is None
-
-    replacement = configure_binding(
-        system.admin,
-        region.pk,
-        provider_account_id=system.account.pk,
-        site_id="replacement",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-
-    region.refresh_from_db()
-    assert (region.status, region.revision, replacement.region_revision) == (
-        RegionStatus.PENDING,
-        3,
-        3,
-    )
-    assert region.approved_at is None
-    assert region.approved_revision is None
-    assert region.approved_binding_id is None
-    assert plant.configurations.get(revision=2).binding_id is None
 
 
 def test_the_api_schema_has_no_provider_edit_block() -> None:

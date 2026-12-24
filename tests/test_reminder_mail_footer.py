@@ -11,9 +11,10 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import Plant
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.notification_transmission import replying
 from tests.support.notifications import ABSENT_HEADERS, SLOT, member_set
+from tests.support.provider_rows import with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -133,7 +134,7 @@ def test_a_mail_without_figures_names_the_day_and_no_clock(
 
 
 def test_the_subject_is_the_same_at_a_quota_of_one() -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     reminder = delivery("en", system)
     assert ProviderAccount.objects.filter(pk=system.account.pk).update(daily_quota=1) == 1
 

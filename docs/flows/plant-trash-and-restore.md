@@ -20,8 +20,7 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   initial period is 30 days (`pyracast.trash.RETENTION`). Lifting a database restore's hold moves a purge date
   due within a week to a week later and sends the warning again
   ([backups](host-supervision-and-alerting.md#backups)). Restore revives no stale work. Email restarts from
-  the restore, the Solcast site is validated again, and the interrupted proposal takes precedence over a
-  pending reconnection, even before the first connection. Only an uninterrupted first match can carry
+  the restore, and the interrupted proposal takes precedence over a pending reconnection, even before the first connection. Only an uninterrupted first match can carry
   confirmation ([epias-collection](epias-collection.md)). A confirmation is carried over only while the code,
   the known IDs and the registered name still agree with what was confirmed; otherwise a person confirms
   again.
@@ -42,4 +41,3 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   purge resumes first in the next cycle. Purge scrubs addresses and links from notices while preserving
   transmission outcomes. A live forecast sender defers deletion of its own plant until it finishes or its
   database session ends.
-- Solcast accounts and request attempts survive the purge, so used quota is never refunded.

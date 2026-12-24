@@ -1,9 +1,8 @@
-# ruff: noqa: S603, S607 -- Fixed Docker, curl, gzip, sync and systemctl executables with argument lists.
+# ruff: noqa: S603, S607 -- Fixed Docker, curl, sync and systemctl executables with argument lists.
 import argparse
 import base64
 import dataclasses
 import datetime
-import gzip
 import hashlib
 import importlib
 import json
@@ -17,7 +16,6 @@ import tempfile
 import time
 import urllib.request
 import uuid
-import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from enum import StrEnum
@@ -74,28 +72,6 @@ COUNT_SQL = (
     "format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]::text "
     "FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace "
     "WHERE s.nspname = 'public' AND c.relkind = 'r' ORDER BY c.relname"
-)
-SOLCAST_COUNT_SQL = (
-    "SELECT count(*) FROM forecasts_forecastsnapshot s "
-    "JOIN forecasts_collectionjob j ON j.id = s.job_id "
-    "JOIN connections_sitebinding b ON b.id = j.binding_id "
-    "JOIN connections_provideraccount a ON a.id = b.provider_account_id "
-    "WHERE a.provider = 'solcast'"
-)
-# Same filter as SOLCAST_COUNT_SQL. CSV with control-byte delimiter and quote never quotes JSON
-# text, so each line is the JSON as is.
-SOLCAST_EXPORT_SQL = (
-    "COPY (SELECT row_to_json(e) FROM (SELECT s.id, a.provider, s.source_kind, j.endpoint, "
-    "s.issued_at, s.collected_at, s.available_at, s.coverage_start, s.coverage_end, "
-    "s.raw_payload, s.normalized_intervals, ARRAY(SELECT DISTINCT c.plant_id "
-    "FROM plants_plantconfiguration c WHERE c.binding_id = b.id ORDER BY c.plant_id) "
-    "AS plant_ids, row_to_json(j) AS job, row_to_json(b) AS binding "
-    "FROM forecasts_forecastsnapshot s "
-    "JOIN forecasts_collectionjob j ON j.id = s.job_id "
-    "JOIN connections_sitebinding b ON b.id = j.binding_id "
-    "JOIN connections_provideraccount a ON a.id = b.provider_account_id "
-    "WHERE a.provider = 'solcast') e ORDER BY e.id) "
-    "TO STDOUT WITH (FORMAT csv, DELIMITER E'\\x02', QUOTE E'\\x01', ENCODING 'UTF8')"
 )
 ROLE_CHECK_SQL = """DO $$
 BEGIN
@@ -259,18 +235,10 @@ class Host:
 
 
 @dataclasses.dataclass(frozen=True)
-class SolcastExport:
-    object: str
-    sha256: str
-    rows: int
-
-
-@dataclasses.dataclass(frozen=True)
 class Record:
     object: str
     sha256: str
     counts: dict[str, int]
-    solcast: SolcastExport | None = None
 
 
 def load_host(config_path: Path) -> Host:
@@ -370,17 +338,7 @@ def load_record(host: Host, name: str) -> Record | None:
         return None
     data = json.loads(path.read_text())
     counts = {str(table): int(count) for table, count in data["counts"].items()}
-    export = data.get("solcast")
-    solcast = (
-        None
-        if export is None
-        else SolcastExport(
-            object=str(export["object"]), sha256=str(export["sha256"]), rows=int(export["rows"])
-        )
-    )
-    return Record(
-        object=str(data["object"]), sha256=str(data["sha256"]), counts=counts, solcast=solcast
-    )
+    return Record(object=str(data["object"]), sha256=str(data["sha256"]), counts=counts)
 
 
 def require_object_name(name: str) -> None:
@@ -410,14 +368,6 @@ def verified_record(host: Host, name: str) -> tuple[Record, Path]:
         )
     archive = archive_path(host, name)
     require_kept(archive, record.sha256, "archive")
-    if PRERESET in name:
-        if record.solcast is None:
-            raise RefusedError(
-                f"The record of {name} names no verified Solcast export; "
-                "prepare keeps one beside each pre-reset archive."
-            )
-        export = archive_path(host, record.solcast.object)
-        require_kept(export, record.solcast.sha256, "Solcast export")
     return record, archive
 
 
@@ -987,78 +937,11 @@ def throwaway_database(host: Host, archive: Path) -> Iterator[str]:
         subprocess.run(["docker", "volume", "rm", volume], capture_output=True, check=False)
 
 
-@contextmanager
-def throwaway_copy(host: Host, archive: Path) -> Iterator[Callable[[str], str]]:
+def verify_archive(host: Host, archive: Path) -> dict[str, int]:
     with throwaway_database(host, archive) as container:
         query = ["docker", "exec", container, "psql", "-X", "-v", "ON_ERROR_STOP=1"]
         connection = ["-h", "127.0.0.1", "-U", "postgres", "-d", "pyracast"]
-        yield lambda sql: capture([*query, *connection, "-At", "-c", sql])
-
-
-def verify_archive(host: Host, archive: Path) -> dict[str, int]:
-    with throwaway_copy(host, archive) as query:
-        return parse_counts(query(COUNT_SQL))
-
-
-def export_name(archive: str) -> str:
-    return archive.removesuffix(".dump") + ".solcast.jsonl.gz"
-
-
-def exported_rows(path: Path, counted: int) -> int:
-    rows = 0
-    try:
-        # A zero-byte file reads as an empty gzip stream.
-        if path.stat().st_size == 0:
-            raise ValueError("the file holds no gzip member")
-        with gzip.open(path, "rb") as lines:
-            for line in lines:
-                if not isinstance(json.loads(line), dict):
-                    raise ValueError("a line is not a JSON object")
-                rows += 1
-    except (OSError, EOFError, ValueError, zlib.error) as error:
-        raise RuntimeError(f"{path} is not gzip-compressed JSON lines: {error}") from error
-    if rows != counted:
-        raise RuntimeError(
-            f"The Solcast export holds {rows} snapshots; the database counts {counted}."
-        )
-    return rows
-
-
-def export_solcast(host: Host, archive: str) -> SolcastExport:
-    name = export_name(archive)
-    packed = archive_path(host, name)
-    lines = packed.with_suffix("")
-    step("Exporting the Solcast snapshots")
-    with lines.open("wb") as stream:
-        subprocess.run(
-            [
-                *compose(host),
-                "exec",
-                "-T",
-                "--env",
-                "PGTZ=UTC",
-                "postgres",
-                "psql",
-                "-X",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-U",
-                "postgres",
-                "-d",
-                "pyracast",
-                "-c",
-                SOLCAST_EXPORT_SQL,
-            ],
-            stdout=stream,
-            check=True,
-            timeout=1200,
-        )
-    subprocess.run(["gzip", "--force", str(lines)], check=True, timeout=1200)
-    counted = int(psql(host, "pyracast", "-At", "-c", SOLCAST_COUNT_SQL))
-    rows = exported_rows(packed, counted)
-    step(f"Uploading gs://{host.bucket}/{name}")
-    upload_backup(host.bucket, name, packed)
-    return SolcastExport(object=name, sha256=file_sha256(packed), rows=rows)
+        return parse_counts(capture([*query, *connection, "-At", "-c", COUNT_SQL]))
 
 
 def download_archive(host: Host, name: str) -> Path:
@@ -1090,23 +973,12 @@ def download_archive(host: Host, name: str) -> Path:
     return archive
 
 
-def fetch_export(host: Host, archive: str, counted: int) -> SolcastExport:
-    name = export_name(archive)
-    step(f"Downloading gs://{host.bucket}/{name}")
-    path = download_archive(host, name)
-    rows = exported_rows(path, counted)
-    return SolcastExport(object=name, sha256=file_sha256(path), rows=rows)
-
-
 def fetch_record(host: Host, name: str) -> None:
     step(f"Downloading gs://{host.bucket}/{name}")
     archive = download_archive(host, name)
     step("Restoring it into a throwaway PostgreSQL")
-    with throwaway_copy(host, archive) as query:
-        counts = parse_counts(query(COUNT_SQL))
-        snapshots = int(query(SOLCAST_COUNT_SQL)) if PRERESET in name else None
-    solcast = None if snapshots is None else fetch_export(host, name, snapshots)
-    record = Record(object=name, sha256=file_sha256(archive), counts=counts, solcast=solcast)
+    counts = verify_archive(host, archive)
+    record = Record(object=name, sha256=file_sha256(archive), counts=counts)
     save_record(host, record)
 
 
@@ -1316,14 +1188,11 @@ def end_session(host: Host) -> None:
     host.session.unlink(missing_ok=True)
 
 
-def print_prepared(host: Host, record: Record, solcast: SolcastExport) -> None:
+def print_prepared(host: Host, record: Record) -> None:
     print("\nPre-reset archive verified: the restored copy has every table's live row count.")
     print(f"  Object:  gs://{host.bucket}/{record.object}")
     print(f"  SHA-256: {record.sha256}")
     print(f"  Archive: {archive_path(host, record.object)}")
-    print(f"  Solcast export: gs://{host.bucket}/{solcast.object}")
-    print(f"  Solcast SHA-256: {solcast.sha256}")
-    print(f"  Solcast snapshots: {solcast.rows}")
     # install-release.sh names a release directory <commit>-<image digest prefix>.
     print(f"  Release commit: {host.release_name.partition('-')[0]}")
     for key, value in sorted(release_values(host).items()):
@@ -1337,11 +1206,8 @@ def print_prepared(host: Host, record: Record, solcast: SolcastExport) -> None:
     earlier = sorted(path.name for path in host.state.glob("*.dump") if path.name != kept)
     if earlier:
         print(f"Earlier archives in {host.state}: {', '.join(earlier)}.")
-        print(
-            "Delete each with its .json record and Solcast export once their off-host copies "
-            "are verified."
-        )
-    print("The site is down. Copy the archive and the Solcast export off the host, then run:")
+        print("Delete each with its .json record once its off-host copy is verified.")
+    print("The site is down. Copy the archive off the host, then run:")
     print(f"  {host.command(f'reset --confirm {record.object}')}")
     print("To serve the previous release again instead, run:")
     print(f"  {host.command('abort')}")
@@ -1375,8 +1241,7 @@ def prepare(host: Host) -> None:
         live = table_counts(host)
         step("Restoring the archive into a throwaway PostgreSQL")
         require_equal_counts(live, verify_archive(host, archive), "Live and restored")
-        solcast = export_solcast(host, name)
-        record = Record(object=name, sha256=digest, counts=live, solcast=solcast)
+        record = Record(object=name, sha256=digest, counts=live)
         save_record(host, record)
         save_session(
             host,
@@ -1388,7 +1253,7 @@ def prepare(host: Host) -> None:
                 quiet_since_dump=True,
             ),
         )
-    print_prepared(host, record, solcast)
+    print_prepared(host, record)
 
 
 def require_unchanged_database(host: Host) -> None:

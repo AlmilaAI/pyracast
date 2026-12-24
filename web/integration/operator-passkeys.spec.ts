@@ -655,14 +655,12 @@ const guardedForms = [
     {
         form: "plant review",
         path: plantReview,
-        button: "Validate connection",
-        otherAction: "Approve plant",
+        button: "Approve plant",
         draft: [],
-        fields: { action: "validate" },
+        fields: { action: "approve" },
         saved: (page: Page) =>
             page.getByRole("status").filter({
-                hasText:
-                    "The current provider connection is validated. The plant can now be approved.",
+                hasText: "Plant approved.",
             }),
     },
 ];
@@ -683,10 +681,6 @@ for (const form of guardedForms) {
         if (form.draft.length > 0) await invitationLanguage.selectOption("en");
         for (const field of form.draft)
             await page.getByLabel(field.label).fill(field.value);
-        if (form.otherAction)
-            await expect(
-                page.getByRole("button", { name: form.otherAction }),
-            ).toBeEnabled();
         const body = page.locator("body");
         await body.evaluate((element) => {
             element.dataset.testHoldPasskey = "true";
@@ -707,79 +701,6 @@ for (const form of guardedForms) {
         expect(submittedFields(writes)).toMatchObject([form.fields]);
     });
 }
-
-test("historical Preview and Save each submit once with the original file after confirmation", async ({
-    page,
-    context,
-}) => {
-    await useSeededPasskey(page, context);
-    const path = referencePlant + "historical-import/";
-    await page.goto(path);
-    const writes = requestsAt(page, path);
-    const proofs = requestsAt(page, proof);
-    const waitForUpload = () =>
-        page.waitForResponse(
-            (response) =>
-                new URL(response.url()).pathname === path &&
-                response.request().method() === "POST",
-        );
-    const file = page.getByLabel("Drop a Solcast file here or choose a file");
-    const filename = "console-history.json";
-    await file.setInputFiles({
-        name: filename,
-        mimeType: "application/json",
-        buffer: Buffer.from(process.env.BROWSER_CONSOLE_HISTORY!),
-    });
-    const preview = page.getByRole("button", { name: "Preview file" });
-    const save = page.getByRole("button", { name: "Save historical data" });
-    const confirm = page.getByRole("checkbox", {
-        name: "This is historical model data for the selected reference configuration.",
-    });
-    const body = page.locator("body");
-    await body.evaluate((element) => {
-        element.dataset.testHoldPasskey = "true";
-    });
-    await preview.press("Enter");
-    await expect(body).toHaveAttribute("data-test-passkey-prompts", "1");
-    await expect(file).toHaveValue(new RegExp(filename + "$"));
-    await expect(preview).toBeEnabled();
-    expect(writes).toHaveLength(0);
-    const previewResponse = waitForUpload();
-    await body.evaluate((element) => {
-        delete element.dataset.testHoldPasskey;
-        window.dispatchEvent(new Event("testreleasepasskey"));
-    });
-    const previewed = await previewResponse;
-    expect(previewed.status()).toBe(200);
-    expect(await previewed.json()).toMatchObject({
-        can_save: true,
-        token: expect.any(String),
-    });
-    await expect(save).toBeVisible();
-    expect(writes.map((request) => request.method())).toEqual(["POST"]);
-    expect(proofMethods(proofs)).toEqual(["GET", "POST"]);
-
-    await confirm.check();
-    await expireProof(page);
-    const saveResponse = waitForUpload();
-    await save.click();
-    const saved = await saveResponse;
-    expect(saved.status()).toBe(200);
-    expect(await saved.json()).toMatchObject({
-        saved: true,
-        created: true,
-        interval_count: 1,
-    });
-    await expect(
-        page.getByRole("status").filter({
-            hasText: "Historical data saved.",
-        }),
-    ).toBeVisible();
-    await expect(body).toHaveAttribute("data-test-passkey-prompts", "2");
-    await expect(file).toHaveValue(new RegExp(filename + "$"));
-    expect(writes.map((request) => request.method())).toEqual(["POST", "POST"]);
-    expect(proofMethods(proofs)).toEqual(["GET", "POST", "GET", "POST"]);
-});
 
 test("retrospective Start confirms once and sends the selected dates once", async ({
     page,

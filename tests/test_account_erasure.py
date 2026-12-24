@@ -2,12 +2,11 @@ import io
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from functools import reduce
 from operator import or_
 from typing import Any
-from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -55,13 +54,8 @@ from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.accounts.processes import PROVIDER_SIGNUP_SESSION_KEY
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.change_requests.operations import reject_request, submit_production
-from pyracast.connections import operations as provider_operations
-from pyracast.connections.models import ProviderAccount, SiteBinding
 from pyracast.erasure import AdministersWorkspaceError, erase_account
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.forecasts.models import RequestAttempt
-from pyracast.forecasts.revalidation import RevalidationOutcome, revalidate_account
-from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.models import OutageCandidate
 from pyracast.notifications import outbox
 from pyracast.notifications.models import (
@@ -89,10 +83,8 @@ from pyracast.plants.models import (
 from pyracast.plants.production_changes import ProductionChange
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionLocationChangeRequest
-from pyracast.regions.operations import configure_binding
 from tests.support.account_sessions import capture_security_events
 from tests.support.api import verified_admin
-from tests.support.approvals import approve_region
 from tests.support.auth_lifecycle import submit
 from tests.support.change_request_boundaries import make_request_case, production_request
 from tests.support.company_registration import signup
@@ -103,15 +95,7 @@ from tests.support.concurrency import (
     row_locked_elsewhere,
     short_lock_timeout,
 )
-from tests.support.domain import (
-    NOW,
-    FakeAdapter,
-    System,
-    make_system,
-    plant_today,
-    provider_key,
-    with_provider_site,
-)
+from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.notifications import SLOT, member_set, prepare_without_wait
 from tests.support.plant_operations import make_plant, record_answered_partial_loss
 from tests.support.social_accounts import PROVIDERS, begin, complete, serve_provider_profile
@@ -1852,73 +1836,6 @@ def test_the_console_and_the_api_show_kept_history_under_the_anonymized_name(
     )
     assert detail.status_code == 200
     assert detail.json()["proposed_by"] == {"name": name}
-
-
-def test_an_erased_provider_account_authorizer_is_shown_only_by_the_anonymized_name() -> None:
-    system = with_provider_site(make_system())
-    person = person_with(PRIMARY, SECONDARY)
-    User.objects.filter(pk=person.pk).update(is_staff=True, is_superuser=True)
-    person.refresh_from_db()
-    account = provider_operations.create_account(
-        person,
-        provider="solcast",
-        external_account_id="authorized-owner",
-        api_key=provider_key("CURRENT"),
-        authorization_reference="Authorized service use",
-    )
-    binding = configure_binding(
-        person,
-        system.region.pk,
-        provider_account_id=account.pk,
-        site_id="authorized-site",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-        installation_date=date(2020, 1, 1),
-        settings_verification_reference="Verified site settings",
-    )
-    validate_binding(person, binding.pk, FakeAdapter(), timezone.now())
-    approve_region(person, system.region.pk, binding.pk, timezone.now(), verified_market_code=False)
-    provider_operations.replace_api_key(
-        person, account.pk, provider_key("REPLACEMENT"), expected_revision=1
-    )
-    lease = ProviderAccount.objects.get(pk=account.pk).revalidation_due_at
-    assert lease is not None
-
-    erase_account(person.pk, execute=True)
-    requests = MagicMock()
-    attempts = RequestAttempt.objects.filter(provider_account=account).count()
-
-    outcome = revalidate_account(
-        account.pk,
-        timezone.now(),
-        claim=lease,
-        adapter_for=lambda _: FakeAdapter(requests),
-    )
-
-    assert outcome == RevalidationOutcome.STOPPED
-    requests.assert_not_called()
-    assert RequestAttempt.objects.filter(provider_account=account).count() == attempts
-    assert ProviderAccount.objects.get(pk=account.pk).revalidation_due_at is None
-    assert SiteBinding.objects.get(pk=binding.pk).validated_credential_revision == 1
-    assert ProviderAccount.objects.get(pk=account.pk).authorized_by_id == person.pk
-    name = f"erased-{person.pk}"
-    client, _ = verified_admin()
-    account_page = client.get(reverse("admin:workspace_provider_account", args=(account.pk,)))
-    plant_page = client.get(reverse("admin:workspace_plant", args=(system.region.pk,)))
-
-    assert (account_page.status_code, plant_page.status_code) == (200, 200)
-    shown = {"account": account_page.content.decode(), "plant": plant_page.content.decode()}
-    assert [page for page, text in shown.items() if name not in text] == []
-    assert [page for page, text in shown.items() if ">None<" in text] == []
-    assert [
-        (page, value)
-        for page, text in shown.items()
-        for value in PERSONAL
-        if value.casefold() in text.casefold()
-    ] == []
-    history = shown["account"].split('id="history-title"', 1)[1]
-    assert history.count(name) == 2
-    assert "1 approved plant waits for revalidation with the current key." in shown["account"]
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])

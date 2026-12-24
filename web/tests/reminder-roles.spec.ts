@@ -3176,7 +3176,6 @@ test("the forecast email history shows its columns, the data time of a stale lat
                 ...whole,
                 forecast_status: "saved_complete",
                 forecast_complete: true,
-                stale: true,
                 late: true,
                 collected_at: "2026-01-01T06:30:00Z",
                 source_age_seconds: 5400,

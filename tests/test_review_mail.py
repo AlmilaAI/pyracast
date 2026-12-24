@@ -98,10 +98,9 @@ def approve(system: System) -> bool:
     return approve_region(
         system.admin,
         system.region.pk,
-        None,
         timezone.now(),
         verified_market_code=False,
-    ).changed
+    )
 
 
 def decide(system: System, decision: str, reason: str = REASON) -> bool:

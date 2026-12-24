@@ -1,8 +1,6 @@
 import math
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.contrib.auth.models import User
@@ -20,13 +18,6 @@ from pyracast.accounts.authorization import (
     require_platform_admin,
 )
 from pyracast.accounts.models import Tenant, WorkspaceRole
-from pyracast.connections.models import (
-    SITE_ID_PATTERN,
-    PowerBasis,
-    Provider,
-    ProviderAccount,
-    SiteBinding,
-)
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.regions.audit import record_audit
 from pyracast.regions.models import (
@@ -43,11 +34,6 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.review import SETUP_CHANGED, require_seen_status, set_review_status
 from pyracast.regions.zones import zone_at
-
-SITE_ID_REFUSED = _(
-    "The resource ID contains characters the provider does not use. "
-    "Use only letters, digits, hyphens and underscores."
-)
 
 
 def canonical_coordinate_decimal(value: float) -> Decimal:
@@ -191,11 +177,10 @@ def _require_free_target(tenant_id: int, latitude: float, longitude: float, regi
 
 
 def _awaits_first_setup(region: Region) -> bool:
-    """A plant that was never approved and has no connection for its current location loses
-    nothing when it moves, so its administrator moves it without an operator review."""
+    """A plant that was never approved loses nothing when it moves, so its administrator moves it
+    without an operator review."""
     return (
         region.status == RegionStatus.PENDING
-        and not SiteBinding.objects.filter(region=region, region_revision=region.revision).exists()
         and not AuditEvent.objects.filter(
             region=region, action=AuditAction.REGION_APPROVED
         ).exists()
@@ -472,102 +457,8 @@ def _save_reopened(region: Region, *fields: str) -> None:
     # One UPDATE: a second UPDATE of the row in the same transaction re-checks its tenant key
     # (FOR KEY SHARE) and deadlocks with a writer that locked the tenant before the region.
     if region.status == RegionStatus.PENDING:
-        region.approved_binding = None
         region.approved_revision = None
         region.approved_at = None
-        region.save(update_fields=("approved_binding", "approved_revision", "approved_at", *fields))
+        region.save(update_fields=("approved_revision", "approved_at", *fields))
     else:
         set_review_status(region, RegionStatus.PENDING, fields=fields)
-
-
-def _start_revision(actor: User, region: Region) -> None:
-    region.revision += 1
-    _save_reopened(region, "revision")
-    if RegionLocationChangeRequest.objects.filter(
-        region=region, status=LocationChangeStatus.PENDING
-    ).update(base_revision=region.revision):
-        record_audit(
-            actor=actor,
-            region=region,
-            action=AuditAction.LOCATION_CHANGE_REBASED,
-            revision=region.revision,
-        )
-
-
-def configure_binding(
-    actor: User,
-    region_id: int,
-    *,
-    provider_account_id: int,
-    site_id: str,
-    capacity_kw: float,
-    dc_capacity_kw: float | None = None,
-    power_basis: str = PowerBasis.AC,
-    capacity_semantics_verified: bool = False,
-    azimuth_degrees: float = 0,
-    losses_percent: float = 0,
-    installation_date: date | None = None,
-    settings_verification_reference: str = "",
-) -> SiteBinding:
-    require_platform_admin(actor)
-    if not site_id.strip() or len(site_id) > 200:
-        raise ValidationError(gettext("A provider site identity is required."))
-    if not re.fullmatch(SITE_ID_PATTERN, site_id.strip()):
-        raise ValidationError(SITE_ID_REFUSED)
-    if not math.isfinite(capacity_kw) or capacity_kw <= 0:
-        raise ValidationError(gettext("Positive finite capacity is required."))
-    if dc_capacity_kw is not None and (
-        isinstance(dc_capacity_kw, bool) or not math.isfinite(dc_capacity_kw) or dc_capacity_kw <= 0
-    ):
-        raise ValidationError(gettext("DC capacity must be finite and positive when specified."))
-    if power_basis not in PowerBasis.values:
-        raise ValidationError(gettext("An AC or DC power basis is required."))
-    if not capacity_semantics_verified:
-        raise ValidationError(gettext("A verified horizontal reference configuration is required."))
-    if not math.isfinite(azimuth_degrees) or not 0 <= azimuth_degrees < 360:
-        raise ValidationError(gettext("Azimuth must be between 0 and 360 degrees."))
-    if not math.isfinite(losses_percent) or not 0 <= losses_percent < 100:
-        raise ValidationError(gettext("Losses must be between 0 and 100 percent."))
-    with transaction.atomic():
-        region = Region.objects.active().select_for_update().get(pk=region_id)
-        current = SiteBinding.objects.filter(region=region, region_revision=region.revision).first()
-        if current is None and not SiteBinding.objects.filter(region=region).exists():
-            raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
-        account = ProviderAccount.objects.get(pk=provider_account_id, enabled=True)
-        reference = settings_verification_reference.strip()
-        if len(reference) > 500 or (
-            account.provider == Provider.SOLCAST and (not reference or installation_date is None)
-        ):
-            raise ValidationError(
-                gettext("Confirmed site settings and installation date are required.")
-            )
-        values = {
-            "provider_account": account,
-            "site_id": site_id.strip(),
-            "capacity_kw": capacity_kw,
-            "dc_capacity_kw": dc_capacity_kw,
-            "power_basis": power_basis,
-            "capacity_semantics_verified": capacity_semantics_verified,
-            "azimuth_degrees": azimuth_degrees,
-            "losses_percent": losses_percent,
-            "installation_date": installation_date,
-            "settings_verification_reference": reference or "fixture-development-only",
-            "latitude": region.latitude,
-            "longitude": region.longitude,
-            "timezone": region.timezone,
-        }
-        if current is not None and SiteBinding.objects.filter(pk=current.pk, **values).exists():
-            return current
-        if current is not None or region.approved_revision == region.revision:
-            _start_revision(actor, region)
-        binding = SiteBinding.objects.create(
-            region=region, region_revision=region.revision, **values
-        )
-        record_audit(
-            actor=actor,
-            region=region,
-            action=AuditAction.BINDING_CONFIGURED,
-            revision=region.revision,
-            details={"binding_id": binding.pk},
-        )
-    return binding

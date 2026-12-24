@@ -15,7 +15,7 @@ from django.utils import timezone, translation
 
 from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Tenant
-from pyracast.forecasts.models import DispatcherStatus, RequestAttempt
+from pyracast.forecasts.models import DispatcherStatus
 from pyracast.notifications.models import (
     NotificationDelivery,
     NotificationSettings,
@@ -42,17 +42,16 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatu
 from pyracast.regions.operations import request_location_change
 from pyracast.regions.review import set_review_status
 from tests.support.admin_setup import (
-    admin_system,
     form_fields,
     plant_without_declaration,
-    setup_input,
     submitted_plant,
 )
 from tests.support.api import verified_admin
-from tests.support.delivery_health import answering_broker, recent_forecast
-from tests.support.domain import declared_start, make_system, plant_today, with_provider_site
+from tests.support.delivery_health import answering_broker
+from tests.support.domain import declared_start, make_system, plant_today
 from tests.support.notifications import freeze, ready
 from tests.support.plant_operations import make_plant
+from tests.support.provider_rows import with_provider_rows
 from tests.support.weather_accounts import seed_calls
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -125,7 +124,7 @@ def test_workspace_requires_live_verified_platform_administrator(identity: str) 
 
 
 def test_workspace_search_filters_pagination_and_safe_cross_company_summaries() -> None:
-    system = admin_system()
+    system = make_system()
     submitted_plant(system)
     other = Tenant.objects.create(name="Different company")
     for index in range(21):
@@ -155,81 +154,17 @@ def test_workspace_search_filters_pagination_and_safe_cross_company_summaries() 
     summary = asdict(summarize_plant(workspace_regions().get(pk=system.region.pk)))
     assert summary["plant_name"] == "Customer solar park"
     assert summary["company"] == "Tenant"
-    assert "encrypted_api_key" not in str(summary)
     overview = overview_context()
     assert len(overview["review_plants"]) == 1
 
 
-def test_connection_validation_and_latest_forecast_are_independent_of_provider_collection() -> None:
-    system = with_provider_site(make_system(approved=True))
-    recent_forecast(system)
-    assert summarize_plant(workspace_regions().get(pk=system.region.pk)).latest_issue_at is None
-    assert summarize_plant(workspace_regions().get(pk=system.region.pk)).connection == "Healthy"
-    system.account.authentication_failed_revision = system.account.credential_revision
-    system.account.save(update_fields=("authentication_failed_revision",))
-    assert (
-        summarize_plant(workspace_regions().get(pk=system.region.pk)).connection
-        == "Needs attention"
-    )
-    system.account.authentication_failed_revision = None
-    system.account.request_blocked_until = timezone.now() + timedelta(hours=1)
-    system.account.save(update_fields=("authentication_failed_revision", "request_blocked_until"))
-    assert (
-        summarize_plant(workspace_regions().get(pk=system.region.pk)).connection == "Provider delay"
-    )
-    system.account.request_blocked_until = timezone.now() - timedelta(hours=1)
-    system.account.save(update_fields=("request_blocked_until",))
-    assert summarize_plant(workspace_regions().get(pk=system.region.pk)).connection == "Healthy"
-    system.binding.validated_credential_revision = 99
-    system.binding.save(update_fields=("validated_credential_revision",))
-    assert (
-        summarize_plant(workspace_regions().get(pk=system.region.pk)).connection
-        == "Needs validation"
-    )
-    system.binding.validated_at = system.binding.validated_credential_revision = None
-    system.binding.save(update_fields=("validated_at", "validated_credential_revision"))
-    assert (
-        summarize_plant(workspace_regions().get(pk=system.region.pk)).connection
-        == "Needs validation"
-    )
-    system.binding.health = "error"
-    system.binding.save(update_fields=("health",))
-    assert (
-        summarize_plant(workspace_regions().get(pk=system.region.pk)).connection
-        == "Needs attention"
-    )
-    system.binding.health = "healthy"
-    system.binding.save(update_fields=("health",))
-    system.account.enabled = False
-    system.account.save(update_fields=("enabled",))
-    assert (
-        summarize_plant(workspace_regions().get(pk=system.region.pk)).connection
-        == "Needs attention"
-    )
-    system.account.enabled = True
-    system.account.authorized_at = None
-    system.account.save(update_fields=("enabled", "authorized_at"))
-    assert (
-        summarize_plant(workspace_regions().get(pk=system.region.pk)).connection
-        == "Needs attention"
-    )
-    empty = Region.objects.create(
-        tenant=system.tenant, name="Empty", latitude=1, longitude=1, timezone="UTC"
-    )
-    summary = summarize_plant(workspace_regions().get(pk=empty.pk))
-    assert summary.connection == ""
-    assert summary.plant_name == "Empty"
-    assert summary.latest_issue_at is None
-
-
 def test_workspace_gets_render_without_provider_or_mail_io(monkeypatch: pytest.MonkeyPatch) -> None:
-    system = admin_system()
+    system = make_system()
     client, _ = verified_admin()
 
     def unexpected(*args: object, **kwargs: object) -> None:
         pytest.fail("GET attempted provider or email I/O")
 
-    monkeypatch.setattr("pyracast.platform_admin.plant_review.adapter_for", unexpected)
     monkeypatch.setattr("django.core.mail.send_mail", unexpected)
     for url in (
         "/admin/",
@@ -240,9 +175,6 @@ def test_workspace_gets_render_without_provider_or_mail_io(monkeypatch: pytest.M
     ):
         response = client.get(url)
         assert response.status_code == 200
-        assert b"original-fixture-key" not in response.content
-        assert system.account.encrypted_api_key.encode() not in response.content
-    assert not RequestAttempt.objects.exists()
     assert not NotificationDelivery.objects.exists()
 
 
@@ -579,7 +511,7 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     answering_broker(monkeypatch)
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     now = timezone.now()
     DispatcherStatus.objects.create(
         phase="notifications",
@@ -610,42 +542,22 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health(
     )
     freeze(delivery, ["customer@example.com"])
     context = operations_context()
-    assert context["collections"][0]["plant_name"] == "Site"
     assert context["deliveries"][0]["id"] == delivery.pk
     assert context["deliveries"][0]["status"] == "uncertain"
     assert context["deliveries"][0].get("recipient_count") == 1
     phases = {phase["label"]: phase for phase in context["dispatch_phases"]}
     assert phases["Notifications"]["state_label"] == "Running"
-    assert phases["Collection"]["state_label"] == "Needs attention"
+    assert phases["Shadow forecasts"]["state_label"] == "Needs attention"
     assert phases["Outage detection"]["state_label"] == "Needs attention"
     assert context["health"].counts["failed_notifications"] == 1
     assert context["health_summary"].checks
     system.region.deleted_at = now
     system.region.save(update_fields=("deleted_at",))
-    assert operations_context()["collections"] == []
     assert operations_context()["deliveries"] == []
 
 
-def test_current_authorization_is_required_before_the_approval_button_is_enabled() -> None:
-    system = admin_system()
-    system.binding.validated_at = timezone.now()
-    system.binding.validated_credential_revision = system.account.credential_revision
-    system.binding.save(update_fields=("validated_at", "validated_credential_revision"))
-    client, _ = verified_admin()
-    url = reverse("admin:workspace_plant", args=(system.region.pk,))
-    assert client.get(url).context["can_approve"] is True
-    system.account.authorized_at = None
-    system.account.save(update_fields=("authorized_at",))
-    assert client.get(url).context["can_approve"] is False
-    system.account.authorized_at = timezone.now()
-    system.account.save(update_fields=("authorized_at",))
-    system.binding.installation_date = None
-    system.binding.save(update_fields=("installation_date",))
-    assert client.get(url).context["can_approve"] is False
-
-
 def test_recent_work_uses_the_plant_name_with_a_location_fallback() -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
     now = timezone.now()
     schedule = ReminderSchedule.objects.create(
         configured_by=system.member, region=system.region, effective_from=now
@@ -658,11 +570,9 @@ def test_recent_work_uses_the_plant_name_with_a_location_fallback() -> None:
         available_at=now,
     )
     context = recent_work_context()
-    assert context["collections"][0]["plant_name"] == system.region.name
     assert context["deliveries"][0]["plant_name"] == system.region.name
     Plant.objects.create(region=system.region, name="Named solar plant")
     for context in (recent_work_context(), recent_work_context(system.region.pk, limit=5)):
-        assert context["collections"][0]["plant_name"] == "Named solar plant"
         assert context["deliveries"][0]["plant_name"] == "Named solar plant"
 
 
@@ -677,24 +587,6 @@ def test_workspace_logout_returns_to_shared_sign_in_and_requires_csrf() -> None:
     assert response.status_code == 302
     assert response.headers["Location"] == "/app/"
     assert client.get("/admin/").status_code == 302
-
-
-@pytest.mark.parametrize("mode", ["existing", "new"])
-def test_only_new_provider_accounts_require_a_daily_limit(mode: str) -> None:
-    system = admin_system()
-    client, _ = verified_admin()
-    response = client.post(
-        reverse("admin:workspace_plant", args=(system.region.pk,)),
-        setup_input(
-            system,
-            account_mode=mode,
-            daily_quota="",
-            external_account_id="New account",
-            api_key="synthetic-key",
-            authorization_reference="Authorized use",
-        ),
-    )
-    assert response.status_code == (302 if mode == "existing" else 400)
 
 
 def test_overview_keeps_the_oldest_pending_review_visible() -> None:
@@ -730,39 +622,6 @@ def test_review_rejects_a_decision_outside_the_visible_workflow(
     system.region.refresh_from_db()
     assert system.region.status == initial_status
     assert AuditEvent.objects.count() == initial_events
-
-
-@pytest.mark.parametrize("value", ["0", "11", "invalid"])
-def test_invalid_new_account_quota_has_one_specific_validation_error(value: str) -> None:
-    system = admin_system()
-    client, _ = verified_admin()
-    response = client.post(
-        reverse("admin:workspace_plant", args=(system.region.pk,)),
-        setup_input(
-            system,
-            account_mode="new",
-            daily_quota=value,
-            external_account_id="New account",
-            api_key="synthetic-key",
-            authorization_reference="Authorized use",
-        ),
-    )
-    assert response.status_code == 400
-    assert len(response.context["setup_form"].errors["daily_quota"]) == 1
-    assert "required" not in response.context["setup_form"].errors["daily_quota"][0].lower()
-
-
-def test_approved_plant_with_an_unvalidated_key_has_no_unavailable_approval_instruction() -> None:
-    system = with_provider_site(make_system(approved=True))
-    system.account.credential_revision += 1
-    system.account.save(update_fields=("credential_revision",))
-    client, _ = verified_admin()
-    response = client.get(reverse("admin:workspace_plant", args=(system.region.pk,)))
-    assert response.status_code == 200
-    assert response.context["can_approve"] is False
-    assert b'<span class="badge badge--approved">Approved</span>' in response.content
-    assert b"to enable approval" not in response.content
-    assert b">Approve plant</button>" not in response.content
 
 
 def test_console_links_open_the_account_route_and_no_customer_workspace_route() -> None:
