@@ -10,7 +10,7 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
     EpiasConnection,
     OfficialScheduleMapping,

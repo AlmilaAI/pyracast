@@ -51,8 +51,8 @@ def operator_console() -> tuple[Client, User]:
     return client, User.objects.get(pk=user.pk)
 
 
-def page(name: str, *args: object, **query: object) -> str:
-    address = reverse(f"admin:workspace_{name}", args=args)
+def page(route: str, *args: object, **query: object) -> str:
+    address = reverse(f"admin:workspace_{route}", args=args)
     return f"{address}?{urlencode(query)}" if query else address
 
 

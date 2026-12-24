@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from pyracast.db import limited_savepoint, read_snapshot
 from pyracast.incidents.models import PARTIAL_EFFECTS
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import (
     SpanTruth,
     counted_figure,

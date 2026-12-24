@@ -15,7 +15,7 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.errors import DomainError
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.operations import save_incident
-from pyracast.irradiance import local_day_bounds
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.as_issued_reads import SpanTruth
 from pyracast.outreach import evidence, operations, queue
 from pyracast.outreach.comparisons import compare_plant, drop_unused_comparisons
