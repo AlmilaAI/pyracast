@@ -1,0 +1,301 @@
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from scripts import draft_tests
+from scripts.check_stages import run_command
+from tests.support.isolated_git import git
+from tests.support.workflows import ci_jobs, commands, step, workflow
+
+PROJECT = Path(__file__).resolve().parents[1]
+MEASURED = {
+    "tests/test_quick.py": 100,
+    "tests/test_slow.py": 1000,
+    "tests/test_slow.py::test_slowest": 101,
+    "tests/test_other.py": 199,
+}
+
+
+def written(root: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def checkout(tmp_path: Path) -> Path:
+    written(
+        tmp_path,
+        {
+            str(draft_tests.DURATIONS): json.dumps(MEASURED),
+            "tests/e2e/test_signup_spec.py": 'run_spec("signup.spec.ts")',
+            "tests/e2e/test_language_spec.py": 'run_spec("language.spec.ts")',
+        },
+    )
+    return tmp_path
+
+
+def test_only_what_the_branch_adds_or_changes_against_its_base_is_listed(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    written(tmp_path, dict.fromkeys(("changed", "deleted", "changed on main"), "old\n"))
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "base")
+    git(tmp_path, "checkout", "-q", "-b", "branch")
+    written(tmp_path, {"changed": "new\n", "added with ş": "new\n"})
+    (tmp_path / "deleted").unlink()
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "commit", "-q", "-m", "branch")
+    git(tmp_path, "checkout", "-q", "main")
+    written(tmp_path, {"changed on main": "new\n"})
+    git(tmp_path, "commit", "-q", "-a", "-m", "main")
+    git(tmp_path, "merge", "-q", "--no-ff", "-m", "merge", "branch")
+
+    assert draft_tests.changed_files(tmp_path) == ["added with ş", "changed"]
+
+
+def test_each_changed_test_goes_to_the_suite_that_runs_it(checkout: Path) -> None:
+    found = draft_tests.draft_tests(
+        checkout,
+        [
+            "web/tests/plant-list.spec.ts",
+            "web/tests/support/server.ts",
+            "web/integration/signup.spec.ts",
+            "web/production-tests/release.spec.ts",
+            "tests/test_quick.py",
+            "tests/support/system.py",
+            "tests/conftest.py",
+            "src/pyracast/test_views.py",
+        ],
+    )
+
+    assert found == draft_tests.DraftTests(
+        python=["tests/test_quick.py"],
+        python_parts=1,
+        web=["tests/plant-list.spec.ts"],
+        web_parts=1,
+        scenarios=["tests/e2e/test_signup_spec.py"],
+        left_to_the_full_run=["web/production-tests/release.spec.ts"],
+    )
+
+
+def test_a_scenario_changed_on_both_sides_runs_once(checkout: Path) -> None:
+    changed = ["tests/e2e/test_signup_spec.py", "web/integration/signup.spec.ts"]
+
+    assert draft_tests.draft_tests(checkout, changed).scenarios == ["tests/e2e/test_signup_spec.py"]
+
+
+@pytest.mark.parametrize(
+    ("modules", "parts"),
+    [
+        ([], 0),
+        (["tests/test_quick.py"], 1),
+        (["tests/test_slow.py"], 2),
+        (["tests/test_slow.py", "tests/test_quick.py"], 3),
+        # A new module counts as an average one: 1400 s in three modules.
+        (["tests/test_new.py", "tests/test_quick.py"], 1),
+        (["tests/test_new.py", "tests/test_newer.py"], 2),
+        ([f"tests/test_new_{number}.py" for number in range(100)], draft_tests.MOST_PARTS),
+    ],
+)
+def test_a_long_list_of_modules_is_split_by_its_measured_time(
+    checkout: Path, modules: list[str], parts: int
+) -> None:
+    assert draft_tests.draft_tests(checkout, modules).python_parts == parts
+
+
+@pytest.mark.parametrize(("specs", "parts"), [(1, 1), (20, 1), (21, 2)])
+def test_a_long_list_of_specs_is_split_by_its_length(
+    checkout: Path, specs: int, parts: int
+) -> None:
+    changed = [f"web/tests/page-{number}.spec.ts" for number in range(specs)]
+
+    assert draft_tests.draft_tests(checkout, changed).web_parts == parts
+
+
+def listed(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, changed: list[str]
+) -> tuple[dict[str, str], str]:
+    monkeypatch.setattr(draft_tests, "changed_files", lambda _root: changed)
+    output, summary = checkout / "output", checkout / "summary"
+
+    assert (
+        draft_tests.main(
+            checkout, {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
+        )
+        == 0
+    )
+
+    lines = output.read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines), summary.read_text(encoding="utf-8")
+
+
+def test_the_jobs_and_the_summary_get_the_same_list(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outputs, summary = listed(
+        checkout,
+        monkeypatch,
+        [
+            "tests/test_slow.py",
+            "tests/test_quick.py",
+            "web/tests/format.spec.ts",
+            "web/integration/language.spec.ts",
+            "web/production-tests/release.spec.ts",
+        ],
+    )
+
+    assert outputs == {
+        "python": "tests/test_quick.py tests/test_slow.py",
+        "python-parts": "[1, 2, 3]",
+        "web": "tests/format.spec.ts",
+        "web-parts": "[1]",
+        "scenarios": "tests/e2e/test_language_spec.py",
+    }
+    assert [line.split(":")[0] for line in summary.splitlines() if line.startswith("- ")] == [
+        "- Static checks",
+        "- Python test modules (2 in 3 parts)",
+        "- Web specs (1)",
+        "- Browser scenarios (1)",
+        "- Only the full run tests",
+    ]
+
+
+def test_a_change_without_a_test_starts_no_test_job(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outputs, summary = listed(checkout, monkeypatch, ["docs/README.md"])
+
+    assert outputs == {
+        "python": "",
+        "python-parts": "[]",
+        "web": "",
+        "web-parts": "[]",
+        "scenarios": "",
+    }
+    assert "- Static checks\n- No test changed\n" in summary
+
+
+def test_the_parts_of_the_named_modules_together_run_exactly_those(tmp_path: Path) -> None:
+    written(
+        tmp_path,
+        {
+            "pytest.ini": "[pytest]\ntestpaths = tests\n",
+            str(draft_tests.DURATIONS): json.dumps(
+                {f"tests/test_{name}.py": 100 for name in ("first", "second", "unnamed")}
+            ),
+            **{
+                f"tests/test_{name}.py": "def test_one(): pass\ndef test_two(): pass\n"
+                for name in ("first", "second", "unnamed")
+            },
+        },
+    )
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("COV_CORE_", "COVERAGE_", "PYRACAST_TEST_SHARD"))
+    } | {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTEST_ADDOPTS": "", "PYTHONPATH": str(PROJECT)}
+
+    def ran(shard: str) -> list[str]:
+        output = tmp_path / shard.replace("/", "-")
+        output.mkdir()
+        shares = {"PYRACAST_TEST_SHARD": shard, "PYRACAST_TEST_SHARD_OUTPUT": str(output)}
+        command = [sys.executable, "-m", "pytest", "-p", "xdist.plugin", "-n", "1"]
+        named = ["-p", "scripts.pytest_shard", "tests/test_first.py", "tests/test_second.py"]
+        result = run_command([*command, *named], tmp_path, environment | shares, capture=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return list(json.loads((output / "results.json").read_text(encoding="utf-8")))
+
+    every = [
+        f"tests/test_{module}.py::test_{case}"
+        for module in ("first", "second")
+        for case in ("one", "two")
+    ]
+    assert sorted(ran("1/2") + ran("2/2")) == every
+    assert sorted(ran("1/1")) == every
+
+
+def draft() -> dict[Any, Any]:
+    return workflow("draft.yml")
+
+
+def test_a_draft_runs_beside_the_full_run_and_stops_for_a_newer_push_or_the_ready_state() -> None:
+    document = draft()
+    in_draft = "${{ github.event.pull_request.draft }}"
+
+    assert document[True] == {"pull_request": workflow("ci.yml")[True]["pull_request"]}
+    assert "ready_for_review" in document[True]["pull_request"]["types"]
+    assert document["concurrency"] == {
+        "group": "draft-${{ github.event.pull_request.number }}",
+        "cancel-in-progress": True,
+    }
+    for name, job in document["jobs"].items():
+        if "needs" in job:
+            assert job["needs"] == "changed_tests", name
+            assert job["if"].startswith("needs.changed_tests.outputs."), name
+        else:
+            assert job["if"] == in_draft, name
+
+
+def test_a_draft_run_holds_no_secret_and_writes_nothing() -> None:
+    document = draft()
+
+    assert document["permissions"] == {"contents": "read"}
+    assert document["cache-mode"] == "read"
+    assert "secrets." not in json.dumps(document["jobs"])
+    assert [job for job in document["jobs"].values() if "permissions" in job] == []
+
+
+def test_a_draft_job_name_is_never_the_name_of_a_job_of_the_full_run() -> None:
+    full = {job["name"] for job in ci_jobs().values()}
+
+    assert not full & {job["name"] for job in draft()["jobs"].values()}
+
+
+OWN_STEPS = {
+    "static": [],
+    "python_part": ["Run the changed Python tests"],
+    "web_part": [
+        "Build the app for the changed specs",
+        "Run the changed specs",
+        "Upload Playwright failure traces",
+    ],
+    "browser_scenarios": ["Run the changed browser scenarios against Django and PostgreSQL"],
+}
+
+
+def test_a_draft_sets_up_its_jobs_with_the_steps_of_the_full_run() -> None:
+    known = [candidate for job in ci_jobs().values() for candidate in job["steps"]]
+    jobs = draft()["jobs"]
+
+    assert jobs.keys() == {"changed_tests", *OWN_STEPS}
+    for name, own in OWN_STEPS.items():
+        steps = jobs[name]["steps"]
+        assert [found["name"] for found in steps if found not in known] == own, name
+        assert jobs[name]["env"] == ci_jobs()[name]["env"], name
+        # The Python and web parts of the full run also repeat a failed checkout.
+        needed = {found["id"] for found in ci_jobs()[name]["steps"] if "id" in found}
+        missing = needed - {found["id"] for found in steps}
+        assert missing <= {
+            *("checkout_first", "checkout_wait", "checkout_retry", "evidence", "summary"),
+            *("migrate", "migration_check", "application_check", "wheel", "wheel_import"),
+            "build_and_test",
+        }, name
+
+
+def test_a_draft_runs_its_tests_as_the_full_run_does() -> None:
+    jobs = draft()["jobs"]
+    python = step(jobs["python_part"], "Run the changed Python tests")
+    full = step(ci_jobs()["python_part"], "Run the Python tests")
+
+    joined = " ".join(python["run"].replace("\\\n", "").split())
+    command, arguments = full["run"].split(" -- ")
+    assert f"{command} -- --no-cov {arguments} " in joined
+    assert python["env"].items() >= full["env"].items()
+    assert python["timeout-minutes"] == full["timeout-minutes"]
+    assert "--reporter=list,./testing/failure-reporter.ts" in commands(jobs["web_part"])
+    assert "-p scripts.pytest_shard" in commands(jobs["browser_scenarios"])

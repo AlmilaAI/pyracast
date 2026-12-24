@@ -2365,6 +2365,7 @@ SLIM_JOBS = {
         "web_coverage",
         *STOP_JOBS,
     },
+    "draft.yml": {"changed_tests"},
     "release.yml": {"authorize", "cleanup"},
     SCHEDULED_AUDIT: {"audit"},
 }
@@ -2429,6 +2430,7 @@ def test_every_slim_job_fits_the_slim_runner_and_its_python() -> None:
         scripts |= set(SYSTEM_PYTHON_SCRIPT.findall(commands(job)))
     assert scripts == {
         "scripts/ci_result.py",
+        "scripts/draft_tests.py",
         "scripts/same_tree.py",
         "deploy/release_authorization.py",
         "deploy/release_scope.py",

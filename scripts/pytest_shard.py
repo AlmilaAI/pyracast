@@ -34,8 +34,8 @@ FAILED = {"failed", "error"}
 
 def parse_shard(value: str) -> tuple[int, int]:
     index, count = (int(part) for part in value.split("/"))
-    if not 1 <= index <= count or count < 2:
-        raise ValueError("A shard must be INDEX/COUNT with 1 <= INDEX <= COUNT and COUNT >= 2")
+    if not 1 <= index <= count:
+        raise ValueError("A shard must be INDEX/COUNT with 1 <= INDEX <= COUNT")
     return index, count
 
 
