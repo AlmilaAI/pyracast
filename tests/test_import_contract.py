@@ -47,6 +47,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("plants",),
     ("operator_commands",),
     ("hosted_weather", "incidents", "metering"),
+    ("weather_centres",),
     ("method_forecasts",),
     ("change_requests", "notifications", "outreach"),
     ("trash", "purge_warning", "retention", "erasure"),
@@ -280,12 +281,17 @@ def test_hosted_inputs_do_not_enter_customer_paths() -> None:
     for source, tree in trees:
         for target, _ in _internal(tree, set(modules)):
             if target.split(".")[0] == "hosted_weather":
-                assert source.split(".")[0] in {"hosted_weather", "method_forecasts"}
+                assert source.split(".")[0] in {
+                    "hosted_weather",
+                    "weather_centres",
+                    "method_forecasts",
+                }
             if target.split(".")[0] == "openmeteo":
                 assert source.split(".")[0] in {
                     "openmeteo",
                     "hosted_weather",
                     "openmeteo_fetch",
+                    "weather_centres",
                     "method_forecasts",
                 }
 

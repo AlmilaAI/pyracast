@@ -42,6 +42,7 @@ from pyracast.platform_admin.recipient_limit import crowded_plants, newly_paused
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
     STOP_REASONS,
+    collected_sources,
     stopped_reason,
     weather_history_notices,
 )
@@ -228,6 +229,7 @@ def settings(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     context.update(
         **weather_history_notices(request),
         weather_history_form=form,
+        collected_sources=collected_sources(),
         weather_budget=budget,
         weather_calls_used=number_format(budget.calls_used, force_grouping=True),
         weather_month_limit=number_format(budget.calls_per_month, force_grouping=True),

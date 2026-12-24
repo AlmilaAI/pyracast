@@ -62,6 +62,7 @@ from pyracast.orchestration.background import (
     dispatch_forward_forecast_updates,
 )
 from pyracast.orchestration.kinds import (
+    CENTRE_RUN,
     COLLECTION,
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
@@ -89,6 +90,7 @@ from pyracast.purge_warning import warn_before_purge
 from pyracast.retention import RETENTION
 from pyracast.shutdown import ShutdownRequest
 from pyracast.trash import purge_expired
+from pyracast.weather_centres.collection import dispatch_centre_run
 
 logger = logging.getLogger(__name__)
 # Mail waits for a code in an open browser, so it is published between the regular cycles too.
@@ -329,6 +331,7 @@ def phases(
                         )
                     )
                     + dispatch_background(_background_actors(actors), admission=admission)
+                    + dispatch_centre_run(actors[CENTRE_RUN.actor], now=now)
                 )
             ),
         ),

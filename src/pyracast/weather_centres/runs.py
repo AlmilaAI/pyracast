@@ -1,0 +1,82 @@
+"""Which model runs of the weather centres are read, and when."""
+
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from enum import IntEnum, StrEnum
+
+HOUR = timedelta(hours=1)
+DAY = timedelta(days=1)
+# A run counts for a day when it lay at the source at the last look of the morning before.
+LAST_LOOK_UTC = time(5, 50)
+
+
+class Source(IntEnum):
+    ENSEMBLE = 1
+    MET_OFFICE = 2
+    CLOUD_LAYERS = 3
+
+
+class Road(StrEnum):
+    GOOGLE = "google"
+    AWS = "aws"
+    AZURE = "azure"
+
+
+# The files are the same on every road of a source.
+ROADS = {
+    Source.ENSEMBLE: (Road.GOOGLE, Road.AWS),
+    Source.MET_OFFICE: (Road.AWS, Road.AZURE),
+    Source.CLOUD_LAYERS: (Road.AWS,),
+}
+
+
+def last_look(day: date) -> datetime:
+    return datetime.combine(day - DAY, LAST_LOOK_UTC, UTC)
+
+
+@dataclass(frozen=True, order=True)
+class Run:
+    """One model run, read for the forecast of one UTC day."""
+
+    source: Source
+    starts_at: datetime
+
+    @property
+    def day(self) -> date:
+        """The day after the first last look that follows the run."""
+        return (self.starts_at + timedelta(hours=42)).date()
+
+    @property
+    def job(self) -> int:
+        """The number under which a message names the run."""
+        return int(self.starts_at.timestamp()) // 3600 * 10 + self.source
+
+    @classmethod
+    def of_job(cls, number: int) -> Run:
+        hours, source = divmod(number, 10)
+        return cls(Source(source), datetime.fromtimestamp(hours * 3600, UTC))
+
+    def hours_to(self, hour: int) -> int:
+        """From the run to an hour of its day."""
+        midnight = datetime.combine(self.day, time(), UTC)
+        return (midnight - self.starts_at) // HOUR + hour
+
+
+def _run(source: Source, day: date, hours_before: int) -> Run:
+    return Run(source, datetime.combine(day, time(), UTC) - hours_before * HOUR)
+
+
+def ensemble_run(day: date) -> Run:
+    return _run(Source.ENSEMBLE, day, 30)
+
+
+def evening_run(day: date) -> Run:
+    return _run(Source.MET_OFFICE, day, 30)
+
+
+def morning_run(day: date) -> Run:
+    return _run(Source.MET_OFFICE, day, 24)
+
+
+def cloud_run(day: date) -> Run:
+    return _run(Source.CLOUD_LAYERS, day, 36)
