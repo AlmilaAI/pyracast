@@ -72,6 +72,7 @@ from pyracast.orchestration.kinds import (
     METHOD_ISSUE,
     MORNING_WEATHER,
     OUTBOUND_MAIL,
+    OUTREACH_MAIL,
     PRODUCTION_IMPORT,
     REMINDER,
     RETROSPECTIVE_UNIT,
@@ -84,6 +85,7 @@ from pyracast.orchestration.kinds import (
 from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.orchestration.restore_hold import standing_hold
+from pyracast.outreach.runtime import publish_outreach_mail
 from pyracast.purge_warning import warn_before_purge
 from pyracast.retention import RETENTION
 from pyracast.shutdown import ShutdownRequest
@@ -401,9 +403,12 @@ def _wait_publishing_mail(
     return False
 
 
-def _publish_between_cycles(mail: Actor[[int], None], refill: BackgroundRefill) -> None:
-    publish_outbound_mail(mail)
+def _publish_between_cycles(
+    actors: Mapping[str, Actor[[int], None]], refill: BackgroundRefill
+) -> None:
+    publish_outbound_mail(actors[OUTBOUND_MAIL.actor])
     refill()
+    publish_outreach_mail(actors[OUTREACH_MAIL.actor])
 
 
 def _cycle(
@@ -412,7 +417,6 @@ def _cycle(
     """One cycle; what the ticks until the next one publish, or None when they may publish
     nothing. While a restore hold stands no phase runs, and only mail a person asked for goes
     out; a hold that cannot be read runs and publishes nothing."""
-    mail = actors[OUTBOUND_MAIL.actor]
     try:
         close_old_connections()
         hold = standing_hold()
@@ -425,13 +429,19 @@ def _cycle(
         failures = dispatch_cycle(actors, timezone.now(), sweep_turn=sweep_turn)
         if failures and not loop:
             raise CommandError("Failed dispatch phase(s): " + ", ".join(failures))
-        return partial(_publish_between_cycles, mail, BackgroundRefill(_background_actors(actors)))
+        return partial(
+            _publish_between_cycles, actors, BackgroundRefill(_background_actors(actors))
+        )
     logger.info(
         "dispatch_held_after_restore recovery=%s restored_at=%s",
         hold.recovery,
         hold.restored_at.isoformat(),
     )
-    publish = partial(publish_outbound_mail, mail, requested_mail(hold.archive_last_mail_id))
+    publish = partial(
+        publish_outbound_mail,
+        actors[OUTBOUND_MAIL.actor],
+        requested_mail(hold.archive_last_mail_id),
+    )
     try:
         publish()
     except Exception as error:

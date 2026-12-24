@@ -8,6 +8,16 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n > 1);\n"
 
+msgid "%(address)s does not want our emails."
+msgstr "%(address)s yazmamızı istemiyor."
+
+msgid ""
+"%(address)s is not checked in İYS, the state's register for promotional "
+"emails. The fine starts at %(amount)s TL in %(year)s."
+msgstr ""
+"%(address)s İYS’de kontrol edilmedi. İYS, devletin tanıtım e-postası "
+"kaydıdır; cezası %(year)s yılında %(amount)s TL’den başlıyor."
+
 msgid "%(count)s arrays"
 msgstr "%(count)s dizi"
 
@@ -87,6 +97,11 @@ msgid_plural "%(counter)s members"
 msgstr[0] "%(counter)s üye"
 msgstr[1] "%(counter)s üye"
 
+msgid "%(counter)s person"
+msgid_plural "%(counter)s people"
+msgstr[0] "%(counter)s kişi"
+msgstr[1] "%(counter)s kişi"
+
 msgid "%(counter)s plant"
 msgid_plural "%(counter)s plants"
 msgstr[0] "%(counter)s santral"
@@ -139,6 +154,9 @@ msgstr "%(member)s çalışma alanından çıkarıldı."
 msgid "%(model)s: unreadable at the morning update of %(day)s"
 msgstr "%(model)s: %(day)s sabah güncellemesinde okunamadı"
 
+msgid "%(name)s added."
+msgstr "%(name)s eklendi."
+
 msgid "%(name)s is already the workspace name."
 msgstr "Çalışma alanının adı zaten %(name)s."
 
@@ -182,6 +200,11 @@ msgstr ""
 "%(wanted)s günün %(usable)s kadarı kullanılabilir · %(held)s zaten mevcut · "
 "%(bought)s alındı · %(left)s kaldı"
 
+msgid ""
+"%(words)s words. An email of up to %(long_text)s words is read more often."
+msgstr ""
+"%(words)s kelime. En çok %(long_text)s kelimelik e-posta daha çok okunur."
+
 msgid "(%(count)s already saved)"
 msgstr "(%(count)s zaten kayıtlı)"
 
@@ -190,6 +213,9 @@ msgstr "(Türkiye saati)"
 
 msgid "30 minutes"
 msgstr "30 dakika"
+
+msgid "5 minutes after you send"
+msgstr "Gönderdikten 5 dakika sonra"
 
 msgid "60 minutes"
 msgstr "60 dakika"
@@ -305,6 +331,9 @@ msgstr "Tamamlanmasına yaklaşık %(days)s gün kaldı"
 msgid "About %(duration)s left"
 msgstr "Yaklaşık %(duration)s kaldı"
 
+msgid "About to leave"
+msgstr "Gidecekler"
+
 msgid "Above the plant's capacity"
 msgstr "Santralin kurulu gücünün üstünde"
 
@@ -359,6 +388,9 @@ msgstr "Geçiş anahtarı ekle"
 msgid "Add a passkey in the console to make changes."
 msgstr "Değişiklik yapmak için konsolda bir geçiş anahtarı ekleyin."
 
+msgid "Add a person"
+msgstr "Yeni kişi ekle"
+
 msgid "Add a second passkey on another device in case you lose this one."
 msgstr ""
 "Bunu kaybetme ihtimaline karşı başka bir cihaza ikinci bir geçiş anahtarı "
@@ -379,6 +411,9 @@ msgstr "İstasyon ekle"
 msgid "Add the first plant"
 msgstr "İlk santrali ekle"
 
+msgid "Add the person"
+msgstr "Kişiyi ekle"
+
 msgid "Add this plant's Solcast account"
 msgstr "Bu santralin Solcast hesabını ekle"
 
@@ -387,6 +422,13 @@ msgstr "Eklendi: %(date)s"
 
 msgid "Additional market units"
 msgstr "Ek piyasa birimleri"
+
+msgid "Address"
+msgstr "Adres"
+
+msgctxt "email address"
+msgid "Address"
+msgstr "Adres"
 
 msgid "Administrator"
 msgstr "Yönetici"
@@ -419,6 +461,10 @@ msgstr "Sonra"
 msgid "After this, your authenticator app and recovery codes no longer work."
 msgstr "Bundan sonra doğrulama uygulamanız ve kurtarma kodlarınız çalışmaz."
 
+msgid "All"
+msgstr "Tümü"
+
+msgctxt "emails"
 msgid "All"
 msgstr "Tümü"
 
@@ -505,6 +551,9 @@ msgstr ""
 "Bu kayıtta başka bir değişiklik sürüyor; hiçbir şey kaydedilmedi. Biraz "
 "sonra yeniden deneyin."
 
+msgid "Another company"
+msgstr "Başka firma"
+
 msgid ""
 "Another import is already open on this plant. Finish or cancel it before "
 "uploading a new file."
@@ -527,6 +576,9 @@ msgstr "Yanıt"
 
 msgid "Answer about a stop taken back"
 msgstr "Duruş yanıtı geri alındı"
+
+msgid "Answered"
+msgstr "Yanıt geldi"
 
 msgid "Any status"
 msgstr "Tüm durumlar"
@@ -605,6 +657,11 @@ msgid ""
 msgstr ""
 "En az 20 istekte hava verisi alınamadı. Ayarlar'dan noktayı kontrol edin."
 
+msgid ""
+"At most %(limit)s emails leave on one day; %(left)s places are left on this "
+"one."
+msgstr "Günde en çok %(limit)s e-posta gider; o gün için %(left)s yer kaldı."
+
 msgid "Attempt limit reached"
 msgstr "Deneme sınırına ulaşıldı"
 
@@ -662,6 +719,9 @@ msgstr "Azimut / kayıplar"
 
 msgid "Azimuth must be between 0 and 360 degrees."
 msgstr "Azimut 0 ile 360 derece arasında olmalıdır."
+
+msgid "Back"
+msgstr "Geri"
 
 msgid "Back to plan history"
 msgstr "Plan geçmişine dön"
@@ -787,6 +847,9 @@ msgstr "Değişiklik talepleri"
 msgid "Change the EIC code"
 msgstr "EIC kodunu değiştir"
 
+msgid "Change the text"
+msgstr "Yazıyı değiştir"
+
 msgid "Change workspace administrator"
 msgstr "Çalışma alanı yöneticisini değiştir"
 
@@ -897,6 +960,9 @@ msgstr "Hava verisi hesabının koşullarını kontrol edin."
 msgid "Check the weight rules."
 msgstr "Ağırlık kurallarını kontrol edin."
 
+msgid "Check these words: %(words)s. Promise only what we keep."
+msgstr "Şu sözlere bir daha bakın: %(words)s. Yalnız tutacağımız sözü verin."
+
 msgid "Checked at"
 msgstr "Kontrol zamanı"
 
@@ -974,6 +1040,9 @@ msgid ""
 "evidence."
 msgstr ""
 "Olası kesintinin gözlem kanıtlarıyla örtüşen bir kesinti dönemi seçin."
+
+msgid "Choose at least one person."
+msgstr "En az bir kişi seçin."
 
 msgid "Choose each member's role once."
 msgstr "Her üyenin rolünü bir kez seçin."
@@ -1089,8 +1158,23 @@ msgstr "Veri toplama işleri"
 msgid "Collection progress"
 msgstr "Arşivleme durumu"
 
+msgid "Companies"
+msgstr "Firmalar"
+
+msgid "Company"
+msgstr "Firma"
+
+msgid "Company name"
+msgstr "Firmanın adı"
+
 msgid "Complete the plant's technical details before sending it for approval."
 msgstr "Santrali onaya göndermeden önce teknik bilgilerini tamamlayın."
+
+msgid "Complete the sender's details before the first email."
+msgstr "İlk e-postadan önce gönderen bilgilerini tamamlayın."
+
+msgid "Complete the sender's details first."
+msgstr "Önce gönderen bilgilerini tamamlayın."
 
 msgid "Completion time unavailable"
 msgstr "Tamamlanma süresi hesaplanamıyor"
@@ -1195,6 +1279,9 @@ msgstr ""
 
 msgid "Consumers"
 msgstr "Tüketiciler"
+
+msgid "Continue: look at the email"
+msgstr "Devam: e-postaya bak"
 
 msgid "Contract"
 msgstr "Sözleşme"
@@ -1322,6 +1409,9 @@ msgstr "Geciken gölge güncellemeleri"
 msgid "Delayed shared meter collection"
 msgstr "Geciken paylaşılan sayaç toplama"
 
+msgid "Delete the draft"
+msgstr "Taslağı sil"
+
 msgid "Deleted plants"
 msgstr "Silinen santraller"
 
@@ -1359,6 +1449,9 @@ msgstr "Saptandı"
 msgid "Diagnostics: %(calls)s calls · %(weight)s weight"
 msgstr "Tanı istekleri: %(calls)s çağrı · %(weight)s ağırlık"
 
+msgid "Did not arrive"
+msgstr "Adrese ulaşmadı"
+
 msgid "Direction (° from north)"
 msgstr "Yön (kuzeyden °)"
 
@@ -1394,6 +1487,9 @@ msgstr "Biten: %(done)s / %(total)s"
 
 msgid "Downloading weather history."
 msgstr "Hava durumu geçmişi indiriliyor."
+
+msgid "Draft"
+msgstr "Taslak"
 
 msgid "Drop a Solcast file here or choose a file"
 msgstr "Solcast dosyasını buraya bırakın veya dosya seçin"
@@ -1573,6 +1669,15 @@ msgstr "E-posta adresi"
 msgid "Email authentication failures"
 msgstr "E-posta kimlik doğrulama hataları"
 
+msgid "Email pages"
+msgstr "E-posta sayfaları"
+
+msgid "Emails"
+msgstr "E-postalar"
+
+msgid "Emails open only with a passkey."
+msgstr "E-postalar yalnızca geçiş anahtarıyla açılır."
+
 msgid "End"
 msgstr "Bitiş"
 
@@ -1588,16 +1693,25 @@ msgstr ""
 msgid "End the active support visit before connecting a market code."
 msgstr "Piyasa kodu bağlamadan önce etkin destek ziyaretini sonlandırın."
 
+msgid "End the active support visit before opening emails."
+msgstr "E-postaları açmadan önce açık destek ziyaretini bitirin."
+
 msgid "End the active support visit before reviewing weather grid changes."
 msgstr ""
 "Hava ızgarası değişikliklerini incelemeden önce aktif destek ziyaretini "
 "bitirin."
+
+msgid "End the active support visit before writing emails."
+msgstr "E-posta yazmadan önce açık destek ziyaretini bitirin."
 
 msgid "Energy (MWh)"
 msgstr "Enerji (MWh)"
 
 msgid "Energy delivered to the grid"
 msgstr "Şebekeye verilen enerji"
+
+msgid "Enter"
+msgstr "Gir"
 
 msgid "Enter 16 characters."
 msgstr "16 karakter girin."
@@ -1688,6 +1802,9 @@ msgstr "Başlangıç ve bitiş tarihlerini birlikte girin."
 
 msgid "Enter either DC share for every array or DC power for every array."
 msgstr "Her dizi için yalnızca DC payı ya da yalnızca DC gücü girin."
+
+msgid "Enter it in İYS by %(day)s."
+msgstr "İYS’ye son giriş günü: %(day)s."
 
 msgid "Enter less than the panel capacity of %(value)s %(unit)s."
 msgstr "%(value)s %(unit)s panel gücünden az bir değer girin."
@@ -2047,6 +2164,9 @@ msgstr "%(first)s tarihinden itibaren · %(basis)s"
 msgid "From weather data"
 msgstr "Hava verilerinden"
 
+msgid "Full name"
+msgstr "Ad soyad"
+
 msgid "Full stops not checked"
 msgstr "Tam duruşlar denetlenmiyor"
 
@@ -2089,6 +2209,23 @@ msgstr "Geçmiş günler için üretim tahmini"
 
 msgid "Generation type"
 msgstr "Üretim türü"
+
+msgid ""
+"Google accepts no more emails from this mailbox today. Choose the next "
+"workday."
+msgstr ""
+"Google bugün bu kutudan başka e-posta kabul etmiyor. Sonraki iş gününü "
+"seçin."
+
+msgid "Google refused it"
+msgstr "Google kabul etmedi"
+
+msgid ""
+"Google refused the mailbox that sends your emails to companies. Connect it "
+"again; the daily forecast email is not affected."
+msgstr ""
+"Google, firmalara yazdığınız e-postaların kutusunu kabul etmedi. Yeniden "
+"bağlayın; günlük tahmin e-postası etkilenmez."
 
 msgid "Grid cell"
 msgstr "Izgara hücresi"
@@ -2168,6 +2305,9 @@ msgstr "Geçmiş veri toplama aralığı kapandı"
 msgid "Hourly source unknown"
 msgstr "Saatlik kaynak bilinmiyor"
 
+msgid "I checked it"
+msgstr "Kontrol ettim"
+
 msgid ""
 "I have reviewed the affected forecasts and want to withdraw this observation"
 " from future use."
@@ -2175,11 +2315,24 @@ msgstr ""
 "Etkilenen tahminleri inceledim ve bu gözlemi gelecekteki kullanımlardan geri"
 " çekmek istiyorum."
 
+msgid "I registered"
+msgstr "Kaydoldum"
+
 msgid ""
 "I verified a horizontal reference and matching power and capacity "
 "units/basis"
 msgstr ""
 "Yatay referansı ve eşleşen güç ile kapasite birimlerini/esasını doğruladım"
+
+msgid ""
+"If you found an employee's address on the web, do not write; call first. The"
+" personal data fine starts at %(amount)s TL in %(year)s."
+msgstr ""
+"Çalışanın adresini internetten bulduysanız yazmayın, önce arayın. Kişisel "
+"veri cezası %(year)s yılında %(amount)s TL’den başlıyor."
+
+msgid "If you have one."
+msgstr "Varsa yazın."
 
 msgid "Import historical Solcast data"
 msgstr "Geçmiş Solcast verilerini yükle"
@@ -2385,6 +2538,12 @@ msgstr "Önce çalışma alanı yöneticisini davet edin."
 msgid "Invite workspace administrator"
 msgstr "Çalışma alanı yöneticisi davet et"
 
+msgid "It did not reach the address"
+msgstr "Adrese ulaşmadı"
+
+msgid "It is leaving now and can no longer be stopped."
+msgstr "Şu an gidiyor, artık durdurulamaz."
+
 msgid "It runs in the background; you can close this page."
 msgstr "Arka planda sürer; sayfayı kapatabilirsiniz."
 
@@ -2402,6 +2561,9 @@ msgstr "Tür"
 
 msgid "Language"
 msgstr "Dil"
+
+msgid "Last 90 days: %(recent)s emails, %(answers)s answers"
+msgstr "Son 90 gün: %(recent)s e-posta, %(answers)s yanıt"
 
 msgid "Last attempt"
 msgstr "Son deneme"
@@ -2489,6 +2651,12 @@ msgstr "Sahada başka üretim yoksa diğer üretim bilgilerini boş bırakın."
 msgid "Leave storage details blank when storage on site is no."
 msgstr "Sahada depolama yoksa depolama bilgilerini boş bırakın."
 
+msgid "Leaves %(time)s."
+msgstr "Gidiş: %(time)s."
+
+msgid "Leaving"
+msgstr "Gidiyor"
+
 msgid "Left"
 msgstr "Ayrıldı"
 
@@ -2558,6 +2726,9 @@ msgstr "Boylam"
 msgid "Longitude (°)"
 msgstr "Boylam (°)"
 
+msgid "Look and send"
+msgstr "Bak ve gönder"
+
 msgid "Losses"
 msgstr "Kayıplar"
 
@@ -2605,6 +2776,12 @@ msgstr "E-posta reddedildi"
 
 msgid "Mail sender forbidden"
 msgstr "E-posta göndericisine izin verilmedi"
+
+msgid "Mailbox"
+msgstr "Posta kutusu"
+
+msgid "Mailbox for company emails refused"
+msgstr "Firma e-postalarının kutusu kabul edilmiyor"
 
 msgid "Make administrator"
 msgstr "Yönetici yap"
@@ -2829,6 +3006,9 @@ msgstr "Dosyada saat farkı belirtilmemiş. Dosyanın saat dilimini seçin."
 msgid "Name (optional)"
 msgstr "Ad (isteğe bağlı)"
 
+msgid "Needed if they asked us to write."
+msgstr "Yazmamızı kendisi istediyse gerekli."
+
 msgid "Needs a workspace administrator"
 msgstr "Çalışma alanı yöneticisi gerekiyor"
 
@@ -2862,6 +3042,9 @@ msgstr "Yeni hesap hizmet yetkilendirme referansı"
 
 msgid "New calculation"
 msgstr "Yeni hesaplama"
+
+msgid "New email"
+msgstr "Yeni e-posta"
 
 msgid "New role of %(member)s: Member"
 msgstr "%(member)s için yeni rol: Üye"
@@ -2902,6 +3085,9 @@ msgstr "Değişiklik yok"
 msgid "No collection jobs yet."
 msgstr "Henüz veri toplama işi yok."
 
+msgid "No company matches this search."
+msgstr "Aramaya uyan firma yok."
+
 msgid "No data"
 msgstr "Veri yok"
 
@@ -2910,6 +3096,9 @@ msgstr "Yeniden denenecek gün yok."
 
 msgid "No days left to calculate."
 msgstr "Hesaplanacak gün kalmadı."
+
+msgid "No emails yet."
+msgstr "Henüz e-posta yok."
 
 msgid "No forecast emails yet."
 msgstr "Henüz tahmin e-postası yok."
@@ -3109,6 +3298,19 @@ msgstr "Bu aramayla eşleşen çalışma alanı yok."
 msgid "No workspaces yet."
 msgstr "Henüz çalışma alanı yok."
 
+msgid "Nobody here yet."
+msgstr "Henüz kimse yok."
+
+msgid "Nobody so far."
+msgstr "Şimdiye kadar kimse yok."
+
+msgid "Nobody to write to here yet. Add a person below."
+msgstr "Burada yazılacak kimse yok. Aşağıdan kişi ekleyin."
+
+msgid "None"
+msgstr "Yok"
+
+msgctxt "registration"
 msgid "None"
 msgstr "Yok"
 
@@ -3147,6 +3349,9 @@ msgstr "Bağlı değil"
 msgid "Not declared"
 msgstr "Tanımlanmamış"
 
+msgid "Not in the team"
+msgstr "Ekipte olmayanlar"
+
 msgid "Not known"
 msgstr "Bilinmiyor"
 
@@ -3171,6 +3376,33 @@ msgstr "Planlanmadı"
 msgid "Not sent"
 msgstr "Gönderilmedi"
 
+msgid "Not sent: Google accepts no more emails from this mailbox today."
+msgstr "Gitmedi: Google bugün bu kutudan başka e-posta kabul etmiyor."
+
+msgid "Not sent: Google did not accept this email."
+msgstr "Gitmedi: Google bu e-postayı kabul etmedi."
+
+msgid "Not sent: Google refused the mailbox. Connect it again."
+msgstr "Gitmedi: Google posta kutusunu kabul etmedi. Yeniden bağlayın."
+
+msgid "Not sent: its day ended before it could leave."
+msgstr "Gitmedi: gideceği gün bitti."
+
+msgid "Not sent: the mail server could not be reached."
+msgstr "Gitmedi: posta sunucusuna ulaşılamadı."
+
+msgid "Not sent: the mailbox is not connected."
+msgstr "Gitmedi: posta kutusu bağlı değil."
+
+msgid "Not sent: the sender's details are missing."
+msgstr "Gitmedi: gönderen bilgileri eksik."
+
+msgid "Not sent: this address no longer belongs to the company's people."
+msgstr "Gitmedi: bu adres artık firmanın kişileri arasında değil."
+
+msgid "Not sent: this person does not want our emails."
+msgstr "Gitmedi: bu kişi yazmamızı istemiyor."
+
 msgid "Not set"
 msgstr "Ayarlanmadı"
 
@@ -3188,6 +3420,9 @@ msgstr "Hiçbir şey değişmedi."
 
 msgid "Nothing is waiting for review."
 msgstr "İnceleme bekleyen kayıt yok."
+
+msgid "Nothing leaves between 08:00 and 09:45"
+msgstr "08:00 ile 09:45 arasında e-posta gitmez"
 
 msgid ""
 "Nothing the restored database held open is sent and no scheduled work runs "
@@ -3211,6 +3446,9 @@ msgid ""
 msgstr ""
 "Hiçbir şey kaydedilmedi. Geçiş anahtarınızla onaylayın, ardından değişikliği"
 " yeniden gönderin."
+
+msgid "Nothing yet"
+msgstr "Henüz bir şey yok"
 
 msgid "Notifications"
 msgstr "Bildirimler"
@@ -3294,9 +3532,16 @@ msgstr ""
 "Yeni hava verisini yalnızca sabah tahminleri alabilir; geçmiş günler ve uydu"
 " ışınımı bekler. Ödemeyi veya anahtarı hemen kontrol edin."
 
+msgid "Only you see it."
+msgstr "Yalnız siz görürsünüz."
+
 msgctxt "grid status"
 msgid "Open"
 msgstr "Açık"
+
+msgctxt "list"
+msgid "Open"
+msgstr "Aç"
 
 msgctxt "support ending"
 msgid "Open"
@@ -3517,6 +3762,12 @@ msgstr "Bekleyen istek sınırı"
 
 msgid "Pending sweep"
 msgstr "Tarama bekliyor"
+
+msgid "People"
+msgstr "Kişiler"
+
+msgid "People who want no emails"
+msgstr "Yazmamızı istemeyenler"
 
 msgid "Period"
 msgstr "Dönem"
@@ -4521,6 +4772,9 @@ msgstr ""
 msgid "Review the request"
 msgstr "Talebi incele"
 
+msgid "Review the sender"
+msgstr "Göndereni incele"
+
 msgid "Review weather collection"
 msgstr "Hava verisi toplamayı incele"
 
@@ -4632,6 +4886,9 @@ msgstr "Kullanılabilir toplamı olmayan kayıtlı günler"
 msgid "Saved weather history at the current location is kept."
 msgstr "Mevcut konumdaki kayıtlı hava verisi geçmişi korunur."
 
+msgid "Saved."
+msgstr "Kaydedildi."
+
 msgid ""
 "Saving a changed setup creates a new pending revision that must be validated"
 " and approved again. Saving the same setup changes nothing."
@@ -4688,6 +4945,9 @@ msgstr "Son 24 saat için planlanan"
 msgid "Search"
 msgstr "Ara"
 
+msgid "Search a company or person"
+msgstr "Firma veya kişi ara"
+
 msgid "Search the catalog"
 msgstr "Katalogda ara"
 
@@ -4725,14 +4985,33 @@ msgstr "Seçili referans yapılandırması"
 msgid "Selected time zone conflicts with the file's time zone."
 msgstr "Seçilen saat dilimi dosyadaki saat dilimiyle uyuşmuyor."
 
+msgid "Send %(counter)s emails"
+msgstr "%(counter)s e-postayı gönder"
+
 msgid "Send invitation"
 msgstr "Davet gönder"
+
+msgid "Send it to me first"
+msgstr "Önce bana gönder"
+
+msgid "Send: %(only)s"
+msgstr "Gönder: %(only)s"
+
+msgid "Sender"
+msgstr "Gönderen"
 
 msgid "Sending"
 msgstr "Gönderiliyor"
 
 msgid "Sent"
 msgstr "Gönderildi"
+
+msgctxt "emails"
+msgid "Sent"
+msgstr "Gönderilenler"
+
+msgid "Sent emails"
+msgstr "Gönderilen e-postalar"
 
 msgid "Sent for approval again by the customer"
 msgstr "Müşterinin yeniden onaya gönderdiği zaman"
@@ -4872,6 +5151,9 @@ msgstr "Yakın zamandaki ve açık işleri göster"
 msgid "Showing %(first)s–%(last)s of %(total)s"
 msgstr "%(total)s kayıttan %(first)s–%(last)s gösteriliyor"
 
+msgid "Shown under every email."
+msgstr "Her e-postanın altında görünür."
+
 msgid "Sign in"
 msgstr "Giriş yap"
 
@@ -5006,6 +5288,10 @@ msgstr "Kendiliğinden yeniden başlar"
 msgid "State"
 msgstr "Durum"
 
+msgctxt "mailbox"
+msgid "State"
+msgstr "Durum"
+
 msgid "Station %(number)s"
 msgstr "İstasyon %(number)s"
 
@@ -5028,11 +5314,26 @@ msgstr "İstasyon numaraları boşluksuz 1'den %(count)s'e kadar gitmelidir."
 msgid "Status"
 msgstr "Durum"
 
+msgid "Step 1 of 3"
+msgstr "Adım 1 / 3"
+
+msgid "Step 2 of 3"
+msgstr "Adım 2 / 3"
+
+msgid "Step 3 of 3"
+msgstr "Adım 3 / 3"
+
 msgid "Steps waiting for you"
 msgstr "Sizi bekleyen adımlar"
 
 msgid "Still needed by forecasts and revalidations today"
 msgstr "Bugün tahminlerin ve yeniden doğrulamaların hâlâ ihtiyaç duyduğu"
+
+msgid "Stop"
+msgstr "Durdur"
+
+msgid "Stop all"
+msgstr "Hepsini durdur"
 
 msgid "Stop collection"
 msgstr "Toplamayı durdur"
@@ -5054,6 +5355,9 @@ msgstr ""
 "%(eic)s birimi için toplama durduruldu. Açık olaylar durdurulmuş durumdayken"
 " uyarı vermeden kayıtlı kalır."
 
+msgid "Stopped. The email waits as a draft."
+msgstr "Durduruldu. E-posta taslak olarak bekliyor."
+
 msgid "Stopped: %(reason)s"
 msgstr "Durdu: %(reason)s"
 
@@ -5072,6 +5376,9 @@ msgstr "Sahada depolama"
 
 msgid "Stored outage records invalid"
 msgstr "Kayıtlı kesinti verisi geçersiz"
+
+msgid "Subject"
+msgstr "Konu"
 
 msgid "Submitted"
 msgstr "Başvuru tarihi:"
@@ -5125,6 +5432,12 @@ msgstr "Bağlantıyı değiştir"
 msgid "Target day"
 msgstr "Hedef gün"
 
+msgid "Tax or MERSİS number"
+msgstr "Vergi veya MERSİS no"
+
+msgid "Team"
+msgstr "Ekip"
+
 msgid "Technical details"
 msgstr "Teknik bilgiler"
 
@@ -5160,6 +5473,12 @@ msgstr "Hesap değişti. Kurtarmayı onaylamadan önce sayfayı yeniden yükleyi
 msgid "The account changed. Reload this page."
 msgstr "Hesap değişti. Bu sayfayı yeniden yükleyin."
 
+msgid ""
+"The address is empty. The law asks for it in every promotional email; "
+"nothing can be sent without it."
+msgstr ""
+"Adres boş. Kanun her tanıtım e-postasında istiyor; yazmadan gönderemezsiniz."
+
 msgid "The capacities are equal; there is nothing to rescale."
 msgstr "Kapasiteler eşit; ölçeklenecek bir şey yok."
 
@@ -5168,8 +5487,34 @@ msgstr ""
 "Değişiklik çok uzun sürdü; hiçbir şey kaydedilmedi. Biraz sonra yeniden "
 "deneyin."
 
+msgid "The company is not in the list"
+msgstr "Firma listede yok"
+
+msgid "The company's general address, such as info@, not a person's name"
+msgstr "Firmanın genel adresi (info@ gibi, bir kişinin adı olmayan)"
+
+msgid ""
+"The company's other addresses end differently. Check it and tick the box "
+"below."
+msgstr ""
+"Firmanın öteki adresleri farklı bitiyor. Kontrol edip aşağıdaki kutuyu "
+"işaretleyin."
+
+msgid ""
+"The connection broke while it was leaving. Look in the mailbox's sent "
+"folder; it is not sent again by itself."
+msgstr ""
+"Giderken bağlantı koptu. Posta kutusunun gönderilenlerine bakın; "
+"kendiliğinden yeniden gönderilmez."
+
 msgid "The connections differ in more than their capacity: %(field)s."
 msgstr "Bağlantılar kapasite dışında da farklı: %(field)s."
+
+msgid "The copy goes to %(address)s."
+msgstr "Kopyanın gideceği adres: %(address)s."
+
+msgid "The copy to you:"
+msgstr "Size gelen kopya:"
 
 msgid ""
 "The current provider connection is validated. The plant can now be approved."
@@ -5181,6 +5526,19 @@ msgid ""
 msgstr ""
 "Günlük e-postanın saati geldi, ama e-posta planlanmadı. Önce sunucuda "
 "dispatcher kayıtlarına bakın."
+
+msgid "The daily forecast goes on for them."
+msgstr "Günlük tahminleri sürer."
+
+msgid "The daily forecast leaves from another mailbox."
+msgstr "Günlük tahmin başka kutudan gider."
+
+msgid ""
+"The database was restored. This email may have left already; check the "
+"mailbox's sent folder first."
+msgstr ""
+"Veritabanı yedekten döndü. Bu e-posta gitmiş olabilir; önce posta kutusunun "
+"gönderilenlerine bakın."
 
 msgid ""
 "The dates overlap another verified mapping. Choose a new effective date or "
@@ -5198,6 +5556,18 @@ msgstr ""
 
 msgid "The directory no longer matches the meter."
 msgstr "Dizin artık sayaçla eşleşmiyor."
+
+msgid "The draft was deleted."
+msgstr "Taslak silindi."
+
+msgid "The email"
+msgstr "E-postanın yazısı"
+
+msgid "The email as its reader sees it"
+msgstr "Alıcının göreceği e-posta"
+
+msgid "The email changed after you opened this page. Look at it again."
+msgstr "Siz sayfayı açtıktan sonra e-posta değişti. Yeniden bakın."
 
 msgid "The file contains a NUL character."
 msgstr "Dosya bir NUL karakteri içeriyor."
@@ -5273,6 +5643,9 @@ msgid ""
 msgstr ""
 "Posta sunucusunun kabul durumu bilinmiyor. Elle yeniden göndermeden önce "
 "e-posta sağlayıcısıyla doğrulayın."
+
+msgid "The mailbox is not connected. Emails are prepared but not sent."
+msgstr "Posta kutusu bağlı değil. E-posta hazırlanır ama gitmez."
 
 msgid "The market catalog could not be verified. Try again later."
 msgstr "Piyasa kataloğu doğrulanamadı. Daha sonra tekrar deneyin."
@@ -5368,6 +5741,9 @@ msgstr "Nokta başına başlangıç sınırı, aylık sınırı aşamaz."
 
 msgid "The per-point monthly repair limit cannot exceed the monthly limit."
 msgstr "Nokta başına aylık onarım sınırı, aylık sınırı aşamaz."
+
+msgid "The person was deleted."
+msgstr "Kişi silindi."
 
 msgid ""
 "The plant changed after this page opened. Reload the plant and review it "
@@ -5693,6 +6069,9 @@ msgstr "Hava servisi veri döndürmedi"
 msgid "The weather service sent data that could not be read."
 msgstr "Hava servisi okunamayan veri gönderdi."
 
+msgid "The whole team"
+msgstr "Bütün ekip"
+
 msgid ""
 "The workspace administrator can invite members and edit this workspace. "
 "Members send change requests for approval."
@@ -5751,6 +6130,12 @@ msgstr "Bu değerler şu günden beri geçerli"
 msgid "These values apply from (optional)"
 msgstr "Bu değerler şu günden beri geçerli (isteğe bağlı)"
 
+msgid "They answered"
+msgstr "Yanıt geldi"
+
+msgid "They asked us to write"
+msgstr "Yazmamızı kendisi istedi"
+
 #, python-format
 msgid "They count as %(weight)s calls."
 msgstr "Kotadan %(weight)s çağrı düşer."
@@ -5767,6 +6152,9 @@ msgstr ""
 msgid "They no longer receive the forecast emails of this workspace."
 msgstr "Bu çalışma alanının tahmin e-postalarını artık almaz."
 
+msgid "They want no more of these emails"
+msgstr "Bir daha yazmamızı istemiyor (günlük tahmin sürer)"
+
 msgid ""
 "This API key is already stored on the account %(account)s. Use that account "
 "instead."
@@ -5782,6 +6170,9 @@ msgstr "Bu hesap burada doğrulanamaz. Bir Solcast hesabı seçin."
 
 msgid "This account has no passkeys."
 msgstr "Bu hesapta geçiş anahtarı yok."
+
+msgid "This address belongs to this company"
+msgstr "Bu adres bu firmanın"
 
 msgid "This browser cannot use passkeys. Use another supported browser."
 msgstr ""
@@ -5833,6 +6224,9 @@ msgid ""
 msgstr ""
 "Bu cihazda bu hesabın geçiş anahtarı zaten var. Başka bir cihazda ekleyin."
 
+msgid "This email was sent before; nothing is sent twice."
+msgstr "Bu e-posta daha önce gönderildi; ikinci kez gitmez."
+
 msgid "This feed changed before your action was saved. Reload and try again."
 msgstr ""
 "İşleminiz kaydedilmeden önce bu akış değişti. Sayfayı yenileyip yeniden "
@@ -5879,6 +6273,9 @@ msgid ""
 msgstr ""
 "Bu dosya, seçili referans yapılandırmasına ait geçmiş model verilerini "
 "içeriyor."
+
+msgid "This is one of our own addresses."
+msgstr "Bu adres bizim."
 
 msgid "This is required for a new account."
 msgstr "Yeni hesap için bu alan zorunludur."
@@ -5935,6 +6332,12 @@ msgstr "Bu kayıt zaten incelenmiş veya kanıtları sayfayla eşleşmiyor."
 
 msgid "This outage is no longer ongoing."
 msgstr "Bu kesinti artık devam etmiyor."
+
+msgid "This page already wrote to other people. Start a new email."
+msgstr "Bu sayfayla başka kişilere yazıldı. Yeni bir e-posta başlatın."
+
+msgid "This person is already in the team."
+msgstr "Bu kişi zaten ekipte."
 
 msgid "This plan was confirmed in the meantime. Nothing was changed."
 msgstr "Bu plan bu arada doğrulandı. Hiçbir şey değiştirilmedi."
@@ -6039,17 +6442,27 @@ msgstr "Zaman damgası tanımı"
 msgid "Timestamp offsets in file"
 msgstr "Dosyadaki saat farkları"
 
+msgctxt "email recipient"
+msgid "To"
+msgstr "Kime"
+
 msgid "To calculate: %(count)s"
 msgstr "Hesaplanacak: %(count)s"
 
 msgid "To do"
 msgstr "Yapılacak"
 
+msgid "To whom?"
+msgstr "Kime?"
+
 msgid "Today (UTC)"
 msgstr "Bugün (UTC)"
 
 msgid "Too few similar past days"
 msgstr "Benzer gün geçmişi yetersiz"
+
+msgid "Too late: the email had already left."
+msgstr "Geç kaldınız: e-posta gitmişti."
 
 msgid "Too little weather data"
 msgstr "Hava verisi yetersiz"
@@ -6059,6 +6472,10 @@ msgstr "Kısa sürede çok fazla deneme yapıldı. Biraz bekleyip tekrar deneyin
 
 msgid "Too many invitations were sent. Try again later."
 msgstr "Çok fazla davet gönderildi. Daha sonra tekrar deneyin."
+
+msgctxt "email"
+msgid "Tried"
+msgstr "Denendi"
 
 msgid "Try %(count)s day again"
 msgid_plural "Try %(count)s days again"
@@ -6124,6 +6541,9 @@ msgstr "Okunamayan değer"
 
 msgid "Unspecified"
 msgstr "Belirtilmedi"
+
+msgid "Until it is connected, emails are prepared but not sent."
+msgstr "Bağlanana kadar e-posta hazırlanır ama gitmez."
 
 msgid "Unverified prior exposure buffer (weight)"
 msgstr "Doğrulanmamış önceki tüketim payı (ağırlık)"
@@ -6317,6 +6737,9 @@ msgstr "Sağlayıcının yayımlaması bekleniyor"
 msgid "Waiting for weather data."
 msgstr "Hava verileri bekleniyor."
 
+msgid "Waiting for you"
+msgstr "Sizi bekleyenler"
+
 msgid "Waiting messages"
 msgstr "Bekleyen mesajlar"
 
@@ -6325,6 +6748,9 @@ msgstr "Bekleme başlangıcı:"
 
 msgid "Waiting to retry."
 msgstr "Yeniden deneme bekleniyor."
+
+msgid "Wants no emails"
+msgstr "Yazmamızı istemiyor"
 
 msgid "Warnings"
 msgstr "Uyarılar"
@@ -6448,17 +6874,35 @@ msgstr "Hava modeli çıktıları"
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"
 
+msgid "What did they ask, and when?"
+msgstr "Ne istedi, ne zaman?"
+
+msgid "What do we send?"
+msgstr "Ne gönderelim?"
+
 msgid "What does the plan measure?"
 msgstr "Plan hangi enerjiyi gösteriyor?"
+
+msgid "What happened?"
+msgstr "Ne oldu?"
 
 msgid "What happens"
 msgstr "Ne olacak"
 
+msgid "When should it leave?"
+msgstr "Ne zaman gitsin?"
+
 msgid "Whole period (%(first)s – %(last)s)"
 msgstr "Tüm dönem (%(first)s – %(last)s)"
 
+msgid "Why do we write to this address?"
+msgstr "Bu adrese neden yazıyoruz?"
+
 msgid "Why listed"
 msgstr "Listelenme nedeni"
+
+msgid "Will leave"
+msgstr "Gidecek"
 
 msgid "Will retry"
 msgstr "Yeniden denenecek"
@@ -6557,8 +7001,18 @@ msgstr ""
 msgid "Write only. It is never shown again."
 msgstr "Yalnızca yazılır. Bir daha gösterilmez."
 
+msgid "Write what they asked and when."
+msgstr "Ne istediğini ve zamanını yazın."
+
+msgid "Write your text."
+msgstr "Yazınızı yazın."
+
 msgid "Writing"
 msgstr "Yazılıyor"
+
+msgctxt "email"
+msgid "Written"
+msgstr "Hazırlandı"
 
 msgid "Wrong time zone"
 msgstr "Yanlış saat dilimi"
@@ -6568,6 +7022,9 @@ msgstr "Evet"
 
 msgid "You are not a member of this workspace."
 msgstr "Bu çalışma alanının üyesi değilsiniz."
+
+msgid "You can close this page."
+msgstr "Sayfayı kapatabilirsiniz."
 
 #, python-format
 msgid ""
@@ -6579,11 +7036,32 @@ msgstr ""
 "Bunlardan birinin kurulumunu tamamlayıp onay bekleyin veya Pyracast'e yazın:"
 " %(contact)s"
 
+msgid "You can stop it until it leaves."
+msgstr "Gidene kadar durdurabilirsiniz."
+
+msgid "You can stop it until then."
+msgstr "O zamana kadar durdurabilirsiniz."
+
 msgid "You do not have permission for this action."
 msgstr "Bu işlem için yetkiniz yok."
 
+msgid "You stopped it."
+msgstr "Siz durdurdunuz."
+
+msgid "Your account has no email address."
+msgstr "Hesabınızda e-posta adresi yok."
+
+msgid "Your name"
+msgstr "Adınız"
+
+msgid "Your registration"
+msgstr "Kaydınız"
+
 msgid "Your session has ended."
 msgstr "Oturum kapandı."
+
+msgid "Your signature and address are added."
+msgstr "İmzanız ve adresiniz kendiliğinden eklenir."
 
 msgid "Zero (no grid export)"
 msgstr "Sıfır (şebekeye veriş yok)"
@@ -6607,6 +7085,12 @@ msgstr "başarısız"
 
 msgid "key revision"
 msgstr "anahtar revizyonu"
+
+msgid "leaves %(time)s"
+msgstr "gidiş: %(time)s"
+
+msgid "leaving now"
+msgstr "şu an gidiyor"
 
 msgid "location change"
 msgstr "konum değişikliği"
@@ -6638,8 +7122,20 @@ msgstr "santralin teknik bilgileri yok."
 msgid "the plant's details are incomplete."
 msgstr "santralin bilgileri eksik."
 
+msgid "today %(time)s"
+msgstr "bugün %(time)s"
+
+msgid "told you"
+msgstr "size söyledi"
+
+msgid "tomorrow %(time)s"
+msgstr "yarın %(time)s"
+
 msgid "too few weather runs arrived."
 msgstr "yeterli hava tahmini gelmedi."
+
+msgid "with the link in the email"
+msgstr "e-postadaki bağlantıyla"
 
 msgid "· Plant review"
 msgstr "· Santral incelemesi"
@@ -6655,3 +7151,15 @@ msgstr "· anahtar revizyonu"
 
 msgid "· revision"
 msgstr "· revizyon"
+
+msgid ""
+"İYS is the state's register for promotional emails. Register before you "
+"write to a company that did not ask; the fine starts at %(amount)s TL in "
+"%(year)s."
+msgstr ""
+"İYS, devletin tanıtım e-postası kaydıdır. Sizden istemeyen firmaya yazmadan "
+"önce kaydolun; cezası %(year)s yılında %(amount)s TL’den başlıyor."
+
+msgid ""
+"“%(figure)s” cannot be typed by hand. Write the sentence without the figure."
+msgstr "“%(figure)s” elle yazılamaz. Cümleyi rakamsız yazın."

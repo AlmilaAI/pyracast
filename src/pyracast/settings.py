@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     "pyracast.plants",
     "pyracast.incidents",
     "pyracast.notifications",
+    "pyracast.outreach",
     "pyracast.metering",
     "pyracast.hosted_weather",
     "pyracast.weather_centres",
@@ -459,6 +460,23 @@ elif _email_backend == "gmail":
 else:
     _mailer = {"BACKEND": "django.core.mail.backends.console.EmailBackend"}
 MAILERS = {"default": _mailer}
+# Mail the platform operator writes to firms leaves through a mailbox of its own; without all of
+# its values there is no such mailer, and the mail stays a draft.
+PYRACAST_OUTREACH_FROM_EMAIL = os.environ.get("PYRACAST_OUTREACH_FROM_EMAIL", "")
+_outreach_credential = {
+    "client_id": os.environ.get("PYRACAST_OUTREACH_CLIENT_ID", ""),
+    "client_secret": os.environ.get("PYRACAST_OUTREACH_CLIENT_SECRET", ""),
+    "refresh_token": os.environ.get("PYRACAST_OUTREACH_REFRESH_TOKEN", ""),
+}
+if PYRACAST_OUTREACH_FROM_EMAIL and all(_outreach_credential.values()):
+    MAILERS["outreach"] = {
+        "BACKEND": "pyracast.mail.gmail.EmailBackend",
+        "OPTIONS": {
+            **_outreach_credential,
+            "sender": PYRACAST_OUTREACH_FROM_EMAIL,
+            "timeout": MAIL_SOCKET_SECONDS,
+        },
+    }
 # A command run through `docker compose exec` writes to its own stream, which the log driver
 # never sees; deployments point this at PID 1's stdout so every security line is shipped.
 _security_log_path = os.environ.get("PYRACAST_SECURITY_LOG_PATH")

@@ -172,6 +172,8 @@ def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_n
             "retrospective.XQ": (2, 0),
             "outages": (4, 1),
             "outages.XQ": (1, 0),
+            "outreach": (0, 1),
+            "outreach.XQ": (0, 0),
         }
     )
     broker = Broker(channel)
@@ -189,6 +191,7 @@ def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_n
             "method": {"messages": 2, "consumers": 1, "dead_letters": 0, **declared},
             "retrospective": {"messages": 0, "consumers": 0, "dead_letters": 2, **declared},
             "outages": {"messages": 4, "consumers": 1, "dead_letters": 1, **declared},
+            "outreach": {"messages": 0, "consumers": 1, "dead_letters": 0, **declared},
         },
     }
     assert (report["missing_queues"], report["unconsumed_queues"]) == ([], [])

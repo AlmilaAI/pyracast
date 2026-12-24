@@ -2,7 +2,7 @@
     "privacy": {
         "title": "Privacy policy",
         "intro": "How Pyracast handles your account and solar forecasting data.",
-        "updated": "2026-12-22",
+        "updated": "2026-12-24",
         "sections": [
             {
                 "id": "operator",
@@ -28,7 +28,7 @@
                 "id": "purposes",
                 "title": "Why Pyracast uses it",
                 "paragraphs": [
-                    "Pyracast uses information to manage access, provide forecasts, send service messages and forecast emails, support users and investigate failures or abuse.",
+                    "Pyracast uses information to manage access, provide forecasts, send service messages and forecast emails, support users and investigate failures or abuse. The operator may write to companies about the service; a link in every such email stops them.",
                     "Processing relies on contract performance where applicable, Pyracast's legitimate interest in service security subject to your rights, and applicable legal obligations."
                 ]
             },

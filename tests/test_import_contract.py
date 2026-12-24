@@ -49,7 +49,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
     ("hosted_weather", "incidents", "metering"),
     ("weather_centres",),
     ("method_forecasts",),
-    ("change_requests", "notifications"),
+    ("change_requests", "notifications", "outreach"),
     ("trash", "purge_warning", "retention", "erasure"),
     ("orchestration",),
     ("http",),
@@ -399,6 +399,7 @@ ALLOWED_SECRETS_CALLS: frozenset[tuple[str, str, str]] = frozenset(
         ("accounts/adapters.py", "AccountAdapter.generate_unique_username", "token_hex"),
         ("accounts/invitations.py", "compose_invitation", "token_urlsafe"),
         ("accounts/session_tag.py", "issue_tag", "token_urlsafe"),
+        ("outreach/refusals.py", "issue_token", "token_urlsafe"),
     }
 )
 ALLOWED_SECRETS_FILES: frozenset[str] = frozenset(path for path, _, _ in ALLOWED_SECRETS_CALLS)

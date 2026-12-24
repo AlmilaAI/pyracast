@@ -207,5 +207,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0046_open_blend_v5_shared"),
     ("notifications", "0031_mail_time_and_updates"),
     ("forecasts", "0014_remove_calibration_phase"),
+    ("outreach", "0001_initial"),
     ("weather_centres", "0001_initial"),
 )

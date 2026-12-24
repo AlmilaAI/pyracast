@@ -116,6 +116,7 @@ from pyracast.notifications.update_delivery import WAITING as REMINDER_WAITING
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
+from pyracast.outreach.models import SenderDetails
 from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
@@ -147,6 +148,7 @@ type Scope = Literal[
     "collections",
     "deliveries",
     "mail",
+    "outreach",
     "metering",
     "production_imports",
     "market_incidents",
@@ -223,6 +225,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
         active_region("schedule__region__")
     ),
     "mail": scoped_mail,
+    "outreach": SenderDetails.objects.all,
     "official_schedules": lambda: OfficialIncident.objects.select_related(
         "resource", "resource__stopped_by"
     ),
@@ -678,6 +681,9 @@ CHECKS: tuple[Check, ...] = (
         "mail",
         lambda window: Q(status=OutboundMailStatus.UNCERTAIN, finished_at__gte=window.recent),
     ),
+    Check(
+        "outreach_mailbox_refused", "outreach", lambda _window: Q(mailbox_refused_at__isnull=False)
+    ),
     Check("overdue_metering", "metering", _overdue_metering),
     Check(
         "interrupted_metering",
@@ -769,6 +775,7 @@ def _internal(scope: Scope) -> Q:
 
 _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
     (
+        "outreach",
         "weather",
         "grid",
         "official_schedules",
