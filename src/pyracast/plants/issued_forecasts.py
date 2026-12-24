@@ -777,9 +777,8 @@ def recorded_capacity_bases(
         .values_list("pk", "target_date", "configuration_id", "facts_id", "capacity_id", *pins)
     ):
         capacity, named, digest = of_versions.get(issue_id, own)
-        if not isinstance(named, list):
-            continue
-        counted = [key for key in named if isinstance(key, int) and key in losses]
+        pinned = named if isinstance(named, list) else []
+        counted = [key for key in pinned if isinstance(key, int) and key in losses]
         if counted:
             bases[issue_id] = (
                 day,

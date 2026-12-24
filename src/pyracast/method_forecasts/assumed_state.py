@@ -184,15 +184,14 @@ def _recorded_capacity(
             raise ValueError("Inconsistent forecast site.")
         ZoneInfo(zone)
         rows = begun_by(capacity_rows_for_source(issue, version), recorded_capacity_until(stored))
-        if not rows:
-            raise ValueError("No capacity coverage for the forecast day.")
+        start = max(issue.facts.history_from, min(row.first_day for row in rows))
         losses = _partial(issue.plant_id, pinned_ids(stored["incident_revision_ids"]))
         facts = dated_facts_in_service(rows, losses, zone, configuration.measurement_basis)
         if facts_digest(facts) != stored["facts_sha256"]:
             raise ValueError("Recorded capacity in service does not match the forecast.")
         return _RecordedCapacity(
             capacity_timeline(rows, losses, zone),
-            max(issue.facts.history_from, rows[0].first_day),
+            start,
             zone,
         )
 
