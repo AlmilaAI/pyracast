@@ -24,8 +24,9 @@ from pyracast.method_forecasts.background_candidates import (
     has_background_candidates,
     ranked_background_candidates,
     reserve_background_candidate,
+    waiting_files,
 )
-from pyracast.method_forecasts.retrospective_throttle import forward_updates_held
+from pyracast.method_forecasts.retrospective_throttle import customer_work_held
 from pyracast.plants.models import ForecastUpdateLane
 from pyracast.regions.customer_order import plant_rank
 
@@ -70,7 +71,7 @@ def dispatch_forward_forecast_updates(
             .first()
         )
         # A worker that refuses keeps this reservation, which holds every plant's forward update.
-        if row is None or forward_updates_held(moment, row.customer_rank):
+        if row is None or customer_work_held(moment, row.customer_rank):
             return 0
         row.dispatched_at = moment
         row.save(update_fields=("dispatched_at",))
@@ -116,9 +117,13 @@ def _dispatch_unit(
         if not try_admission_lock():
             return False
         moment = timezone.now() if now is None else now
-        if not may_start(moment, resource, admission=admission):
+        if may_start(moment, resource, admission=admission):
+            candidates = ranked_background_candidates(moment, resource, admission=admission)
+        elif resource == Resource.COMPUTATION:
+            candidates = waiting_files(moment)
+        else:
             return False
-        for candidate in ranked_background_candidates(moment, resource, admission=admission):
+        for candidate in candidates:
             with transaction.atomic():
                 if reserve_background_candidate(candidate, moment, admission=admission):
                     transaction.on_commit(partial(actors[candidate.kind].send, candidate.job_id))

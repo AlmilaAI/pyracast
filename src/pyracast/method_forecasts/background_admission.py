@@ -31,6 +31,7 @@ from pyracast.plants.models import (
     ProductionImportJobStatus as ImportStatus,
 )
 from pyracast.plants.production_import_jobs import summaries as production_import_summaries
+from pyracast.regions.customer_order import plant_rank
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window, update_windows
 
@@ -40,7 +41,7 @@ from .models import RetrospectiveUnit, UnitStatus
 from .morning_schedule import morning_opportunity_open
 from .projection_priority import projection_priorities
 from .retrospective import due_units
-from .retrospective_throttle import live_priority
+from .retrospective_throttle import customer_work_held, live_priority
 from .weather_feeds import active_feeds
 from .weather_history_spending import background_allowance
 
@@ -233,11 +234,15 @@ def may_start(
     *,
     exclude: tuple[BackgroundKind, int] | None = None,
     admission: CycleAdmission | None = None,
+    file_rank: int | None = None,
 ) -> bool:
+    """`file_rank` is given for a customer's file, which is short and which the email asks for."""
+    if free_places(now, resource, exclude=exclude) <= 0:
+        return False
+    if file_rank is not None:
+        return not customer_work_held(now, file_rank)
     live = live_priority if admission is None else admission.live_priority
-    return free_places(now, resource, exclude=exclude) > 0 and not live(
-        now, market=resource == Resource.MARKET
-    )
+    return not live(now, market=resource == Resource.MARKET)
 
 
 def quiet_for_planning(now: datetime) -> bool:
@@ -320,7 +325,11 @@ def ordinary_background_due(now: datetime) -> bool:
 def may_claim_background(
     now: datetime, kind: BackgroundKind, job_id: int, *, extra_live_due: ExtraLiveDue | None = None
 ) -> bool:
-    if not may_start(now, RESOURCES[kind], exclude=(kind, job_id)) or (
+    file_rank = None
+    if kind == BackgroundKind.PRODUCTION_IMPORT:
+        file = ProductionImportJob.objects.filter(pk=job_id)
+        file_rank = file.values_list(plant_rank("plant"), flat=True).get()
+    if not may_start(now, RESOURCES[kind], exclude=(kind, job_id), file_rank=file_rank) or (
         extra_live_due and extra_live_due(now, now + LEASE)
     ):
         return False

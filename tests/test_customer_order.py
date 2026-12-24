@@ -1,6 +1,8 @@
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from functools import partial
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -26,7 +28,11 @@ from pyracast.metering.models import (
     OfficialScheduleJob,
 )
 from pyracast.method_forecasts import morning_turns
-from pyracast.method_forecasts.background_admission import BackgroundKind, Resource
+from pyracast.method_forecasts.background_admission import (
+    BackgroundKind,
+    Resource,
+    admit_production_import,
+)
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.models import MethodSlotJob
@@ -41,6 +47,7 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.openmeteo.access import Mode
+from pyracast.orchestration.background import dispatch_background
 from pyracast.orchestration.kinds import METHOD_ISSUE, MORNING_WEATHER, register_actors
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -413,6 +420,38 @@ def test_a_file_before_approval_waits_an_hour_and_then_leads_a_mailed_plants_pas
     waiting, approved = files
     assert order(NOW) == [approved, update, waiting]
     assert order(NOW + 60 * MINUTE) == [approved, waiting, update]
+
+
+def test_a_mailed_plants_file_is_read_in_the_morning_beside_the_forecasts_after_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mailed, visible, silent = _mailed_visible_and_silent(monkeypatch)
+    now = LIVE_SLOT + 10 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    member = Membership.objects.filter(tenant=mailed.plant.region.tenant).first()
+    assert member is not None
+    file, _ = upload(
+        Member(member.user),
+        mailed.plant.region.tenant_id,
+        mailed.plant.region_id,
+        mailed.plant_id,
+        SimpleUploadedFile("meter.csv", b"Start,End,MW\n2026-10-01 12:00,2026-10-01 13:00,10\n"),
+    )
+    _past_day_update(mailed.plant)
+    sent: list[tuple[BackgroundKind, int]] = []
+    actors: Any = {
+        kind: SimpleNamespace(send=partial(lambda kind, pk: sent.append((kind, pk)), kind))
+        for kind in BackgroundKind
+    }
+
+    # The plant's own forecast goes first, and past days wait until the morning is over.
+    assert dispatch_background(actors, now=now) == 0
+    assert not admit_production_import(file.pk, now)
+    MethodSlotJob.objects.filter(pk=mailed.pk).delete()
+    assert dispatch_background(actors, now=now) == 1
+    assert sent == [(BackgroundKind.PRODUCTION_IMPORT, file.pk)]
+    assert admit_production_import(file.pk, now)
+    assert pending_method_job_ids(now) == [visible.pk, silent.pk]
 
 
 def test_two_past_day_updates_cannot_both_pass_admission(monkeypatch: pytest.MonkeyPatch) -> None:

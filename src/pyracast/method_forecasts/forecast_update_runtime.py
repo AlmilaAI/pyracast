@@ -58,7 +58,7 @@ from .inputs import (
     recorded_weather_inputs_match,
 )
 from .payloads import day_diagnostics
-from .retrospective_throttle import forward_updates_held
+from .retrospective_throttle import customer_work_held
 from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
@@ -131,7 +131,7 @@ def _claim_state(
             return None
         if not bypass_admission:
             if row.lane == ForecastUpdateLane.FORWARD:
-                if forward_updates_held(now, row.customer_rank) or not try_forward_update_lock():
+                if customer_work_held(now, row.customer_rank) or not try_forward_update_lock():
                     return None
                 if (
                     ForecastUpdateState.objects.filter(

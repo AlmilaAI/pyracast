@@ -206,10 +206,10 @@ def live_priority_beside_requests(now: datetime) -> bool:
     return live
 
 
-def forward_updates_held(now: datetime, rank: int) -> bool:
-    """Only forecasts and weather looks that are due for plants of this rank or before it go
-    first. An update recalculates from the weather and readings its forecast recorded, so nothing
-    collected later changes it."""
+def customer_work_held(now: datetime, rank: int) -> bool:
+    """For a forward update or a customer's file: only forecasts and weather looks that are due for
+    plants of this rank or before it go first. An update recalculates from the weather and readings
+    its forecast recorded, so nothing collected later changes it."""
     if in_pre_morning_quiet(now):
         return True
     forecasts = open_method_slots(now, now).alias(rank=plant_rank("plant"))

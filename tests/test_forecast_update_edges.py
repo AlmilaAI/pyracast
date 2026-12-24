@@ -712,7 +712,7 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
     assert _claim_state(999_999_999) is None
 
     # 2. Admission blocks forward and background claims when busy / quiet.
-    with patch.object(runtime_mod, "forward_updates_held", return_value=True):
+    with patch.object(runtime_mod, "customer_work_held", return_value=True):
         assert _claim_state(state.pk) is None
     ForecastUpdateState.objects.filter(pk=state.pk).update(lane=ForecastUpdateLane.BACKGROUND)
     with patch.object(runtime_mod, "may_claim_background", return_value=False):
@@ -1019,7 +1019,7 @@ def test_background_dispatch_admission_and_internal_rotation_edges(
     # Forward dispatch guards: no ready, lock contended, held, vanished, in_flight.
     with patch.object(bg_mod, "try_forward_update_lock", return_value=False):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
-    with patch.object(bg_mod, "forward_updates_held", return_value=True):
+    with patch.object(bg_mod, "customer_work_held", return_value=True):
         assert bg_mod.dispatch_forward_forecast_updates(fwd_actor, now=now) == 0
     # A forecast of the same rank that waits keeps the update unreserved.
     waiting = pending_slot(rp.plant, now)

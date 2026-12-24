@@ -224,6 +224,11 @@ def _import_candidates(now: datetime, *, internal: bool) -> Iterator[Candidate]:
         yield Candidate(BackgroundKind.PRODUCTION_IMPORT, job_id, 10 if internal else tier, rank)
 
 
+def waiting_files(now: datetime) -> Iterator[Candidate]:
+    """What may start beside the morning's other work."""
+    return _import_candidates(now, internal=False)
+
+
 def past_day_candidates(now: datetime) -> QuerySet[RetrospectiveUnit]:
     rows = due_units(now)
     internal = not rows.filter(request__plant__region__tenant__is_internal=False).exists()
@@ -360,10 +365,16 @@ def reserve_background_candidate(
         extension=candidate.extension,
     ):
         return False
-    if not may_start(timezone.now(), RESOURCES[candidate.kind], admission=admission):
+    is_file = candidate.kind == BackgroundKind.PRODUCTION_IMPORT
+    if not may_start(
+        timezone.now(),
+        RESOURCES[candidate.kind],
+        admission=admission,
+        file_rank=candidate.customer_rank if is_file else None,
+    ):
         return False
     decision_at = timezone.now()
-    if in_update_window(decision_at):
+    if in_update_window(decision_at) and not is_file:
         return False
     row.dispatched_at = decision_at
     row.save(update_fields=("dispatched_at",))
