@@ -718,6 +718,8 @@ type ReminderStore = {
     include: boolean;
     hide: boolean;
     choices: Map<number, Role>;
+    sendTime: Schemas["SendTimeEnum"];
+    updates: Schemas["UpdatesEnum"];
     revision: number;
 };
 type Frozen = "recipients" | "recipient_roles" | "recipient_count";
@@ -735,6 +737,10 @@ export type ReminderOptions = {
     hidden?: boolean;
     typed?: Record<string, Role | (TypedChoice & { ties?: number[] })>;
     state?: Schemas["ReminderStateEnum"];
+    sendTime?: Schemas["SendTimeEnum"];
+    updates?: Schemas["UpdatesEnum"];
+    nextSendAt?: string;
+    filesPlan?: boolean;
 };
 type Refusal = {
     status: number;
@@ -985,6 +991,7 @@ const memberSetOf = (found: People) =>
 
 const BASE_DELIVERY: Delivery = {
     id: 0,
+    is_update: false,
     recipient_count: 1,
     recipients: [user.email],
     recipient_roles: [{ address: user.email, role: "bcc" }],
@@ -1035,7 +1042,10 @@ function reminderAnswer(
               : sent.length
                 ? "sending"
                 : "no_recipients",
-        send_time: "09:00",
+        send_time: store.sendTime,
+        updates: store.updates,
+        next_send_at: null,
+        files_plan: true,
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide,
@@ -1098,6 +1108,8 @@ function storeOf(
             include: false,
             hide: true,
             choices: new Map(),
+            sendTime: "09:00",
+            updates: "plan",
             revision: 0,
         };
     const found = read(persons);
@@ -1124,6 +1136,8 @@ function storeOf(
         language: "en",
         include: options.includeMembers ?? false,
         hide: options.hidden ?? true,
+        sendTime: options.sendTime ?? "09:00",
+        updates: options.updates ?? "plan",
         choices: new Map(
             persons.flatMap((person) =>
                 person.choice ? [[person.membership, person.choice]] : [],
@@ -1422,6 +1436,8 @@ function stored(
         include: payload.include_workspace_members,
         hide: payload.hide_recipients ?? true,
         choices,
+        sendTime: payload.send_time ?? before.sendTime,
+        updates: payload.updates ?? before.updates,
         revision: before.revision,
     };
 }
@@ -1434,6 +1450,8 @@ const signature = (store: ReminderStore) =>
         store.language,
         store.include,
         store.hide,
+        store.sendTime,
+        store.updates,
         [...store.choices].sort(([a], [b]) => a - b),
     ]);
 
@@ -1465,7 +1483,12 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
             administrator: !viewer(route.request().method()),
             requested: requestLanguage(route),
         });
-        return options.state ? { ...found, state: options.state } : found;
+        return {
+            ...found,
+            ...(options.state && { state: options.state }),
+            next_send_at: value.enabled ? (options.nextSendAt ?? null) : null,
+            files_plan: options.filesPlan ?? true,
+        };
     };
     const refuse = (route: Route, refusal: Refusal) =>
         route.fulfill({ status: refusal.status, json: refusalBody(refusal) });

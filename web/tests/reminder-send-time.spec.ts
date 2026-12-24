@@ -13,6 +13,16 @@ test.use({ locale: "en-US" });
 const labels = {
     en: {
         line: "Every day at 09:00; again if the forecast changes.",
+        lineAlone: "Every day at 14:00",
+        time: "Send time",
+        next: "Next email: tomorrow 09:00",
+        none: "Do not send again",
+        untilPlan: "Send again until the plan is due (15:30)",
+        untilTime: "Send again until 15:30",
+        deadlines: "Bids close at 12:30, the plan at 15:30.",
+        noMore: "Nothing is sent again after the time you chose.",
+        now: "This time has passed today; today's email leaves when you save.",
+        save: "Save",
         email: "Forecast email",
         views: ["Forecast email", "Technical details", "Licence and sales"],
         enabled: "Send forecast email for this plant",
@@ -22,7 +32,17 @@ const labels = {
         on: "On",
     },
     tr: {
-        line: "Her gün 09:00'da; tahmin değişirse yeniden.",
+        line: "Her gün saat 09:00; tahmin değişirse yeniden.",
+        lineAlone: "Her gün saat 14:00",
+        time: "Gönderim saati",
+        next: "Sıradaki e-posta: yarın 09:00",
+        none: "Tekrar gönderilmesin",
+        untilPlan: "KGÜP saatine kadar tekrar gönderilsin (15:30)",
+        untilTime: "15:30'a kadar tekrar gönderilsin",
+        deadlines: "Teklifler 12:30'da, KGÜP 15:30'da kapanır.",
+        noMore: "Seçtiğiniz saatten sonra tekrar gönderilmez.",
+        now: "Bu saat bugün geçti; bugünkü e-posta kaydedince gider.",
+        save: "Kaydet",
         email: "Tahmin e-postası",
         views: ["Tahmin e-postası", "Teknik bilgiler", "Lisans ve satış"],
         enabled: "Bu santral için tahmin e-postası gönder",
@@ -32,6 +52,8 @@ const labels = {
         on: "Açık",
     },
 };
+
+const at = (clock: string) => `2026-06-01T${clock}:00+03:00`;
 
 async function noOverflow(page: Page) {
     expect(
@@ -85,10 +107,14 @@ for (const language of ["en", "tr"] as const) {
         });
     }
 
-    test(`an administrator reads when the email goes and sets no time in ${language}`, async ({
+    test(`an administrator chooses the send time and the updates in ${language}`, async ({
         page,
     }) => {
-        const { account } = await reminderApi(page);
+        await page.clock.setFixedTime(at("10:00"));
+        const { account } = await reminderApi(page, {
+            enabled: true,
+            nextSendAt: "2026-06-02T06:00:00Z",
+        });
         await page.route("**/api/session/", (route) =>
             route.fulfill({
                 json: { ...sessionIdentity(account.current), language },
@@ -96,13 +122,98 @@ for (const language of ["en", "tr"] as const) {
         );
         await page.setViewportSize({ width: 320, height: 844 });
         await page.goto(`${plantPath}/settings/?view=reminders`);
-        await expect(
-            page.getByLabel(words.enabled),
-        ).toHaveAccessibleDescription(words.line);
-        await expect(page.getByText(words.line, { exact: true })).toBeVisible();
-        await expect(page.locator("input[type=time]")).toHaveCount(0);
+        const time = page.getByLabel(words.time, { exact: true });
+        const none = page.getByLabel(words.none, { exact: true });
+        const plan = page.getByRole("radio", { name: words.untilPlan });
+        await expect(time).toHaveValue("09:00");
+        await expect(time.locator("option")).toHaveCount(23);
+        await expect(time).toHaveAccessibleDescription(words.next);
+        await expect(plan).toBeChecked();
+        await expect(page.getByText(words.deadlines)).toHaveCount(0);
+
+        await time.selectOption("14:00");
+        await none.check();
+
+        await expect(page.getByText(words.next)).toHaveCount(0);
+        await expect(page.getByText(words.deadlines)).toBeVisible();
+        await expect(page.getByText(words.noMore)).toHaveCount(0);
         await noOverflow(page);
         expect(await accessibilityViolations(page)).toEqual([]);
+        const saved = page.waitForRequest(
+            (request) =>
+                request.method() === "PUT" &&
+                request.url().endsWith("/reminders/"),
+        );
+        await page
+            .getByRole("button", { name: words.save, exact: true })
+            .click();
+        expect((await saved).postDataJSON()).toMatchObject({
+            send_time: "14:00",
+            updates: "none",
+        });
+        await expect(time).toHaveValue("14:00");
+        await expect(none).toBeChecked();
+
+        await time.selectOption("15:30");
+        await expect(page.getByText(words.noMore)).toBeVisible();
+    });
+
+    test(`a time that has passed says that today's email leaves on saving in ${language}`, async ({
+        page,
+    }) => {
+        await page.clock.setFixedTime(at("11:00"));
+        const { account } = await reminderApi(page, {
+            enabled: true,
+            sendTime: "14:00",
+            nextSendAt: at("14:00"),
+            filesPlan: false,
+        });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.goto(`${plantPath}/settings/?view=reminders`);
+        await expect(
+            page.getByRole("radio", { name: words.untilTime }),
+        ).toBeChecked();
+        await expect(page.getByText(words.deadlines)).toHaveCount(0);
+        const time = page.getByLabel(words.time, { exact: true });
+        await time.selectOption("10:00");
+        await expect(time).toHaveAccessibleDescription(words.now);
+        await time.selectOption("12:00");
+        await expect(time).toHaveAccessibleDescription("");
+    });
+
+    test(`a member reads an email without updates in ${language}`, async ({
+        page,
+    }) => {
+        const { account } = await reminderApi(page, {
+            enabled: true,
+            sendTime: "14:00",
+            updates: "none",
+            viewer: () => true,
+        });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.route("**/api/tenants/", (route) =>
+            route.fulfill({
+                json: paged([
+                    tenantRow({
+                        id: 1,
+                        name: "Sunfield Energy",
+                        role: "viewer",
+                    }),
+                ]),
+            }),
+        );
+        await page.goto(`${plantPath}/settings/?view=reminders`);
+        await expect(
+            page.getByText(words.lineAlone, { exact: true }),
+        ).toBeVisible();
     });
 
     test(`a member reads the enabled email schedule as text in ${language}`, async ({

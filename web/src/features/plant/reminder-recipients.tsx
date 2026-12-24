@@ -44,6 +44,7 @@ import {
 } from "./reminder-draft";
 import styles from "./reminder-recipients.module.css";
 import { RemoveReminderRow, useReminderRows } from "./reminder-rows";
+import { ReminderTiming } from "./reminder-timing";
 
 const PATH = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/";
 const PREVIEW =
@@ -682,7 +683,6 @@ export function ReminderEditor({
                     <CheckboxField
                         label={t("enableForecastEmailsForThisPlant")}
                         name="enabled"
-                        hint={t("sendTime", { time: answer.send_time })}
                         checked={form.enabled}
                         onChange={(enabled) =>
                             update((now) => ({ ...now, enabled }))
@@ -691,6 +691,12 @@ export function ReminderEditor({
                     {region.status !== "approved" && (
                         <Notice>{t("approvalRequired")}</Notice>
                     )}
+                    <ReminderTiming
+                        answer={answer}
+                        form={form}
+                        timezone={region.timezone}
+                        update={update}
+                    />
                     <RecipientSection
                         answer={answer}
                         addresses={addresses}

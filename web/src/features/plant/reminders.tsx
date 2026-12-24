@@ -49,7 +49,11 @@ function ReminderView({ answer }: { answer: Answer }) {
     if (!answer.enabled) return null;
     return (
         <>
-            <p>{t("sendTime", { time: answer.send_time })}</p>
+            <p>
+                {t(answer.updates === "none" ? "sendTimeOnly" : "sendTime", {
+                    time: answer.send_time,
+                })}
+            </p>
             <dl className={styles.summary}>
                 <div>
                     <dt>{t("emailLanguage")}</dt>
@@ -126,6 +130,12 @@ function DeliveryHistory({
                             <details>
                                 <summary>
                                     <span>{time(row.scheduled_for)}</span>
+                                    {row.is_update && (
+                                        <>
+                                            <span aria-hidden="true"> · </span>
+                                            <span>{t("update")}</span>
+                                        </>
+                                    )}
                                     <span aria-hidden="true"> · </span>
                                     <StatusTag
                                         group="NotificationDeliveryStatus"

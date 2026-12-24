@@ -26,6 +26,8 @@ type Decision = Target & { role: Choice };
 export type Draft = {
     enabled?: boolean;
     language?: Language;
+    sendTime?: Answer["send_time"];
+    updates?: Answer["updates"];
     hide?: boolean;
     include?: boolean;
     rows?: Row[];
