@@ -3,10 +3,8 @@ from datetime import time, timedelta
 import pytest
 from django.core import mail
 from django.test import Client
-from django.utils.translation import override
 
 from pyracast.forecasts.models import CollectionJob, ForecastSnapshot
-from pyracast.notifications.formats import energy_number
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
@@ -109,46 +107,6 @@ def test_the_message_depends_only_on_live_issues(
     assert delivery.prepared_message["report_context"]["days"][1]["normal"]["energy_mwh"] == 142
 
 
-@pytest.mark.parametrize("language", ["en", "tr"])
-def test_provider_data_cannot_supply_figures_without_an_issue(
-    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-    language: str,
-) -> None:
-    system, plant, delivery, _ = morning_email
-    snapshots = add_provider_data(with_provider_rows(system), plant)
-    irradiance_totals = {
-        value
-        for snapshot in snapshots
-        for payload in snapshot.forecastresult.daily_payloads.values()
-        if (value := payload.get("energy_kwh_m2")) is not None
-    }
-    electrical_totals = {
-        value
-        for issuance in ForecastIssuance.objects.filter(plant=plant, snapshot__in=snapshots)
-        for payload in issuance.payloads.values()
-        for daily in (payload, payload.get("daylight") or {})
-        if (value := daily.get("energy_mwh")) is not None and value > 0
-    }
-    assert irradiance_totals
-    assert electrical_totals
-    with override(language):
-        rendered_totals = {energy_number(total) for total in irradiance_totals | electrical_totals}
-    delivery.language = language
-    prepare_without_wait(delivery, delivery.scheduled_for)
-    assert delivery.prepared_message is not None
-    frozen = delivery.prepared_message
-    assert delivery.forecast_kind == "unavailable"
-    expected = {
-        "en": NO_FIGURES,
-        "tr": "Yar\u0131n\u0131n tahmini henüz haz\u0131r değil.",
-    }
-    assert expected[language] in frozen["body"]
-    assert "attachment_base64" not in frozen
-    assert delivery.method_issue_id is delivery.snapshot_id is None
-    for field in ("subject", "body", "html", "report_context"):
-        assert all(total not in str(frozen[field]) for total in rendered_totals)
-
-
 def test_region_without_plant_receives_the_no_figures_message() -> None:
     delivery = ready()
     prepare_without_wait(delivery, delivery.scheduled_for)
@@ -190,16 +148,3 @@ def test_enqueue_leaves_the_delivery_without_a_snapshot(
     delivery = NotificationDelivery.objects.get(pk__in=enqueue_due(SLOT))
     assert snapshot.collected_at < delivery.scheduled_for
     assert delivery.snapshot_id is None
-
-
-def test_preparing_a_pending_delivery_replaces_its_snapshot_with_an_issue(
-    morning_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
-) -> None:
-    system, _, delivery, facts = morning_email
-    delivery.snapshot = saved_forecast(with_provider_rows(system))
-    delivery.save(update_fields=("snapshot",))
-    selected = issue(facts, TOMORROW, delivery.scheduled_for - UPDATE_LEAD, 70)
-    prepare_without_wait(delivery, delivery.scheduled_for)
-    delivery.refresh_from_db()
-    assert delivery.snapshot_id is None
-    assert delivery.method_issue_id == selected.pk

@@ -54,7 +54,6 @@ from tests.support.domain import (
 from tests.support.errors import raises_code
 from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
-from tests.support.provider_rows import make_plant_with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -711,7 +710,6 @@ def test_a_change_of_any_submitted_field_resubmits(field: str) -> None:
 
 
 COMPARED_CONFIGURATION_FIELDS = [
-    "binding",
     "latitude",
     "longitude",
     "timezone",
@@ -741,30 +739,22 @@ def test_each_configuration_event_names_the_fields_its_save_changed(
 ) -> None:
     from dataclasses import replace
 
-    from pyracast.connections.models import SiteBinding
-
-    system, plant = make_plant_with_provider_rows(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     parameters = PlantParameters(production_start=declared_start(plant), name="Plant")
     save_as_member(system, plant, parameters)
     changed_basis = replace(parameters, measurement_basis="ac_generation")
     revised = save_as_member(system, plant, changed_basis)
     assert revised.current_configuration_id is not None
-    replacement = SiteBinding.objects.get(pk=system.binding.pk)
-    replacement.pk = None
-    replacement.site_id = "replacement"
-    replacement.region_revision = system.region.revision + 1
-    replacement.save()
+    moved_revision = system.region.revision + 1
     Region.objects.filter(pk=system.region.pk).update(
-        revision=replacement.region_revision,
-        approved_revision=replacement.region_revision,
-        approved_binding=replacement,
+        latitude=41, revision=moved_revision, approved_revision=moved_revision
     )
     save_as_member(system, plant, changed_basis)
 
     assert configuration_events(plant) == [
         (COMPARED_CONFIGURATION_FIELDS, system.member.pk),
         (["measurement_basis"], system.member.pk),
-        (["binding"], system.member.pk),
+        (["latitude"], system.member.pk),
     ]
 
 

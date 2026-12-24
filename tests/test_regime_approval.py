@@ -229,12 +229,11 @@ def test_approve_region_rejects_bare_true_and_validates_market_code_audit() -> N
     submitted_plant(system)
     call: Callable[..., object] = approve_region
     with pytest.raises(TypeError):
-        call(system.admin, system.region.pk, None, NOW, verified_market_code=True)
+        call(system.admin, system.region.pk, NOW, verified_market_code=True)
     approve_region(system.admin, system.region.pk, NOW, verified_market_code=None)
     assert AuditEvent.objects.get(
         region=system.region, action=AuditAction.REGION_APPROVED
     ).details == {
-        "binding_id": None,
         "market_code": None,
     }
 
@@ -265,6 +264,5 @@ def test_documentary_approval_without_a_code_records_no_market_exemption() -> No
     assert AuditEvent.objects.get(
         region=system.region, action=AuditAction.REGION_APPROVED
     ).details == {
-        "binding_id": None,
         "market_code": None,
     }

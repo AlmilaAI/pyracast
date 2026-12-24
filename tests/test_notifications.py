@@ -444,8 +444,8 @@ def test_stale_source_and_missed_schedule_are_visible(monkeypatch: pytest.Monkey
     payload = reminder_schedule_payload(schedule, next_slot)
     assert isinstance(payload["deliveries"], list)
     deliveries = {row["id"]: row for row in payload["deliveries"]}
-    assert deliveries[ids[0]]["stale"] is True
-    assert deliveries[missed.pk]["stale"] is None
+    assert deliveries[ids[0]]["forecast_status"] == "saved_complete"
+    assert deliveries[missed.pk]["forecast_status"] is None
 
 
 def test_worker_drops_a_pending_reminder_once_its_local_day_ended() -> None:

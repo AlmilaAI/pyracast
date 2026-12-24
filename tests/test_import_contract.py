@@ -630,9 +630,9 @@ def test_the_entropy_guard_catches_hidden_sources_and_boundary_bypasses() -> Non
     assert set(lambda_calls) - ALLOWED_SECRETS_CALLS
 
     benign_calls, benign_violations = _scan_entropy_source(
-        "connections/operations.py",
+        "accounts/example.py",
         "# import random and secrets.randbelow(31) in comments are ignored\n"
-        "from pyracast.connections.secrets import decrypt_api_key\n"
+        "from pyracast.accounts.stored_secrets import decrypts\n"
         "def helper(secrets: tuple[str, ...]) -> bool:\n"
         "    return 'x' in secrets\n",
     )

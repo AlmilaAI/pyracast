@@ -217,7 +217,6 @@ def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
         == later[0]["source_age_seconds"]
         == (prepared_at - MORNING).total_seconds()
     )
-    assert at_send[0]["stale"] is later[0]["stale"] is False
 
 
 def test_history_without_a_method_issue_omits_snapshot_times() -> None:
@@ -230,4 +229,3 @@ def test_history_without_a_method_issue_omits_snapshot_times() -> None:
     payload = reminder_schedule_payload(schedule, SLOT + timedelta(days=7))["deliveries"]
     assert isinstance(payload, list)
     assert payload[0]["source_age_seconds"] is None
-    assert payload[0]["stale"] is None

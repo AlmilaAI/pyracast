@@ -2696,7 +2696,6 @@ def control_run(patch: pytest.MonkeyPatch, clock: Clock) -> None:
     for module in (
         "epias",
         "notifications.runtime",
-        "forecasts.runtime",
         "provider_retry",
     ):
         patch.setattr(f"pyracast.{module}.datetime", RunTime)

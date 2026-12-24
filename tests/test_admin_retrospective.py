@@ -899,10 +899,6 @@ def test_the_plant_links_to_past_calculations_when_days_or_results_exist(
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     html = client.get(url).content.decode()
     assert ("Generation estimates for past days</a>" in html) == (availability != "neither")
-    if availability != "neither":
-        assert html.index("Generation estimates for past days</a>") < html.index(
-            "Historical Solcast data"
-        )
 
 
 def test_rows_use_turkish_results_and_reason_labels(

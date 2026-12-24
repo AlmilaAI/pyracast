@@ -51,7 +51,7 @@ def test_location_correction_requests_and_approves_in_one_step() -> None:
 
 
 def test_location_correction_refusals_change_nothing() -> None:
-    system = make_system()
+    system = make_system(approved=True)
     revision = system.region.revision
     with pytest.raises(PermissionDenied):
         correct_location(

@@ -8,7 +8,6 @@ from django.utils import timezone, translation
 from pyracast.accounts.models import UserLanguagePreference
 from pyracast.connections.models import BindingHealth
 from pyracast.forecasts.models import (
-    CollectionJob,
     CollectionJobError,
     CollectionJobStatus,
     RequestOutcome,
@@ -30,7 +29,6 @@ from tests.support.api import verified_admin
 from tests.support.delivery_health import NOW
 from tests.support.metering import connected
 from tests.support.notifications import freeze
-from tests.support.provider_rows import with_provider_rows
 
 VOCABULARIES: tuple[type[TextChoices], ...] = (
     CollectionJobStatus,
@@ -68,12 +66,8 @@ def test_the_operations_tables_label_statuses_and_errors_in_turkish(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _, _ = connected(monkeypatch)
-    system = with_provider_rows(system)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     monkeypatch.setattr("pyracast.background.broker.make_broker", unreachable)
-    CollectionJob.objects.filter(binding=system.binding).update(
-        status="retry", last_error="provider_unreachable", scheduled_for=NOW
-    )
     EpiasCollectionJob.objects.filter(
         pk__in=EpiasCollectionJob.objects.order_by("pk").values("pk")[:1]
     ).update(status="failed", last_error="epias_credentials_rejected", scheduled_for=NOW)
@@ -94,15 +88,12 @@ def test_the_operations_tables_label_statuses_and_errors_in_turkish(
     content = client.get("/admin/operations/").content.decode()
 
     for turkish in (
-        "Yeniden denenecek",
-        "Sağlay\u0131c\u0131ya ulaş\u0131lamad\u0131",
         "EPİAŞ kimlik bilgileri reddedildi",
         "İptal edildi",
         "Ayar değişikliğiyle iptal edildi",
     ):
         assert turkish in content, turkish
     for english in (
-        "Provider unreachable",
         "Epias credentials rejected",
         "Cancelled by settings change",
     ):
