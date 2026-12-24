@@ -16,7 +16,7 @@
   limit, setup and uploads in the job's. The limits let a machine three times slower than usual finish;
   other long jobs get about 2.5 times their longest successful run.
 - Every Sunday the Python suite also runs at 00:20, 09:20 and 23:50 Istanbul time
-  (`.github/workflows/time-of-day.yml`), gating nothing: repair what a red run names.
+  (`.github/workflows/time-of-day.yml`, 00:20 five days ahead), gating nothing: repair what a red run names.
 - Web check commands run `scripts/check_web.py` outside the project environment; after editing its header,
   relock with `uv lock --no-config --script scripts/check_web.py`. `PLAYWRIGHT_WEB_PORT=<port> npm --prefix web test`
   moves the mocked web server off port 3100 for parallel checkouts.

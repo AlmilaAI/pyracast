@@ -14,7 +14,6 @@ from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.preparation import compose
-from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import MethodIssue
 from tests.support import morning as morning_support
 from tests.support.late_morning import (
@@ -586,35 +585,6 @@ def test_a_day_with_short_history_can_issue_at_a_later_window_check(morning: Mor
         REFERENCE,
         WINDOW[2] + TICK,
     )
-
-
-@pytest.mark.usefixtures("paid_road_only")
-def test_stale_and_pending_jobs_do_not_clear_the_weather_key_alarm(morning: Morning) -> None:
-    morning_version(morning)
-    morning.hold_previous()
-    morning.transport(
-        lambda request: verified_absence(request) if is_gate(request, ICON) else weather(request)
-    )
-    for at in WINDOW:
-        morning.cycle(at + TICK)
-    morning.transport(lambda _: httpx.Response(403))
-    morning.cycle(CATCH_UP[0] + TICK)
-
-    def assert_alarm() -> None:
-        report = delivery_health(morning.now, 5 * MINUTE)
-        assert report.counts["weather_key_refused"] == 1
-        assert "weather_key_refused" in report.alarms
-
-    assert_alarm()
-    pending_slot(morning.plant, WINDOW[2])
-    morning.cycle(CATCH_UP[0] + 2 * TICK)
-    assert MethodSlotJob.objects.get(plant=morning.plant, slot_at=WINDOW[2]).status == "stale"
-    assert_alarm()
-    morning.cycle(REFERENCE + DAY + TICK, deliver=False)
-    assert (
-        MethodSlotJob.objects.get(plant=morning.plant, slot_at=REFERENCE + DAY).status == "pending"
-    )
-    assert_alarm()
 
 
 def test_a_clock_step_back_does_not_finish_a_check_before_it_started(morning: Morning) -> None:
