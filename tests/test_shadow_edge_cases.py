@@ -11,6 +11,7 @@ from django.conf import LazySettings
 from django.core.management import call_command
 from django.utils import timezone
 
+from pyracast.background.deadlines import HEARTBEAT_LAG
 from pyracast.background.retry_policy import METHOD_ISSUE as METHOD_RETRY
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import HostedRunWithdrawal, WithdrawalReplacementState
@@ -24,7 +25,7 @@ from pyracast.method_forecasts.runtime import (
     deliver_method_issue,
 )
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.plants.capacity import CapacityArray
 from pyracast.plants.models import (
     ArrayPlacement,
@@ -40,6 +41,7 @@ from pyracast.plants.models import (
     ThermalClass,
 )
 from pyracast.regions.models import Region, RegionStatus
+from tests.support.customer_ranks import mail_to
 from tests.support.domain import System
 from tests.support.method_email import issue as seed_issue
 from tests.support.method_issues import (
@@ -66,6 +68,7 @@ TOMORROW = SHADOW_DAY + DAY
 DAY_AFTER = SHADOW_DAY + 2 * DAY
 PAST_GRACE = datetime(2026, 12, 20, 11, 20, tzinfo=UTC)
 POST_MIDNIGHT_CHECK = datetime(2026, 12, 20, 21, 5, tzinfo=UTC)
+FIRST_MAIL = MORNING_REF + 7 * DAY
 
 
 def _seed_history_and_morning(
@@ -73,6 +76,7 @@ def _seed_history_and_morning(
 ) -> tuple[System, Plant, PlantMethodFacts]:
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
+    mail_to(plant, effective_from=FIRST_MAIL)
     recorded_access(monkeypatch, settings)
     accept_any_record(monkeypatch)
     fake_version(monkeypatch)
@@ -185,9 +189,27 @@ def test_intraday_accuracy_empty_span_and_day_after_horizon(
     assert report.variants["settlement_all_hours"].by_horizon[0].horizon == "day_after"
 
 
+def test_only_a_plant_with_a_mail_gets_the_hidden_forecast_and_is_missed_without_it(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    system, mailed, _facts = _seed_history_and_morning(monkeypatch, settings)
+    other_system, other = neutral_plant(monkeypatch, label="other")
+    facts = enroll(other_system, other, monkeypatch, at=MORNING_REF - 4 * DAY)
+    seed_issue(facts, TOMORROW, MORNING_REF, 10.0)
+    monkeypatch.setattr(timezone, "now", lambda: SHADOW_SLOT)
+    delayed = check("delayed_shadow_updates")
+
+    assert list(listed(delayed, Window(PAST_GRACE, HEARTBEAT_LAG))) == [system.region]
+    scheduler._schedule_shadow(SHADOW_SLOT)
+
+    hidden = MethodSlotJob.objects.filter(phase=SlotPhase.SHADOW)
+    assert list(hidden.values_list("plant_id", flat=True)) == [mailed.pk]
+
+
 def test_schedule_shadow_skips_unapproved_plant(monkeypatch: pytest.MonkeyPatch) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=MORNING_REF - 4 * DAY)
+    mail_to(plant, effective_from=FIRST_MAIL)
     Region.objects.filter(pk=system.region.pk).update(status=RegionStatus.PENDING)
     monkeypatch.setattr(timezone, "now", lambda: SHADOW_SLOT)
 

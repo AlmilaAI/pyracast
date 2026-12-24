@@ -10,7 +10,7 @@ from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, When
 from dramatiq import Actor
 
 from pyracast.accounts.fairness import band, select_fair_ids
-from pyracast.background.deadlines import LEASE, PUBLISH_BATCH
+from pyracast.background.deadlines import HEARTBEAT_LAG, LEASE, PUBLISH_BATCH
 from pyracast.background.failures import (
     BACK_OFF,
     Deferrals,
@@ -36,8 +36,8 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     active_plant,
 )
-from pyracast.plants.morning_work import available_slots
-from pyracast.regions.customer_order import plant_rank
+from pyracast.plants.morning_work import available_slots, morning_phase
+from pyracast.regions.customer_order import CustomerRank, mailed_regions, plant_rank
 from pyracast.regions.models import RegionStatus, approved_at_current_revision
 from pyracast.update_clock import (
     MORNING_UTC,
@@ -58,7 +58,14 @@ from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
 from .readiness import ever_issued_live_paid, issued_as_the_plant_is_now
 from .retrospective_throttle import live_work_open
-from .slots import WAITING, claimable_slots, issuable, morning_to_open, slot_to_open
+from .slots import (
+    WAITING,
+    claimable_slots,
+    issuable,
+    morning_to_open,
+    open_method_slots,
+    slot_to_open,
+)
 from .weather_history_reconcile import reconcile_weather_availability, sweep_expired_weather_claims
 
 logger = logging.getLogger(__name__)
@@ -147,7 +154,11 @@ def _schedule_shadow(now: datetime) -> None:
         opened = MethodSlotJob.objects.filter(plant_id=OuterRef("plant_id"), slot_at=slot)
         enrolled = (
             valid_site_facts_queryset(slot, withdrawal_as_of=now)
-            .filter(active_plant("plant__"), ~Exists(opened))
+            .filter(
+                active_plant("plant__"),
+                ~Exists(opened),
+                plant__region__in=mailed_regions().values("pk"),
+            )
             .exclude(plant_id__in=SHADOW_DEFERRED.active(now))
             .select_related("plant__region")
             .order_by("plant_id", "-revision")
@@ -182,6 +193,20 @@ def awaiting_method_issue(now: datetime) -> Q:
     return slot_bound_jobs() & Q(Exists(unfinished), scheduled_for__range=(reference, last))
 
 
+def silent_forecasts_in_turn(now: datetime) -> QuerySet[MethodSlotJob]:
+    """Forecasts nobody outside Pyracast sees: they follow all others, so while forecasts go on
+    a long wait is no fault."""
+    going_on = MethodSlotJob.objects.filter(
+        holding(SlotStatus.RUNNING, now) | Q(finished_at__gte=now - HEARTBEAT_LAG),
+        morning_phase(),
+    )
+    return (
+        open_method_slots(now, now)
+        .alias(rank=plant_rank("plant"))
+        .filter(Exists(going_on), rank=CustomerRank.SILENT)
+    )
+
+
 def missing_tomorrow_reference(now: datetime) -> datetime:
     return morning_of(now - TOMORROW_DUE_AFTER)
 
@@ -205,6 +230,7 @@ def regions_missing_tomorrow(now: datetime) -> QuerySet[Plant, int]:
             Exists(enrolled),
             Exists(ever_issued),
             missing,
+            ~Exists(silent_forecasts_in_turn(now).filter(plant_id=OuterRef("pk"))),
             filters.computable,
             region__approved_at__lte=reference,
         )
@@ -257,6 +283,7 @@ def regions_missing_shadow_issue(now: datetime) -> tuple[int, ...]:
             Exists(ever_issued),
             missing,
             filters.computable,
+            region__in=mailed_regions().values("pk"),
             region__timezone__in=QUALIFIED_ZONES,
         )
         .values_list("region_id", flat=True)

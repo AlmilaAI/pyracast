@@ -3,6 +3,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from django.contrib.auth.models import User
 from django.db.models import QuerySet
 from django.utils import timezone
 from dramatiq import Actor, Message
@@ -10,10 +11,12 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
 from pyracast.epias import EpiasDay, EpiasPlant
+from pyracast.errors import CONTACT_EMAIL
 from pyracast.forecasts.models import CollectionJob
 from pyracast.metering.collection_models import ANSWERED, CollectionState, Fault
 from pyracast.metering.models import (
     EpiasCollectionJob,
+    EpiasConnection,
     MeterCollection,
     MeterPeriod,
     MeterRequest,
@@ -25,6 +28,7 @@ from pyracast.metering.models import (
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.orchestration.kinds import register_actors
+from tests.support.customer_ranks import mail_to
 from tests.support.meter_acquisition import FixtureMeter
 from tests.support.metering import FixtureClient, connect, day_data
 from tests.support.plant_operations import make_plant
@@ -48,6 +52,7 @@ def _market_plant(index: int) -> EpiasPlant:
 @dataclass
 class Night:
     clock: datetime = MIDNIGHT
+    asked: list[tuple[int, date]] = field(default_factory=list)
     answered: int = 0
     broker: StubBroker = field(default_factory=StubBroker)
     answers_held: bool = False
@@ -57,6 +62,7 @@ class Night:
 
     def fetch(self, plant: EpiasPlant, day: date) -> EpiasDay:
         self.answered += 1
+        self.asked.append((plant.id, day))
         return replace(day_data(plant, day), collected_at=self.clock)
 
     def dispatch(self) -> None:
@@ -190,6 +196,47 @@ def test_a_served_night_queue_that_no_longer_fits_before_its_end_is_overdue(nigh
     # Two cycles go by without a read.
     night.clock += 2 * CYCLE
     assert night.overdue() == waiting - 1
+
+
+@pytest.fixture
+def mailed_last(night: Night) -> int:
+    """Only the plant connected last has a mail, and nobody but Pyracast looks at the others."""
+    User.objects.exclude(is_superuser=True).update(email=CONTACT_EMAIL)
+    connection = EpiasConnection.objects.latest("pk")
+    mail_to(connection.plant)
+    return connection.provider_plant_id
+
+
+def test_a_mailed_plants_reads_go_before_those_of_every_other_plant(
+    night: Night, mailed_last: int
+) -> None:
+    yesterday = date(2026, 11, 10)
+
+    night.serve(PLANTS + 6)
+
+    first, *others = night.asked[:PLANTS]
+    assert first == (mailed_last, yesterday)
+    assert {day for _, day in others} == {yesterday}
+    assert {plant for plant, _ in night.asked[PLANTS:]} == {mailed_last}
+
+
+def test_only_reads_that_somebody_waits_for_must_fit_before_the_night_ends(
+    night: Night, mailed_last: int
+) -> None:
+    night.serve(2)
+    pending = MeterRequirement.objects.filter(status="pending", background=False)
+    mailed = pending.filter(period__collection__provider_plant_id=mailed_last).count()
+    assert 0 < mailed < night.waiting()
+    night.clock = NIGHT_ENDS - mailed * CYCLE
+    pending.update(available_at=night.clock - timedelta(minutes=10))
+    night.read_plan()
+    assert night.overdue() == 0
+
+    night.clock += CYCLE
+    assert night.overdue() == mailed
+
+    night.clock += timedelta(minutes=5)
+    assert night.overdue() == night.waiting()
 
 
 def test_a_paused_feed_takes_no_place_in_the_night_queue(night: Night) -> None:

@@ -54,7 +54,11 @@ from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
 from pyracast.metering.market_prices import missing_price_condition
-from pyracast.metering.market_priority import due_requirements, watched_price_feeds
+from pyracast.metering.market_priority import (
+    due_requirements,
+    meter_feed_rank,
+    watched_price_feeds,
+)
 from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -87,6 +91,7 @@ from pyracast.method_forecasts.scheduler import (
     regions_missing_shadow_issue,
     regions_missing_tomorrow,
     regions_with_stopped_forecasts,
+    silent_forecasts_in_turn,
     unreadable_weather,
 )
 from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
@@ -125,6 +130,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
+from pyracast.regions.customer_order import CustomerRank
 from pyracast.regions.models import Region, RegionStatus, active_region
 from pyracast.update_clock import (
     QUIET_AFTER,
@@ -300,7 +306,9 @@ def _method_job_regions(jobs: QuerySet[MethodSlotJob]) -> Q:
 
 def _overdue_method_jobs(window: Window) -> Q:
     return _method_job_regions(
-        due_slot_jobs(window.now).filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
+        due_slot_jobs(window.now)
+        .filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
+        .exclude(pk__in=silent_forecasts_in_turn(window.now).values("pk"))
     )
 
 
@@ -338,6 +346,8 @@ def _no_market_request_since(moment: datetime) -> Q:
 
 
 def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int]:
+    # Reads of plants nobody looks at yet follow the others; what does not fit waits for the next
+    # night.
     turn = SqlWindow(Count("pk"), order_by="retry_until")
     wait = ExpressionWrapper(
         turn * Value(timedelta(seconds=DISPATCH_POLL_SECONDS)), output_field=DurationField()
@@ -349,6 +359,8 @@ def _night_reads_past_their_end(now: datetime) -> QuerySet[MeterRequirement, int
             retry_until__isnull=False,
             period__collection__status="active",
         )
+        .alias(rank=meter_feed_rank("period__collection"))
+        .exclude(rank=CustomerRank.SILENT)
         .annotate(served_by=ExpressionWrapper(now + wait, output_field=DateTimeField()))
         .filter(retry_until__lt=F("served_by"))
         .values_list("pk", flat=True)

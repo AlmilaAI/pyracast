@@ -31,10 +31,17 @@ from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.platform_admin.health import PRESENTATION, summarize_health
 from pyracast.regions.models import Region
 from pyracast.update_clock import QUIET_AFTER, QUIET_BEFORE
+from tests.support.customer_ranks import mail_to, only_pyracast_looks
 from tests.support.delivery_health import NOW, dispatched
 from tests.support.domain import make_system, with_provider_site
 from tests.support.method_email import issue
-from tests.support.method_issues import capacity_of, enrol_capacity, enroll, neutral_plant
+from tests.support.method_issues import (
+    capacity_of,
+    enrol_capacity,
+    enroll,
+    neutral_plant,
+    pending_slot,
+)
 from tests.support.notifications import freeze
 from tests.support.plant_operations import make_plant
 
@@ -128,6 +135,40 @@ def test_listed_morning_updates_are_jobs_the_dispatcher_publishes(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_a_forecast_nobody_looks_at_is_late_only_once_the_forecasts_stand_still(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    morning = datetime(2026, 11, 12, 5, 40, tzinfo=UTC)
+    served, silent, visible = plants = [
+        neutral_plant(monkeypatch, label=label) for label in ("served", "silent", "visible")
+    ]
+    only_pyracast_looks(silent[0])
+    for system, plant in plants:
+        facts = enroll(system, plant, monkeypatch, at=morning - timedelta(days=4))
+        issue(facts, morning.date(), morning - timedelta(days=1), 10.0)
+        if plant == served[1]:
+            issue(facts, morning.date() + timedelta(days=1), morning, 10.0)
+    Region.objects.update(approved_at=morning - timedelta(days=5))
+    late = morning + timedelta(minutes=40)
+    pending_slot(silent[1], morning)
+    pending_slot(visible[1], morning)
+    MethodSlotJob.objects.create(
+        plant=served[1],
+        slot_at=morning,
+        available_at=morning,
+        status=SlotStatus.SUCCEEDED,
+        finished_at=late,
+    )
+
+    def counts(at: datetime) -> tuple[int, int]:
+        found = delivery_health(at, LAG).counts
+        return found["overdue_method_jobs"], found["tomorrow_missing"]
+
+    assert counts(late) == (1, 1)
+    assert counts(late + LAG + timedelta(seconds=1)) == (2, 2)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_listed_production_imports_are_jobs_the_dispatcher_publishes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -183,6 +224,7 @@ def test_delayed_shadow_updates_respects_grace_terminal_states_compiled_parity_a
     system, plant = neutral_plant(monkeypatch)
     Region.objects.filter(pk=system.region.pk).update(approved_at=morning_ref - timedelta(days=4))
     facts = enroll(system, plant, monkeypatch, at=morning_ref - timedelta(days=4))
+    mail_to(plant, effective_from=morning_ref + timedelta(days=7))
     issue(facts, date(2026, 12, 20), morning_ref, 10.0)
     issue(facts, date(2026, 12, 21), morning_ref, 10.0)
     MethodSlotJob.objects.create(
