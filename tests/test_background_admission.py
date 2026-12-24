@@ -55,7 +55,7 @@ from pyracast.plants.models import MethodIssueOrigin, Plant, PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import declared_parameters
 from tests.support.concurrency import committed_elsewhere
-from tests.support.domain import NOW, System, with_provider_site
+from tests.support.domain import NOW, System
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.job_states import (
     complete_meter_requirement,
@@ -82,6 +82,7 @@ from tests.support.method_issues import (
 )
 from tests.support.official_schedule_jobs import JobProvider, manual_mapping
 from tests.support.plant_operations import make_plant, set_plant_mounting
+from tests.support.provider_rows import with_provider_rows
 from tests.support.retrospective import held_issue
 from tests.support.trash_operations import sibling_plant
 
@@ -580,7 +581,7 @@ def test_due_running_and_soon_live_work_blocks_publication_and_delayed_claim(
     monkeypatch: pytest.MonkeyPatch, cycle: DispatchCycle, work: str
 ) -> None:
     system, plant = fixed_site(monkeypatch)
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     CollectionJob.objects.update(status="succeeded")
     linked = meter(system, plant)
     background = production_job(linked, NOW, day=NOW.date() - 2 * DAY)

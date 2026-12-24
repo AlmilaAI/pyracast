@@ -236,7 +236,6 @@ def enqueue_updates(
             & Q(
                 MAY_HAVE_ARRIVED,
                 schedule_id__in=candidates,
-                snapshot_id__isnull=True,
                 region_revision=F("schedule__region__approved_revision"),
                 schedule__region_id__in=Plant.objects.active().values("region_id"),
             )

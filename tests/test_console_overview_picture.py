@@ -23,14 +23,13 @@ from pyracast.metering.official_schedule_runtime import run_official_schedule_jo
 from pyracast.metering.official_schedule_scheduler import DAY
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.models import MeasurementBasis, Plant
-from pyracast.platform_admin.read_models import overview_context, plant_list_context
+from pyracast.platform_admin.read_models import plant_list_context
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.api import verified_admin
-from tests.support.domain import NOW, System, make_system, with_provider_site
+from tests.support.domain import NOW, System, make_system
 from tests.support.official_schedule import automatic_mapping, record_basis, stored_snapshot
 from tests.support.official_schedule_jobs import TODAY, UNIT, JobProvider, manual_mapping
 from tests.support.official_schedule_jobs import setup as setup
-from tests.support.providers import replace_key
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -61,16 +60,6 @@ def test_the_plant_list_filters_plants_with_a_pending_location_change() -> None:
     assert [plant.id for plant in listed["plants"]] == [other.pk]
     assert f"{reverse('admin:workspace_plants')}?location_change=pending" in page
     assert "Location changes" in page
-
-
-def test_the_activity_feed_names_provider_account_events() -> None:
-    system = with_provider_site(make_system())
-    replace_key(system.admin, system.account.pk, "test-only-replacement-key")
-
-    activity = overview_context()["recent_activity"]
-
-    rotated = next(row for row in activity if row.label == "Provider key rotated")
-    assert rotated.place == "customer"
 
 
 def _final_day(mapping: OfficialScheduleMapping, offset: int) -> None:

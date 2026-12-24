@@ -256,10 +256,6 @@ def stored_again[Row: models.Model](row: Row, **changes: Any) -> Row:
     return row
 
 
-def lease_violations() -> dict[str, int]:
-    return {table: violations(table, rule) for table, rule in LEASE_RULES.items()}
-
-
 def stored_violations(rules: Sequence[tuple[str, str]] = STORED_RULES) -> dict[str, int]:
     query = sql.SQL(" UNION ALL ").join(
         sql.SQL("SELECT {}, count(*) FROM {} WHERE NOT ({})").format(

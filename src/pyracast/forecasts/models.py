@@ -10,7 +10,6 @@ from pyracast.db import choices_check, lease_check
 
 
 class DispatcherPhase(models.TextChoices):
-    COLLECTION = "collection", gettext_lazy("Collection")
     METHOD = "method", gettext_lazy("Shadow forecasts")
     RECONCILE = "reconcile", gettext_lazy("Plant preparation")
     BACKGROUND = "background", gettext_lazy("Background work")

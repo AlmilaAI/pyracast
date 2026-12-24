@@ -25,8 +25,7 @@ npm --prefix web ci --ignore-scripts
 Copy `.env.example` to `.env` (ignored); processes read it from their working directory and never
 override variables already set. Set `PYRACAST_SECRET_KEY` to a long random value, because nothing
 generates it and Django refuses an empty one; with the example's `PYRACAST_DEBUG=1` and console
-mail, every other empty entry may stay empty. Plant-specific Solcast accounts and keys belong in
-the operations console, not in `.env`.
+mail, every other empty entry may stay empty.
 
 The launcher below starts a missing local PostgreSQL itself using the pinned Docker image. To start
 PostgreSQL by hand, pass the port `.env` names:
@@ -56,7 +55,7 @@ uv run --locked python -m scripts.dev stop
 ```
 
 `start` compiles the translation catalogs, migrates the database and starts the API, frontend,
-collection worker, mailer and dispatcher; open `http://127.0.0.1:3000`. `stop` leaves PostgreSQL
+worker, mailer and dispatcher; open `http://127.0.0.1:3000`. `stop` leaves PostgreSQL
 and RabbitMQ running. Launcher rules:
 [local development stack](docs/flows/local-dev-stack.md).
 
@@ -69,8 +68,8 @@ uv run --locked pyracast fixture_demo --username USERNAME_SHOWN_BY_BOOTSTRAP
 
 `bootstrap_admin` asks for a password and shows a private authenticator QR code, setup key and
 link; keep them out of logs. The first sign-in asks for a mailed code: with console mail it is in
-`.dev/mailer.log`. `fixture_demo` creates a synthetic plant and its first forecast without RabbitMQ
-or provider requests. Open the printed console workspace path to start a support visit. See
+`.dev/mailer.log`. `fixture_demo` creates an approved demo plant without RabbitMQ or outside
+requests. Open the printed console workspace path to start a support visit. See
 [platform administrator access](docs/flows/platform-admin-access.md) and, for the demo,
 [local development stack](docs/flows/local-dev-stack.md).
 
@@ -95,12 +94,11 @@ Further checks:
 | `npm --prefix web run api:generate` | Regenerates `web/openapi.json` and its types after an API change; commit both |
 | `uv build --no-sources` | Packaging |
 
-Live checks reach real services and run only on request; the Solcast capture spends account quota:
+Live checks reach real services and run only on request:
 
 | Command or setting | Checks |
 | --- | --- |
 | `PYRACAST_LIVE_QUEUE=1` with a dedicated `PYRACAST_RABBITMQ_URL`, then `uv run --locked pytest tests/test_live_queue.py tests/test_metering_runtime.py tests/test_notifications_runtime.py tests/test_stuck_worker_restart.py --no-cov` | Real-broker delivery tests ([background processing](docs/flows/background-processing.md)) |
-| `uv run --locked python scripts/check_solcast.py --live --binding-id BINDING_ID --kind settings` (or `--kind forecast`) | One quota-counted Solcast capture per binding, kind and UTC day ([Solcast collection](docs/flows/solcast-collection.md)) |
 | `PYRACAST_EPIAS_LIVE=1`, `EPIAS_LIVE_PLANT_ID` and `EPIAS_LIVE_EIC`, then `uv run --locked pytest tests/test_epias_live.py --no-cov` | Authorized EPİAŞ transparency-service access |
 
 Dependency audit:

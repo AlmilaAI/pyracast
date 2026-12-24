@@ -166,7 +166,6 @@ CONFIGURATION_PARAMETERS = (
 )
 # PlantConfiguration fields a configuration event compares, in model field order.
 COMPARED_CONFIGURATION_FIELDS = (
-    "binding",
     "latitude",
     "longitude",
     "timezone",

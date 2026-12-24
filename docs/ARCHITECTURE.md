@@ -4,18 +4,17 @@ The system-wide rules a change must keep; each area's own rules are under [flows
 
 ## What the system does
 
-Companies register solar plants and a platform administrator approves them, without a Solcast account.
-Jobs buy weather data, forecast each plant's output by the hour or quarter-hour, compare it with
+Companies register solar plants and a platform administrator approves them. Jobs buy weather data, forecast each plant's output by the hour or quarter-hour, compare it with
 metered production, detect outages and mail a daily forecast. Customers read saved results in the Next.js app
 under `web/`; operators use the Django console. Customers see only the method of
-[FORECAST_METHOD.md](FORECAST_METHOD.md); Solcast data is a reference they never see.
+[FORECAST_METHOD.md](FORECAST_METHOD.md).
 
 ## Processes and modules
 
 - PostgreSQL holds all durable state. A RabbitMQ message holds nothing its row lacks, so any process
   can restart without losing work. Mail has its own worker, so provider work never delays a sign-in code.
 - Settings and shared credentials come from environment variables; the ignored `.env` never overrides a set
-  one. Provider accounts and their keys are database records.
+  one.
 - Logs except the security log go to standard error: standard output belongs to what a command prints.
 - API views, console views, commands and job actors call the same operations, so a rule is enforced once.
   Views check access, validate and serialize; serializers do not write; no model signal holds business logic.
@@ -79,7 +78,7 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
 - No transaction stays open across a provider or mail call, so no row lock waits on the network.
 - Provider calls use the limits of `src/pyracast/outbound.py`, follow no redirect and make one attempt; a
   retry is a later job attempt.
-- Solcast and every weather exchange reserve capacity before sending. The HTTP adapter carries
+- Every weather exchange reserves capacity before sending. The HTTP adapter carries
   the exchange shape and reported cost. [Weather accounting](flows/hosted-weather.md) owns the
   durable receipts, shared operational reserve and evidence for resolving refusals.
 - A runtime secret key needs a prefix `deploy/host_contract.py` allows; the host silently drops other keys.

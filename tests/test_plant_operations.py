@@ -52,14 +52,15 @@ from tests.support.domain import (
     plant_today,
 )
 from tests.support.errors import raises_code
-from tests.support.plant_operations import make_plant, make_provider_plant
+from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
+from tests.support.provider_rows import make_plant_with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
 def test_configuration_revision_history(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     assert plant.current_configuration_id is not None
     first = PlantConfiguration.objects.get(pk=plant.current_configuration_id)
     revised = revise_plant(
@@ -742,7 +743,7 @@ def test_each_configuration_event_names_the_fields_its_save_changed(
 
     from pyracast.connections.models import SiteBinding
 
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     parameters = PlantParameters(production_start=declared_start(plant), name="Plant")
     save_as_member(system, plant, parameters)
     changed_basis = replace(parameters, measurement_basis="ac_generation")
@@ -942,7 +943,7 @@ def test_approval_keeps_a_proposed_plant_code_without_checking_it(
     )
     proposal = PlantCodeProposal.objects.create(plant=plant, eic=STORED_MISTYPED, available_at=NOW)
 
-    approve_region(system.admin, system.region.pk, None, NOW, verified_market_code=False)
+    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
 
     plant.refresh_from_db()
     assert plant.current_configuration is not None

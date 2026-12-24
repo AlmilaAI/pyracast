@@ -1509,7 +1509,6 @@ def test_discovery_failure_is_deferred_without_stalling_other_plants_or_feeds(
     approve_region(
         weather.admin,
         new.region_id,
-        None,
         AS_OF,
         verified_market_code=False,
         on_approved=lambda *_: None,

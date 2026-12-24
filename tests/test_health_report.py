@@ -12,24 +12,22 @@ from django.core.management import CommandError, call_command
 from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.common import xq_name
 
+from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import (
     EVENT_MAIL,
     PLANT_NOTICE_MAIL,
     Membership,
     OutboundMail,
     OutboundMailError,
+    OutboundMailKind,
     OutboundMailStatus,
     Tenant,
     WorkspaceRole,
 )
 from pyracast.background.failures import ItemsFailedError
-from pyracast.connections.models import SiteBinding
 from pyracast.forecasts.models import (
-    CollectionJob,
     DispatcherPhase,
     DispatcherStatus,
-    RequestAttempt,
-    RequestPurpose,
 )
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.orchestration import dispatcher
@@ -38,8 +36,8 @@ from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from tests.support.budgets import assert_scale_invariant, captured_statements
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import NOW, AnsweringBroker, dispatched, recent_forecast
-from tests.support.domain import ProviderSystem, System, make_system, with_provider_site
+from tests.support.delivery_health import NOW, AnsweringBroker, dispatched
+from tests.support.domain import System, make_system
 from tests.support.notifications import store
 from tests.support.plant_operations import make_plant
 from tests.support.rabbitmq import install_fake_rabbitmq
@@ -77,54 +75,6 @@ def healthy_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
     return system, plant
 
 
-def attempts(
-    system: ProviderSystem, binding: SiteBinding | None, days_ago: int, count: int
-) -> None:
-    for _ in range(count):
-        RequestAttempt.objects.create(
-            provider_account=system.account,
-            binding=binding,
-            utc_day=NOW.date() - timedelta(days=days_ago),
-            created_at=NOW - timedelta(days=days_ago),
-            purpose=RequestPurpose.FORECAST,
-        )
-
-
-def test_provider_requests_are_reported_per_binding_and_utc_day_over_seven_days(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = with_provider_site(make_system(approved=True))
-    recent_forecast(system)
-    dispatched()
-    other = SiteBinding.objects.create(
-        region=Region.objects.create(
-            tenant=system.tenant,
-            name="Other",
-            latitude=41,
-            longitude=29,
-            timezone="Europe/Istanbul",
-        ),
-        provider_account=system.account,
-        region_revision=1,
-        site_id="other",
-        capacity_kw=1,
-        latitude=41,
-        longitude=29,
-        timezone="Europe/Istanbul",
-    )
-    attempts(system, system.binding, 0, 3)
-    attempts(system, system.binding, 6, 5)
-    attempts(system, system.binding, 7, 9)
-    attempts(system, other, 0, 4)
-    attempts(system, None, 0, 8)
-
-    report, failed = printed(monkeypatch)
-
-    assert report["provider_requests_max_binding_today"] == 4
-    assert report["provider_requests_max_binding_day"] == 5
-    assert failed is False
-
-
 class Broker:
     def __init__(self, channel: Channel | None) -> None:
         self._channel = channel
@@ -160,8 +110,6 @@ def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_n
     dispatched()
     channel = Channel(
         {
-            "default": (3, 1),
-            "default.XQ": (0, 0),
             "notifications": (1, 1),
             "notifications.XQ": (0, 0),
             "epias": (0, 1),
@@ -183,7 +131,6 @@ def test_the_broker_section_reports_each_queue_and_dead_letters_or_idle_queues_n
     assert report["broker"] == {
         "reachable": True,
         "queues": {
-            "default": {"messages": 3, "consumers": 1, "dead_letters": 0, **declared},
             "notifications": {"messages": 1, "consumers": 1, "dead_letters": 0, **declared},
             "epias": {"messages": 0, "consumers": 1, "dead_letters": 5, **declared},
             "method": {"messages": 2, "consumers": 1, "dead_letters": 0, **declared},
@@ -284,8 +231,8 @@ def fake_broker_report(
     rabbitmq = install_fake_rabbitmq(monkeypatch)
     rabbitmq.declare(*declared)
     rabbitmq.refusal = refusal
-    rabbitmq.queues["default"].extend([b"waiting"] * 2)
-    rabbitmq.consumers["default"] = 1
+    rabbitmq.queues["method"].extend([b"waiting"] * 2)
+    rabbitmq.consumers["method"] = 1
     report, failed = printed(
         monkeypatch,
         broker=lambda: RabbitmqBroker(url="amqp://broker.invalid/", confirm_delivery=True),
@@ -313,7 +260,7 @@ def test_a_work_queue_the_broker_has_not_declared_fails_the_report_and_keeps_the
         "dead_letters_missing": True,
     }
     assert (report["missing_queues"], report["unconsumed_queues"]) == (["notifications"], [])
-    assert report["broker"]["queues"]["default"] == {
+    assert report["broker"]["queues"]["method"] == {
         "messages": 2,
         "consumers": 1,
         "dead_letters": 0,
@@ -339,7 +286,7 @@ def test_a_missing_dead_letter_queue_of_a_declared_queue_leaves_the_report_healt
         "missing": False,
         "dead_letters_missing": True,
     }
-    assert report["broker"]["queues"]["default"]["messages"] == 2
+    assert report["broker"]["queues"]["method"]["messages"] == 2
     assert connections == 1
 
 
@@ -351,25 +298,6 @@ def test_a_queue_read_the_broker_refuses_for_another_reason_is_a_broker_that_doe
     assert failed is True
     assert report["broker"] == {"reachable": False, "queues": {}}
     assert connections == 2
-
-
-def test_a_new_plant_waits_for_its_open_first_collection_before_it_is_stale(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = with_provider_site(make_system(approved=True))
-    dispatched()
-    first = CollectionJob.objects.get(binding=system.binding)
-    CollectionJob.objects.filter(pk=first.pk).update(available_at=NOW)
-
-    report, failed = printed(monkeypatch)
-    assert report["regions_without_recent_forecasts"] == 0
-    assert failed is False
-
-    CollectionJob.objects.filter(pk=first.pk).update(status="failed", scheduled_for=NOW)
-    report, failed = printed(monkeypatch)
-    assert report["regions_without_recent_forecasts"] == 1
-    assert report["failed_collections"] == 1
-    assert failed is True
 
 
 MAIL_OUTCOMES = ("overdue_outbound_mail", "failed_outbound_mail", "uncertain_outbound_mail")
@@ -436,23 +364,23 @@ def test_a_purge_warning_that_fails_an_item_fails_the_retention_phase(
 def test_the_lag_argument_moves_the_overdue_and_dispatch_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = with_provider_site(make_system(approved=True))
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched(NOW - timedelta(minutes=7))
-    CollectionJob.objects.create(
-        binding=system.binding,
-        target_date=NOW.date(),
-        scheduled_for=NOW - timedelta(minutes=7),
-        available_at=NOW - timedelta(minutes=7),
+    enqueue_mail(
+        OutboundMailKind.PASSWORD_CHANGED,
+        "member@example.com",
+        language="en",
+        expires_at=NOW + timedelta(days=1),
+        now=NOW - timedelta(minutes=7),
     )
 
     report, failed = printed(monkeypatch, "--max-lag-minutes", "5")
-    assert report["overdue_collections"] == 1
+    assert report["overdue_outbound_mail"] == 1
     assert report["unhealthy_dispatch_phases"] == list(DispatcherPhase.values)
     assert failed is True
 
     report, failed = printed(monkeypatch, "--max-lag-minutes", "10")
-    assert report["overdue_collections"] == 0
+    assert report["overdue_outbound_mail"] == 0
     assert report["unhealthy_dispatch_phases"] == []
     assert failed is False
 
@@ -461,8 +389,7 @@ def test_the_lag_argument_moves_the_overdue_and_dispatch_boundaries(
 def test_the_whole_report_reads_a_fixed_number_of_statements_whatever_the_tenants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = with_provider_site(make_system(approved=True))
-    recent_forecast(system)
+    make_system(approved=True)
     dispatched()
     added = 0
 
@@ -485,22 +412,9 @@ def test_the_whole_report_reads_a_fixed_number_of_statements_whatever_the_tenant
                 longitude=30,
                 timezone="Europe/Istanbul",
             )
-            binding = SiteBinding.objects.create(
-                region=region,
-                provider_account=system.account,
-                region_revision=1,
-                site_id=f"site-{added}",
-                capacity_kw=1,
-                latitude=region.latitude,
-                longitude=region.longitude,
-                timezone=region.timezone,
-                validated_at=NOW,
-                validated_credential_revision=system.account.credential_revision,
-            )
             Region.objects.filter(pk=region.pk).update(
                 status="approved",
-                approved_binding=binding,
-                approved_revision=binding.region_revision,
+                approved_revision=1,
                 approved_at=NOW,
             )
             store(

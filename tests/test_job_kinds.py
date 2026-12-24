@@ -35,7 +35,7 @@ def test_directory_checks_run_on_the_meter_queue_with_a_bounded_lease(name: str)
 def test_each_job_kind_has_one_actor_on_its_queue_that_dramatiq_never_retries() -> None:
     actors = register_actors(StubBroker())
 
-    assert len(actors) == 20
+    assert len(actors) == 18
     assert actors["collect_morning_weather"].queue_name == "method"
     assert ACTORS["collect_morning_weather"] == ActorBound(LEASE, TIME_LIMIT)
     assert set(actors) == {kind.actor for kind in KINDS} == set(ACTORS)
@@ -94,8 +94,6 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
     monkeypatch.setattr(dispatcher, "dispatch_epias", publish_market)
     for name, result in (
         ("dispatch_notifications", 0),
-        ("dispatch_collections", PhaseOutcome(published=0)),
-        ("dispatch_revalidations", 0),
         ("dispatch_method_issues", PhaseOutcome(published=0)),
         ("dispatch_access_probe", 0),
         ("dispatch_forward_forecast_updates", 0),
@@ -113,7 +111,6 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
     assert [name for name, _operation in phases] == [
         "method",
         "notifications",
-        "collection",
         "retention",
         "metering",
         "reconcile",
@@ -129,8 +126,6 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         "dispatch_method_issues": ["collect_morning_weather", "issue_method_forecast"],
         "dispatch_access_probe": ["check_weather_access"],
         "dispatch_notifications": ["send_forecast_reminder", "send_outbound_mail"],
-        "dispatch_collections": ["collect_forecast"],
-        "dispatch_revalidations": ["revalidate_provider_account"],
         "dispatch_epias": [
             "collect_epias",
             "acquire_meter_period",
@@ -215,7 +210,7 @@ def test_every_job_starts_without_a_stale_connection_and_leaves_none(
     monkeypatch.setattr(
         actor_module, "connections", SimpleNamespace(close_all=lambda: calls.append("close_all"))
     )
-    actor = job_actor(StubBroker(), "collect_forecast", "default", lambda _job: calls.append("job"))
+    actor = job_actor(StubBroker(), "collect_epias", "default", lambda _job: calls.append("job"))
 
     actor.fn(7)
 

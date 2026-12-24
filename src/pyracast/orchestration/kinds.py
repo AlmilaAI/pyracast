@@ -5,8 +5,6 @@ from functools import partial
 from dramatiq import Actor, Broker
 
 from pyracast.background.actor import job_actor
-from pyracast.forecasts.revalidation import deliver_revalidation
-from pyracast.forecasts.runtime import deliver
 from pyracast.metering.acquisition import acquire_meter_period
 from pyracast.metering.market_directory import deliver_market_directory
 from pyracast.metering.market_prices import deliver_market_price
@@ -51,7 +49,6 @@ class JobKind:
 
 MAIL_QUEUE = "notifications"
 BACKGROUND_QUEUE = "retrospective"
-COLLECTION = JobKind("collect_forecast", "default", deliver, priority=10)
 REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification, priority=50)
 OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail, priority=10)
 
@@ -101,7 +98,6 @@ MARKET_KINDS = _market_kinds()
     OFFICIAL_SCHEDULE_DISCOVERY,
     MARKET_PRICE,
 ) = MARKET_KINDS
-REVALIDATION = JobKind("revalidate_provider_account", "default", deliver_revalidation, priority=40)
 MORNING_WEATHER = JobKind("collect_morning_weather", "method", deliver_point_in_turn, priority=10)
 WEATHER_ACCESS = JobKind("check_weather_access", "method", deliver_access_probe, priority=10)
 METHOD_ISSUE = JobKind("issue_method_forecast", "method", deliver_slot_in_turn, priority=10)
@@ -133,11 +129,9 @@ PRODUCTION_IMPORT = JobKind(
 WEATHER_FEED = JobKind("deliver_weather_feed", BACKGROUND_QUEUE, deliver_weather_feed, priority=80)
 STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, priority=55)
 KINDS = (
-    COLLECTION,
     REMINDER,
     OUTBOUND_MAIL,
     *MARKET_KINDS,
-    REVALIDATION,
     MORNING_WEATHER,
     WEATHER_ACCESS,
     METHOD_ISSUE,
@@ -159,16 +153,3 @@ def register_actors(
     market = () if extra_live_due is None else _market_kinds(extra_live_due)
     overrides = {kind.actor: kind for kind in market}
     return {kind.actor: overrides.get(kind.actor, kind).make_actor(broker) for kind in KINDS}
-
-
-# A message the previous release queued for a job this one no longer has: without an actor of its
-# name Dramatiq logs an error and keeps it as a dead letter for a week.
-REMOVED_JOBS = (("detect_outages", "outages"),)
-
-
-def drop_removed_jobs(broker: Broker) -> None:
-    def drop(*_args: object, **_kwargs: object) -> None:
-        return None
-
-    for actor, queue in REMOVED_JOBS:
-        Actor(drop, broker=broker, actor_name=actor, queue_name=queue, priority=0, options={})

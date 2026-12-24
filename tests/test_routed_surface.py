@@ -1,10 +1,9 @@
 from collections.abc import Callable, Iterator
 from json import loads
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
-from django import forms
 from django.contrib import admin as django_admin
 from django.contrib.auth.models import User
 from django.test import Client
@@ -12,12 +11,11 @@ from django.urls import NoReverseMatch, URLPattern, URLResolver, get_resolver, r
 
 from pyracast.accounts.headless import ManageEmailView
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.connections.models import ProviderAccount
 from pyracast.notifications.models import NotificationSettings
-from pyracast.platform_admin.forms import ProviderSetupForm
 from pyracast.platform_admin.site import site
 from tests.support.api import verified_admin
-from tests.support.domain import make_system, with_provider_site
+from tests.support.domain import make_system
+from tests.support.provider_rows import with_provider_rows
 
 TENANT = "api/tenants/<int:tenant_id>/"
 REGION = TENANT + "regions/<int:region_id>/"
@@ -132,7 +130,7 @@ CONSOLE_ROUTES = sorted(
     [
         "admin/",
         "admin/(?P<url>.*)$",
-        "admin/^(?P<app_label>notifications|forecasts|regions|plants|connections|accounts|incidents)/$",
+        "admin/^(?P<app_label>notifications|forecasts|regions|plants|accounts|incidents)/$",
         "admin/confirm/",
         "admin/jsi18n/",
         "admin/language/",
@@ -156,15 +154,10 @@ CONSOLE_ROUTES = sorted(
         "admin/plants/<int:region_id>/capacity/<int:entry>/layout/",
         "admin/plants/<int:region_id>/decision/",
         "admin/plants/<int:region_id>/details/",
-        "admin/plants/<int:region_id>/historical-import/",
         "admin/plants/<int:region_id>/official-schedules/",
         "admin/plants/<int:region_id>/retrospective/",
         "admin/plants/<int:region_id>/retrospective/progress/",
         "admin/plants/<int:region_id>/retrospective/preview/",
-        "admin/provider-accounts/",
-        "admin/provider-accounts/<int:account_id>/",
-        "admin/provider-accounts/<int:account_id>/delay/",
-        "admin/provider-accounts/<int:account_id>/key/",
         "admin/r/<path:content_type_id>/<path:object_id>/",
         "admin/settings/",
         "admin/settings/weather/",
@@ -190,10 +183,7 @@ RECORD_BROWSER_MODELS = {
     "accounts.tenant",
     "accounts.workspaceadminchange",
     "accounts.workspacememberremoval",
-    "connections.sitebinding",
-    "forecasts.collectionjob",
     "forecasts.dispatcherstatus",
-    "forecasts.requestattempt",
     "incidents.stopdecision",
     "notifications.notificationdelivery",
     "notifications.notificationsettings",
@@ -344,7 +334,7 @@ def test_unlisted_allauth_routes_answer_404(method: str, route: str) -> None:
     ],
 )
 def test_routes_without_a_product_caller_answer_404(method: str, suffix: str) -> None:
-    system = with_provider_site(make_system())
+    system = with_provider_rows(make_system())
     client, _ = verified_admin()
     path = suffix.format(
         account=system.account.pk,
@@ -395,21 +385,6 @@ def test_permission_refusal_precedes_body_parsing() -> None:
     outsider.force_login(User.objects.create_user(username="outsider"))
     response = outsider.post(f"/api/tenants/{system.tenant.pk}/sites/", {"name": "Form"})
     assert response.status_code == 403
-
-
-@pytest.mark.django_db
-def test_no_http_route_accepts_the_fixture_provider() -> None:
-    client, _ = verified_admin()
-    response = client.post(
-        "/api/platform/accounts/",
-        {"provider": "fixture", "external_account_id": "fixture-http", "api_key": ""},
-        content_type="application/json",
-    )
-    assert response.status_code == 404
-    assert not ProviderAccount.objects.filter(external_account_id="fixture-http").exists()
-    make_system()
-    field = cast(forms.ChoiceField, ProviderSetupForm().fields["existing_account"])
-    assert [value for value, _ in cast(list[tuple[str, str]], field.choices) if value] == []
 
 
 @pytest.mark.django_db

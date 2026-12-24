@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import cast
 
 from django.contrib.auth.models import User
 from django.db import models, transaction
@@ -135,7 +136,6 @@ def activate_configuration(
         latitude=region.latitude,
         longitude=region.longitude,
         timezone=region.timezone,
-        binding_id=region.approved_binding_id,
         created_by=actor,
         eic=resolved_eic,
         code_run=resolved_run,
@@ -438,9 +438,7 @@ def activate_submitted_plants(actor: User, region: Region) -> None:
         .filter(region=region)
         .order_by("pk")
     ):
-        record = declaration(plant)
-        if record is None:
-            raise DomainError(ErrorCode.PLANT_SUBMISSION_REQUIRED)
+        record = cast(PlantSubmission | PlantConfiguration, declaration(plant))
         if (
             isinstance(record, PlantConfiguration)
             and record.region_revision == region.approved_revision

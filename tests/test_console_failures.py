@@ -1,4 +1,3 @@
-import json
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +11,6 @@ import pytest
 from allauth.mfa.models import Authenticator
 from allauth.usersessions.models import UserSession
 from django.contrib.auth.models import User
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError, connection, transaction
 from django.db.models import Model
 from django.test import Client
@@ -30,27 +28,19 @@ from pyracast.accounts.models import (
     WorkspaceInvitation,
     WorkspaceRole,
 )
-from pyracast.connections.models import ProviderAccount
-from pyracast.forecasts.models import CollectionJob, HistoricalReferenceImport, RequestAttempt
-from pyracast.forecasts.validation import validate_binding
 from pyracast.metering.code_state import plant_code_state
 from pyracast.metering.models import EicVerification, EpiasConnection, PlantCodeProposal
 from pyracast.notifications.models import NotificationSettings
 from pyracast.plants.models import Plant
-from pyracast.providers import SolcastProvider
 from pyracast.regions.models import Region
 from tests.support.account_sessions import totp_clock, with_totp
 from tests.support.admin_setup import (
-    admin_system,
-    form_fields,
     review_fields,
-    setup_input,
     submitted_plant,
 )
 from tests.support.api import verified_admin
 from tests.support.auth_lifecycle import totp_code
-from tests.support.domain import FakeAdapter, ProviderSystem, make_system, with_provider_site
-from tests.support.historical_reference_import import system_for_import
+from tests.support.domain import make_system
 from tests.support.metering import PROVIDER_PLANT
 from tests.support.plant_operations import make_plant
 from tests.support.step_up import proofs, with_proof
@@ -108,91 +98,20 @@ def plant_url(region: Region) -> str:
     return reverse("admin:workspace_plant", args=(region.pk,))
 
 
-def binding_action(system: ProviderSystem, action: str, **changes: object) -> dict[str, object]:
-    return {
-        "action": action,
-        "expected_revision": system.region.revision,
-        "binding_id": system.binding.pk,
-        "credential_revision": system.account.credential_revision,
-        **review_fields(system),
-        **changes,
-    }
-
-
-def configure(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system = admin_system()
-    url = plant_url(system.region)
-    revision = system.region.revision
-    return Form(
-        url,
-        url,
-        setup_input(system, site_id="moved-site"),
-        system.region,
-        lambda: Region.objects.get(pk=system.region.pk).revision == revision,
-    )
-
-
-def validate(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system = admin_system()
-    monkeypatch.setattr(SolcastProvider, "validate", lambda self, binding: None)
-    url = plant_url(system.region)
-    return Form(
-        url,
-        url,
-        binding_action(system, "validate"),
-        system.account,
-        lambda: not RequestAttempt.objects.exists(),
-    )
-
-
 def approve(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system = admin_system()
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
+    system = make_system()
     submitted_plant(system)
     url = plant_url(system.region)
     return Form(
         url,
         url,
-        binding_action(system, "approve"),
+        {
+            "action": "approve",
+            "expected_revision": system.region.revision,
+            **review_fields(system),
+        },
         system.region,
         lambda: Region.objects.get(pk=system.region.pk).status == "pending",
-    )
-
-
-def clear_delay(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system = admin_system()
-    blocked_until = timezone.now() + timedelta(hours=2)
-    ProviderAccount.objects.filter(pk=system.account.pk).update(request_blocked_until=blocked_until)
-    url = reverse("admin:workspace_provider_account", args=(system.account.pk,))
-    return Form(
-        url,
-        f"{url}delay/",
-        {
-            "expected_revision": system.account.credential_revision,
-            "expected_blocked_until": blocked_until.isoformat(),
-            "provider_recovered": "on",
-        },
-        system.account,
-        lambda: (
-            ProviderAccount.objects.get(pk=system.account.pk).request_blocked_until == blocked_until
-        ),
-    )
-
-
-def key_replacement(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system = admin_system()
-    original = system.account.encrypted_api_key
-    url = reverse("admin:workspace_provider_account", args=(system.account.pk,))
-    return Form(
-        url,
-        f"{url}key/",
-        {
-            "expected_revision": system.account.credential_revision,
-            "api_key": "replacement-key",
-            "confirm_replacement": "on",
-        },
-        system.account,
-        lambda: ProviderAccount.objects.get(pk=system.account.pk).encrypted_api_key == original,
     )
 
 
@@ -240,36 +159,8 @@ def epias_disconnect(monkeypatch: pytest.MonkeyPatch, client: Client, operator: 
     )
 
 
-def history_file() -> SimpleUploadedFile:
-    rows = [{"period_end": "2026-11-07T23:00:00+02:00", "period": "PT30M", "pv_power_rooftop": 0.5}]
-    return SimpleUploadedFile(
-        "history.json",
-        json.dumps({"estimated_actuals": rows}).encode(),
-        content_type="application/json",
-    )
-
-
-def historical_save(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system = system_for_import(monkeypatch)
-    Plant.objects.create(region=system.region, name="Reference plant")
-    url = reverse("admin:workspace_historical_import", args=(system.region.pk,))
-    preview = client.post(url, {"action": "preview", "file": history_file()})
-    return Form(
-        url,
-        url,
-        {
-            "action": "save",
-            "file": history_file(),
-            "preview_token": preview.context["preview_token"],
-            "settings_confirmed": "on",
-        },
-        system.region,
-        lambda: not HistoricalReferenceImport.objects.exists(),
-    )
-
-
 def decision(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system = admin_system()
+    system = make_system()
     return Form(
         plant_url(system.region),
         reverse("admin:workspace_decision", args=(system.region.pk,)),
@@ -285,7 +176,7 @@ def decision(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) ->
 
 
 def plant_details(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> Form:
-    system = admin_system()
+    system = make_system()
     plant = submitted_plant(system)
     url = reverse("admin:workspace_plant_details", args=(system.region.pk,))
     form = client.get(url).context["form"]
@@ -454,14 +345,9 @@ def confirm(monkeypatch: pytest.MonkeyPatch, client: Client, operator: User) -> 
 
 
 FORMS: dict[str, Callable[[pytest.MonkeyPatch, Client, User], Form]] = {
-    "configure": configure,
-    "validate": validate,
     "approve": approve,
-    "clear_delay": clear_delay,
-    "key_replacement": key_replacement,
     "epias_connect": epias_connect,
     "epias_disconnect": epias_disconnect,
-    "historical_save": historical_save,
     "decision": decision,
     "plant_details": plant_details,
     "settings": settings_form,
@@ -514,7 +400,7 @@ def test_a_script_sent_console_form_receives_its_retry_message_as_json(
 ) -> None:
     client, operator = verified_admin()
     client.raise_request_exception = False
-    form = historical_save(monkeypatch, client, operator)
+    form = decision(monkeypatch, client, operator)
 
     with row_locked_elsewhere(type(form.locked), form.locked.pk):
         response = client.post(form.action, form.data, HTTP_ACCEPT="application/json")
@@ -589,44 +475,21 @@ def test_a_busy_session_never_replays_a_console_write() -> None:
     assert "Refresh" not in response
 
 
-def test_a_stale_validation_page_spends_no_second_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system = admin_system()
-    monkeypatch.setattr(SolcastProvider, "validate", lambda self, binding: None)
-    client, _ = verified_admin()
-    page = client.get(plant_url(system.region))
-    data = {**form_fields(page.content, "validate"), "action": "validate"}
-
-    first = client.post(plant_url(system.region), data)
-    second = client.post(plant_url(system.region), data)
-
-    assert first.status_code == 302
-    assert second.status_code == 400
-    assert RequestAttempt.objects.count() == 1
-    assert "validated after this page opened" in second.content.decode()
-    assert {**form_fields(second.content, "validate"), "action": "validate"} == data
-
-
 def turkish(client: Client, path: str) -> str:
     return str(client.get(path, HTTP_ACCEPT_LANGUAGE="tr").content.decode())
 
 
-def test_the_console_names_plant_and_job_states_in_turkish() -> None:
-    system = with_provider_site(make_system(approved=True))
-    CollectionJob.objects.filter(binding=system.binding).update(status="stale")
+def test_the_console_names_plant_states_in_turkish() -> None:
+    system = make_system(approved=True)
     NotificationSettings.objects.update_or_create(pk=1, defaults={"max_recipients": 5})
     client, _ = verified_admin()
 
     plants = turkish(client, reverse("admin:workspace_plants"))
-    operations = turkish(client, reverse("admin:workspace_operations"))
     settings_page = turkish(client, reverse("admin:workspace_settings"))
     review = turkish(client, plant_url(system.region))
 
     assert ">Approved<" not in plants
     assert "Onayland\u0131" in plants
-    assert ">Stale<" not in operations
-    assert "Güncel değil" in operations
     assert "al\u0131c\u0131s" not in settings_page
     assert "Santral baş\u0131na 5 al\u0131c\u0131" in settings_page
     assert "Approved" not in review
@@ -703,13 +566,12 @@ def test_other_database_failures_and_failing_reads_keep_the_server_error(
 
 @pytest.mark.parametrize("valid", [True, False])
 def test_an_unknown_plant_action_changes_nothing(valid: bool) -> None:
-    system = admin_system()
+    system = make_system()
     client, _ = verified_admin()
-    fields = binding_action(system, "unknown") if valid else {"action": "unknown"}
+    fields = {"action": "unknown", **review_fields(system)} if valid else {"action": "unknown"}
 
     response = client.post(plant_url(system.region), fields)
 
     assert response.status_code == 400
     refused = "The setup could not be applied." in response.content.decode()
     assert refused is valid
-    assert not RequestAttempt.objects.exists()

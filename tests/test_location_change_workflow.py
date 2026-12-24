@@ -13,11 +13,9 @@ from django.core.management import call_command
 from django.db import close_old_connections, connection
 from django.test import Client
 from django.urls import reverse
-from django.utils import translation
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.errors import DomainError
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.capacity import Values
 from pyracast.plants.parameters import PlantParameters
@@ -31,7 +29,7 @@ from pyracast.regions.models import (
 from pyracast.regions.operations import request_location_change, submit_region
 from pyracast.regions.review import set_review_status
 from tests.support.api import verified_admin
-from tests.support.domain import System, make_system, plant_today, seed_binding, with_provider_site
+from tests.support.domain import System, make_system, plant_today
 from tests.support.errors import raises_code
 from tests.support.sites import submit_site
 
@@ -45,10 +43,6 @@ class Location(TypedDict):
 
 TARGET: Location = {"latitude": 41.5, "longitude": 33.5}
 SETUP_CHANGED = "The plant changed after this page opened. Reload the plant and review it again."
-SETUP_CHANGED_TR = (
-    "Bu sayfa aç\u0131ld\u0131ktan sonra santral değişti. "
-    "Santrali yeniden yükleyip tekrar inceleyin."
-)
 
 
 def requests_path(system: System, region: Region | None = None) -> str:
@@ -96,16 +90,8 @@ def test_an_occupied_target_is_refused_at_submission_through_the_api() -> None:
 
 
 def test_a_target_another_plant_already_requested_is_refused_at_submission() -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = make_system(approved=True)
     other = second_region(system)
-    seed_binding(
-        system.admin,
-        other.pk,
-        provider_account_id=system.account.pk,
-        site_id="second",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
     assert submit(system, other)[0] == 201
 
     status, body = submit(system)
@@ -370,11 +356,9 @@ def test_the_administrator_corrects_a_never_approved_plant_without_a_review() ->
     ]
 
 
-@pytest.mark.parametrize("state", ["connection_configured", "approved_before", "rejected"])
+@pytest.mark.parametrize("state", ["approved_before", "rejected"])
 def test_a_plant_that_is_or_was_in_review_still_needs_an_operator_decision(state: str) -> None:
     system = make_system(approved=state == "approved_before")
-    if state == "connection_configured":
-        with_provider_site(system)
     if state == "approved_before":
         change = request_location_change(
             Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
@@ -482,45 +466,6 @@ def test_the_console_names_why_a_location_decision_was_refused() -> None:
     assert [str(message) for message in get_messages(refused.wsgi_request)] == [SETUP_CHANGED]
     change.refresh_from_db()
     assert change.status == "pending"
-
-
-def test_a_decision_after_a_binding_change_names_a_setup_change_not_a_location_change() -> None:
-    system = with_provider_site(make_system())
-    change = request_location_change(
-        Member(system.member), system.region.pk, system.tenant.pk, expected_revision=1, **TARGET
-    )
-    operations.configure_binding(
-        system.admin,
-        system.region.pk,
-        provider_account_id=system.account.pk,
-        site_id="replacement",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-    operator, _ = verified_admin()
-
-    refused = operator.post(
-        reverse("admin:workspace_decision", args=(system.region.pk,)),
-        {
-            "expected_revision": 1,
-            "expected_status": "pending",
-            "action": "approve_location",
-            "location_change_id": change.pk,
-        },
-    )
-
-    assert [str(message) for message in get_messages(refused.wsgi_request)] == [SETUP_CHANGED]
-    with translation.override("tr"):
-        with pytest.raises(DomainError) as refusal:
-            operations.approve_location_change(
-                system.admin, change.pk, expected_revision=1, expected_status="pending"
-            )
-        shown = [str(message) for message in refusal.value.messages]
-    assert (refusal.value.code, shown) == ("region_revision_changed", [SETUP_CHANGED_TR])
-    change.refresh_from_db()
-    system.region.refresh_from_db()
-    assert (change.status, change.base_revision, system.region.revision) == ("pending", 2, 2)
-    assert (system.region.latitude, system.region.longitude) == (40, 29)
 
 
 REFUSAL_ORDER = (

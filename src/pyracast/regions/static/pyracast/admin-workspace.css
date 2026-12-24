@@ -9,7 +9,6 @@
     --success-soft: #eaf3ed;
     --success-line: #b9d6c6;
     --line: #dfe6df;
-    --step-line: #b7c4bb;
     --field-line: #9fb0a6;
     --danger: #9b2c20;
     --danger-soft: #fbecea;
@@ -751,42 +750,6 @@ a.stat:hover {
     }
 }
 
-.steps {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    counter-reset: step;
-}
-.step {
-    display: grid;
-    gap: 2px;
-    padding: 12px 14px;
-    border: 1px dashed var(--step-line);
-    border-radius: 12px;
-    background: var(--surface);
-    counter-increment: step;
-}
-.step--done {
-    border: 1px solid var(--success-line);
-    background: var(--success-soft);
-}
-.step-state {
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-}
-.step--done .step-state {
-    color: var(--success);
-}
-.step-name::before {
-    content: counter(step) ". ";
-}
-.step-name {
-    font-weight: 600;
-}
-
 .table-wrap {
     overflow-x: auto;
     border: 1px solid var(--line);
@@ -1011,24 +974,6 @@ a.stat:hover {
     padding: 0 8px;
     font-size: 17px;
     font-weight: 700;
-}
-.subgroup {
-    display: grid;
-    gap: 12px;
-    padding: 16px;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--white);
-}
-.subgroup .callout {
-    margin-bottom: 0;
-}
-.subgroup-title {
-    color: var(--teal-824);
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
 }
 .field-grid {
     display: grid;
@@ -1292,9 +1237,6 @@ a.stat:hover {
     .group {
         padding: 14px;
     }
-    .subgroup {
-        padding: 12px;
-    }
     .filters,
     .field-grid,
     .facts {
@@ -1307,9 +1249,6 @@ a.stat:hover {
     .facts--compact dd {
         justify-content: flex-start;
         text-align: left;
-    }
-    .steps {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
     .stats {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1404,9 +1343,6 @@ a.stat:hover {
     }
 }
 @media (max-width: 420px) {
-    .steps {
-        grid-template-columns: minmax(0, 1fr);
-    }
     .form-actions .btn,
     .form-actions form,
     .filters-actions .btn,

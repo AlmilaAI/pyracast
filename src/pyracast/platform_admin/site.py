@@ -35,13 +35,11 @@ from pyracast.platform_admin import (
     pages,
     passkeys,
     plant_review,
-    provider_accounts,
     tenant_views,
     weather_withdrawal,
 )
 from pyracast.platform_admin.failures import contained
 from pyracast.platform_admin.forms import ConfirmationForm
-from pyracast.platform_admin.historical import historical_import
 from pyracast.platform_admin.navigation import (
     APPLICATION,
     CONSOLE_RETURN,
@@ -75,7 +73,6 @@ _REPLACED_SITE_ROUTES = {
 }
 PLANT = "plants/<int:region_id>/"
 WORKSPACE = "workspaces/<int:tenant_id>/"
-ACCOUNT = "provider-accounts/<int:account_id>/"
 
 
 def in_local_time[V: Callable[..., Any]](view: V) -> V:
@@ -229,11 +226,6 @@ class PlatformAdminSite(admin.AdminSite):
                 "workspace_plant_layout",
             ),
             (
-                f"{PLANT}historical-import/",
-                partial(historical_import, site=self),
-                "workspace_historical_import",
-            ),
-            (
                 f"{PLANT}official-schedules/",
                 partial(official_schedules, site=self),
                 "workspace_official_schedules",
@@ -296,26 +288,6 @@ class PlatformAdminSite(admin.AdminSite):
                 "workspace_member_removal",
             ),
             (f"{WORKSPACE}plants/new/", partial(new_plant, site=self), "workspace_plant_new"),
-            (
-                "provider-accounts/",
-                partial(provider_accounts.accounts, site=self),
-                "workspace_provider_accounts",
-            ),
-            (
-                ACCOUNT,
-                partial(provider_accounts.account, site=self),
-                "workspace_provider_account",
-            ),
-            (
-                f"{ACCOUNT}key/",
-                partial(provider_accounts.key_replacement, site=self),
-                "workspace_provider_account_key",
-            ),
-            (
-                f"{ACCOUNT}delay/",
-                partial(provider_accounts.delay_clearance, site=self),
-                "workspace_provider_account_delay",
-            ),
             ("password_change/", RedirectView.as_view(url="/app/account/"), "password_change"),
         )
         return [

@@ -39,11 +39,11 @@ LAYERS: tuple[tuple[str, ...], ...] = (
         "schema_objects",
         "stored_data",
     ),
-    ("epias", "mail", "maintenance", "openmeteo", "outbound", "providers"),
+    ("epias", "mail", "maintenance", "openmeteo", "outbound"),
     ("accounts",),
     ("regions",),
     ("connections",),
-    ("calculation", "forecasts"),
+    ("forecasts",),
     ("plants",),
     ("operator_commands",),
     ("hosted_weather", "incidents", "metering"),
@@ -84,23 +84,6 @@ BACK_EDGES: dict[tuple[str, str], str] = {
         "accounts.social_views",
         "platform_admin.navigation",
     ): "a provider sign-in keeps a console return checked by the console's own validator",
-    (
-        "accounts.stored_secrets",
-        "connections.contracts",
-    ): "secret re-encryption walks provider credentials",
-    (
-        "accounts.stored_secrets",
-        "connections.models",
-    ): "secret re-encryption walks provider credentials",
-    (
-        "accounts.stored_secrets",
-        "connections.secrets",
-    ): "secret re-encryption walks provider credentials",
-    ("forecasts.acquisition", "plants.forecast_sources"): "snapshot composition lives in plants",
-    (
-        "forecasts.historical_import",
-        "plants.models",
-    ): "an import checks the configurations of the plants it feeds",
     ("plants.incident_forecasts", "incidents.evidence"): "plant analytics read incidents",
     ("plants.incident_policy", "incidents.evidence"): "plant analytics read incidents",
     (
@@ -115,13 +98,6 @@ BACK_EDGES: dict[tuple[str, str], str] = {
     ("plants.operations", "metering.models"): "plant configuration schedules metering",
     ("plants.operations", "metering.scheduler"): "plant configuration schedules metering",
     ("plants.production", "metering.models"): "plant analytics read metering and incidents",
-    ("providers", "connections.contracts"): "adapters take the binding row",
-    ("providers", "connections.models"): "adapters take the binding row",
-    ("providers", "connections.secrets"): "adapters take the binding row",
-    (
-        "regions.operations",
-        "connections.models",
-    ): "binding configuration writes the provider binding of a region",
 }
 
 # Each entry is a function-level pyracast import that breaks a cycle, with its reason.
@@ -130,7 +106,6 @@ FUNCTION_IMPORTS: dict[tuple[str, str], str] = {
         "accounts.operations",
         "notifications.recipients",
     ): "member removal and administrator change call notifications explicitly",
-    ("forecasts.actuals", "forecasts.history"): "breaks an import cycle",
     ("metering.jobs", "plants.stop_checks"): "breaks an import cycle",
     ("metering.operations", "metering.scheduler"): "breaks an import cycle",
     ("plants.operations", "metering.models"): "plant configuration schedules metering",

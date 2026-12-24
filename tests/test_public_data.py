@@ -11,14 +11,14 @@ from rest_framework.test import APIRequestFactory
 from pyracast.api.public import public_source_data
 from pyracast.api.renderers import CustomerJSONRenderer
 from pyracast.connections.models import ProviderAccount
-from pyracast.connections.secrets import encrypt_secret
 from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.serializers import projected
-from tests.support.domain import NOW, with_provider_site
+from tests.support.domain import NOW
 from tests.support.method_email import TOMORROW, enroll_reminder, issue
 from tests.support.notifications import SLOT, attached_sheet, configured, prepare_without_wait
+from tests.support.provider_rows import with_provider_rows
 
 
 def test_projection_applies_the_allowlist_to_each_tuple_item() -> None:
@@ -166,14 +166,14 @@ def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     issue(enroll_reminder(system, monkeypatch), TOMORROW, NOW, 75)
     delivery = NotificationDelivery.objects.get(pk=enqueue_due(SLOT)[0])
     account = system.account
     ProviderAccount.objects.filter(pk=account.pk).update(
         provider="solcast",
         external_account_id="private-account",
-        encrypted_api_key=encrypt_secret("test-only-solcast-key"),
+        encrypted_api_key="encrypted:v1:test-only-key",
     )
     account.refresh_from_db()
     prepare_without_wait(delivery, delivery.scheduled_for)

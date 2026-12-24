@@ -25,7 +25,6 @@ from pyracast.background.failures import (
 )
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
-from pyracast.forecasts.jobs.ready import slot_bound_jobs
 from pyracast.plants.layout import (
     LAYOUT_REFUSALS,
     layout_filters,
@@ -43,7 +42,6 @@ from pyracast.update_clock import (
     MORNING_UTC,
     QUALIFIED_ZONES,
     active_due_shadow_slots,
-    catch_up_checks,
     due_shadow_slots,
     morning_of,
     update_windows,
@@ -161,25 +159,6 @@ def _schedule_shadow(now: datetime) -> None:
             name=lambda facts: str(facts.plant_id),
             back_off=lambda facts: SHADOW_DEFERRED.defer(facts.plant_id, now),
         )
-
-
-def awaiting_method_issue(now: datetime) -> Q:
-    reference = morning_of(now)
-    if now >= catch_up_checks(reference)[0]:
-        return Q(pk__in=[])
-    last = window_checks(reference)[-1]
-    unfinished = MethodSlotJob.objects.filter(
-        issuable(),
-        Q(status=SlotStatus.PENDING)
-        | Q(status=SlotStatus.RETRY, available_at__lte=last)
-        | holding(SlotStatus.RUNNING, now),
-        plant__region_id=OuterRef("binding__region_id"),
-        plant__region__tenant__is_internal=False,
-        plant__region__approved_binding_id=OuterRef("binding_id"),
-        slot_at=reference,
-        phase=SlotPhase.WINDOW,
-    )
-    return slot_bound_jobs() & Q(Exists(unfinished), scheduled_for__range=(reference, last))
 
 
 def missing_tomorrow_reference(now: datetime) -> datetime:

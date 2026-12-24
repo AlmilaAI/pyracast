@@ -33,7 +33,6 @@ from pyracast.forecasts.models import (
     ReferenceCapacityNormalization,
     RequestAttempt,
 )
-from pyracast.forecasts.revalidation import queue_revalidation
 from pyracast.incidents.detection_state import OutageDetectionScan, OutageReferenceDecision
 from pyracast.incidents.models import (
     IncidentRevision,
@@ -290,8 +289,6 @@ def restore_region(access: WorkspaceAccess, tenant_id: int, region_id: int) -> R
             ),
             now,
         )
-        if region.approved_binding_id is not None:
-            queue_revalidation(region.approved_binding_id, now)
         ReminderSchedule.objects.filter(region=region).update(
             effective_from=now, revision=F("revision") + 1
         )

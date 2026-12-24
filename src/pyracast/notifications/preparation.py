@@ -95,7 +95,6 @@ _WAITING_STATUSES = (NotificationDeliveryStatus.PENDING, NotificationDeliverySta
 ASKS_ABOUT_LOSSES = Q(prepared_message__report_context__open_losses__0__isnull=False)
 
 _NOT_PREPARED: Mapping[str, object] = {
-    "snapshot": None,
     "method_issue": None,
     "today_issue": None,
     "method_issue_version": None,
@@ -955,7 +954,6 @@ def _freeze(
         _has_data(today_figures) or _has_data(tomorrow_figures)
     )
     values: dict[str, object] = {
-        "snapshot": None,
         "method_issue": prepared.issue,
         "today_issue": prepared.today_issue if has_today else None,
         "method_issue_version": prepared.issue_version,

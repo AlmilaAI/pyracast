@@ -18,9 +18,9 @@ from pyracast.method_forecasts.retrospective_progress import (
 from pyracast.method_forecasts.retrospective_throttle import live_priority
 from pyracast.plants.models import MountingType
 from pyracast.regions.models import Region, RegionStatus
-from tests.support.domain import with_provider_site
 from tests.support.method_issues import capacity_of, enroll
 from tests.support.plant_operations import set_plant_mounting
+from tests.support.provider_rows import with_provider_rows
 from tests.support.retrospective import DAY, ENROLLED, NOW, SLOT, TIMES, retrospective_plant
 from tests.support.trash_operations import sibling_plant
 
@@ -53,7 +53,7 @@ def test_the_run_state_follows_the_dispatch_order(
     activity: tuple[date, str] | None,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     CollectionJob.objects.update(status="succeeded")
     request = start_retrospective(
         system.admin,
@@ -276,7 +276,7 @@ def test_time_left_during_a_pause_requires_a_known_window_without_live_work(
     minutes: int | None,
 ) -> None:
     system, _, facts = retrospective_plant(monkeypatch)
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     CollectionJob.objects.update(status="succeeded")
     request = start_retrospective(
         system.admin,

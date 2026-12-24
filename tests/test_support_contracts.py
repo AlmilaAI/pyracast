@@ -3,15 +3,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from pyracast.forecasts.intraday import native_actual_snapshots
-from pyracast.forecasts.models import CollectionJob
-from pyracast.local_time import local_day_bounds
-from tests.support.delivery_health import recent_forecast
-from tests.support.domain import NOW, make_system, with_provider_site
+from tests.support.domain import NOW, make_system
 from tests.support.epias_api import archive_source, connected_source
 from tests.support.invariants import rewritten_archive_rows
 from tests.support.metering import connected
-from tests.support.plant_operations import saved_actuals
+from tests.support.provider_rows import with_provider_rows
 from tests.support.settlement_snapshots import settlement
 from tests.support.trash_operations import provider_sibling
 
@@ -61,23 +57,8 @@ def test_archived_metering_fixture_records_completion_from_its_readings(missing:
     assert snapshot.complete is (not absent)
 
 
-def test_recent_forecast_uses_the_requested_binding_job() -> None:
-    system = with_provider_site(make_system(approved=True))
-    _, binding = provider_sibling(system)
-    other_job = CollectionJob.objects.create(
-        binding=binding, target_date=NOW.date(), scheduled_for=NOW, available_at=NOW
-    )
-
-    snapshot = recent_forecast(system)
-
-    assert snapshot.job.binding_id == system.binding.pk
-    assert snapshot.job.status == "succeeded"
-    other_job.refresh_from_db()
-    assert other_job.status == "pending"
-
-
 def test_sibling_binding_records_its_region_location() -> None:
-    system = with_provider_site(make_system(approved=True))
+    system = with_provider_rows(make_system(approved=True))
 
     region, binding = provider_sibling(system)
 
@@ -88,16 +69,6 @@ def test_sibling_binding_records_its_region_location() -> None:
         region.timezone,
     )
     assert system.binding.latitude == 40
-
-
-def test_saved_actuals_are_available_to_native_actual_consumers() -> None:
-    system = with_provider_site(make_system(approved=True))
-    day = NOW.date() - timedelta(days=1)
-    start, end = local_day_bounds(day, system.binding.timezone)
-
-    source = saved_actuals(system, day)
-
-    assert native_actual_snapshots(system.binding, start, end, NOW) == [source]
 
 
 def test_the_archive_audit_lets_only_a_production_revision_leave_the_current_set() -> None:

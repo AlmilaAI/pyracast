@@ -25,7 +25,6 @@ from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.mfa import MFAAdapter
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.forecasts.validation import validate_binding
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.inputs import WeatherSite, prepare, undated_plant_facts
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
@@ -45,14 +44,7 @@ from pyracast.regions.models import Region, RegionLocationChangeRequest, RegionS
 from pyracast.regions.operations import request_location_change, submit_region
 from pyracast.regions.review import set_review_status
 from pyracast.solar import daylight_window, forecast_cutoff
-from tests.support.domain import (
-    FakeAdapter,
-    ProviderSystem,
-    System,
-    make_system,
-    plant_today,
-    seed_binding,
-)
+from tests.support.domain import System, make_system, plant_today
 from tests.support.gateway import Gateway
 from tests.support.method_issues import enrol_capacity
 from tests.support.notifications import freeze, store
@@ -309,7 +301,7 @@ class Review:
     location_change: RegionLocationChangeRequest
 
 
-def seed_review(system: ProviderSystem, other: OtherWorkspace) -> Review:
+def seed_review(other: OtherWorkspace) -> Review:
     now = timezone.now()
     region = submit_site(
         Member(other.owner),
@@ -322,15 +314,6 @@ def seed_review(system: ProviderSystem, other: OtherWorkspace) -> Review:
         latitude=39.5,
         longitude=28.5,
     )
-    binding = seed_binding(
-        system.admin,
-        region.pk,
-        provider_account_id=system.account.pk,
-        site_id="review-plant",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-    validate_binding(system.admin, binding.pk, FakeAdapter(), now)
     location_change = request_location_change(
         Member(other.owner),
         region.pk,
@@ -348,7 +331,7 @@ def seed_review(system: ProviderSystem, other: OtherWorkspace) -> Review:
     store(reminder, ["operations-recipient@example.test"])
     uncertain = NotificationDelivery.objects.create(
         schedule=reminder,
-        region_revision=binding.region_revision,
+        region_revision=region.revision,
         status="uncertain",
         scheduled_for=now - timedelta(minutes=5),
         preparation_deadline=now + timedelta(minutes=10),

@@ -23,12 +23,7 @@ from pyracast.accounts.models import (
     WorkspaceAdminChange,
     WorkspaceMemberRemoval,
 )
-from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.models import (
-    CollectionJob,
-    DispatcherStatus,
-    RequestAttempt,
-)
+from pyracast.forecasts.models import DispatcherStatus
 from pyracast.incidents.models import StopDecision
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.recipients import delivery_recipient_count
@@ -53,14 +48,11 @@ else:
     AdminBase = admin.ModelAdmin
 
 # Records of a plant location in the trash stay out of the record browser, as they stay out of
-# every console page; a nullable link (an account-level attempt or event) keeps its row.
+# every console page; a nullable link (an account-level event) keeps its row.
 LIVE_ROWS: dict[type[Model], Q] = {
     Region: active_region(),
     RegionLocationChangeRequest: active_region("region__"),
     AuditEvent: active_region("region__"),
-    SiteBinding: active_region("region__"),
-    CollectionJob: active_region("binding__region__"),
-    RequestAttempt: active_region("binding__region__"),
     NotificationDelivery: active_region("schedule__region__"),
     Plant: active_plant(),
     PlantConfiguration: active_plant("plant__"),
@@ -136,13 +128,10 @@ def region_filter(path: str) -> type[admin.SimpleListFilter]:
 RECORD_LABELS: dict[type[Model], StrOrPromise] = {
     AuditEvent: gettext_lazy("Audit trail"),
     PlantEvent: gettext_lazy("Plant events"),
-    CollectionJob: gettext_lazy("Collection jobs"),
-    RequestAttempt: gettext_lazy("Request attempts"),
     NotificationDelivery: gettext_lazy("Forecast email history"),
     MethodIssue: gettext_lazy("Forecast issues"),
     MethodIssueVersion: gettext_lazy("Forecast update versions"),
     MethodIssueRefusal: gettext_lazy("Forecast update refusals"),
-    SiteBinding: gettext_lazy("Provider bindings"),
     NotificationSettings: gettext_lazy("Forecast email settings"),
     OutboundMail: gettext_lazy("Account and alarm emails"),
     DispatcherStatus: gettext_lazy("Background work"),
@@ -156,28 +145,24 @@ RECORD_LABELS: dict[type[Model], StrOrPromise] = {
     WorkspaceMemberRemoval: gettext_lazy("Members removed"),
     SupportVisit: gettext_lazy("Support visits"),
 }
-REGION_RECORDS: dict[type[Model], bool] = {
-    AuditEvent: True,
-    PlantEvent: True,
-    CollectionJob: False,
-    RequestAttempt: False,
-    NotificationDelivery: True,
-    MethodIssue: True,
-    MethodIssueVersion: True,
-    MethodIssueRefusal: True,
-    SiteBinding: False,
-}
+REGION_RECORDS: tuple[type[Model], ...] = (
+    AuditEvent,
+    PlantEvent,
+    NotificationDelivery,
+    MethodIssue,
+    MethodIssueVersion,
+    MethodIssueRefusal,
+)
 
 
 def _changelist_url(model: type[Model]) -> str:
     return reverse(f"admin:{model._meta.app_label}_{model._meta.model_name}_changelist")
 
 
-def region_records(region_id: int, *, has_provider_history: bool) -> list[tuple[StrOrPromise, str]]:
+def region_records(region_id: int) -> list[tuple[StrOrPromise, str]]:
     return [
         (RECORD_LABELS[model], f"{_changelist_url(model)}?region={region_id}")
-        for model, always in REGION_RECORDS.items()
-        if always or has_provider_history
+        for model in REGION_RECORDS
     ]
 
 
@@ -290,6 +275,7 @@ class OutboundMailAdmin(ReadOnlyAdmin):
 class RegionAdmin(ReadOnlyAdmin):
     list_display = ("id", "name", "tenant", "status", "revision", "review_link")
     list_filter = ("status",)
+    exclude = ("approved_binding",)
     search_fields = ("name", "tenant__name")
     change_form_template = "admin/regions/region/change_form.html"
 
@@ -303,10 +289,10 @@ class RegionAdmin(ReadOnlyAdmin):
 
 
 class AuditEventAdmin(ReadOnlyAdmin):
-    list_display = ("created_at", "action", "region", "provider_account", "actor", "revision")
+    list_display = ("created_at", "action", "region", "actor", "revision")
     list_filter = ("action", region_filter("region"))
-    list_select_related = ("region", "provider_account", "actor")
-    search_fields = ("region__name", "provider_account__external_account_id")
+    list_select_related = ("region", "actor")
+    search_fields = ("region__name",)
     date_hierarchy = "created_at"
     ordering = ("-created_at", "-pk")
     show_full_result_count = False
@@ -458,30 +444,8 @@ class PlantAdmin(ReadOnlyAdmin):
     show_full_result_count = False
 
 
-class SiteBindingAdmin(ReadOnlyAdmin):
-    list_display = ("id", "region", "provider_account", "site_id", "region_revision", "health")
-    list_filter = ("health", region_filter("region"))
-    list_select_related = ("region", "provider_account")
-    search_fields = ("site_id", "region__name")
-    ordering = ("-pk",)
-    show_full_result_count = False
-
-
-class CollectionJobAdmin(ReadOnlyAdmin):
-    list_display = ("id", "binding", "endpoint", "status", "scheduled_for", "attempts")
-    list_filter = ("status", "endpoint", region_filter("binding__region"))
-    list_select_related = ("binding",)
-    date_hierarchy = "scheduled_for"
-    ordering = ("-scheduled_for", "-pk")
-    show_full_result_count = False
-
-
-class RequestAttemptAdmin(ReadOnlyAdmin):
-    list_display = ("id", "provider_account", "binding", "purpose", "outcome", "created_at")
-    list_filter = ("purpose", "outcome", region_filter("binding__region"))
-    list_select_related = ("provider_account", "binding")
-    ordering = ("-created_at", "-pk")
-    show_full_result_count = False
+class PlantConfigurationAdmin(ReadOnlyAdmin):
+    exclude = ("binding",)
 
 
 class WorkspaceAdminChangeAdmin(ReadOnlyAdmin):
@@ -718,9 +682,6 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     AuditEvent: AuditEventAdmin,
     PlantEvent: PlantEventAdmin,
     Plant: PlantAdmin,
-    SiteBinding: SiteBindingAdmin,
-    CollectionJob: CollectionJobAdmin,
-    RequestAttempt: RequestAttemptAdmin,
     WorkspaceAdminChange: WorkspaceAdminChangeAdmin,
     WorkspaceMemberRemoval: WorkspaceMemberRemovalAdmin,
     SupportVisit: SupportVisitAdmin,
@@ -728,13 +689,8 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     MethodIssueVersion: MethodIssueVersionAdmin,
     MethodIssueRefusal: MethodIssueRefusalAdmin,
     StopDecision: StopDecisionAdmin,
-    **dict.fromkeys(
-        (
-            Tenant,
-            PlantConfiguration,
-        ),
-        ReadOnlyAdmin,
-    ),
+    PlantConfiguration: PlantConfigurationAdmin,
+    Tenant: ReadOnlyAdmin,
 }
 
 

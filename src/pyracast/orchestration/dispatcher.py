@@ -23,8 +23,6 @@ from pyracast.background.failures import (
     run_steps,
 )
 from pyracast.forecasts.models import DispatcherStatus
-from pyracast.forecasts.revalidation import dispatch_revalidations
-from pyracast.forecasts.runtime import dispatch_collections
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.jobs import (
     WithdrawalProjectionContext,
@@ -51,7 +49,7 @@ from pyracast.method_forecasts.background_admission import (
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
 from pyracast.method_forecasts.projection_priority import projection_priorities
-from pyracast.method_forecasts.scheduler import awaiting_method_issue, dispatch_method_issues
+from pyracast.method_forecasts.scheduler import dispatch_method_issues
 from pyracast.method_forecasts.stop_judgement_runtime import dispatch_stop_judgements
 from pyracast.notifications.outbox import requested_mail
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
@@ -62,7 +60,6 @@ from pyracast.orchestration.background import (
     dispatch_forward_forecast_updates,
 )
 from pyracast.orchestration.kinds import (
-    COLLECTION,
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
     MARKET_KINDS,
@@ -74,7 +71,6 @@ from pyracast.orchestration.kinds import (
     PRODUCTION_IMPORT,
     REMINDER,
     RETROSPECTIVE_UNIT,
-    REVALIDATION,
     STOP_JUDGEMENT,
     WEATHER_ACCESS,
     WEATHER_FEED,
@@ -129,21 +125,6 @@ def _method(actors: Mapping[str, Actor[[int], None]], now: datetime) -> PhaseOut
         close_old_connections()
         return PhaseOutcome(outcome.published, outcome.error or type(error).__name__)
     return PhaseOutcome((outcome.published or 0) + published, outcome.error)
-
-
-def _collection(
-    actor: Actor[[int], None], revalidation_actor: Actor[[int], None], now: datetime
-) -> PhaseOutcome:
-    outcome = dispatch_collections(actor, now=now, held_back=awaiting_method_issue)
-    try:
-        published = dispatch_revalidations(revalidation_actor)
-    except Exception as error:
-        log_failure(logger, "revalidation_publish_failed", error)
-        close_old_connections()
-        return PhaseOutcome(
-            published=outcome.published, error=outcome.error or type(error).__name__
-        )
-    return PhaseOutcome(published=(outcome.published or 0) + published, error=outcome.error)
 
 
 def _retention() -> PhaseOutcome:
@@ -297,10 +278,6 @@ def phases(
                 )
             ),
         ),
-        (
-            "collection",
-            partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor], now),
-        ),
         ("retention", _retention),
         (
             "metering",
@@ -447,7 +424,7 @@ def run(shutdown: ShutdownRequest, *, loop: bool, interval: float, heartbeat: Pa
         while not shutdown.requested:
             # Without a broker answer the heartbeat ages, so the container turns unhealthy
             # within BROKER_OUTAGE_RESTART and the watchdog restarts it.
-            if heartbeat is not None and broker_answers(actors[COLLECTION.actor], logger):
+            if heartbeat is not None and broker_answers(actors[METHOD_ISSUE.actor], logger):
                 heartbeat.touch()
             publish = _cycle(actors, loop=loop, sweep_turn=next(sweep_turns))
             if not loop or _wait_publishing_mail(shutdown, interval, publish):

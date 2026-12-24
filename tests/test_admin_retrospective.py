@@ -36,7 +36,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere
-from tests.support.domain import System, make_system, with_provider_site
+from tests.support.domain import System, make_system
 from tests.support.method_issues import (
     capacity_at,
     capacity_of,
@@ -892,7 +892,6 @@ def test_the_plant_links_to_past_calculations_when_days_or_results_exist(
         system = make_system()
     else:
         system, _, facts = retrospective_plant(monkeypatch)
-        with_provider_site(system)
         if availability == "history":
             finish(start(system, facts))
             Region.objects.filter(pk=system.region.pk).update(status="suspended")

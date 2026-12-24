@@ -1,13 +1,13 @@
 import pytest
 
-from tests.support.admin_setup import admin_system
 from tests.support.api import verified_admin
+from tests.support.domain import make_system
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_admin_language_controls_preserve_path_and_show_selection(language: str) -> None:
-    admin_system()
+    make_system()
     client, _ = verified_admin()
     response = client.get("/admin/plants/?status=pending", HTTP_ACCEPT_LANGUAGE=language)
     assert response.status_code == 200

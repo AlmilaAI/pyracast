@@ -60,7 +60,7 @@ from pyracast.plants.models import MethodIssue, MountingType
 from pyracast.trash import trash_region
 from pyracast.update_clock import update_windows
 from tests.support.concurrency import committed_elsewhere, paused_in
-from tests.support.domain import System, with_provider_site
+from tests.support.domain import System
 from tests.support.job_states import (
     complete_meter_requirement,
     complete_meter_requirements,
@@ -77,6 +77,7 @@ from tests.support.method_issues import (
     recorded_access,
 )
 from tests.support.plant_operations import set_plant_mounting
+from tests.support.provider_rows import with_provider_rows
 from tests.support.rabbitmq import install_fake_rabbitmq
 from tests.support.retrospective import (
     DAY,
@@ -244,7 +245,7 @@ def test_a_due_method_slot_keeps_priority_while_its_collection_is_waiting(
     system, plant, facts = site
     request_days(system, facts)
     job = pending_slot(plant, NOW)
-    provider = with_provider_site(system)
+    provider = with_provider_rows(system)
     CollectionJob.objects.update(status="succeeded")
     CollectionJob.objects.create(
         binding=provider.binding,
@@ -265,7 +266,7 @@ def test_only_live_forecast_collection_blocks_past_day_work(
     site: tuple[System, Plant, PlantMethodFacts], endpoint: str, block: bool
 ) -> None:
     system, _, facts = site
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     CollectionJob.objects.update(status="succeeded")
     unit = request_days(system, facts).units.get()
     CollectionJob.objects.create(
@@ -363,7 +364,7 @@ def test_suspension_keeps_public_meter_work_ahead_of_past_days_until_it_finishes
 
 def make_live_retry(system: System, plant: Plant, kind: str, due: datetime) -> None:
     if kind == "forecasts":
-        provider = with_provider_site(system)
+        provider = with_provider_rows(system)
         CollectionJob.objects.update(status="succeeded")
         ProviderAccount.objects.filter(pk=provider.account.pk).update(request_blocked_until=due)
         CollectionJob.objects.create(

@@ -30,8 +30,6 @@ One page per area: the rules a change there must keep. Rules that span areas are
 | | How are past days estimated? | [retrospective-values](retrospective-values.md) |
 | | Which forecast does a customer see and score? | [forecast-and-comparison](forecast-and-comparison.md) |
 | | Who gets which email, and when? | [forecast-email](forecast-email.md) |
-| | How are Solcast requests spent? | [solcast-collection](solcast-collection.md) |
-| | How is Solcast history imported or restored? | [solcast-archive](solcast-archive.md) |
 | Running the system | How does background work run safely? | [background-processing](background-processing.md) |
 | | How does mail leave the system? | [email-transport](email-transport.md) |
 | | When is delivery healthy? | [delivery-health-check](delivery-health-check.md) |

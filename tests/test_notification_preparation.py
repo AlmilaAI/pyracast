@@ -13,7 +13,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import REGULAR_WAIT
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, with_provider_site
+from tests.support.domain import NOW
 from tests.support.method_email import (
     MORNING,
     TOMORROW,
@@ -27,9 +27,9 @@ from tests.support.notifications import (
     configured,
     member_set,
     reminder_schedule_payload,
-    saved,
     schedule_addresses,
 )
+from tests.support.provider_rows import saved_forecast, with_provider_rows
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -65,7 +65,7 @@ def test_credentials_rotated_or_auth_failed_preserves_approved_archived_email(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     facts = enroll_reminder(system, monkeypatch)
     selected = issue(facts, TOMORROW, NOW, 50)
     ProviderAccount.objects.filter(pk=system.account.pk).update(
@@ -178,7 +178,7 @@ def test_morning_waits_without_an_explicit_provider_schedule(
 
 def test_notification_settings_remain_editable_after_provider_credentials_rotate() -> None:
     system, _ = configured()
-    system = with_provider_site(system)
+    system = with_provider_rows(system)
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         credential_revision=2, authentication_failed_revision=2
     )
@@ -222,7 +222,7 @@ def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
 
 def test_history_without_a_method_issue_omits_snapshot_times() -> None:
     system, schedule = configured()
-    snapshot = saved(with_provider_site(system))
+    snapshot = saved_forecast(with_provider_rows(system))
     delivery_id = enqueue_due(SLOT)[0]
     NotificationDelivery.objects.filter(pk=delivery_id).update(
         status="sent", sent_at=SLOT, snapshot=snapshot

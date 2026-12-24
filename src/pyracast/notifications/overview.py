@@ -100,7 +100,6 @@ class ReminderDelivery:
     collected_at: datetime | None
     late: bool | None
     source_age_seconds: float | None
-    stale: bool | None
     sent_at: datetime | None
     recipient_count: int | None
     recipients: list[str] | None
@@ -219,9 +218,6 @@ def _delivery(
         if delivery.sent_at and not delivery.is_update
         else None,
         source_age_seconds=age,
-        stale=delivery.forecast_kind == PreparedMessageKind.SAVED_COMPLETE
-        if delivery.snapshot_id is None and delivery.forecast_kind
-        else None,
         sent_at=delivery.sent_at,
         recipient_count=count,
         recipients=addresses if administrator and count is not None else None,
@@ -317,7 +313,6 @@ def reminder_overview(
             "prepared_at",
             "sent_at",
             "transmit_started_at",
-            "snapshot_id",
             "method_issue__slot_at",
         )
         .prefetch_related("recipient_rows")

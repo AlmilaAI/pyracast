@@ -13,8 +13,6 @@ from django.utils.html import escape
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import SupportChange, SupportRead, UserLanguagePreference
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access, resource_of
-from pyracast.connections.models import ProviderAccount, SiteBinding
-from pyracast.forecasts.models import CollectionJob, RequestAttempt
 from pyracast.incidents.models import StopDecision
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
@@ -31,13 +29,14 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.platform_admin.records import LIVE_ROWS
-from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest
+from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionLocationChangeRequest
 from tests.support.api import verified_admin
-from tests.support.domain import NOW
+from tests.support.domain import NOW, make_system
 from tests.support.method_email import TOMORROW, issue
 from tests.support.method_issues import enroll
-from tests.support.notifications import SLOT, member_set, saved
-from tests.support.plant_operations import make_provider_plant
+from tests.support.notifications import SLOT, member_set
+from tests.support.plant_operations import make_plant
+from tests.support.provider_rows import make_plant_with_provider_rows
 from tests.support.support_visits import (
     confirm_with_passkey,
     editing_on,
@@ -52,7 +51,7 @@ DOTLESS_I = "\N{LATIN SMALL LETTER DOTLESS I}"
 
 
 def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], Model]:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant(monkeypatch)
     configuration = PlantConfiguration.objects.get(plant=plant)
     configure_reminders(
         Member(system.member),
@@ -64,7 +63,6 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
         recipients=["default@example.com"],
         now=NOW,
     )
-    snapshot = saved(system)
     (delivery,) = enqueue_due(SLOT)
     facts = enroll(system, plant, monkeypatch)
     live_issue = issue(facts, TOMORROW, NOW, 12.5)
@@ -103,9 +101,6 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
             timezone="Europe/Istanbul",
         ),
         AuditEvent: AuditEvent.objects.filter(region=system.region).earliest("pk"),
-        SiteBinding: system.binding,
-        CollectionJob: snapshot.job,
-        RequestAttempt: RequestAttempt.objects.filter(binding=system.binding).earliest("pk"),
         NotificationDelivery: NotificationDelivery.objects.get(pk=delivery),
         Plant: plant,
         PlantConfiguration: configuration,
@@ -137,12 +132,6 @@ def test_the_record_browser_leaves_out_every_record_of_a_trashed_plant(
 ) -> None:
     records = records_of_one_plant(monkeypatch)
     region = records[Region]
-    account_attempt = RequestAttempt.objects.create(
-        provider_account=ProviderAccount.objects.get(),
-        utc_day=NOW.date(),
-        created_at=NOW,
-        purpose="validation",
-    )
     client, _ = verified_admin()
     assert records.keys() == LIVE_ROWS.keys()
     assert [
@@ -152,14 +141,20 @@ def test_the_record_browser_leaves_out_every_record_of_a_trashed_plant(
     Region.objects.filter(pk=region.pk).update(deleted_at=timezone.now())
 
     assert [model._meta.label for model, record in records.items() if listed(client, record)] == []
-    assert listed(client, account_attempt)
     for view in ("change", "history"):
         page = client.get(reverse(f"admin:regions_region_{view}", args=(region.pk,)))
         assert (page.status_code, page["Location"]) == (302, "/admin/")
 
 
 def test_the_record_browser_keeps_provider_account_events(monkeypatch: pytest.MonkeyPatch) -> None:
-    system, _ = make_provider_plant(monkeypatch)
+    system = make_plant_with_provider_rows(monkeypatch)[0]
+    AuditEvent.objects.create(
+        actor=system.admin,
+        provider_account=system.account,
+        action=AuditAction.PROVIDER_ACCOUNT_CREATED,
+        revision=1,
+        details={},
+    )
     client, _ = verified_admin()
     Region.objects.filter(pk=system.region.pk).update(deleted_at=timezone.now())
 
@@ -169,7 +164,6 @@ def test_the_record_browser_keeps_provider_account_events(monkeypatch: pytest.Mo
 
 
 def test_support_visits_show_their_workspace_and_accessed_data_read_only() -> None:
-    from tests.support.domain import make_system
 
     tenant = make_system().tenant
     client, visit = operator_in_visit(tenant)
@@ -206,7 +200,6 @@ def test_support_visits_show_their_workspace_and_accessed_data_read_only() -> No
 def test_the_stock_visit_record_offers_a_passkey_only_to_bridge_operators(
     has_passkey: bool, language: str, notice: str, link: str
 ) -> None:
-    from tests.support.domain import make_system
 
     client, visit = operator_in_visit(make_system().tenant)
     UserLanguagePreference.objects.update_or_create(
@@ -235,7 +228,6 @@ def test_support_visit_filters_and_times_use_the_console_record(
 ) -> None:
     from pyracast.accounts import support
     from pyracast.accounts.models import SupportClosing, Tenant
-    from tests.support.domain import make_system
     from tests.support.support_visits import open_path, operator_in_visit, visits
 
     system = make_system()
@@ -645,7 +637,6 @@ NON_RECORDING_POSTS = {
 
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_every_recorded_operation_has_its_own_console_words(language: str) -> None:
-    from tests.support.domain import make_system
 
     policy_pairs = {
         (method, resource_of(route))

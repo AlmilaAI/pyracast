@@ -14,8 +14,9 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
-from tests.support.domain import NOW, ProviderSystem, System
+from tests.support.domain import NOW, System
 from tests.support.production_changes import edit, write
+from tests.support.provider_rows import ProviderSystem
 
 # Deleted by name in `pyracast.trash`.
 PURGED = frozenset(
@@ -155,8 +156,11 @@ def sibling_plant(system: System) -> Plant:
 
 
 def provider_sibling_plant(system: ProviderSystem) -> Plant:
-    region, _ = provider_sibling(system)
-    return _plant_in(system, region)
+    region, binding = provider_sibling(system)
+    plant = _plant_in(system, region)
+    PlantConfiguration.objects.filter(plant=plant).update(binding=binding)
+    plant.refresh_from_db()
+    return plant
 
 
 def revised_observation(system: System, plant: Plant, revisions: int) -> list[int]:

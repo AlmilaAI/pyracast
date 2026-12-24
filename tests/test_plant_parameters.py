@@ -17,7 +17,6 @@ from django.test import Client
 
 from pyracast.accounts.authorization import Member
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.forecasts.validation import validate_binding
 from pyracast.method_forecasts.capacity_save import (
     revise_pending_declaration,
     revise_plant_declaration,
@@ -45,18 +44,10 @@ from pyracast.plants.serializers import PlantInput, PlantParametersInput, PlantR
 from pyracast.plants.site_api import SiteInput
 from pyracast.platform_admin.read_models import recent_activity_context
 from pyracast.regions.models import AuditEvent, Region
-from pyracast.regions.operations import configure_binding
+from pyracast.regions.operations import approve_location_change, request_location_change
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import (
-    NOW,
-    FakeAdapter,
-    System,
-    declared_start,
-    make_system,
-    plant_today,
-    with_provider_site,
-)
+from tests.support.domain import NOW, System, declared_start, make_system, plant_today
 from tests.support.method_issues import capacity_of
 from tests.support.plant_api import layout_codes
 
@@ -252,16 +243,16 @@ def test_a_parameter_edit_refuses_a_production_start_after_today(approved: bool)
 
 
 def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_approval() -> None:
-    plain, plant = declared_plant(approved=True)
-    system = with_provider_site(plain)
-    replacement = configure_binding(
-        system.admin,
+    system, plant = declared_plant(approved=True)
+    move = request_location_change(
+        Member(system.member),
         system.region.pk,
-        provider_account_id=system.account.pk,
-        site_id="replacement",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
+        system.tenant.pk,
+        expected_revision=system.region.revision,
+        latitude=39.0,
+        longitude=35.0,
     )
+    approve_location_change(system.admin, move.pk, expected_revision=system.region.revision)
     decide_review(system.admin, system.region.pk, "reject", reason="Check the export limit.")
 
     revise_plant_declaration(
@@ -282,15 +273,11 @@ def test_a_plant_rejected_after_returning_to_review_keeps_an_edit_for_its_next_a
     resubmit_region(
         Member(system.member), system.tenant.pk, region.pk, expected_revision=region.revision
     )
-    validate_binding(system.admin, replacement.pk, FakeAdapter(), NOW)
-    approve_region(system.admin, region.pk, replacement.pk, NOW, verified_market_code=False)
+    approve_region(system.admin, region.pk, NOW, verified_market_code=False)
     plant.refresh_from_db()
     configuration = plant.current_configuration
     assert configuration is not None
-    assert (configuration.binding_id, configuration.measurement_basis) == (
-        replacement.pk,
-        "ac_generation",
-    )
+    assert configuration.measurement_basis == "ac_generation"
     assert capacity_rows(current_capacity(plant.pk))[0].inverter_capacity_mw == 90
     assert listed(client, system)["parameters"]["inverter_capacity_mw"] == 90
 

@@ -204,7 +204,7 @@ def test_person_site_change_refreshes_applicable_past_days_through_rc1(
         latitude=39.004,
         longitude=35.004,
     )
-    approve_region(system.admin, plant.region_id, None, WITHDRAW, verified_market_code=False)
+    approve_region(system.admin, plant.region_id, WITHDRAW, verified_market_code=False)
     plant.refresh_from_db()
     (fresh,) = reconcile_method_facts(WITHDRAW)
     assert fresh.site_location_change_id == change.pk
