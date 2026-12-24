@@ -407,7 +407,7 @@ def _production_warning(report: ForecastReport, mail: ForecastMail) -> dict[str,
 
 
 def _unasked_state_line(report: ForecastReport) -> str:
-    state = report.assumed_state
+    state = report.state_in_service
     if state is None or state.asked_about_in_full(report.open_losses):
         return ""
     return assumed_state_line(state, report.display_units, today=report.days[0].day)
