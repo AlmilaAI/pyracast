@@ -115,7 +115,7 @@ def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_be
         dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=pre_quiet) == 0
     )
 
-    # At 05:50 UTC (QUIET_AFTER) it runs beside the import and a forecast due soon.
+    # At 05:50 UTC (QUIET_AFTER) it runs beside the import and a forecast that is due later.
     rp.at(now)
     pending_slot(rp.plant, now + timedelta(minutes=5))
     assert live_work_open(now) is True

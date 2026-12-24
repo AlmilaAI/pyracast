@@ -12,6 +12,7 @@ from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Member
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
+from pyracast.orchestration import reconcile
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.models import Plant
@@ -21,7 +22,7 @@ from tests.support.forecast_replay import (
     replay_plant,
     without_reconcile_time_budget,
 )
-from tests.support.method_issues import LIVE_SLOT, count_stations, pending_slot
+from tests.support.method_issues import LIVE_SLOT, count_stations
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 
@@ -169,8 +170,8 @@ def test_settled_refused_plant_without_dirty_mark_is_not_selected_or_locked_on_s
         settled_at=now - timedelta(hours=1),
     )
     Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=None)
-    # A forecast due soon keeps the past-day planner, which locks the plant on its own, waiting.
-    pending_slot(rp.plant, now + timedelta(minutes=5))
+    # The planner of past days locks any quiet plant for its own work.
+    monkeypatch.setattr(reconcile, "reconcile_retrospective", lambda *_args, **_kwargs: None)
 
     broker = StubBroker()
     actors = register_actors(broker)
