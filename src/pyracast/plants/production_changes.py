@@ -245,10 +245,10 @@ def _replays(
 def _entry_to_remove(
     change: ProductionChange,
     shown: ProductionObservation | None,
-    removals: dict[int | None, ProductionObservation],
+    removals: dict[tuple[datetime, datetime, int | None], ProductionObservation],
 ) -> ProductionObservation | None:
     """The entry shown for the interval, or the removal that already answered this change."""
-    removal = removals.get(change.expected_revision_id)
+    removal = removals.get((change.starts_at, change.ends_at, change.expected_revision_id))
     if removal is not None and (shown is None or shown.code_run < removal.code_run):
         return removal
     return shown
@@ -357,7 +357,9 @@ def prepare_production_changes(
     own = [row for row in heads if row.code_run == configuration.code_run]
     indexed = {(row.starts_at, row.ends_at): row for row in own}
     shown = {(row.starts_at, row.ends_at): row for row in effective_entries(heads)}
-    removals = {row.supersedes_id: row for row in heads if row.is_reverted}
+    removals = {
+        (row.starts_at, row.ends_at, row.supersedes_id): row for row in heads if row.is_reverted
+    }
     by_id: dict[int | None, ProductionObservation] = {row.pk: row for row in heads}
     live = [row for row in own if not row.is_reverted]
     live_starts, live_ends = [row.starts_at for row in live], [row.ends_at for row in live]

@@ -129,6 +129,19 @@ def test_a_correction_over_an_earlier_entry_is_taken_back_before_that_entry(
     assert energy(plant) == 3
 
 
+def test_a_removed_entry_cannot_be_named_for_another_interval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    typed = type_then_change_the_code(monkeypatch, system, plant, had_a_meter=True)
+    taken_back = removal(shown(plant))
+    write(system, plant, [taken_back])
+
+    with pytest.raises(ConflictError):
+        write(system, plant, [replace(taken_back, ends_at=TEN + QUARTER)])
+    assert ProductionObservation.objects.filter(supersedes=typed).count() == 1
+
+
 def test_quarters_typed_before_the_meter_code_changed_are_taken_back_together(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
