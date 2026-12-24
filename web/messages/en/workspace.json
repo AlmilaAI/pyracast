@@ -147,7 +147,8 @@
         "otherMountForecastNotice": "No forecast for this mounting yet. Pyracast will read your description.",
         "zeroExportLimitForecastNotice": "No forecast yet when no surplus goes to the grid.",
         "reviewFooter": "The first forecast needs at least 7 days of market meter readings; past days count too.",
-        "changeAgreementPower": "Change the agreement power",
+        "inverterCapacityHint": "The forecast never exceeds it and falls with it in an outage. The AC total of all inverters, on the single-line diagram.",
+        "inverterBelowPermitted": "Below the power in the {kind, select, licensed {licence} other {connection agreement}}: is this the total of all inverters?",
         "changeSurplusAnswer": "Change the surplus answer"
     },
     "PendingPlant": {

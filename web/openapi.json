@@ -13172,6 +13172,12 @@
                         "minimum": 0,
                         "nullable": true
                     },
+                    "inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
                     "surplus_to_grid": {
                         "nullable": true,
                         "oneOf": [
@@ -16110,6 +16116,12 @@
                         "minimum": 0,
                         "nullable": true
                     },
+                    "inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
                     "surplus_to_grid": {
                         "nullable": true,
                         "oneOf": [
@@ -16215,6 +16227,12 @@
                         "minimum": 0
                     },
                     "permitted_power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
+                    "inverter_capacity_mw": {
                         "type": "number",
                         "format": "double",
                         "minimum": 0,

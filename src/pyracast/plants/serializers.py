@@ -239,7 +239,7 @@ class PlantInput(PlantParametersInput):
         )
 
 
-class PermittedPowerField(FiniteFloat):
+class OptionalPowerField(FiniteFloat):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(
             min_value=0,
@@ -296,7 +296,8 @@ class PlantRegistrationInput(InputSerializer):
     )
     eic = DeclaredEicField(required=False, allow_blank=True)
     dc_capacity_mw = CapacityValueField()
-    permitted_power_mw = PermittedPowerField(required=False, default=None)
+    permitted_power_mw = OptionalPowerField(required=False, default=None)
+    inverter_capacity_mw = OptionalPowerField(required=False, default=None)
     surplus_to_grid = serializers.ChoiceField(
         choices=SurplusToGrid.choices,
         required=False,
@@ -349,6 +350,7 @@ class PlantRegistrationInput(InputSerializer):
             eic=data.get("eic") or "",
             dc_capacity_mw=data["dc_capacity_mw"],
             permitted_power_mw=data.get("permitted_power_mw"),
+            inverter_capacity_mw=data.get("inverter_capacity_mw"),
             surplus_to_grid=data.get("surplus_to_grid"),
             production_start=data["production_start"],
             site_equipment=data["site_equipment"],
