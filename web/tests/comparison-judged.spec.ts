@@ -88,13 +88,13 @@ for (const { language, copy } of [
         language: "en",
         copy: {
             range: "Date range",
-            daily: "Since daily forecasts began (2 Dec)",
+            daily: "Daily forecasts since 2 Dec",
             whole: "Whole record",
             wholeCoverage:
                 "3 days · 15 of 18 hours · calculated afterwards up to 1 Dec 2026",
             dailyCoverage: "2 days · 10 of 12 hours",
             plan: "First KGÜP",
-            slot: "Forecast time: 08:40",
+            slot: "Forecast time: 2 Dec 2026, 08:40",
             update: "Updated: 14:12",
             stations: "In service: 23/28 stations, 107.18 MWp (since 2 Dec)",
             match: "The plan is the same as our 08:40 forecast.",
@@ -104,13 +104,13 @@ for (const { language, copy } of [
         language: "tr",
         copy: {
             range: "Tarih aralığı",
-            daily: "İlk günlük tahminden beri (2 Ara)",
+            daily: "2 Ara'dan beri günlük tahmin",
             whole: "Tüm kayıt",
             wholeCoverage:
                 "3 gün · 18 saatten 15 saat · 1 Aralık 2026 tarihine kadar sonradan hesaplandı",
             dailyCoverage: "2 gün · 12 saatten 10 saat",
             plan: "İlk KGÜP",
-            slot: "Tahmin saati: 08:40",
+            slot: "Tahmin saati: 2 Aralık 2026, 08:40",
             update: "Güncellendi: 14:12",
             stations: "Devrede: 23/28 istasyon, 107,18 MWp (2 Ara'dan beri)",
             match: "KGÜP, 08:40 tahminimizle aynı.",
@@ -165,7 +165,9 @@ for (const { language, copy } of [
             await page.goto(
                 `${page0}&start=${live}&end=${updated}&day=${live}`,
             );
-            await expect(heading.locator("> .fine")).toHaveText([copy.slot]);
+            await expect(heading.locator("> .fine")).toHaveText([
+                copy.slot.replace("2 ", "1 "),
+            ]);
             await expect(
                 opened.getByText(copy.stations.split(":")[0]!),
             ).toHaveCount(0);

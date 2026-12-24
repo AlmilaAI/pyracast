@@ -56,7 +56,7 @@
         "last_week": "Son 7 gün",
         "last_month": "Son 30 gün",
         "last_calendar_month": "Geçen ay",
-        "daily_record": "İlk günlük tahminden beri ({date})",
+        "daily_record": "{date}'dan beri günlük tahmin",
         "whole_record": "Tüm kayıt",
         "custom_range": "Özel aralık",
         "cancel_range": "Vazgeç",
