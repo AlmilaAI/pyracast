@@ -26,13 +26,12 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherUsage,
 )
-from pyracast.method_forecasts.outage_sources import satellite_request
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_spending import background_allowance
 from pyracast.method_forecasts.weather_requests import (
     DatabaseExchangeMeter,
     diagnostic_meter,
-    fetch_outage_satellite,
+    fetch_outage_light,
 )
 from pyracast.openmeteo.access import configured_access
 from pyracast.openmeteo.client import (
@@ -44,6 +43,7 @@ from pyracast.openmeteo.client import (
     get_json,
     open_client,
 )
+from pyracast.openmeteo.satellite import LIGHT_MODELS, SatelliteRequest
 from pyracast.orchestration import reconcile
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from tests.support.concurrency import behind_open_transaction
@@ -53,6 +53,8 @@ from tests.support.weather_accounts import key_refusal
 from tests.support.weather_loads import AS_OF, SECOND, WeatherScenario
 from tests.support.weather_loads import weather as weather
 from tests.support.workspace_isolation import database_fingerprint, rows_as_json
+
+LIGHT_END = AS_OF.replace(minute=0, second=0, microsecond=0)
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -132,16 +134,16 @@ def test_gate_w_satellite_429_keeps_spending_without_the_expired_scan_time(
     plant = weather.plant(latitude=39.123456, longitude=35.654321)
     config = plant.current_configuration
     assert config
-    request = satellite_request(config, AS_OF - 2 * HOUR, AS_OF)
-    assert request
+    request = SatelliteRequest(config.latitude, config.longitude, LIGHT_END - 2 * HOUR, LIGHT_END)
     weather.clock.advance(137 * SECOND)
     scan = timezone.now()
     deadline = scan + 900 * SECOND
     with pytest.raises(OpenMeteoError, match="provider_request_failed"):
-        fetch_outage_satellite(
+        fetch_outage_light(
             request,
             configured_access(),
             now=timezone.now,
+            usage=Usage.SATELLITE,
             transport=httpx.MockTransport(lambda _: httpx.Response(429)),
         )
     assert WeatherService.objects.get(mode="paid").rate_limited_until == deadline
@@ -157,7 +159,8 @@ def test_gate_w_satellite_429_keeps_spending_without_the_expired_scan_time(
     assert purge_expired(timezone.now())["plants"] == 1
     weather.reconcile()
     usage = WeatherUsage.objects.get(usage_class=Usage.SATELLITE)
-    assert usage.calls == usage.billed_weight == 1
+    assert usage.calls == 1
+    assert usage.billed_weight == len(LIGHT_MODELS)
     receipt = WeatherReceipt.objects.get(site_scoped=True)
     assert receipt.http_status == 429
     assert all(getattr(receipt, field) is None for field in RECEIPT_TIMES)
@@ -223,13 +226,13 @@ def test_a_satellite_answer_that_the_key_is_unknown_refuses_the_credential(
 ) -> None:
     config = weather.plant().current_configuration
     assert config
-    request = satellite_request(config, AS_OF - 2 * HOUR, AS_OF)
-    assert request
+    request = SatelliteRequest(config.latitude, config.longitude, LIGHT_END - 2 * HOUR, LIGHT_END)
     with pytest.raises(OpenMeteoError, match="provider_authentication_failed"):
-        fetch_outage_satellite(
+        fetch_outage_light(
             request,
             configured_access(),
             now=timezone.now,
+            usage=Usage.SATELLITE,
             transport=httpx.MockTransport(lambda _: key_refusal(400)),
         )
     assert WeatherIncident.objects.get(status="open").kind == "authentication_failed"
@@ -277,13 +280,12 @@ def test_gate_w_satellite_backfill_minimizes_receipt_and_incident_across_erasure
     plant = weather.plant(latitude=39.246813, longitude=35.135791)
     config = plant.current_configuration
     assert config
-    request = satellite_request(config, AS_OF - 2 * HOUR, AS_OF)
-    assert request
+    request = SatelliteRequest(config.latitude, config.longitude, LIGHT_END - 2 * HOUR, LIGHT_END)
     weather.clock.advance(149 * SECOND)
     scan_time = timezone.now()
     deadline = scan_time + 900 * SECOND
     with pytest.raises(OpenMeteoError, match=expected_code):
-        fetch_outage_satellite(
+        fetch_outage_light(
             request,
             configured_access(),
             now=timezone.now,
@@ -302,7 +304,8 @@ def test_gate_w_satellite_backfill_minimizes_receipt_and_incident_across_erasure
     assert purge_expired(timezone.now())["plants"] == 1
     weather.reconcile()
     usage = WeatherUsage.objects.get(usage_class=Usage.SATELLITE_BACKFILL)
-    assert usage.calls == usage.billed_weight == 1
+    assert usage.calls == 1
+    assert usage.billed_weight == len(LIGHT_MODELS)
     receipt = WeatherReceipt.objects.get(site_scoped=True, usage_class=Usage.SATELLITE_BACKFILL)
     assert receipt.purpose == "outage_backfill"
     assert receipt.http_status == status_code

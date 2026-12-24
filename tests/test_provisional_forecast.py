@@ -34,7 +34,7 @@ from pyracast.plants.models import (
     MethodIssueRefusal,
     MethodIssueVersion,
 )
-from pyracast.shared_correction.base_record import InverterAcInService
+from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from tests.support.forecast_replay import (
     FIRST,
     SECOND,
@@ -330,9 +330,9 @@ def test_a_late_outage_tells_the_new_base_the_inverter_ac_in_service(
     told: list[Sequence[InverterAcInService]] = []
     method = short_record_method([], 8)
 
-    def new_base(inputs: MethodInput, inverter_ac: Sequence[InverterAcInService]) -> MethodOutput:
-        told.append(inverter_ac)
-        return method(inputs, inverter_ac)
+    def new_base(record: BaseRecord) -> MethodOutput:
+        told.append(record.inverter_ac)
+        return method(record)
 
     monkeypatch.setattr(issue_module, "open_blend_v5", new_base)
 
@@ -340,6 +340,38 @@ def test_a_late_outage_tells_the_new_base_the_inverter_ac_in_service(
 
     today, _ = local_day_bounds(LIVE_SLOT.date(), plant.system.region.timezone)
     assert today in {entry.starts_at for entry in told[0]}
+
+
+def test_a_late_outage_keeps_a_day_of_the_shared_correction_on_it_after_the_way_back(
+    mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant, state = mixed_call
+    shared = "open-blend-v5-shared"
+    rewrite(plant.issue_on(FIRST), version=shared, diagnostics={"method": {"record_days": 400}})
+    assert issue_module.LONG_RECORD_VERSION == VERSION
+    told: list[Sequence[InverterAcInService]] = []
+    method = short_record_method([], 400)
+
+    def corrected(record: BaseRecord) -> MethodOutput:
+        told.append(record.inverter_ac)
+        if len(told) == 1:
+            raise ArithmeticError("no figures")
+        return replace(method(record), version=shared)
+
+    monkeypatch.setattr(issue_module, "open_blend_v5_shared", corrected)
+
+    deliver_forecast_update(state, bypass_admission=True)
+    assert not MethodIssueVersion.objects.filter(plant=plant.plant).exists()
+
+    ForecastUpdateState.objects.filter(pk=state).update(available_at=LIVE_SLOT)
+    deliver_forecast_update(state, bypass_admission=True)
+
+    today, _ = local_day_bounds(LIVE_SLOT.date(), plant.system.region.timezone)
+    assert today in {entry.starts_at for entry in told[-1]}
+    for day, version in ((FIRST, shared), (SECOND, VERSION)):
+        revision = MethodIssueVersion.objects.get(issue=plant.issue_on(day))
+        assert {item["model_version"] for item in revision.payloads.values()} == {version}
+    assert _mark(_forecast(plant, FIRST)) is None
 
 
 def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
@@ -354,9 +386,9 @@ def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
     left_mw: list[float | None] = []
     method = short_record_method([], 9)
 
-    def new_base(inputs: MethodInput, inverter_ac: Sequence[InverterAcInService]) -> MethodOutput:
-        left_mw.append(inverter_ac[-1].ac_mw)
-        return method(inputs, inverter_ac)
+    def new_base(record: BaseRecord) -> MethodOutput:
+        left_mw.append(record.inverter_ac[-1].ac_mw)
+        return method(record)
 
     with _call_reopened_by(
         monkeypatch,
@@ -421,7 +453,7 @@ def test_a_passing_fault_of_the_calculation_is_tried_again(
 ) -> None:
     plant, state = mixed_call
 
-    def timed_out(_inputs: MethodInput, _inverter_ac: object) -> MethodOutput:
+    def timed_out(_record: BaseRecord) -> MethodOutput:
         raise TimeoutError
 
     monkeypatch.setattr(issue_module, "open_blend_v5", timed_out)

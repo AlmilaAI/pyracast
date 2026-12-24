@@ -50,6 +50,7 @@ from tests.support.method_issues import (
     accept_any_record,
     capacity_of,
     enroll,
+    issue_only_by,
     neutral_plant,
     pending_slot,
 )
@@ -292,7 +293,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     morning.now = prev_slot + TICK
     prev_job = pending_slot(mixed_plant, prev_slot)
     with morning.monkeypatch.context() as legacy_v2:
-        legacy_v2.setattr(issue, "choose_version", lambda _: "open-blend-v2")
+        issue_only_by(legacy_v2, "open-blend-v2")
         deliver_method_issue(prev_job.pk)
     v2_day_row = MethodIssue.objects.get(
         plant=mixed_plant, slot_at=prev_slot, target_date=yesterday
@@ -344,7 +345,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     morning.now = REFERENCE + TICK
     v2_job = pending_slot(v2_plant, REFERENCE)
     with morning.monkeypatch.context() as legacy_v2:
-        legacy_v2.setattr(issue, "choose_version", lambda _: "open-blend-v2")
+        issue_only_by(legacy_v2, "open-blend-v2")
         deliver_method_issue(v2_job.pk)
     assert (
         MethodIssue.objects.get(plant=v2_plant, slot_at=REFERENCE, target_date=TOMORROW).version
@@ -581,12 +582,8 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     ):
         slot = REFERENCE - slot_offset * DAY
         morning.now = slot + TICK
-
-        def _pick(_layouts: object, *, selected: str = version_name) -> str:
-            return selected
-
         with morning.monkeypatch.context() as pin_version:
-            pin_version.setattr(issue, "choose_version", _pick)
+            issue_only_by(pin_version, version_name)
             deliver_method_issue(pending_slot(mixed_plant, slot).pk)
 
     v2_row = MethodIssue.objects.get(

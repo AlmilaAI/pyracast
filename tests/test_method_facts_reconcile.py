@@ -1547,7 +1547,7 @@ def test_return_move_to_previous_cell_does_not_revive_earlier_facts(
 def test_location_change_and_meter_replacement_stay_independent_in_both_orders(
     monkeypatch: pytest.MonkeyPatch, move_first: bool
 ) -> None:
-    from pyracast.incidents.detection_state import current_outage_meter_revisions
+    from pyracast.metering.meter_periods import current_meter_period_start
     from tests.support.meter_periods import Meter, attach, detach, revision_rows
 
     member, admin, tenant, region, plant = make_site(approved_at=QUIET_NOW - 6 * DAY)
@@ -1586,7 +1586,7 @@ def test_location_change_and_meter_replacement_stay_independent_in_both_orders(
             ) == [(1, 1), (2, 1)]
             assert operator.reconcile_method_facts(clock + HOUR) == []
         assert (
-            current_outage_meter_revisions(plant.current_configuration).get().revision
+            revision_rows(first).get(revision=current_meter_period_start()).revision
             == meter_revision
         )
         assert capacity_of(plant) == capacity

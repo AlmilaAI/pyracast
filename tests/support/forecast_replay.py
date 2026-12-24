@@ -60,7 +60,7 @@ if TYPE_CHECKING:
         MethodInput,
         MethodOutput,
     )
-    from pyracast.shared_correction.base_record import InverterAcInService
+    from pyracast.shared_correction.base_record import BaseRecord
 
 CANDIDATE = "candidate-replay-v0"
 READ_AT = datetime(2026, 12, 2, 10, tzinfo=UTC)
@@ -148,7 +148,7 @@ def hourly_method(
     return forecast
 
 
-type NewBase = Callable[[MethodInput, Sequence[InverterAcInService]], MethodOutput]
+type NewBase = Callable[[BaseRecord], MethodOutput]
 
 
 def short_record_method(
@@ -169,7 +169,7 @@ def short_record_method(
         )
 
     method = hourly_method("open-blend-v5", calls, share=0.25, reshape=counted, **options)
-    return lambda inputs, _inverter_ac: method(inputs)
+    return lambda record: method(record.inputs)
 
 
 @dataclass

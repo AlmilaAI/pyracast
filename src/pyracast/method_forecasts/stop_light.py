@@ -11,10 +11,14 @@ from pyracast.hosted_weather.satellite_light import (
     store_light,
 )
 from pyracast.openmeteo.access import Mode, configured_access
-from pyracast.openmeteo.satellite import HOUR, MAX_HOURS, SatelliteRequest
+from pyracast.openmeteo.satellite import (
+    HOUR,
+    MAX_HOURS,
+    SatelliteRequest,
+    satellite_area_supported,
+)
 from pyracast.openmeteo.series import Point
 
-from .outage_sources import satellite_area_supported
 from .weather_requests import fetch_outage_light
 
 fetch_light = fetch_outage_light

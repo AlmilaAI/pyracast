@@ -1,5 +1,4 @@
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from itertools import groupby
@@ -15,7 +14,6 @@ from pyracast.forecast_method.contract import DatedFacts
 from pyracast.incidents.capacity_timeline import (
     CapacityInServiceError,
     PartialOutage,
-    Span,
     capacity_timeline,
     in_force,
 )
@@ -24,7 +22,6 @@ from pyracast.incidents.models import PARTIAL_EFFECTS
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.capacity import Row, covering, local_day
 from pyracast.plants.display_units import DisplayUnits, display_units_for
-from pyracast.plants.incident_policy import hides_detection_hours
 from pyracast.plants.layout import method_cap_mw
 
 if TYPE_CHECKING:
@@ -32,13 +29,6 @@ if TYPE_CHECKING:
 
 WHOLE_DAYS = gettext_lazy("Choose whole days for stations out or less panel capacity.")
 WHOLE_HOUR = gettext_lazy("Choose a whole hour.")
-
-
-@dataclass(frozen=True)
-class DatedInService:
-    first_day: date
-    dc_mw: float
-    export_limit_mw: float | None
 
 
 def partial_outages(evidence: Iterable[IncidentEvidence]) -> tuple[PartialOutage, ...]:
@@ -49,21 +39,9 @@ def partial_outages(evidence: Iterable[IncidentEvidence]) -> tuple[PartialOutage
     )
 
 
-def _first_of_each_run[T: (DatedInService, DatedFacts)](facts: Iterable[T]) -> tuple[T, ...]:
+def _first_of_each_run(facts: Iterable[DatedFacts]) -> tuple[DatedFacts, ...]:
     return tuple(
         next(run) for _, run in groupby(facts, key=lambda fact: (fact.dc_mw, fact.export_limit_mw))
-    )
-
-
-def capacity_in_service(
-    rows: Sequence[Row], outages: Sequence[PartialOutage], zone: str
-) -> tuple[DatedInService, ...]:
-    """One fact per change of the panels in service or the export limit; without partial
-    outages these are the plant's dated limits."""
-    timeline = capacity_timeline(rows, outages, zone)
-    return _first_of_each_run(
-        DatedInService(state.day, state.dc_mw, state.row.export_limit_mw)
-        for state in map(timeline.on, timeline.change_days())
     )
 
 
@@ -78,35 +56,6 @@ def dated_facts_in_service(
     return _first_of_each_run(
         DatedFacts(state.day, state.dc_mw, method_cap_mw(state.row, measurement_basis))
         for state in map(timeline.on, timeline.change_days())
-    )
-
-
-@dataclass(frozen=True)
-class DetectionInputs:
-    """What the outage records change in a scan, with the capacity rows: the partial outages
-    scale the panels in service and the hidden spans keep their readings out."""
-
-    partial: tuple[PartialOutage, ...]
-    hidden: tuple[Span, ...]
-
-
-def merged_spans(spans: Iterable[Span]) -> tuple[Span, ...]:
-    """An open end (None) runs on without limit."""
-    merged: list[Span] = []
-    for start, end in sorted(spans, key=lambda span: span[0]):
-        if merged and (merged[-1][1] is None or start <= merged[-1][1]):
-            last = merged[-1][1]
-            merged[-1] = (merged[-1][0], None if last is None or end is None else max(last, end))
-        else:
-            merged.append((start, end))
-    return tuple(merged)
-
-
-def detection_inputs(evidence: Iterable[IncidentEvidence]) -> DetectionInputs:
-    rows = tuple(evidence)
-    return DetectionInputs(
-        partial_outages(rows),
-        merged_spans((row.starts_at, row.ends_at) for row in rows if hides_detection_hours(row)),
     )
 
 

@@ -54,7 +54,7 @@ from pyracast.trash import trash_region
 from tests.support.domain import make_system
 from tests.support.meter_periods import job_for, snapshot_of
 from tests.support.method_issues import enrol_capacity
-from tests.support.outage_scan import record_outage
+from tests.support.outage_records import record_outage
 from tests.support.production_changes import edit, provider, revert_token, write
 from tests.support.provisional_measurements import hourly_readings
 

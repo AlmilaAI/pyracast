@@ -32,8 +32,8 @@ from pyracast.plants.capacity import (
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.issued_forecasts import issue_at_current_location
 from pyracast.plants.models import (
+    INVERTER_AC_SERIES,
     METHOD_SERIES,
-    ForecastSeries,
     ForecastUpdateCallScope,
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
@@ -307,7 +307,7 @@ def effective_layouts_series(rows: Sequence[Row]) -> LayoutSeries:
 
 def reads_inverter_ac(issues: Iterable[MethodIssue]) -> bool:
     """Whether a version among them lowers its power cap to the inverter AC left in service."""
-    return any(row.version == ForecastSeries.OPEN_BLEND_V5 for row in issues)
+    return any(row.version in INVERTER_AC_SERIES for row in issues)
 
 
 def effective_facts_series(

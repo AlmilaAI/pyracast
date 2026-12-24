@@ -1341,9 +1341,6 @@ test("the outage panel ceiling follows the capacity in force on the plant-local 
         route.fulfill({
             json: answer("OutageCandidatePage", {
                 ...paged([]),
-                data_status: "available",
-                evaluated_at: null,
-                processed_through: null,
             }),
         }),
     );
@@ -1387,9 +1384,6 @@ test("editing a resolved outage from an older configuration keeps its dated pane
         route.fulfill({
             json: answer("OutageCandidatePage", {
                 ...paged([]),
-                data_status: "available",
-                evaluated_at: null,
-                processed_through: null,
             }),
         }),
     );

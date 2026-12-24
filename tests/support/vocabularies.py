@@ -1330,7 +1330,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(OutageCandidate, "priority", _outage_candidate),
     StoredVocabulary(OutageCandidate, "review_status", _outage_candidate),
     StoredVocabulary(StopDecision, "verdict", _stop_decision, published=False),
-    StoredVocabulary(OutageDetectionScan, "data_status", _outage_scan),
+    StoredVocabulary(OutageDetectionScan, "data_status", _outage_scan, published=False),
     StoredVocabulary(
         OutageDetectionScan,
         "reference_unresolved_reason",

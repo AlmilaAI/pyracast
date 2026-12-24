@@ -38,9 +38,7 @@ from pyracast.forecasts.models import (
     ForecastSnapshot,
     RequestAttempt,
 )
-from pyracast.incidents.candidates import sync_signals
 from pyracast.incidents.detection_state import OutageReferenceSource
-from pyracast.incidents.models import OutageCandidate
 from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -51,6 +49,7 @@ from pyracast.metering.models import (
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.series import Model
+from pyracast.outage_engine.stops import ENGINE_VERSION as STOP_ENGINE
 from pyracast.plants.models import (
     CalibrationRun,
     ForecastSeries,
@@ -59,7 +58,6 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     ProductionObservation,
 )
-from pyracast.plants.outage_signals import STOP_ALGORITHM, OutageSignal
 from pyracast.plants.production_changes import ProductionChange, change_production
 from pyracast.plants.production_import_runtime import deliver_production_import
 from tests.support.change_request_boundaries import (
@@ -75,6 +73,7 @@ from tests.support.metering import FixtureClient, connect
 from tests.support.method_email import TODAY, TOMORROW, issue
 from tests.support.method_email import method_email as method_email
 from tests.support.notifications import LOCAL_MAIL, SLOT, attached_workbook
+from tests.support.outage_cards import outage_card
 from tests.support.production_changes import provider
 from tests.support.provisional_measurements import DAY, acquisition, hourly_readings
 from tests.support.series_reads import (
@@ -210,7 +209,6 @@ CUSTOMER_FIELDS = {
     "currency",
     "curtailed",
     "damping_pct",
-    "data_status",
     "date",
     "daylight",
     "daylight_only",
@@ -422,7 +420,6 @@ CUSTOMER_FIELDS = {
     "previous_answer_id",
     "other_basis_observations",
     "priority",
-    "processed_through",
     "production",
     "production_items",
     "production_start",
@@ -620,7 +617,7 @@ PROVIDER_NAMES = sorted(
             "NOAA",
             "NCEP",
             "open blend",
-            STOP_ALGORITHM,
+            STOP_ENGINE,
             ANSWERED_ALGORITHM,
             *[member.value for member in Member],
             *[model.value for model in Model],
@@ -665,7 +662,7 @@ def _json_strings(node: Any) -> Iterator[str]:
         ('"\N{LATIN SMALL LETTER DOTLESS I}con"', ["icon"]),
         ('"dwd_mtg_open_meteo"', ["dwd", "dwd mtg open meteo", "mtg", "open meteo"]),
         ('["NCEP", "ncep_gfs013"]', ["ncep", "ncep gfs013"]),
-        ('"strong-sun-stop-v1"', ["strong sun stop v1"]),
+        (f'"{STOP_ENGINE}"', ["stops 1"]),
         ('{"algorithm_version": "frozen-reference-derating-v1"}', ["frozen reference derating v1"]),
         ('"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"', []),
         ('"aZ7qDWD9k2sOLCASTx4kM0tG9b1Qf5U8Lx3yI9A7c6VeX8j1pH2m4rT0wN3k6s5u"', []),
@@ -884,48 +881,23 @@ def _store_provider_records(read: SeriesReads) -> None:
 
 
 def _outage_candidates(read: SeriesReads) -> set[int]:
-    signals = []
-    for index, (source, algorithm_version) in enumerate(
-        zip(OutageReferenceSource, (STOP_ALGORITHM, ANSWERED_ALGORITHM), strict=True)
-    ):
+    ids = set()
+    for index, source in enumerate(OutageReferenceSource):
         start = NOW - (4 - 2 * index) * HOUR
-        end = start + HOUR
-        signals.append(
-            OutageSignal(
-                kind="short_stop",
-                starts_at=start,
-                ends_at=end,
-                observed_through=end,
-                severity=1,
-                actual_mwh=0,
-                expected_mwh=2,
-                status="recovered",
-                evidence={
-                    "comparison_intervals": [[start.isoformat(), end.isoformat()]],
-                    "reference_source": source.value,
-                    "reference_model": source.label,
-                    "provider_account_id": read.system.account.pk,
-                    "source_site_id": "private-site-k05",
-                    "authorization_reference": "private-authorization-k05",
-                },
-                algorithm_version=algorithm_version,
-            )
+        card = outage_card(
+            read.plant,
+            (start, start + HOUR),
+            evidence={
+                "reference_source": source.value,
+                "reference_model": source.label,
+                "provider_account_id": read.system.account.pk,
+                "source_site_id": "private-site-k05",
+                "authorization_reference": "private-authorization-k05",
+            },
+            algorithm_version=ANSWERED_ALGORITHM,
         )
-    sync_signals(
-        read.plant.pk,
-        signals=signals,
-        evaluated_at=NOW,
-        evidence_start=NOW - 4 * HOUR,
-        evidence_end=NOW,
-    )
-    stored = tuple(
-        OutageCandidate.objects.filter(plant=read.plant).values_list(
-            "pk", "evidence__reference_source", "algorithm_version"
-        )
-    )
-    assert sorted(source for _, source, _ in stored) == sorted(OutageReferenceSource.values)
-    assert {algorithm for _, _, algorithm in stored} == {STOP_ALGORITHM, ANSWERED_ALGORITHM}
-    return {pk for pk, _, _ in stored}
+        ids.add(card.pk)
+    return ids
 
 
 def _route_queries(route: str) -> Iterator[dict[str, str]]:

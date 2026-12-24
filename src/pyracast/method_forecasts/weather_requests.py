@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -34,8 +34,6 @@ from pyracast.openmeteo.client import Endpoint, ExchangeOutcome, ExchangeSpec, O
 from pyracast.openmeteo.satellite import (
     SatelliteLight,
     SatelliteRequest,
-    SatelliteSeries,
-    fetch_satellite,
     fetch_satellite_light,
 )
 from pyracast.update_clock import update_windows
@@ -59,7 +57,6 @@ class DatabaseExchangeMeter:
     access: Access
     usage: Usage
     clock: Callable[[], datetime]
-    debit_day: date | None = None
     purpose: str = "diagnostic"
 
     def admit(
@@ -75,8 +72,6 @@ class DatabaseExchangeMeter:
     def prepare(self, spec: ExchangeSpec, at: datetime) -> PendingExchange:
         service = lock_service(self.access.road, self.access)
         now = self.clock()
-        if self.debit_day is not None and now.astimezone(UTC).date() != self.debit_day:
-            raise OpenMeteoError("debit_day_changed", retryable=True)
         if self.usage == Usage.DIAGNOSTIC and live_priority(now):
             raise OpenMeteoError("live_priority", retryable=True)
         if self.usage == Usage.SATELLITE_BACKFILL and morning_forecast_active(now, LEASE):
@@ -108,11 +103,6 @@ class PendingExchange:
                 result = "live_priority"
             final = self.meter.clock()
             if (
-                self.meter.debit_day is not None
-                and final.astimezone(UTC).date() != self.meter.debit_day
-            ):
-                result = "debit_day_changed"
-            elif (
                 not receipt.expires_at
                 or final >= receipt.expires_at
                 or not reservation_current(receipt, final)
@@ -139,47 +129,6 @@ def _another_road_may_serve(error: OpenMeteoError) -> bool:
     )
 
 
-def _by_open_road[Light](
-    access: Access,
-    fetch: Callable[[Access], Light],
-    within_time: Callable[[], bool] = lambda: True,
-) -> Light:
-    road = open_road(access.mode, Endpoint.SATELLITE)
-    while True:
-        try:
-            return fetch(access.by(road))
-        except OpenMeteoError as error:
-            onward = (
-                next_open_road(access.mode, road, Endpoint.SATELLITE)
-                if _another_road_may_serve(error) and within_time()
-                else None
-            )
-            if onward is None:
-                raise
-            road = onward
-
-
-def fetch_outage_satellite(
-    request: SatelliteRequest,
-    access: Access,
-    *,
-    now: Callable[[], datetime],
-    transport: httpx.BaseTransport | None = None,
-    usage: Usage = Usage.SATELLITE,
-    debit_day: date | None = None,
-) -> SatelliteSeries:
-    return _by_open_road(
-        access,
-        lambda road: fetch_satellite(
-            request,
-            road,
-            now=now,
-            transport=transport,
-            meter=DatabaseExchangeMeter(road, usage, now, debit_day=debit_day),
-        ),
-    )
-
-
 def fetch_outage_light(
     request: SatelliteRequest,
     access: Access,
@@ -189,17 +138,26 @@ def fetch_outage_light(
     transport: httpx.BaseTransport | None = None,
     within_time: Callable[[], bool] = lambda: True,
 ) -> SatelliteLight:
-    return _by_open_road(
-        access,
-        lambda road: fetch_satellite_light(
-            request,
-            road,
-            now=now,
-            transport=transport,
-            meter=DatabaseExchangeMeter(road, usage, now),
-        ),
-        within_time,
-    )
+    road = open_road(access.mode, Endpoint.SATELLITE)
+    while True:
+        by_road = access.by(road)
+        try:
+            return fetch_satellite_light(
+                request,
+                by_road,
+                now=now,
+                transport=transport,
+                meter=DatabaseExchangeMeter(by_road, usage, now),
+            )
+        except OpenMeteoError as error:
+            onward = (
+                next_open_road(access.mode, road, Endpoint.SATELLITE)
+                if _another_road_may_serve(error) and within_time()
+                else None
+            )
+            if onward is None:
+                raise
+            road = onward
 
 
 def diagnostic_meter(access: Access, clock: Callable[[], datetime]) -> DatabaseExchangeMeter:

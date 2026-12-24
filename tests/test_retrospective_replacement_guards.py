@@ -14,7 +14,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.forecasts.faults import DamagedStoredDataError
 from pyracast.forecasts.models import CollectionJob
 from pyracast.incidents.candidates import review_candidate, take_back_refusal
-from pyracast.incidents.evidence import current_incident_revision_ids, select_incidents
+from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision
 from pyracast.method_forecasts import (
     retrospective,
@@ -240,8 +240,9 @@ def test_pre_pin_estimates_use_each_meter_cutoff_and_heal_after_a_repair(
     system, plant, facts = retrospective_plant(monkeypatch)
     row = incident(system, plant, SLOT, None)
     first = row.revisions.get()
-    assert current_incident_revision_ids(plant.pk, SLOT, SLOT + HOUR) == (first.pk,)
-    assert select_incidents(plant.pk, SLOT, SLOT + HOUR, NOW)[0].overlaps(SLOT, SLOT + HOUR)
+    [known] = select_incidents(plant.pk, SLOT, SLOT + HOUR, NOW)
+    assert known.revision_id == first.pk
+    assert known.overlaps(SLOT, SLOT + HOUR)
     monkeypatch.setattr(timezone, "now", lambda: NOW + HOUR)
     IncidentRevision.objects.create(incident=row, actor=system.member, revision=2, snapshot={})
     monkeypatch.setattr(timezone, "now", lambda: NOW + 2 * HOUR)

@@ -137,8 +137,6 @@ class CapacityPeriod:
 
     starts_at: datetime
     capacity: CapacityInService
-    # A full, planned or unknown-effect outage: the panels above say nothing about the output.
-    whole_plant_out: bool
 
 
 @dataclass(frozen=True)
@@ -175,17 +173,15 @@ def capacity_timeline(
     rows: Sequence[Row],
     losses: Iterable[PartialOutage],
     zone: str,
-    whole_plant_outages: Iterable[Span] = (),
 ) -> CapacityTimeline:
     """The panels in service from the first capacity row on, with one period per change."""
-    losses, outages = tuple(losses), tuple(whole_plant_outages)
+    losses = tuple(losses)
     row_starts = [local_day_bounds(row.first_day, zone)[0] for row in rows]
-    spans = [*((loss.starts_at, loss.back_at) for loss in losses), *outages]
     # In UTC the two passes of a repeated clock hour stay two edges.
     edges = {
         edge.astimezone(UTC)
-        for span in spans
-        for edge in span
+        for loss in losses
+        for edge in (loss.starts_at, loss.back_at)
         if edge is not None and edge > row_starts[0]
     }
     return CapacityTimeline(
@@ -200,7 +196,6 @@ def capacity_timeline(
                         loss for loss in losses if in_force((loss.starts_at, loss.back_at), moment)
                     ),
                 ),
-                any(in_force(outage, moment) for outage in outages),
             )
             for moment in sorted(edges | set(row_starts))
         ),

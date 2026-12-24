@@ -33,7 +33,7 @@ from pyracast.irradiance import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
 from pyracast.metering.subscriptions import readings_are_returning
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.satellite import HOUR, LIGHT_MODELS
+from pyracast.openmeteo.satellite import HOUR, LIGHT_MODELS, in_satellite_area
 from pyracast.outage_engine.stops import Output, Reading
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
 from pyracast.plants.forecasting import physical_power_ceiling_mw
@@ -48,7 +48,6 @@ from pyracast.plants.models import (
 from pyracast.plants.standing import produced
 from pyracast.solar import daylight_window, sun_degrees
 
-from .outage_sources import in_satellite_area
 from .runtime import lock_plant_for_forecast
 from .stop_light import LATE_LIGHT, LIGHT_DELAY, LIGHT_KEPT, fetch_missing_light
 from .weather_requests import morning_forecast_active

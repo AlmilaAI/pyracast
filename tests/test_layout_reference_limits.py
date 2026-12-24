@@ -3,34 +3,20 @@ from decimal import Decimal
 from typing import Any, cast
 
 import pytest
-from django.conf import LazySettings
 from django.test import Client
 from django.urls import reverse
 
 from pyracast.epias import EpiasCall, EpiasError
-from pyracast.incidents.detection_state import (
-    DetectionDataStatus,
-    OutageDetectionScan,
-    OutageReferenceDecision,
-    OutageReferenceSource,
-)
-from pyracast.irradiance import local_day_bounds
 from pyracast.metering import plausibility
-from pyracast.method_forecasts.outage_runtime import _claim, evaluate_claim
-from pyracast.method_forecasts.outage_sources import current_reference_series
-from pyracast.openmeteo.satellite import SATELLITE_MODEL
 from pyracast.plants import numerics, tracking
 from pyracast.plants.calibration_runs import calibration_capacity
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, first_difference
 from pyracast.plants.forecasting import forecast_payload
-from pyracast.plants.models import CalibrationRun, ProductionObservation
+from pyracast.plants.models import CalibrationRun
 from pyracast.plants.numerics import MODEL_VERSION, PowerInterval
-from pyracast.plants.outage_signals import initial_checkpoint
-from pyracast.plants.transfer import HORIZONTAL_IRRADIANCE_MODEL
 from tests.support.api import verified_admin
 from tests.support.domain import NOW
 from tests.support.method_issues import neutral_plant
-from tests.support.outage_scan import decision_evidence, serve_ghi
 from tests.support.plant_operations import make_plant, snapshot_for
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -112,12 +98,6 @@ def test_reference_path_tracks_any_single_axis_geometry(
         cfg, snap, None, DAY, 60, model_version=tracking.DEFAULT_MODEL, rows=rows
     )
     assert "assumed_tracker_geometry" in cast(list[str], payload["quality_flags"])
-    sat_models = {
-        s.reference_model
-        for s in current_reference_series(plant.pk)
-        if s.reference_source == OutageReferenceSource.SATELLITE
-    }
-    assert sat_models == {f"{SATELLITE_MODEL}/{tracking.DEFAULT_MODEL}"}
 
     # Fixed, multi-array, dual-axis and other layouts use geometry_not_modeled / HORIZONTAL.
     for non_tracker_arrays in (
@@ -165,12 +145,6 @@ def test_reference_path_tracks_any_single_axis_geometry(
         rows = capacity_rows(current_capacity(plant.pk))
         payload = forecast_payload(cfg, snap, None, DAY, 60, model_version=MODEL_VERSION, rows=rows)
         assert "geometry_not_modeled" in cast(list[str], payload["quality_flags"])
-        sat_models = {
-            s.reference_model
-            for s in current_reference_series(plant.pk)
-            if s.reference_source == OutageReferenceSource.SATELLITE
-        }
-        assert sat_models == {f"{SATELLITE_MODEL}/{HORIZONTAL_IRRADIANCE_MODEL}"}
 
 
 def test_reference_forecast_handles_zero_and_unknown_export_limit(
@@ -244,89 +218,6 @@ def test_reference_forecast_handles_zero_and_unknown_export_limit(
     assert zero_payload["energy_mwh"] == 0.0
 
 
-@pytest.mark.parametrize("historical_mode", ["zero", "unknown"])
-def test_outage_scan_refuses_zero_or_unknown_historical_cap(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, historical_mode: str
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    cfg = plant.current_configuration
-    assert cfg is not None
-    workspace_client = Client()
-    workspace_client.force_login(system.member)
-    # Add a second row effective on NOW.date() with positive 10 MW cap.
-    added = workspace_client.post(
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/capacity/",
-        {
-            "operation": "add",
-            "revision": 1,
-            "first_day": NOW.date().isoformat(),
-            "dc_capacity_mw": 130.0,
-            "export_limit_mw": 10.0,
-        },
-        content_type="application/json",
-    )
-    assert added.status_code == 200, added.content
-
-    # Set the earlier row (entry 1) to zero or unknown export limit via console layout form.
-    admin_client, _ = verified_admin()
-    _declare(
-        admin_client,
-        system.region.pk,
-        1,
-        current_capacity(plant.pk).revision,
-        export_limit_mode=historical_mode,
-        export_limit_mw="",
-        inverter_capacity_mw="",
-        arrays=[
-            {
-                "dc_share": "1",
-                "placement": "ground",
-                "mount": "fixed",
-                "tilt": "30",
-                "azimuth": "180",
-            }
-        ],
-    )
-
-    OutageReferenceDecision.objects.create(
-        configuration=cfg,
-        meter_identity_id=None,
-        source=OutageReferenceSource.SATELLITE,
-        evidence=decision_evidence(cfg),
-    )
-    scan = OutageDetectionScan.objects.create(
-        plant=plant,
-        configuration=cfg,
-        next_scan_at=NOW,
-        processed_through=DAY - timedelta(days=1),
-        data_status=DetectionDataStatus.PENDING,
-        checkpoint={
-            "detector": {
-                **initial_checkpoint(),
-                "reference_source": OutageReferenceSource.SATELLITE.value,
-                "reference_model": f"{SATELLITE_MODEL}/{HORIZONTAL_IRRADIANCE_MODEL}",
-            },
-            "meter_identity": None,
-        },
-    )
-    start, _ = local_day_bounds(DAY, system.region.timezone)
-    ProductionObservation.objects.create(
-        plant=plant,
-        configuration=cfg,
-        measurement_basis=cfg.measurement_basis,
-        starts_at=start + 9 * HOUR,
-        ends_at=start + 10 * HOUR,
-        energy_mwh=1.0,
-        source="Plant meter",
-        recorded_by=system.member,
-    )
-    serve_ghi(monkeypatch, settings)
-    claim = _claim(scan.pk, NOW)
-    assert claim is not None
-    result = evaluate_claim(claim, NOW)
-    assert result.status == DetectionDataStatus.UNSUPPORTED_CONFIGURATION
-
-
 def test_plausibility_ceiling_falls_back_on_zero_export(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -347,7 +238,7 @@ def test_plausibility_ceiling_falls_back_on_zero_export(
     assert str(refused.value) == "epias_energy_implausible"
 
 
-def test_dated_inverter_ac_drives_calibration_and_outage_recheck(
+def test_dated_inverter_ac_drives_calibration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)

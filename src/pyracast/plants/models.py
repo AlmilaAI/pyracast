@@ -1219,6 +1219,7 @@ class ForecastSeries(models.TextChoices):
     OPEN_BLEND_V3 = "open-blend-v3", "Open Blend v3"
     OPEN_BLEND_V4 = "open-blend-v4", "Open Blend v4"
     OPEN_BLEND_V5 = "open-blend-v5", "Open Blend v5"
+    OPEN_BLEND_V5_SHARED = "open-blend-v5-shared", "Open Blend v5 shared"
 
 
 METHOD_SERIES = (
@@ -1226,7 +1227,10 @@ METHOD_SERIES = (
     ForecastSeries.OPEN_BLEND_V3,
     ForecastSeries.OPEN_BLEND_V4,
     ForecastSeries.OPEN_BLEND_V5,
+    ForecastSeries.OPEN_BLEND_V5_SHARED,
 )
+# These lower the cap in a recorded partial outage; the others take the method input alone.
+INVERTER_AC_SERIES = (ForecastSeries.OPEN_BLEND_V5, ForecastSeries.OPEN_BLEND_V5_SHARED)
 
 
 class PublishedSeries(models.Model):

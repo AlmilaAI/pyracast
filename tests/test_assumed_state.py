@@ -595,7 +595,7 @@ def test_region_without_a_plant_has_no_assumption_or_outage_question(
 def test_current_and_historical_outages_disagree_only_after_the_return_is_known(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from pyracast.incidents.evidence import current_incident_revision_ids, select_incidents
+    from pyracast.incidents.evidence import select_incidents
 
     system, plant = series_reads.system, series_reads.plant
     start = midnight(NOW.date())
@@ -612,7 +612,6 @@ def test_current_and_historical_outages_disagree_only_after_the_return_is_known(
             cancel=cancel,
             ends_at=None if cancel else start,
         )
-    assert current_incident_revision_ids(plant.pk, start, start + DAY) == ()
     assert select_incidents(plant.pk, start, start + DAY, NOW + MINUTE) == ()
     before = select_incidents(plant.pk, start, start + DAY, NOW)
     assert [row.incident_id for row in before] == [record.pk for record in records]

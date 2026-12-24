@@ -500,27 +500,10 @@
     "OutageCandidates": {
         "heading": "Olası kesintiler",
         "loading": "Olası kesintiler kontrol ediliyor…",
-        "kinds": {
-            "short_stop": "Olası kısa süreli duruş",
-            "full_stop": "Santral üretim yapmadı"
-        },
-        "recordTitles": {
-            "short_stop": "Kısa süreli duruş",
-            "full_stop": "Santral duruşu"
-        },
-        "priorities": {
-            "red": "Yüksek öncelik",
-            "yellow": "Orta öncelik"
-        },
-        "states": {
-            "ongoing": "Devam ediyor",
-            "recovered": "Üretim toparlandı",
-            "stale": "Veriler güncel değil"
-        },
+        "title": "Santral üretim yapmadı",
+        "recordTitle": "Santral duruşu",
         "start": "Başlangıç",
         "end": "Bitiş",
-        "endUnknown": "Bitiş belirlenemedi",
-        "belowExpected": "Üretim beklenenin %{percent} altında.",
         "endAtLeast": "En az şu saate kadar",
         "stopQuestion": "Gün ışığı varken üretim ölçülmedi. Bu bir kesinti miydi?",
         "runningEffect": "Üretim yeniden ölçülene kadar tahmin bu sıfır değerleri dikkate almaz.",
@@ -535,19 +518,16 @@
         "actions": {
             "confirm": "Kesinti olarak kaydet",
             "link": "Zaten kayıtlı",
-            "reject": "Kesinti değil",
             "running": "Santral çalışıyordu"
         },
         "submit": {
             "confirm": "Kaydet",
             "link": "Kayıtlı kesintiye ekle",
-            "reject": "Kesinti değil olarak işaretle",
             "running": "Kaydet"
         },
         "decisions": {
             "confirmed": "Kesinti kaydedildi.",
             "linked": "Kayıtlı kesintiye eklendi.",
-            "rejected": "Kesinti değil olarak işaretlendi.",
             "running": "Yanıt: Santral çalışıyordu."
         },
         "updatedEvidence": "İnceleme sırasında veriler değişti. Göndermeden önce güncel verileri kontrol edin. Girdikleriniz korundu.",

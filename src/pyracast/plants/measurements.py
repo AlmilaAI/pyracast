@@ -445,27 +445,6 @@ def select_measurements(
     return selection.effective, selection.snapshot_ids
 
 
-def effective_meter_evidence(
-    configuration: PlantConfiguration,
-    start: datetime,
-    end: datetime,
-    cutoff: datetime,
-    *,
-    policy: str = MEASUREMENT_POLICY,
-) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    """Effective meter snapshot and withdrawal IDs for `configuration` in `[start, end)`."""
-    if configuration.measurement_basis != MeasurementBasis.NET_EXPORT:
-        return (), ()
-    evidence = MeterEvidence()
-    snapshots = _latest_meter_snapshots(
-        [configuration], start, end, cutoff, evidence=evidence, policy=policy
-    )[configuration.pk]
-    return (
-        tuple(sorted({snapshot.pk for snapshot in snapshots} | evidence.snapshot_ids)),
-        tuple(sorted(evidence.withdrawal_ids)),
-    )
-
-
 def select_production_measurements(
     plant: Plant,
     configuration: PlantConfiguration | None,
