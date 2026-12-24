@@ -20,8 +20,8 @@ SCENARIO_MODULE = re.compile(r"tests/e2e/test_\w+\.py")
 WEB_SPEC = re.compile(r"web/(tests/[\w.-]+\.spec\.ts)")
 SCENARIO_SPEC = re.compile(r"web/integration/([\w.-]+\.spec\.ts)")
 PRODUCTION_SPEC = re.compile(r"web/production-tests/[\w.-]+\.spec\.ts")
-# Test seconds that the four workers of one runner finish in about two and a half minutes.
-PART_SECONDS = 600
+# Test seconds that the four workers of one runner finish in about two minutes.
+PART_SECONDS = 500
 PART_SPECS = 20
 # As many runners as the full run gives the whole Python suite.
 MOST_PARTS = 14

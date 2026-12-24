@@ -14,9 +14,9 @@ from tests.support.workflows import ci_jobs, commands, step, workflow
 PROJECT = Path(__file__).resolve().parents[1]
 MEASURED = {
     "tests/test_quick.py": 100,
-    "tests/test_slow.py": 1000,
-    "tests/test_slow.py::test_slowest": 101,
-    "tests/test_other.py": 199,
+    "tests/test_slow.py": 800,
+    "tests/test_slow.py::test_slowest": 201,
+    "tests/test_other.py": 99,
 }
 
 
@@ -94,11 +94,11 @@ def test_a_scenario_changed_on_both_sides_runs_once(checkout: Path) -> None:
     [
         ([], 0),
         (["tests/test_quick.py"], 1),
-        (["tests/test_slow.py"], 2),
-        (["tests/test_slow.py", "tests/test_quick.py"], 3),
-        # A new module counts as an average one: 1400 s in three modules.
-        (["tests/test_new.py", "tests/test_quick.py"], 1),
-        (["tests/test_new.py", "tests/test_newer.py"], 2),
+        (["tests/test_other.py", "tests/test_quick.py"], 1),
+        (["tests/test_slow.py"], 3),
+        # A new module counts as an average one: 1200 s in three modules.
+        (["tests/test_new.py"], 1),
+        (["tests/test_new.py", "tests/test_quick.py", "tests/test_other.py"], 2),
         ([f"tests/test_new_{number}.py" for number in range(100)], draft_tests.MOST_PARTS),
     ],
 )
@@ -181,16 +181,17 @@ def test_a_change_without_a_test_starts_no_test_job(
 
 
 def test_the_parts_of_the_named_modules_together_run_exactly_those(tmp_path: Path) -> None:
+    measured = {"first": 30, "second": 30} | {f"unnamed_{number}": 100 for number in range(5)}
     written(
         tmp_path,
         {
             "pytest.ini": "[pytest]\ntestpaths = tests\n",
             str(draft_tests.DURATIONS): json.dumps(
-                {f"tests/test_{name}.py": 100 for name in ("first", "second", "unnamed")}
+                {f"tests/test_{name}.py": seconds for name, seconds in measured.items()}
             ),
             **{
                 f"tests/test_{name}.py": "def test_one(): pass\ndef test_two(): pass\n"
-                for name in ("first", "second", "unnamed")
+                for name in measured
             },
         },
     )
