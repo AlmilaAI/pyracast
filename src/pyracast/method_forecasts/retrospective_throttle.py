@@ -106,14 +106,12 @@ def _foreground_projection_open(
 def live_work_open(
     now: datetime,
     *,
-    morning_lookahead: timedelta = LIVE_WORK_LOOKAHEAD,
     withdrawal_context: WithdrawalProjectionContext | None = None,
     classify: ProjectionClassifier = projection_priorities,
     market: bool = True,
 ) -> bool:
     """`market` false leaves out what only waits for the market account's single permit."""
     lookahead = now + LIVE_WORK_LOOKAHEAD
-    morning_ahead = now + morning_lookahead
     meter_condition = holding(EpiasJobStatus.RUNNING, now)
     if period_store.store is not None:
         meter_condition = (
@@ -133,8 +131,8 @@ def live_work_open(
     )
     projections = _projection_candidates(now, lookahead)
     probes = (
-        _probe(open_method_slots(now, morning_ahead)),
-        _probe(open_morning_opportunities(now, morning_ahead)),
+        _probe(open_method_slots(now, lookahead)),
+        _probe(open_morning_opportunities(now, lookahead)),
         _probe(
             CollectionJob.objects.filter(
                 holding(CollectionJobStatus.RUNNING, now)
@@ -209,15 +207,13 @@ def live_priority_beside_requests(now: datetime) -> bool:
 
 
 def forward_updates_held(now: datetime, rank: int) -> bool:
-    """Only the forecasts and weather looks of plants of this rank or before it hold an update: it
-    recalculates from the weather and readings its forecast recorded, so nothing collected later
-    changes it. After the morning window it does not stand back for the next look for late
-    weather: the daily email waits for both."""
+    """Only forecasts and weather looks that are due for plants of this rank or before it go
+    first. An update recalculates from the weather and readings its forecast recorded, so nothing
+    collected later changes it."""
     if in_pre_morning_quiet(now):
         return True
-    morning_ahead = now + (LIVE_WORK_LOOKAHEAD if in_update_window(now) else timedelta(0))
-    forecasts = open_method_slots(now, morning_ahead).alias(rank=plant_rank("plant"))
-    looks = open_morning_opportunities(now, morning_ahead).alias(
+    forecasts = open_method_slots(now, now).alias(rank=plant_rank("plant"))
+    looks = open_morning_opportunities(now, now).alias(
         rank=point_rank(MorningOpportunity.objects.all())
     )
     return (

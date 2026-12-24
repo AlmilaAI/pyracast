@@ -19,6 +19,7 @@ from pyracast.metering.models import (
 from pyracast.method_forecasts.background_admission import BackgroundKind
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
+from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.orchestration.background import dispatch_forward_forecast_updates
 from pyracast.orchestration.dispatcher import dispatch_cycle
@@ -132,8 +133,7 @@ def test_forward_lane_yields_in_pre_morning_quiet_and_runs_during_quiet_after_be
 def test_an_outage_reaches_the_forecast_beside_market_work_and_lower_ranked_forecasts(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    # 09:12 local, before the daily email.
-    now = datetime(2026, 11, 28, 6, 12, tzinfo=UTC)
+    now = LIVE_SLOT + timedelta(minutes=10)
     neighbour, plant = make_plant(monkeypatch, label="neighbour")
     ScheduleDiscoveryJob.objects.create(
         connection_revision=EpiasConnectionRevision.objects.get(
@@ -157,21 +157,20 @@ def test_an_outage_reaches_the_forecast_beside_market_work_and_lower_ranked_fore
     rp.at(now)
     reconcile_forecast_updates(now)
     actor = register_actors(StubBroker())[FORECAST_UPDATE_FORWARD.actor]
+    forecast = MethodSlotJob.objects.filter(pk=pending_slot(plant).pk)
 
-    def calculate_one() -> int:
-        sent = dispatch_forward_forecast_updates(actor, now=now)
-        for pk in ForecastUpdateState.objects.values_list("pk", flat=True):
-            deliver_forecast_update(pk, lane=ForecastUpdateLane.FORWARD)
-        return sent
+    def updated_days() -> set[int]:
+        dispatch_forward_forecast_updates(actor, now=now)
+        for reserved in ForecastUpdateState.objects.filter(dispatched_at=now):
+            deliver_forecast_update(reserved.pk, lane=ForecastUpdateLane.FORWARD)
+        updated = MethodIssueVersion.objects.filter(issue__plant=rp.plant)
+        days = updated.values_list("issue__target_date", flat=True)
+        return {(day - LIVE_SLOT.date()).days for day in days}
 
-    pending_slot(plant)
-    # Customers open both plants, so the neighbour's forecast comes first.
-    assert calculate_one() == 0
-    assert not MethodIssueVersion.objects.exists()
-
+    # Customers open both plants, so the neighbour's forecast goes first once it is due.
+    assert updated_days() == set()
+    forecast.update(available_at=now + timedelta(minutes=5))
+    assert updated_days() == {1, 2}
+    forecast.update(available_at=now)
     only_pyracast_looks(neighbour)
-    assert calculate_one() == 1
-    updated = MethodIssueVersion.objects.filter(issue__plant=rp.plant)
-    assert set(updated.values_list("issue__target_date", flat=True)) == {
-        LIVE_SLOT.date() + timedelta(days=ahead) for ahead in range(3)
-    }
+    assert updated_days() == {0, 1, 2}
