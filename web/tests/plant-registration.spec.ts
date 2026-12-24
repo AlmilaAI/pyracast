@@ -4396,7 +4396,10 @@ test("an inverter power answers for an unknown agreement power and survives a re
     await page.getByRole("button", { name: "Back", exact: true }).click();
     await expect(waits).toHaveCount(0);
     await page.reload();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const next = page.getByRole("button", { name: "Continue", exact: true });
+    await next.click();
+    await expect(page.getByText("Step 4 of 5")).toBeVisible();
+    await next.click();
     await expect(
         page.locator(".review-summary").getByText("1,200\u00a0kW AC"),
     ).toBeVisible();
