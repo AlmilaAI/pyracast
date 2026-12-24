@@ -20,7 +20,7 @@ type FollowUp = Schemas["ChangeFollowUpOutput"];
 const day = "2026-11-12";
 const nobodyWrites: FollowUp = {
     email: "none",
-    leaves_by: null,
+    leaves_at: null,
     files_plan: true,
     all_day_reaches: false,
 };
@@ -51,7 +51,7 @@ async function openOutages(
             json: paged([tenantRow({ id: 1, name: "Sunfield Energy", role })]),
         }),
     );
-    await page.route("**/plants/*/outages/", (route) =>
+    await page.route("**/api/**/plants/*/outages/", (route) =>
         route.request().method() === "GET"
             ? route.fulfill({
                   json: answer("IncidentPage", {
@@ -75,13 +75,13 @@ async function reportFullOutage(page: Page, language: "en" | "tr") {
         })
         .click();
     await page
-        .getByLabel(tr ? "Etkisi" : "Effect")
+        .locator("form select[name=effect]")
         .selectOption("plant_stopped");
     await page.locator("form select[name=kind]").selectOption("grid");
     await page.locator("form button[type=submit]").click();
 }
 
-for (const { name, language, update, followUp, text, link } of [
+for (const { name, language, update, followUp, lines, link } of [
     {
         name: "a large change is mailed by the end of the open window",
         language: "tr",
@@ -89,9 +89,12 @@ for (const { name, language, update, followUp, text, link } of [
         followUp: {
             ...nobodyWrites,
             email: "update",
-            leaves_by: "15:25",
+            leaves_at: "15:25",
         },
-        text: "12 Kas 2026 tahmini güncelleniyor. Tahmini göster Tahmin yeterince değişirse en geç 15:25'te yeni e-posta gider.",
+        lines: [
+            "12 Kasım 2026 tahmini güncelleniyor. Tahmini göster",
+            "Tahmin yeterince değişirse en geç 15:25'te yeni e-posta gider.",
+        ],
         link: false,
     },
     {
@@ -99,7 +102,9 @@ for (const { name, language, update, followUp, text, link } of [
         language: "tr",
         update: false,
         followUp: { ...nobodyWrites, all_day_reaches: true },
-        text: "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin. Gün boyunca tekrar gönderimi aç",
+        lines: [
+            "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin. Gün boyunca tekrar gönderimi aç",
+        ],
         link: true,
     },
     {
@@ -107,21 +112,23 @@ for (const { name, language, update, followUp, text, link } of [
         language: "en",
         update: false,
         followUp: { ...nobodyWrites, files_plan: false },
-        text: "Do not count on an email about this today; tell whoever uses the forecast.",
+        lines: [
+            "Do not count on an email about this today; tell whoever uses the forecast.",
+        ],
         link: false,
     },
     {
         name: "before the daily email the change is part of it",
         language: "en",
         update: false,
-        followUp: { ...nobodyWrites, email: "regular", leaves_by: "09:00" },
-        text: "Today's email (09:00) will carry the change.",
+        followUp: { ...nobodyWrites, email: "regular", leaves_at: "09:00" },
+        lines: ["Today's email (09:00) will carry the change."],
         link: false,
     },
 ] as const) {
     test(`the receipt of an outage: ${name}`, async ({ page }) => {
         await openOutages(page, { language });
-        await page.route("**/plants/*/outages/", (route) =>
+        await page.route("**/api/**/plants/*/outages/", (route) =>
             route.request().method() === "POST"
                 ? route.fulfill({
                       status: 201,
@@ -143,7 +150,7 @@ for (const { name, language, update, followUp, text, link } of [
         await reportFullOutage(page, language);
 
         const receipt = page.locator("[data-screen-status] .notice");
-        await expect(receipt).toHaveText(text);
+        await expect(receipt.locator("p")).toHaveText([...lines]);
         const settings = receipt.locator(`a[href="${plantPath}/settings/"]`);
         await expect(settings).toHaveCount(link ? 1 : 0);
     });
@@ -196,10 +203,10 @@ test("an open outage names who recorded it and when it was last confirmed", asyn
     const line = (title: string) =>
         page.locator("article", { hasText: title }).getByText("Kaydeden");
     await expect(line("Fider")).toHaveText(
-        "Kaydeden: Ayşe Kaya, 9 Kas 2026 · Son teyit: 10 Kas 2026",
+        "Kaydeden: Ayşe Kaya, 9 Kasım 2026 · Son teyit: 10 Kasım 2026",
     );
     await expect(line(activeOutage.title)).toHaveText(
-        "Kaydeden: Ayşe Kaya, 9 Kas 2026",
+        "Kaydeden: Ayşe Kaya, 9 Kasım 2026",
     );
     await expect(line("Bitti")).toHaveCount(0);
 });
