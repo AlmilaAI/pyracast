@@ -265,7 +265,7 @@ def test_the_sent_workbook_lists_all_of_tomorrow_and_todays_daylight_under_the_t
     (sheet,) = book.worksheets
     cells = [[cell.value for cell in row] for row in sheet.iter_rows()]
     heading = next(row for row, values in enumerate(cells) if values[0] == "Hourly values")
-    zone = ZoneInfo(system.binding.timezone)
+    zone = ZoneInfo(system.region.timezone)
     today = SLOT.astimezone(zone).date()
     tomorrow = today + timedelta(days=1)
     totals = {row[0].date(): row[2] for row in cells[:heading] if isinstance(row[0], datetime)}

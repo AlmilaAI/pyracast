@@ -42,7 +42,7 @@ from pyracast.notifications.recipients import effective_recipients
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.regions.models import Region
-from tests.support.domain import NOW, System, make_system
+from tests.support.domain import NOW, System, make_system, with_provider_site
 from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.notification_transmission import replying
@@ -57,7 +57,6 @@ from tests.support.notifications import (
     member_set,
     ready,
     reminder_schedule_payload,
-    saved,
     schedule_addresses,
     store,
     ties,
@@ -152,7 +151,6 @@ def test_default_email_change_preserves_explicit_region_recipient() -> None:
         recipients=["region@example.com"],
         now=NOW,
     )
-    saved(system)
     delivery_id = enqueue_due(SLOT)[0]
     User.objects.filter(pk=system.member.pk).update(email="changed@example.com")
     delivered = process_notification(delivery_id, SLOT)
@@ -232,7 +230,6 @@ def test_override_and_no_saved_forecast_are_explicit() -> None:
     assert delivered
     assert mail.outbox[0].subject == "Site: no forecast for Wed 11 Nov · Tenant"
     assert not mail.outbox[0].attachments
-    saved(system)
     repeated_ids = enqueue_due(SLOT)
     assert repeated_ids == ids
     sent_again = process_notification(delivery.pk, SLOT)
@@ -462,7 +459,6 @@ def test_worker_drops_a_pending_reminder_once_its_local_day_ended() -> None:
 def test_scheduler_checks_binding_independently_of_configurer(change: str) -> None:
     system, schedule = configured()
     store(schedule, ["external@example.com"])
-    saved(system)
     if change == "inactive":
         User.objects.filter(pk=system.member.pk).update(is_active=False)
     elif change == "unbound":
@@ -504,6 +500,7 @@ def test_missing_snapshot_delivery_response_is_shared_and_read_only() -> None:
 
 def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
     system, _ = configured()
+    system = with_provider_site(system)
     schedule = configure_reminders(
         Member(system.member),
         system.tenant.pk,
@@ -533,8 +530,7 @@ def test_a_paused_schedule_stops_and_a_low_provider_quota_does_not() -> None:
 
 
 def test_concurrent_schedulers_and_workers_are_idempotent() -> None:
-    system, _ = configured()
-    saved(system)
+    _system, _ = configured()
     barrier = Barrier(2)
 
     def enqueue() -> list[int]:
@@ -724,7 +720,6 @@ def test_recipient_limit_reduction_blocks_whole_queued_list_without_truncation()
         recipients=entered,
         now=NOW,
     )
-    saved(system)
     ids = enqueue_due(SLOT)
     assert len(ids) == 1
     NotificationSettings.objects.filter(pk=1).update(max_recipients=1)
@@ -763,7 +758,6 @@ def reconfigure(
 def test_recipient_change_keeps_the_queued_row_for_still_permitted_recipients() -> None:
     system, _ = configured()
     reconfigure(system, ["a@example.com", "b@example.com"], now=NOW)
-    saved(system)
     ids = enqueue_due(SLOT)
     reconfigure(system, ["b@example.com", "c@example.com"])
     delivered = process_notification(ids[0], SLOT + timedelta(seconds=2))
@@ -774,7 +768,6 @@ def test_recipient_change_keeps_the_queued_row_for_still_permitted_recipients() 
 
 def test_unchanged_resave_keeps_the_queued_email() -> None:
     system, schedule = configured()
-    saved(system)
     key = enqueue_due(SLOT)[0]
     resaved = reconfigure(system, ["default@example.com"])
     assert resaved.pk == schedule.pk
@@ -787,7 +780,6 @@ def test_unchanged_resave_keeps_the_queued_email() -> None:
 def test_unchanged_save_records_a_new_member_pin_and_keeps_a_due_slot() -> None:
     system, schedule = configured()
     reconfigure(system, ["joined@example.com"], now=NOW)
-    saved(system)
     joined = User.objects.create(username="joined", email="joined@example.com")
     member = Membership.objects.create(user=joined, tenant=system.tenant)
     unverified = reconfigure(system, [joined.email])
@@ -806,7 +798,6 @@ def test_unchanged_save_records_a_new_member_pin_and_keeps_a_due_slot() -> None:
 def test_retry_row_survives_a_recipient_addition() -> None:
     system, _ = configured()
     reconfigure(system, ["a@example.com"], now=NOW)
-    saved(system)
     key = enqueue_due(SLOT)[0]
     NotificationDelivery.objects.filter(pk=key).update(status="retry", attempts=1)
     reconfigure(system, ["a@example.com", "b@example.com"])
@@ -828,7 +819,6 @@ def test_queued_delivery_records_recipient_problem_found_by_the_worker(
 ) -> None:
     system, schedule = configured()
     reconfigure(system, ["a@example.com", "b@example.com"], now=NOW)
-    saved(system)
     key = enqueue_due(SLOT)[0]
     if change == "limit":
         NotificationSettings.objects.filter(pk=1).update(max_recipients=1)
@@ -890,7 +880,6 @@ def test_a_single_setting_change_is_stored_and_skips_no_due_email(
 @pytest.mark.parametrize("status", ["pending", "retry"])
 def test_turned_off_mail_cancels_with_settings_change_code(status: str) -> None:
     system, _ = configured()
-    saved(system)
     key = enqueue_due(SLOT)[0]
     NotificationDelivery.objects.filter(pk=key).update(status=status)
     reconfigure(system, ["default@example.com"], enabled=False)
@@ -915,7 +904,6 @@ def test_multiple_recipients_share_one_private_message_and_delivery_outcome(outc
         recipients=addresses,
         now=NOW,
     )
-    saved(system)
     (delivery_id,) = enqueue_due(SLOT)
 
     def reply(message: EmailMessage) -> None:
@@ -986,7 +974,6 @@ def test_multiple_recipient_concurrent_dispatch_pins_one_grouped_delivery() -> N
         recipients=["a@example.com", "b@example.com"],
         now=NOW,
     )
-    saved(system)
     barrier = Barrier(2)
 
     def enqueue() -> list[int]:
@@ -1205,7 +1192,6 @@ def test_email_changes_do_not_expand_current_recipient_cap() -> None:
     other = User.objects.create(username="other", email="default@example.com")
     Membership.objects.create(user=other, tenant=system.tenant)
     NotificationSettings.objects.filter(pk=1).update(max_recipients=1)
-    saved(system)
     ids = enqueue_due(SLOT)
     assert len(ids) == 1
     User.objects.filter(pk=other.pk).update(email="changed@example.com")

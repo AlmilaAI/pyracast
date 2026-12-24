@@ -29,7 +29,6 @@ from pyracast.accounts.models import (
     UserLanguagePreference,
     WorkspaceRole,
 )
-from pyracast.forecasts.validation import validate_binding
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.operations import save_incident
@@ -58,7 +57,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import set_plant_forecast_interval
 from pyracast.plants.report_identity import MailIdentity
 from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, System, make_system, plant_today
+from tests.support.domain import NOW, System, make_system, plant_today
 from tests.support.invariants import stored_again
 from tests.support.method_email import MORNING, TODAY, TOMORROW, issue
 from tests.support.method_email import local_mail as local_mail
@@ -767,14 +766,13 @@ def test_workspace_event_mails_drop_redundant_text_and_guide_approval_when_email
     PlantSubmission.objects.create(
         production_start=plant_today(), plant=plant, submitted_by=system.member
     )
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
 
     # 1. Approval while forecast email is off: no redundant sentence, no Plant row, no Approved at,
     # no footer, and links straight to forecast email setup.
     approve_region(
         system.admin,
         system.region.pk,
-        system.binding.pk,
+        None,
         timezone.now(),
         verified_market_code=False,
     )

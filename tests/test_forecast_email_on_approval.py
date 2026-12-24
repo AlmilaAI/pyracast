@@ -28,9 +28,9 @@ from pyracast.notifications.first_schedule import start_forecast_email
 from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
 from pyracast.platform_admin import plant_review
 from pyracast.regions.models import AuditAction, AuditEvent, RegionStatus
-from tests.support.admin_setup import admin_system, form_fields, submitted_plant
+from tests.support.admin_setup import form_fields, submitted_plant
 from tests.support.api import verified_admin
-from tests.support.domain import FakeAdapter, System
+from tests.support.domain import FakeAdapter, System, make_system, with_provider_site
 from tests.support.notification_groups import member
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -46,12 +46,11 @@ def with_address(
     system.member.save(update_fields=["email"])
     EmailAddress.objects.create(user=system.member, email=address, verified=verified, primary=True)
     UserLanguagePreference.objects.create(user=system.member, language=language)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
     return system
 
 
 def registered(*, address: str = CREATOR, verified: bool = True, language: str = "tr") -> System:
-    system = admin_system()
+    system = make_system()
     submitted_plant(system)
     return with_address(system, address=address, verified=verified, language=language)
 
@@ -308,7 +307,9 @@ def test_a_later_approval_mail_tells_the_state_of_the_forecast_email(
 
 @override_settings(PYRACAST_PUBLIC_ORIGIN=ORIGIN)
 def test_the_approval_mail_of_a_place_without_a_plant_only_opens_it() -> None:
-    system = with_address(admin_system())
+    system = with_provider_site(make_system())
+    with_address(system)
+    validate_binding(system.admin, system.binding.pk, FakeAdapter(), timezone.now())
     assert approve(system) == 302
 
     message = compose_event_mail(OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED))

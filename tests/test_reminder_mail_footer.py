@@ -13,7 +13,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, make_system
 from tests.support.notification_transmission import replying
-from tests.support.notifications import ABSENT_HEADERS, SLOT, member_set, saved
+from tests.support.notifications import ABSENT_HEADERS, SLOT, member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -46,7 +46,6 @@ def delivery(language: str) -> NotificationDelivery:
         recipients=[RECIPIENT],
         now=NOW,
     )
-    saved(system)
     (delivery_id,) = enqueue_due(SLOT)
     return NotificationDelivery.objects.get(pk=delivery_id)
 

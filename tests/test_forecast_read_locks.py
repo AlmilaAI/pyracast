@@ -14,7 +14,6 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership
-from pyracast.connections.models import ProviderAccount
 from pyracast.incidents.operations import save_incident
 from pyracast.irradiance import local_day_bounds
 from pyracast.plants.history import plant_outlook
@@ -36,13 +35,13 @@ def plant_path(system: System, plant: Plant) -> str:
     return f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/forecast/"
 
 
-@pytest.mark.parametrize("model", [Region, Plant, ProviderAccount])
+@pytest.mark.parametrize("model", [Region, Plant])
 def test_forecast_reads_do_not_wait_for_row_locks_held_elsewhere(
     series_reads: SeriesReads, model: type[Model]
 ) -> None:
     system, plant = series_reads.system, series_reads.plant
     series_reads.issue(1)
-    pk = {Region: system.region.pk, Plant: plant.pk, ProviderAccount: system.account.pk}[model]
+    pk = {Region: system.region.pk, Plant: plant.pk}[model]
     client = Client()
     client.force_login(system.member)
     with row_locked_elsewhere(model, pk), short_lock_timeout():
@@ -67,7 +66,7 @@ def test_forecast_reads_run_on_one_read_only_snapshot_without_row_locks(
 
 
 def _incident(system: System, plant: Plant) -> None:
-    start, _ = local_day_bounds(date(2026, 11, 4), system.binding.timezone)
+    start, _ = local_day_bounds(date(2026, 11, 4), system.region.timezone)
     save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -102,9 +101,6 @@ WRITERS: dict[str, Callable[[System, Plant], object]] = {
     "revision": _revision,
     "suspension": lambda system, _: Region.objects.filter(pk=system.region.pk).update(
         status="suspended"
-    ),
-    "account": lambda system, _: ProviderAccount.objects.filter(pk=system.account.pk).update(
-        enabled=False
     ),
     "membership": lambda system, _: Membership.objects.filter(
         user=system.member, tenant=system.tenant

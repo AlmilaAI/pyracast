@@ -24,7 +24,7 @@ from pyracast.plants.models import CalibrationRun
 from pyracast.plants.training import pending_calibration_ids, run_calibration
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.domain import NOW, FakeAdapter, make_system
+from tests.support.domain import NOW, FakeAdapter, make_system, with_provider_site
 from tests.support.invariants import lease_violations
 from tests.support.jobs import calculate, collect
 from tests.support.meter_acquisition import claim_market_job as claim_epias_job
@@ -32,7 +32,7 @@ from tests.support.meter_acquisition import run_meter_job as run_epias_job
 from tests.support.metering import connected, day_data, disconnect, foreground_jobs_ready_at
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, ready
-from tests.support.plant_operations import make_plant, request_run
+from tests.support.plant_operations import make_provider_plant, request_run
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -59,7 +59,7 @@ UNAVAILABLE = {
 
 
 def _collection_job(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     return CollectionJob.objects.get()
 
 
@@ -82,7 +82,7 @@ def _public_check(monkeypatch: pytest.MonkeyPatch) -> models.Model:
 
 
 def _calibration_run(monkeypatch: pytest.MonkeyPatch) -> models.Model:
-    return request_run(*make_plant(monkeypatch))
+    return request_run(*make_provider_plant(monkeypatch))
 
 
 def _delivery(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -163,7 +163,7 @@ def test_an_uncertain_delivery_keeps_or_drops_its_whole_lease(
 
 
 def test_an_expired_collection_lease_on_a_superseded_binding_is_released_as_stale() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     assert claim(job.pk, NOW) is not None
     Region.objects.filter(pk=system.region.pk).update(status="suspended")
@@ -176,7 +176,7 @@ def test_an_expired_collection_lease_on_a_superseded_binding_is_released_as_stal
 
 
 def test_collection_lease_writers_keep_the_lease_with_the_running_status() -> None:
-    system = make_system(approved=True)
+    system = with_provider_site(make_system(approved=True))
     job = CollectionJob.objects.get()
     assert claim(job.pk, NOW) is not None
     assert lease_violations() == CLEAN
@@ -213,7 +213,7 @@ def test_collection_lease_writers_keep_the_lease_with_the_running_status() -> No
 
 
 def test_the_scheduler_requeues_a_cancelled_current_slot_without_a_lease() -> None:
-    make_system(approved=True)
+    with_provider_site(make_system(approved=True))
     morning = NOW.replace(hour=5, minute=40) + timedelta(days=1)
     enqueue_due(morning)
     current = CollectionJob.objects.filter(endpoint="forecasts", scheduled_for=morning)
@@ -264,7 +264,7 @@ def test_metering_lease_writers_keep_the_lease_with_the_running_status(
 def test_calibration_lease_writers_keep_the_lease_with_the_running_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_plant(monkeypatch)
+    system, plant = make_provider_plant(monkeypatch)
     run = request_run(system, plant)
     lease = training._claim(run.pk, NOW)
     assert lease is not None

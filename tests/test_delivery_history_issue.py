@@ -9,7 +9,7 @@ from django.utils import timezone
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import Plant, PlantMethodFacts
-from tests.support.domain import System
+from tests.support.domain import System, with_provider_site
 from tests.support.method_email import TOMORROW, UPDATE_LEAD, issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
@@ -55,7 +55,7 @@ def test_history_keeps_delivery_outcome_without_snapshot_times(
     delivery.save()
 
     before = history(reader, system, delivery)
-    delivery.snapshot = complete_saved(system, SLOT - timedelta(days=7))
+    delivery.snapshot = complete_saved(with_provider_site(system), SLOT - timedelta(days=7))
     delivery.save(update_fields=("snapshot",))
     after = history(reader, system, delivery)
 

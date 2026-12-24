@@ -6,9 +6,6 @@ from django.core.mail import EmailMessage
 
 from pyracast.accounts.authorization import Member
 from pyracast.connections.models import ProviderAccount
-from pyracast.forecasts.models import (
-    CollectionJob,
-)
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -16,7 +13,7 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import REGULAR_WAIT
 from pyracast.regions.models import Region
-from tests.support.domain import NOW
+from tests.support.domain import NOW, with_provider_site
 from tests.support.method_email import (
     MORNING,
     TOMORROW,
@@ -68,6 +65,7 @@ def test_credentials_rotated_or_auth_failed_preserves_approved_archived_email(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
+    system = with_provider_site(system)
     facts = enroll_reminder(system, monkeypatch)
     selected = issue(facts, TOMORROW, NOW, 50)
     ProviderAccount.objects.filter(pk=system.account.pk).update(
@@ -169,7 +167,6 @@ def test_morning_waits_without_an_explicit_provider_schedule(
     slot = SLOT
     enqueue_due(slot)
     delivery = NotificationDelivery.objects.get(schedule__region=system.region, scheduled_for=slot)
-    assert not CollectionJob.objects.filter(binding=system.binding, scheduled_for=slot).exists()
     delivered = process_notification(delivery.pk, slot)
     assert not delivered
     delivery.refresh_from_db()
@@ -181,6 +178,7 @@ def test_morning_waits_without_an_explicit_provider_schedule(
 
 def test_notification_settings_remain_editable_after_provider_credentials_rotate() -> None:
     system, _ = configured()
+    system = with_provider_site(system)
     ProviderAccount.objects.filter(pk=system.account.pk).update(
         credential_revision=2, authentication_failed_revision=2
     )
@@ -224,7 +222,7 @@ def test_forecast_age_in_history_uses_preparation_time_instead_of_view_time(
 
 def test_history_without_a_method_issue_omits_snapshot_times() -> None:
     system, schedule = configured()
-    snapshot = saved(system)
+    snapshot = saved(with_provider_site(system))
     delivery_id = enqueue_due(SLOT)[0]
     NotificationDelivery.objects.filter(pk=delivery_id).update(
         status="sent", sent_at=SLOT, snapshot=snapshot

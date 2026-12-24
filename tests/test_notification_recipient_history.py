@@ -98,7 +98,7 @@ def test_an_address_tied_elsewhere_to_a_removed_member_still_reaches_the_member_
     pending = NotificationDelivery.objects.get(pk=enqueue_due(SLOT)[0])
     historical = NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=SLOT - timedelta(days=1),
         preparation_deadline=SLOT - timedelta(days=1),
         available_at=SLOT - timedelta(days=1),
@@ -224,7 +224,7 @@ def recorded_delivery(
     )
     delivery = NotificationDelivery.objects.create(
         schedule=schedule,
-        region_revision=system.binding.region_revision,
+        region_revision=system.region.revision,
         scheduled_for=slot,
         available_at=slot,
         preparation_deadline=slot,

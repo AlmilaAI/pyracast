@@ -45,7 +45,7 @@ from tests.support.official_schedule_jobs import (
     JobProvider,
     manual_mapping,
 )
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.trash_operations import sibling_plant
 from tests.support.weather_loads import WeatherScenario
 from tests.support.weather_loads import weather as weather
@@ -220,8 +220,8 @@ def test_held_ordinary_collection_does_not_publish_an_unclaimable_internal_job(
     from tests.support.method_issues import enroll
     from tests.support.morning import REFERENCE
 
-    ordinary, plant = make_plant(monkeypatch, label="ordinary")
-    internal, _ = make_plant(monkeypatch, label="internal")
+    ordinary, plant = make_provider_plant(monkeypatch, label="ordinary")
+    internal, _ = make_provider_plant(monkeypatch, label="internal")
     Tenant.objects.filter(pk=internal.tenant.pk).update(is_internal=True)
     enroll(ordinary, plant, monkeypatch)
     pending_slot(plant, REFERENCE)
@@ -249,7 +249,7 @@ def test_a_reminder_batch_rotates_plants_before_repeating_one() -> None:
     from tests.support.trash_operations import sibling
 
     system, first = configured()
-    region, _ = sibling(system)
+    region = sibling(system)
     second = ReminderSchedule.objects.create(region=region, enabled=True, effective_from=NOW)
 
     def queued(schedule: ReminderSchedule, day: int) -> int:
