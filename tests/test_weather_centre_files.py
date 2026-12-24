@@ -1,0 +1,482 @@
+import json
+import resource
+import runpy
+import sys
+from collections.abc import Callable, Iterator, Sequence
+from datetime import UTC, datetime, timedelta
+from io import StringIO
+from threading import Event
+from time import monotonic
+from typing import cast
+
+import httpx
+import numpy as np
+import numpy.typing as npt
+import pytest
+
+from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.public_store.cells import Site
+from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.openmeteo.public_store.objects import StoredArray
+from pyracast.weather_centres.reading import child, cloud_layers, met_office, order, roads
+from pyracast.weather_centres.reading.child import LateRun, ReadRun, read_apart
+from pyracast.weather_centres.reading.content import Content, LateRunError
+from pyracast.weather_centres.runs import (
+    ROADS,
+    Road,
+    Run,
+    Source,
+    cloud_run,
+    ensemble_run,
+    evening_run,
+    last_look,
+    morning_run,
+)
+from pyracast.weather_centres.values import ValuesError, digest, packed, unpacked
+from tests.support import weather_centres as recorded
+from tests.support.public_store import damaged, whole
+from tests.support.weather_centres import (
+    CLOUD_POINTS,
+    CLOUD_RUN,
+    EARLIER_CLOCK_RUN,
+    ENSEMBLE_RUN,
+    MET_OFFICE_RUN,
+    CentreStores,
+)
+
+UNREADABLE = "invalid_provider_schema"
+FAILED = "provider_request_failed"
+LAST_MET_OFFICE = "PT0029H00M-radiation_flux_in_shortwave_direct_downward_at_surface.nc"
+
+
+@pytest.fixture
+def stores(monkeypatch: pytest.MonkeyPatch) -> Iterator[CentreStores]:
+    stores = CentreStores()
+    with recorded.opened(stores, monkeypatch):
+        yield stores
+
+
+def _read(
+    run: Run, road: Road | None = None, points: Sequence[tuple[float, float]] = ()
+) -> Content:
+    by = last_look(run.day)
+    return roads.read_run(run, road or ROADS[run.source][0], points, by=by, seconds=20)[0]
+
+
+def _failure(run: Run, road: Road | None = None) -> str:
+    with pytest.raises(OpenMeteoError) as caught:
+        _read(run, road, CLOUD_POINTS)
+    return caught.value.code
+
+
+def test_runs_belong_to_the_day_after_their_morning() -> None:
+    day = datetime(2026, 12, 25, tzinfo=UTC).date()
+
+    runs = [ensemble_run(day), evening_run(day), morning_run(day), cloud_run(day)]
+
+    assert [run.day for run in runs] == [day] * 4
+    assert [f"{run.starts_at:%d %H}" for run in runs] == ["23 18", "23 18", "24 00", "23 12"]
+    assert [Run.of_job(run.job) for run in runs] == runs
+    assert max(run.job for run in runs) < 2**31
+
+
+@pytest.mark.parametrize("road", ROADS[Source.ENSEMBLE])
+def test_ensemble_gives_the_light_of_each_member(stores: CentreStores, road: Road) -> None:
+    content = _read(ENSEMBLE_RUN, road)
+
+    # An independent reading of the same files, at 38.75 N 30 E and 37.25 N 36.75 E.
+    assert content.values.shape == (2, 2, 25, 77)
+    assert content.values[:, :, 13, 16] == pytest.approx(
+        np.array([[230.625, 218.5], [376.25, 364.0]]), abs=0.13
+    )
+    assert content.values[:, :, 19, 43] == pytest.approx(
+        np.array([[388.25, 388.25], [461.25, 473.25]]), abs=0.13
+    )
+    assert content.layout["block_ends_utc"] == [9, 12]
+    assert content.published_at is not None
+    assert content.published_at < last_look(ENSEMBLE_RUN.day)
+
+
+@pytest.mark.parametrize("road", ROADS[Source.MET_OFFICE])
+def test_met_office_gives_total_and_direct_light(stores: CentreStores, road: Road) -> None:
+    content = _read(MET_OFFICE_RUN, road)
+
+    # An independent reading of the same files, the mean of 25 cells around 38.37 N 43.22 E.
+    assert content.values.shape == (2, 1, 66, 140)
+    assert content.values[:, 0, 25:30, 122:127].mean(axis=(1, 2)) == pytest.approx(
+        [62.125, 31.4325], abs=1e-4
+    )
+    assert content.layout["light_is"] == "at_the_stamp"
+
+
+def test_met_office_files_of_the_earlier_clock_say_so(stores: CentreStores) -> None:
+    layout = _read(EARLIER_CLOCK_RUN).layout
+
+    assert (layout["light_is"], layout["model_version"]) == (
+        "mean_of_the_hour_from_the_stamp",
+        "13.1",
+    )
+
+
+@pytest.mark.parametrize(
+    ("starts_at", "light_is"),
+    [
+        (datetime(2026, 1, 21, 6, tzinfo=UTC), "mean_of_the_hour_from_the_stamp"),
+        (datetime(2026, 1, 21, 12, tzinfo=UTC), "at_the_stamp"),
+    ],
+)
+def test_clock_of_the_met_office_changed_with_one_run(
+    starts_at: datetime, light_is: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded.hold_few_hours(monkeypatch)
+    box = np.zeros((66, 140), dtype=np.float32)
+    monkeypatch.setattr(met_office, "_field", lambda *_: (box, "13"))
+    objects = type("Objects", (), {"newest_change": None})()
+
+    content = met_office.read_met_office(
+        objects, Run(Source.MET_OFFICE, starts_at), "folder", starts_at
+    )
+
+    assert content.layout["light_is"] == light_is
+
+
+def test_cloud_layers_equal_the_answers_of_the_service(stores: CentreStores) -> None:
+    content = _read(CLOUD_RUN, points=CLOUD_POINTS)
+
+    # Recorded from the service for the same run and points.
+    assert content.layout["cells"] == [[38.7698, 29.9591, 1321.0], [37.2232, 36.596, 1020.0]]
+    assert np.rint(content.values[0, 1, 7:17]).tolist() == [1, 32, 34, 4, 27, 41, 41, 26, 2, 0]
+    assert np.rint(content.values[1, 2, 6:10]).tolist() == [3, 20, 20, 2]
+
+
+@pytest.mark.parametrize("run", [ENSEMBLE_RUN, MET_OFFICE_RUN, CLOUD_RUN])
+def test_run_that_is_not_there_yet_is_not_ready(stores: CentreStores, run: Run) -> None:
+    stores.lose("48h-enfo-ef.index")
+    later = Run(run.source, run.starts_at + timedelta(days=1))
+
+    assert _failure(later) == NOT_READY
+
+
+def _index_without_a_member(stores: CentreStores) -> None:
+    stores.rewrite("39h-enfo-ef.index", b'"number": "2"', b'"number": "3"')
+
+
+def _index_that_is_no_index(stores: CentreStores) -> None:
+    stores.change("39h-enfo-ef.index", **_whole(b'{"param": "ssrd"\n'))
+
+
+def _short_index(stores: CentreStores) -> None:
+    stores.change("39h-enfo-ef.index", size=5_000_000)
+
+
+def _short_messages(stores: CentreStores) -> None:
+    stores.change("39h-enfo-ef.grib2", size=5_000)
+
+
+def _messages_of_another_step(stores: CentreStores) -> None:
+    for road in ("storage.googleapis.com", "ecmwf-forecasts"):
+        first, second = (
+            next(key for key in stores.named(f"{step}h-enfo-ef.{ending}") if road in key)
+            for step, ending in ((36, "index"), (39, "index"))
+        )
+        stores.objects[second] = stores.objects[first]
+        stores.objects[second.replace(".index", ".grib2")] = stores.objects[
+            first.replace(".index", ".grib2")
+        ]
+
+
+def _message_without_its_end(stores: CentreStores) -> None:
+    stores.rewrite("39h-enfo-ef.grib2", b"7777", b"0000")
+
+
+def _message_with_another_packing(stores: CentreStores) -> None:
+    # Section 5 names the packing: 42 is the one the files use.
+    stores.rewrite("39h-enfo-ef.grib2", b"\x00\x0f\xd7\xa0\x00\x2a", b"\x00\x0f\xd7\xa0\x7f\x2a")
+
+
+def _whole(body: bytes) -> dict[str, object]:
+    held = whole(body)
+    return {"size": held.size, "pieces": held.pieces}
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        _index_without_a_member,
+        _index_that_is_no_index,
+        _short_index,
+        _short_messages,
+        _messages_of_another_step,
+        _message_without_its_end,
+        _message_with_another_packing,
+    ],
+)
+def test_spoilt_ensemble_gives_no_values(
+    stores: CentreStores, spoil: Callable[[CentreStores], None]
+) -> None:
+    before = dict(stores.objects)
+    spoil(stores)
+    assert stores.objects != before
+
+    assert _failure(ENSEMBLE_RUN) == UNREADABLE
+
+
+def _file_of_another_hour(stores: CentreStores) -> None:
+    earlier = next(stores.objects[key] for key in stores.named(".nc") if "20260120T1800Z" in key)
+    for key in stores.named(LAST_MET_OFFICE):
+        stores.objects[key] = earlier
+
+
+def _damaged_file(stores: CentreStores) -> None:
+    stores.change(LAST_MET_OFFICE, **_whole(bytes(20_000)))
+
+
+def _short_file(stores: CentreStores) -> None:
+    stores.change(LAST_MET_OFFICE, size=20_000)
+
+
+def _damaged_values(stores: CentreStores) -> None:
+    for key in stores.named(LAST_MET_OFFICE):
+        at, piece = max(stores.objects[key].pieces, key=lambda held: len(held[1]))
+        for offset in range(100, 140):
+            stores.objects[key] = damaged(stores.objects[key], at + len(piece) // 4 + offset, 255)
+
+
+@pytest.mark.parametrize(
+    "spoil", [_file_of_another_hour, _damaged_file, _short_file, _damaged_values]
+)
+def test_spoilt_met_office_file_gives_no_values(
+    stores: CentreStores, spoil: Callable[[CentreStores], None]
+) -> None:
+    spoil(stores)
+
+    assert _failure(MET_OFFICE_RUN) == UNREADABLE
+
+
+def test_met_office_file_on_another_grid_gives_no_values(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(met_office, "_FIRST_LATITUDE", -89.9)
+
+    assert _failure(MET_OFFICE_RUN) == UNREADABLE
+
+
+@pytest.mark.parametrize(
+    ("ending", "old", "new"),
+    [("meta.json", b"2026-12-19T12:00", b"2026-12-19T06:00"), ("cloud_cover_low.om", b"", b"")],
+)
+def test_clouds_of_another_run_give_no_values(
+    stores: CentreStores, ending: str, old: bytes, new: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if old:
+        stores.rewrite(ending, old, new)
+    else:
+        monkeypatch.setattr(StoredArray, "reference_time", lambda _: 0)
+
+    assert _failure(CLOUD_RUN) == UNREADABLE
+
+
+def test_clouds_beyond_the_whole_sky_give_no_values(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = StoredArray.read
+    monkeypatch.setattr(StoredArray, "read", lambda *order: read(*order) + np.float32(200))
+
+    assert _failure(CLOUD_RUN) == UNREADABLE
+
+
+def test_run_with_impossible_light_gives_no_values(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(roads, "MOST_LIGHT", 200)
+    assert _failure(ENSEMBLE_RUN) == UNREADABLE
+
+
+def test_run_whose_age_is_unknown_gives_no_values(stores: CentreStores) -> None:
+    stores.change("", changed="")
+
+    assert _failure(MET_OFFICE_RUN) == UNREADABLE
+
+
+@pytest.mark.parametrize("run", [ENSEMBLE_RUN, MET_OFFICE_RUN])
+def test_run_that_came_after_the_last_look_is_late(stores: CentreStores, run: Run) -> None:
+    published = last_look(run.day) + timedelta(minutes=10)
+    stores.publish(published)
+
+    with pytest.raises(LateRunError) as caught:
+        _read(run)
+
+    assert caught.value.published_at == published
+
+
+def test_late_run_of_the_met_office_costs_one_file(stores: CentreStores) -> None:
+    stores.publish(last_look(MET_OFFICE_RUN.day) + timedelta(minutes=10))
+
+    with pytest.raises(LateRunError):
+        _read(MET_OFFICE_RUN)
+
+    assert {request.url.path for request in stores.requests} == {
+        f"/{key}" for key in stores.named(LAST_MET_OFFICE) if "amazonaws" in key
+    }
+
+
+def test_busy_store_is_asked_again_and_a_refusal_ends_the_road(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.openmeteo.public_store import objects
+
+    monkeypatch.setattr(objects, "_BUSY_PAUSE_SECONDS", 0)
+    stores.busy = 5
+    assert _read(ENSEMBLE_RUN).values.shape == (2, 2, 25, 77)
+
+    stores.down = {"storage.googleapis.com", "planetarycomputer.microsoft.com"}
+    assert _failure(ENSEMBLE_RUN) == FAILED
+    assert _failure(MET_OFFICE_RUN, Road.AZURE) == FAILED
+
+
+def test_road_that_ends_in_the_middle_of_a_file_is_no_damaged_file(stores: CentreStores) -> None:
+    stores.most_requests = 3
+
+    assert _failure(MET_OFFICE_RUN) == FAILED
+
+
+@pytest.mark.parametrize(
+    ("heights", "expected"),
+    [([1000.0] * 9, 0), ([1500.0, 1050.0, *[-999.0] * 7], 1), ([9000.0] * 9, 0)],
+    ids=["near-enough", "nearer-height", "no-cell-near-the-height"],
+)
+def test_cloud_cell_is_the_nearest_unless_another_fits_the_height(
+    heights: list[float], expected: int
+) -> None:
+    site = Site(np.float32(38.81), np.float32(29.94), np.float32(1000))
+    near = sorted(cloud_layers._around(site), key=lambda cell: cell[3])
+    by_number = {cell[0]: height for cell, height in zip(near, heights, strict=True)}
+
+    class Heights:
+        def read(self, _: slice, cells: slice) -> npt.NDArray[np.float64]:
+            return np.array([by_number[cells.start]])
+
+    assert cloud_layers._cell(cast(StoredArray, Heights()), site) == (
+        *near[expected][:3],
+        heights[expected],
+    )
+
+
+def _apart(run: Run, *, seconds: float = 30, wait: bool = False) -> ReadRun | LateRun:
+    by = last_look(run.day)
+    return read_apart(run, ROADS[run.source][0], [], by=by, seconds=seconds, wait=wait)
+
+
+def test_process_of_its_own_gives_the_same_values(stores: CentreStores) -> None:
+    expected = _read(MET_OFFICE_RUN)
+
+    answer = _apart(MET_OFFICE_RUN)
+
+    assert isinstance(answer, ReadRun)
+    held = unpacked(answer.content, answer.layout["shape"], answer.layout["per_unit"])
+    assert held.tolist() == expected.values.tolist()
+    assert answer.published_at == expected.published_at
+    assert answer.downloaded_bytes > 100_000
+
+
+def test_process_of_its_own_tells_that_the_run_was_late(stores: CentreStores) -> None:
+    published = last_look(MET_OFFICE_RUN.day) + timedelta(minutes=1)
+    stores.publish(published)
+
+    assert _apart(MET_OFFICE_RUN) == LateRun(published)
+
+
+def test_store_that_hangs_is_left_at_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    enough = Event()
+
+    class Hanging(CentreStores):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            enough.wait(30)
+            return httpx.Response(503)
+
+    started = monotonic()
+    with recorded.opened(Hanging(), monkeypatch):
+        try:
+            with pytest.raises(OpenMeteoError, match=FAILED):
+                _apart(MET_OFFICE_RUN, seconds=6)
+        finally:
+            enough.set()
+
+    assert monotonic() - started < 15
+
+
+def _order(run: Run, *, wait: bool, seconds: float = 20) -> dict[str, object]:
+    return {
+        "job": run.job,
+        "road": ROADS[run.source][0].value,
+        "points": [],
+        "by": last_look(run.day).isoformat(),
+        "seconds": seconds,
+        "wait": wait,
+    }
+
+
+def test_late_run_ends_the_waiting(stores: CentreStores) -> None:
+    published = last_look(MET_OFFICE_RUN.day) + timedelta(minutes=1)
+    stores.publish(published)
+
+    assert order.answered(_order(MET_OFFICE_RUN, wait=True)) == {"late": published.isoformat()}
+
+
+def test_awaited_run_is_read_as_soon_as_it_is_there(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = dict(stores.objects)
+    stores.lose(LAST_MET_OFFICE)
+    pauses: list[float] = []
+
+    def arrive(seconds: float) -> None:
+        pauses.append(seconds)
+        if len(pauses) == 2:
+            stores.objects = held
+
+    monkeypatch.setattr(order, "sleep", arrive)
+
+    assert "content" in order.answered(_order(MET_OFFICE_RUN, wait=True))
+    assert len(pauses) == 2
+
+
+def test_run_that_does_not_come_is_given_up(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stores.lose(LAST_MET_OFFICE)
+    monkeypatch.setattr(order, "sleep", pytest.fail)
+
+    assert order.answered(_order(MET_OFFICE_RUN, wait=False)) == {"failure": NOT_READY}
+    assert order.answered(_order(MET_OFFICE_RUN, wait=True, seconds=2)) == {"failure": NOT_READY}
+
+
+def test_reader_steps_back_and_limits_itself_before_the_first_byte(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    limits: dict[int, tuple[int, int]] = {}
+    niceness: list[int] = []
+    monkeypatch.setattr(resource, "setrlimit", lambda kind, limit: limits.update({kind: limit}))
+    monkeypatch.setattr("os.nice", niceness.append)
+    monkeypatch.setattr(sys, "stdin", StringIO(json.dumps(_order(MET_OFFICE_RUN, wait=False))))
+
+    runpy.run_module(child.__package__, run_name="__main__")
+
+    assert "content" in json.loads(capsys.readouterr().out)
+    assert niceness == [19]
+    assert set(limits) == {resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_CORE}
+
+
+def test_values_come_back_as_they_were_packed() -> None:
+    values = np.array([[0, 0.0625], [812.5, 4095.9375]])
+
+    content = packed(values, 16)
+
+    assert unpacked(content, (2, 2), 16).tolist() == values.tolist()
+    assert digest(content) != digest(packed(values + 1, 1))
+    for wrong in (np.array([-1.0]), np.array([4096.0]), np.array([np.nan])):
+        with pytest.raises(ValuesError):
+            packed(wrong, 16)
+    for spoilt, shape in ((content, (3, 2)), (content[:-6], (2, 2)), (b"no values", (1,))):
+        with pytest.raises(ValuesError):
+            unpacked(spoilt, shape, 16)
