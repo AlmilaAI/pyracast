@@ -414,7 +414,6 @@ def _cycle(
     """One cycle; what the ticks until the next one publish, or None when they may publish
     nothing. While a restore hold stands no phase runs, and only mail a person asked for goes
     out; a hold that cannot be read runs and publishes nothing."""
-
     try:
         close_old_connections()
         hold = standing_hold()
