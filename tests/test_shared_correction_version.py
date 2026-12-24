@@ -17,6 +17,7 @@ from pyracast.forecast_method.contract import (
     HourlyWeather,
     Member,
     MethodInput,
+    MethodOutput,
     PanelArray,
     Site,
 )
@@ -51,6 +52,14 @@ from tests.support.shared_correction import (
 )
 
 ROOF = PanelArray(1.0, FixedMount(20, 180), -0.0035, 29, 0)
+
+
+def new_base(inputs: MethodInput, out: Sequence[InverterAcInService] = ()) -> MethodOutput:
+    return open_blend_v5(BaseRecord(inputs, out))
+
+
+def corrected(inputs: MethodInput, out: Sequence[InverterAcInService] = ()) -> MethodOutput:
+    return open_blend_v5_shared(BaseRecord(inputs, out))
 
 
 def mw(*days: DayForecast) -> FloatArray:
@@ -91,7 +100,7 @@ def share_of_a_tenth(monkeypatch: pytest.MonkeyPatch) -> dict[str, FloatArray]:
 def test_the_new_base_equals_the_laboratory_hour_by_hour(name: str) -> None:
     case = BASE_CASES[name]()
 
-    result = open_blend_v5(case.inputs, case.inverter_ac)
+    result = new_base(case.inputs, case.inverter_ac)
 
     assert result.version == "open-blend-v5"
     assert {day.status for day in result.days} == {"issued"}
@@ -117,7 +126,7 @@ def test_the_new_base_equals_the_laboratory_hour_by_hour(name: str) -> None:
 def test_the_recent_run_rests_on_the_last_thirty_counted_days(
     name: str, record_days: int, recent_from: date | None
 ) -> None:
-    (day,) = open_blend_v5(BASE_CASES[name]().inputs).days
+    (day,) = new_base(BASE_CASES[name]().inputs).days
 
     assert (diagnostics(day).record_days, diagnostics(day).recent_from) == (
         record_days,
@@ -127,7 +136,7 @@ def test_the_recent_run_rests_on_the_last_thirty_counted_days(
 
 def test_similar_hours_are_asked_from_forty_hours_on() -> None:
     (enough,), (short,) = (
-        open_blend_v5(BASE_CASES[name]().inputs).days for name in ("hours_40", "hours_39")
+        new_base(BASE_CASES[name]().inputs).days for name in ("hours_40", "hours_39")
     )
 
     assert (diagnostics(enough).analog_history_hours, enough.hours[12].source) == (40, "analog")
@@ -136,7 +145,7 @@ def test_similar_hours_are_asked_from_forty_hours_on() -> None:
 
 
 def test_levels_start_at_their_floor_after_early_standstills() -> None:
-    (day,) = open_blend_v5(BASE_CASES["standstills"]().inputs).days
+    (day,) = new_base(BASE_CASES["standstills"]().inputs).days
 
     level = diagnostics(day).mean_level
     assert level is not None
@@ -169,7 +178,7 @@ def test_an_hour_the_recent_run_cannot_give_keeps_the_whole_records_figure() -> 
         ),
     )
 
-    (day,) = open_blend_v5(gapped).days
+    (day,) = new_base(gapped).days
 
     assert day.status == "issued"
     assert diagnostics(day).recent_from is not None
@@ -254,7 +263,7 @@ def test_a_past_day_is_what_the_base_gave_on_the_morning_before_it() -> None:
         date(2026, 12, 10),
         TARGETS[0],
     ):
-        (day,) = open_blend_v5(as_it_was_known(inputs, past), out).days
+        (day,) = new_base(as_it_was_known(inputs, past), out).days
         rebuilt = record.past_mw[record.world.day_index == record.world.days.index(past)]
         statuses.add(day.status)
         if day.status == "issued":
@@ -273,7 +282,7 @@ def test_a_past_day_of_23_hours_is_rebuilt_whole() -> None:
     inputs = invented_plant((target,), 75, site=Site(48, 11, 500), timezone="Europe/Berlin")
     record = BaseRecord(inputs)
 
-    (day,) = open_blend_v5(as_it_was_known(inputs, past)).days
+    (day,) = new_base(as_it_was_known(inputs, past)).days
     rebuilt = record.past_mw[record.world.day_index == record.world.days.index(past)]
 
     assert len(rebuilt) == 23
@@ -306,14 +315,12 @@ def test_a_later_reading_leaves_a_past_day_alone() -> None:
 def test_the_corrected_forecast_equals_the_laboratory_hour_by_hour(name: str) -> None:
     case = CORRECTED_CASES[name]()
 
-    result = open_blend_v5_shared(case.inputs, case.inverter_ac)
+    result = corrected(case.inputs, case.inverter_ac)
 
     assert result.version == "open-blend-v5-shared"
     expected = laboratory(f"{name}_corrected_mw")
     np.testing.assert_allclose(mw(*result.days), expected, rtol=0, atol=1e-9)
-    for day, base in zip(
-        result.days, open_blend_v5(case.inputs, case.inverter_ac).days, strict=True
-    ):
+    for day, base in zip(result.days, new_base(case.inputs, case.inverter_ac).days, strict=True):
         kept = (mw(day) == mw(base)) & daylight(day)
         assert diagnostics(day).model == "long"
         assert diagnostics(day).uncorrected_hours == np.count_nonzero(kept) > 0
@@ -324,7 +331,7 @@ def test_the_corrected_forecast_equals_the_laboratory_hour_by_hour(name: str) ->
 def test_days_of_23_and_25_hours_are_corrected(target: date, hours: int) -> None:
     inputs = BASE_CASES[f"hours_{hours}"]().inputs
 
-    (day,), (base,) = open_blend_v5_shared(inputs).days, open_blend_v5(inputs).days
+    (day,), (base,) = corrected(inputs).days, new_base(inputs).days
 
     assert (day.day, len(day.hours)) == (target, hours)
     assert [hour.start for hour in day.hours] == [hour.start for hour in base.hours]
@@ -345,7 +352,7 @@ def test_a_plant_counts_as_tracking_when_half_its_panels_turn(
         inputs, DatedLayout(first, (ROOF,)), DatedLayout(TARGETS[0] - 30 * DAY, mixed)
     )
 
-    open_blend_v5_shared(inputs)
+    corrected(inputs)
 
     assert (share_of_a_tenth["tracker"] == expected).all()
 
@@ -356,8 +363,8 @@ def test_a_plant_with_stations_out_reads_like_a_smaller_sound_one(
     case = CORRECTED_CASES["out_since_ten_days"]()
     left = 0.7 * AC_MW
 
-    (day,) = open_blend_v5_shared(case.inputs, case.inverter_ac).days
-    (base,) = open_blend_v5(case.inputs, case.inverter_ac).days
+    (day,) = corrected(case.inputs, case.inverter_ac).days
+    (base,) = new_base(case.inputs, case.inverter_ac).days
 
     np.testing.assert_allclose(mw(day), np.minimum(mw(base) + 0.1 * left, left), atol=1e-12)
     np.testing.assert_allclose(share_of_a_tenth["dcac"], DC_MW / AC_MW)
@@ -369,8 +376,8 @@ def test_the_cap_falls_from_the_hour_the_stations_stop() -> None:
     case = BASE_CASES["out_from_noon"]()
 
     (day,), (sound,) = (
-        open_blend_v5(case.inputs, case.inverter_ac).days,
-        open_blend_v5(case.inputs).days,
+        new_base(case.inputs, case.inverter_ac).days,
+        new_base(case.inputs).days,
     )
 
     np.testing.assert_array_equal(mw(day)[:12], mw(sound)[:12])
@@ -389,8 +396,8 @@ def test_an_outage_without_inverter_ac_or_with_enough_left_keeps_the_cap(
     case = with_stations_out(invented_plant((SUMMER,), 69), SUMMER - 5 * DAY, SUMMER + DAY, 1 / 28)
     out = tuple(replace(entry, ac_mw=ac_mw) for entry in case.inverter_ac)
 
-    assert open_blend_v5(case.inputs, out) == open_blend_v5(case.inputs)
-    assert open_blend_v5_shared(case.inputs, out) == open_blend_v5_shared(case.inputs)
+    assert new_base(case.inputs, out) == new_base(case.inputs)
+    assert corrected(case.inputs, out) == corrected(case.inputs)
 
 
 @pytest.mark.parametrize(
@@ -407,14 +414,14 @@ def test_unsound_inverter_ac_is_refused(
     )
 
     with pytest.raises(ValueError, match=fault):
-        open_blend_v5(inputs, out)
+        new_base(inputs, out)
 
 
 def test_inverter_ac_needs_a_time_zone() -> None:
     noon = datetime(2026, 12, 22, 12)
 
     with pytest.raises(ValueError, match="timezone-aware"):
-        open_blend_v5(invented_plant(TARGETS[:1], 8), (InverterAcInService(noon, 10.0),))
+        new_base(invented_plant(TARGETS[:1], 8), (InverterAcInService(noon, 10.0),))
 
 
 def test_inverter_ac_is_ordered_by_instant_when_the_clock_goes_back() -> None:
@@ -441,7 +448,7 @@ def test_days_counted_with_changing_weather_models_do_not_start_the_correction()
         ),
     )
 
-    (day,) = open_blend_v5_shared(inputs).days
+    (day,) = corrected(inputs).days
 
     assert diagnostics(day).record_days == 30
     assert diagnostics(day).recent_from == TARGETS[0] - 31 * DAY
@@ -471,7 +478,7 @@ def test_the_correction_needs_sixty_counted_days_of_the_second_best_weather_mode
     )
     inputs = without_runs(inputs, lambda run: run.member in scarce and run.day == last)
 
-    (day,), (base,) = open_blend_v5_shared(inputs).days, open_blend_v5(inputs).days
+    (day,), (base,) = corrected(inputs).days, new_base(inputs).days
 
     counted = whole_days - (scarce_members == 3)
     assert (diagnostics(day).model, diagnostics(day).record_days) == (model, counted)
@@ -488,7 +495,7 @@ def test_only_a_day_v4_refuses_for_its_models_or_levels_is_refused() -> None:
     )
     younger = invented_plant((first,), 6)
 
-    for version in (open_blend_v5, open_blend_v5_shared):
+    for version in (new_base, corrected):
         issued, alone = version(young).days
         (without_level,) = version(younger).days
 
@@ -508,7 +515,7 @@ def test_a_refused_day_still_names_its_lowest_cap() -> None:
     )
     out = (InverterAcInService(midnight(inputs, TARGETS[0]), 0.4 * AC_MW),)
 
-    (day,) = open_blend_v5(inputs, out).days
+    (day,) = new_base(inputs, out).days
 
     assert day.status == "too_few_members"
     assert diagnostics(day).lowest_cap_mw == pytest.approx(0.4 * AC_MW)

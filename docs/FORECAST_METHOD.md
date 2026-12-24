@@ -12,13 +12,13 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   morning never imports it.
 - It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
   horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`).
-  `pyracast.forecast_method.method.choose_version` selects `open-blend-v4` for every computable layout; a
-  short record takes [another version](#short-records). `open-blend-v2` (single default tracker
-  `pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`) and `open-blend-v3` stay registered to replay
-  recorded issues under the legacy 2.0 MW boundary
-  (`pyracast.forecast_method.analog.LEGACY_MIN_REFERENCE_MW`). A version built outside the package is listed
-  in `pyracast.method_forecasts.replay_versions`, which only the replay reads. Declarations the method cannot model are refused before compute by one named status
-  ([forecast-issuance.md](flows/forecast-issuance.md)).
+  `pyracast.forecast_method.method.choose_version` selects `open-blend-v4`, the usual version, for any
+  computable layout; [the record](#by-the-record) decides which is issued.
+  `open-blend-v2` (single default tracker `pyracast.forecast_method.method.OPEN_BLEND_V2_TRACKER`) and
+  `open-blend-v3` stay registered to replay recorded issues under the legacy 2.0 MW boundary
+  (`pyracast.forecast_method.analog.LEGACY_MIN_REFERENCE_MW`). A version built outside the package is
+  listed in `pyracast.method_forecasts.replay_versions` for the replay. Declarations the method cannot model
+  are refused before compute by one named status ([forecast-issuance.md](flows/forecast-issuance.md)).
 - Days are plant-local, so daylight-saving days have 23 or 25 hours, and the plant facts in force apply per
   day.
 - Four intervals stay independent: each measurement row carries its own (`15`, `30` or `60` minutes), the
@@ -61,10 +61,12 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   (`pyracast.forecast_method.contract.DayStages`), so neighbouring steps can be compared; when they cannot be
   computed the day is still issued without them.
 
-## Short records
+## By the record
 `src/pyracast/shared_correction/` holds two versions. `open-blend-v5` issues the days with fewer than
-`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days behind them; `open-blend-v5-shared` is under
-evaluation and only the replay runs it.
+`pyracast.method_forecasts.issue.LONG_RECORD_DAYS` counted days behind them, `open-blend-v5-shared` those with
+more. Where the latter fails or withholds a day, `open-blend-v4` answers.
+- `pyracast.method_forecasts.issue.LONG_RECORD_VERSION`, set to `open-blend-v4`, returns every plant to it;
+  stored days keep theirs.
 - `open-blend-v5` is the plain mean of two runs of one step, levels included: on the whole record, and on its
   last `pyracast.shared_correction.repaired_base.RECENT_DAYS` counted days. A day counts with three usable
   daylight hours for two weather models. Up to that many days both runs are the same.
@@ -80,9 +82,8 @@ evaluation and only the replay runs it.
   with only panels out, the cap stays. `open-blend-v4` always keeps the full cap.
 - `open-blend-v5-shared` adds the miss that decision trees learnt from other solar plants, as a share of the cap
   in service, held between zero and that cap. It needs two weather models that each have three usable daylight
-  hours on 60 days; the 30 days above may come from a different pair each day. The trees read the weather
-  models' cloudiness and disagreement, the sun, the forecast itself and how far `open-blend-v5` missed this
-  plant's meter over the last 14 and 60 days, each day computed again as it stood then.
+  hours on 60 days. The trees read the weather models' cloudiness and disagreement, the sun, the
+  forecast itself and how far `open-blend-v5` missed this plant's meter over the last 14 and 60 days.
 - An hour with the sun under 5 degrees, a needed input missing or an input outside what the trees were fitted
   to, such as a DC-to-cap ratio outside 1.13 to 1.80, keeps `open-blend-v5`.
 - One version keeps one file of trees for good, named with its SHA-256 in

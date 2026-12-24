@@ -30,7 +30,7 @@ def replayable_versions() -> frozenset[str]:
 def replay_forecast(version: str, prepared: Prepared) -> tuple[ComputedDay, ...]:
     inputs = prepared.inputs
     if version in _NEW_BASE:
-        output = _NEW_BASE[version](inputs, prepared.inverter_ac)
+        output = _NEW_BASE[version](prepared.record)
         return refused_by_level(checked_output(output, version, inputs.target_days))
     output = candidates.replay_forecast(version, inputs)
     return checked_output(output, version, inputs.target_days).days

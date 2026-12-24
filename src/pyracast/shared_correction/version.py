@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from statistics import fmean
@@ -13,13 +13,12 @@ from pyracast.forecast_method.contract import (
     FloatArray,
     HourForecast,
     HourSource,
-    MethodInput,
     MethodOutput,
 )
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.open_blend import issue_day
 
-from .base_record import PAST_DAYS, BaseRecord, InverterAcInService
+from .base_record import PAST_DAYS, BaseRecord
 from .correction_file import SharedCorrection, shared_correction
 from .hourly_inputs import mostly_tracking, part_of_day, usual_miss, weather_inputs
 from .repaired_base import BaseDay
@@ -169,32 +168,25 @@ def _corrected_day(
     return replace(base, hours=hours, diagnostics=diagnostics)
 
 
-def record_days(inputs: MethodInput) -> dict[date, int]:
+def record_days(record: BaseRecord) -> dict[date, int]:
     """Counted days of the plant's own record behind each target day."""
-    record = BaseRecord(inputs)
     return {
-        day: record.base.record_days(record.world.days.index(day)) for day in inputs.target_days
+        day: record.base.record_days(record.world.days.index(day)) for day in record.target_days
     }
 
 
-def open_blend_v5(
-    inputs: MethodInput, inverter_ac: Sequence[InverterAcInService] = ()
-) -> MethodOutput:
+def open_blend_v5(record: BaseRecord) -> MethodOutput:
     """Similar hours of the whole record and of its last 30 counted days, weighed alike. A
     recorded partial outage lowers the power cap to the inverter AC left in service."""
-    record = BaseRecord(inputs, inverter_ac)
     return MethodOutput(
         OPEN_BLEND_V5, tuple(_base_forecast(record, day) for day in record.target_days)
     )
 
 
-def open_blend_v5_shared(
-    inputs: MethodInput, inverter_ac: Sequence[InverterAcInService] = ()
-) -> MethodOutput:
+def open_blend_v5_shared(record: BaseRecord) -> MethodOutput:
     """`open-blend-v5`, corrected by what other solar plants show where the plant's own record
     is long enough."""
     correction = shared_correction()
-    record = BaseRecord(inputs, inverter_ac)
     weather = weather_inputs(record.site, record.world.starts, record.weather)
     return MethodOutput(
         OPEN_BLEND_V5_SHARED,

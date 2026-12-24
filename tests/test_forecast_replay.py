@@ -56,6 +56,7 @@ from tests.support.method_issues import (
     LIVE_SLOT,
     VERSION,
     accept_any_record,
+    issue_only_by,
 )
 from tests.support.morning import hold_run
 
@@ -1224,12 +1225,14 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
         issue.compute_rows(site, replay.configuration, prepared, lambda: 0.0)
     )
 
-    replayed = run_arm(VERSION, prepared, site)
+    replayed = run_arm("open-blend-v5-shared", prepared, site)
 
     stored = list(
         MethodIssue.objects.filter(plant=replay.plant, status="issued").order_by("target_date")
     )
-    assert [row.target_date for row in stored] == list(targets)
+    assert [(row.target_date, row.version) for row in stored] == [
+        (target, "open-blend-v5-shared") for target in targets
+    ]
     assert replayed.error is None
     for row in stored:
         figure = issued_hourly_forecast(row, context="replay_forecast_method")
@@ -1267,6 +1270,7 @@ def test_the_candidate_reproduces_the_issued_rows_of_the_live_tracker_hour_by_ho
         {day: {} for day in days},
         0,
     )
+    issue_only_by(replay.monkeypatch, VERSION)
     # At 70 MW, legacy v2 and v3 remain bit-identical to each other.
     v2_70 = run_arm("open-blend-v2", prepared, site)
     v3_70 = run_arm("open-blend-v3", prepared, site)
@@ -1414,7 +1418,6 @@ def _seed_real_history_for_replay(
     from hashlib import sha256
     from math import cos, pi
 
-    from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.gate import gate_run
     from pyracast.plants.capacity import CapacityArray
     from pyracast.plants.models import ArrayPlacement, MountKind, ThermalClass
@@ -1550,12 +1553,8 @@ def _seed_real_history_for_replay(
 
     accept_any_record(replay.monkeypatch)
     if record_version is not None:
-
-        def _pick(_layouts: object) -> str:
-            return record_version
-
         with replay.monkeypatch.context() as recording:
-            recording.setattr(issue, "choose_version", _pick)
+            issue_only_by(recording, record_version)
             replay.morning()
     else:
         replay.morning()
@@ -1659,9 +1658,9 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
 ) -> None:
     from types import MappingProxyType
 
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.forecast_method.contract import MethodOutput
     from pyracast.method_forecasts import replay_versions
-    from pyracast.shared_correction.base_record import InverterAcInService
+    from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
     from tests.support.forecast_replay import hourly_method
     from tests.support.method_issues import TRACKING_ARRAYS
 
@@ -1679,11 +1678,11 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
     replay.outage(
         local_hour(FIRST, 0), None, recorded_at=READ_AT, effect="stations_out", stations_out=[3]
     )
-    told: list[tuple[InverterAcInService, ...]] = []
+    told: list[object] = []
 
-    def new_base(inputs: MethodInput, inverter_ac: tuple[InverterAcInService, ...]) -> MethodOutput:
-        told.append(inverter_ac)
-        return hourly_method("open-blend-v5", None)(inputs)
+    def new_base(record: BaseRecord) -> MethodOutput:
+        told.append(record.inverter_ac)
+        return hourly_method("open-blend-v5", None)(record.inputs)
 
     replay.monkeypatch.setattr(
         replay_versions, "_NEW_BASE", MappingProxyType({"open-blend-v5": new_base})
@@ -1707,8 +1706,9 @@ def test_replay_refuses_a_new_base_day_above_the_declared_power(
 ) -> None:
     from types import MappingProxyType
 
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.forecast_method.contract import MethodOutput
     from pyracast.method_forecasts import replay_versions
+    from pyracast.shared_correction.base_record import BaseRecord
     from pyracast.shared_correction.version import NewBaseDiagnostics
     from tests.support.forecast_replay import hourly_method
 
@@ -1723,8 +1723,8 @@ def test_replay_refuses_a_new_base_day_above_the_declared_power(
             for day in days
         )
 
-    def new_base(inputs: MethodInput, _inverter_ac: object) -> MethodOutput:
-        return hourly_method("open-blend-v5", None, reshape=at_level)(inputs)
+    def new_base(record: BaseRecord) -> MethodOutput:
+        return hourly_method("open-blend-v5", None, reshape=at_level)(record.inputs)
 
     recorded_morning(replay)
     replay.monkeypatch.setattr(

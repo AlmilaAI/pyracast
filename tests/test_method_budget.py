@@ -1,7 +1,6 @@
 import tracemalloc
 from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
-from importlib.util import find_spec
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -15,7 +14,6 @@ from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import (
     HISTORY_FROM,
     enroll,
-    fake_version,
     neutral_plant,
     pending_slot,
     recorded_access,
@@ -27,6 +25,7 @@ from tests.support.method_issues import (
 
 if TYPE_CHECKING:
     from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.shared_correction.base_record import BaseRecord
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -40,21 +39,19 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
     from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue, ProductionObservation
+    from pyracast.shared_correction.version import open_blend_v5_shared
 
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch)
     recorded_access(monkeypatch, settings)
     weather_transport(monkeypatch)
-    if find_spec("pyracast.forecast_method.method") is None:
-        fake_version(monkeypatch)
-    run_forecast = issue.forecast
     captured: list[MethodInput] = []
 
-    def capture(version: str, inputs: MethodInput) -> MethodOutput:
-        captured.append(inputs)
-        return run_forecast(version, inputs)
+    def capture(record: BaseRecord) -> MethodOutput:
+        captured.append(record.inputs)
+        return open_blend_v5_shared(record)
 
-    monkeypatch.setattr(issue, "forecast", capture)
+    monkeypatch.setattr(issue, "open_blend_v5_shared", capture)
     history_days = 395
     slot_day = HISTORY_FROM + timedelta(days=history_days)
     slot = datetime.combine(slot_day, SLOT.timetz())
@@ -136,7 +133,7 @@ def test_a_full_weather_history_fits_the_slot_compute_budget(
         slot_day + timedelta(days=offset) for offset in range(3)
     ]
     for row in saved:
-        assert row.status == "issued"
+        assert (row.status, row.version) == ("issued", issue.LONG_RECORD_VERSION)
         assert row.payloads
     assert [inputs.target_days for inputs in captured] == [
         (slot_day + timedelta(days=1), slot_day + timedelta(days=2)),

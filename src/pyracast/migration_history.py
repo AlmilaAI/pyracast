@@ -203,4 +203,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("notifications", "0030_update_after_an_ended_update"),
     ("plants", "0044_read_a_file_again"),
     ("plants", "0045_file_before_approval"),
+    ("plants", "0046_open_blend_v5_shared"),
 )
