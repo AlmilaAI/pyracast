@@ -29,9 +29,9 @@ from tests.support.domain import (
 from tests.support.errors import raises_code
 from tests.support.ob4 import SiteFree, approve_without_site
 from tests.support.ob4 import site_free as site_free
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, make_provider_plant
 from tests.support.sites import submit_site
-from tests.support.trash_operations import sibling, sibling_plant
+from tests.support.trash_operations import provider_sibling_plant, sibling
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -213,14 +213,14 @@ def test_a_rejected_location_without_a_plant_records_the_setup_for_its_resubmiss
 def test_the_site_list_reads_a_fixed_number_of_statements_at_one_and_ten_times_the_plants(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, _ = make_plant(monkeypatch)
+    system, _ = make_provider_plant(monkeypatch)
     added = 0
 
     def seed(count: int) -> None:
         nonlocal added
         for _ in range(count):
             added += 1
-            broken = sibling_plant(system)
+            broken = provider_sibling_plant(system)
             SiteBinding.objects.filter(region=broken.region).update(
                 validated_credential_revision=F("validated_credential_revision") + 1
             )

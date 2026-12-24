@@ -6,7 +6,7 @@ from django.db.models import Q
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import OutboundMail
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.models import CollectionJob, RequestAttempt
+from pyracast.forecasts.models import RequestAttempt
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import CalibrationRun, Plant, PlantConfiguration, ProductionObservation
@@ -14,7 +14,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import set_review_status
-from tests.support.domain import NOW, ProviderSystem, System, add_site
+from tests.support.domain import NOW, ProviderSystem, System
 from tests.support.production_changes import edit, write
 
 # Deleted by name in `pyracast.trash`.
@@ -132,8 +132,7 @@ def provider_sibling(system: ProviderSystem) -> tuple[Region, SiteBinding]:
     return region, binding
 
 
-def sibling_plant(system: System) -> Plant:
-    region = sibling(system)
+def _plant_in(system: System, region: Region) -> Plant:
     plant = create_plant(
         Member(system.member),
         system.tenant.pk,
@@ -151,11 +150,13 @@ def sibling_plant(system: System) -> Plant:
     return Plant.objects.get(pk=plant.pk)
 
 
+def sibling_plant(system: System) -> Plant:
+    return _plant_in(system, sibling(system))
+
+
 def provider_sibling_plant(system: ProviderSystem) -> Plant:
-    plant = sibling_plant(system)
-    add_site(system.admin, plant.region, system.account)
-    CollectionJob.objects.filter(binding__region=plant.region).delete()
-    return Plant.objects.get(pk=plant.pk)
+    region, _ = provider_sibling(system)
+    return _plant_in(system, region)
 
 
 def revised_observation(system: System, plant: Plant, revisions: int) -> list[int]:
