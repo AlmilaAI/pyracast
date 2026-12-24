@@ -36,8 +36,9 @@ from pyracast.metering.models import (
     MeterRequirement,
     ScheduleDiscoveryJob,
 )
-from pyracast.method_forecasts import retrospective_runtime
-from pyracast.method_forecasts.background_candidates import _past_day_candidate
+from pyracast.method_forecasts import background_admission, retrospective_runtime
+from pyracast.method_forecasts.background_admission import Resource
+from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.method_forecasts.models import RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import due_units, start_retrospective
 from pyracast.method_forecasts.retrospective_throttle import live_priority, live_work_open
@@ -280,12 +281,9 @@ def test_only_live_forecast_collection_blocks_past_day_work(
     assert [call.args for call in actor.send.call_args_list] == ([] if block else [(unit.pk,)])
 
 
-@pytest.mark.parametrize(
-    ("state", "blocks"),
-    [("due", True), ("expiring", True), ("future", False), ("expired", False)],
-)
-def test_the_phase_yields_to_metering_that_can_be_published_now(
-    site: tuple[System, Plant, PlantMethodFacts], state: str, blocks: bool
+@pytest.mark.parametrize("state", ["due", "expiring", "future", "expired"])
+def test_past_days_run_beside_live_metering(
+    site: tuple[System, Plant, PlantMethodFacts], state: str
 ) -> None:
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
@@ -309,8 +307,8 @@ def test_the_phase_yields_to_metering_that_can_be_published_now(
     )
     actor = MagicMock()
 
-    assert publish_background(actor) == int(not blocks)
-    assert [call.args for call in actor.send.call_args_list] == ([] if blocks else [(unit.pk,)])
+    assert publish_background(actor) == 1
+    assert [call.args for call in actor.send.call_args_list] == [(unit.pk,)]
     job.refresh_from_db()
     assert job.status == "pending"
 
@@ -424,6 +422,7 @@ def test_dispatch_respects_the_live_retry_lookahead(
     system, plant, facts = site
     unit = request_days(system, facts).units.get()
     make_live_retry(system, plant, kind, NOW + delay)
+    blocks = blocks and kind != "epias"
     actor = MagicMock()
 
     assert publish_background(actor) == int(not blocks)
@@ -441,6 +440,7 @@ def test_claim_respects_the_live_retry_lookahead(
     unit = request_days(system, facts).units.get()
     assert publish_background(MagicMock()) == 1
     make_live_retry(system, plant, kind, NOW + delay)
+    blocks = blocks and kind != "epias"
 
     lease = retrospective_runtime._claim(unit_scope(system, unit, plant))
 
@@ -674,8 +674,7 @@ def test_the_console_and_dispatcher_agree_on_the_first_due_unit(
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
     if state in {"leased", "retry_later", "unapproved", "closed", "trashed"}:
         expected = newer.pk
-    candidate = _past_day_candidate(sample)
-    assert candidate is not None
+    candidate = next(ranked_background_candidates(sample, Resource.COMPUTATION))
     assert candidate.job_id == expected
     with read_snapshot():
         head = due_units(sample).first()
@@ -810,7 +809,7 @@ def test_claim_does_not_lock_the_tenant_during_the_live_priority_read(
 
     lease, locked_tenant = paused_in(
         monkeypatch,
-        retrospective_runtime,
+        background_admission,
         "live_priority",
         holder=lambda: retrospective_runtime._claim(unit_scope(system, unit, plant)),
         other=lock_tenant,
@@ -838,19 +837,19 @@ def test_dispatch_returns_without_reserving_while_a_claim_holds_the_publish_lock
     actor = MagicMock()
     dispatch_finished = Event()
 
-    def check_live_priority(now: datetime) -> bool:
+    def check_live_priority(now: datetime, *, market: bool = True) -> bool:
         assert dispatch_finished.is_set(), "Dispatch blocked while the claim was still paused."
-        return live_priority(now)
+        return live_priority(now, market=market)
 
     def dispatch() -> int:
         published = publish_background(actor)
         dispatch_finished.set()
         return published
 
-    monkeypatch.setattr(retrospective_runtime, "live_priority", check_live_priority)
+    monkeypatch.setattr(background_admission, "live_priority", check_live_priority)
     lease, published = paused_in(
         monkeypatch,
-        retrospective_runtime,
+        background_admission,
         "live_priority",
         holder=lambda: retrospective_runtime._claim(scope),
         other=dispatch,
@@ -1008,7 +1007,7 @@ def test_a_past_day_phase_failure_leaves_the_live_phase_healthy(
     assert delivery_health(NOW).unhealthy_phases == ["background"]
 
 
-def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_work(
+def test_a_cycle_publishes_one_market_request_beside_a_past_day(
     monkeypatch: pytest.MonkeyPatch, site: tuple[System, Plant, PlantMethodFacts], tmp_path: Path
 ) -> None:
     system, plant, facts = site
@@ -1042,10 +1041,8 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
     ]
     assert discovery.dispatched_at is None
     assert queued(broker, "default") == []
-    assert DispatcherStatus.objects.get(phase="background").published == 0
-    assert queued(broker, "retrospective") == []
-    unit.refresh_from_db()
-    assert unit.dispatched_at is None
+    assert DispatcherStatus.objects.get(phase="background").published == 1
+    assert queued(broker, "retrospective") == [unit.pk]
 
     complete_meter_requirements(
         MeterRequirement.objects.filter(status="pending", background=False),
@@ -1063,9 +1060,7 @@ def test_cycle_publishes_newly_due_epias_jobs_before_considering_retrospective_w
         expect_next=(DIRECTORY, due_dirs[0].pk) if due_dirs else None,
     )
     production.update(status=EpiasJobStatus.SUCCEEDED)
-    actor = broker.get_actor(RETROSPECTIVE_UNIT.actor)
-    assert publish_background(actor) == 1
-    assert queued(broker, "retrospective") == [unit.pk]
+    assert publish_background(broker.get_actor(RETROSPECTIVE_UNIT.actor)) == 0
 
 
 def test_live_forecasts_still_publish_while_a_past_day_unit_is_running(

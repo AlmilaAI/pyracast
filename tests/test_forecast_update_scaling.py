@@ -1,6 +1,7 @@
 import threading
 from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
+from itertools import chain, repeat
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -546,7 +547,7 @@ def test_a_year_of_forecasts_resumes_after_an_interruption_and_settles(
 
     # Interruption half-way through the year: dropped connection and spent budget keep progress.
     connection.close()
-    clock = iter((0.0, 2.0))
+    clock = iter((0.0, reconcile_mod.RECONCILE_SECONDS))
     with patch.object(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: next(clock))):
         assert not reconcile_forecast_updates(now)
     changed.plant.refresh_from_db()
@@ -703,7 +704,7 @@ def test_stalled_assessment_yields_to_later_phases_and_next_morning(
 
         def delayed(*args: Any, **kwargs: Any) -> Any:
             nonlocal elapsed
-            elapsed += 1.1
+            elapsed += reconcile_mod.RECONCILE_SECONDS
             return original(*args, **kwargs)
 
         evaluate.side_effect = delayed
@@ -772,7 +773,7 @@ def test_selection_spends_the_same_budget_as_the_locked_page(
     start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
     now = LIVE_SLOT + HOUR
     rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
-    clock = iter((0.0, 1.0))
+    clock = iter((0.0, reconcile_mod.RECONCILE_SECONDS))
     with patch.object(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: next(clock))):
         assert not reconcile_forecast_updates(now)
     assert not ServiceCursor.objects.filter(scope=reconcile_mod.RECONCILE_SCOPE).exists()
@@ -781,6 +782,22 @@ def test_selection_spends_the_same_budget_as_the_locked_page(
     assert rp.plant.forecast_updates_dirty_since == now
     with without_reconcile_time_budget():
         assert reconcile_forecast_updates(now)
+
+
+def test_a_search_that_takes_three_seconds_on_a_busy_server_finds_the_outage(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning()
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    now = LIVE_SLOT + HOUR
+    rp.outage(start, None, recorded_at=now, effect="reduced_capacity", panels_mw=60)
+    clock = chain((0.0,), repeat(3.0))
+
+    with patch.object(reconcile_mod, "time", SimpleNamespace(monotonic=lambda: next(clock))):
+        assert reconcile_forecast_updates(now)
+
+    assert ForecastUpdateState.objects.filter(plant=rp.plant).exists()
 
 
 def test_suspension_after_selection_does_not_clear_or_dispatch_work(

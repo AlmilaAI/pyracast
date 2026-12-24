@@ -98,7 +98,7 @@ class ShadowScenario:
             for name, queue in broker.queues.items()
         }
         if deliver:
-            deliveries: dict[str, Callable[[int], None]] = {
+            deliveries: dict[str, Callable[[int], object]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,
             }

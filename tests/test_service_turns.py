@@ -483,7 +483,7 @@ def test_an_internal_import_rechecks_ordinary_demand_at_reservation_and_claim(
     from django.core.files.uploadedfile import SimpleUploadedFile
     from django.test import Client
 
-    from pyracast.method_forecasts.background_admission import admit_production_import
+    from pyracast.method_forecasts.background_admission import Resource, admit_production_import
     from pyracast.method_forecasts.background_candidates import (
         ranked_background_candidates,
         reserve_background_candidate,
@@ -507,14 +507,14 @@ def test_an_internal_import_rechecks_ordinary_demand_at_reservation_and_claim(
         return ProductionImportJob.objects.get(plant=plant)
 
     internal = upload("internal", internal=True)
-    candidate = next(ranked_background_candidates(NOW))
+    candidate = next(ranked_background_candidates(NOW, Resource.COMPUTATION))
     assert candidate.job_id == internal.pk
     assert admit_production_import(internal.pk, NOW)
     ordinary = upload("ordinary", internal=False)
     with transaction.atomic():
         assert not reserve_background_candidate(candidate, NOW)
     assert claim_import(internal.pk, admit_production_import) is None
-    assert next(ranked_background_candidates(NOW)).job_id == ordinary.pk
+    assert next(ranked_background_candidates(NOW, Resource.COMPUTATION)).job_id == ordinary.pk
     assert claim_import(ordinary.pk, admit_production_import)
     assert ServiceCursor.objects.get(workspace_id=0).ordinary_claims == 1
 
@@ -526,7 +526,11 @@ def test_ready_weather_blocks_internal_background_work_only_when_allowed(
 
     from pyracast.accounts.models import Membership
     from pyracast.background.deadlines import DISPATCH_RESERVATION
-    from pyracast.method_forecasts.background_admission import BackgroundKind, ready_weather
+    from pyracast.method_forecasts.background_admission import (
+        BackgroundKind,
+        Resource,
+        ready_weather,
+    )
     from pyracast.method_forecasts.background_candidates import (
         ranked_background_candidates,
         reserve_background_candidate,
@@ -559,7 +563,7 @@ def test_ready_weather_blocks_internal_background_work_only_when_allowed(
     )
     assert created
     assert isinstance(job, ProductionImportJob)
-    (candidate,) = ranked_background_candidates(AS_OF)
+    (candidate,) = ranked_background_candidates(AS_OF, Resource.COMPUTATION)
     assert (candidate.kind, candidate.job_id) == (BackgroundKind.PRODUCTION_IMPORT, job.pk)
 
     ordinary = weather.plant()
@@ -573,9 +577,10 @@ def test_ready_weather_blocks_internal_background_work_only_when_allowed(
     assert not ServiceCursor.objects.exists()
 
     published = weather.publish()
-    assert [(m.actor_name, tuple(m.args)) for m in published] == [(WEATHER_FEED.actor, (feed.pk,))]
-    job.refresh_from_db()
-    assert job.dispatched_at is None
+    assert [(m.actor_name, tuple(m.args)) for m in published] == [
+        (WEATHER_FEED.actor, (feed.pk,)),
+        (PRODUCTION_IMPORT.actor, (job.pk,)),
+    ]
 
     weather.clock.advance(DISPATCH_RESERVATION + SECOND)
     weather.limits(1, 1)
@@ -603,7 +608,11 @@ def test_ready_weather_blocks_internal_background_work_only_when_allowed(
 def test_an_internal_retrospective_waits_for_a_live_point_opportunity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.method_forecasts.background_admission import BackgroundKind, may_claim_background
+    from pyracast.method_forecasts.background_admission import (
+        BackgroundKind,
+        Resource,
+        may_claim_background,
+    )
     from pyracast.method_forecasts.background_candidates import ranked_background_candidates
     from pyracast.method_forecasts.retrospective import start_retrospective
     from tests.support import retrospective
@@ -621,9 +630,11 @@ def test_an_internal_retrospective_waits_for_a_live_point_opportunity(
         expected_capacity=capacity_of(plant).pk,
         now=then,
     )
-    assert [item.job_id for item in ranked_background_candidates(then)] == [request.units.get().pk]
+    assert [item.job_id for item in ranked_background_candidates(then, Resource.COMPUTATION)] == [
+        request.units.get().pk
+    ]
     Tenant.objects.filter(pk=system.tenant.pk).update(is_internal=True)
-    (item,) = list(ranked_background_candidates(then))
+    (item,) = list(ranked_background_candidates(then, Resource.COMPUTATION))
     assert item.kind == BackgroundKind.PAST_DAY
     assert request.units.filter(pk=item.job_id).exists()
     assert not may_claim_background(

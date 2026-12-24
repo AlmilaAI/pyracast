@@ -592,7 +592,7 @@ def test_morning_replay_digests_and_mail_are_byte_equal_with_and_without_shadow(
         try:
             outcome = dict(phases(actors, at))["method"]()
             assert not outcome.error
-            deliveries: dict[str, Callable[[int], None]] = {
+            deliveries: dict[str, Callable[[int], object]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,
             }
@@ -754,7 +754,7 @@ def test_weather_withdrawal_preview_digest_is_unchanged_by_shadow_issues(
         try:
             outcome = dict(phases(actors, at))["method"]()
             assert not outcome.error
-            deliveries: dict[str, Callable[[int], None]] = {
+            deliveries: dict[str, Callable[[int], object]] = {
                 METHOD_ISSUE.actor: deliver_method_issue,
                 MORNING_WEATHER.actor: deliver_morning_opportunity,
             }

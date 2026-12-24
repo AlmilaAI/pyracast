@@ -25,7 +25,8 @@ per plant for today and the following two days.
   short record's past days. A short record's level above the declared power is stored as `facts_incomplete`.
   One customer-visible and one shadow row per plant, slot and day (`methodissue_slot_day_uniq`).
 - `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
-- One morning job per day follows `src/pyracast/update_clock.py` (window before catch-up; moves end
+- One morning job per day follows `src/pyracast/update_clock.py`
+  ([mailed plants first](background-processing.md), window before catch-up; moves end
   it, issues stay; missed checks collapse until local midnight). Catch-up looks every five minutes from
   09:25 to 09:55 local, for the waiting [email](forecast-email.md#the-daily-email), then half-hourly.
 - `SHADOW_SCHEDULES` in `src/pyracast/update_clock.py` opens one zero-purchase `phase='shadow'` job at

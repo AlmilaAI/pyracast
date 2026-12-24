@@ -1,4 +1,4 @@
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from types import ModuleType
 
 import httpx
@@ -484,7 +484,7 @@ def test_unpublished_daily_job_becomes_historical_after_another_plants_cooldown(
     plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     system, plant = plant_site
-    started = datetime.combine(YESTERDAY + DAY, time(8), TIMEZONE)
+    started = NOW
     deadline = started + timedelta(hours=1)
     blocked = _collection(plant, retry_until=deadline, available_at=started)
     cooling = _collection(sibling_plant(system), available_at=started)
@@ -525,7 +525,7 @@ def test_expired_daily_jobs_from_two_plants_are_reserved_once_each_after_shared_
     plant_site: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     system, plant = plant_site
-    deadline = datetime.combine(YESTERDAY + DAY, time(9), TIMEZONE)
+    deadline = NOW + timedelta(hours=1)
     started = deadline - timedelta(seconds=15)
     daily_due = started + timedelta(seconds=1)
     first = _collection(plant, retry_until=deadline, available_at=daily_due)
