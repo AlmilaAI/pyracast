@@ -348,6 +348,15 @@ def test_the_clouds_of_a_plant_are_read_at_its_weather_point() -> None:
     assert weather.clouds[TOMORROW][:, :21].tolist() == [[40.0] * 21] * 3
 
 
+def test_a_plant_that_came_after_the_reading_of_the_clouds_goes_without_them() -> None:
+    keep(SITE, ensemble_run(TOMORROW), cloud_run(TOMORROW))
+    newcomer = Site(37.5, 33.0, 1000.0)
+
+    weather = read_centre(newcomer, TOMORROW, TOMORROW, known_at=REFERENCE + HOUR).weather
+
+    assert (set(weather.ensemble), weather.clouds) == ({TOMORROW}, {})
+
+
 def test_an_issue_of_the_version_before_is_compared_on_what_had_come_by_then(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:

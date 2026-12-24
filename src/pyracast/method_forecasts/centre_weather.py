@@ -97,7 +97,6 @@ def read_centre(
                 ensemble[run.day] = light_at(run, site.latitude, site.longitude)
             case Source.MET_OFFICE:
                 met_office[run.day] = _met_office_light(run, site)
-            case Source.CLOUD_LAYERS:
-                if (cover := _cloud_cover(run, site)) is not None:
-                    clouds[run.day] = cover
+            case Source.CLOUD_LAYERS if (cover := _cloud_cover(run, site)) is not None:
+                clouds[run.day] = cover
     return CentreReading(CentreWeather(ensemble, met_office, clouds), _pins(runs, day))
