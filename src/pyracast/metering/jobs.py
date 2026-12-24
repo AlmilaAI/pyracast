@@ -896,14 +896,21 @@ def release_epias_dispatch(job_id: int, dispatched_at: datetime) -> None:
 
 
 def _retry_exhausted_jobs(now: datetime) -> None:
-    """Once a day, so that a reading comes in by itself once the fault that ended it is repaired."""
+    """Once a day, so that a reading comes in by itself once the fault that ended it is repaired.
+    Failed readings are told by the day they were scheduled for, so a new failure is told again."""
     today = datetime.combine(now.astimezone(TIMEZONE).date(), time.min, TIMEZONE)
     eligible_meter_jobs().filter(
         status=EpiasJobStatus.FAILED,
         last_error=EpiasJobError.ATTEMPTS_EXHAUSTED,
         attempt_ended_at__lt=today,
         subscription__active=True,
-    ).update(status=EpiasJobStatus.PENDING, last_error="", available_at=now, dispatched_at=None)
+    ).update(
+        status=EpiasJobStatus.PENDING,
+        last_error="",
+        scheduled_for=now,
+        available_at=now,
+        dispatched_at=None,
+    )
 
 
 def _supersede_stale_jobs(now: datetime) -> None:

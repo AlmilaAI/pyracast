@@ -131,6 +131,8 @@ def test_a_reading_that_cannot_be_written_ends_and_comes_in_once_repaired(
     _, stored, other = epias_jobs(monkeypatch)
     assert metering_jobs.run_epias_job(other.pk, now=NOW)
     job = EpiasCollectionJob.objects.filter(pk=stored.pk)
+    next_day = NOW + timedelta(hours=9)
+    job.update(scheduled_for=next_day - timedelta(days=1))
     written: list[datetime] = []
     write_days = metering_jobs._write_days
 
@@ -160,11 +162,11 @@ def test_a_reading_that_cannot_be_written_ends_and_comes_in_once_repaired(
     expire_meter_jobs(ended_at)
     assert job.get().status == "failed"
 
-    next_day = NOW + timedelta(hours=9)
     expire_meter_jobs(next_day)
     assert stored.pk in pending_epias_ids(next_day)
     ended_at = run_until_ended(next_day)
     assert len(written) == 5
+    assert delivery_health(ended_at).alarms["failed_metering"] == 1
     expire_meter_jobs(ended_at)
     assert job.get().status == "failed"
 
