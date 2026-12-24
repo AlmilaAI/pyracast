@@ -1493,6 +1493,13 @@ msgstr "EPİAŞ doğrulaması şu anda yapılamıyor."
 msgid "Each array must have a share above 0."
 msgstr "Her dizinin payı 0'dan büyük olmalıdır."
 
+msgid ""
+"Each is asked for again once the wait shown is over. The plant has nothing "
+"to do."
+msgstr ""
+"Yazan bekleme bitince kendiliğinden yeniden istenir. Santralin yapacağı bir "
+"şey yok."
+
 msgid "Earlier history is waiting for archive verification."
 msgstr "Daha eski geçmiş arşiv doğrulaması bekliyor."
 
@@ -2730,6 +2737,10 @@ msgstr "Nokta başına aylık onarım çağrı sınırı"
 
 msgid "Monthly repair limit reached"
 msgstr "Aylık onarım sınırına ulaşıldı"
+
+#, python-format
+msgid "Monthly repair limit reached · Resumes %(date)s"
+msgstr "Aylık onarım sınırına ulaşıldı · %(date)s itibarıyla devam eder"
 
 msgid "Months still missing"
 msgstr "Hâlâ gelmeyen aylar"
