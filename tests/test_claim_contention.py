@@ -30,16 +30,12 @@ from pyracast.notifications import runtime as notification_runtime
 from pyracast.notifications.jobs import pending_notification_ids
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.kinds import (
-    CALIBRATION,
     COLLECTION,
     METERING,
     OUTBOUND_MAIL,
     REMINDER,
     REVALIDATION,
 )
-from pyracast.plants import training
-from pyracast.plants.models import CalibrationRun
-from pyracast.plants.training import pending_calibration_ids
 from pyracast.regions.models import Region
 from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import (
@@ -53,7 +49,7 @@ from tests.support.domain import (
 from tests.support.meter_acquisition import install_store, ready_projection
 from tests.support.metering import PROVIDER_PLANT, connected, day_data, foreground_jobs_ready_at
 from tests.support.notifications import SLOT, ready
-from tests.support.plant_operations import make_plant, make_provider_plant, request_run
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -132,23 +128,6 @@ def test_a_collection_delivery_behind_a_held_region_lock_ends_and_collects_once_
 
     assert CollectionJob.objects.values_list("status", flat=True).get(pk=job.pk) == "succeeded"
     assert ForecastSnapshot.objects.filter(job=job).exists()
-
-
-def test_a_calibration_delivery_behind_a_held_workspace_lock_ends_without_claiming(
-    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    run = request_run(system, plant)
-    before = state(CalibrationRun, run.pk, LEASED[:4])
-
-    with row_locked_elsewhere(Tenant, system.tenant.pk), short_lock_timeout():
-        CALIBRATION.deliver(run.pk)
-
-    assert state(CalibrationRun, run.pk, LEASED[:4]) == before
-    assert contended_lines(pyracast_logs, CALIBRATION.actor, run.pk) == contended(
-        CALIBRATION.actor, run.pk
-    )
-    assert pending_calibration_ids(NOW) == [run.pk]
 
 
 def test_a_reminder_delivery_behind_a_held_workspace_lock_ends_without_claiming(
@@ -301,22 +280,3 @@ def test_a_claim_that_failed_for_another_database_reason_still_raises(
         claim_unless_contended(COLLECTION.actor, 7, claim)
     assert raised.value is error
     assert contended_lines(pyracast_logs, COLLECTION.actor, 7) == []
-
-
-def test_a_lock_timeout_after_a_calibration_claim_still_fails_its_delivery(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    run = request_run(*make_provider_plant(monkeypatch))
-
-    def locked(*args: object, **kwargs: object) -> object:
-        raise database_error(psycopg.errors.LockNotAvailable())
-
-    monkeypatch.setattr(training, "build_calibration_dataset", locked)
-
-    with pytest.raises(OperationalError):
-        CALIBRATION.deliver(run.pk)
-
-    status, attempts, token = CalibrationRun.objects.values_list(
-        "status", "attempts", "lease_token"
-    ).get(pk=run.pk)
-    assert (status, attempts, token is not None) == ("running", 1, True)

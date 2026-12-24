@@ -298,20 +298,7 @@ def overlay_method_figure(
         if overlays is None
         else overlays
     )
-    outlook = {
-        "plant_id": plant.pk,
-        "configuration_id": configuration.pk,
-        "result": result,
-    }
-    scenario = incident_scenario(
-        outlook,
-        issue.target_date,
-        served_minutes,
-        now,
-        method_day=power,
-        configuration=configuration,
-        incidents=incidents,
-    ).scenario
+    scenario = incident_scenario(result, configuration, power, incidents, served_minutes, now)
     return result, public_issue, scenario
 
 

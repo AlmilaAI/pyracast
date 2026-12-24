@@ -20,8 +20,6 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationRun,
     ForecastUpdateRefusalReason,
     IssueVersionReason,
     MethodIssue,
@@ -56,15 +54,6 @@ DOTLESS_I = "\N{LATIN SMALL LETTER DOTLESS I}"
 def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], Model]:
     system, plant = make_provider_plant(monkeypatch)
     configuration = PlantConfiguration.objects.get(plant=plant)
-    run = CalibrationRun.objects.create(
-        plant=plant,
-        configuration=configuration,
-        binding=system.binding,
-        requested_by=system.member,
-        window_start=NOW.date() - timedelta(days=7),
-        window_end=NOW.date() - timedelta(days=1),
-        cutoff_at=NOW,
-    )
     configure_reminders(
         Member(system.member),
         system.tenant.pk,
@@ -120,10 +109,6 @@ def records_of_one_plant(monkeypatch: pytest.MonkeyPatch) -> dict[type[Model], M
         NotificationDelivery: NotificationDelivery.objects.get(pk=delivery),
         Plant: plant,
         PlantConfiguration: configuration,
-        CalibrationRun: run,
-        CalibrationActivation: CalibrationActivation.objects.create(
-            plant=plant, configuration=configuration, calibration=run
-        ),
         MethodIssue: live_issue,
         MethodIssueVersion: version,
         MethodIssueRefusal: refusal,

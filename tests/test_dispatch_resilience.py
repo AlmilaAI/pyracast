@@ -58,7 +58,6 @@ def isolated_monitoring(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         "purge_expired",
         "dispatch_access_probe",
         "dispatch_collections",
-        "dispatch_calibrations",
         "dispatch_epias",
     ],
 )
@@ -75,7 +74,6 @@ def test_dispatch_failure_does_not_suppress_email_and_one_shot_reports_failure(
         "purge_expired",
         "dispatch_access_probe",
         "dispatch_collections",
-        "dispatch_calibrations",
         "dispatch_notifications",
         "dispatch_epias",
     ):
@@ -111,7 +109,6 @@ def test_dispatch_monitoring_failure_does_not_skip_other_phases(
         "purge_expired",
         "warn_before_purge",
         "publish_outbound_mail",
-        "dispatch_calibrations",
         "dispatch_epias",
     ):
         monkeypatch.setattr(command, name, MagicMock())
@@ -134,7 +131,6 @@ def test_dispatch_loop_recovers_after_a_failed_cycle(
         "purge_expired",
         "warn_before_purge",
         "publish_outbound_mail",
-        "dispatch_calibrations",
         "dispatch_notifications",
     ):
         monkeypatch.setattr(command, name, MagicMock())
@@ -218,7 +214,6 @@ def test_phase_records_duration_and_published_count(
         command, "dispatch_method_issues", MagicMock(return_value=PhaseOutcome(published=4))
     )
     monkeypatch.setattr(command, "dispatch_background", MagicMock(return_value=1))
-    monkeypatch.setattr(command, "dispatch_calibrations", MagicMock(return_value=1))
     monkeypatch.setattr(command, "purge_expired", MagicMock(return_value={"plants": 4}))
     monkeypatch.setattr(command, "warn_before_purge", MagicMock())
     monkeypatch.setattr(command, "RETENTION", ())
@@ -229,7 +224,6 @@ def test_phase_records_duration_and_published_count(
         "notifications": ("", 3),
         "collection": ("", 2),
         "method": ("", 4),
-        "calibration": ("", 1),
         "retention": ("", None),
         "metering": ("", 0),
         "reconcile": ("", None),
@@ -242,7 +236,7 @@ def test_phase_records_duration_and_published_count(
         for record in pyracast_logs.records
         if record.getMessage().startswith("dispatch_phase_finished")
     ]
-    assert len(finished) == 9
+    assert len(finished) == 8
     assert re.fullmatch(
         r"dispatch_phase_finished phase=method duration_ms=\d+ published=4 error=", finished[0]
     )
@@ -256,7 +250,7 @@ def test_a_retention_sweep_runs_beside_retention_steps_whose_items_failed(
     monkeypatch: pytest.MonkeyPatch, isolated_monitoring: MagicMock
 ) -> None:
     mock_runtime(monkeypatch)
-    for name in ("dispatch_notifications", "dispatch_calibrations", "dispatch_epias"):
+    for name in ("dispatch_notifications", "dispatch_epias"):
         monkeypatch.setattr(command, name, MagicMock(return_value=0))
     monkeypatch.setattr(command, "dispatch_collections", MagicMock(return_value=PhaseOutcome()))
     monkeypatch.setattr(command, "purge_expired", MagicMock(side_effect=ItemsFailedError(1)))
@@ -292,7 +286,7 @@ def test_collection_scheduling_failure_records_region_count_and_published_jobs(
 
     monkeypatch.setattr(scheduler, "_enqueue_region", contended)
     monkeypatch.setattr(runtime, "pending_job_ids", MagicMock(return_value=[11, 19]))
-    for name in ("dispatch_notifications", "dispatch_calibrations", "dispatch_epias"):
+    for name in ("dispatch_notifications", "dispatch_epias"):
         monkeypatch.setattr(command, name, MagicMock(return_value=0))
     monkeypatch.setattr(command, "purge_expired", MagicMock(return_value={}))
     monkeypatch.setattr(command, "RETENTION", ())

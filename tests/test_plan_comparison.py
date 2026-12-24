@@ -75,7 +75,7 @@ from tests.support.series_reads import (
     retrospective_plan_issue,
 )
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
-from tests.support.settlement_calibration import settlement
+from tests.support.settlement_snapshots import settlement
 
 pytestmark = pytest.mark.django_db(transaction=True)
 MARKET_ZONE = ZoneInfo("Europe/Istanbul")

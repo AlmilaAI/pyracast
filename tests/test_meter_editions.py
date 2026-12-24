@@ -13,7 +13,7 @@ import httpx
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.utils import timezone
 from psycopg import sql
 
@@ -75,7 +75,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
-from tests.support.concurrency import committed_elsewhere
+from tests.support.concurrency import committed_elsewhere, row_locked_elsewhere, short_lock_timeout
 from tests.support.domain import NOW, make_system
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import fail_meter_requirements
@@ -627,7 +627,7 @@ def test_a_higher_capacity_plant_can_project_the_refused_edition(
     assert publication.edition.receipts.count() == 1
 
 
-def test_settlement_withdrawal_prepares_once_and_falls_back_to_realtime(
+def test_a_repeated_settlement_withdrawal_is_one_notice_and_falls_back_to_realtime(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch)
@@ -643,19 +643,38 @@ def test_settlement_withdrawal_prepares_once_and_falls_back_to_realtime(
     start = edition.period_start
     hour = start + 10 * HOUR
     at = NOW + 2 * HOUR
-    Plant.objects.filter(pk=plant.pk).update(calibration_preparation_due_at=None)
     with monkeypatch.context() as interrupted:
         interrupted.setattr(transaction, "on_commit", lambda *args, **kwargs: None)
         notice = withdraw(system.admin.pk, edition, at, hour)
-        assert Plant.objects.get(pk=plant.pk).calibration_preparation_due_at == at
-        Plant.objects.filter(pk=plant.pk).update(calibration_preparation_due_at=None)
         assert withdraw(system.admin.pk, edition, at + HOUR, hour) == notice
-        assert Plant.objects.get(pk=plant.pk).calibration_preparation_due_at is None
     rows, _ = select_plant_meter(plant, start, start + 24 * HOUR, at)
     assert [(row.source, row.energy_mwh) for row in rows] == [
         ("realtime_generation", 2) if index == 10 else ("settlement_injection", 1.5)
         for index in range(24)
     ]
+
+
+def test_a_settlement_withdrawal_waits_for_the_affected_plant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    link = attach(monkeypatch, plant, system.admin, NOW, Meter(7, 99))
+    settlement = EpiasCollectionJob.objects.get(
+        connection=link, target_date=MONTH, source_kind="settlement_injection"
+    )
+    assert settlement.period_end_day is not None
+    month = month_data(EpiasPlant(**settlement.provider_plant), MONTH, settlement.period_end_day)
+    assert collect(settlement, month)
+    edition = MeterEdition.objects.get(product="settlement_injection")
+    hour = edition.period_start + 10 * HOUR
+    with (
+        row_locked_elsewhere(Plant, plant.pk),
+        short_lock_timeout(),
+        pytest.raises(OperationalError, match="lock timeout"),
+    ):
+        withdraw(system.admin.pk, edition, NOW, hour)
+    assert not MeterWithdrawal.objects.exists()
+    assert withdraw(system.admin.pk, edition, NOW, hour)
 
 
 def reread(job: EpiasCollectionJob, when: datetime) -> EpiasCollectionJob:
@@ -1018,7 +1037,7 @@ def test_receipt_recovery_survives_an_interrupted_private_commit(
 
     with monkeypatch.context() as crash:
         crash.setattr(
-            "pyracast.plants.preparation.request_preparation"
+            "pyracast.plants.stop_checks.readings_arrived"
             if outcome == "rollback"
             else "pyracast.metering.acquisition._settle_stored",
             stop,

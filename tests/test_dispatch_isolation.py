@@ -1,5 +1,5 @@
 import contextlib
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import pytest
@@ -10,11 +10,11 @@ from dramatiq import Message
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast import trash
-from pyracast.accounts.authorization import Member, Platform
+from pyracast.accounts.authorization import Member
 from pyracast.background.deadlines import QUEUE_DEPTH_LIMIT
 from pyracast.background.failures import ItemsFailedError
 from pyracast.epias import AUTH_URL, BASE_URL, EpiasClient
-from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus, ForecastSnapshot
+from pyracast.forecasts.models import DispatcherStatus, ForecastSnapshot
 from pyracast.metering import scheduler as metering_scheduler
 from pyracast.metering import subscriptions
 from pyracast.metering.directory_models import DirectoryScope
@@ -42,14 +42,11 @@ from pyracast.orchestration.kinds import (
     OFFICIAL_SCHEDULE_DISCOVERY,
     register_actors,
 )
-from pyracast.plants import automation
-from pyracast.plants.models import CalibrationRun, Plant, PlantEvent
-from pyracast.plants.operations import request_calibration
-from pyracast.plants.preparation import prepare_calibration
+from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, restore_region, trash_region
 from tests.support.concurrency import paused_in
-from tests.support.domain import NOW, System
+from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.errors import raises_code
 from tests.support.job_states import complete_meter_requirements
@@ -60,7 +57,6 @@ from tests.support.meter_periods import Meter, seed_activation
 from tests.support.metering import NEXT_NIGHT, PROVIDER_PLANT, connect, connected, day_data
 from tests.support.plant_operations import make_plant, make_provider_plant, snapshot_for
 from tests.support.trash_operations import (
-    provider_sibling_plant,
     remaining_purge_work,
     revised_observation,
     sibling,
@@ -83,65 +79,6 @@ def dispatch_once(monkeypatch: pytest.MonkeyPatch) -> StubBroker:
 
 def published(broker: StubBroker, queue: str) -> list[int]:
     return [Message.decode(data).args[0] for data in broker.queues[queue].queue]
-
-
-def automate(plant: Plant, system: System, due: datetime) -> None:
-    Plant.objects.filter(pk=plant.pk).update(
-        automatic_calibration_enabled=True,
-        automatic_calibration_enabled_by=system.member,
-        next_calibration_check_at=due,
-    )
-
-
-def test_one_dispatch_run_publishes_other_plants_and_backs_off_a_failing_plant(
-    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
-) -> None:
-    system, failing = make_provider_plant(monkeypatch)
-    healthy = provider_sibling_plant(system)
-    assert healthy.current_configuration_id is not None
-    run = request_calibration(
-        Platform(system.admin),
-        system.tenant.pk,
-        healthy.region_id,
-        healthy.pk,
-        configuration_id=healthy.current_configuration_id,
-        start_date=NOW.date() - timedelta(days=7),
-        end_date=NOW.date() - timedelta(days=1),
-    )
-    automate(failing, system, NOW - timedelta(hours=2))
-    automate(healthy, system, NOW - timedelta(hours=1))
-    attempts: list[int] = []
-
-    def prepare(plant_id: int, now: datetime | None = None) -> CalibrationRun | None:
-        attempts.append(plant_id)
-        if plant_id == failing.pk:
-            raise ValueError("private preparation detail")
-        return prepare_calibration(plant_id, now)
-
-    monkeypatch.setattr("pyracast.plants.automation.prepare_calibration", prepare)
-    broker = dispatch_once(monkeypatch)
-
-    assert published(broker, "calibration") == [run.pk]
-    assert attempts == [failing.pk, healthy.pk]
-    status = DispatcherStatus.objects.get(phase="calibration")
-    assert status.last_error == "items_failed:1"
-    assert status.published == 1
-    assert set(
-        DispatcherStatus.objects.exclude(phase="calibration")
-        .filter(last_error="")
-        .values_list("phase", flat=True)
-    ) == set(DispatcherPhase.values) - {"calibration"}
-    failing.refresh_from_db()
-    assert failing.next_calibration_check_at is not None
-    assert failing.next_calibration_check_at > datetime.now(UTC)
-    skipped = PlantEvent.objects.filter(plant=failing, action="calibration_automatic_skipped").get()
-    assert skipped.details["reason"] == "preparation_failed"
-    assert f"item=plant:{failing.pk}" in pyracast_logs.text
-    assert "origin=" in pyracast_logs.text
-    assert "private preparation detail" not in pyracast_logs.text
-
-    dispatch_once(monkeypatch)
-    assert attempts == [failing.pk, healthy.pk]
 
 
 def test_a_failing_region_purge_does_not_stop_later_regions_and_is_deferred(
@@ -523,18 +460,6 @@ def test_a_failed_settlement_lookup_is_retried_after_a_short_delay(
     failed_at = retry_at
     assert not run_market_directory_refresh(refresh.pk, now=retry_at, require_reservation=True)
     assert len(lists) == 2
-
-
-def test_a_due_check_backs_off_only_a_plant_that_is_still_automated(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    automation._defer_due_check((plant.pk, plant.region_id, system.tenant.pk), NOW)
-    plant.refresh_from_db()
-    assert plant.next_calibration_check_at is None
-    assert not PlantEvent.objects.filter(
-        plant=plant, action="calibration_automatic_skipped"
-    ).exists()
 
 
 @pytest.mark.parametrize("change", ["feed_removed", "save_failed"])

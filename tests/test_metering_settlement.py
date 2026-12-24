@@ -98,20 +98,20 @@ def test_month_collection_splits_immutable_daily_sources_without_manual_observat
         for year, month in [(2025, 11), (2025, 12), *((2026, month) for month in range(1, 11))]
     ]
     job = jobs.get(target_date=date(2026, 9, 1))
-    prepared: list[int] = []
+    arrived: list[int] = []
 
-    def prepare(plant_id: int, now: datetime | None = None) -> None:
+    def readings_arrived(plant_id: int, start: datetime, now: datetime) -> None:
         assert connection.in_atomic_block
         assert EpiasSnapshot.objects.filter(job=job).count() == 30
-        prepared.append(plant_id)
+        arrived.append(plant_id)
 
-    monkeypatch.setattr("pyracast.plants.preparation.prepare_calibration", prepare)
+    monkeypatch.setattr("pyracast.plants.stop_checks.readings_arrived", readings_arrived)
     monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", SettlementClient)
     assert run_admitted_epias_job(job.pk, now=NOW)
     assert not run_admitted_epias_job(job.pk, now=NOW)
     snapshots = EpiasSnapshot.objects.filter(job=job).order_by("target_date")
     assert snapshots.count() == 30
-    assert prepared == [linked.plant_id]
+    assert arrived == [linked.plant_id]
     assert not ProductionObservation.objects.exists()
     for snapshot in snapshots:
         assert snapshot.source_kind == "settlement_injection"
@@ -489,28 +489,6 @@ def test_changed_pinned_identity_cannot_publish(
     job.refresh_from_db()
     assert job.status == "superseded"
     assert not EpiasSnapshot.objects.exists()
-
-
-def test_settlement_publication_persists_while_calibration_preparation_raises(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    linked = link_settlement(monkeypatch)
-    job = EpiasCollectionJob.objects.filter(source_kind="settlement_injection").first()
-    assert job is not None
-    assert job.period_end_day is not None
-    data = month_data(SETTLEMENT, job.target_date, job.period_end_day)
-
-    def fail(plant_id: int, now: datetime | None = None) -> None:
-        assert EpiasSnapshot.objects.filter(job=job).exists()
-        raise RuntimeError("Preparation interrupted")
-
-    monkeypatch.setattr("pyracast.plants.preparation.prepare_calibration", fail)
-    assert run_admitted_epias_job(job.pk, fetch=lambda *_: data, now=NOW)
-    assert EpiasSnapshot.objects.filter(job=job).count() == 31
-    job.refresh_from_db()
-    assert (job.status, job.attempts) == ("succeeded", 1)
-    plant = Plant.objects.get(pk=linked.plant_id)
-    assert plant.calibration_preparation_due_at is not None
 
 
 @pytest.mark.parametrize("revocation", ["configuration", "approval"])

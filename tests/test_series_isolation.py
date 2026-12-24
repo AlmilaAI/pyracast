@@ -2,9 +2,8 @@ import json
 
 import pytest
 
-from tests.support.domain import NOW, with_provider_site
-from tests.support.performance_history import activated_calibration, with_provider_archive
-from tests.support.series_reads import HOUR, MEMBERS, SeriesReads, days_by_date, local_day
+from tests.support.performance_history import with_provider_archive
+from tests.support.series_reads import MEMBERS, SeriesReads, days_by_date, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -29,44 +28,6 @@ def test_only_an_offered_issue_id_is_accepted_on_a_method_day(
     shown = series_reads.forecast(1, forecast_id=issue.pk)
     assert shown["selection"]["mode"] == "manual"
     assert shown["selection"]["forecast_id"] == issue.pk
-
-
-def test_active_calibration_does_not_change_the_issued_figures(
-    series_reads: SeriesReads,
-) -> None:
-    provider = with_provider_archive(series_reads)
-    provider.seed_readings()
-    series_reads.issue(-1)
-    forecast = series_reads.forecast(-1)
-    assert forecast.get("issue") is not None
-    comparison = series_reads.compare(-1, -1)
-    days = days_by_date(series_reads)
-
-    configuration = series_reads.plant.current_configuration
-    assert configuration is not None
-    activated_calibration(provider.system, configuration, 0.5, local_day(-20), NOW - HOUR)
-    assert series_reads.forecast(-1) == forecast
-    assert series_reads.compare(-1, -1) == comparison
-    assert days_by_date(series_reads)[local_day(-1).isoformat()] == days[local_day(-1).isoformat()]
-
-
-def test_active_calibration_leaves_a_live_issue_and_its_outage_scenario_unchanged(
-    series_reads: SeriesReads,
-) -> None:
-    series_reads.issue(1)
-    series_reads.outage()
-    forecast = series_reads.forecast(1)
-    assert forecast["issue"] is not None
-    assert forecast["outage_scenario"]["status"] == "estimated"
-
-    configuration = series_reads.plant.current_configuration
-    assert configuration is not None
-    activated_calibration(
-        with_provider_site(series_reads.system), configuration, 0.5, local_day(-20), NOW - HOUR
-    )
-    updated = series_reads.forecast(1)
-    assert updated["result"] == forecast["result"]
-    assert updated["outage_scenario"] == forecast["outage_scenario"]
 
 
 def test_customer_answers_never_name_the_weather_models(series_reads: SeriesReads) -> None:

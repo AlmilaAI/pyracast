@@ -2579,12 +2579,6 @@ def test_manual_days_in_another_workspace_do_not_change_available_weather(
                 unit="MWh",
                 observations=[ObservationInput(start, start + HOUR, Decimal(1), "valid")],
             )
-            from pyracast.plants.models import CalibrationRun, CalibrationStatus
-            from pyracast.plants.training import run_calibration
-
-            for run in CalibrationRun.objects.filter(plant=b, status=CalibrationStatus.PENDING):
-                completed = run_calibration(run.pk)
-                assert completed
         for _ in range(2):
             weather.reconcile()
         for message in weather.publish():
@@ -3700,28 +3694,22 @@ def test_approval_and_confirmation_stay_isolated_across_neighbor_lifecycle(
 
 
 @pytest.mark.parametrize("purge", ["before", "after", "never"])
-def test_meter_history_and_training_stay_local_through_a_handover(
+def test_meter_history_stays_local_through_a_handover(
     monkeypatch: pytest.MonkeyPatch, purge: str
 ) -> None:
     from pyracast.accounts.models import Membership, WorkspaceRole
     from pyracast.local_time import local_day_bounds
     from pyracast.metering.models import EpiasCollectionJob, EpiasConnectionRevision
-    from pyracast.plants.measurements import (
-        production_identity_current,
-        select_production_measurements,
-    )
-    from pyracast.plants.models import CalibrationRun, ProductionObservation
-    from pyracast.plants.preparation import prepare_calibration
+    from pyracast.plants.measurements import select_production_measurements
+    from pyracast.plants.models import ProductionObservation
     from pyracast.plants.production import production_history
     from pyracast.plants.production_changes import ObservationInput
-    from pyracast.plants.training import run_calibration
     from tests.support.meter_periods import Meter, collected
-    from tests.support.plant_operations import make_plant, make_provider_plant
-    from tests.support.plant_training import actual_snapshot_for
+    from tests.support.plant_operations import make_plant
     from tests.support.production_files import enter_observations, import_file
-    from tests.support.settlement_calibration import settlement
+    from tests.support.settlement_snapshots import settlement
 
-    north, a = make_provider_plant(monkeypatch, label="North")
+    north, a = make_plant(monkeypatch, label="North")
     south, b = make_plant(monkeypatch, label="South")
     Membership.objects.create(user=north.member, tenant=south.tenant, role=WorkspaceRole.VIEWER)
     meter = Meter(settlement=77)
@@ -3734,7 +3722,6 @@ def test_meter_history_and_training_stay_local_through_a_handover(
     configuration = a.current_configuration
     days = [date(2026, 10, 1) + timedelta(days=i) for i in range(7)]
     for day in days:
-        actual_snapshot_for(north, day)
         settlement(linked, configuration, day)
     settlement(linked, configuration, date(2026, 11, 8))
     start, end = local_day_bounds(days[0], configuration.timezone)
@@ -3769,13 +3756,6 @@ def test_meter_history_and_training_stay_local_through_a_handover(
         26,
     ]
     assert len(mask.providers) == 24
-    run = CalibrationRun.objects.filter(plant=a).first() or prepare_calibration(a.pk)
-    assert run is not None
-    assert run_calibration(run.pk, NOW)
-    run.refresh_from_db()
-    assert run.status == "ready"
-    assert run.dataset_sha256
-    trained = run.dataset_sha256, run.result
     client = Client()
     client.force_login(north.member)
     response = client.get(
@@ -3827,10 +3807,6 @@ def test_meter_history_and_training_stay_local_through_a_handover(
     )
     assert selection() == mask
     assert readings() == original
-    assert production_identity_current(run)
-    run.refresh_from_db()
-    assert (run.dataset_sha256, run.result) == trained
-    assert prepare_calibration(a.pk) is None
     assert not EpiasCollectionJob.objects.filter(
         connection=linked,
         connection_revision=2,

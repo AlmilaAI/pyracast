@@ -1381,7 +1381,7 @@ def test_invalid_outages_never_announce_a_saved_selection(
 ) -> None:
     from pyracast.incidents.models import IncidentRevision
     from pyracast.plants.models import MethodIssue
-    from tests.support.incident_calibration import incident
+    from tests.support.incidents import incident
     from tests.support.method_issues import VERSION
 
     system, plant, facts = retrospective_plant(monkeypatch)

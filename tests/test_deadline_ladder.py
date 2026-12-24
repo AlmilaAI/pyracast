@@ -27,8 +27,6 @@ from pyracast.notifications import jobs as notification_jobs
 from pyracast.notifications import outbox
 from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.management.commands import dispatch, worker
-from pyracast.plants import training
-from pyracast.plants.training import pending_calibration_ids
 from scripts import dev as launcher
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
@@ -147,17 +145,9 @@ def test_an_answer_body_is_read_until_the_ladder_body_deadline(
         assert error.value.too_large is False
 
 
-def test_the_calibration_time_limit_is_a_backstop_above_the_measured_fit() -> None:
-    calibration = deadlines.ACTORS["calibrate_plant"]
-
-    assert calibration.time_limit is not None
-    assert calibration.time_limit > 4 * deadlines.CALIBRATION_FIT
-
-
 def test_job_leases_are_the_ladder_leases() -> None:
     assert deadlines.ACTORS["collect_forecast"].lease == collection_jobs.LEASE_DURATION
     assert deadlines.ACTORS["collect_epias"].lease == metering_jobs.LEASE_DURATION
-    assert deadlines.ACTORS["calibrate_plant"].lease == training.LEASE_DURATION
     assert deadlines.ACTORS["revalidate_provider_account"].lease == revalidation.LEASE
     assert deadlines.ACTORS["send_forecast_reminder"].lease == notification_jobs.LEASE_DURATION
     assert deadlines.ACTORS["send_outbound_mail"].lease == outbox.LEASE_DURATION
@@ -352,7 +342,6 @@ def test_publication_stops_ten_batches_deep() -> None:
         pending_job_ids,
         metering_jobs.pending_epias_ids,
         notification_jobs.pending_notification_ids,
-        pending_calibration_ids,
         outbox.publish_due_mail,
     ):
         assert inspect.signature(pending).parameters["limit"].default == deadlines.PUBLISH_BATCH

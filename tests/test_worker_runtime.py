@@ -32,7 +32,6 @@ from pyracast.method_forecasts.scheduler import awaiting_method_issue
 from pyracast.notifications.runtime import dispatch_notifications, publish_outbound_mail
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.kinds import (
-    CALIBRATION,
     COLLECTION,
     METERING,
     METHOD_ISSUE,
@@ -42,7 +41,6 @@ from pyracast.orchestration.kinds import (
     register_actors,
 )
 from pyracast.orchestration.management.commands import worker as command
-from pyracast.plants.runtime import dispatch_calibrations
 from pyracast.shutdown import ShutdownRequest
 from tests.support.domain import NOW
 from tests.support.kinds import stub_actors
@@ -279,17 +277,6 @@ def metering_round(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> C
     return market_round(METERING.make_actor(broker), monkeypatch)
 
 
-def calibration_round(
-    broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch
-) -> Callable[[], object]:
-    actor = CALIBRATION.make_actor(broker)
-    monkeypatch.setattr("pyracast.plants.runtime._schedule", MagicMock())
-    monkeypatch.setattr(
-        "pyracast.plants.runtime.pending_calibration_ids", MagicMock(return_value=[3, 5])
-    )
-    return partial(dispatch_calibrations, actor)
-
-
 def reminder_round(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> Callable[[], object]:
     actor = REMINDER.make_actor(broker)
     monkeypatch.setattr("pyracast.notifications.runtime.enqueue_due", MagicMock())
@@ -318,7 +305,6 @@ def mail_tick(broker: RabbitmqBroker, monkeypatch: pytest.MonkeyPatch) -> Callab
 PUBLISHERS = {
     "default": collection_round,
     "epias": metering_round,
-    "calibration": calibration_round,
     "notifications": reminder_round,
     "mail": mail_tick,
 }

@@ -26,7 +26,7 @@ from django.db.models import (
     Value,
 )
 from django.db.models import Window as SqlWindow
-from django.db.models.functions import Coalesce, Greatest, Least
+from django.db.models.functions import Greatest
 from django.db.models.lookups import IsNull, LessThan
 from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
@@ -35,7 +35,7 @@ from pyracast.accounts.models import OutboundMailStatus
 from pyracast.background.broker import QueueState, queue_states
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
-from pyracast.background.lease import claimable, holding
+from pyracast.background.lease import claimable
 from pyracast.background.retry_policy import MAIL
 from pyracast.epias import TIMEZONE
 from pyracast.forecasts.jobs import ready as collection_jobs
@@ -118,11 +118,8 @@ from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.outreach.models import SenderDetails
 from pyracast.plants import production_import_jobs as import_jobs
-from pyracast.plants import training
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
-    CalibrationRun,
-    CalibrationStatus,
     ProductionImportJobStatus,
     ProductionImportStopReason,
     active_plant,
@@ -153,7 +150,6 @@ type Scope = Literal[
     "mail",
     "outreach",
     "metering",
-    "calibrations",
     "production_imports",
     "market_incidents",
     "market_acquisitions",
@@ -234,7 +230,6 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
         "resource", "resource__stopped_by"
     ),
     "metering": lambda: EpiasCollectionJob.objects.filter(active_plant("plant__")),
-    "calibrations": lambda: CalibrationRun.objects.filter(active_plant("plant__")),
     "production_imports": lambda: import_jobs.summaries().filter(active_plant("plant__")),
 }
 ACCOUNT = "approved_binding__provider_account__"
@@ -292,17 +287,6 @@ def _not_forecast_yet(window: Window) -> Q:
     return Q(pk__in=not_forecast_yet_region_ids(window.now))
 
 
-def _calibration_claimable_at() -> Greatest:
-    # A run has no due time. The claim waits for a cutoff ahead and fails a run whose cutoff lies
-    # more than one lease ahead, so a run is claimable from its cutoff, at most a lease after its
-    # creation, and never before it waits (since its creation or its latest requeue).
-    return Greatest(
-        Coalesce("available_at", "created_at"),
-        Least("cutoff_at", F("created_at") + Value(training.LEASE_DURATION)),
-    )
-
-
-# A slot settled after a restore may have gone out from the older database; it raises no alarm.
 RESTORED = Q(last_error=NotificationDeliveryError.RESTORED)
 
 
@@ -712,36 +696,6 @@ CHECKS: tuple[Check, ...] = (
         lambda window: _recent(window, status=EpiasJobStatus.FAILED),
     ),
     Check(
-        "queued_calibrations",
-        "calibrations",
-        lambda _: Q(status__in=training.WAITING),
-        alarm=False,
-    ),
-    Check(
-        "running_calibrations",
-        "calibrations",
-        lambda window: holding(CalibrationStatus.RUNNING, window.now),
-        alarm=False,
-    ),
-    Check(
-        "overdue_calibrations",
-        "calibrations",
-        lambda window: Q(
-            LessThan(_calibration_claimable_at(), window.cutoff),
-            status__in=training.WAITING,
-        ),
-    ),
-    Check(
-        "interrupted_calibrations",
-        "calibrations",
-        lambda window: claimable(CalibrationStatus.RUNNING, window.now),
-    ),
-    Check(
-        "failed_calibrations",
-        "calibrations",
-        lambda window: Q(status=CalibrationStatus.FAILED, completed_at__gte=window.recent),
-    ),
-    Check(
         "overdue_production_imports",
         "production_imports",
         lambda window: (
@@ -813,7 +767,6 @@ def _internal(scope: Scope) -> Q:
         "collections": "binding__region__tenant__is_internal",
         "deliveries": "schedule__region__tenant__is_internal",
         "metering": "plant__region__tenant__is_internal",
-        "calibrations": "plant__region__tenant__is_internal",
         "production_imports": "plant__region__tenant__is_internal",
         "mail": "internal_mail",
     }

@@ -11,7 +11,6 @@ from pyracast.background import clock as monotonic_clock
 from pyracast.background import lease
 from pyracast.background.clock import Clock
 from pyracast.background.retry_policy import (
-    CALIBRATION,
     FORECAST_MAIL,
     MAIL,
     PROVIDER_JOB,
@@ -92,9 +91,7 @@ def test_a_lease_is_claimable_once_it_ends_and_held_before() -> None:
     assert lease.holding("running", NOW) == Q(status="running", lease_expires_at__gt=NOW)
 
 
-@pytest.mark.parametrize(
-    ("policy", "last_retried"), [(PROVIDER_JOB, 2), (CALIBRATION, 2), (MAIL, 7)]
-)
+@pytest.mark.parametrize(("policy", "last_retried"), [(PROVIDER_JOB, 2), (MAIL, 7)])
 def test_each_job_kind_retries_until_its_attempts_are_spent(
     policy: RetryPolicy, last_retried: int
 ) -> None:

@@ -105,11 +105,6 @@ const config = (phase: string): NextConfig => ({
     redirects() {
         return Promise.resolve([
             {
-                source: "/app/w/:tenant(\\d+)/plants/:site(\\d+)/calibration{/}?",
-                destination: "/app/w/:tenant/plants/:site/forecast/",
-                permanent: false,
-            },
-            {
                 source: "/app/:file(manifest\\.webmanifest|sw\\.js|icons/(?:any|maskable)-(?:192|512)\\.png|icons/apple-touch-icon\\.png)/",
                 destination: "/app/:file",
                 permanent: true,

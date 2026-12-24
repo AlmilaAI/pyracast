@@ -10,7 +10,7 @@ from pyracast.shutdown import shutdown_control
 
 
 class Command(BaseCommand):
-    help = "Schedule and dispatch forecasts, reported production, calibrations and email reminders."
+    help = "Schedule and dispatch forecasts, reported production and email reminders."
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument("--loop", action="store_true")

@@ -30,8 +30,8 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import configuration_is_current
 from pyracast.plants.parameters import declaration
-from pyracast.plants.preparation import readings_changed
 from pyracast.plants.production_import_reader import MAX_PRODUCTION_IMPORT_BYTES
+from pyracast.plants.stop_checks import readings_arrived
 from pyracast.regions.models import Region, RegionStatus
 
 # How long an upload waits for its confirmation, and a confirmed one for its writing.
@@ -121,7 +121,7 @@ def finish(
             },
         )
     if first_written := _first_written(job):
-        readings_changed(job.plant_id, first_written)
+        readings_arrived(job.plant_id, first_written, timezone.now())
 
 
 def _first_written(job: ProductionImportJob) -> datetime | None:

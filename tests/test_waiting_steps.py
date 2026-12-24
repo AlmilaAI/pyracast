@@ -41,8 +41,6 @@ from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
-    PlantEvent,
-    PlantEventAction,
 )
 from pyracast.platform_admin import read_models
 from pyracast.platform_admin.read_models import plant_list_context
@@ -69,7 +67,6 @@ from tests.support.weather_loads import weather_feed
 pytestmark = pytest.mark.django_db(transaction=True)
 KEY = "steps_waiting_for_platform_admin"
 DAY = timedelta(days=1)
-HOUR = timedelta(hours=1)
 # Measured once on PostgreSQL: the fixed statements one plan-linked plant adds to the report.
 PLAN_STEP_STATEMENTS = 7
 
@@ -378,15 +375,6 @@ def site_without_plant(system: System, plant: Plant) -> None:
     )
 
 
-def automatic_calibration(system: System, plant: Plant) -> None:
-    PlantEvent.objects.create(
-        plant=plant,
-        actor=None,
-        action=PlantEventAction.CALIBRATION_AUTOMATIC_SKIPPED,
-        details={},
-    )
-
-
 @pytest.mark.parametrize(
     "state",
     [
@@ -394,7 +382,6 @@ def automatic_calibration(system: System, plant: Plant) -> None:
         manual_hold,
         discovery_waiting_for_access,
         site_without_plant,
-        automatic_calibration,
     ],
 )
 def test_states_outside_the_class_raise_no_step(

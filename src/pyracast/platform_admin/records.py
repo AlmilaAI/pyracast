@@ -34,8 +34,6 @@ from pyracast.notifications.models import NotificationDelivery, NotificationSett
 from pyracast.notifications.recipients import delivery_recipient_count
 from pyracast.plants.events import CONSOLE_PLANT_EVENT_DETAILS
 from pyracast.plants.models import (
-    CalibrationActivation,
-    CalibrationRun,
     MethodIssue,
     MethodIssueRefusal,
     MethodIssueVersion,
@@ -66,8 +64,6 @@ LIVE_ROWS: dict[type[Model], Q] = {
     NotificationDelivery: active_region("schedule__region__"),
     Plant: active_plant(),
     PlantConfiguration: active_plant("plant__"),
-    CalibrationRun: active_plant("plant__"),
-    CalibrationActivation: active_plant("plant__"),
     MethodIssue: active_plant("plant__"),
     MethodIssueVersion: active_plant("plant__"),
     MethodIssueRefusal: active_plant("plant__"),
@@ -151,8 +147,6 @@ RECORD_LABELS: dict[type[Model], StrOrPromise] = {
     OutboundMail: gettext_lazy("Account and alarm emails"),
     DispatcherStatus: gettext_lazy("Background work"),
     StopDecision: gettext_lazy("Outage decisions"),
-    CalibrationRun: gettext_lazy("Calibration runs"),
-    CalibrationActivation: gettext_lazy("Calibrations in use"),
     Plant: gettext_lazy("Plants"),
     PlantConfiguration: gettext_lazy("Technical details"),
     Region: gettext_lazy("Locations"),
@@ -337,42 +331,6 @@ class PlantEventAdmin(ReadOnlyAdmin):
         )
 
 
-class CalibrationRunAdmin(ReadOnlyAdmin):
-    list_display = ("plant", "status", "assessment", "factor", "created_at")
-    list_select_related = ("plant",)
-    readonly_fields = ("reasons",)
-    fields = (
-        "plant",
-        "status",
-        "assessment",
-        "factor",
-        "window_start",
-        "window_end",
-        "requested_by",
-        "created_at",
-        "completed_at",
-        "attempts",
-        "last_error",
-        "reasons",
-    )
-
-    def get_queryset(self, request: HttpRequest) -> QuerySet[CalibrationRun]:
-        return (
-            super()
-            .get_queryset(request)
-            .defer(
-                "dataset_manifest",
-                "production_snapshot_ids",
-                "reference_snapshot_ids",
-                "incident_revision_ids",
-            )
-        )
-
-    @admin.display(description=gettext_lazy("Reasons"))
-    def reasons(self, obj: CalibrationRun) -> str:
-        return ", ".join(obj.result.get("reasons", ()))
-
-
 class MethodIssueAdmin(ReadOnlyAdmin):
     list_display = ("plant", "origin", "target_date", "slot_at", "issued_at", "status", "mode")
     list_select_related = ("plant",)
@@ -487,8 +445,14 @@ class StopDecisionAdmin(ReadOnlyAdmin):
 
 
 class PlantAdmin(ReadOnlyAdmin):
-    list_display = ("name", "region", "automatic_calibration_enabled")
+    list_display = ("name", "region")
     list_select_related = ("region",)
+    exclude = (
+        "automatic_calibration_enabled",
+        "automatic_calibration_enabled_by",
+        "next_calibration_check_at",
+        "calibration_preparation_due_at",
+    )
     search_fields = ("name", "region__name", "region__tenant__name")
     ordering = ("name", "pk")
     show_full_result_count = False
@@ -760,7 +724,6 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
     WorkspaceAdminChange: WorkspaceAdminChangeAdmin,
     WorkspaceMemberRemoval: WorkspaceMemberRemovalAdmin,
     SupportVisit: SupportVisitAdmin,
-    CalibrationRun: CalibrationRunAdmin,
     MethodIssue: MethodIssueAdmin,
     MethodIssueVersion: MethodIssueVersionAdmin,
     MethodIssueRefusal: MethodIssueRefusalAdmin,
@@ -769,7 +732,6 @@ ADMINS: dict[type[Model], type[ReadOnlyAdmin]] = {
         (
             Tenant,
             PlantConfiguration,
-            CalibrationActivation,
         ),
         ReadOnlyAdmin,
     ),

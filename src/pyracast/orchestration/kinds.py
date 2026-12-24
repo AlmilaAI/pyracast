@@ -36,8 +36,6 @@ from pyracast.notifications.runtime import deliver_notification, deliver_outboun
 from pyracast.outreach.runtime import deliver_outreach_mail
 from pyracast.plants.models import ForecastUpdateLane
 from pyracast.plants.production_import_runtime import deliver_production_import
-from pyracast.plants.publication import PUBLICATION
-from pyracast.plants.runtime import deliver_calibration
 
 
 @dataclass(frozen=True)
@@ -54,10 +52,7 @@ class JobKind:
 
 MAIL_QUEUE = "notifications"
 BACKGROUND_QUEUE = "retrospective"
-COLLECTION = JobKind(
-    "collect_forecast", "default", partial(deliver, hooks=PUBLICATION), priority=10
-)
-CALIBRATION = JobKind("calibrate_plant", "calibration", deliver_calibration, priority=40)
+COLLECTION = JobKind("collect_forecast", "default", deliver, priority=10)
 REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification, priority=50)
 OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail, priority=10)
 
@@ -141,7 +136,6 @@ STOP_JUDGEMENT = JobKind("judge_stops", "outages", deliver_stop_judgement, prior
 OUTREACH_MAIL = JobKind("send_outreach_mail", "outreach", deliver_outreach_mail, priority=90)
 KINDS = (
     COLLECTION,
-    CALIBRATION,
     REMINDER,
     OUTBOUND_MAIL,
     *MARKET_KINDS,

@@ -20,14 +20,10 @@ def manual_observation_scope(plant_id: int, measurement_basis: str | Collection[
     return Q(plant_id=plant_id) & basis_filter
 
 
-def observation_heads(
-    *, cutoff: datetime, observation_id_cutoff: int | None = None
-) -> QuerySet[ProductionObservation]:
+def observation_heads(*, cutoff: datetime) -> QuerySet[ProductionObservation]:
     eligible = ProductionObservation.objects.filter(created_at__lte=cutoff)
-    if observation_id_cutoff is not None:
-        eligible = eligible.filter(pk__lte=observation_id_cutoff)
     # Current-head metadata enforces live uniqueness; historical replay uses only
-    # revisions available at the pinned timestamp and ID watermark.
+    # revisions available at the pinned timestamp.
     # An initial bulk load has no successors. Keep the anti-join small even before
     # PostgreSQL has statistics for the new history.
     successors = eligible.filter(supersedes_id__isnull=False, supersedes_id=OuterRef("pk"))
@@ -93,13 +89,12 @@ def resolve_window_manual_observations(
     *,
     start: datetime,
     end: datetime,
-    observation_id_cutoff: int | None = None,
 ) -> tuple[list[ProductionObservation], list[ProductionObservation]]:
     """Expand pre-fetched live candidates with boundary-overlapping rows of later runs and return
     both the full candidate set (for revert preview) and the effective in-window rows."""
     eligible = with_later_neighbours(
         list(candidates),
-        observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff).filter(
+        observation_heads(cutoff=cutoff).filter(
             manual_observation_scope(plant_id, measurement_basis),
             is_reverted=False,
             ends_at__lte=cutoff,
@@ -118,29 +113,22 @@ def select_manual_observations(
     measurement_basis: str,
     cutoff: datetime,
     *,
-    start: datetime | None = None,
-    end: datetime | None = None,
-    observation_id_cutoff: int | None = None,
+    start: datetime,
+    end: datetime,
 ) -> list[ProductionObservation]:
-    query = observation_heads(cutoff=cutoff, observation_id_cutoff=observation_id_cutoff).filter(
+    candidates = observation_heads(cutoff=cutoff).filter(
         manual_observation_scope(plant_id, measurement_basis),
         is_reverted=False,
+        starts_at__lt=end,
+        ends_at__gt=start,
         ends_at__lte=cutoff,
     )
-    if end is not None:
-        query = query.filter(starts_at__lt=end)
-    if start is not None:
-        query = query.filter(ends_at__gt=start)
-    eligible = list(query.order_by("starts_at", "id"))
-    if start is not None and end is not None:
-        _, selected = resolve_window_manual_observations(
-            eligible,
-            plant_id,
-            measurement_basis,
-            cutoff,
-            start=start,
-            end=end,
-            observation_id_cutoff=observation_id_cutoff,
-        )
-        return selected
-    return effective_entries(eligible)
+    _, selected = resolve_window_manual_observations(
+        list(candidates.order_by("starts_at", "id")),
+        plant_id,
+        measurement_basis,
+        cutoff,
+        start=start,
+        end=end,
+    )
+    return selected

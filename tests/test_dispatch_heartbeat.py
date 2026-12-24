@@ -36,7 +36,6 @@ def test_dispatcher_touches_its_heartbeat_before_every_cycle_even_after_a_failed
         "purge_expired",
         "warn_before_purge",
         "publish_outbound_mail",
-        "dispatch_calibrations",
         "dispatch_notifications",
     ):
         monkeypatch.setattr(command, name, MagicMock())
@@ -79,7 +78,6 @@ def test_the_heartbeat_is_renewed_only_after_the_broker_answers(
         "purge_expired",
         "warn_before_purge",
         "publish_outbound_mail",
-        "dispatch_calibrations",
         "dispatch_notifications",
     ):
         monkeypatch.setattr(command, name, MagicMock(return_value=0))

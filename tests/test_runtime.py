@@ -142,8 +142,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_collections", send)
     revalidation_actor, send_revalidations = MagicMock(), MagicMock(return_value=0)
     monkeypatch.setattr(command, "dispatch_revalidations", send_revalidations)
-    calibration_actor, send_calibrations = MagicMock(), MagicMock()
-    monkeypatch.setattr(command, "dispatch_calibrations", send_calibrations)
     notification_actor, send_notifications = MagicMock(), MagicMock()
     mail_actor = MagicMock()
     monkeypatch.setattr(command, "dispatch_notifications", send_notifications)
@@ -170,7 +168,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
-        calibrate_plant=lambda _: calibration_actor,
         send_forecast_reminder=lambda _: notification_actor,
         send_outbound_mail=lambda _: mail_actor,
         collect_epias=lambda _: epias_actor,
@@ -190,7 +187,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     sweep.assert_called_once_with(moment - timedelta(days=7), SWEEP_BATCH)
     send.assert_called_once_with(actor, now=moment, held_back=awaiting_method_issue)
     send_revalidations.assert_called_once_with(revalidation_actor)
-    send_calibrations.assert_called_once_with(calibration_actor)
     send_notifications.assert_called_once_with(notification_actor, mail_actor, now=moment)
     send_epias.assert_called_once()
     assert send_epias.call_args.args[0]["collect_epias"] is epias_actor
@@ -225,7 +221,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     call_command("dispatch", loop=True, poll_seconds=1)
     assert send.call_count == 2
     assert purge.call_count == 2
-    assert send_calibrations.call_count == 2
     assert send_notifications.call_count == 2
     assert send_epias.call_count == 2
     assert send_method_issues.call_count == 2
@@ -249,7 +244,6 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
 
     broker, actor, worker = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(command, "make_broker", lambda: broker)
-    calibration_registration = MagicMock()
     notification_registration = MagicMock()
     mail_registration = MagicMock()
     epias_registration = MagicMock()
@@ -260,7 +254,6 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     stub_actors(
         monkeypatch,
         collect_forecast=lambda _: actor,
-        calibrate_plant=calibration_registration,
         send_forecast_reminder=notification_registration,
         send_outbound_mail=mail_registration,
         collect_epias=epias_registration,
@@ -280,7 +273,6 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         worker_threads=2,
         queues={
             "default",
-            "calibration",
             "epias",
             "method",
             "retrospective",
@@ -288,7 +280,6 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
             "outreach",
         },
     )
-    calibration_registration.assert_called_once_with(broker)
     notification_registration.assert_called_once_with(broker)
     mail_registration.assert_called_once_with(broker)
     epias_registration.assert_called_once_with(broker)
@@ -349,7 +340,6 @@ def test_commands_handle_termination_and_restore_previous_handlers(
         monkeypatch.setattr(command, "RETENTION", ())
         for operation in (
             "dispatch_collections",
-            "dispatch_calibrations",
             "dispatch_notifications",
             "dispatch_epias",
         ):
@@ -436,7 +426,6 @@ def test_dispatch_repeats_after_poll_timeout_until_stop_requested(
         "warn_before_purge",
         "publish_outbound_mail",
         "dispatch_collections",
-        "dispatch_calibrations",
         "dispatch_notifications",
     ):
         monkeypatch.setattr(command, operation, MagicMock())

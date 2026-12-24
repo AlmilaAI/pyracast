@@ -74,7 +74,7 @@ def test_scientific_check_runs_both_validations_after_successful_sync(
         assert len(commands) == 1
         return
     repository = Path(check_scientific.__file__).resolve().parents[1]
-    assert commands[1][1:] == ["-c", check_scientific.SMOKE, str(repository)]
+    assert commands[1][1:] == ["-c", check_scientific.SMOKE]
     assert commands[2:] == [
         [commands[1][0], str(repository / "scripts" / "forecast_method_reference.py")]
     ]
