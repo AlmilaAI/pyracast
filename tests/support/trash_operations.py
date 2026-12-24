@@ -100,8 +100,8 @@ PURGED = frozenset(
         "regions.RegionLocationChangeRequest",
     }
 )
-# Retain quota and delivery outcomes after clearing private references.
-DETACHED = frozenset({"forecasts.RequestAttempt", "notifications.OutboundMail"})
+# Retain quota, delivery outcomes and sent offers after clearing private references.
+DETACHED = frozenset({"forecasts.RequestAttempt", "notifications.OutboundMail", "outreach.Offer"})
 
 
 def sibling(system: System) -> tuple[Region, SiteBinding]:

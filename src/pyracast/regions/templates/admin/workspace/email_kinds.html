@@ -1,0 +1,4 @@
+{% load i18n %}{% if kinds %}<nav class="panel" aria-label="{% translate "Kind of email" %}"><ul class="rows rows--tight">
+  {% for kind in kinds %}<li class="row"><div class="row-main">{% if kind.chosen %}<p class="row-title-plain" aria-current="page">{{ kind.label }}</p>{% else %}<a class="row-title" href="{{ kind.address }}">{{ kind.label }}</a>{% endif %}
+    <p class="row-meta">{{ kind.explanation }}</p></div>{% if kind.chosen %}<span class="badge badge--approved">{% translate "Chosen" %}</span>{% endif %}</li>{% endfor %}
+</ul></nav>{% endif %}

@@ -1,0 +1,426 @@
+from collections.abc import Iterator
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+from django.contrib.auth.models import User
+from django.core.mail import EmailMultiAlternatives
+from django.db import IntegrityError, transaction
+from django.test import override_settings
+from django.utils import timezone
+
+from pyracast.accounts.authorization import Platform
+from pyracast.errors import ConflictError, DomainError
+from pyracast.mail.errors import NotSentError
+from pyracast.orchestration.restore_hold import hold_after_restore
+from pyracast.outreach import offer_operations, offer_terms, operations, queue
+from pyracast.outreach.models import (
+    HeldBack,
+    Offer,
+    OfferCounter,
+    OfferState,
+    OutreachFile,
+    OutreachMail,
+    OutreachStatus,
+)
+from pyracast.outreach.offer_operations import OfferAnswer
+from pyracast.outreach.people import Firm
+from pyracast.plants.models import Plant
+from tests.support.concurrency import behind_open_transaction
+from tests.support.offers import (
+    SENTENCE,
+    answer,
+    planned_offer,
+    plant_of,
+    terms_for,
+    typed_firm,
+    write_offer,
+)
+from tests.support.outreach import (
+    CONNECTED,
+    NOON,
+    Mailbox,
+    firm_with_team,
+    local,
+    plan,
+    platform_operator,
+    seen,
+    sender,
+)
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+LEAVES = NOON + timedelta(minutes=5)
+WEEK_LATER = local("2026-12-31 14:30")
+
+
+@pytest.fixture(autouse=True)
+def mailbox(monkeypatch: pytest.MonkeyPatch) -> Iterator[type[Mailbox]]:
+    monkeypatch.setattr(timezone, "now", lambda: NOON)
+    Mailbox.reset()
+    with override_settings(**CONNECTED):
+        yield Mailbox
+    Mailbox.reset()
+
+
+@pytest.fixture
+def operator() -> User:
+    user = platform_operator()
+    sender(user)
+    return user
+
+
+@pytest.fixture
+def firm() -> Firm:
+    firm, _user = firm_with_team()
+    plant_of(firm)
+    return firm
+
+
+def at(monkeypatch: pytest.MonkeyPatch, moment: datetime) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+
+
+def sent_offer(operator: User, firm: Firm, **changes: object) -> Offer:
+    offer = planned_offer(operator, firm, NOON, **changes)
+    queue.send_outreach_mail(offer.mail_id, LEAVES)
+    offer.mail.refresh_from_db()
+    assert offer.mail.status == OutreachStatus.SENT
+    return offer
+
+
+def reminder_of(operator: User, offer: Offer) -> OutreachMail:
+    submission = offer_operations.write_reminder(Platform(operator), offer.mail_id)
+    return OutreachMail.objects.get(submission=submission)
+
+
+def held(row: OutreachMail) -> tuple[str, str]:
+    row.refresh_from_db()
+    return row.status, row.held_back
+
+
+def test_an_offer_leaves_with_its_pdf_and_stays_as_it_was_sent(
+    operator: User, firm: Firm, mailbox: type[Mailbox], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent_offer(operator, firm)
+    (message,) = mailbox.sent
+    assert isinstance(message, EmailMultiAlternatives)
+    ((name, content, kind),) = [tuple(part) for part in message.attachments]
+    assert (name, kind) == ("Pyracast-Teklif-2026-13.pdf", "application/pdf")
+    assert message.subject == "Örnek GES için 2027 tahmin hizmeti teklifi"
+    assert "Sayın Ayşe Gök," in str(message.body)  # noqa: RUF001 -- Turkish copy.
+    assert "84.000 TL + KDV" in str(message.body)
+
+    monkeypatch.setattr(offer_terms, "TERMS_VERSION", "2027-06")
+    Plant.objects.update(name="Yeni ad")
+    operations.save_sender(
+        Platform(operator), operations.Signature("Başka Ad", "0500", "Örnek Mah. No: 2")
+    )
+    with pytest.raises(ConflictError, match="no longer be changed"):
+        offer_operations.rewrite_offer(
+            Platform(operator), offer.mail.submission, terms_for(firm, net_price=Decimal(1000))
+        )
+    kept = Offer.objects.get()
+    assert bytes(OutreachFile.objects.get(mail=kept.mail).content) == content
+    assert (kept.number, kept.state, kept.issued_on) == ("2026-13", "open", date(2026, 12, 24))
+    assert (kept.net_price, kept.total_price) == (Decimal(84000), Decimal(100800))
+    assert (kept.plant_name, kept.seller_name) == ("Örnek GES", "Deniz Örnek")
+    assert kept.terms_version == "2026-12"
+
+
+def test_what_leaves_is_what_he_looked_at(operator: User, firm: Firm) -> None:
+    submission = write_offer(operator, firm)
+    looked = seen(submission, NOON)
+    offer_operations.rewrite_offer(
+        Platform(operator), submission, terms_for(firm, net_price=Decimal(90000))
+    )
+    with pytest.raises(ConflictError):
+        operations.plan_mails(Platform(operator), submission, looked, operations.When.SOON)
+    assert Offer.objects.get().state == OfferState.DRAFT
+
+
+def test_a_form_sent_twice_takes_one_number(operator: User, firm: Firm) -> None:
+    submission = uuid4()
+    write_offer(operator, firm, submission)
+    write_offer(operator, firm, submission, net_price=Decimal(90000))
+    assert Offer.objects.get().net_price == 90000
+    assert OfferCounter.objects.get().last == 13
+
+
+def test_a_number_starts_again_each_year(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_offer(operator, firm)
+    # Istanbul is in the new year three hours before UTC.
+    at(monkeypatch, local("2027-01-01 00:30"))
+    write_offer(operator, firm)
+    assert sorted(offer.number for offer in Offer.objects.all()) == ["2026-13", "2027-1"]
+
+
+def test_a_stopped_offer_is_a_draft_again_and_its_number_stays_used(
+    operator: User, firm: Firm
+) -> None:
+    first = planned_offer(operator, firm, NOON)
+    operations.stop(Platform(operator), [first.mail_id])
+    first.refresh_from_db()
+    assert (first.state, first.number, first.issued_on) == ("draft", "2026-14", None)
+    assert not OutreachFile.objects.exists()
+    second = planned_offer(operator, firm, NOON)
+    assert second.number == "2026-15"
+
+
+def test_two_offers_at_once_for_one_plant(operator: User, firm: Firm) -> None:
+    submissions = [write_offer(operator, firm) for _ in range(2)]
+
+    def second() -> None:
+        with pytest.raises(ConflictError, match="2026-13 holds this plant"):
+            plan(operator, submissions[1], NOON)
+
+    behind_open_transaction(
+        lambda: plan(operator, submissions[0], NOON), second, expect_waiter="blocks"
+    )
+    assert sorted(Offer.objects.values_list("state", flat=True)) == ["draft", "open"]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_database_holds_one_open_offer_for_a_plant(
+    operator: User, firm: Firm, known: bool
+) -> None:
+    to = firm if known else typed_firm(operator)
+    planned_offer(operator, to, NOON)
+    write_offer(operator, to, starts_on=date(2027, 12, 31), ends_on=date(2028, 12, 30))
+    draft = Offer.objects.filter(state=OfferState.DRAFT)
+    issued = {
+        "state": OfferState.OPEN,
+        "issued_on": date(2026, 12, 24),
+        "seller_name": "Deniz",
+        "seller_mailbox": "deniz@posta.example",
+    }
+    with pytest.raises(IntegrityError), transaction.atomic():
+        draft.update(**issued)
+    assert draft.update(starts_on=date(2028, 1, 1), **issued) == 1
+
+
+def test_periods_may_touch_but_not_share_a_day(operator: User, firm: Firm) -> None:
+    planned_offer(operator, firm, NOON)
+    shared = write_offer(operator, firm, starts_on=date(2027, 12, 31), ends_on=date(2028, 12, 30))
+    with pytest.raises(ConflictError, match="2026-13"):
+        plan(operator, shared, NOON)
+    offer_operations.rewrite_offer(
+        Platform(operator),
+        shared,
+        terms_for(firm, starts_on=date(2028, 1, 1), ends_on=date(2028, 12, 31)),
+    )
+    assert plan(operator, shared, NOON)
+
+
+def test_an_offer_ends_at_midnight_in_istanbul(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent_offer(operator, firm, valid_until=date(2026, 12, 29))
+    next_offer = write_offer(operator, firm)
+    at(monkeypatch, local("2026-12-29 23:59"))
+    with pytest.raises(ConflictError, match="2026-13"):
+        plan(operator, next_offer, local("2026-12-29 23:59"))
+    midnight = local("2026-12-30 00:00")
+    at(monkeypatch, midnight)
+    assert plan(operator, next_offer, midnight)
+
+
+def test_an_offer_past_its_last_day_does_not_leave(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    offer = planned_offer(operator, firm, NOON, valid_until=date(2026, 12, 24))
+    queue.send_outreach_mail(offer.mail_id, local("2026-12-25 00:01"))
+    assert mailbox.sent == []
+    assert held(offer.mail)[0] == "draft"
+    offer.refresh_from_db()
+    assert offer.state == OfferState.DRAFT
+
+
+def test_an_offer_waits_for_no_plant_of_another_company(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    offer = planned_offer(operator, firm, NOON)
+    region = Plant.objects.get().region
+    region.deleted_at = NOON
+    region.save(update_fields=["deleted_at"])
+    queue.send_outreach_mail(offer.mail_id, LEAVES)
+    assert mailbox.sent == []
+    assert held(offer.mail) == ("draft", HeldBack.PLANT_GONE)
+
+
+def test_an_offer_that_may_have_left_counts_as_open(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    offer = planned_offer(operator, firm, NOON)
+
+    def lose_the_answer() -> None:
+        raise ConnectionResetError
+
+    mailbox.on_send = lose_the_answer
+    queue.send_outreach_mail(offer.mail_id, LEAVES)
+    assert held(offer.mail)[0] == "uncertain"
+    with pytest.raises(ConflictError, match="2026-13"):
+        plan(operator, write_offer(operator, firm), NOON)
+    answer(operator, offer.mail, OfferAnswer.UNDELIVERED)
+    assert plan(operator, write_offer(operator, firm), NOON)
+
+
+def test_an_acceptance_is_kept_word_for_word(operator: User, firm: Firm) -> None:
+    offer = sent_offer(operator, firm)
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, date(2026, 12, 24), "Fatura ocakta")
+    offer.refresh_from_db()
+    assert (offer.state, offer.accepted_by, offer.accepted_role) == (
+        "accepted",
+        "Ayşe Gök",
+        "Genel Müdür",
+    )
+    assert (offer.accepted_on, offer.acceptance) == (date(2026, 12, 24), SENTENCE)
+    offer.mail.refresh_from_db()
+    assert (offer.mail.outcome, offer.mail.note) == ("answered", "Fatura ocakta")
+
+
+def test_an_acceptance_holds_the_plant_after_the_offer_would_have_ended(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent_offer(operator, firm, valid_until=date(2026, 12, 29))
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, date(2026, 12, 24))
+    later = local("2026-12-30 11:00")
+    at(monkeypatch, later)
+    with pytest.raises(ConflictError, match="2026-13"):
+        plan(operator, write_offer(operator, firm), later)
+
+
+def test_a_late_acceptance_needs_a_new_offer(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent_offer(operator, firm, valid_until=date(2026, 12, 29))
+    at(monkeypatch, local("2026-12-30 11:00"))
+    with pytest.raises(DomainError, match="Send a new offer"):
+        answer(operator, offer.mail, OfferAnswer.ACCEPTED, date(2026, 12, 30))
+    offer.refresh_from_db()
+    assert offer.state == OfferState.OPEN
+    # Read late, given in time.
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, date(2026, 12, 29))
+    offer.refresh_from_db()
+    assert offer.state == OfferState.ACCEPTED
+
+
+@pytest.mark.parametrize("on", [date(2026, 12, 23), date(2026, 12, 25)])
+def test_an_acceptance_comes_after_the_offer_and_not_tomorrow(
+    operator: User, firm: Firm, on: date
+) -> None:
+    offer = sent_offer(operator, firm)
+    with pytest.raises(DomainError, match="between"):
+        answer(operator, offer.mail, OfferAnswer.ACCEPTED, on)
+
+
+def test_an_ended_offer_frees_the_plant_and_cannot_return_over_a_new_one(
+    operator: User, firm: Firm
+) -> None:
+    offer = sent_offer(operator, firm)
+    answer(operator, offer.mail, OfferAnswer.NEW_TERMS)
+    planned_offer(operator, firm, NOON)
+    with pytest.raises(ConflictError, match="2026-14"):
+        answer(operator, offer.mail, OfferAnswer.TALKING)
+
+
+def test_a_reminder_goes_once_after_seven_days_into_the_same_thread(
+    operator: User, firm: Firm, mailbox: type[Mailbox], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent_offer(operator, firm)
+    at(monkeypatch, local("2026-12-31 13:56"))
+    with pytest.raises(DomainError, match="seven days"):
+        reminder_of(operator, offer)
+    at(monkeypatch, WEEK_LATER)
+    reminder = reminder_of(operator, offer)
+    assert reminder_of(operator, offer) == reminder
+    plan(operator, reminder.submission, WEEK_LATER)
+    queue.send_outreach_mail(reminder.pk, WEEK_LATER + timedelta(minutes=5))
+    first, second = mailbox.sent
+    assert first.extra_headers["Message-ID"]
+    assert second.extra_headers["In-Reply-To"] == first.extra_headers["Message-ID"]
+    assert second.extra_headers["References"] == first.extra_headers["Message-ID"]
+    assert second.subject == f"Re: {first.subject}"
+    assert second.attachments == []
+    assert "24 Aralık 2026 günü Örnek GES" in str(second.body)  # noqa: RUF001 -- Turkish copy.
+    assert reminder_of(operator, offer) == reminder
+
+
+def test_an_answer_recorded_while_a_reminder_waits_ends_it(
+    operator: User, firm: Firm, mailbox: type[Mailbox], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent_offer(operator, firm)
+    at(monkeypatch, WEEK_LATER)
+    reminder = reminder_of(operator, offer)
+    plan(operator, reminder.submission, WEEK_LATER)
+    answer(operator, offer.mail, OfferAnswer.TALKING)
+    queue.send_outreach_mail(reminder.pk, WEEK_LATER + timedelta(minutes=5))
+    assert len(mailbox.sent) == 1
+    assert not OutreachMail.objects.filter(pk=reminder.pk).exists()
+
+
+def test_a_reminder_checks_its_offer_just_before_it_leaves(
+    operator: User, firm: Firm, mailbox: type[Mailbox], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent_offer(operator, firm)
+    at(monkeypatch, WEEK_LATER)
+    reminder = reminder_of(operator, offer)
+    plan(operator, reminder.submission, WEEK_LATER)
+    Offer.objects.filter(pk=offer.pk).update(state=OfferState.DECLINED)
+    queue.send_outreach_mail(reminder.pk, WEEK_LATER + timedelta(minutes=5))
+    assert len(mailbox.sent) == 1
+    assert held(reminder) == ("draft", HeldBack.OFFER_ANSWERED)
+    offer.refresh_from_db()
+    assert offer.number == "2026-13"
+
+
+def test_an_ended_offer_gets_no_reminder(
+    operator: User, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent_offer(operator, firm, valid_until=date(2026, 12, 30))
+    at(monkeypatch, WEEK_LATER)
+    with pytest.raises(DomainError, match="seven days"):
+        reminder_of(operator, offer)
+
+
+def test_a_mail_the_server_refused_gives_the_offer_a_new_number(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    offer = planned_offer(operator, firm, NOON)
+
+    def refuse() -> None:
+        raise NotSentError("not taken")
+
+    mailbox.on_send = refuse
+    moment = LEAVES
+    while held(offer.mail)[0] != "draft":
+        queue.send_outreach_mail(offer.mail_id, moment)
+        moment += timedelta(hours=1)
+        assert moment < LEAVES + timedelta(days=2)
+    offer.refresh_from_db()
+    assert (offer.state, offer.number) == ("draft", "2026-14")
+
+
+def test_after_a_restore_a_planned_offer_may_have_left(operator: User, firm: Firm) -> None:
+    offer = planned_offer(operator, firm, NOON)
+    hold_after_restore("recovery", LEAVES)
+    assert held(offer.mail)[0] == "uncertain"
+    offer.refresh_from_db()
+    assert (offer.state, offer.number) == ("open", "2026-13")
+    write_offer(operator, firm)
+    assert Offer.objects.order_by("counter").last().counter > 50  # type: ignore[union-attr]
+
+
+def test_a_copy_to_the_operator_has_the_pdf_and_binds_nobody(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    submission = write_offer(operator, firm)
+    copy = operations.send_copy(Platform(operator), submission, seen(submission, NOON))
+    assert copy is not None
+    queue.send_outreach_mail(copy.pk, NOON)
+    (message,) = mailbox.sent
+    assert message.to == [operator.email]
+    assert len(message.attachments) == 1
+    assert Offer.objects.get().state == OfferState.DRAFT

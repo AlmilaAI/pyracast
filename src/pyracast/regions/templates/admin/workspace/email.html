@@ -6,17 +6,19 @@
 {% block lead %}{% if row.mail.status == "planned" %}<p class="lead">{% translate "You can close this page." %}</p>{% endif %}{% endblock %}
 {% block content %}<div class="form-page">
   {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
-  {% if not form %}<div class="callout callout--warn">
+  {% if row.mail.status == "planned" or row.mail.status == "sending" %}<div class="callout callout--warn">
     {% if row.stoppable %}<p><strong>{% blocktranslate with time=row.departure %}Leaves {{ time }}.{% endblocktranslate %}</strong> {% translate "You can stop it until then." %}{% if row.reason %} {{ row.reason }}{% endif %}</p>
     <form method="post" action="{% url 'admin:workspace_emails_stop' %}">{% csrf_token %}<input type="hidden" name="mail" value="{{ row.mail.pk|unlocalize }}"><button type="submit" class="btn">{% translate "Stop" %}</button></form>
     {% else %}<p>{% translate "It is leaving now and can no longer be stopped." %}</p>{% endif %}
   </div>{% elif row.mail.status == "uncertain" %}<p class="callout callout--warn">{% translate "The connection broke while it was leaving. Look in the mailbox's sent folder; it is not sent again by itself." %}</p>{% endif %}
+  {% if reminded %}<p class="callout"><a class="text-link" href="{% url 'admin:workspace_email_offer_answer' reminded.mail_id %}">{% blocktranslate with number=reminded.number %}Offer {{ number }}: record the answer there{% endblocktranslate %}</a></p>{% endif %}
   <section class="panel" aria-labelledby="email-title"><div class="panel-head"><h2 id="email-title">{% translate "Email" %}</h2><span class="badge badge--{{ row.state.badge }}">{{ row.state.label }}</span></div>
     <dl class="facts facts--compact">
       <div><dt>{% translate "To" context "email recipient" %}</dt><dd><span class="cell"><span>{{ row.who }}</span>{% if row.mail.recipient_name %}<span class="row-meta">{{ row.mail.address }}</span>{% endif %}</span></dd></div>
       <div><dt>{% translate "Company" %}</dt><dd>{% if row.mail.workspace_deleted %}{{ firm.name }}{% else %}<a class="text-link" href="{% url 'admin:workspace_email_firm' %}?{{ firm_query }}">{{ firm.name }}</a>{% endif %}</dd></div>
       <div><dt>{% translate "Written" context "email" %}</dt><dd>{{ row.mail.created_at|date:"j M H:i" }}</dd></div>
       {% if row.mail.finished_at %}<div><dt>{% if row.mail.status == "sent" %}{% translate "Sent" %}{% else %}{% translate "Tried" context "email" %}{% endif %}</dt><dd>{{ row.mail.finished_at|date:"j M H:i" }}</dd></div>{% endif %}
+      {% if file %}<div><dt>{% translate "Attached" context "file" %}</dt><dd><a class="text-link" href="{% url 'admin:workspace_email_file' row.mail.pk %}" target="_blank" rel="noopener">{{ file }}</a></dd></div>{% endif %}
     </dl>
     <details class="disclosure"><summary>{% translate "The email" %}</summary><iframe class="mail-view" sandbox="allow-same-origin" src="{% url 'admin:workspace_email_preview' row.mail.pk %}" title="{% translate "The email as its reader sees it" %}"></iframe></details>
   </section>

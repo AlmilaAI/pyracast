@@ -1,4 +1,4 @@
-{% autoescape off %}{{ message }}
+{% autoescape off %}{% block body %}{{ message }}{% endblock %}
 
 Saygılarımla,
 

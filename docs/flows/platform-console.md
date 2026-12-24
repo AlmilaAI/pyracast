@@ -34,7 +34,7 @@ review plants and workspaces, change settings and read records.
   platform administrator and reviews. Operations lists production imports without file names or contents,
   open forecast updates of eligible workspaces and links to every record list.
 - Emails writes the operator's own text to chosen people of one company
-  ([email-transport](email-transport.md#emails-to-companies)).
+  ([email-transport](email-transport.md#emails-to-companies)), or a numbered [offer](company-offers.md) to one.
 
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the

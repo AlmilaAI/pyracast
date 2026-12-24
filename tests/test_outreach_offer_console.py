@@ -1,0 +1,275 @@
+from collections.abc import Iterator
+from datetime import date, timedelta
+from decimal import Decimal
+from html import unescape
+from io import BytesIO
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client, override_settings
+from django.urls import reverse
+from django.utils import timezone
+from pypdf import PdfReader
+
+from pyracast.outreach import queue
+from pyracast.outreach.models import Offer, OfferState, OutreachMail
+from pyracast.outreach.people import Firm, team
+from pyracast.platform_admin.outreach_offer_forms import LiraField, OfferForm
+from tests.support.api import verified_admin
+from tests.support.offers import SENTENCE, planned_offer, plant_of, typed_firm
+from tests.support.outreach import CONNECTED, NOON, Mailbox, firm_with_team, local, sender
+from tests.support.passkeys import PasskeyDevice
+from tests.support.step_up import with_proof
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+LEAVES = NOON + timedelta(minutes=5)
+WEEK_LATER = local("2026-12-31 14:30")
+TURKISH = {"accept-language": "tr"}
+FORM = {
+    "legal_name": "Örnek Enerji Üretim A.Ş.",
+    "price": "84.000",
+    "starts_on": "2027-01-01",
+    "ends_on": "2027-12-31",
+    "valid_until": "2027-01-31",
+}
+
+
+@pytest.fixture(autouse=True)
+def mailbox(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    Mailbox.reset()
+    monkeypatch.setattr(timezone, "now", lambda: NOON)
+    with override_settings(**CONNECTED):
+        yield
+
+
+@pytest.fixture
+def firm() -> Firm:
+    firm, _user = firm_with_team()
+    plant_of(firm)
+    return firm
+
+
+@pytest.fixture
+def console() -> Client:
+    client, user = verified_admin()
+    User.objects.filter(pk=user.pk).update(email="deniz@operator.example")
+    factor = PasskeyDevice().seed(user, "Phone")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=factor.type, id=factor.pk)
+    user.refresh_from_db()
+    sender(user)
+    return client
+
+
+def operator() -> User:
+    return User.objects.get(email="deniz@operator.example")
+
+
+def url(name: str, *args: object) -> str:
+    return reverse(f"admin:workspace_{name}", args=args)
+
+
+def text(response: Any, status: int = 200) -> str:
+    assert response.status_code == status, response.content[:400]
+    return " ".join(unescape(response.content.decode()).split())
+
+
+def write(client: Client, firm: Firm, **changes: Any) -> Any:
+    page = client.get(url("email_offer"), {"firm": firm.tenant_id, "to": team(firm)[0].key})
+    plant = page.context["form"].initial["plant"]
+    query = f"?firm={firm.tenant_id}&to={team(firm)[0].key}"
+    data = {"submission": str(uuid4()), "plant": plant} | FORM | changes
+    return client.post(url("email_offer") + query, data)
+
+
+def sent(console: Client, firm: Firm, **changes: Any) -> Offer:
+    offer = planned_offer(operator(), firm, timezone.now(), **changes)
+    queue.send_outreach_mail(offer.mail_id, timezone.now() + timedelta(minutes=5))
+    return offer
+
+
+def test_an_offer_goes_from_the_form_to_its_acceptance(console: Client, firm: Firm) -> None:
+    query = {"firm": str(firm.tenant_id), "to": team(firm)[0].key}
+    page = text(console.get(url("email_text"), query, headers=TURKISH))
+    assert "Bedel, dönem ve koşullar; PDF ekli" in page
+    form = text(console.get(url("email_offer"), query, headers=TURKISH))
+    assert "Yüzde 20 KDV eklenir. Tek fatura, 30 gün vade." in form
+    assert "Bu tarihe kadar tekliften dönemezsiniz." in form
+    written = write(console, firm)
+    submission = OutreachMail.objects.get().submission
+    assert written.headers["Location"] == url("email_look", submission)
+
+    look = console.get(url("email_look", submission), headers=TURKISH)
+    assert "Pyracast-Teklif-2026-13.pdf" in text(look)
+    assert "Gidince teklif 31 Ocak 2027 gününe kadar sizi bağlar." in text(look)
+    file = console.get(url("email_draft_file", submission))
+    assert file.headers["Content-Type"] == "application/pdf"
+    assert "84.000 TL" in PdfReader(BytesIO(file.content)).pages[0].extract_text()
+    console.post(url("email_look", submission), {"seen": look.context["seen"], "when": "soon"})
+    offer = Offer.objects.get()
+    assert offer.state == OfferState.OPEN
+    queue.send_outreach_mail(offer.mail_id, LEAVES)
+
+    index = text(console.get(url("emails"), headers=TURKISH))
+    assert "Sizi bağlayan teklifler" in index
+    assert "84.000 TL + KDV" in index
+    assert "31 Ocak 2027 gününe kadar geçerli" in index
+    assert console.get(url("email", offer.mail_id)).headers["Location"] == url(
+        "email_offer_answer", offer.mail_id
+    )
+    assert console.get(url("email_file", offer.mail_id)).content == file.content
+    accepted = {
+        "answer": "accepted",
+        "accepted_by": "Ayşe Gök",
+        "accepted_role": "Genel Müdür",
+        "accepted_on": "2026-12-24",
+        "acceptance": SENTENCE,
+    }
+    console.post(url("email_offer_answer", offer.mail_id), accepted)
+    offer.refresh_from_db()
+    assert (offer.state, offer.accepted_role) == ("accepted", "Genel Müdür")
+    page = text(console.get(url("email_offer_answer", offer.mail_id), headers=TURKISH))
+    assert "Kabul edildi" in page
+    assert SENTENCE in page
+
+
+def test_an_acceptance_without_its_evidence_is_not_saved(console: Client, firm: Firm) -> None:
+    offer = sent(console, firm)
+    response = console.post(url("email_offer_answer", offer.mail_id), {"answer": "accepted"})
+    assert text(response, 400).count("Needed for an acceptance.") >= 4
+    offer.refresh_from_db()
+    assert offer.state == OfferState.OPEN
+
+
+def test_a_late_acceptance_is_told_at_its_field(
+    console: Client, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent(console, firm, valid_until=date(2026, 12, 25))
+    monkeypatch.setattr(timezone, "now", lambda: WEEK_LATER)
+    data = {
+        "answer": "accepted",
+        "accepted_by": "Ayşe Gök",
+        "accepted_role": "Genel Müdür",
+        "accepted_on": "2026-12-31",
+        "acceptance": SENTENCE,
+    }
+    page = url("email_offer_answer", offer.mail_id)
+    response = console.post(page, data, headers=TURKISH)
+    assert "Teklif bu yanıttan önce, 25 Aralık 2026 günü doldu. Yeni teklif gönderin." in text(  # noqa: RUF001 -- Turkish copy.
+        response, 400
+    )
+    assert "Süresi doldu" in text(console.get(page, headers=TURKISH))
+
+
+def test_the_next_offer_starts_from_the_last(console: Client, firm: Firm) -> None:
+    write(console, firm, price="96.000,50", valid_until="2027-01-15")
+    other, _user = firm_with_team("Göl Örnek")
+    plant_of(other, "Göl GES")
+    query = {"firm": other.tenant_id, "to": team(other)[0].key}
+    initial = console.get(url("email_offer"), query).context["form"].initial
+    assert (initial["price"], initial["valid_until"]) == ("96.000,50", date(2027, 1, 15))
+    assert "legal_name" not in initial
+    again = console.get(url("email_offer"), {"firm": firm.tenant_id, "to": team(firm)[0].key})
+    assert again.context["form"].initial["legal_name"] == FORM["legal_name"]
+
+
+def test_the_plant_of_another_company_cannot_be_offered(console: Client, firm: Firm) -> None:
+    other, _user = firm_with_team("Göl Örnek")
+    response = write(console, firm, plant=plant_of(other).pk)
+    assert response.status_code == 400
+    assert not Offer.objects.exists()
+
+
+def test_a_draft_offer_is_changed_on_its_own_page(console: Client, firm: Firm) -> None:
+    write(console, firm)
+    submission = OutreachMail.objects.get().submission
+    assert console.get(url("email_edit", submission)).status_code == 404
+    page = console.get(url("email_offer_edit", submission))
+    assert 'value="84.000"' in text(page)
+    plant = page.context["form"].initial["plant"]
+    console.post(
+        url("email_offer_edit", submission),
+        FORM | {"submission": submission, "plant": getattr(plant, "pk", plant), "price": "90.000"},
+    )
+    assert Offer.objects.get().total_price == Decimal(108000)
+
+
+def test_an_offer_goes_to_one_person(console: Client, firm: Firm) -> None:
+    typed_firm(operator())
+    response = console.get(url("email_offer"), {"firm": firm.tenant_id}, follow=True)
+    assert "An offer goes to one person." in text(response)
+
+
+def test_a_reminder_needs_a_look_at_the_inbox(
+    console: Client, firm: Firm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offer = sent(console, firm)
+    assert "Prepare the reminder" not in text(console.get(url("emails")))
+    monkeypatch.setattr(timezone, "now", lambda: WEEK_LATER)
+    assert "Hatırlatmayı hazırla" in text(console.get(url("emails"), headers=TURKISH))  # noqa: RUF001 -- Turkish copy.
+    response = console.post(url("email_reminder", offer.mail_id), follow=True, headers=TURKISH)
+    look = text(response)
+    assert "Gelen kutuma baktım, yanıt yok" in look  # noqa: RUF001 -- Turkish copy.
+    assert url("email_offer_answer", offer.mail_id) in look
+    reminder = OutreachMail.objects.get(kind="reminder")
+    address = url("email_look", reminder.submission)
+    pressed = {"seen": response.context["seen"], "when": "soon"}
+    assert "Look in your inbox first." in text(console.post(address, pressed), 400)
+    console.post(address, pressed | {"inbox_checked": "on"})
+    reminder.refresh_from_db()
+    assert reminder.status == "planned"
+    waiting = text(console.get(url("email", reminder.pk)))
+    assert "record the answer there" in waiting
+
+
+def test_a_reminder_that_comes_too_early_is_refused_in_words(console: Client, firm: Firm) -> None:
+    offer = sent(console, firm)
+    response = console.post(url("email_reminder", offer.mail_id), follow=True)
+    assert "seven days after an offer" in text(response)
+
+
+@pytest.mark.parametrize(
+    ("typed", "price"),
+    [
+        ("84.000", "84000"),
+        ("84,000", "84000"),
+        ("84000", "84000"),
+        ("84.000,50 TL", "84000.50"),
+        ("84,000.50", "84000.50"),
+        ("1.250.000", "1250000"),
+        ("9.999.999,99", "9999999.99"),
+        ("84.0", None),
+        ("8.40.000", None),
+        ("84.000.50", None),
+        ("99", None),
+        ("10.000.000", None),
+        ("-84.000", None),
+    ],
+)
+def test_a_price_is_read_as_it_is_written(typed: str, price: str | None) -> None:
+    form = OfferForm(Firm("Göl Örnek"), {"price": typed})
+    assert isinstance(form.fields["price"], LiraField)
+    assert ("price" in form.errors) is (price is None)
+    if price:
+        assert form.cleaned_data["price"] == Decimal(price)
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"ends_on": "2027-01-01"}, "ends_on"),
+        ({"ends_on": "2031-01-01"}, "ends_on"),
+        ({"valid_until": "2026-12-23"}, "valid_until"),
+        ({"valid_until": "2027-08-01"}, "valid_until"),
+        ({"ends_on": "2027-01-15"}, "valid_until"),
+        ({"opening": "Hatayı %40 azaltır."}, "opening"),  # noqa: RUF001 -- Turkish copy.
+        ({"opening": "Bedel 70.000 TL olur."}, "opening"),
+    ],
+)
+def test_an_offer_that_cannot_hold_is_refused_at_its_field(
+    changes: dict[str, str], field: str
+) -> None:
+    data = FORM | {"submission": str(uuid4()), "plant_name": "Göl GES"} | changes
+    form = OfferForm(Firm("Göl Örnek"), data)
+    assert list(form.errors) == [field]

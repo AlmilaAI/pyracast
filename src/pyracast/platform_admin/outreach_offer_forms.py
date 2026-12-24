@@ -1,0 +1,210 @@
+import re
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, cast
+
+from django import forms
+from django.core.exceptions import ValidationError
+from django.utils import timezone
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
+
+from pyracast.outreach.offer_document import lira
+from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, OfferTerms, plants_of
+from pyracast.outreach.people import Firm
+from pyracast.outreach.wording import refuse_figures
+from pyracast.plants.models import Plant
+from pyracast.platform_admin.outreach_forms import LineField, SendForm
+
+if TYPE_CHECKING:
+    PlantChoice = forms.ModelChoiceField[Plant]
+else:
+    PlantChoice = forms.ModelChoiceField
+
+LOWEST_PRICE, HIGHEST_PRICE = Decimal(100), Decimal("9999999.99")
+LONGEST_PERIOD = timedelta(days=3 * 366)
+LONGEST_VALIDITY = timedelta(days=184)
+# Three digits after a separator are thousands and two are kuruş, in Turkish and in English.
+_PRICE = re.compile(
+    r"(?P<whole>\d{1,3}(?P<group>[.,])\d{3}(?:(?P=group)\d{3})*|\d+)"
+    r"(?:(?!(?P=group))[.,](?P<cents>\d{2}))?"
+)
+_MONEY = re.compile(r"\b(?:TL|TRY|lira\w*)\b|₺", re.IGNORECASE)
+
+
+class LiraField(forms.Field):
+    widget = forms.TextInput(attrs={"inputmode": "decimal", "maxlength": 20})
+
+    def to_python(self, value: Any) -> Decimal | None:
+        text = re.sub(r"\s|TL$", "", str(value or ""))
+        if not text:
+            return None
+        if (found := _PRICE.fullmatch(text)) is None:
+            raise ValidationError(_("Write the price like 84.000 or 84.000,50."), code="invalid")
+        price = Decimal(f"{re.sub(r'[.,]', '', found['whole'])}.{found['cents'] or '00'}")
+        if not LOWEST_PRICE <= price <= HIGHEST_PRICE:
+            raise ValidationError(
+                _("The price is between %(lowest)s and %(highest)s."),
+                code="range",
+                params={"lowest": lira(LOWEST_PRICE), "highest": lira(HIGHEST_PRICE)},
+            )
+        return price
+
+
+class PlantField(PlantChoice):
+    def label_from_instance(self, plant: Plant) -> str:
+        return plant.name
+
+
+def _day(label: Any, help_text: Any = "") -> forms.DateField:
+    return forms.DateField(
+        label=label,
+        help_text=help_text,
+        widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+    )
+
+
+class OfferForm(forms.Form):
+    submission = forms.UUIDField(widget=forms.HiddenInput)
+    plant = PlantField(queryset=Plant.objects.none(), label=gettext_lazy("Plant"))
+    plant_name = LineField(max_length=200, label=gettext_lazy("Plant"))
+    legal_name = LineField(max_length=200, label=gettext_lazy("The company's full legal name"))
+    price = LiraField(label=gettext_lazy("Price of the period without VAT (TL)"))
+    starts_on = _day(gettext_lazy("Start"))
+    ends_on = _day(gettext_lazy("End"))
+    valid_until = _day(
+        gettext_lazy("Until when is the offer valid?"),
+        gettext_lazy("You cannot withdraw the offer before this day."),
+    )
+    opening = LineField(
+        required=False,
+        max_length=300,
+        label=gettext_lazy("A sentence of your own"),
+        help_text=gettext_lazy("Optional; stands before the offer in the email."),
+    )
+
+    def __init__(self, firm: Firm, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if firm.tenant_id is None:
+            del self.fields["plant"]
+        else:
+            del self.fields["plant_name"]
+            cast(PlantField, self.fields["plant"]).queryset = plants_of(firm)
+
+    def clean_opening(self) -> str:
+        opening: str = self.cleaned_data["opening"]
+        if found := _MONEY.search(opening):
+            raise ValidationError(
+                _("“%(word)s” stands only in the offer itself; it takes the price from above."),
+                code="price",
+                params={"word": found[0]},
+            )
+        return opening
+
+    def clean(self) -> dict[str, Any] | None:
+        data = super().clean()
+        for field in ("plant_name", "legal_name", "opening"):
+            try:
+                refuse_figures(self.cleaned_data.get(field, ""))
+            except ValidationError as refusal:
+                self.add_error(field, refusal)
+        self._check_days(timezone.localdate())
+        return data
+
+    def _check_days(self, today: date) -> None:
+        starts, ends, valid = (
+            self.cleaned_data.get(field) for field in ("starts_on", "ends_on", "valid_until")
+        )
+        if starts and ends and not starts < ends <= starts + LONGEST_PERIOD:
+            self.add_error("ends_on", _("The end comes after the start, at most three years."))
+        elif ends and valid and valid > ends:
+            self.add_error("valid_until", _("The offer ends before its period does."))
+        if valid and not today <= valid <= today + LONGEST_VALIDITY:
+            self.add_error("valid_until", _("Choose a day from today to six months ahead."))
+
+    def terms(self) -> OfferTerms:
+        data = self.cleaned_data
+        return OfferTerms(
+            plant=data.get("plant"),
+            plant_name=data.get("plant_name", ""),
+            legal_name=data["legal_name"],
+            net_price=data["price"],
+            starts_on=data["starts_on"],
+            ends_on=data["ends_on"],
+            valid_until=data["valid_until"],
+            opening=data["opening"],
+        )
+
+
+class ReminderSendForm(SendForm):
+    inbox_checked = forms.BooleanField(
+        label=gettext_lazy("I looked in my inbox; there is no answer"),
+        error_messages={"required": gettext_lazy("Look in your inbox first.")},
+    )
+
+
+class OfferAnswerForm(forms.Form):
+    answer = forms.ChoiceField(
+        required=False,
+        choices=(
+            (OfferAnswer.NONE, gettext_lazy("Nothing yet")),
+            (OfferAnswer.TALKING, gettext_lazy("We are talking")),
+            (OfferAnswer.ACCEPTED, gettext_lazy("They accepted")),
+            (OfferAnswer.DECLINED, gettext_lazy("They do not want it; the offer ends")),
+            (
+                OfferAnswer.NEW_TERMS,
+                gettext_lazy("They asked in writing for other terms; this offer ends"),
+            ),
+            (OfferAnswer.UNDELIVERED, gettext_lazy("It did not reach the address")),
+            (OfferAnswer.NO_MORE_MAIL, gettext_lazy("They want no more of these emails")),
+        ),
+        widget=forms.RadioSelect,
+        label=gettext_lazy("What happened?"),
+    )
+    accepted_by = LineField(required=False, max_length=120, label=gettext_lazy("Who accepted?"))
+    accepted_role = LineField(
+        required=False, max_length=120, label=gettext_lazy("Role in the company")
+    )
+    accepted_on = _day(gettext_lazy("Date of the answer"))
+    acceptance = LineField(
+        required=False,
+        max_length=500,
+        widget=forms.Textarea(attrs={"rows": 2}),
+        label=gettext_lazy("The sentence in the answer"),
+        help_text=gettext_lazy("Copy it from the email you received."),
+    )
+    note = forms.CharField(
+        required=False,
+        max_length=2000,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        label=gettext_lazy("Note"),
+        help_text=gettext_lazy("Only you see it."),
+    )
+
+    ACCEPTANCE = ("accepted_by", "accepted_role", "accepted_on", "acceptance")
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.fields["accepted_on"].required = False
+
+    def clean(self) -> dict[str, Any] | None:
+        data = super().clean()
+        if self.cleaned_data.get("answer") == OfferAnswer.ACCEPTED:
+            for field in self.ACCEPTANCE:
+                if not self.cleaned_data.get(field) and field not in self.errors:
+                    self.add_error(field, _("Needed for an acceptance."))
+        return data
+
+    def recorded(self) -> OfferAnswer:
+        return OfferAnswer(self.cleaned_data["answer"])
+
+    def accepted(self) -> Acceptance | None:
+        data = self.cleaned_data
+        if self.recorded() != OfferAnswer.ACCEPTED:
+            return None
+        return Acceptance(
+            by=data["accepted_by"],
+            role=data["accepted_role"],
+            on=data["accepted_on"],
+            sentence=data["acceptance"],
+        )

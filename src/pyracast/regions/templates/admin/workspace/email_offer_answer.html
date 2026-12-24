@@ -1,0 +1,33 @@
+{% extends "admin/workspace/base.html" %}
+{% load i18n %}
+{% block title %}{{ title }}{% endblock %}
+{% block heading %}{{ title }}{% endblock %}
+{% block backlink %}<a class="back-link" href="{% if row.mail.workspace_deleted %}{% url 'admin:workspace_emails' %}{% else %}{% url 'admin:workspace_email_firm' %}?{{ firm_query }}{% endif %}">{{ firm.name }}</a>{% endblock %}
+{% block content %}<div class="form-page">
+  {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
+  {% if row.mail.status == "uncertain" %}<p class="callout callout--warn">{% translate "It is not known whether this offer left, so it counts as sent. Look in the mailbox's sent folder; if it is not there, record that it did not reach the address." %}</p>{% endif %}
+  <section class="panel" aria-labelledby="offer-title"><div class="panel-head"><h2 id="offer-title">{{ offer.offer.plant_name }}</h2><span class="badge badge--{{ offer.state.badge }}">{{ offer.state.label }}</span></div>
+    <dl class="facts facts--compact">
+      <div><dt>{% translate "Price" %}</dt><dd>{% blocktranslate with price=offer.price %}{{ price }} + VAT{% endblocktranslate %}</dd></div>
+      <div><dt>{% translate "Period" %}</dt><dd>{{ offer.offer.starts_on|date:"j M Y" }} – {{ offer.offer.ends_on|date:"j M Y" }}</dd></div>
+      <div><dt>{% translate "Valid until" context "offer" %}</dt><dd>{{ offer.offer.valid_until|date:"j F Y" }}</dd></div>
+      <div><dt>{% translate "To" context "email recipient" %}</dt><dd><span class="cell"><span>{{ row.who }}</span>{% if row.mail.recipient_name %}<span class="row-meta">{{ row.mail.address }}</span>{% endif %}</span></dd></div>
+      <div><dt>{% if row.mail.status == "sent" %}{% translate "Sent" %}{% else %}{% translate "Tried" context "email" %}{% endif %}</dt><dd>{{ row.mail.finished_at|date:"j M H:i" }}</dd></div>
+      <div><dt>{% translate "Attached" context "file" %}</dt><dd><a class="text-link" href="{% url 'admin:workspace_email_file' row.mail.pk %}" target="_blank" rel="noopener">{{ file }}</a></dd></div>
+      {% if offer.offer.reminder %}<div><dt>{% translate "Reminder" %}</dt><dd><a class="text-link" href="{% url 'admin:workspace_email' offer.offer.reminder.pk %}">{% if offer.offer.reminder.finished_at %}{{ offer.offer.reminder.finished_at|date:"j M H:i" }}{% else %}{% translate "Not sent yet" %}{% endif %}</a></dd></div>{% endif %}
+    </dl>
+    <details class="disclosure"><summary>{% translate "The email" %}</summary><iframe class="mail-view" sandbox="allow-same-origin" src="{% url 'admin:workspace_email_preview' row.mail.pk %}" title="{% translate "The email as its reader sees it" %}"></iframe></details>
+  </section>
+  {% if offer.reminder_due %}<form method="post" class="callout" action="{% url 'admin:workspace_email_reminder' row.mail.pk %}">{% csrf_token %}<p>{% translate "No answer is recorded for seven days." %}</p><button type="submit" class="btn">{% translate "Prepare the reminder" %}</button></form>{% endif %}
+  <form method="post" class="panel form">{% csrf_token %}
+    {% include "admin/workspace/field.html" with field=form.answer %}
+    <fieldset class="group offer-acceptance"><legend>{% translate "Acceptance" %}</legend>
+      {% include "admin/workspace/field.html" with field=form.accepted_by %}
+      {% include "admin/workspace/field.html" with field=form.accepted_role %}
+      {% include "admin/workspace/field.html" with field=form.accepted_on %}
+      {% include "admin/workspace/field.html" with field=form.acceptance %}
+    </fieldset>
+    {% include "admin/workspace/field.html" with field=form.note %}
+    <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Save" %}</button></div>
+  </form>
+</div>{% endblock %}

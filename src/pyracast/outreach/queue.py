@@ -2,6 +2,7 @@ import logging
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from email.utils import make_msgid
 from functools import partial
 
 from django.contrib.auth.models import User
@@ -26,14 +27,15 @@ from pyracast.mail.errors import (
     PermanentlyNotSentError,
     SendCancelledError,
 )
-from pyracast.mail.send import send
+from pyracast.mail.send import send, sending_domain
 from pyracast.notifications.transmitting import sender_at_work
-from pyracast.outreach import departure, mailbox
+from pyracast.outreach import departure, mailbox, offers
 from pyracast.outreach.composition import from_address, with_refusal_token
 from pyracast.outreach.models import (
     TRANSMITTED,
     Contact,
     HeldBack,
+    OutreachKind,
     OutreachMail,
     OutreachStatus,
     SenderDetails,
@@ -91,12 +93,14 @@ def return_to_draft(mail: OutreachMail, reason: HeldBack) -> None:
     """Only for a mail that certainly did not leave: it goes out after a new decision alone."""
     mail.status, mail.held_back = OutreachStatus.DRAFT, reason
     mail.revision += 1
-    mail.sender_name = mail.text = mail.html = ""
+    mail.sender_name = mail.text = mail.html = mail.message_id = ""
     mail.planned_at = mail.published_at = mail.transmit_started_at = mail.finished_at = None
     mail.refusal_token_hash = None
     mail.attempts = 0
     release(mail)
     mail.save()
+    mail.files.all().delete()
+    offers.withdraw_unsent(mail)
     logger.info("outreach_mail_held_back mail_id=%s reason=%s", mail.pk, reason)
 
 
@@ -169,7 +173,9 @@ def _obstacle(mail: OutreachMail, sender: SenderDetails | None, now: datetime) -
     lock_address(mail.address)
     if mail.copy_of_id is None and refused(mail.address):
         return HeldBack.REFUSED
-    return None if _still_of_the_firm(mail) else HeldBack.NOT_OF_THE_FIRM
+    if not _still_of_the_firm(mail):
+        return HeldBack.NOT_OF_THE_FIRM
+    return offers.obstacle(mail, now)
 
 
 def _sender() -> SenderDetails | None:
@@ -222,9 +228,20 @@ def _authorize(
         message.subject, message.body, message.to = mail.subject, text, [mail.address]
         message.from_email = from_address(mail.sender_name)
         message.attach_alternative(html, "text/html")
+        for file in mail.files.order_by("pk"):
+            message.attach(file.name, bytes(file.content), "application/pdf")
+        _address_thread(mail, message)
         mail.transmit_started_at = now
         mail.save()
         return True
+
+
+def _address_thread(mail: OutreachMail, message: EmailMultiAlternatives) -> None:
+    mail.message_id = make_msgid(domain=sending_domain(message.from_email))
+    message.extra_headers["Message-ID"] = mail.message_id
+    if (offer := offers.offer_of(mail)) and mail.kind == OutreachKind.REMINDER:
+        message.extra_headers["In-Reply-To"] = offer.mail.message_id
+        message.extra_headers["References"] = offer.mail.message_id
 
 
 def _transmitted(mail_id: int, token: uuid.UUID) -> OutreachMail | None:
@@ -339,9 +356,17 @@ def forget_notes_of_deleted_workspaces(_cutoff: datetime, limit: int) -> int:
 @transaction.atomic
 def settle_after_restore(now: datetime) -> None:
     """The archive cannot tell what left after its dump: a marked mail is uncertain, and any
-    other open one waits for a new decision that says so."""
-    for mail in OutreachMail.objects.select_for_update().exclude(status__in=TRANSMITTED):
-        if mail.transmit_started_at is not None:
+    other open one waits for a new decision that says so. A planned offer counts as sent, since
+    it may bind; so may the numbers taken after the dump."""
+    mails = list(OutreachMail.objects.select_for_update().exclude(status__in=TRANSMITTED))
+    offers.skip_numbers_after_restore()
+    for mail in mails:
+        planned_offer = (
+            mail.kind == OutreachKind.OFFER
+            and mail.copy_of_id is None
+            and mail.status != OutreachStatus.DRAFT
+        )
+        if mail.transmit_started_at is not None or planned_offer:
             _finish(mail, OutreachStatus.UNCERTAIN, now)
         else:
             return_to_draft(mail, HeldBack.RESTORED)

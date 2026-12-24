@@ -4,6 +4,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import partial, update_wrapper
+from itertools import chain
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlencode
 
@@ -37,6 +38,8 @@ from pyracast.outreach.models import (
     ContactReason,
     HeldBack,
     MailRefusal,
+    OfferState,
+    OutreachKind,
     OutreachMail,
     OutreachOutcome,
     OutreachStatus,
@@ -46,6 +49,7 @@ from pyracast.outreach.people import Firm, Person, chosen, find_firms, firm_of, 
 from pyracast.outreach.wording import LONG_TEXT_WORDS, hints
 from pyracast.platform_admin.forms import form_data, form_page, submitted
 from pyracast.platform_admin.navigation import SAFE_METHODS
+from pyracast.platform_admin.offer_rows import State, binding_offers, offer_state
 from pyracast.platform_admin.outreach_forms import (
     GREETING,
     ContactForm,
@@ -55,6 +59,7 @@ from pyracast.platform_admin.outreach_forms import (
     SendForm,
     TextForm,
 )
+from pyracast.platform_admin.outreach_offer_forms import ReminderSendForm
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrPromise
@@ -93,6 +98,9 @@ HELD_BACK: dict[str, StrPromise] = {
     ),
     HeldBack.NOT_SENT: gettext_lazy("Not sent: the mail server could not be reached."),
     HeldBack.DAY_OVER: gettext_lazy("Not sent: its day ended before it could leave."),
+    HeldBack.PLANT_GONE: gettext_lazy("Not sent: this plant no longer belongs to the company."),
+    HeldBack.OFFER_EXPIRED: gettext_lazy("Not sent: the offer's last day has passed."),
+    HeldBack.OFFER_ANSWERED: gettext_lazy("Not sent: an answer to the offer was recorded."),
     HeldBack.RESTORED: gettext_lazy(
         "The database was restored. This email may have left already; check the mailbox's "
         "sent folder first."
@@ -100,13 +108,11 @@ HELD_BACK: dict[str, StrPromise] = {
 }
 
 
-@dataclass(frozen=True)
-class State:
-    badge: str
-    label: str
-
-
 def state_of(mail: OutreachMail) -> State:
+    if mail.kind == OutreachKind.OFFER and mail.status in TRANSMITTED:
+        unknown = mail.status == OutreachStatus.UNCERTAIN and mail.offer.state == OfferState.OPEN
+        if not unknown:
+            return offer_state(mail.offer, timezone.now())
     outcomes = {
         OutreachOutcome.ANSWERED: State("approved", _("Answered")),
         OutreachOutcome.NOT_DELIVERED: State("failed", _("Did not arrive")),
@@ -183,7 +189,7 @@ def _sender() -> SenderDetails | None:
 
 
 def _mails() -> Any:
-    return OutreachMail.objects.filter(copy_of=None)
+    return OutreachMail.objects.filter(copy_of=None).select_related("offer")
 
 
 def _fine(fines: dict[int, str], today: date) -> dict[str, object]:
@@ -227,6 +233,7 @@ def index(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         ),
         "recent": recent.count(),
         "answers": recent.filter(outcome=OutreachOutcome.ANSWERED).count(),
+        "offers": binding_offers(),
         "sender": _sender(),
         "connected": mailbox.connected(),
         "refusals": MailRefusal.objects.count(),
@@ -307,6 +314,29 @@ def _addressees(request: HttpRequest, firm: Firm) -> list[Person]:
     return chosen(firm, keys)
 
 
+@dataclass(frozen=True)
+class KindChoice:
+    label: str
+    explanation: str
+    address: str
+    chosen: bool
+
+
+def kind_choices(request: HttpRequest, chosen_kind: OutreachKind) -> list[KindChoice]:
+    """The kinds of mail for the same people."""
+    kinds = (
+        (OutreachKind.OWN_TEXT, _("Your own text"), _("An empty page"), "email_text"),
+        (OutreachKind.OFFER, _("Offer"), _("Price, period and terms, with a PDF"), "email_offer"),
+    )
+    query = request.GET.urlencode()
+    return [
+        KindChoice(
+            label, explanation, f"{reverse(f'admin:workspace_{page}')}?{query}", kind == chosen_kind
+        )
+        for kind, label, explanation, page in kinds
+    ]
+
+
 @require_http_methods(["GET", "POST"])
 def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     firm = _chosen_firm(request)
@@ -329,7 +359,13 @@ def new_text(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         request,
         "email_text",
         _("What do we send?"),
-        {"form": form, "firm": firm, "names": [p.label for p in addressees], "back": whom},
+        {
+            "form": form,
+            "firm": firm,
+            "names": [p.label for p in addressees],
+            "back": whom,
+            "kinds": kind_choices(request, OutreachKind.OWN_TEXT),
+        },
         section=SECTION,
     )
 
@@ -355,6 +391,8 @@ def edit_text(
     waiting = _drafts_or_result(submission)
     if isinstance(waiting, HttpResponse):
         return waiting
+    if waiting[0].kind != OutreachKind.OWN_TEXT:
+        raise Http404
     form = TextForm(
         form_data(request),
         initial={
@@ -393,8 +431,9 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
         if request.method == "POST":
             messages.info(request, _("This email was sent before; nothing is sent twice."))
         return waiting
-    form = SendForm(form_data(request))
     copy_wanted = request.POST.get("action") == "copy"
+    reminds = waiting[0].kind == OutreachKind.REMINDER
+    form = (ReminderSendForm if reminds and not copy_wanted else SendForm)(form_data(request))
 
     def send() -> HttpResponse:
         seen, access = form.cleaned_data["seen"], _platform(request)
@@ -430,6 +469,9 @@ def look(request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
             "firm": firm_of(waiting[0]),
             "only": names[0] if len(names) == 1 else "",
             "seen": offered.seen,
+            "files": [file.name for file in offered.composed.files],
+            "offer": getattr(waiting[0], "offer", None),
+            "reminded": getattr(waiting[0], "reminded_offer", None),
             "soon": departure_text(soon, now),
             "after_the_morning": departure.after_the_morning(now + departure.TIME_TO_STOP)
             != departure.local(now + departure.TIME_TO_STOP),
@@ -479,6 +521,8 @@ def mail_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) ->
     if mail.status == OutreachStatus.DRAFT:
         return redirect("admin:workspace_email_look", submission=mail.submission)
     transmitted = mail.status in TRANSMITTED
+    if transmitted and mail.kind == OutreachKind.OFFER:
+        return redirect("admin:workspace_email_offer_answer", mail_id=mail.pk)
     form = OutcomeForm(form_data(request), initial={"outcome": mail.outcome, "note": mail.note})
 
     def record() -> HttpResponse:
@@ -503,6 +547,8 @@ def mail_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) ->
             "firm": firm_of(mail),
             "firm_query": firm_query(firm_of(mail)),
             "form": form if transmitted else None,
+            "file": mail.files.values_list("name", flat=True).first(),
+            "reminded": getattr(mail, "reminded_offer", None),
         },
         status=400 if request.method == "POST" else 200,
         template="email",
@@ -530,7 +576,8 @@ def stop(request: HttpRequest) -> HttpResponse:
 def firm_page(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     firm = _chosen_firm(request)
     members = team(firm)
-    mails = firm.mails().exclude(status=OutreachStatus.DRAFT).order_by("-planned_at", "-pk")
+    mails = firm.mails().select_related("offer")
+    mails = mails.exclude(status=OutreachStatus.DRAFT).order_by("-planned_at", "-pk")
     return site.workspace_response(
         request,
         SECTION,
@@ -652,11 +699,15 @@ def _guarded(view: Callable[..., HttpResponse], site: PlatformAdminSite) -> Any:
     return update_wrapper(guarded, view)
 
 
-def routes(site: PlatformAdminSite) -> tuple[tuple[str, Callable[..., HttpResponse], str], ...]:
-    return tuple((path, _guarded(view, site), name) for path, view, name in _pages(site))
+type Pages = tuple[tuple[str, Callable[..., HttpResponse], str], ...]
 
 
-def _pages(site: PlatformAdminSite) -> tuple[tuple[str, Callable[..., HttpResponse], str], ...]:
+def routes(site: PlatformAdminSite, *more: Pages) -> Pages:
+    pages = (*_pages(site), *chain(*more))
+    return tuple((path, _guarded(view, site), name) for path, view, name in pages)
+
+
+def _pages(site: PlatformAdminSite) -> Pages:
     draft = "emails/drafts/<uuid:submission>/"
     mail = "emails/<int:mail_id>/"
     contact = "emails/contacts/<int:contact_id>/"

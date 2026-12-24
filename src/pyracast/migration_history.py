@@ -206,4 +206,5 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0045_file_before_approval"),
     ("plants", "0046_open_blend_v5_shared"),
     ("outreach", "0001_initial"),
+    ("outreach", "0002_offers"),
 )
