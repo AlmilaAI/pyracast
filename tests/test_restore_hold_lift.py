@@ -16,7 +16,6 @@ from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.mail_intents import enqueue_mail
 from pyracast.accounts.models import Membership, OutboundMail, OutboundMailKind, WorkspaceRole
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
-from pyracast.connections.operations import create_account
 from pyracast.erasure import erase_account
 from pyracast.forecasts.models import DispatcherStatus, RestoreHold
 from pyracast.notifications import runtime
@@ -29,10 +28,9 @@ from pyracast.notifications.operations import configure_reminders
 from pyracast.orchestration import dispatcher, restore_hold
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.regions.models import Region
-from pyracast.regions.operations import submit_region
 from pyracast.trash import RETENTION, trash_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import NOW, System, seed_binding, with_provider_site
+from tests.support.domain import NOW, System
 from tests.support.notifications import LOCAL_MAIL, configured, delivery_at, member_set
 from tests.support.restore_hold import Ticks, dispatch, hold, lift, preview, run
 
@@ -180,7 +178,6 @@ def test_a_backup_taken_during_a_hold_keeps_the_earliest_boundary(clock: Clock) 
 
 def test_the_preview_names_what_the_lift_ends_and_writes_nothing(clock: Clock) -> None:
     system = archive(clock)
-    system = with_provider_site(system)
     operator()
     recovery = hold()
     deleted = Region.objects.create(
@@ -221,34 +218,7 @@ def test_the_preview_names_what_the_lift_ends_and_writes_nothing(clock: Clock) -
     assert f"  {written.pk} {written.kind}\n" in during
     assert f"  {deleted.pk} {LIFTED_AT.isoformat()} -> " in previewed
     assert f"  {recent.pk} " not in previewed.split("Trashed plants")[1].split("Mail written")[0]
-    assert f"  {system.account.pk} {system.account.provider}" in previewed
     assert "Dispatcher phases that resume: " in previewed
-
-
-def test_the_preview_names_only_provider_accounts_an_approved_plant_collects_with(
-    clock: Clock,
-) -> None:
-    system = archive(clock)
-    system = with_provider_site(system)
-    operator()
-    create_account(system.admin, provider="fixture", external_account_id="unbound")
-    unapproved = create_account(system.admin, provider="fixture", external_account_id="pending")
-    pending = submit_region(
-        Member(system.member), system.tenant.pk, name="Pending", latitude=41, longitude=30
-    )
-    seed_binding(
-        system.admin,
-        pending.pk,
-        provider_account_id=unapproved.pk,
-        site_id="pending",
-        capacity_kw=1,
-    )
-    hold()
-
-    previewed = preview("operator")
-
-    accounts = previewed.split("Provider accounts in use")[1].splitlines()[1:]
-    assert accounts == [f"  {system.account.pk} {system.account.provider}"]
 
 
 @pytest.mark.parametrize(

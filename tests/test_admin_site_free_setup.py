@@ -1,29 +1,22 @@
 import re
-from datetime import date, timedelta
+from datetime import timedelta
 from html import unescape
 from zoneinfo import ZoneInfo
 
 import pytest
-from django.db import connection
 from django.test import Client
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import OutboundMail
-from pyracast.connections.models import Provider, ProviderAccount, SiteBinding
-from pyracast.connections.secrets import encrypt_secret
-from pyracast.forecasts.models import CollectionJob, RequestAttempt
-from pyracast.forecasts.validation import validate_binding
+from pyracast.connections.models import SiteBinding
+from pyracast.forecasts.models import CollectionJob
 from pyracast.plants.approval import decide_review
 from pyracast.plants.models import Plant, PlantConfiguration, PlantMethodFacts
 from pyracast.regions.models import AuditEvent, Region
-from pyracast.regions.operations import configure_binding, correct_location
-from tests.support.admin_setup import admin_system, form_fields, setup_input, submitted_plant
-from tests.support.api import verified_admin
-from tests.support.approvals import approve_region
-from tests.support.domain import NOW, FakeAdapter, ProviderSystem, provider_key
+from pyracast.regions.operations import correct_location
+from tests.support.admin_setup import form_fields
 from tests.support.method_email import issue
 from tests.support.method_issues import HISTORY_FROM, enrol_capacity
 from tests.support.ob4 import (
@@ -34,7 +27,6 @@ from tests.support.ob4 import (
     site_free_approval,
 )
 from tests.support.ob4 import site_free as site_free
-from tests.support.providers import replace_key
 from tests.support.support_visits import operator_session
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -42,14 +34,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 SETUP_CHANGED = "The plant changed after this page opened. Reload the plant and review it again."
 STATUS_CHANGED = (
     "The review status changed after this page opened. Reload the plant and review it again."
-)
-SETUP_REFUSED = (
-    "The setup could not be applied. Check the values or reload if the plant or account changed."
-)
-PROVIDER_RECORDS = (
-    "forecasts_collectionjob",
-    "forecasts_requestattempt",
-    "connections_sitebinding",
 )
 
 
@@ -65,32 +49,6 @@ def get_html(client: Client, url: str, language: str = "en") -> str:
     response = client.get(url, headers={"Accept-Language": language})
     assert response.status_code == 200
     return response.content.decode()
-
-
-@pytest.fixture
-def unrelated_account() -> ProviderAccount:
-    return ProviderAccount.objects.create(
-        provider=Provider.SOLCAST,
-        external_account_id="other-account",
-        encrypted_api_key=encrypt_secret("unrelated-fixture-key"),
-        enabled=True,
-        credential_revision=3,
-    )
-
-
-@pytest.mark.parametrize("action", ["view", "approve"])
-def test_site_free_review_does_not_query_provider_accounts(
-    site_free: SiteFree, unrelated_account: ProviderAccount, action: str
-) -> None:
-    with CaptureQueriesContext(connection) as queries:
-        if action == "view":
-            html = get_html(site_free.client, plant_url(site_free.region))
-            assert 'value="approve"' in html
-            assert unrelated_account.external_account_id not in html
-        else:
-            assert approve_without_site(site_free).status_code == 302
-
-    assert not any('"connections_provideraccount"' in query["sql"] for query in queries)
 
 
 def steps(html: str) -> list[str]:
@@ -139,15 +97,11 @@ def test_pending_plant_without_a_site_shows_only_plant_review_actions(
     html = get_html(site_free.client, plant_url(site_free.region), language)
 
     assert f"<dt>{connection}</dt>" not in html
-    for panel in ("historical-title", "provider-title"):
-        assert f'id="{panel}"' not in html
-    assert 'value="validate"' not in html
     assert f"<h3>{collection}</h3>" not in html
     assert f"<h3>{history}</h3>" in html
     assert steps(html) == []
     assert_decision_panel_approves(html, decision, approve)
     assert html.index('value="approve"') < html.index('value="reject"')
-    assert form_fields(html.encode(), "approve")["binding_id"] == ""
 
 
 @pytest.mark.parametrize(
@@ -170,14 +124,12 @@ def test_plant_console_leads_explain_the_site_free_workflow(
     assert f'<p class="lead">{lead}</p>' in get_html(site_free.client, url, language)
 
 
-def test_site_free_plant_has_only_the_records_relevant_to_its_review(site_free: SiteFree) -> None:
+def test_site_free_plant_links_the_records_relevant_to_its_review(site_free: SiteFree) -> None:
     region = site_free.region
     html = get_html(site_free.client, plant_url(region))
 
     for record in ("regions_auditevent", "plants_plantevent", "notifications_notificationdelivery"):
         assert record_href(record, region) in html
-    for record in PROVIDER_RECORDS:
-        assert record_href(record, region) not in html
 
 
 @pytest.mark.parametrize(
@@ -269,119 +221,6 @@ def test_missing_forecast_details_use_a_plain_waiting_notice(
     assert f'<p class="callout callout--warn">{waiting}</p>' not in html
 
 
-@pytest.fixture
-def provider_plant() -> ProviderSystem:
-    system = admin_system()
-    submitted_plant(system)
-    validate_binding(system.admin, system.binding.pk, FakeAdapter(), NOW - timedelta(hours=1))
-    return system
-
-
-def test_provider_setup_renders_an_account_choice_from_projected_fields(
-    provider_plant: ProviderSystem, unrelated_account: ProviderAccount
-) -> None:
-    client, _ = verified_admin()
-    with CaptureQueriesContext(connection) as queries:
-        html = get_html(client, plant_url(provider_plant.region))
-
-    choice = f"{unrelated_account.pk}:{unrelated_account.credential_revision}"
-    assert f'<option value="{choice}">solcast · other-account · key revision 3</option>' in html
-    account_choices = [
-        query["sql"].partition(" FROM ")[0]
-        for query in queries
-        if 'FROM "connections_provideraccount"' in query["sql"]
-        and " ORDER BY " in query["sql"]
-        and '"external_account_id"' in query["sql"]
-    ]
-    assert account_choices
-    for select in account_choices:
-        columns = set(re.findall(r'"connections_provideraccount"\."([^"]+)"', select))
-        assert {"id", "external_account_id", "credential_revision"} <= columns
-        assert columns <= {"id", "external_account_id", "credential_revision", "provider"}
-
-
-@pytest.mark.parametrize(
-    ("language", "quota", "obsolete"),
-    [
-        (
-            "en",
-            "sends a real Solcast request and uses the selected account's daily quota.",
-            "queues the first forecast. Customers see data only after it has been saved.",
-        ),
-        (
-            "tr",
-            "gerçek bir Solcast isteği gönderir ve seçili hesab\u0131n günlük kotas\u0131n\u0131 "
-            "kullan\u0131r.",
-            "ilk tahmini s\u0131raya al\u0131r. Müşteriler verileri ancak kaydedildikten sonra "
-            "görür.",
-        ),
-    ],
-)
-def test_provider_validation_explains_the_quota_without_promising_a_customer_forecast(
-    provider_plant: ProviderSystem, language: str, quota: str, obsolete: str
-) -> None:
-    client, _ = verified_admin()
-    html = get_html(client, plant_url(provider_plant.region), language)
-
-    assert obsolete not in html
-    assert quota in unescape(html)
-
-
-def test_approved_provider_plant_keeps_validation_and_uses_the_short_approval_message(
-    provider_plant: ProviderSystem,
-) -> None:
-    system = provider_plant
-    client, _ = verified_admin()
-    url = plant_url(system.region)
-    page = client.get(url)
-    assert steps(page.content.decode()) == [
-        "Plant sent for approval",
-        "Private connection saved",
-        "Connection validated",
-        "Plant approved",
-    ]
-    response = client.post(
-        url, {**form_fields(page.content, "approve"), "action": "approve"}, follow=True
-    )
-    assert response.status_code == 200
-    html = response.content.decode()
-
-    assert 'value="validate"' in html
-    assert 'value="approve"' not in html
-    assert steps(html) == []
-    assert html.index('id="outcomes-title"') < html.index('id="details-title"')
-    assert re.search(r'role="status">Plant approved\.</p>', html)
-    assert "<dt>Latest forecast</dt>" in html
-
-
-def test_moved_provider_plant_keeps_history_without_an_unusable_validation_action(
-    provider_plant: ProviderSystem,
-) -> None:
-    system = provider_plant
-    approve_region(
-        system.admin, system.region.pk, system.binding.pk, NOW, verified_market_code=False
-    )
-    correct_location(
-        Platform(system.admin),
-        system.region.pk,
-        expected_revision=1,
-        latitude=39,
-        longitude=35,
-    )
-    client, _ = verified_admin()
-    html = get_html(client, plant_url(system.region))
-
-    for panel in ("historical-title", "provider-title"):
-        assert f'id="{panel}"' in html
-    for record in PROVIDER_RECORDS:
-        assert record_href(record, system.region) in html
-    assert "<dt>Connection</dt>" in html
-    assert "<h3>Data collection</h3>" in html
-    assert 'value="validate"' not in html
-    assert steps(html) == []
-    assert_decision_panel_approves(html, "Decision", "Approve plant")
-
-
 def assert_stale_approval_refused(
     client: Client, region: Region, post: dict[str, object], message: str
 ) -> str:
@@ -436,114 +275,6 @@ def test_site_free_page_refuses_approval_after_the_plant_changes(
 
     html = assert_stale_approval_refused(site_free.client, region, post, message)
     assert 'value="approve"' not in html
-    assert 'value="validate"' not in html
-
-
-def test_validating_a_region_without_a_site_is_refused_and_spends_no_provider_request(
-    site_free: SiteFree,
-) -> None:
-    events = AuditEvent.objects.count()
-
-    response = site_free.client.post(
-        plant_url(site_free.region),
-        {
-            "action": "validate",
-            "binding_id": "",
-            "expected_revision": site_free.region.revision,
-            "expected_status": site_free.region.status,
-        },
-    )
-
-    assert response.status_code == 400
-    assert SETUP_REFUSED in response.content.decode()
-    assert not RequestAttempt.objects.exists()
-    assert not CollectionJob.objects.exists()
-    assert AuditEvent.objects.count() == events
-
-
-@pytest.mark.parametrize("action", ["configure", "validate"])
-def test_provider_conflict_hides_approval_and_validation_until_reload(
-    provider_plant: ProviderSystem, action: str
-) -> None:
-    system = provider_plant
-    client, _ = verified_admin()
-    url = plant_url(system.region)
-    page = client.get(url)
-    assert page.status_code == 200
-    assert b'value="approve"' in page.content
-    assert b'value="validate"' in page.content
-
-    post = (
-        setup_input(system, expected_revision=999)
-        if action == "configure"
-        else {
-            **form_fields(page.content, "validate"),
-            "action": "validate",
-            "expected_revision": 999,
-        }
-    )
-    response = client.post(url, post)
-
-    assert response.status_code == 400
-    assert b'value="approve"' not in response.content
-    assert b'value="validate"' not in response.content
-    assert f'<a href="{url}">Reload plant</a>'.encode() in response.content
-
-
-def test_saving_setup_from_before_an_account_key_change_requires_reloading(
-    provider_plant: ProviderSystem,
-) -> None:
-    system = provider_plant
-    client, _ = verified_admin()
-    url = plant_url(system.region)
-    page = client.get(url)
-    post = setup_input(system, site_id="updated-site")
-    assert f'value="{post["existing_account"]}"'.encode() in page.content
-    replace_key(system.admin, system.account.pk, provider_key("ROTATED"))
-    events = AuditEvent.objects.count()
-
-    response = client.post(url, post)
-
-    assert response.status_code == 400
-    html = response.content.decode()
-    assert SETUP_CHANGED in html
-    assert f'<a href="{url}">Reload plant</a>' in html
-    assert 'value="approve"' not in html
-    assert 'value="validate"' not in html
-    assert SiteBinding.objects.get(region=system.region).site_id == system.binding.site_id
-    assert AuditEvent.objects.count() == events
-
-
-def test_page_opened_without_a_site_refuses_approval_after_a_replacement_is_saved(
-    provider_plant: ProviderSystem,
-) -> None:
-    system = provider_plant
-    region = system.region
-    approve_region(system.admin, region.pk, system.binding.pk, NOW, verified_market_code=False)
-    correct_location(
-        Platform(system.admin),
-        region.pk,
-        expected_revision=1,
-        latitude=39,
-        longitude=35,
-    )
-    region.refresh_from_db()
-    client, _ = verified_admin()
-    get_html(client, plant_url(region))
-    post = site_free_approval(region)
-    replacement = configure_binding(
-        system.admin,
-        region.pk,
-        provider_account_id=system.account.pk,
-        site_id="replacement",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-        installation_date=date(2020, 1, 1),
-        settings_verification_reference="Verified synthetic site settings",
-    )
-    assert replacement.region_revision == region.revision
-
-    assert_stale_approval_refused(client, region, post, SETUP_CHANGED)
 
 
 def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weather_estimate(

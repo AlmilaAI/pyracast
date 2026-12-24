@@ -15,13 +15,12 @@ from pyracast.errors import ConflictError
 from pyracast.plants.approval import ReviewDecision
 from pyracast.plants.models import PlantCapacityRow
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
-from pyracast.regions.operations import configure_binding, submit_region
-from pyracast.regions.review import SETUP_CHANGED
+from pyracast.regions.operations import submit_region
 from tests.support.admin_setup import form_fields, review_snapshot, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.concurrency import behind_open_transaction
-from tests.support.domain import System, make_system, plant_today, with_provider_site
+from tests.support.domain import System, make_system, plant_today
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -131,7 +130,7 @@ def status_of(region: Region) -> str:
 def test_a_review_decision_changes_the_status_and_writes_one_audit_line(
     approved: bool, decision: str, status: str, action: str
 ) -> None:
-    system = with_provider_site(make_system(approved=approved))
+    system = make_system(approved=approved)
     client, operator = verified_admin()
 
     client.post(
@@ -141,7 +140,6 @@ def test_a_review_decision_changes_the_status_and_writes_one_audit_line(
 
     region = Region.objects.get(pk=system.region.pk)
     assert region.status == status
-    assert (region.approved_binding_id is not None) == approved
     event = AuditEvent.objects.get(region=region, action=action)
     assert (event.actor_id, event.revision) == (operator.pk, region.revision)
 
@@ -245,7 +243,6 @@ def test_an_undecided_plant_has_no_review_and_an_approval_has_no_reason() -> Non
     approve_region(
         system.admin,
         system.region.pk,
-        None,
         timezone.now(),
         verified_market_code=False,
     )
@@ -410,7 +407,6 @@ def test_a_resubmission_racing_an_approval_from_the_rejected_page_never_approves
             approve_region(
                 system.admin,
                 system.region.pk,
-                None,
                 timezone.now(),
                 seen=seen,
                 verified_market_code=False,
@@ -527,35 +523,3 @@ def test_a_rolled_back_resubmission_leaves_the_plant_rejected() -> None:
 
     assert status_of(system.region) == RegionStatus.REJECTED
     assert not AuditEvent.objects.filter(action=AuditAction.REGION_RESUBMITTED).exists()
-
-
-def test_a_resubmitted_plant_whose_revision_moves_keeps_no_earlier_approved_binding() -> None:
-    system = with_provider_site(make_system(approved=True))
-    # The schema admits a rejected row that still names an approved binding.
-    Region.objects.filter(pk=system.region.pk).update(status=RegionStatus.REJECTED)
-
-    assert resubmit(system.member, system) is True
-    resubmitted = Region.objects.get(pk=system.region.pk)
-    replacement = configure_binding(
-        system.admin,
-        system.region.pk,
-        provider_account_id=system.account.pk,
-        site_id="replacement",
-        capacity_kw=1,
-        capacity_semantics_verified=True,
-    )
-    moved = Region.objects.get(pk=system.region.pk)
-
-    assert (resubmitted.status, resubmitted.approved_binding_id) == (RegionStatus.PENDING, None)
-    assert (moved.revision, replacement.region_revision) == (resubmitted.revision + 1,) * 2
-    assert (moved.status, moved.approved_binding_id) == (RegionStatus.PENDING, None)
-    with pytest.raises(ConflictError) as refusal:
-        approve_region(
-            system.admin,
-            system.region.pk,
-            None,
-            timezone.now(),
-            verified_market_code=False,
-        )
-    assert refusal.value.message == SETUP_CHANGED
-    assert status_of(system.region) == RegionStatus.PENDING

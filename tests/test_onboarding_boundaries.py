@@ -4,25 +4,18 @@ from django.test import Client
 from pyracast.plants.models import PlantCapacity, PlantConfiguration, PlantEvent, PlantSubmission
 from pyracast.plants.operations import EDIT_BLOCK_MESSAGES, PlantEditBlock
 from pyracast.regions.models import Region
-from tests.support.plant_operations import make_provider_plant
-from tests.support.providers import replace_key
+from tests.support.plant_operations import make_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.mark.parametrize("change", ["approval_revoked", "credential_rotated"])
-def test_suspension_blocks_edits_and_provider_key_rotation_keeps_the_plant_editable(
-    monkeypatch: pytest.MonkeyPatch, change: str
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+def test_suspension_blocks_edits(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = make_plant(monkeypatch)
     configuration_id = plant.current_configuration_id
     assert configuration_id is not None
     previous_configuration = PlantConfiguration.objects.values().get(pk=configuration_id)
     events = list(PlantEvent.objects.filter(plant=plant).values_list("pk", flat=True))
-    if change == "approval_revoked":
-        Region.objects.filter(pk=system.region.pk).update(status="suspended")
-    else:
-        replace_key(system.admin, system.account.pk, "test-only-rotated-key")
+    Region.objects.filter(pk=system.region.pk).update(status="suspended")
 
     client = Client()
     client.force_login(system.member)
@@ -40,14 +33,6 @@ def test_suspension_blocks_edits_and_provider_key_rotation_keeps_the_plant_edita
     )
 
     plant.refresh_from_db()
-    if change == "credential_rotated":
-        assert response.status_code == 200
-        assert plant.name == "Changed"
-        assert plant.current_configuration_id != configuration_id
-        assert PlantConfiguration.objects.count() == 2
-        assert response.json()["capacity"]["rows"][0]["inverter_capacity_mw"] == 150
-        return
-
     assert response.status_code == 400
     assert response.json() == {
         "code": "plant_edit_blocked",

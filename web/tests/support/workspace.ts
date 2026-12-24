@@ -1000,7 +1000,6 @@ const BASE_DELIVERY: Delivery = {
     scheduled_for: "2026-01-01T08:00:00Z",
     collected_at: null,
     source_age_seconds: null,
-    stale: false,
     sent_at: "2026-01-01T08:00:00Z",
     status: "sent",
     late: false,

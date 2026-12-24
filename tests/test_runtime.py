@@ -8,20 +8,12 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from django.conf import LazySettings
 from django.core.management import CommandError, call_command
-from django.db.models import Q
-from dramatiq import Worker
-from dramatiq.brokers.stub import StubBroker
 
 from pyracast.background import broker as broker_module
 from pyracast.background.failures import PhaseOutcome
-from pyracast.forecasts import runtime
-from pyracast.forecasts.models import CollectionJob, ForecastResult, RequestAttempt
 from pyracast.method_forecasts.background_admission import BackgroundKind, CycleAdmission
-from pyracast.method_forecasts.scheduler import awaiting_method_issue
-from pyracast.orchestration.kinds import COLLECTION
 from pyracast.retention import SWEEP_BATCH, Retention
 from pyracast.shutdown import ShutdownRequest
-from tests.support.domain import NOW, make_system, with_provider_site
 from tests.support.kinds import stub_actors
 
 
@@ -47,51 +39,6 @@ def isolated_dispatch_monitoring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "pyracast.orchestration.dispatcher.dispatch_stop_judgements", MagicMock(return_value=0)
     )
-
-
-@pytest.mark.django_db(transaction=True)
-def test_stub_queue_duplicate_delivery_is_idempotent(monkeypatch: pytest.MonkeyPatch) -> None:
-    with_provider_site(make_system(approved=True))
-    job = CollectionJob.objects.get()
-    monkeypatch.setattr(
-        runtime, "datetime", MagicMock(now=MagicMock(return_value=job.scheduled_for))
-    )
-    broker = StubBroker()
-    actor = COLLECTION.make_actor(broker)
-    worker = Worker(broker, worker_threads=1, worker_timeout=100)
-    worker.start()
-    try:
-        actor.send(job.pk)
-        actor.send(job.pk)
-        broker.join(actor.queue_name, timeout=10000, fail_fast=True)
-        worker.join()
-    finally:
-        worker.stop()
-        broker.close()
-    job.refresh_from_db()
-    assert job.status == "succeeded"
-    assert ForecastResult.objects.filter(snapshot__job=job).count() == 1
-    assert RequestAttempt.objects.filter(job=job).count() == 1
-
-
-def test_dispatch_schedules_before_sending_and_repeats_pending(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    scheduled = MagicMock()
-    pending = MagicMock(return_value=[3, 5])
-    monkeypatch.setattr(runtime, "enqueue_due", scheduled)
-    monkeypatch.setattr(runtime, "pending_job_ids", pending)
-    monkeypatch.setattr(runtime, "defer_held_back_jobs", MagicMock())
-    broker = StubBroker()
-    actor = COLLECTION.make_actor(broker)
-    hold = MagicMock(return_value=Q(pk=0))
-    assert runtime.dispatch_collections(actor, NOW, held_back=hold) == PhaseOutcome(published=2)
-    assert runtime.dispatch_collections(actor, NOW, held_back=hold) == PhaseOutcome(published=2)
-    assert broker.queues[actor.queue_name].qsize() == 4
-    assert scheduled.call_count == 2
-    assert pending.call_args.args == scheduled.call_args.args
-    assert pending.call_args.kwargs == {"held_back": hold.return_value}
-    assert hold.call_args.args == (NOW,)
 
 
 def test_rabbitmq_broker_configuration(
@@ -130,8 +77,7 @@ def test_rabbitmq_failover_urls_preserve_explicit_parameters(settings: LazySetti
 def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     from pyracast.orchestration import dispatcher as command
 
-    broker, actor, purge, sweep = MagicMock(), MagicMock(), MagicMock(), MagicMock()
-    send = MagicMock(return_value=PhaseOutcome())
+    broker, purge, sweep = MagicMock(), MagicMock(), MagicMock()
     moment = datetime(2026, 11, 19, 3, 0, tzinfo=UTC)
     monkeypatch.setattr(command, "timezone", SimpleNamespace(now=lambda: moment))
     monkeypatch.setattr(command, "purge_expired", purge)
@@ -139,9 +85,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     sweep.return_value = 0
     monkeypatch.setattr(command, "RETENTION", (Retention("rows", timedelta(days=7), sweep),))
     monkeypatch.setattr(command, "make_broker", lambda: broker)
-    monkeypatch.setattr(command, "dispatch_collections", send)
-    revalidation_actor, send_revalidations = MagicMock(), MagicMock(return_value=0)
-    monkeypatch.setattr(command, "dispatch_revalidations", send_revalidations)
     notification_actor, send_notifications = MagicMock(), MagicMock()
     mail_actor = MagicMock()
     monkeypatch.setattr(command, "dispatch_notifications", send_notifications)
@@ -167,12 +110,10 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(command, "dispatch_stop_judgements", publish_outages)
     stub_actors(
         monkeypatch,
-        collect_forecast=lambda _: actor,
         send_forecast_reminder=lambda _: notification_actor,
         send_outbound_mail=lambda _: mail_actor,
         collect_epias=lambda _: epias_actor,
         acquire_meter_period=lambda _: meter_actor,
-        revalidate_provider_account=lambda _: revalidation_actor,
         collect_morning_weather=lambda _: morning_actor,
         issue_method_forecast=lambda _: method_actor,
         compute_retrospective_unit=lambda _: retrospective_actor,
@@ -185,8 +126,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     call_command("dispatch")
     purge.assert_called_once_with(moment)
     sweep.assert_called_once_with(moment - timedelta(days=7), SWEEP_BATCH)
-    send.assert_called_once_with(actor, now=moment, held_back=awaiting_method_issue)
-    send_revalidations.assert_called_once_with(revalidation_actor)
     send_notifications.assert_called_once_with(notification_actor, mail_actor, now=moment)
     send_epias.assert_called_once()
     assert send_epias.call_args.args[0]["collect_epias"] is epias_actor
@@ -219,7 +158,6 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
         call_command("dispatch", poll_seconds=0)
     monkeypatch.setattr(ShutdownRequest, "wait", MagicMock(side_effect=KeyboardInterrupt))
     call_command("dispatch", loop=True, poll_seconds=1)
-    assert send.call_count == 2
     assert purge.call_count == 2
     assert send_notifications.call_count == 2
     assert send_epias.call_count == 2
@@ -242,22 +180,19 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> None:
     from pyracast.orchestration.management.commands import worker as command
 
-    broker, actor, worker = MagicMock(), MagicMock(), MagicMock()
+    broker, worker = MagicMock(), MagicMock()
     monkeypatch.setattr(command, "make_broker", lambda: broker)
     notification_registration = MagicMock()
     mail_registration = MagicMock()
     epias_registration = MagicMock()
-    revalidation_registration = MagicMock()
     method_registration = MagicMock()
     retrospective_registration, weather_registration = MagicMock(), MagicMock()
     outages_registration = MagicMock()
     stub_actors(
         monkeypatch,
-        collect_forecast=lambda _: actor,
         send_forecast_reminder=notification_registration,
         send_outbound_mail=mail_registration,
         collect_epias=epias_registration,
-        revalidate_provider_account=revalidation_registration,
         issue_method_forecast=method_registration,
         compute_retrospective_unit=retrospective_registration,
         import_production_history=MagicMock(),
@@ -272,7 +207,6 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
         broker,
         worker_threads=2,
         queues={
-            "default",
             "epias",
             "method",
             "retrospective",
@@ -283,7 +217,6 @@ def test_worker_command_stops_on_interrupt(monkeypatch: pytest.MonkeyPatch) -> N
     notification_registration.assert_called_once_with(broker)
     mail_registration.assert_called_once_with(broker)
     epias_registration.assert_called_once_with(broker)
-    revalidation_registration.assert_called_once_with(broker)
     method_registration.assert_called_once_with(broker)
     retrospective_registration.assert_called_once_with(broker)
     weather_registration.assert_called_once_with(broker)
@@ -339,7 +272,7 @@ def test_commands_handle_termination_and_restore_previous_handlers(
         monkeypatch.setattr(command, "warn_before_purge", MagicMock())
         monkeypatch.setattr(command, "RETENTION", ())
         for operation in (
-            "dispatch_collections",
+            "dispatch_method_issues",
             "dispatch_notifications",
             "dispatch_epias",
         ):
@@ -425,7 +358,7 @@ def test_dispatch_repeats_after_poll_timeout_until_stop_requested(
         "purge_expired",
         "warn_before_purge",
         "publish_outbound_mail",
-        "dispatch_collections",
+        "dispatch_method_issues",
         "dispatch_notifications",
     ):
         monkeypatch.setattr(command, operation, MagicMock())

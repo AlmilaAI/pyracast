@@ -3,7 +3,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import datetime, timedelta
 from functools import cached_property, reduce
 from operator import or_
 from typing import Any, Literal
@@ -38,18 +38,7 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable
 from pyracast.background.retry_policy import MAIL
 from pyracast.epias import TIMEZONE
-from pyracast.forecasts.jobs import ready as collection_jobs
-from pyracast.forecasts.models import (
-    CollectionEndpoint,
-    CollectionJob,
-    CollectionJobStatus,
-    DispatcherPhase,
-    DispatcherStatus,
-    ForecastSnapshot,
-    RequestAttempt,
-    RestoreHold,
-    SnapshotSourceKind,
-)
+from pyracast.forecasts.models import DispatcherPhase, DispatcherStatus, RestoreHold
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
 from pyracast.metering.collection_models import ANSWERED
@@ -136,8 +125,6 @@ logger = logging.getLogger(__name__)
 # The console uses the dispatcher's heartbeat lag; the command takes it as its default.
 DISPATCH_LAG = HEARTBEAT_LAG
 RECENT_WINDOW = timedelta(days=1)
-STALE_FORECAST_AFTER = timedelta(hours=26)
-REQUEST_DAYS = 7
 PRODUCTION_IMPORT_WAIT = QUIET_BEFORE + QUIET_AFTER + LEASE
 
 type Scope = Literal[
@@ -145,7 +132,6 @@ type Scope = Literal[
     "weather",
     "plants",
     "sites",
-    "collections",
     "deliveries",
     "mail",
     "outreach",
@@ -182,37 +168,12 @@ class Check:
     scope: Scope
     condition: Callable[[Window], Q]
     alarm: bool = True
-    # Counted once per provider account, listed for every plant on the account.
-    per_account: bool = False
-
-
-def _plants() -> QuerySet[Region]:
-    forecasts = (
-        ForecastSnapshot.objects.filter(
-            binding_id=OuterRef("approved_binding_id"),
-            source_kind=SnapshotSourceKind.FORECAST,
-            job__status=CollectionJobStatus.SUCCEEDED,
-            forecastresult__isnull=False,
-        )
-        .order_by("-collected_at")
-        .values("collected_at")[:1]
-    )
-    open_forecast = CollectionJob.objects.filter(
-        binding_id=OuterRef("approved_binding_id"),
-        endpoint=CollectionEndpoint.FORECASTS,
-        status__in=(*collection_jobs.WAITING, CollectionJobStatus.RUNNING),
-    )
-    return (
-        Region.objects.active()
-        .filter(status=RegionStatus.APPROVED)
-        .annotate(latest_forecast=Subquery(forecasts), forecast_open=Exists(open_forecast))
-    )
 
 
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "grid": grid_change_queryset,
     "weather": current_point_feeds,
-    "plants": _plants,
+    "plants": lambda: Region.objects.active().filter(status=RegionStatus.APPROVED),
     # Steps also wait at plants not approved yet; the other plant checks read approved ones.
     "sites": Region.objects.active,
     "market_incidents": open_meter_incidents,
@@ -220,7 +181,6 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
         period__collection__status="active"
     ),
     "market_prices": watched_price_feeds,
-    "collections": lambda: CollectionJob.objects.filter(active_region("binding__region__")),
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
         active_region("schedule__region__")
     ),
@@ -232,16 +192,6 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "metering": lambda: EpiasCollectionJob.objects.filter(active_plant("plant__")),
     "production_imports": lambda: import_jobs.summaries().filter(active_plant("plant__")),
 }
-ACCOUNT = "approved_binding__provider_account__"
-ACCOUNT_ENABLED = Q(**{f"{ACCOUNT}enabled": True})
-
-
-def _stale(window: Window) -> Q:
-    # A plant whose first forecast is still being collected is watched by the job checks.
-    return ACCOUNT_ENABLED & (
-        Q(latest_forecast__lt=window.now - STALE_FORECAST_AFTER)
-        | Q(latest_forecast__isnull=True, forecast_open=False)
-    )
 
 
 class _InBigIntArray(Expression):
@@ -472,23 +422,6 @@ CHECKS: tuple[Check, ...] = (
         alarm=False,
     ),
     Check(
-        "unvalidated_provider_credentials",
-        "plants",
-        lambda _: (
-            ACCOUNT_ENABLED
-            & ~Q(approved_binding__validated_credential_revision=F(f"{ACCOUNT}credential_revision"))
-        ),
-    ),
-    Check(
-        "blocked_provider_credentials",
-        "plants",
-        lambda _: (
-            ACCOUNT_ENABLED
-            & Q(**{f"{ACCOUNT}authentication_failed_revision": F(f"{ACCOUNT}credential_revision")})
-        ),
-        per_account=True,
-    ),
-    Check(
         "weather_key_refused",
         "plants",
         lambda window: Q(pk__in=regions_with_weather_key_refusal(window.recent)),
@@ -541,28 +474,6 @@ CHECKS: tuple[Check, ...] = (
         lambda _: Q(pk__in=regions_with_capacity_refused_official_schedules()),
     ),
     Check(waiting.CHECK_KEY, "sites", _steps_waiting),
-    Check("regions_without_recent_forecasts", "plants", _stale),
-    Check(
-        "provider_cooldowns",
-        "plants",
-        lambda window: ACCOUNT_ENABLED & Q(**{f"{ACCOUNT}request_blocked_until__gt": window.now}),
-        per_account=True,
-    ),
-    Check(
-        "overdue_collections",
-        "collections",
-        lambda window: Q(status__in=collection_jobs.WAITING, available_at__lt=window.cutoff),
-    ),
-    Check(
-        "interrupted_collections",
-        "collections",
-        lambda window: claimable(CollectionJobStatus.RUNNING, window.now),
-    ),
-    Check(
-        "failed_collections",
-        "collections",
-        lambda window: _recent(window, status=CollectionJobStatus.FAILED),
-    ),
     Check(
         "overdue_notifications",
         "deliveries",
@@ -764,7 +675,6 @@ def _internal(scope: Scope) -> Q:
     fields = {
         "plants": "tenant__is_internal",
         "sites": "tenant__is_internal",
-        "collections": "binding__region__tenant__is_internal",
         "deliveries": "schedule__region__tenant__is_internal",
         "metering": "plant__region__tenant__is_internal",
         "production_imports": "plant__region__tenant__is_internal",
@@ -796,8 +706,6 @@ def _scope_counts(
     }
     if scope not in _PLATFORM_SCOPES:
         annotations["_internal"] = ExpressionWrapper(_internal(scope), output_field=BooleanField())
-    if any(item.per_account for item in checks):
-        annotations["_account_id"] = F(f"{ACCOUNT}id")
 
     inner = TABLES[scope]().order_by()
     # Evaluate complex plant subqueries once per row without duplicating them into WHERE.
@@ -809,7 +717,6 @@ def _scope_counts(
     entries: list[sql.Composable] = []
     for pos, item in enumerate(checks):
         flag = sql.Identifier(f"c_{pos}")
-        target = sql.SQL("DISTINCT _account_id" if item.per_account else "_pk")
         groups = (
             ((item.key, ""),)
             if scope in _PLATFORM_SCOPES
@@ -819,8 +726,8 @@ def _scope_counts(
             )
         )
         entries.extend(
-            sql.SQL("{}, COUNT({}) FILTER (WHERE {} IS TRUE{})").format(
-                sql.Literal(name), target, flag, sql.SQL(group)
+            sql.SQL("{}, COUNT(_pk) FILTER (WHERE {} IS TRUE{})").format(
+                sql.Literal(name), flag, sql.SQL(group)
             )
             for name, group in groups
         )
@@ -905,38 +812,6 @@ def _phases(window: Window) -> tuple[PhaseState, ...]:
 
 
 @dataclass(frozen=True)
-class BindingRequests:
-    binding_id: int
-    today: int
-    busiest_day: int
-
-
-def _requests(window: Window) -> tuple[BindingRequests, ...]:
-    today = window.now.astimezone(UTC).date()
-    days: dict[int, dict[date, int]] = defaultdict(dict)
-    for row in (
-        RequestAttempt.objects.filter(
-            binding__isnull=False,
-            utc_day__gt=today - timedelta(days=REQUEST_DAYS),
-            utc_day__lte=today,
-        )
-        .values("binding_id", "utc_day")
-        .annotate(requests=Count("pk"))
-        .order_by()
-    ):
-        days[row["binding_id"]][row["utc_day"]] = row["requests"]
-    return tuple(
-        sorted(
-            (
-                BindingRequests(binding, counts.get(today, 0), max(counts.values()))
-                for binding, counts in days.items()
-            ),
-            key=lambda item: (-item.busiest_day, -item.today, item.binding_id),
-        )
-    )
-
-
-@dataclass(frozen=True)
 class BrokerState:
     reachable: bool
     queues: tuple[QueueState, ...] = ()
@@ -970,7 +845,6 @@ class HealthReport:
     checked_at: datetime
     phases: tuple[PhaseState, ...]
     counts: Mapping[str, int]
-    requests: tuple[BindingRequests, ...]
     broker: BrokerState | None = None
     # While a restore hold stands, no scheduled work runs and only requested mail goes out.
     restore_hold: RestoreHold | None = None
@@ -1034,12 +908,6 @@ class HealthReport:
             "alarms": self.alarms,
             "internal": dict(self.internal_counts),
             **self.counts,
-            "provider_requests_max_binding_today": max(
-                (item.today for item in self.requests), default=0
-            ),
-            "provider_requests_max_binding_day": max(
-                (item.busiest_day for item in self.requests), default=0
-            ),
         }
         report["restore_hold"] = (
             None
@@ -1068,7 +936,6 @@ def delivery_health(
         phases=_phases(window),
         counts=counts,
         internal_counts=internal,
-        requests=_requests(window),
         broker=broker,
         restore_hold=window.restore_hold,
     )

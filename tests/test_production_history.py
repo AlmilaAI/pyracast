@@ -1,8 +1,6 @@
-import logging
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
-from typing import Any
 
 import pytest
 from django.contrib.auth.models import User
@@ -12,7 +10,6 @@ from django.test import Client
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.connections.models import SiteBinding
-from pyracast.forecasts.actuals import select_archived_actual_source
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.operations import revise_plant
@@ -20,16 +17,12 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import ObservationInput
 from pyracast.regions.models import Region
-from pyracast.stored_data import DamagedStoredDataError
-from tests.support.domain import NOW, System, declared_start
+from tests.support.domain import System, declared_start
 from tests.support.invariants import stored_again
-from tests.support.plant_operations import (
-    make_plant,
-    make_provider_plant,
-    saved_actuals,
-)
+from tests.support.plant_operations import make_plant
 from tests.support.production_files import enter_observations
 from tests.support.production_history import upload
+from tests.support.provider_rows import make_plant_with_provider_rows, saved_actuals
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DAY = date(2026, 11, 8)
@@ -38,7 +31,7 @@ DAY = date(2026, 11, 8)
 def test_the_last_seven_days_open_and_take_values_whatever_the_reference_covers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     older = DAY - timedelta(days=9)
     saved_actuals(system, older)
     result = production_history(plant)
@@ -67,7 +60,7 @@ ASTRAL_MISS_DAY = date(2026, 11, 4)
 
 
 def pacific_plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant]:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     location = {"latitude": -20.0, "longitude": -87.5, "timezone": "America/Lima"}
     SiteBinding.objects.filter(pk=system.binding.pk).update(**location)
     Region.objects.filter(pk=system.region.pk).update(**location)
@@ -98,24 +91,10 @@ def test_history_saves_where_astral_misses_an_event(monkeypatch: pytest.MonkeyPa
     }
 
 
-@pytest.mark.parametrize("power", [True, "bad", 10**400], ids=["boolean", "text", "beyond-a-float"])
-def test_a_reference_power_that_is_not_a_number_refuses_the_reference_alone(
-    monkeypatch: pytest.MonkeyPatch, power: Any
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    source = saved_actuals(system, DAY)
-    source.normalized_intervals[1]["power_kw"] = power
-    stored_again(source)
-    with pytest.raises(DamagedStoredDataError) as damage:
-        select_archived_actual_source(system.binding, DAY, NOW)
-    assert damage.value.identity == source.pk
-    assert len(production_history(plant, start_date=DAY, end_date=DAY)["intervals"]) == 24
-
-
 def test_mixed_resolution_preserves_observations_after_revision_and_reference_loss(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     source = saved_actuals(system, DAY)
     start, _ = local_day_bounds(DAY, system.region.timezone)
     row = ObservationInput(start, start + timedelta(minutes=30), Decimal(0))
@@ -210,7 +189,7 @@ def test_a_suspended_region_refuses_entry(monkeypatch: pytest.MonkeyPatch) -> No
 def test_history_preserves_dst_interval_bounds(
     monkeypatch: pytest.MonkeyPatch, day: date, count: int
 ) -> None:
-    system, plant = make_provider_plant(monkeypatch)
+    system, plant = make_plant_with_provider_rows(monkeypatch)
     system.region.timezone = system.binding.timezone = "Europe/Berlin"
     system.region.save(update_fields=("timezone",))
     system.binding.save(update_fields=("timezone",))
@@ -253,33 +232,10 @@ def test_history_api_validates_bounds_and_tenant_scope(monkeypatch: pytest.Monke
     )
 
 
-def test_a_damaged_reference_day_leaves_the_production_page_readable(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    system, plant = make_provider_plant(monkeypatch)
-    source = saved_actuals(system, DAY)
-    rows = [dict(row) for row in source.normalized_intervals]
-    rows[3]["start"] = "08.11.2026 03:00"
-    stored_again(source, normalized_intervals=rows)
-    client = Client()
-    client.force_login(system.member)
-    url = (
-        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/production/"
-    )
-    with caplog.at_level(logging.WARNING, logger="pyracast.stored_data"):
-        response = client.get(url, {"start_date": DAY.isoformat(), "end_date": DAY.isoformat()})
-    assert response.status_code == 200, response.content
-    assert len(response.json()["intervals"]) == 24
-    assert not [r for r in caplog.records if r.name == "pyracast.stored_data"]
-    with pytest.raises(DamagedStoredDataError) as damage:
-        select_archived_actual_source(system.binding, DAY, NOW)
-    assert damage.value.identity == source.pk
-
-
 def test_history_of_a_plant_without_a_configuration_refuses_edits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, plant = make_provider_plant(monkeypatch)
+    _, plant = make_plant(monkeypatch)
     plant.current_configuration_id = None
     plant.save()
     result = production_history(plant)
@@ -287,32 +243,6 @@ def test_history_of_a_plant_without_a_configuration_refuses_edits(
     assert all(
         row["edit_unavailable_reason"] == "configuration_unavailable" for row in result["intervals"]
     )
-
-
-@pytest.mark.parametrize("invalid_bounds", ["naive_start", "naive_end", "zero", "reversed"])
-def test_invalid_actual_bounds_refuse_the_snapshot_instead_of_an_older_one(
-    monkeypatch: pytest.MonkeyPatch, invalid_bounds: str
-) -> None:
-    system, _ = make_provider_plant(monkeypatch)
-    saved_actuals(system, DAY)
-    latest = saved_actuals(system, DAY)
-    first = latest.normalized_intervals[0]
-    original_start = first["start"]
-    original_end = first["end"]
-    if invalid_bounds == "naive_start":
-        first["start"] = datetime.fromisoformat(original_start).replace(tzinfo=None).isoformat()
-    elif invalid_bounds == "naive_end":
-        first["end"] = datetime.fromisoformat(original_end).replace(tzinfo=None).isoformat()
-    elif invalid_bounds == "zero":
-        first["end"] = original_start
-    else:
-        first["end"] = (datetime.fromisoformat(original_start) - timedelta(minutes=30)).isoformat()
-    stored_again(latest)
-    with pytest.raises(DamagedStoredDataError) as damage:
-        select_archived_actual_source(system.binding, DAY, NOW)
-    assert (damage.value.kind, damage.value.identity) == ("forecast_snapshot", latest.pk)
-    latest.refresh_from_db()
-    assert latest.normalized_intervals[0] == first
 
 
 def _seed_observations(

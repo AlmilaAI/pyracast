@@ -158,7 +158,7 @@ def make_tracker_site(
         PlantParameters(production_start=first_day, name=f"Plant {label}"),
         Values(80, 100, first_day, mounting_type=MountingType.TRACKING),
     )
-    approve_region(admin, region.pk, None, approved_at, verified_market_code=False)
+    approve_region(admin, region.pk, approved_at, verified_market_code=False)
     region.refresh_from_db()
     plant.refresh_from_db()
     if enroll_person:

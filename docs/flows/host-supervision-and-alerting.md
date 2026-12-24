@@ -56,5 +56,4 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   a member or recipient, and invite who should have an open invitation and has none.
   `lift_restore_hold --dry-run` lists what the lift ends. The lift records open archive mail and every slot
   at or before its cutoff as possibly sent; trashed plants due within a week are kept a week and warned again.
-- After the lift the phases rebuild erased forecasts, collections and market data; the Solcast quota can
-  run out that day ([solcast-collection](solcast-collection.md#requests-and-retries)).
+- After the lift the phases rebuild erased forecasts and market data.

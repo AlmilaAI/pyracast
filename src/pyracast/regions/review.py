@@ -14,8 +14,6 @@ from pyracast.update_clock import qualified_zone
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
 
-    from pyracast.connections.models import SiteBinding
-
 S = RegionStatus
 TRANSITIONS: frozenset[tuple[RegionStatus, RegionStatus]] = frozenset(
     {
@@ -103,7 +101,6 @@ def set_review_status(
     region: Region,
     target: RegionStatus,
     *,
-    binding: SiteBinding | None = None,
     fields: tuple[str, ...] = (),
     now: datetime | None = None,
 ) -> None:
@@ -112,14 +109,10 @@ def set_review_status(
         raise ConflictError(ErrorCode.CONFLICT, DECISION_UNAVAILABLE)
     region.status = target
     if target == RegionStatus.APPROVED:
-        region.approved_binding = binding
         if region.approved_revision != region.revision:
             region.approved_revision = region.revision
             region.approved_at = now if now is not None else timezone.now()
     elif target == RegionStatus.PENDING:
-        region.approved_binding = None
         region.approved_revision = None
         region.approved_at = None
-    region.save(
-        update_fields=("status", "approved_binding", "approved_revision", "approved_at", *fields)
-    )
+    region.save(update_fields=("status", "approved_revision", "approved_at", *fields))

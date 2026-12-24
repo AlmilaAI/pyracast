@@ -256,7 +256,6 @@ def build_morning(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Mo
     scenario = Morning(system, plant, facts, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: scenario.now)
     clock = SimpleNamespace(now=lambda _: scenario.now)
-    monkeypatch.setattr("pyracast.forecasts.runtime.datetime", clock)
     monkeypatch.setattr("pyracast.notifications.runtime.datetime", clock)
     accept_any_record(monkeypatch)
     scenario.transport()
