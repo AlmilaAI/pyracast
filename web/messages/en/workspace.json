@@ -648,6 +648,7 @@
         "rejected": "Rejected",
         "withdrawn": "Withdrawn",
         "submitted": "Sent for approval.",
+        "outageSubmitted": "Sent for approval. The forecast stays as it is until an administrator approves.",
         "submittedClosed": "This change request is already closed. Status: {status}. No second change request was created.",
         "formerMember": "Former member",
         "optionalReason": "Reason (optional)",
@@ -945,7 +946,9 @@
         "resumedQuestion": "Has production resumed?",
         "stillStopped": "Still stopped",
         "productionResumed": "Production resumed",
-        "productionResumedAt": "Day and time production resumed"
+        "productionResumedAt": "Day and time production resumed",
+        "recordedBy": "Recorded by: {name}, {day}",
+        "lastConfirmed": "Last confirmed: {day}"
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "This change updates the forecasts of {count, number} days from {first} to {last}.",
@@ -953,7 +956,12 @@
         "editDate": "Edit date",
         "forecastsUpdatingRange": "Forecasts for {first}–{last} are updating.",
         "forecastUpdatingDay": "The forecast for {day} is updating.",
-        "viewForecast": "View forecast"
+        "viewForecast": "View forecast",
+        "updateIfLarge": "If the forecast changes enough, a new email leaves by {time}.",
+        "inTodaysEmail": "Today's email ({time}) will carry the change.",
+        "tellWhoFilesThePlan": "Do not count on an email about this today; tell the person who files the plan.",
+        "tellWhoUsesTheForecast": "Do not count on an email about this today; tell whoever uses the forecast.",
+        "followTheDay": "Turn on updates all day"
     },
     "EmailRefusal": {
         "question": "Stop promotional and offer emails?",

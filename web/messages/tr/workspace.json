@@ -648,6 +648,7 @@
         "rejected": "Reddedildi",
         "withdrawn": "Geri çekildi",
         "submitted": "Onaya gönderildi.",
+        "outageSubmitted": "Onaya gönderildi. Yönetici onaylayana kadar tahmin değişmez.",
         "submittedClosed": "Bu değişiklik talebi zaten kapandı. Durum: {status}. İkinci bir değişiklik talebi oluşturulmadı.",
         "formerMember": "Eski üye",
         "optionalReason": "Gerekçe (isteğe bağlı)",
@@ -945,7 +946,9 @@
         "resumedQuestion": "Üretim yeniden başladı mı?",
         "stillStopped": "Hâlâ duruyor",
         "productionResumed": "Üretim başladı",
-        "productionResumedAt": "Üretimin başladığı gün ve saat"
+        "productionResumedAt": "Üretimin başladığı gün ve saat",
+        "recordedBy": "Kaydeden: {name}, {day}",
+        "lastConfirmed": "Son teyit: {day}"
     },
     "ForecastUpdates": {
         "largeUpdateConfirm": "Bu değişiklik {first}–{last} arasında {count, number} günün tahminini değiştirecek.",
@@ -953,7 +956,12 @@
         "editDate": "Tarihi düzelt",
         "forecastsUpdatingRange": "{first}–{last} tahminleri güncelleniyor.",
         "forecastUpdatingDay": "{day} tahmini güncelleniyor.",
-        "viewForecast": "Tahmini göster"
+        "viewForecast": "Tahmini göster",
+        "updateIfLarge": "Tahmin yeterince değişirse en geç {time}'te yeni e-posta gider.",
+        "inTodaysEmail": "Değişiklik bugünkü e-postada olacak ({time}).",
+        "tellWhoFilesThePlan": "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin.",
+        "tellWhoUsesTheForecast": "Bugün bunun için e-posta beklemeyin; tahmini kullanan kişiye siz haber verin.",
+        "followTheDay": "Gün boyunca tekrar gönderimi aç"
     },
     "EmailRefusal": {
         "question": "Tanıtım ve teklif e-postaları dursun mu?",

@@ -38,6 +38,7 @@ from pyracast.incidents.models import (
 )
 from pyracast.incidents.open_losses import (
     OpenLossQuestionKind,
+    open_loss_prompts_known_at,
     open_loss_states_for_incidents,
 )
 from pyracast.incidents.operations import (
@@ -1695,3 +1696,90 @@ def test_expected_return_day_and_not_yet_never_change_forecast_inputs_or_outputs
     assert [record["incident_revision_ids"] for record in baseline] == [[expected_revs[0]]] * 3
     assert [record["incident_revision_ids"] for record in with_expected] == [[expected_revs[1]]] * 3
     assert [record["incident_revision_ids"] for record in after_not_yet] == [[expected_revs[2]]] * 3
+
+
+def test_a_given_return_day_rests_the_question_on_the_page_and_in_the_email_alike(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(approved=True)
+    plant = make_plant(system)
+    client = Client()
+    client.force_login(system.member)
+    first_day = date(2026, 12, 7)
+
+    def on(day: int, hour: int = 9) -> datetime:
+        return local_dt(date(2026, 12, day), hour, 0)
+
+    def asked(day: int, hour: int = 9) -> tuple[str | None, str | None]:
+        set_clock(monkeypatch, on(day, hour))
+        row = client.get(outages_url(system, plant)).json()["results"][0]
+        mailed = [
+            prompt.question
+            for prompt in open_loss_prompts_known_at(plant.pk, on(day, hour), ISTANBUL)
+        ]
+        page = row["open_loss_question"]
+        assert mailed == ([] if page is None else [page])
+        return page, row["open_loss_next_ask_on"]
+
+    def saved(day: int, revision: int | None, **values: Any) -> None:
+        set_clock(monkeypatch, on(day, 18))
+        url, send = outages_url(system, plant), client.post
+        loss = partial_payload(first_day, **values)
+        if revision is not None:
+            url, send = f"{url}{PlantIncident.objects.get().pk}/", client.put
+            loss["expected_revision"] = revision
+        answer = send(url, loss, content_type="application/json")
+        assert answer.status_code in (200, 201), answer.content
+
+    # Given with the first entry.
+    saved(7, None, expected_return_on="2026-12-10")
+    assert asked(8) == (None, "2026-12-10")
+    assert asked(9, 23) == (None, "2026-12-10")
+    assert asked(10, 0) == ("expected_return", None)
+
+    # Moved on the evening it was due: the new day rests the question at most a week.
+    saved(10, 1, expected_return_on="2026-12-30")
+    assert asked(11) == (None, "2026-12-17")
+    # The note is no word on the loss.
+    saved(14, 2, expected_return_on="2026-12-30", notes="Part ordered")
+    assert asked(16, 23) == (None, "2026-12-17")
+    assert asked(17, 0) == ("still_so", None)
+    assert asked(18) == ("still_so", None)
+
+    # Taken away: nothing said about the loss is left.
+    saved(18, 3, notes="Part ordered")
+    assert asked(19) == ("still_so", None)
+
+
+def test_the_page_names_who_recorded_an_open_loss_and_its_last_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(approved=True)
+    plant = make_plant(system)
+    User.objects.filter(pk=system.member.pk).update(first_name="Ay\u015fe", last_name="Kaya")
+    client = Client()
+    client.force_login(system.member)
+    set_clock(monkeypatch, local_dt(date(2026, 12, 14), 10, 0))
+    recorded = client.post(
+        outages_url(system, plant),
+        partial_payload(date(2026, 12, 7)),
+        content_type="application/json",
+    ).json()
+
+    def shown() -> tuple[str | None, str | None]:
+        row = client.get(outages_url(system, plant)).json()["results"][0]
+        return row["open_loss_recorded_by"], row["open_loss_confirmed_on"]
+
+    assert shown() == ("Ay\u015fe Kaya", None)
+    client.post(
+        still_open_url(system, plant, recorded["id"]),
+        {"expected_revision": 1, "question": "still_so", "previous_answer_id": None},
+        content_type="application/json",
+    )
+    assert shown() == ("Ay\u015fe Kaya", "2026-12-14")
+    client.post(
+        f"{outages_url(system, plant)}{recorded['id']}/resolve/",
+        {"expected_revision": 1, "ends_at": midnight(date(2026, 12, 14)).isoformat()},
+        content_type="application/json",
+    )
+    assert shown() == (None, None)

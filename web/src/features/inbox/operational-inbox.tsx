@@ -42,6 +42,7 @@ import type { DisplayUnits } from "@/ui/plant-units";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import {
+    forecastUpdateReceipt,
     ForecastUpdatingReceipt,
     type ForecastUpdateReceipt,
 } from "@/ui/forecast-update-feedback";
@@ -622,7 +623,10 @@ function RequestDetail({
                 typeof result === "object" &&
                 result !== null &&
                 "forecast_update" in result
-                    ? ((result as Summary).forecast_update ?? null)
+                    ? forecastUpdateReceipt(result as Summary, {
+                          tenant_id: tenantId,
+                          region_id: (result as Summary).region_id,
+                      })
                     : null;
             onChanged(action, forecastUpdate);
         } catch (error) {

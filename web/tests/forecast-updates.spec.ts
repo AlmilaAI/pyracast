@@ -1122,6 +1122,8 @@ test.describe("Forecast update copy and offline contracts", () => {
             open_loss_question: "still_so",
             open_loss_next_ask_on: null,
             open_loss_answer_id: null,
+            open_loss_recorded_by: null,
+            open_loss_confirmed_on: null,
             pending_request_id: null,
             pending_return_request_id: null,
             created_at: "2026-09-16T06:00:00Z",
