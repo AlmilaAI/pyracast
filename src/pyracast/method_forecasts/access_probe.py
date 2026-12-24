@@ -125,13 +125,16 @@ ACCESS = Probe(refused_access, Usage.MORNING, _access_due, _a_run_already_held)
 SATELLITES = Probe(refused_satellites, Usage.SATELLITE, _satellites_due, _a_finished_day_of_light)
 
 
-def _probe_needed(mode: str) -> Probe | None:
+def _probes_needed(*roads: str) -> dict[str, Probe]:
     """Refused access comes first: it holds back the satellite requests too."""
-    refusals = refused_access(mode) | refused_satellites(mode)
-    kinds = set(refusals.values_list("kind", flat=True))
-    if not kinds:
-        return None
-    return SATELLITES if kinds == {IncidentKind.ENDPOINT} else ACCESS
+    refusals = refused_access(*roads) | refused_satellites(*roads)
+    kinds: dict[str, set[str]] = {}
+    for road, kind in refusals.values_list("service__mode", "kind"):
+        kinds.setdefault(road, set()).add(kind)
+    return {
+        road: SATELLITES if refused == {IncidentKind.ENDPOINT} else ACCESS
+        for road, refused in kinds.items()
+    }
 
 
 def _in_flight(service: WeatherService, own: WeatherReceipt | None = None) -> bool:
@@ -172,15 +175,11 @@ class ProbeMeter(DatabaseExchangeMeter):
 
 def dispatch_access_probe(actor: Actor[[int], None], *, now: datetime) -> int:
     roads = ROADS[Mode.PAID]
-    refusals = refused_access(*roads) | refused_satellites(*roads)
-    refused = set(refusals.values_list("service__mode", flat=True))
-    return sum(_dispatch(actor, road, now) for road in roads if road in refused)
+    needed = _probes_needed(*roads)
+    return sum(_dispatch(actor, road, needed[road], now) for road in roads if road in needed)
 
 
-def _dispatch(actor: Actor[[int], None], road: Mode, now: datetime) -> int:
-    probe = _probe_needed(road)
-    if probe is None:
-        return 0
+def _dispatch(actor: Actor[[int], None], road: Mode, probe: Probe, now: datetime) -> int:
     service = WeatherService.objects.get(mode=road)
     passing = list(probe.refusals(road).values_list("pk", flat=True))
     if (
@@ -203,7 +202,7 @@ def deliver_access_probe(service_id: int) -> None:
     """Ask for what the service is known to have, so that only a refusal can come of it; the
     answer is dropped."""
     service = WeatherService.objects.get(pk=service_id)
-    probe = _probe_needed(service.mode)
+    probe = _probes_needed(service.mode).get(service.mode)
     if probe is None:
         return
     question = probe.question(timezone.now())
