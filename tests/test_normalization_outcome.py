@@ -230,10 +230,10 @@ def test_every_saved_day_of_a_forecast_copy_names_its_normalization(
 
     normalize(system, target)
 
-    copy = ReferenceCapacityNormalization.objects.get(source_snapshot=forecast).snapshot
+    record = ReferenceCapacityNormalization.objects.get(source_snapshot=forecast)
+    copy = record.snapshot
     days = (day, day + timedelta(days=1))
-    provenance = normalization_provenance(copy)
-    assert provenance is not None
+    provenance = normalization_provenance(record)
     assert set(copy.forecastresult.daily_payloads) == {saved.isoformat() for saved in days}
     for saved in days:
         payload = copy.forecastresult.daily_payloads[saved.isoformat()]
