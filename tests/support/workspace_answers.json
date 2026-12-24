@@ -254,6 +254,7 @@
       "plant_name": "Plant",
       "production_by_upload": false,
       "provisional_record_days": null,
+      "readings_unavailable": false,
       "region_id": 1,
       "result": null,
       "retrospective": null,
@@ -1123,6 +1124,7 @@
               "production_start": "2025-10-23"
             },
             "parameters_revision": 1,
+            "readings_unavailable": false,
             "regime": null,
             "region_id": 1
           },
@@ -1272,6 +1274,7 @@
               "production_start": "2026-11-09"
             },
             "parameters_revision": 1,
+            "readings_unavailable": false,
             "regime": null,
             "region_id": 2
           },
@@ -1529,6 +1532,7 @@
       "plant_name": "Plant",
       "production_by_upload": false,
       "provisional_record_days": null,
+      "readings_unavailable": false,
       "region_id": 1,
       "result": null,
       "retrospective": null,
@@ -2410,6 +2414,7 @@
               "production_start": "2025-10-23"
             },
             "parameters_revision": 1,
+            "readings_unavailable": false,
             "regime": null,
             "region_id": 1
           },
@@ -2559,6 +2564,7 @@
               "production_start": "2026-11-09"
             },
             "parameters_revision": 1,
+            "readings_unavailable": false,
             "regime": null,
             "region_id": 2
           },

@@ -29,6 +29,8 @@
         "scenario_tooltip": "{time} · {with}: {affected} {unit} · {without}: {normal} {unit}",
         "interval_tooltip": "{time}: {value} {unit}",
         "preparedAt": "Hazırlandı {when}",
+        "readingsUnavailable": "Üretim ölçümleri şu an okunamıyor. Tahmin geçerli; bu sayfa kendini yeniler.",
+        "waitUnavailable": "Tahminin neden hazır olmadığı şu an okunamıyor. Bu sayfa kendini yeniler.",
         "latestUsableProduction": "Son kullanılabilir üretim: {day}",
         "latestUsableProductionStale": "Tahmin o tarihe kadarki üretimle düzeltiliyor. Yeni üretim verisi gelene kadar doğruluğu azalabilir.",
         "oldProductionRecord": "Son üretim kaydı {day}.",

@@ -186,8 +186,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_without_access": Presentation(
         gettext_lazy("Paid and free weather access refused"),
         gettext_lazy(
-            "Only the morning forecasts can still get new weather; past days and satellite light "
-            "wait. Check the payment or the key now."
+            "Past days and satellite light wait; the morning forecasts have only the public "
+            "store left. Settings shows whether they have new weather. Check the payment or the "
+            "key now."
         ),
         gettext_lazy("Review weather collection"),
         "action",
@@ -195,10 +196,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "weather_history_stopped": Presentation(
         gettext_lazy("Weather access refused or collection stopped"),
         gettext_lazy(
-            "Settings shows the reason. While the paid access is refused, weather comes from the "
-            "free access and forecasts go on. Check the payment or the key; the paid access "
-            "returns by itself once the service accepts the same key. Confirm a changed key or "
-            "any other incident in Settings."
+            "Settings shows which source brought the last weather, whether the morning forecasts "
+            "have it and what to do."
         ),
         gettext_lazy("Review weather collection"),
         "action",
@@ -297,16 +296,6 @@ PRESENTATION: Mapping[str, Presentation] = {
             "plant's capacity."
         ),
         METERING,
-        "action",
-    ),
-    "weather_key_refused": Presentation(
-        gettext_lazy("Weather data key refused"),
-        gettext_lazy(
-            "The free access did not help either, so forecasts use the weather data already "
-            "stored. Check the payment or the key; access opens by itself once the service "
-            "accepts the same key. Confirm a changed key in Settings."
-        ),
-        PLANTS,
         "action",
     ),
     "overdue_notifications": Presentation(

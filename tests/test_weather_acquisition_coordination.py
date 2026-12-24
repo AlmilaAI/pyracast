@@ -19,7 +19,6 @@ from pyracast.hosted_weather.store import store_series
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotPhase
 from pyracast.method_forecasts.runtime import deliver_method_issue
-from pyracast.method_forecasts.status import regions_with_weather_key_refusal
 from pyracast.method_forecasts.weather_feed_planning import delivery_items
 from pyracast.method_forecasts.weather_history_operations import retry_weather_feed
 from pyracast.method_forecasts.weather_history_planning import quote_weather_history
@@ -330,7 +329,6 @@ def test_morning_feedback_survives_the_first_plant(weather: WeatherScenario) -> 
     assert all(
         row.inputs["provider_outcomes"]["access"] == "provider_access_denied" for row in rows
     )
-    assert list(regions_with_weather_key_refusal(SLOT)) == [b.region_id]
 
 
 def test_morning_delay_survives_lease_loss(weather: WeatherScenario) -> None:

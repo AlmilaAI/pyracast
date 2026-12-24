@@ -79,6 +79,7 @@ def register_plant(
                 seller=built.seller,
                 seller_other=built.seller_other,
                 feeds_consumer_at_connection_point=built.consumer_at_point,
+                connection_power_mw=built.connection_power_mw,
                 seller_source=built.seller_source,
             ),
         )

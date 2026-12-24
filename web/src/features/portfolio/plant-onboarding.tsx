@@ -64,6 +64,7 @@ import {
     type RegistrationDraft,
     type RegistrationLicenceValue,
     type RegistrationSellerValue,
+    type ReviewCorrections,
     type SiteEquipmentValue,
     type SurplusToGridValue,
 } from "./registration-draft";
@@ -260,7 +261,17 @@ export function PlantOnboarding({
     const [draft, setDraft] = useState<RegistrationDraft>(
         () => initialDraft ?? emptyDraft(existing),
     );
-    const { answers, checkedLocation, powerUnit, overrides } = draft;
+    const {
+        answers,
+        checkedLocation,
+        powerUnit,
+        overrides,
+        inverterCapacityMw,
+    } = draft;
+    const corrections = useMemo<ReviewCorrections>(
+        () => ({ overrides, inverterCapacityMw }),
+        [overrides, inverterCapacityMw],
+    );
     const currentStep = draft.step;
     const step = steps.indexOf(currentStep);
     const [coordResetKey, setCoordResetKey] = useState(0);
@@ -315,8 +326,8 @@ export function PlantOnboarding({
     }, []);
 
     const plantBody = useMemo(
-        () => buildPlantBody(answers, powerUnit, overrides, locale),
-        [answers, powerUnit, overrides, locale],
+        () => buildPlantBody(answers, powerUnit, corrections, locale),
+        [answers, powerUnit, corrections, locale],
     );
     const rejected = existing?.status === "rejected";
     const savesDetails = !!existing && existing.status !== "pending";
@@ -620,6 +631,9 @@ export function PlantOnboarding({
 
     function changePowerUnit(next: PowerUnit) {
         if (next === powerUnit) return;
+        setReviewEditor((editor) =>
+            editor.kind === "inverter" ? NO_EDITOR : editor,
+        );
         changeDraft(() => ({ powerUnit: next, powerUnitExplicit: true }));
         setLocalErrors({});
     }
@@ -769,9 +783,9 @@ export function PlantOnboarding({
     async function handleSend() {
         if (running.current || busy) return;
         if (preview.kind !== "ready" || preview.key !== previewKey) return;
-        const sentOverrides = review.current?.saveOpenEditor();
-        if (!sentOverrides) return;
-        const body = buildPlantBody(answers, powerUnit, sentOverrides, locale);
+        const sent = review.current?.saveOpenEditor();
+        if (!sent) return;
+        const body = buildPlantBody(answers, powerUnit, sent, locale);
         if (!body) return;
         running.current = true;
         const own = submission();
@@ -884,6 +898,10 @@ export function PlantOnboarding({
         : undefined;
     const licenceKind =
         answers.licence_choice === "licensed" ? "licensed" : "unlicensed";
+    const powerWaits =
+        answers.permitted_power_mode === "not_sure" &&
+        (answers.licence_choice !== "unlicensed_own_site" ||
+            inverterCapacityMw === undefined);
     const dcHighWarning =
         dcMw !== undefined &&
         !Number.isNaN(dcMw) &&
@@ -1284,8 +1302,7 @@ export function PlantOnboarding({
                                         powerUnit,
                                     )}
                                 />
-                                {answers.permitted_power_mode ===
-                                    "not_sure" && (
+                                {powerWaits && (
                                     <Notice>
                                         {unknownPowerText(
                                             t,
@@ -1373,7 +1390,8 @@ export function PlantOnboarding({
                                 ref={review}
                                 preview={preview}
                                 answers={answers}
-                                overrides={overrides}
+                                corrections={corrections}
+                                permittedMw={permittedMw}
                                 editor={reviewEditor}
                                 setEditor={setReviewEditor}
                                 existing={!!existing}
@@ -1387,8 +1405,8 @@ export function PlantOnboarding({
                                         move(index, targetField);
                                     }
                                 }}
-                                onChangeOverrides={(next) =>
-                                    changeDraft(() => ({ overrides: next }))
+                                onChangeCorrections={(next) =>
+                                    changeDraft(() => next)
                                 }
                             />
                         )}
