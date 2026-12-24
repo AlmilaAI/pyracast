@@ -33,7 +33,7 @@ from scripts import dev as launcher
 
 DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
 SETTINGS = DEPLOY.parent / "src" / "pyracast" / "settings.py"
-MAIL_ACTORS = ("send_forecast_reminder", "send_outbound_mail", "send_outreach_mail")
+MAIL_ACTORS = ("send_forecast_reminder", "send_outbound_mail")
 
 
 def compose_services() -> dict[str, dict[str, Any]]:
