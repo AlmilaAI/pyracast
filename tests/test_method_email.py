@@ -447,7 +447,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             for secret in ("Private inverter", "Private note", "station 17", "Elsewhere", "token=")
         )
     assert link not in unavailable_text(delivery, SLOT)[1]
-    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=16))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=10))
     for record in records:
         finish_incident(
             *scope,
@@ -1740,7 +1740,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     next_delivery.refresh_from_db()
     assert next_delivery.prepared_message is not None
     assert "110 MWp" in next_delivery.prepared_message["body"]
-    assert "Sent late (due at 09:30)." in next_delivery.prepared_message["body"]
+    assert "Sent late (due at 09:00)." in next_delivery.prepared_message["body"]
     assert "attachment_base64" not in next_delivery.prepared_message
     monkeypatch.setattr(timezone, "now", lambda: next_slot + timedelta(minutes=2))
     finish_incident(
@@ -1754,8 +1754,8 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert isinstance(late_msg, EmailMultiAlternatives)
     assert "110 MWp" not in str(late_msg.body)
     assert "/outages/" not in str(late_msg.body)
-    assert "Sent late (due at 09:30)." in str(late_msg.body)
-    assert "Sent late (due at 09:30)." in str(late_msg.alternatives[0][0])
+    assert "Sent late (due at 09:00)." in str(late_msg.body)
+    assert "Sent late (due at 09:00)." in str(late_msg.alternatives[0][0])
     assert (
         "Tomorrow's forecast is not ready yet. If it becomes ready, we will email you again by "
         "15:25." in str(late_msg.body)

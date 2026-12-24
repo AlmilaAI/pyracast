@@ -1668,20 +1668,20 @@ def test_sent_mail_cycle_at_1600_matches_statement_count_without_updates(
     from tests.support.method_email import issue as seed_issue
 
     at_1600 = datetime(2026, 11, 10, 13, 0, tzinfo=UTC)
-    morning_0930 = datetime(2026, 11, 10, 6, 30, tzinfo=UTC)
+    mail_time = datetime(2026, 11, 10, 6, 0, tzinfo=UTC)
     tomorrow = date(2026, 11, 11)
     system = _seed_idle_plant(at_1600, monkeypatch)
-    facts = enroll_reminder(system, monkeypatch, at=morning_0930 - HOUR)
-    finished_morning(facts.plant, morning_0930)
-    seed_issue(facts, tomorrow, morning_0930 - HOUR, 50)
+    facts = enroll_reminder(system, monkeypatch, at=mail_time - HOUR)
+    finished_morning(facts.plant, mail_time)
+    seed_issue(facts, tomorrow, mail_time - HOUR, 50)
     schedule = ReminderSchedule.objects.get(region=system.region)
-    schedule.effective_from = morning_0930 - HOUR
+    schedule.effective_from = mail_time - HOUR
     schedule.save(update_fields=("effective_from",))
     NotificationDelivery.objects.filter(schedule=schedule).delete()
 
-    monkeypatch.setattr(timezone, "now", lambda: morning_0930)
-    (delivery_id,) = enqueue_due(morning_0930)
-    assert process_notification(delivery_id, morning_0930)
+    monkeypatch.setattr(timezone, "now", lambda: mail_time)
+    (delivery_id,) = enqueue_due(mail_time)
+    assert process_notification(delivery_id, mail_time)
     sent = NotificationDelivery.objects.get(pk=delivery_id)
     assert sent.status == "sent"
     assert sent.method_issue is not None

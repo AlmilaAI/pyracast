@@ -1,4 +1,4 @@
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -34,9 +34,15 @@ def _record_summary(records: list[tuple[datetime, RunRecord]]) -> dict[str, Any]
     return {"requests": {"count": len(requested), "of_checks": len(checks)}, "outcomes": outcomes}
 
 
+def _clocks(reference: datetime) -> Counter[str]:
+    """Past mornings may add clocks of the timetable they ran by."""
+    return Counter(
+        {at.strftime("%H:%M"): 0 for at in (*window_checks(reference), *catch_up_checks(reference))}
+    )
+
+
 def _horizon(records: list[tuple[datetime, RunRecord]], reference: datetime) -> dict[str, Any]:
-    times = (*window_checks(reference), *catch_up_checks(reference))
-    complete_at = {at.strftime("%H:%M"): 0 for at in times}
+    complete_at = _clocks(reference)
     buckets: dict[str, Any] = {
         "of": 0,
         "held_at_first_check": 0,
@@ -65,7 +71,7 @@ def _horizon(records: list[tuple[datetime, RunRecord]], reference: datetime) -> 
         if complete is not None:
             complete_at[complete.strftime("%H:%M")] += 1
         elif (
-            day_records[-1][0] == times[-1]
+            day_records[-1][0] == catch_up_checks(reference)[-1]
             or day_records[-1][1]["outcome"] == RunOutcome.PERMANENT_GAP
         ):
             buckets["missing_at_last_check"] += 1
@@ -124,9 +130,7 @@ def arrivals(plant: Plant, days: int, now: datetime) -> dict[str, object]:
             totals: dict[str, Any] = {
                 "of": 0,
                 "held_at_first_check": 0,
-                "complete_at": {
-                    at.strftime("%H:%M"): 0 for at in (*window_checks(last), *catch_up_checks(last))
-                },
+                "complete_at": _clocks(last),
                 "missing_at_last_check": 0,
                 "not_observed": 0,
             }
@@ -142,8 +146,7 @@ def arrivals(plant: Plant, days: int, now: datetime) -> dict[str, object]:
                     "not_observed",
                 ):
                     totals[bucket] += part[bucket]
-                for clock, count in part["complete_at"].items():
-                    totals["complete_at"][clock] += count
+                totals["complete_at"].update(part["complete_at"])
             per_horizon[name] = totals
         gate_summary["horizons"] = per_horizon
         item: dict[str, object] = {

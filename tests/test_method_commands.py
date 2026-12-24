@@ -32,7 +32,7 @@ from tests.support.method_issues import (
 from tests.support.method_issues import (
     LIVE_SLOT as SLOT,
 )
-from tests.support.morning import CATCH_UP, DAY, Morning, morning_version
+from tests.support.morning import CATCH_UP, DAY, REFERENCE, Morning, morning_version
 from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -564,6 +564,40 @@ def test_arrivals_reads_mornings_recovered_by_a_late_check(morning: Morning) -> 
     tomorrow = result["members"]["icon_global"]["gate"]["horizons"]["tomorrow"]
     assert (tomorrow["complete_at"]["08:55"], tomorrow["complete_at"]["06:25"]) == (1, 1)
     assert tomorrow["of"] == 2
+
+
+def test_arrivals_counts_a_check_of_an_earlier_timetable(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob
+    from pyracast.orchestration.forecast_arrivals import arrivals
+
+    _, plant = neutral_plant(monkeypatch)
+    plant = type(plant).objects.select_related("region").get(pk=plant.pk)
+    job = MethodSlotJob.objects.create(plant=plant, slot_at=REFERENCE, available_at=REFERENCE)
+    checked_at = REFERENCE.replace(minute=55)
+    MethodCheck.objects.create(
+        job=job,
+        check_at=checked_at,
+        started_at=checked_at,
+        finished_at=checked_at,
+        runs=[
+            {
+                "member": "icon_global",
+                "run": REFERENCE.replace(hour=0, minute=0).isoformat(),
+                "day": (REFERENCE.date() + DAY).isoformat(),
+                "outcome": "complete",
+                "version": None,
+                "requested": True,
+            }
+        ],
+        issued=[],
+        late_days=[],
+        meter_day_complete=False,
+    )
+
+    result = cast(dict[str, Any], arrivals(plant, 1, REFERENCE.replace(hour=10)))
+
+    tomorrow = result["members"]["icon_global"]["gate"]["horizons"]["tomorrow"]
+    assert (tomorrow["complete_at"]["05:55"], tomorrow["of"]) == (1, 1)
 
 
 def test_status_refuses_invalid_arguments_and_has_an_empty_initial_report(

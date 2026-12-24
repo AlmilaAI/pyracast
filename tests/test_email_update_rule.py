@@ -36,7 +36,7 @@ def at(clock: str, day: date = DAY) -> datetime:
 
 @pytest.mark.parametrize(
     ("clock", "day"),
-    [("00:00", YESTERDAY), ("08:39", YESTERDAY), ("08:40", DAY), ("09:30", DAY), ("23:59", DAY)],
+    [("00:00", YESTERDAY), ("08:39", YESTERDAY), ("08:40", DAY), ("09:00", DAY), ("23:59", DAY)],
 )
 def test_the_email_reference_uses_yesterday_only_before_the_morning_update(
     monkeypatch: pytest.MonkeyPatch, clock: str, day: date
@@ -70,7 +70,7 @@ def test_reminder_settings_name_the_send_time_for_workspace_roles(
     client.force_login(system.member)
     response = client.get(f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/")
     assert response.status_code == 200, response.json()
-    assert response.json()["send_time"] == "09:30"
+    assert response.json()["send_time"] == "09:00"
 
 
 @pytest.mark.parametrize("saved", [False, True])
@@ -85,7 +85,7 @@ def test_forecast_mail_that_was_never_turned_on_sends_nothing(
     response = client.get(f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/")
     assert response.status_code == 200, response.json()
     assert response.json()["enabled"] is False
-    assert enqueue_due(at("09:30")) == []
+    assert enqueue_due(at("09:00")) == []
     assert ReminderSchedule.objects.filter(region=system.region).exists() == saved
 
 

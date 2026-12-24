@@ -141,7 +141,7 @@ def _issue_and_send(morning: Morning) -> tuple[list[tuple[object, ...]], tuple[s
     rows: list[tuple[object, ...]] = list(
         morning.rows().values_list("target_date", "status", "steps", "payloads")
     )
-    send = REFERENCE + 50 * MINUTE
+    send = REFERENCE + 20 * MINUTE
     morning.cycle(send)
     delivery = NotificationDelivery.objects.get(
         schedule__region=morning.system.region, scheduled_for=send

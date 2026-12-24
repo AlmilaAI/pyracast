@@ -62,7 +62,7 @@ def test_the_morning_email_and_customer_reads_agree_on_the_issued_day(
     series_reads.issue(offset, issued_at=clock(-1, 8, 50))
     today = series_reads.issue(offset, issued_at=clock(-1, 9, 50))
     next_issue = series_reads.issue(offset + 1, issued_at=clock(0, 8, 50))
-    send = clock(0, 9, 30)
+    send = clock(0, 9, 0)
     finished_morning(plant, send)
     enqueue_due(send)
     if starts_tomorrow:

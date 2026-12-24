@@ -121,7 +121,7 @@ async function reminders(
                 recipient_count: 1,
                 workspace_member_count: 0,
                 recipient_limit_exceeded: false,
-                send_time: "09:30",
+                send_time: "09:00",
                 deliveries,
             },
         }),

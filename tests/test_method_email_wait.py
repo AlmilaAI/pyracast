@@ -147,7 +147,7 @@ def test_email_uses_older_issue_when_an_update_will_not_finish_in_time(
     assert delivery.forecast_kind == "saved_complete"
     assert delivery.prepared_message is not None
     assert (
-        "The forecast could not be updated. Last update: 10 Nov 2026, 08:30"
+        "The forecast could not be updated. Last update: 10 Nov 2026, 08:00"
         in delivery.prepared_message["body"]
     )
 

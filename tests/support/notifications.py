@@ -54,7 +54,7 @@ from tests.smtp_server import Script, loopback_smtp
 from tests.support.auth_lifecycle import PASSWORD, mailed_code, submit
 from tests.support.domain import NOW, System, make_system
 
-SLOT = NOW + timedelta(days=1) - timedelta(hours=6, minutes=30)
+SLOT = NOW + timedelta(days=1) - timedelta(hours=7)
 SENDER = "Pyracast <reminders@example.com>"
 
 

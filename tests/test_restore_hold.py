@@ -111,7 +111,7 @@ def mailing_plant() -> Plant:
 
 
 def mailing_plant_in(zone: str, label: str, now: Now) -> Plant:
-    """Another workspace's plant, whose 09:30 comes later than in Istanbul."""
+    """Another workspace's plant, whose 09:00 comes later than in Istanbul."""
     system = make_system(approved=True, label=label)
     Region.objects.filter(pk=system.region.pk).update(timezone=zone)
     schedule = configure_reminders(
@@ -178,8 +178,8 @@ class Archive:
 
 def restored_archive(now: Now) -> Archive:
     """What a pre-release dump held when the new code had already sent its replay, restored at
-    10:40 and held before any process started. Two more plants reach 09:30 after the dump: one
-    before the restore, at 10:30, and one after it, at 11:30."""
+    10:40 and held before any process started. Two more plants reach 09:00 after the dump: one
+    before the restore, at 10:00, and one after it, at 11:00."""
     before_the_restore = mailing_plant_in("Europe/Helsinki", "helsinki", now)
     after_the_restore = mailing_plant_in("Europe/Berlin", "berlin", now)
     plant = mailing_plant()
@@ -284,7 +284,7 @@ def test_nothing_the_archive_held_open_reaches_the_transport_while_held(
 
 def test_the_hold_leaves_no_claim_that_may_begin_and_takes_no_sender_lock(now: Now) -> None:
     plant = mailing_plant()
-    now.at = local("09:30")
+    now.at = local("09:00")
     enqueue_due(now.at)
     live_lease = leased(local("10:50"))
     NotificationDelivery.objects.filter(schedule=plant.schedule).update(
@@ -444,7 +444,7 @@ def test_the_lift_ends_what_may_have_gone_out_and_sends_the_rest_once(
 
     mail.outbox.clear()
     assert dispatch(monkeypatch)[REMINDERS] == 1
-    suppressed, due = local("10:30"), local("11:30")
+    suppressed, due = local("10:00"), local("11:00")
     assert outcome(slot(archive.before_the_restore, suppressed)) == ("skipped", "restored")
     assert slot(archive.after_the_restore, due).status == "sent"
     assert recipients().count(MEMBER) == 1
@@ -475,8 +475,8 @@ def test_a_lift_after_midnight_records_the_previous_days_slots(
     dispatch(monkeypatch)
 
     assert outcome(slot(archive.plant, local("09:00"))) == ("skipped", "restored")
-    assert outcome(slot(archive.before_the_restore, local("10:30"))) == ("skipped", "restored")
-    assert outcome(slot(archive.after_the_restore, local("11:30"))) == (
+    assert outcome(slot(archive.before_the_restore, local("10:00"))) == ("skipped", "restored")
+    assert outcome(slot(archive.after_the_restore, local("11:00"))) == (
         "skipped",
         "missed_schedule",
     )
@@ -488,10 +488,10 @@ def test_a_restored_hourly_backup_records_the_slots_since_it_was_taken(
 ) -> None:
     later = mailing_plant_in("America/New_York", "new-york", now)
     plant = mailing_plant()
-    now.at = local("09:30")
+    now.at = local("09:00")
     enqueue_due(now.at)
-    NotificationDelivery.objects.filter(scheduled_for=local("09:30")).update(
-        status="sent", sent_at=local("09:30")
+    NotificationDelivery.objects.filter(scheduled_for=local("09:00")).update(
+        status="sent", sent_at=local("09:00")
     )
     now.at = local("10:00", day=1)
     recovery = hold()
@@ -502,8 +502,8 @@ def test_a_restored_hourly_backup_records_the_slots_since_it_was_taken(
 
     dispatch(monkeypatch)
 
-    assert outcome(slot(later, local("17:30"))) == ("skipped", "restored")
-    assert outcome(slot(plant, local("09:30", day=1))) == ("skipped", "restored")
+    assert outcome(slot(later, local("17:00"))) == ("skipped", "restored")
+    assert outcome(slot(plant, local("09:00", day=1))) == ("skipped", "restored")
     assert mail.outbox == []
     assert "notification_slot_skipped" not in caplog.text
     assert delivery_health(now.at).counts["missed_notifications"] == 0
@@ -519,7 +519,7 @@ def test_an_earlier_cutoff_sends_the_later_slots_once_and_late(
     dispatch(monkeypatch)
 
     assert outcome(slot(archive.plant, local("09:00"))) == ("skipped", "restored")
-    later = slot(archive.before_the_restore, local("10:30"))
+    later = slot(archive.before_the_restore, local("10:00"))
     assert (later.status, later.sent_at) == ("sent", local("11:50"))
     now.at = local("11:55")
     dispatch(monkeypatch)
@@ -539,8 +539,8 @@ def test_a_later_hold_keeps_the_cutoff_of_an_earlier_one(
 
     dispatch(monkeypatch)
 
-    assert outcome(slot(archive.before_the_restore, local("10:30"))) == ("skipped", "restored")
-    assert slot(archive.after_the_restore, local("11:30")).status == "sent"
+    assert outcome(slot(archive.before_the_restore, local("10:00"))) == ("skipped", "restored")
+    assert slot(archive.after_the_restore, local("11:00")).status == "sent"
 
 
 def test_a_preview_lists_the_slots_an_earlier_lifts_greater_cutoff_still_suppresses(
@@ -557,18 +557,18 @@ def test_a_preview_lists_the_slots_an_earlier_lifts_greater_cutoff_still_suppres
 
     assert f"Effective cutoff, from an earlier lift: {local('10:40').isoformat()}" in previewed
     assert (
-        f"  {archive.before_the_restore.system.region.pk} {local('10:30').isoformat()}" in previewed
+        f"  {archive.before_the_restore.system.region.pk} {local('10:00').isoformat()}" in previewed
     )
 
 
 def test_a_preview_leaves_out_a_day_already_answered_at_an_earlier_send_time(now: Now) -> None:
     answered = mailing_plant()
-    delivery = delivery_at(answered.schedule, local("09:00"))
+    delivery = delivery_at(answered.schedule, local("09:30"))
     NotificationDelivery.objects.filter(pk=delivery.pk).update(status="sent")
     now.at = local("10:40")
     hold()
 
-    assert f"  {answered.system.region.pk} {local('09:30').isoformat()}" not in preview(
+    assert f"  {answered.system.region.pk} {local('09:00').isoformat()}" not in preview(
         answered.operator
     )
 
@@ -617,7 +617,7 @@ def test_a_plant_suspended_and_reinstated_around_the_lift_never_sends_a_suppress
 
     published = dispatch(monkeypatch)
 
-    assert outcome(slot(archive.before_the_restore, local("10:30"))) == ("skipped", "restored")
+    assert outcome(slot(archive.before_the_restore, local("10:00"))) == ("skipped", "restored")
     assert published[REMINDERS] == 0
 
 
@@ -714,7 +714,7 @@ def test_restore_preview_omits_slots_for_suspended_and_pending_location_plants(
     hold()
     previewed = preview(approved.operator)
 
-    slot = local("09:30").isoformat()
+    slot = local("09:00").isoformat()
     assert f"  {approved.system.region.pk} {slot}" in previewed
     assert f"  {suspended.system.region.pk} {slot}" not in previewed
     assert f"  {pending_edit.system.region.pk} {slot}" not in previewed

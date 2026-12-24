@@ -17,7 +17,7 @@ test("Settings opens Forecast email first with one-line deliveries and labeled q
             json: {
                 enabled: true,
                 state: "sending",
-                send_time: "09:30",
+                send_time: "09:00",
                 language: "en",
                 include_workspace_members: true,
                 hide_recipients: false,

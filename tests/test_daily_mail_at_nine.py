@@ -1,0 +1,504 @@
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+from django.core import mail
+from django.core.mail import EmailMessage
+from django.db import DatabaseError
+
+from pyracast import provider_retry
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.forecast_method.contract import MethodInput, MethodOutput
+from pyracast.forecasts.models import CollectionJob
+from pyracast.mail.errors import NotSentError
+from pyracast.method_forecasts import issue, runtime
+from pyracast.method_forecasts.models import MethodSlotJob
+from pyracast.notifications import jobs, preparation, send_window
+from pyracast.notifications.jobs import pending_notification_ids, process_notification
+from pyracast.notifications.models import NotificationDelivery
+from pyracast.notifications.operations import configure_reminders
+from pyracast.notifications.preparation import ProductionDays
+from pyracast.notifications.reminder_slot import method_waiting
+from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.send_window import regular_deadline, regular_slot
+from pyracast.orchestration.delivery_health import Window, check, listed
+from tests.support.deferrals import reset_deferrals
+from tests.support.late_morning import plant_at_the_same_point
+from tests.support.method_issues import VERSION
+from tests.support.morning import (
+    DAY,
+    GATE_ICON,
+    ICON,
+    MINUTE,
+    REFERENCE,
+    TODAY,
+    TOMORROW,
+    Morning,
+    is_gate,
+    morning_version,
+    weather,
+)
+from tests.support.morning import morning as morning
+from tests.support.notification_transmission import replying
+from tests.support.notifications import member_set
+from tests.support.weather_loads import verified_absence
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+ISTANBUL = ZoneInfo("Europe/Istanbul")
+NEVER = "23:59"
+QUIET_CHECKS = (
+    "overdue_notifications",
+    "regular_mail_not_planned",
+    "overdue_method_jobs",
+    "overdue_forecast_updates",
+)
+
+
+def at(clock: str, day: date = TODAY) -> datetime:
+    return datetime.combine(day, time.fromisoformat(clock), ISTANBUL).astimezone(UTC)
+
+
+def clocks(first: str, last: str, day: date = TODAY) -> list[datetime]:
+    """Every minute around the email, every fifth one before and after."""
+    start, end = at(first, day), at(last, day)
+    minutes = [start + n * MINUTE for n in range((end - start) // MINUTE + 1)]
+    return [
+        moment
+        for moment in minutes
+        if moment == start
+        or moment.minute % 5 == 0
+        or at("08:50", day) <= moment <= at("09:12", day)
+    ]
+
+
+def held_before(morning: Morning) -> None:
+    enqueue_due(REFERENCE - MINUTE)
+    morning.hold_previous()
+    morning_version(morning)
+
+
+def icon_arrives(morning: Morning, clock: str) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        late = is_gate(request, ICON) and morning.now < at(clock)
+        return verified_absence(request) if late else weather(request)
+
+    morning.transport(answer)
+
+
+def mails(moment: datetime) -> list[str]:
+    ids = dict.fromkeys((*enqueue_due(moment), *pending_notification_ids(moment)))
+    return [
+        f"{moment.astimezone(ISTANBUL):%H:%M}" for pk in ids if process_notification(pk, moment)
+    ]
+
+
+def dispatch(
+    morning: Morning,
+    first: str,
+    last: str,
+    *,
+    each: Callable[[datetime], None] = lambda _: None,
+    day: date = TODAY,
+) -> list[str]:
+    """The dispatcher and the workers at each clock; the clock of each email that left."""
+    left = []
+    for moment in clocks(first, last, day):
+        morning.now = moment
+        each(moment)
+        morning.cycle(moment)
+        left += mails(morning.now)
+    return left
+
+
+def quiet(moment: datetime) -> None:
+    window = Window(moment, 5 * MINUTE)
+    for key in QUIET_CHECKS:
+        assert not listed(check(key), window).exists(), (key, moment)
+
+
+def todays_email() -> NotificationDelivery:
+    return NotificationDelivery.objects.get(gate="", scheduled_for__date=TODAY)
+
+
+def regular_email() -> NotificationDelivery:
+    delivery = todays_email()
+    assert delivery.status == "sent"
+    assert delivery.method_issue is not None
+    assert delivery.method_issue.target_date == TOMORROW
+    return delivery
+
+
+def carries_the_icon_run(delivery: NotificationDelivery) -> bool:
+    assert delivery.method_issue is not None
+    run = delivery.method_issue.inputs["target_runs"][ICON]["initialised_at"]
+    return bool(run == GATE_ICON.isoformat())
+
+
+def newest_forecast_has_the_icon_run(morning: Morning) -> bool:
+    row = morning.rows().filter(target_date=TOMORROW).latest("issued_at")
+    return bool(row.inputs["target_runs"][ICON]["initialised_at"] == GATE_ICON.isoformat())
+
+
+def lower_without_the_icon_run(morning: Morning, share: float) -> None:
+    fake = issue.forecast
+
+    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+        complete = {
+            run.day for run in inputs.runs if run.member == ICON and run.initialised_at == GATE_ICON
+        }
+        output = fake(version, inputs)
+        days = tuple(
+            day
+            if day.day in complete
+            else replace(
+                day,
+                hours=tuple(
+                    replace(hour, power_mw=(hour.power_mw or 0) * share) for hour in day.hours
+                ),
+            )
+            for day in output.days
+        )
+        return replace(output, days=days)
+
+    morning.monkeypatch.setattr(issue, "forecast", forecast)
+    morning.monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
+
+
+def calculation_fails_until(morning: Morning, clock: str) -> None:
+    fake = issue.forecast
+
+    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+        if morning.now < at(clock):
+            raise ValueError("Forecast calculation failed")
+        return fake(version, inputs)
+
+    morning.monkeypatch.setattr(issue, "forecast", forecast)
+    morning.monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
+
+
+@pytest.mark.parametrize(
+    ("arrival", "carried", "renewed"),
+    [("08:40", True, True), ("08:46", True, True), ("09:12", False, True), (NEVER, False, False)],
+)
+def test_the_email_leaves_at_nine_whatever_weather_is_missing(
+    morning: Morning, arrival: str, carried: bool, renewed: bool
+) -> None:
+    held_before(morning)
+    icon_arrives(morning, arrival)
+
+    assert dispatch(morning, "08:40", "10:30", each=quiet) == ["09:00"]
+
+    assert len(mail.outbox) == 1
+    assert "Sent late" not in str(mail.outbox[0].body)
+    assert regular_email().forecast_kind == "current"
+    assert carries_the_icon_run(regular_email()) is carried
+    assert newest_forecast_has_the_icon_run(morning) is renewed
+
+
+@pytest.mark.parametrize(("share", "updates"), [(0.99, []), (0.8, ["09:40"])])
+def test_the_run_that_comes_after_the_email_mails_only_a_real_change(
+    morning: Morning, share: float, updates: list[str]
+) -> None:
+    held_before(morning)
+    lower_without_the_icon_run(morning, share)
+    icon_arrives(morning, "09:12")
+
+    assert dispatch(morning, "08:40", "11:00") == ["09:00", *updates]
+
+
+def test_late_weather_is_looked_for_at_the_next_two_looks_of_each_hour(morning: Morning) -> None:
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+    assert dispatch(morning, "08:40", "08:59") == []
+    looks = []
+    for moment in clocks("09:00", "10:00"):
+        before = len(morning.received)
+        morning.cycle(moment)
+        if len(morning.received) > before:
+            looks.append(f"{moment.astimezone(ISTANBUL):%H:%M}")
+
+    assert looks == ["09:25", "09:55"]
+
+
+def test_a_calculation_that_runs_at_nine_is_waited_for(morning: Morning) -> None:
+    held_before(morning)
+    icon_arrives(morning, "08:40")
+    during: list[str] = []
+
+    def three_minutes() -> None:
+        if not during:
+            for moment in clocks("08:59", "09:02"):
+                morning.now = moment
+                during.extend(mails(moment) or ["held"])
+
+    morning_version(morning, before_return=three_minutes)
+    calculation_fails_until(morning, "08:59")
+    morning.monkeypatch.setattr(
+        runtime, "next_retry_at", lambda now, _attempts: max(now + MINUTE, at("08:59"))
+    )
+
+    assert dispatch(morning, "08:40", "08:59") == []
+    assert during == ["held"] * 4
+
+    assert dispatch(morning, "09:03", "10:30") == ["09:03"]
+
+    assert regular_email().forecast_kind == "current"
+
+
+@pytest.mark.parametrize(
+    ("recovers", "leaves", "kind"),
+    [
+        ("08:56", "09:00", "current"),
+        ("09:01", "09:05", "current"),
+        (NEVER, "09:05", "saved_complete"),
+    ],
+)
+def test_a_failed_calculation_is_repeated_and_holds_the_email_for_minutes_at_most(
+    morning: Morning, recovers: str, leaves: str, kind: str
+) -> None:
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+    morning.cycle(REFERENCE - DAY)
+    calculation_fails_until(morning, recovers)
+    morning.monkeypatch.setattr(runtime, "next_retry_at", lambda now, _attempts: now + 5 * MINUTE)
+
+    assert dispatch(morning, "08:40", "09:20", each=quiet) == [leaves]
+
+    assert todays_email().forecast_kind == kind
+
+
+def test_a_morning_without_any_calculation_left_to_repeat_leaves_at_nine(
+    morning: Morning,
+) -> None:
+    held_before(morning)
+    icon_arrives(morning, "08:40")
+    morning.cycle(REFERENCE - DAY)
+    calculation_fails_until(morning, NEVER)
+    morning.monkeypatch.setattr(runtime, "next_retry_at", lambda now, _attempts: now + MINUTE)
+
+    assert dispatch(morning, "08:40", "09:20") == ["09:00"]
+
+    assert todays_email().forecast_kind == "saved_complete"
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_refused_first_send_is_repeated_before_ten_past_nine(
+    morning: Morning, held: bool
+) -> None:
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+    morning.monkeypatch.setattr(
+        provider_retry, "draw_jitter_seconds", lambda: provider_retry.MAX_JITTER_SECONDS
+    )
+    morning.cycle(REFERENCE - DAY)
+    if held:
+        assert dispatch(morning, "08:40", "08:50") == []
+        MethodSlotJob.objects.filter(slot_at=REFERENCE).update(
+            status="running", lease_token=uuid4(), lease_expires_at=at("09:30")
+        )
+    attempts: list[datetime] = []
+
+    def refuse_first(_: EmailMessage) -> None:
+        attempts.append(morning.now)
+        if len(attempts) == 1:
+            raise NotSentError
+
+    with replying(refuse_first) as sent:
+        (left,) = dispatch(morning, "08:51" if held else "08:40", "09:30")
+
+    assert attempts[0] == at("09:06" if held else "09:00")
+    assert left < "09:10"
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize("read_again", ["09:01", "09:06"])
+def test_failed_preparations_do_not_delay_the_repeat_of_a_refused_send(
+    morning: Morning, read_again: str
+) -> None:
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+    morning.monkeypatch.setattr(
+        provider_retry, "draw_jitter_seconds", lambda: provider_retry.MAX_JITTER_SECONDS
+    )
+    precompute = preparation.precompute_production
+
+    def unreadable_at_first(*arguments: Any) -> ProductionDays:
+        if morning.now < at(read_again):
+            raise DatabaseError
+        return precompute(*arguments)
+
+    morning.monkeypatch.setattr(jobs, "precompute_production", unreadable_at_first)
+    refusals = iter([NotSentError])
+
+    def refuse_first(_: EmailMessage) -> None:
+        if refusal := next(refusals, None):
+            raise refusal
+
+    with replying(refuse_first):
+        (left,) = dispatch(morning, "08:40", "09:30")
+
+    assert read_again < left < "09:10"
+
+
+def test_a_worker_lost_just_before_nine_and_a_restart_cost_neither_forecast_nor_email(
+    morning: Morning,
+) -> None:
+    held_before(morning)
+    icon_arrives(morning, "08:40")
+
+    def dies() -> None:
+        raise SystemExit
+
+    calculation_fails_until(morning, "08:59")
+    morning.monkeypatch.setattr(
+        runtime, "next_retry_at", lambda now, _attempts: max(now + MINUTE, at("08:59"))
+    )
+    assert dispatch(morning, "08:40", "08:58") == []
+    with morning.monkeypatch.context() as patch:
+        patch.setattr(issue, "forecast", lambda *_: dies())
+        with pytest.raises(SystemExit):
+            morning.cycle(at("08:59"))
+    reset_deferrals(morning.monkeypatch)
+
+    (left,) = dispatch(morning, "09:00", "10:00")
+
+    assert left <= "09:06"
+    assert regular_email().forecast_kind == "current"
+
+
+def test_a_dispatcher_that_returns_after_the_wait_sends_at_once(morning: Morning) -> None:
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+    assert dispatch(morning, "08:40", "08:58") == []
+    reset_deferrals(morning.monkeypatch)
+
+    assert dispatch(morning, "09:14", "10:30") == ["09:14"]
+
+    assert "Sent late (due at 09:00)." in str(mail.outbox[0].body)
+
+
+@pytest.mark.parametrize(
+    ("saved", "told"), [("08:58", [True]), ("09:05", [False, True])], ids=["before", "after"]
+)
+def test_an_outage_saved_around_nine_reaches_the_plant(
+    morning: Morning, saved: str, told: list[bool]
+) -> None:
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+
+    def outage(moment: datetime) -> None:
+        CollectionJob.objects.update(status="succeeded")
+        if moment == at(saved):
+            stop = morning.outage(at("00:00"), None)
+            assert stop.revisions.get().created_at == at(saved)
+        quiet(moment)
+
+    left = dispatch(morning, "08:40", "10:20", each=outage)
+
+    assert left[0] <= "09:06"
+    assert ["recorded full outage" in str(message.body) for message in mail.outbox] == told
+    assert regular_email().tomorrow_update_status == ""
+
+
+@pytest.mark.parametrize(("last", "released"), [("09:30", "09:31"), ("09:45", "18:00")])
+@pytest.mark.parametrize("refused", [False, True])
+def test_the_day_of_the_change_and_the_next_bring_one_email_each(
+    morning: Morning, last: str, released: str, refused: bool
+) -> None:
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+    refusals = iter([True] * refused)
+
+    def reply(_: EmailMessage) -> None:
+        if next(refusals, False):
+            raise NotSentError
+
+    with replying(reply) as sent:
+        with morning.monkeypatch.context() as old:
+            old.setattr(send_window, "REGULAR_SEND_TIME", time(9, 30))
+            old.setattr(send_window, "REGULAR_WAIT", 25 * MINUTE)
+            left = dispatch(morning, "08:40", last)
+        planned = todays_email()
+        left += dispatch(morning, released, f"{int(released[:2]) + 1}:00")
+        assert todays_email() == planned
+        assert planned.scheduled_for == at("09:30")
+        assert len(sent) == len(left) == 1
+
+        tomorrow = dispatch(morning, "08:59", "09:30", day=TOMORROW)
+
+    assert (tomorrow, len(sent)) == (["09:00"], 2)
+
+
+def test_every_plant_gets_its_email_at_nine(morning: Morning) -> None:
+    other = plant_at_the_same_point(morning)
+    administrator = Membership.objects.get(
+        tenant=other.region.tenant, role=WorkspaceRole.ADMIN
+    ).user
+    configure_reminders(
+        WorkspaceMember(administrator),
+        other.region.tenant_id,
+        other.region_id,
+        expected_member_set=member_set(other.region.tenant_id),
+        language="en",
+        enabled=True,
+        recipients=["other@example.com"],
+        now=REFERENCE - 4 * DAY,
+    )
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+
+    assert dispatch(morning, "08:40", "09:20") == ["09:00", "09:00"]
+
+    assert sorted(message.recipients() for message in mail.outbox) == [
+        ["forecast@example.com"],
+        ["other@example.com"],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("phase", "due", "waits"),
+    [
+        ("window", "09:03", True),
+        ("window", "09:07", False),
+        ("catch_up", "09:03", True),
+        ("catch_up", "09:25", False),
+    ],
+)
+def test_without_a_forecast_of_this_morning_the_email_waits_for_one_due_by_six_past_nine(
+    morning: Morning, phase: str, due: str, waits: bool
+) -> None:
+    morning.cycle(at("08:40"), deliver=False)
+    morning.cycle(at("09:00"), deliver=False)
+    MethodSlotJob.objects.update(phase=phase, available_at=at(due))
+
+    assert method_waiting(todays_email(), morning.plant.pk, at("09:01")) is waits
+
+
+def test_a_look_for_late_weather_that_is_due_holds_only_an_update(morning: Morning) -> None:
+    held_before(morning)
+    icon_arrives(morning, NEVER)
+    assert dispatch(morning, "08:40", "08:58") == []
+    morning.now = at("09:25")
+    enqueue_due(morning.now)
+    update = todays_email()
+    update.gate, update.target_date, update.cutoff_at = "sale", TOMORROW, at("12:25")
+    update.preparation_deadline = at("09:40")
+
+    assert morning.job().available_at == morning.now
+    assert method_waiting(update, morning.plant.pk, morning.now)
+    assert process_notification(update.pk, morning.now)
+
+
+@pytest.mark.parametrize("day", [date(2027, 3, 28), date(2027, 7, 1), date(2027, 10, 31)])
+def test_the_email_of_a_plant_abroad_leaves_at_nine_of_its_own_time(day: date) -> None:
+    berlin = ZoneInfo("Europe/Berlin")
+    slot = regular_slot(day, "Europe/Berlin")
+    assert slot == datetime.combine(day, time(9), berlin)
+    assert regular_deadline(slot) - slot == timedelta(minutes=6)

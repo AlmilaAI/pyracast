@@ -14,7 +14,7 @@ from pyracast.plants.models import MethodIssue, PlantCapacity, PlantMethodFacts
 
 def test_the_final_window_check_reports_late_weather_after_the_clock_steps_back() -> None:
     reference = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
-    final = datetime(2026, 12, 3, 5, 55, tzinfo=UTC)
+    final = datetime(2026, 12, 3, 5, 50, tzinfo=UTC)
     day = date(2026, 12, 4)
     member = Member.GFS
     site = WeatherSite(
@@ -41,7 +41,7 @@ def test_the_previous_cycle_cannot_replace_the_gate_in_the_check_record(
     substitute: RunOutcome, picked: bool
 ) -> None:
     reference = datetime(2026, 12, 3, 5, 40, tzinfo=UTC)
-    final = datetime(2026, 12, 3, 5, 55, tzinfo=UTC)
+    final = datetime(2026, 12, 3, 5, 50, tzinfo=UTC)
     day = date(2026, 12, 5)
     evening = datetime(2026, 12, 2, 18, tzinfo=UTC)
     member = Member.ICON_GLOBAL
