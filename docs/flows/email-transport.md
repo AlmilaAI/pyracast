@@ -39,13 +39,15 @@ mail a platform administrator writes to a company, `src/pyracast/outreach`.
   set only drafts exist; nothing falls back to the operational mailbox.
 - A mail is planned only by a press on what the page showed: the form carries a digest of text, people and
   sender, and a changed mail refuses it. It waits five minutes, at most ten leave on a day, none between
-  08:00 and 09:45.
-- The worker checks again under lock before its transmit marker: a stop, a refusal, a person who left the
-  company, one of our own addresses or an incomplete sender returns the mail to its draft with the reason. After the
-  marker it is sent, or "not known" and never sent again. A restore returns every planned mail to its draft.
+  08:00 and 09:45. The text and the sender's name stay as he saw them.
+- The worker checks again under lock before its transmit marker: a stop, a refusal, a member who left or
+  whose address is not verified, one of our own addresses or an incomplete sender returns the mail to its draft
+  with the reason. After the marker it is sent, or "not known" and never sent again; a server that hangs is cut
+  off after the time limit of the worker's other jobs. A restore returns every planned mail to its draft.
 - An address that refused, by the link in the mail or recorded in the console, gets none of these mails from any
   company; its daily forecast and account mail go on.
 - An outside address that fails raises no alarm. A refused credential raises `outreach_mailbox_refused` until a
   mail leaves; a spent daily limit ends that day and the page says so.
-- No workspace screen, export or support visit shows these rows. Account erasure deletes a person's contacts and unsent
-  mails and keeps what was sent.
+- No workspace screen, export or support visit shows these rows; the console pages open only with a passkey. A
+  deleted workspace loses contacts and notes. Account erasure deletes a person's contacts and
+  unsent mails and keeps what was sent.

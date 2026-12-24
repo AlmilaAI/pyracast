@@ -33,9 +33,9 @@ from pyracast.outreach.models import (
     RefusalSource,
     SenderDetails,
 )
-from pyracast.outreach.people import Firm, Person, own_address, team, unfamiliar_domain
+from pyracast.outreach.people import Firm, Person, firm_of, own_address, team, unfamiliar_domain
 from pyracast.outreach.queue import day_ended, lock_day, return_to_draft
-from pyracast.outreach.refusals import record_refusal, refused
+from pyracast.outreach.refusals import record_mail_refusal, refused
 
 DAILY_MAILS = 10
 
@@ -132,30 +132,36 @@ def delete_contact(access: Platform, contact_id: int) -> None:
 @transaction.atomic
 def write_drafts(
     access: Platform, submission: uuid.UUID, people: Sequence[Person], subject: str, message: str
-) -> None:
-    """One mail for each person; the same form sent again changes nothing."""
+) -> uuid.UUID:
+    """One mail for each person; the same form sent again only changes the text of its drafts."""
     operator = _operator(access)
+    lock_day()
+    if written := list(_batch(submission)):
+        if {(firm_of(mail), mail.address) for mail in written} != {
+            (person.firm, person.address) for person in people
+        }:
+            raise ConflictError(
+                ErrorCode.CONFLICT, _("This page already wrote to other people. Start a new email.")
+            )
+        return _rewrite(submission, subject, message)
     now = timezone.now()
     for person in people:
-        mail, created = OutreachMail.objects.get_or_create(
+        mail = OutreachMail.objects.create(
             submission=submission,
+            tenant_id=person.firm.tenant_id,
+            of_workspace=person.firm.tenant_id is not None,
+            firm_name=person.firm.name,
+            contact=person.contact,
+            member_id=person.member_id,
+            recipient_name=person.name,
             address=person.address,
-            copy_of=None,
-            defaults={
-                "tenant_id": person.firm.tenant_id,
-                "firm_name": person.firm.name,
-                "contact": person.contact,
-                "member_id": person.member_id,
-                "recipient_name": person.name,
-                "subject": subject,
-                "message": message,
-                "author": operator,
-                "created_at": now,
-            },
+            subject=subject,
+            message=message,
+            author=operator,
+            created_at=now,
         )
-        if created:
-            _log(operator, mail, ADDITION, "Wrote a draft.")
-    _rewrite(submission, subject, message)
+        _log(operator, mail, ADDITION, "Wrote a draft.")
+    return submission
 
 
 def _batch(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
@@ -166,18 +172,32 @@ def drafts(submission: uuid.UUID) -> models.QuerySet[OutreachMail]:
     return _batch(submission).filter(status=OutreachStatus.DRAFT)
 
 
-def _rewrite(submission: uuid.UUID, subject: str, message: str) -> None:
-    for mail in drafts(submission).select_for_update():
-        if (mail.subject, mail.message) != (subject, message):
-            mail.subject, mail.message = subject, message
-            mail.revision += 1
-            mail.save(update_fields=["subject", "message", "revision"])
+def _rewrite(submission: uuid.UUID, subject: str, message: str) -> uuid.UUID:
+    """Drafts that share their submission share their text: beside mails that keep the old one,
+    the rewritten drafts move to a submission of their own, which this returns."""
+    mails = list(_batch(submission).select_for_update())
+    changed = [
+        mail
+        for mail in mails
+        if mail.status == OutreachStatus.DRAFT
+        and (mail.subject, mail.message) != (subject, message)
+    ]
+    if changed and any(mail.status != OutreachStatus.DRAFT for mail in mails):
+        submission = uuid.uuid4()
+    for mail in changed:
+        mail.submission, mail.subject, mail.message = submission, subject, message
+        mail.revision += 1
+        mail.save(update_fields=["submission", "subject", "message", "revision"])
+    return submission
 
 
 @transaction.atomic
-def rewrite_drafts(access: Platform, submission: uuid.UUID, subject: str, message: str) -> None:
+def rewrite_drafts(
+    access: Platform, submission: uuid.UUID, subject: str, message: str
+) -> uuid.UUID:
     _operator(access)
-    _rewrite(submission, subject, message)
+    lock_day()
+    return _rewrite(submission, subject, message)
 
 
 @transaction.atomic
@@ -245,8 +265,10 @@ def _refuse_ended_day(sender: SenderDetails, planned_at: datetime) -> None:
         )
 
 
-def _plan(mail: OutreachMail, composed: Composed, planned_at: datetime) -> None:
-    mail.text, mail.html = composed.text, composed.html
+def _plan(
+    mail: OutreachMail, composed: Composed, sender: SenderDetails, planned_at: datetime
+) -> None:
+    mail.sender_name, mail.text, mail.html = sender.name, composed.text, composed.html
     mail.status, mail.held_back, mail.planned_at = OutreachStatus.PLANNED, "", planned_at
 
 
@@ -286,7 +308,7 @@ def plan_mails(
             % {"limit": DAILY_MAILS, "left": left},
         )
     for mail in waiting:
-        _plan(mail, looked_at.composed, planned_at)
+        _plan(mail, looked_at.composed, sender, planned_at)
         mail.save()
         _log(operator, mail, CHANGE, f"Planned for {planned_at.isoformat()}.")
     return waiting
@@ -327,7 +349,7 @@ def send_copy(access: Platform, submission: uuid.UUID, seen: str) -> OutreachMai
         author=operator,
         created_at=now,
     )
-    _plan(copy, looked_at.composed, planned_at)
+    _plan(copy, looked_at.composed, sender, planned_at)
     copy.save()
     _log(operator, copy, ADDITION, "Sent a copy to the operator.")
     return copy
@@ -338,6 +360,7 @@ def stop(access: Platform, mail_ids: Collection[int]) -> tuple[list[OutreachMail
     """The mails it stopped, and how many were too late. The mail server is reached only after
     the transmit marker, and the row lock lets either this or the marker come first."""
     operator = _operator(access)
+    lock_day()
     stopped, late = [], 0
     for mail in OutreachMail.objects.select_for_update().filter(pk__in=mail_ids).order_by("pk"):
         if mail.status == OutreachStatus.PLANNED or (
@@ -362,7 +385,7 @@ def record_outcome(
     mail.outcome, mail.note = outcome or "", note
     mail.save(update_fields=["outcome", "note"])
     if outcome == OutreachOutcome.NO_MORE_MAIL:
-        record_refusal(mail, RefusalSource.TOLD, timezone.now(), recorded_by=operator.pk)
+        record_mail_refusal(mail, RefusalSource.TOLD, timezone.now(), recorded_by=operator.pk)
     _log(operator, mail, CHANGE, "Recorded the outcome.")
 
 
@@ -403,16 +426,3 @@ def record_iys_registration(access: Platform) -> None:
         sender.iys_registered_on = departure.local(timezone.now()).date()
         sender.save(update_fields=["iys_registered_on"])
         _log(operator, sender, CHANGE, "Registered with the consent register.")
-
-
-def forget_person(account_id: int, addresses: Collection[str]) -> dict[str, int]:
-    """An erased account keeps only what was sent, the record its reader may ask for."""
-    _total, contacts = Contact.objects.filter(address__in=addresses).delete()
-    named = models.Q(member_id=account_id) | models.Q(address__in=addresses)
-    unsent = (
-        OutreachMail.objects.select_for_update()
-        .filter(named, transmit_started_at=None)
-        .values_list("pk", flat=True)
-    )
-    _total, mails = OutreachMail.objects.filter(pk__in=list(unsent)).delete()
-    return {**contacts, **mails}

@@ -11,7 +11,7 @@ from django.contrib.auth.models import User
 from django.core import mail
 from django.core.exceptions import ValidationError
 from django.core.mail import EmailMultiAlternatives
-from django.db import connections, transaction
+from django.db import connections
 from django.test import Client, override_settings
 from django.utils import timezone
 
@@ -20,6 +20,7 @@ from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.accounts.operations import remove_workspace_member
 from pyracast.background.lease import holding
+from pyracast.erasure import erase_account
 from pyracast.errors import ConflictError, DomainError, ForbiddenError
 from pyracast.forecasts.models import RestoreHold
 from pyracast.mail.errors import DeliveryUncertainError, MailFailure, NotSentError
@@ -721,8 +722,8 @@ def test_an_erased_account_keeps_only_what_was_sent(operator: User, mailbox: typ
     waiting = plan(operator, draft(operator, firm), NOON)[0]
     other = Firm("Göl Örnek")
     add_contact(operator, other, user.email)
-    with transaction.atomic():
-        operations.forget_person(user.pk, {user.email})
+    Membership.objects.filter(user=user).update(role=WorkspaceRole.VIEWER)
+    erase_account(user.pk, execute=True)
     assert list(OutreachMail.objects.all()) == [sent_mail]
     assert not Contact.objects.exists()
     queue.send_outreach_mail(waiting.pk, LEAVES)

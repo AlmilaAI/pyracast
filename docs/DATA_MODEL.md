@@ -1993,11 +1993,13 @@ erDiagram
         bigint id PK
         varchar_8 kind
         uuid submission
-        varchar_120 firm_name
-        varchar_120 recipient_name
+        boolean of_workspace
+        varchar_200 firm_name
+        varchar_301 recipient_name
         varchar_254 address
         varchar_120 subject
         text message
+        varchar_80 sender_name
         text text
         text html
         varchar_9 status

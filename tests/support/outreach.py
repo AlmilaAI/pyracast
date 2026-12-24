@@ -4,6 +4,7 @@ from typing import Any, ClassVar
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.mail import EmailMessage
 from django.core.mail.backends.base import BaseEmailBackend
@@ -77,6 +78,7 @@ def firm_with_team(name: str = "Örnek Enerji") -> tuple[Firm, User]:
     user = User.objects.create_user(
         f"ayse-{tenant.pk}", f"ayse@firma{tenant.pk}.example", first_name="Ayşe", last_name="Gök"
     )
+    EmailAddress.objects.create(user=user, email=user.email, primary=True, verified=True)
     Membership.objects.create(tenant=tenant, user=user, role=WorkspaceRole.ADMIN)
     return Firm(tenant.name, tenant.pk), user
 

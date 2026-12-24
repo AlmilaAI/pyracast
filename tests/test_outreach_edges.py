@@ -7,13 +7,15 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.test import override_settings
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
-from pyracast.accounts.models import SupportVisit
+from pyracast.accounts.models import Membership, SupportVisit, Tenant, WorkspaceRole
 from pyracast.background.retry_policy import MAIL
+from pyracast.erasure import erase_account
 from pyracast.errors import ConflictError, DomainError
 from pyracast.mail.errors import MailFailure, NotSentError
 from pyracast.outreach import operations, queue, runtime
@@ -28,7 +30,9 @@ from pyracast.outreach.models import (
     SenderDetails,
 )
 from pyracast.outreach.operations import NewContact, When
-from pyracast.outreach.people import Firm
+from pyracast.outreach.people import Firm, team
+from pyracast.retention import RETENTION
+from tests.support.concurrency import behind_open_transaction
 from tests.support.outreach import (
     CONNECTED,
     NOON,
@@ -302,3 +306,130 @@ def test_a_second_plan_of_a_day_that_ended_waits_for_the_next(operator: User) ->
     with pytest.raises(DomainError, match="no more emails"):
         plan(operator, submission, NOON)
     assert plan(operator, submission, NOON, When.WORKDAY)
+
+
+def test_a_member_who_never_proved_the_address_gets_no_mail(
+    operator: User, mailbox: type[Mailbox]
+) -> None:
+    firm, user = firm_with_team()
+    row = plan(operator, draft(operator, firm), NOON)[0]
+    EmailAddress.objects.filter(user=user).update(verified=False)
+    assert team(firm) == []
+    queue.send_outreach_mail(row.pk, LEAVES)
+    assert mailbox.sent == []
+    assert state(row) == ("draft", HeldBack.NOT_OF_THE_FIRM)
+
+
+def test_a_rewritten_draft_leaves_the_mails_that_keep_the_old_text(
+    operator: User, mailbox: type[Mailbox]
+) -> None:
+    access = Platform(operator)
+    firm, _user = firm_with_team()
+    add_contact(operator, firm, "mehmet@baska.example")
+    submission = draft(operator, firm)
+    first, second = plan(operator, submission, NOON)
+    operations.stop(access, [first.pk])
+    assert operations.rewrite_drafts(access, submission, first.subject, first.message) == submission
+    rewritten = operations.rewrite_drafts(access, submission, "Yeni konu", "Merhaba,\n\nYeni.")
+    operations.stop(access, [second.pk])
+
+    assert [mail.pk for mail in operations.drafts(rewritten)] == [first.pk]
+    assert [mail.pk for mail in operations.drafts(submission)] == [second.pk]
+    for batch in (rewritten, submission):
+        (planned_again,) = plan(operator, batch, NOON)
+        queue.send_outreach_mail(planned_again.pk, LEAVES)
+    assert [
+        (message.subject, "Yeni." in str(message.body), "Geçen hafta" in str(message.body))
+        for message in mailbox.sent
+    ] == [("Yeni konu", True, False), (second.subject, False, True)]
+
+
+@pytest.mark.parametrize(
+    ("code", "field"),
+    [
+        (MailFailure.RATE_LIMITED, "daily_limit_at"),
+        (MailFailure.CREDENTIALS_REJECTED, "mailbox_refused_at"),
+    ],
+)
+def test_a_refused_mailbox_is_recorded_although_its_mail_was_stopped(
+    operator: User, mailbox: type[Mailbox], code: MailFailure, field: str
+) -> None:
+    row, waiting = planned(operator), planned(operator)
+    mailbox.on_open = raising(
+        NotSentError(code=code), lambda: operations.stop(Platform(operator), [row.pk])
+    )
+    queue.send_outreach_mail(row.pk, LEAVES)
+    assert state(row) == ("draft", HeldBack.STOPPED)
+    assert getattr(SenderDetails.objects.get(), field) is not None
+    assert state(waiting) == (
+        ("draft", HeldBack.DAILY_LIMIT) if code == MailFailure.RATE_LIMITED else ("planned", "")
+    )
+
+
+def test_the_name_in_the_header_is_the_one_that_signed(
+    operator: User, mailbox: type[Mailbox]
+) -> None:
+    row = planned(operator)
+    operations.save_sender(
+        Platform(operator), operations.Signature("Ela Başka", "0500 000 00 00", "Örnek Mah.")
+    )
+    queue.send_outreach_mail(row.pk, LEAVES)
+    (message,) = mailbox.sent
+    assert message.from_email.startswith("Deniz Örnek <")
+    assert "Deniz Örnek" in str(message.body)
+
+
+def test_a_deleted_workspace_loses_its_notes_and_keeps_its_history_apart(
+    operator: User, mailbox: type[Mailbox]
+) -> None:
+    firm, _user = firm_with_team("Göl Örnek")
+    typed = Firm("Göl Örnek")
+    add_contact(operator, typed, "info@gol.example")
+    mails = [plan(operator, draft(operator, each), NOON)[0] for each in (firm, typed)]
+    for mail in mails:
+        queue.send_outreach_mail(mail.pk, LEAVES)
+        operations.record_outcome(
+            Platform(operator), mail.pk, OutreachOutcome.ANSWERED, "Answered by phone"
+        )
+    Tenant.objects.filter(pk=firm.tenant_id or 0).delete()
+    [notes] = [entry for entry in RETENTION if entry.rows == "deleted_workspace_notes"]
+
+    assert (notes.run(LEAVES), notes.run(LEAVES)) == (1, 0)
+
+    assert list(OutreachMail.objects.order_by("pk").values_list("note", flat=True)) == [
+        "",
+        "Answered by phone",
+    ]
+    assert list(typed.mails()) == [mails[1]]
+
+
+def test_the_longest_names_fit(operator: User) -> None:
+    firm, user = firm_with_team("F" * 200)
+    User.objects.filter(pk=user.pk).update(first_name="A" * 150, last_name="B" * 150)
+    row = plan(operator, draft(operator, firm), NOON)[0]
+    assert (row.firm_name, len(row.recipient_name)) == (firm.name, 301)
+
+
+def test_an_erased_account_keeps_the_rows_of_an_address_someone_else_proved(
+    operator: User,
+) -> None:
+    firm, user = firm_with_team()
+    Membership.objects.filter(user=user).update(role=WorkspaceRole.VIEWER)
+    typed = Firm("Göl Örnek")
+    add_contact(operator, typed, user.email)
+    contact = Contact.objects.get()
+    draft(operator, firm)
+    kept = operations.drafts(draft(operator, typed)).get()
+    newcomer = User.objects.create_user("newcomer", "newcomer@example.com")
+
+    def hold_and_verify() -> None:
+        Contact.objects.select_for_update().get(pk=contact.pk)
+        EmailAddress.objects.filter(user=user).delete()
+        EmailAddress.objects.create(user=newcomer, email=user.email, verified=True)
+
+    behind_open_transaction(
+        hold_and_verify, lambda: erase_account(user.pk, execute=True), expect_waiter="blocks"
+    )
+
+    assert list(Contact.objects.all()) == [contact]
+    assert list(OutreachMail.objects.all()) == [kept]

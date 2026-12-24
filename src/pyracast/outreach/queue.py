@@ -11,7 +11,8 @@ from django.db.models import Q
 
 from pyracast import provider_retry
 from pyracast.accounts.authorization import is_platform_admin
-from pyracast.accounts.models import Membership, Tenant
+from pyracast.accounts.event_mail import reachable_members
+from pyracast.accounts.models import Tenant
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, PUBLISH_BATCH
@@ -90,7 +91,7 @@ def return_to_draft(mail: OutreachMail, reason: HeldBack) -> None:
     """Only for a mail that certainly did not leave: it goes out after a new decision alone."""
     mail.status, mail.held_back = OutreachStatus.DRAFT, reason
     mail.revision += 1
-    mail.text = mail.html = ""
+    mail.sender_name = mail.text = mail.html = ""
     mail.planned_at = mail.published_at = mail.transmit_started_at = mail.finished_at = None
     mail.refusal_token_hash = None
     mail.attempts = 0
@@ -148,12 +149,11 @@ def _still_of_the_firm(mail: OutreachMail) -> bool:
     if own_address(mail.address):
         return False
     if mail.member_id is not None and mail.tenant_id is not None:
-        return Membership.objects.filter(
-            tenant_id=mail.tenant_id,
-            user_id=mail.member_id,
-            user__is_active=True,
-            user__email__iexact=mail.address,
-        ).exists()
+        return (
+            reachable_members(mail.tenant_id)
+            .filter(user_id=mail.member_id, user__email__iexact=mail.address)
+            .exists()
+        )
     return mail.contact_id is not None
 
 
@@ -212,16 +212,15 @@ def _authorize(
         if departure.in_the_morning(now):
             _try_again(mail, now, timedelta())
             return False
-        sender = _sender()
-        if (obstacle := _obstacle(mail, sender, now)) or sender is None:
-            return_to_draft(mail, obstacle or HeldBack.SENDER_INCOMPLETE)
+        if obstacle := _obstacle(mail, _sender(), now):
+            return_to_draft(mail, obstacle)
             return False
         text, html = mail.text, mail.html
         if mail.copy_of_id is None:
             refusal = issue_token(mail)
             text, html = with_refusal_token(text, refusal), with_refusal_token(html, refusal)
         message.subject, message.body, message.to = mail.subject, text, [mail.address]
-        message.from_email = from_address(sender)
+        message.from_email = from_address(mail.sender_name)
         message.attach_alternative(html, "text/html")
         mail.transmit_started_at = now
         mail.save()
@@ -258,14 +257,17 @@ def _record_not_sent(mail_id: int, token: uuid.UUID, now: datetime, error: NotSe
     if error.code == MailFailure.RATE_LIMITED:
         lock_day()
     mail = _transmitted(mail_id, token)
+    # The state of the mailbox holds for every mail, also when this one was stopped meanwhile.
+    if error.code == MailFailure.RATE_LIMITED:
+        _end_the_day(now)
+    elif error.code in _UNUSABLE_MAILBOX:
+        SenderDetails.objects.filter(pk=1).update(mailbox_refused_at=now)
+        logger.error("outreach_mailbox_refused mail_id=%s error_code=%s", mail_id, error.code)
     if mail is None:
         return
     if error.code == MailFailure.RATE_LIMITED:
-        _end_the_day(now)
         return_to_draft(mail, HeldBack.DAILY_LIMIT)
     elif error.code in _UNUSABLE_MAILBOX:
-        SenderDetails.objects.filter(pk=1).update(mailbox_refused_at=now)
-        logger.error("outreach_mailbox_refused mail_id=%s error_code=%s", mail.pk, error.code)
         return_to_draft(mail, HeldBack.CREDENTIAL_REFUSED)
     elif error.refuses_message or isinstance(error, PermanentlyNotSentError):
         return_to_draft(mail, HeldBack.ADDRESS_REJECTED)
@@ -327,6 +329,11 @@ def send_outreach_mail(mail_id: int, now: datetime) -> None:
                 _record_not_sent(mail_id, token, clock(), NotSentError())
         else:
             _record_accepted(mail_id, token, clock())
+
+
+def forget_notes_of_deleted_workspaces(_cutoff: datetime, limit: int) -> int:
+    noted = OutreachMail.objects.filter(of_workspace=True, tenant=None).exclude(note="")
+    return OutreachMail.objects.filter(pk__in=noted.values("pk")[:limit]).update(note="")
 
 
 @transaction.atomic

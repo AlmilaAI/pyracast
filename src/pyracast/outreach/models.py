@@ -107,16 +107,20 @@ class OutreachMail(models.Model):
     submission = models.UUIDField()
     copy_of = models.ForeignKey("self", on_delete=models.CASCADE, null=True)
     tenant = models.ForeignKey(Tenant, on_delete=models.SET_NULL, null=True)
-    firm_name = models.CharField(max_length=120)
+    # Stays when the workspace is deleted, so its mails never join a typed firm of the same name.
+    of_workspace = models.BooleanField(default=False)
+    firm_name = models.CharField(max_length=200)
     contact = models.ForeignKey(Contact, on_delete=models.SET_NULL, null=True)
     member = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
     )
-    recipient_name = models.CharField(max_length=120)
+    # A member's first and last name have 150 characters each.
+    recipient_name = models.CharField(max_length=301)
     address = models.EmailField(max_length=254)
     subject = models.CharField(max_length=120)
     message = models.TextField()
     # What the reader gets, frozen when the operator sends it.
+    sender_name = models.CharField(max_length=80, blank=True, default="")
     text = models.TextField(blank=True, default="")
     html = models.TextField(blank=True, default="")
     status = models.CharField(max_length=9, choices=OutreachStatus, default=OutreachStatus.DRAFT)
@@ -174,6 +178,10 @@ class OutreachMail(models.Model):
 
     def __str__(self) -> str:
         return f"Outreach mail {self.pk}: {self.status}"
+
+    @property
+    def workspace_deleted(self) -> bool:
+        return self.of_workspace and self.tenant_id is None
 
 
 class RefusalSource(models.TextChoices):

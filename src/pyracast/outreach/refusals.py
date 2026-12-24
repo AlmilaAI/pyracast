@@ -40,7 +40,7 @@ def refused_among(addresses: Collection[str]) -> set[str]:
     return {address for address, digest in digests.items() if digest in refusals}
 
 
-def record_refusal(
+def record_mail_refusal(
     mail: OutreachMail, source: RefusalSource, now: datetime, *, recorded_by: int | None = None
 ) -> bool:
     """False when the address had refused before."""
@@ -88,6 +88,6 @@ def refusal_preview(token: str) -> tuple[str, bool]:
 @transaction.atomic
 def refuse_by_link(token: str, now: datetime) -> str:
     mail = _mail_of(token)
-    record_refusal(mail, RefusalSource.LINK, now)
+    record_mail_refusal(mail, RefusalSource.LINK, now)
     OutreachMail.objects.filter(pk=mail.pk, outcome="").update(outcome=OutreachOutcome.NO_MORE_MAIL)
     return masked(mail.address)

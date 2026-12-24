@@ -45,5 +45,5 @@ def with_refusal_token(content: str, token: str) -> str:
     return content.replace(refusal_address(), f"{refusal_address()}#token={token}")
 
 
-def from_address(sender: SenderDetails) -> str:
-    return str(Address(display_name=sender.name, addr_spec=mailbox.address()))
+def from_address(name: str) -> str:
+    return str(Address(display_name=name, addr_spec=mailbox.address()))

@@ -6,6 +6,7 @@ from django.conf import settings
 from django.db.models import Q, QuerySet
 
 from pyracast.accounts.authorization import platform_accounts
+from pyracast.accounts.event_mail import reachable_members
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.outreach import mailbox
 from pyracast.outreach.models import Contact, OutreachMail
@@ -29,7 +30,7 @@ class Firm:
         rows = OutreachMail.objects.filter(copy_of__isnull=True)
         if self.tenant_id is not None:
             return rows.filter(tenant_id=self.tenant_id)
-        return rows.filter(tenant__isnull=True, firm_name=self.name)
+        return rows.filter(of_workspace=False, firm_name=self.name)
 
 
 def firm_of(mail: OutreachMail) -> Firm:
@@ -70,10 +71,9 @@ def team(firm: Firm) -> list[Person]:
         return []
     members = [
         member
-        for member in Membership.objects.filter(tenant_id=firm.tenant_id, user__is_active=True)
-        .exclude(user__email="")
-        .select_related("user")
-        .order_by("role", "user__first_name", "user_id")
+        for member in reachable_members(firm.tenant_id).order_by(
+            "role", "user__first_name", "user_id"
+        )
         if not own_address(member.user.email)
     ]
     refusals = refused_among([member.user.email for member in members])
