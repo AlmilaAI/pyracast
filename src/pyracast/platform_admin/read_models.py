@@ -88,7 +88,6 @@ from pyracast.orchestration.waiting_steps import (
     plan_linked_plants,
     waiting_steps,
 )
-from pyracast.plants.calibration_runs import OPEN_STATUSES as OPEN_CALIBRATIONS
 from pyracast.plants.capacity import local_day
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
@@ -96,8 +95,6 @@ from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
     AUTOMATIC_CALIBRATION_ACTIONS,
     OPEN_IMPORT_STATUSES,
-    CalibrationError,
-    CalibrationStatus,
     MethodIssueStatus,
     MountKind,
     Plant,
@@ -159,7 +156,6 @@ OPERATION_SCOPES: frozenset[Scope] = frozenset(
         "collections",
         "deliveries",
         "metering",
-        "calibrations",
         "production_imports",
         "official_schedules",
     }
@@ -995,14 +991,12 @@ WORK_ORDER: Mapping[Scope, str] = {
     "collections": "created_at",
     "deliveries": "scheduled_for",
     "metering": "scheduled_for",
-    "calibrations": "created_at",
     "production_imports": "created_at",
 }
 WORK_REGION: Mapping[Scope, str] = {
     "collections": "binding__region_id",
     "deliveries": "schedule__region_id",
     "metering": "plant__region_id",
-    "calibrations": "plant__region_id",
     "production_imports": "plant__region_id",
 }
 WORK_WINDOW = timedelta(hours=24)
@@ -1013,7 +1007,6 @@ OPEN_WORK: Mapping[Scope, tuple[str, ...]] = {
     "collections": OPEN_COLLECTIONS,
     "deliveries": OPEN_DELIVERIES,
     "metering": (EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING),
-    "calibrations": OPEN_CALIBRATIONS,
     "production_imports": OPEN_IMPORT_STATUSES,
 }
 
@@ -1039,7 +1032,6 @@ def _work_tables(
         .select_related("schedule__region__tenant")
         .prefetch_related("recipient_rows"),
         "metering": rows("metering").select_related("plant__region__tenant"),
-        "calibrations": rows("calibrations").select_related("plant__region__tenant"),
         "production_imports": rows("production_imports").select_related("plant__region__tenant"),
     }
     return {
@@ -1131,22 +1123,6 @@ def _metering_row(row: Any) -> dict[str, Any]:
     }
 
 
-def _calibration_row(run: Any) -> dict[str, Any]:
-    return {
-        "id": run.pk,
-        "plant_name": run.plant.name,
-        "company": run.plant.region.tenant.name,
-        "window_start": run.window_start,
-        "window_end": run.window_end,
-        "created_at": run.created_at,
-        "status": run.status,
-        "status_label": CalibrationStatus(run.status).label,
-        "attempts": run.attempts,
-        "error_label": error_label(CalibrationError, run.last_error),
-        "review_url": reverse("admin:workspace_plant", args=(run.plant.region_id,)),
-    }
-
-
 PRODUCTION_IMPORT_STATUS_LABELS: Mapping[str, StrPromise] = {
     ProductionImportJobStatus.UPLOADED: gettext_lazy("Uploaded"),
     ProductionImportJobStatus.ANALYSING: gettext_lazy("Analysing"),
@@ -1194,7 +1170,6 @@ WORK_ROWS: Mapping[Scope, Callable[[Any], dict[str, Any]]] = {
     "collections": _collection_row,
     "deliveries": _delivery_row,
     "metering": _metering_row,
-    "calibrations": _calibration_row,
     "production_imports": _production_import_row,
 }
 
@@ -1378,7 +1353,6 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
         "show_collections": not section or section == "collections",
         "show_deliveries": not section or section == "deliveries",
         "show_metering": not section or section == "metering",
-        "show_calibrations": not section or section == "calibrations",
         "show_production_imports": not section or section == "production_imports",
         "show_dispatch": not section or section == "dispatch",
         "dispatch_phases": [

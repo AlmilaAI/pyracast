@@ -62,7 +62,6 @@ from pyracast.orchestration.background import (
     dispatch_forward_forecast_updates,
 )
 from pyracast.orchestration.kinds import (
-    CALIBRATION,
     COLLECTION,
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
@@ -84,7 +83,6 @@ from pyracast.orchestration.kinds import (
 from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.orchestration.restore_hold import standing_hold
-from pyracast.plants.runtime import dispatch_calibrations
 from pyracast.purge_warning import warn_before_purge
 from pyracast.retention import RETENTION
 from pyracast.shutdown import ShutdownRequest
@@ -303,7 +301,6 @@ def phases(
             "collection",
             partial(_collection, actors[COLLECTION.actor], actors[REVALIDATION.actor], now),
         ),
-        ("calibration", _published(partial(dispatch_calibrations, actors[CALIBRATION.actor]))),
         ("retention", _retention),
         (
             "metering",

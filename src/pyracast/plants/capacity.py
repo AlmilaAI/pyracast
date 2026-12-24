@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from itertools import groupby, pairwise
+from itertools import pairwise
 from math import isfinite
 from operator import attrgetter
 from typing import Literal, Protocol, TypedDict
@@ -438,11 +438,6 @@ def history_start(
 ) -> date:
     held = capacity_rows(capacity) if rows is None else rows
     return max(history_from, held[0].first_day)
-
-
-def limit_changes(rows: Sequence[Row]) -> tuple[Row, ...]:
-    """The first row of each run of consecutive rows with equal limits: the dated limits."""
-    return tuple(next(run) for _, run in groupby(rows, key=lambda row: row.limits))
 
 
 def first_difference[T: Dated](

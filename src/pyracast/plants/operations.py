@@ -1,45 +1,28 @@
 from dataclasses import dataclass
 from datetime import date, datetime
-from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import User
-from django.core.exceptions import ValidationError
 from django.db import models, transaction
-from django.db.models import Max, Min
+from django.db.models import Min
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.translation import gettext, gettext_lazy
 
-from pyracast.accounts.authorization import ActedBy, Platform, WorkspaceAccess, authorize_change
+from pyracast.accounts.authorization import ActedBy, WorkspaceAccess, authorize_change
 from pyracast.accounts.models import WorkspaceRole
-from pyracast.connections.currency import binding_is_current, connection_is_authorized
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.errors import (
-    NO_NEW_FORECAST_DATA,
-    TECHNICAL_DETAILS_CHANGED,
     ConflictError,
     DomainError,
     ErrorCode,
 )
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.calibration_runs import (
-    OPEN_STATUSES,
-    SupersedeReason,
-    create_run,
-    current_activation,
-    pin_inputs,
-    supersede_open_runs,
-)
 from pyracast.plants.capacity import (
     Values,
     capacity_origin,
-    capacity_rows,
     check_production_start,
-    current_capacity,
     declare_capacity,
     first_capacity_day,
-    in_force,
-    limit_changes,
     local_day,
     with_latest_capacity,
 )
@@ -47,7 +30,6 @@ from pyracast.plants.events import record_plant_event
 from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.models import (
     COMPARED_CONFIGURATION_FIELDS,
-    CalibrationRun,
     Plant,
     PlantConfiguration,
     PlantEventAction,
@@ -55,7 +37,6 @@ from pyracast.plants.models import (
     ProductionObservation,
     wake_forecast_updates,
 )
-from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.parameters import (
     PlantParameters,
     declaration,
@@ -99,15 +80,6 @@ def configuration_is_current(configuration: PlantConfiguration) -> bool:
     )
 
 
-def provider_configuration_is_current(configuration: PlantConfiguration) -> bool:
-    binding = configuration.binding
-    return (
-        binding is not None
-        and configuration_is_current(configuration)
-        and binding_is_current(binding)
-    )
-
-
 class PlantEditBlock(models.TextChoices):
     SUSPENDED = "suspended"
 
@@ -121,21 +93,6 @@ EDIT_BLOCK_MESSAGES = {
 
 def plant_edit_block(region: Region) -> PlantEditBlock | None:
     return PlantEditBlock.SUSPENDED if region.status == RegionStatus.SUSPENDED else None
-
-
-def current_configuration(plant: Plant) -> PlantConfiguration:
-    if plant.current_configuration_id is None:
-        raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-    configuration = PlantConfiguration.objects.select_related("binding__provider_account").get(
-        pk=plant.current_configuration_id, plant=plant
-    )
-    if not provider_configuration_is_current(configuration):
-        binding = configuration.binding
-        blocked = binding is None or not connection_is_authorized(binding)
-        raise DomainError(
-            ErrorCode.CONFIGURATION_CHANGED, NO_NEW_FORECAST_DATA if blocked else None
-        )
-    return configuration
 
 
 def _changed_fields(
@@ -192,7 +149,6 @@ def activate_configuration(
         configuration.longitude,
     ):
         judge_stops_from_the_first_reading(plant.pk, now)
-    supersede_open_runs([plant.pk], SupersedeReason.CONFIGURATION_CHANGED, now)
     wake_forecast_updates(region.pk, now)
     recorded_actor = actor if isinstance(event_actor, _Unset) else event_actor
     record_plant_event(
@@ -498,65 +454,3 @@ def activate_submitted_plants(actor: User, region: Region) -> None:
         else:
             record_knowledge(plant.pk)
     set_region_metering(region.pk)
-
-
-def request_calibration(
-    access: Platform,
-    tenant_id: int,
-    region_id: int,
-    plant_id: int,
-    *,
-    configuration_id: int,
-    start_date: date,
-    end_date: date,
-) -> CalibrationRun:
-    with transaction.atomic():
-        actor = authorize_change(access, tenant_id).user
-        region = Region.objects.active().select_for_update().get(pk=region_id, tenant_id=tenant_id)
-        plant = Plant.objects.select_for_update().get(pk=plant_id, region=region)
-        configuration = current_configuration(plant)
-        now = timezone.now()
-        if configuration_id != configuration.pk:
-            raise ValidationError(TECHNICAL_DETAILS_CHANGED)
-        if (
-            not 7 <= (end_date - start_date).days + 1 <= 90
-            or end_date >= now.astimezone(ZoneInfo(configuration.timezone)).date()
-        ):
-            raise ValidationError(
-                gettext("Choose a period of 7 to 90 days that ends before today.")
-            )
-        capacity = current_capacity(plant.pk)
-        row = in_force(
-            limit_changes(capacity_rows(capacity)), local_day(now, configuration.timezone)
-        )
-        if row is None:
-            raise DomainError(ErrorCode.CONFIGURATION_UNAVAILABLE)
-        if start_date < row.first_day:
-            raise ValidationError(
-                gettext("Choose a period that starts on %(date)s or later.")
-                % {"date": row.first_day.isoformat()}
-            )
-        pending = CalibrationRun.objects.filter(plant=plant, status__in=OPEN_STATUSES).first()
-        if pending is not None:
-            if (pending.configuration_id, pending.window_start, pending.window_end) == (
-                configuration.pk,
-                start_date,
-                end_date,
-            ):
-                return pending
-            raise ValidationError(gettext("A calibration is already queued or being calculated."))
-        watermark = (
-            ProductionObservation.objects.filter(
-                manual_observation_scope(plant.pk, configuration.measurement_basis),
-                created_at__lte=now,
-            ).aggregate(last=Max("pk"))["last"]
-            or 0
-        )
-        return create_run(
-            plant,
-            configuration,
-            pin_inputs(configuration, start_date, end_date, now, watermark),
-            capacity=capacity,
-            comparison=current_activation(plant, configuration),
-            requested_by=actor,
-        )

@@ -172,9 +172,6 @@ msgstr ""
 "Lisanssız bir santral için Lisanssız ihtiyaç fazlası alımı veya Diğer "
 "seçeneğini seçin."
 
-msgid "Choose a period that starts on %(date)s or later."
-msgstr "%(date)s veya sonrasında başlayan bir dönem seçin."
-
 msgid "Choose a purchase period start date in 9989 or earlier."
 msgstr "9989 veya daha önceki bir alım dönemi başlangıç tarihi seçin."
 
