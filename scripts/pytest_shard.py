@@ -2,6 +2,7 @@ import json
 import os
 import platform
 import re
+import time
 from collections import defaultdict
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -19,7 +20,14 @@ else:
     from ci_summary import append_summary, literal_markdown, plain_text
 
 DURATIONS = Path("tests/support/test-durations.json")
+# Browser scenarios run in their own job: the parts neither import nor weigh them.
+BROWSER_SCENARIOS = "tests/e2e"
 ARTIFACT = re.compile(r"python-part-([1-9][0-9]*)")
+# A test this slow is placed by its own time: slices of its module would be uneven.
+SLOW_TEST_SECONDS = 30
+# pytest-django sets these up one after the other for the first database test of a worker.
+SHARED_PREPARATION = ("django_db_modify_db_settings", "django_db_setup")
+SHARED_PREPARATION_SECONDS = "shared_preparation_seconds"
 TEST_PHASES = ("setup", "call", "teardown")
 WORKER_ENDED = "worker ended"
 FAILURE_PHASES = (*TEST_PHASES, WORKER_ENDED)
@@ -39,50 +47,87 @@ def parse_shard(value: str) -> tuple[int, int]:
     return index, count
 
 
-def module_pieces(
-    name: str, group: list[str], weight: Fraction, total: Fraction, count: int, *, measured: bool
-) -> list[tuple[Fraction, str, int, list[str]]]:
-    if not measured or total <= 0 or weight * count * 2 <= total or len(group) == 1:
-        return [(weight, name, 0, group)]
-    # Half a part at most, so a module that grows after its measurement does not fill one part.
-    pieces = min(len(group), ceil(weight * count * 2 / total))
-    share = weight / pieces
-    # Strided slices interleave parametrised cases of one test function across pieces.
-    return [(share, name, slot, group[slot::pieces]) for slot in range(pieces)]
+def module_of(name: str) -> str:
+    return name.partition("::")[0]
 
 
-def selected_nodes(
-    nodes: list[str], index: int, count: int, *, durations: Path = DURATIONS
-) -> list[str]:
-    groups: dict[str, list[str]] = defaultdict(list)
-    for node in sorted(nodes):
-        groups[node.split("::", 1)[0]].append(node)
-    timings: dict[str, Fraction] = (
-        json.loads(durations.read_text(encoding="utf-8"), parse_float=Fraction, parse_int=Fraction)
-        if durations.is_file()
-        else {}
+def suite_modules(config: pytest.Config) -> list[str]:
+    root = config.rootpath
+    browser = root / BROWSER_SCENARIOS
+    return sorted(
+        {
+            path.relative_to(root).as_posix()
+            for directory in config.getini("testpaths") or ["."]
+            for pattern in config.getini("python_files")
+            for path in (root / directory).rglob(pattern)
+            if not path.is_relative_to(browser)
+        }
     )
-    known = groups.keys() & timings.keys()
-    measured_total = sum((timings[name] for name in known), Fraction(0))
-    measured_count = sum(len(groups[name]) for name in known)
-    seconds_per_test = measured_total / measured_count if measured_count else Fraction(1)
-    weights = {
-        name: timings[name] if name in known else len(group) * seconds_per_test
-        for name, group in groups.items()
-    }
-    total = sum(weights.values(), Fraction(0))
-    units = [
-        unit
-        for name, group in groups.items()
-        for unit in module_pieces(name, group, weights[name], total, count, measured=name in known)
-    ]
-    shards: list[list[str]] = [[] for _ in range(count)]
-    totals = [Fraction(0)] * count
-    for weight, _, _, piece in sorted(units, key=lambda unit: (-unit[0], unit[1], unit[2])):
-        target = min(range(count), key=lambda slot: (totals[slot], slot))
-        shards[target].extend(piece)
-        totals[target] += weight
-    return sorted(shards[index - 1])
+
+
+def measured_seconds(durations: Path) -> dict[str, Fraction]:
+    if not durations.is_file():
+        return {}
+    table: dict[str, Fraction] = json.loads(
+        durations.read_text(encoding="utf-8"), parse_float=Fraction, parse_int=Fraction
+    )
+    return table
+
+
+@dataclass(frozen=True)
+class Unit:
+    """A slow test, or every `pieces`-th of the other tests of its module."""
+
+    seconds: Fraction
+    module: str
+    slow_test: str = ""
+    slot: int = 0
+    pieces: int = 1
+
+
+def shared_out(modules: list[str], measured: dict[str, Fraction], count: int) -> list[list[Unit]]:
+    """Give every part its units from module names alone, so that a part imports only its own."""
+    slow = [test for test in measured if "::" in test and module_of(test) in modules]
+    known = [measured[module] for module in modules if module in measured]
+    typical = sum(known, Fraction(0)) / len(known) if known else Fraction(1)
+    total = sum(known, sum((measured[test] for test in slow), Fraction(0)))
+    units = [Unit(measured[test], module_of(test), slow_test=test) for test in slow]
+    for position, module in enumerate(modules):
+        seconds = measured.get(module, typical)
+        # Half a part at most, so a module that grows after its measurement does not fill one part.
+        # One nobody measured may be the slowest of all, so every part takes its share.
+        pieces = max(1, ceil(seconds * count * 2 / (total or 1))) if module in measured else count
+        # Strided slices interleave parametrised cases of one test function across pieces. The first
+        # slice moves on from module to module: a short module leaves its last slices empty.
+        units.extend(
+            Unit(seconds / pieces, module, slot=(piece - position) % pieces, pieces=pieces)
+            for piece in range(pieces)
+        )
+    parts: list[list[Unit]] = [[] for _ in range(count)]
+    loads = [Fraction(0)] * count
+    for unit in sorted(units, key=lambda unit: (-unit.seconds, unit.module, unit.slow_test)):
+        target = min(range(count), key=lambda part: (loads[part], part))
+        parts[target].append(unit)
+        loads[target] += unit.seconds
+    return parts
+
+
+def selected_seconds(
+    nodes: list[str], units: list[Unit], measured: dict[str, Fraction]
+) -> dict[str, Fraction]:
+    """Name the tests of the units, each with the seconds it is expected to take."""
+    slow = {node for node in nodes if node in measured}
+    others: dict[str, list[str]] = defaultdict(list)
+    for node in sorted(set(nodes) - slow):
+        others[module_of(node)].append(node)
+    selected: dict[str, Fraction] = {}
+    for unit in units:
+        if unit.slow_test:
+            chosen = [unit.slow_test] if unit.slow_test in slow else []
+        else:
+            chosen = others[unit.module][unit.slot :: unit.pieces]
+        selected |= {node: unit.seconds / len(chosen) for node in chosen}
+    return selected
 
 
 def run_identity() -> dict[str, str]:
@@ -95,30 +140,75 @@ def run_identity() -> dict[str, str]:
     }
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    value = os.environ.get("PYRACAST_TEST_SHARD")
-    if value is None:
-        return
-    index, count = parse_shard(value)
-    nodes = sorted(item.nodeid for item in items)
-    selected = selected_nodes(nodes, index, count, durations=config.rootpath / DURATIONS)
-    if not selected:
-        raise pytest.UsageError("The test shard is empty")
-    selected_set = set(selected)
-    deselected = [item for item in items if item.nodeid not in selected_set]
-    items[:] = [item for item in items if item.nodeid in selected_set]
-    config.hook.pytest_deselected(items=deselected)
-    manifest = {
-        "index": index,
-        "count": count,
-        "collected": nodes,
-        "selected": selected,
-        "identity": run_identity(),
-    }
-    worker = getattr(config, "workerinput", {}).get("workerid", "main")
-    output = Path(os.environ["PYRACAST_TEST_SHARD_OUTPUT"])
-    (output / f"collection-{worker}.json").write_text(json.dumps(manifest), encoding="utf-8")
+class PartSelection:
+    def __init__(self, shard: str, config: pytest.Config) -> None:
+        self.index, self.count = parse_shard(shard)
+        self.modules = suite_modules(config)
+        self.measured = measured_seconds(config.rootpath / DURATIONS)
+        self.units = shared_out(self.modules, self.measured, self.count)[self.index - 1]
+        others = set(self.modules) - {unit.module for unit in self.units}
+        self.not_run_here = {config.rootpath / path for path in (BROWSER_SCENARIOS, *others)}
+
+    def pytest_ignore_collect(self, collection_path: Path) -> bool | None:
+        return True if collection_path in self.not_run_here else None
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(
+        self, config: pytest.Config, items: list[pytest.Item]
+    ) -> None:
+        collected = sorted(item.nodeid for item in items)
+        seconds = selected_seconds(collected, self.units, self.measured)
+        if not seconds:
+            raise pytest.UsageError("The test shard is empty")
+        worker = getattr(config, "workerinput", {"workerid": "main", "workercount": 1})
+        config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in seconds])
+        slowest_first = sorted(
+            (item for item in items if item.nodeid in seconds),
+            key=lambda item: -seconds[item.nodeid],
+        )
+        # xdist cuts the order into one run for each worker, the shorter runs first, so each worker
+        # starts slow and ends quick.
+        workers = worker["workercount"]
+        items[:] = [
+            item for first in reversed(range(workers)) for item in slowest_first[first::workers]
+        ]
+        manifest = {
+            "index": self.index,
+            "count": self.count,
+            "modules": self.modules,
+            "collected": collected,
+            "selected": sorted(seconds),
+            "identity": run_identity(),
+        }
+        output = Path(os.environ["PYRACAST_TEST_SHARD_OUTPUT"])
+        (output / f"collection-{worker['workerid']}.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+
+
+class SharedPreparation:
+    """Record how much of a test's time prepared the database that all its worker's tests share."""
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_fixture_setup(
+        self, fixturedef: pytest.FixtureDef[object]
+    ) -> Generator[None, object, object]:
+        started = time.perf_counter()
+        try:
+            return (yield)
+        finally:
+            if fixturedef.argname in SHARED_PREPARATION:
+                self.seconds += time.perf_counter() - started
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_makereport(self) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+        report = yield
+        report.user_properties.append((SHARED_PREPARATION_SECONDS, self.seconds))
+        self.seconds = 0.0
+        return report
 
 
 def first_failure_line(report: pytest.TestReport | pytest.CollectReport) -> str:
@@ -180,6 +270,11 @@ class TestOutcome(TypedDict):
     outcome: str
     reason: str | None
     seconds: float
+    shared_preparation_seconds: float
+
+
+def own_seconds(outcome: TestOutcome) -> float:
+    return max(0.0, outcome["seconds"] - outcome["shared_preparation_seconds"])
 
 
 class ShardResults:
@@ -196,10 +291,16 @@ class ShardResults:
                 "outcome": "incomplete",
                 "reason": None,
                 "seconds": 0.0,
+                "shared_preparation_seconds": 0.0,
             }
         elif report.when == "setup":
             previous.update({"outcome": "duplicate", "reason": None})
         previous["seconds"] += report.duration
+        previous["shared_preparation_seconds"] += sum(
+            cast("float", value)
+            for name, value in report.user_properties
+            if name == SHARED_PREPARATION_SECONDS
+        )
         if previous["outcome"] == "duplicate":
             return
         if report.when not in TEST_PHASES:
@@ -245,9 +346,12 @@ class ShardResults:
 
 
 def pytest_configure(config: pytest.Config) -> None:
+    shard = os.environ.get("PYRACAST_TEST_SHARD")
+    if shard is not None:
+        config.pluginmanager.register(PartSelection(shard, config))
+        config.pluginmanager.register(SharedPreparation())
     if hasattr(config, "workerinput"):
         return
-    shard = os.environ.get("PYRACAST_TEST_SHARD")
     if shard is not None:
         config.pluginmanager.register(ShardResults(Path(os.environ["PYRACAST_TEST_SHARD_OUTPUT"])))
     config.pluginmanager.register(PytestFailures(shard, os.environ.get("GITHUB_STEP_SUMMARY")))
@@ -321,7 +425,9 @@ def recorded_outcomes(output: Path, results: dict[str, object]) -> dict[str, Tes
     for node, result in results.items():
         if not isinstance(result, dict) or not valid_outcome(result):
             raise ValueError(f"{output.name} has an invalid outcome: {node}")
-        if not valid_seconds(result.get("seconds")):
+        if not all(
+            valid_seconds(result.get(key)) for key in ("seconds", SHARED_PREPARATION_SECONDS)
+        ):
             raise ValueError(f"{output.name} has invalid elapsed seconds: {node}")
     return cast("dict[str, TestOutcome]", results)
 
@@ -368,7 +474,7 @@ class PartEvidence:
 
     @property
     def seconds(self) -> float:
-        return sum(outcome["seconds"] for outcome in self.results.values())
+        return sum(own_seconds(outcome) for outcome in self.results.values())
 
 
 @dataclass(frozen=True)
@@ -394,47 +500,44 @@ class ShardEvidence:
         }
 
     def durations(self) -> dict[str, float]:
-        totals: dict[str, float] = defaultdict(float)
+        totals = dict.fromkeys(map(module_of, self.results), 0.0)
         for node, outcome in self.results.items():
-            totals[node.split("::", 1)[0]] += outcome["seconds"]
+            seconds = own_seconds(outcome)
+            name = node if seconds >= SLOW_TEST_SECONDS else module_of(node)
+            totals[name] = totals.get(name, 0.0) + seconds
         return {name: round(seconds, 3) for name, seconds in sorted(totals.items())}
 
 
-def collected_inventory(
-    manifests: dict[int, dict[str, object]], inventory: list[str] | None
-) -> list[str]:
-    collected = next(iter(manifests.values())).get("collected")
+def checked_names(manifest: dict[str, object], key: str) -> list[str]:
+    names = manifest.get(key)
     if (
-        not isinstance(collected, list)
-        or not collected
-        or not all(isinstance(node, str) for node in collected)
-        or collected != sorted(set(collected))
+        not isinstance(names, list)
+        or not all(isinstance(name, str) for name in names)
+        or names != sorted(set(names))
     ):
-        raise ValueError("Invalid collected test inventory")
-    if inventory is not None and collected != inventory:
-        difference = sorted(set(collected) ^ set(inventory))
-        raise ValueError(f"Shards differ from the independent collection: {difference}")
+        raise ValueError(f"Invalid {key} in a test shard manifest")
+    return names
+
+
+def collected_inventory(
+    manifests: dict[int, dict[str, object]], modules: list[str], inventory: list[str] | None
+) -> list[str]:
+    parts = [set(checked_names(manifest, "collected")) for manifest in manifests.values()]
+    collected = sorted(set().union(*parts) if inventory is None else inventory)
+    if outside := sorted(set(map(module_of, collected)) - set(modules)):
+        raise ValueError(f"No shard was given the tests of {outside}")
     return collected
 
 
 def require_provenance(
-    output: Path,
-    index: int,
-    count: int,
-    manifest: dict[str, object],
-    collected: list[str],
-    durations: Path,
-) -> list[str]:
-    selected = selected_nodes(collected, index, count, durations=durations)
-    if (
-        manifest.get("index") != index
-        or manifest.get("count") != count
-        or manifest.get("identity") != run_identity()
-        or manifest.get("collected") != collected
-        or manifest.get("selected") != selected
-    ):
-        raise ValueError(f"{output.name} test shard provenance or partition does not match")
-    return selected
+    output: Path, expected: dict[str, object], manifest: dict[str, object]
+) -> None:
+    for key, value in expected.items():
+        found = manifest.get(key)
+        if found != value:
+            if isinstance(value, list) and isinstance(found, list):
+                found = sorted(set(value) ^ set(found))
+            raise ValueError(f"{output.name} test shard differs in its {key}: {found}")
 
 
 def validate_shards(
@@ -449,7 +552,10 @@ def validate_shards(
         for index, output in sorted(outputs.items())
         if present(output / "manifest.json")
     }
-    collected = collected_inventory(manifests, inventory) if manifests else []
+    modules = checked_names(next(iter(manifests.values())), "modules") if manifests else []
+    collected = collected_inventory(manifests, modules, inventory) if manifests else []
+    measured = measured_seconds(durations)
+    shares = shared_out(modules, measured, count)
     parts: list[PartEvidence] = []
     incomplete: dict[int, str] = {}
     executed: set[str] = set()
@@ -458,11 +564,21 @@ def validate_shards(
         if output is None:
             incomplete[index] = "no evidence uploaded"
             continue
-        selected = (
-            require_provenance(output, index, count, manifests[index], collected, durations)
-            if index in manifests
-            else None
-        )
+        selected: list[str] | None = None
+        if index in manifests:
+            units = shares[index - 1]
+            own_modules = {unit.module for unit in units}
+            own_tests = [node for node in collected if module_of(node) in own_modules]
+            selected = sorted(selected_seconds(own_tests, units, measured))
+            expected = {
+                "index": index,
+                "count": count,
+                "identity": run_identity(),
+                "modules": modules,
+                "collected": own_tests,
+                "selected": selected,
+            }
+            require_provenance(output, expected, manifests[index])
         recorded = (
             read_manifest(output / "results.json") if present(output / "results.json") else {}
         )
@@ -473,4 +589,7 @@ def validate_shards(
             incomplete[index] = reason
         else:
             parts.append(PartEvidence(index, output / "coverage.dat", results))
+    # The parts and their shares come from one calculation; only this notices a test it left out.
+    if not incomplete and (left_out := sorted(set(collected) - executed)):
+        raise ValueError(f"No shard ran {left_out}")
     return ShardEvidence(parts, collected, incomplete)

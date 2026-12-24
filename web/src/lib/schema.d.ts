@@ -1388,6 +1388,13 @@ export interface components {
             in_licence: boolean | null;
             in_market_unit: boolean | null;
         };
+        ChangeFollowUpOutput: {
+            email: components["schemas"]["EmailEnum"];
+            /** Format: time */
+            leaves_at: string | null;
+            files_plan: boolean;
+            all_day_reaches: boolean;
+        };
         /**
          * @description * `production` - Production
          *     * `incident` - Incident
@@ -1435,6 +1442,8 @@ export interface components {
             incident_title: string | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
+            change_follow_up?:
+                components["schemas"]["ChangeFollowUpOutput"] | null;
             display_units: components["schemas"]["DisplayUnitsOutput"];
             conflict: components["schemas"]["ConflictOutput"] | null;
             review_fingerprint: string | null;
@@ -1493,6 +1502,8 @@ export interface components {
             incident_title: string | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
+            change_follow_up?:
+                components["schemas"]["ChangeFollowUpOutput"] | null;
         };
         CheckingPlantCodeProposalOutput: {
             /**
@@ -1723,6 +1734,13 @@ export interface components {
             hourly_step: number;
             hourly_decimals: number;
         };
+        /**
+         * @description * `regular` - Today's regular email
+         *     * `update` - An update, if the forecast changes enough
+         *     * `none` - None today
+         * @enum {string}
+         */
+        EmailEnum: "regular" | "update" | "none";
         /** @description Body of every failed /api/ response. */
         Error: {
             code: components["schemas"]["ErrorCode"];
@@ -2293,6 +2311,9 @@ export interface components {
             /** Format: date */
             readonly open_loss_next_ask_on: string | null;
             readonly open_loss_answer_id: number | null;
+            readonly open_loss_recorded_by: string | null;
+            /** Format: date */
+            readonly open_loss_confirmed_on: string | null;
         };
         IncidentOutput: {
             readonly id: number;
@@ -2320,6 +2341,8 @@ export interface components {
             readonly updated_at: string;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
+            change_follow_up?:
+                components["schemas"]["ChangeFollowUpOutput"] | null;
         };
         IncidentPage: {
             count: number;
@@ -3268,6 +3291,11 @@ export interface components {
             production_by_upload?: boolean;
             /** Format: date */
             old_production_day?: string | null;
+            /**
+             * @description True while the plant's readings cannot be read: what the page tells from them (old production, latest usable day, reasons for the wait) is unknown.
+             * @default false
+             */
+            readings_unavailable?: boolean;
             forecast_update: components["schemas"]["ForecastUpdateOutput"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
@@ -3314,6 +3342,11 @@ export interface components {
             /** @description The plant's live or held market code and registered name; null when none. */
             readonly market_code:
                 components["schemas"]["MarketCodeOutput"] | null;
+            /**
+             * @description True while the plant's readings cannot be read: its market code and forecast reasons are unknown, not absent.
+             * @default false
+             */
+            readings_unavailable?: boolean;
             readonly parameters_revision: number;
             readonly forecast_interval_minutes: components["schemas"]["ForecastIntervalMinutesEnum"];
             readonly capacity: components["schemas"]["CapacityOutput"];
@@ -3362,6 +3395,8 @@ export interface components {
             dc_capacity_mw: number;
             /** Format: double */
             permitted_power_mw?: number | null;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             surplus_to_grid?:
                 | (
                       | components["schemas"]["SurplusToGridEnum"]
@@ -4474,6 +4509,8 @@ export interface components {
             dc_capacity_mw: number;
             /** Format: double */
             permitted_power_mw?: number | null;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             surplus_to_grid?:
                 | (
                       | components["schemas"]["SurplusToGridEnum"]
@@ -4515,6 +4552,8 @@ export interface components {
             dc_capacity_mw: number;
             /** Format: double */
             permitted_power_mw?: number | null;
+            /** Format: double */
+            inverter_capacity_mw?: number | null;
             surplus_to_grid?:
                 | (
                       | components["schemas"]["SurplusToGridEnum"]

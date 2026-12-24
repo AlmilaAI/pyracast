@@ -99,12 +99,12 @@ def observe(
     item.save()
 
 
-def set_aside_items(now: datetime) -> QuerySet[HostedRunRecheck]:
+def set_aside_items() -> QuerySet[HostedRunRecheck]:
     return HostedRunRecheck.objects.filter(
         active_contracts(Mode.PAID, ""),
         mode=Mode.PAID,
         last_validated_outcome__in=FAULTS,
-        due_at__gt=now,
+        due_at__isnull=False,
     ).order_by("latitude", "longitude", "model", "-first_hour")
 
 

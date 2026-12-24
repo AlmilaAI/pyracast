@@ -59,14 +59,6 @@ def production_record(plant: Plant, now: datetime) -> ProductionRecord:
     )
 
 
-def production_record_payload(plant: Plant, now: datetime) -> dict[str, object]:
-    record = production_record(plant, now)
-    return {
-        "production_by_upload": record.source is RecordSource.UPLOAD,
-        "old_production_day": record.old_day,
-    }
-
-
 def _read_record(plant: Plant, now: datetime) -> ProductionRecord:
     """A plant that never uploaded a usable reading counts as metered, its connection ended or
     not."""

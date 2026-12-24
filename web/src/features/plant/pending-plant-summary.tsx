@@ -37,6 +37,7 @@ export function PendingPlantSummary({
     scope: PlantScope;
 }) {
     const t = useTranslations("PendingPlant");
+    const forecast = useTranslations("Forecast");
     const onboarding = useTranslations("PlantOnboarding");
     const config = useTranslations("PlantConfiguration");
     const plantCode = useTranslations("PlantCode");
@@ -57,9 +58,11 @@ export function PendingPlantSummary({
             (reason) => reason.code !== "in_review",
         ) ?? [];
     const fileRequest = sufficientFileRequest(reasons, canWrite);
-    const inReview = params?.forecast_reasons.some(
-        (reason) => reason.code === "in_review",
-    );
+    const inReview = plant.readings_unavailable
+        ? region.status === "pending"
+        : params?.forecast_reasons.some(
+              (reason) => reason.code === "in_review",
+          );
     const lk = currentRegime?.licence_kind;
     const isLicensed = lk === "licensed";
     const fmt = format.recorded;
@@ -335,6 +338,9 @@ export function PendingPlantSummary({
                     {t(canManage ? "inReview" : "inReviewReadonly")}
                     {!region.reminder && ` ${t("forecastEmailAfterApproval")}`}
                 </p>
+            )}
+            {plant.readings_unavailable && (
+                <Notice>{forecast("waitUnavailable")}</Notice>
             )}
             {reasons.length || (canManage && missingLimit) ? (
                 <Notice>

@@ -89,7 +89,6 @@ from pyracast.method_forecasts.scheduler import (
 )
 from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
 from pyracast.method_forecasts.slots import due_slot_jobs, issuable
-from pyracast.method_forecasts.status import regions_with_weather_key_refusal
 from pyracast.method_forecasts.stop_judgement_runtime import regions_with_stops_unjudged
 from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import (
@@ -448,11 +447,6 @@ CHECKS: tuple[Check, ...] = (
         "grid",
         lambda _: open_grid_change_condition(),
         alarm=False,
-    ),
-    Check(
-        "weather_key_refused",
-        "plants",
-        lambda window: Q(pk__in=regions_with_weather_key_refusal(window.recent)),
     ),
     Check(
         "market_response_changed",

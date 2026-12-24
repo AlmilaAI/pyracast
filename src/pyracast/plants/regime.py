@@ -146,6 +146,7 @@ class InitialRegime:
     seller: str
     seller_other: str | None = None
     feeds_consumer_at_connection_point: bool | None = None
+    connection_power_mw: float | None = None
     seller_source: str = ValueSource.DECLARED
 
 
@@ -1295,6 +1296,7 @@ def declare_initial_regime(
         seller_other=initial.seller_other,
         grid_level=grid_level,
         feeds_consumer_at_connection_point=initial.feeds_consumer_at_connection_point,
+        connection_power_mw=initial.connection_power_mw,
     )
     row = replace(
         row,

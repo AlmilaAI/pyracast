@@ -61,12 +61,13 @@ export function StatusTag<G extends Group>({
     return <Tag tone={tone}>{label(group, value)}</Tag>;
 }
 
-export function useReceipt() {
+// An outage changes the forecast only once it is approved, which its receipt says.
+export function useReceipt({ outage = false }: { outage?: boolean } = {}) {
     const t = useTranslations("ChangeRequests");
     const label = useLabel();
     return (status: Vocabulary["ChangeRequestStatus"]) =>
         status === "pending"
-            ? t("submitted")
+            ? t(outage ? "outageSubmitted" : "submitted")
             : t("submittedClosed", {
                   status: label("ChangeRequestStatus", status),
               });
