@@ -62,7 +62,7 @@ ACTORS: dict[str, ActorBound] = {
     "compute_retrospective_unit": ActorBound(LEASE, TIME_LIMIT),
     "import_production_history": ActorBound(LEASE, TIME_LIMIT),
     "deliver_weather_feed": ActorBound(LEASE, TIME_LIMIT),
-    # It holds no lease; the German run may take seven minutes.
+    # It holds no lease and has a thread of its own; the German run may take seven minutes.
     "collect_centre_run": ActorBound(2 * LEASE, 2 * LEASE - LEASE_MARGIN),
     "judge_stops": ActorBound(LEASE, TIME_LIMIT),
     "acquire_meter_period": ActorBound(LEASE, TIME_LIMIT),
